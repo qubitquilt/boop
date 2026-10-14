@@ -17,7 +17,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
-import { SKILL_NAMES } from "./experts/registry.ts";
+import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import type { Finding } from "../types.ts";
 
@@ -3659,14 +3659,14 @@ test("dispatch applies the tenant default skill set + custom skills", async () =
   // No tenant docs → the classifier pick, unchanged.
   assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
 
-  // With a tenant default set + custom skills: the set IS the
-  // panel (no classifier pick), custom skills appended.
+  // With a tenant default set + custom lenses: the set IS the
+  // panel (no classifier pick), custom lenses appended.
   const state2: Record<string, unknown> = { openrouterApiKey: "fake" };
   const deps2 = recordingDeps();
   const ctx2 = {
     ...fakeCtx,
     defaultSkillSetJson: '["silent-fallbacks", "not-a-real-skill"]',
-    customSkillBodies: { "perf-sniffer": "check allocation paths" },
+    customLenses: { "perf-sniffer": { name: "perf-sniffer", prompt: "check allocation paths" } },
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, ctx2, deps2, overrides as never, state2 as never);
   assert.deepEqual(state2.dispatchedExperts, ["silent-fallbacks", "perf-sniffer"]);
@@ -3676,6 +3676,115 @@ test("dispatch applies the tenant default skill set + custom skills", async () =
   assert.ok(appliedLog, "the tenant set application must be visible in the run log");
   // The unknown requested name is dropped loudly.
   assert.equal(deps2.calls.errlog.some((l: { msg: string }) => l.msg === "unknown skill in tenant default set"), true);
+});
+
+// BOOP-341: authored lenses count against the tier quota. Before
+// this, every authored lens was appended after pickExperts — the
+// step that applies the ceiling — so a Solo tenant (quota 3) who
+// authored 10 lenses paid for 13 sequential expert calls per
+// review. The panel is now capped as one number, catalog and
+// authored together.
+test("dispatch caps authored lenses at the tier quota", async () => {
+  // A solo-shaped resolution: quota 3, one eligible catalog skill.
+  // The catalog skill is in the resolved menu so the classifier
+  // pick is real; the three lenses are tenant-authored and are not
+  // in SKILLS, which is exactly the bypass this pins.
+  configureResolvedSkills(JSON.stringify({
+    quota: 3,
+    skills: [{ name: SKILL_NAMES[0] }],
+  }));
+  try {
+    const deps = recordingDeps();
+    const overrides = {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [SKILL_NAMES[0]],
+      runExperts: async (names: readonly string[]) => ({
+        findings: [],
+        lensTelemetry: names.map((lens) => ({ lens })),
+        failed: [],
+      }),
+      gather: (findings: unknown[]) => findings,
+      metaReview: async () => ({ reDispatch: [] }),
+      narrate: async () => fakeReview(),
+      runSteLint: async (review: unknown) => ({
+        review,
+        iterations: 0,
+        finalDrift: 0,
+        telemetry: [],
+      }),
+    };
+    const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+    const ctx = {
+      ...fakeCtx,
+      customLenses: {
+        "lens-a": { name: "lens-a", prompt: "a" },
+        "lens-b": { name: "lens-b", prompt: "b" },
+        "lens-c": { name: "lens-c", prompt: "c" },
+      },
+    };
+    await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+    // One catalog skill + three lenses = four names into a
+    // quota-3 panel. Capped, not dispatched.
+    assert.equal((state.dispatchedExperts as string[]).length, 3);
+    assert.deepEqual(state.dispatchedExperts, [SKILL_NAMES[0], "lens-a", "lens-b"]);
+    // The drop is visible: a tenant whose lenses silently stopped
+    // running could otherwise only guess why.
+    const capped = deps.calls.log.find(
+      (l: { msg: string; extra?: Record<string, unknown> }) => l.msg === "panel capped at the tier quota",
+    );
+    assert.ok(capped, "the cap must be visible in the run log");
+    assert.equal(capped.extra?.ceiling, 3);
+    assert.deepEqual(capped.extra?.dropped, ["lens-c"]);
+  } finally {
+    // The registry is module-level mutable state; leave it as found.
+    configureResolvedSkills(null);
+  }
+});
+
+// BOOP-341: the cap is applied after the BOOP-94 complexity
+// decision sets the ceiling. A tenant quota always wins inside
+// dispatchCeiling, so binding one keeps this a pure quota
+// assertion — the ordering is what is under test.
+test("dispatch leaves a panel under the ceiling untouched", async () => {
+  configureResolvedSkills(JSON.stringify({
+    quota: 3,
+    skills: [{ name: SKILL_NAMES[0] }],
+  }));
+  try {
+    const deps = recordingDeps();
+    const overrides = {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => [SKILL_NAMES[0]],
+      runExperts: async (names: readonly string[]) => ({
+        findings: [],
+        lensTelemetry: names.map((lens) => ({ lens })),
+        failed: [],
+      }),
+      gather: (findings: unknown[]) => findings,
+      metaReview: async () => ({ reDispatch: [] }),
+      narrate: async () => fakeReview(),
+      runSteLint: async (review: unknown) => ({
+        review,
+        iterations: 0,
+        finalDrift: 0,
+        telemetry: [],
+      }),
+    };
+    const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+    const ctx = {
+      ...fakeCtx,
+      customLenses: { "lens-a": { name: "lens-a", prompt: "a" } },
+    };
+    await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+    assert.deepEqual(state.dispatchedExperts, [SKILL_NAMES[0], "lens-a"]);
+    // No cap log: a panel that fits is not a capped panel.
+    assert.equal(
+      deps.calls.log.some((l: { msg: string }) => l.msg === "panel capped at the tier quota"),
+      false,
+    );
+  } finally {
+    configureResolvedSkills(null);
+  }
 });
 
 test("dispatchSubStage drops unknown tenant skills with an errlog", async () => {

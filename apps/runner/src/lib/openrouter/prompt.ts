@@ -350,13 +350,13 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     .filter((r): r is LensBlock => r !== null && Boolean(r.cleaned))
     .map((r) => `### Skill: ${r.label}\n\n${r.cleaned}`);
 
-  // BOOP-30: tenant custom skills ride in as inline prompt
-  // bodies (ctx.customSkillBodies, parsed at boot). They render
+  // BOOP-30 / BOOP-341: tenant-authored lenses ride in as inline
+  // prompt bodies (ctx.customLenses, parsed at boot). They render
   // exactly like catalog blocks so the narrator treats them as
   // first-class checklists.
-  const customBodies = (ctx.customSkillBodies || {}) as Record<string, string>;
+  const customLenses = ctx.customLenses || {};
   for (const name of dispatched) {
-    const body = customBodies[name];
+    const body = customLenses[name]?.prompt;
     if (typeof body === "string" && body.trim() !== "") {
       lensBlocks.push(`### Skill: ${name}\n\n${body.trim()}`);
     }

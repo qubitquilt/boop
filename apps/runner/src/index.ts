@@ -296,20 +296,18 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log.log("skill", "BOOP_PR_TYPE_EXPERTS_JSON unreadable; static pools apply", {});
   }
 
-  // BOOP-30: custom tenant skills. Each entry {name, prompt}
-  // becomes a dispatchable skill: the name joins the panel
-  // (dispatchSubStage) and the prompt body is the skill
-  // checklist. Injected via deps.expertOverrides so runExperts'
-  // pool lookup picks them up ahead of the registry — tenant
-  // intent beats the shipped catalog. A corrupt document logs
-  // through errlog and keeps the run on the shipped catalog.
-  const customBodies = parseCustomSkillsDoc(ctx.customSkillsJson);
-  const customExpertOverrides = Object.keys(customBodies.skills).length > 0
+  // BOOP-30 / BOOP-341: tenant-authored lenses. Each entry
+  // {name, prompt, model?, temperature?} becomes a dispatchable
+  // lens: the name joins the panel (dispatchSubStage) and the
+  // prompt body is the lens checklist. Injected via
+  // deps.expertOverrides so runExperts' pool lookup picks them up
+  // ahead of the registry — tenant intent beats the shipped
+  // catalog. A corrupt document logs through errlog and keeps the
+  // run on the shipped catalog.
+  const customLenses = parseCustomSkillsDoc(ctx.customSkillsJson);
+  const customExpertOverrides = Object.keys(customLenses.lenses).length > 0
     ? Object.fromEntries(
-        Object.entries(customBodies.skills).map(([name, body]) => [
-          name,
-          makeCustomExpert(name, body),
-        ]),
+        Object.values(customLenses.lenses).map((lens) => [lens.name, makeCustomExpert(lens)]),
       )
     : undefined;
 
@@ -451,21 +449,21 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     });
   }
 
-  // BOOP-30: surface the parsed custom skills + a corrupt-doc
-  // parse failure on the boot log (the parse itself ran above
-  // the deps assembly so the expertOverrides seam could carry
-  // them).
-  if (customBodies.error) {
+  // BOOP-30 / BOOP-341: surface the parsed custom lenses + a
+  // corrupt-doc parse failure on the boot log (the parse itself
+  // ran above the deps assembly so the expertOverrides seam could
+  // carry them).
+  if (customLenses.error) {
     log.errlog("skills", "parse failed", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
-      reason: customBodies.error,
+      reason: customLenses.error,
     });
   }
-  if (Object.keys(customBodies.skills).length > 0) {
-    ctx.customSkillBodies = customBodies.skills;
-    log.log("skills", "custom skills registered", {
+  if (Object.keys(customLenses.lenses).length > 0) {
+    ctx.customLenses = customLenses.lenses;
+    log.log("skills", "custom lenses registered", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
-      names: Object.keys(customBodies.skills),
+      names: Object.keys(customLenses.lenses),
     });
   }
 

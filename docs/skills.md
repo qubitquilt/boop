@@ -244,12 +244,26 @@ cannot be reviewed without; the dispatcher runs the top 3. Effort
 is prompt emphasis ("spend proportional depth"), not a hard cap.
 
 Two tenant overrides reshape the panel: `BOOP_DEFAULT_SKILL_SET_JSON`
-replaces the classifier's pick wholesale — no top-3 cap, an
-explicit tenant spend decision (unknown names are dropped with a
-log line, not a failure) — and `BOOP_CUSTOM_SKILLS_JSON` skills
-(`[{name, prompt}]`) join the panel, registered at boot via
-`deps.expertOverrides` (tenant intent beats a same-named catalog
-entry).
+replaces the classifier's pick wholesale (unknown names are dropped
+with a log line, not a failure), and `BOOP_CUSTOM_SKILLS_JSON` lenses
+(`[{name, prompt, model?, temperature?}]`) join the panel,
+registered at boot via `deps.expertOverrides` (tenant intent beats a
+same-named catalog entry).
+
+**Authored lenses share the dispatch ceiling (BOOP-341).** The panel
+is capped at `dispatchCeiling()` — the tenant's tier quota — as one
+number, catalog and authored lenses together, and the cap is applied
+after the complexity decision sets the ceiling. Lenses dispatch last,
+in the order they are listed, so an authored lens can be crowded out
+by the catalog panel; the dropped names appear on a `panel capped at
+the tier quota` log line. This is the affordability rule: one review
+costs one predictable number of expert calls regardless of how many
+lenses a tenant has written.
+
+A lens's `model` and `temperature` are first-class and win over the
+tenant `models` document and `agents.yaml`, which stay the fallback.
+Each falls back independently, so pinning only a model keeps the
+inherited temperature.
 
 **Correctness bucket** (drives the status-comment "Correctness /
 safety / surface area review" row):

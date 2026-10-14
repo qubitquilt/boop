@@ -206,20 +206,91 @@ func validateAllowedRepos(value json.RawMessage) error {
 	return nil
 }
 
-// validateCustomSkills: array of {name, prompt, skill_set}.
-// Name required; prompt and skill_set optional.
+// MaxCustomSkills bounds how many lenses one tenant may
+// author. The per-review dispatch ceiling is enforced by the
+// runner (BOOP-341: authored lenses count against the tier
+// quota), so this cap is a storage bound, not a spend bound —
+// it stops one tenant's document from growing without limit
+// while staying well above any realistic panel (the Enterprise
+// quota is 12).
+const MaxCustomSkills = 25
+
+// MaxCustomSkillNameChars bounds the lens name. The name is
+// the dispatch key, the telemetry `lens` value, and the
+// run-index row label, so it has to stay a label.
+const MaxCustomSkillNameChars = 64
+
+// customSkillKeys is the v2 entry shape. Unknown keys are
+// rejected, matching every other object field (budget,
+// runner_image, retention, persona) rather than custom_skills'
+// pre-BOOP-341 leniency.
+var customSkillKeys = map[string]bool{
+	"name": true, "prompt": true, "model": true, "temperature": true,
+}
+
+// validateCustomSkills: array of tenant-authored review lenses.
+// BOOP-341 made `prompt` required — the runner has always
+// skipped a prompt-less entry, so accepting one produced a
+// lens the tenant could see saved and never dispatch, with no
+// error anywhere. It added first-class `model` and
+// `temperature`, dropped the dead `skill_set` key, and closed
+// the unknown-key, duplicate-name, and unbounded-count gaps.
+//
+// The model id is shape-checked only, never resolved against a
+// catalog: the receiver has no static allowlist (an id is
+// proven by the live `models/test` probe), which is the same
+// posture validateModels takes for a stage's model.
 func validateCustomSkills(value json.RawMessage) error {
 	var arr []map[string]json.RawMessage
 	if err := json.Unmarshal(value, &arr); err != nil {
 		return ValidationError{Field: FieldCustomSkills, Message: "not a JSON array of objects: " + err.Error()}
 	}
+	if len(arr) > MaxCustomSkills {
+		return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("%d lenses, max %d", len(arr), MaxCustomSkills)}
+	}
+	seen := make(map[string]int, len(arr))
 	for i, entry := range arr {
-		if _, ok := entry["name"]; !ok {
-			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d missing required key \"name\"", i)}
+		for k := range entry {
+			if !customSkillKeys[k] {
+				return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: unexpected key %q", i, k)}
+			}
 		}
-		var s string
-		if err := json.Unmarshal(entry["name"], &s); err != nil || s == "" {
+		var name string
+		if raw, ok := entry["name"]; !ok {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d missing required key \"name\"", i)}
+		} else if err := json.Unmarshal(raw, &name); err != nil || strings.TrimSpace(name) == "" {
 			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: \"name\" must be a non-empty string", i)}
+		}
+		name = strings.TrimSpace(name)
+		if len(name) > MaxCustomSkillNameChars {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: \"name\" is capped at %d chars", i, MaxCustomSkillNameChars)}
+		}
+		if first, dup := seen[name]; dup {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: duplicate name %q (first seen at element %d)", i, name, first)}
+		}
+		seen[name] = i
+		// The prompt is the lens. Without one the runner skips
+		// the entry entirely (parseCustomSkillsDoc), so a
+		// prompt-less lens is a lens that silently never runs.
+		var prompt string
+		if raw, ok := entry["prompt"]; !ok {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s) missing required key \"prompt\"", i, name)}
+		} else if err := json.Unmarshal(raw, &prompt); err != nil || strings.TrimSpace(prompt) == "" {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s): \"prompt\" must be a non-empty string", i, name)}
+		}
+		if raw, ok := entry["model"]; ok {
+			var model string
+			if err := json.Unmarshal(raw, &model); err != nil || strings.TrimSpace(model) == "" {
+				return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s): \"model\" must be a non-empty string", i, name)}
+			}
+		}
+		if raw, ok := entry["temperature"]; ok {
+			var t float64
+			if err := json.Unmarshal(raw, &t); err != nil || t < 0 || t > 2 {
+				// The same [0, 2] band the runner's agents.yaml
+				// loader enforces (loadAgentSettings).
+				return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s): \"temperature\" must be a number in [0, 2]", i, name)}
+			}
 		}
 	}
 	return nil

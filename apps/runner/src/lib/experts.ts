@@ -62,6 +62,7 @@ import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.
 import type {
   Ctx,
   Classification,
+  CustomLens,
   Deps,
   ExpertFn,
   ExpertResult,
@@ -101,47 +102,75 @@ export function selectSkills(ranked: string[]): string[] {
 // BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
 // dispatchable skill without a file read.
 
-// parseCustomSkillsDoc decodes the custom-skills document:
-// an array of {name, prompt} objects. Returns the skills keyed
-// by name, plus a non-empty `error` string when the document is
-// corrupt or wrong-shaped (the caller logs it; the run continues
-// on the shipped catalog). Duplicate names: last wins. Names are
-// trimmed; empty-name / empty-prompt entries are skipped.
+// parseCustomSkillsDoc decodes the custom-lens document: an
+// array of {name, prompt, model?, temperature?} objects.
+// Returns the lenses keyed by name, plus a non-empty `error`
+// string when the document is corrupt or wrong-shaped (the
+// caller logs it; the run continues on the shipped catalog).
+//
+// Duplicate names: last wins, so the runner and the receiver's
+// v34 normalization agree on which entry survives. Names are
+// trimmed; empty-name / empty-prompt entries are skipped. The
+// skip is a defense in depth, not the rule — the receiver's
+// validateCustomSkills rejects a prompt-less entry on write, and
+// migrateV34 drops any that were stored before that rule.
 export function parseCustomSkillsDoc(
   raw: string | null | undefined,
-): { skills: Record<string, string>; error: string } {
+): { lenses: Record<string, CustomLens>; error: string } {
   if (typeof raw !== "string" || raw.trim() === "") {
-    return { skills: {}, error: "" };
+    return { lenses: {}, error: "" };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { skills: {}, error: "not valid JSON" };
+    return { lenses: {}, error: "not valid JSON" };
   }
   if (!Array.isArray(parsed)) {
-    return { skills: {}, error: "not a JSON array of {name, prompt}" };
+    return { lenses: {}, error: "not a JSON array of {name, prompt}" };
   }
-  const skills: Record<string, string> = {};
+  const lenses: Record<string, CustomLens> = {};
   for (const entry of parsed) {
     if (!entry || typeof entry !== "object") continue;
     const name = (entry as { name?: unknown }).name;
     const prompt = (entry as { prompt?: unknown }).prompt;
     if (typeof name !== "string" || name.trim() === "") continue;
     if (typeof prompt !== "string" || prompt.trim() === "") continue;
-    skills[name.trim()] = prompt;
+    const lens: CustomLens = { name: name.trim(), prompt };
+    // A per-lens override is honored only when it is a usable
+    // scalar. A wrong-typed value falls through to the inherited
+    // setting rather than pinning the call to a broken id — the
+    // receiver validates both, so this only guards a hand-built
+    // BOOP_CUSTOM_SKILLS_JSON.
+    const model = (entry as { model?: unknown }).model;
+    if (typeof model === "string" && model.trim() !== "") {
+      lens.model = model.trim();
+    }
+    const temperature = (entry as { temperature?: unknown }).temperature;
+    if (typeof temperature === "number" && Number.isFinite(temperature) && temperature >= 0 && temperature <= 2) {
+      lens.temperature = temperature;
+    }
+    lenses[lens.name] = lens;
   }
-  return { skills, error: "" };
+  return { lenses, error: "" };
 }
 
 // makeCustomExpert builds an ExpertFn for one tenant custom
-// skill. The system prompt is the shared review contract plus
+// lens. The system prompt is the shared review contract plus
 // the tenant's checklist body — the same shape defaultExpert
-// assembles from the mounted catalog files, so a custom skill
+// assembles from the mounted catalog files, so a custom lens
 // inherits the tiers, voice, and ID scheme. The brief and user
 // prompt reuse the default-expert builders so telemetry shape
 // and severity discipline match the catalog skills.
-export function makeCustomExpert(name: string, body: string): ExpertFn {
+//
+// BOOP-341: the lens's own `model` / `temperature` win over the
+// inherited settings (agents.yaml, then the tenant `models`
+// document) because they are the more specific declaration —
+// the lens names them about itself. Each falls back
+// independently, so pinning only a model leaves the inherited
+// temperature in place.
+export function makeCustomExpert(lens: CustomLens): ExpertFn {
+  const { name, prompt: body, model: lensModel, temperature: lensTemperature } = lens;
   return async (ctx: Ctx, deps: Deps, shared: ExpertShared = {}): Promise<ExpertResult> => {
     const configSrc = deps?.paths?.configSrc || "/home/runner/.config/runner";
     const fs = deps.fs;
@@ -158,9 +187,11 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
     const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
     const expertTools = buildAgentTools(ctx, deps);
     const settings = ctx.agentSettings;
-    const expertModel = (settings ? pickExpertModel(settings, name, ctx) : null)
+    const expertModel = lensModel
+      || (settings ? pickExpertModel(settings, name, ctx) : null)
       || stripOpenRouterPrefix(ctx.openrouterModel);
-    const expertTemperature = settings ? pickExpertTemperature(settings, name) : null;
+    const inheritedTemperature = settings ? pickExpertTemperature(settings, name) : null;
+    const expertTemperature = lensTemperature ?? inheritedTemperature;
     const callResult = await callOpenRouterFn(userPrompt, {
       ...deps,
       model: expertModel,

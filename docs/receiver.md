@@ -669,6 +669,36 @@ fallback when the classifier returns no ranked list. Admin
 override a pool — every named skill must exist in the catalog,
 and a PATCH audits `pr_type_experts.<pr_type>.update`.
 
+**Tenant-authored lenses (BOOP-341).** `tenant_config.custom_skills`
+holds the tenant's own review lenses. The entry shape is
+`{name, prompt}` plus an optional `model` and `temperature`
+(in `[0, 2]`); `name` is capped at 64 chars, the array at 25
+entries, names are unique, and unknown keys are rejected —
+`skill_set`, accepted since BOOP-30 and read by nothing, is gone.
+`prompt` is **required**: the runner has always skipped a
+prompt-less entry, so accepting one produced a lens the tenant
+saw saved that never dispatched. `validateCustomSkills` lives in
+`internal/tenantconfig/fields.go`; the tenant console mirrors it
+in `apps/web-tenant/src/lib/config-schemas.ts`.
+
+Migration v34 normalizes stored documents to this shape before the
+validator enforces it — dropping prompt-less entries, collapsing
+duplicate names last-wins (matching the runner's parse), and
+rebuilding each entry as `{name, prompt}`. Without it a stored row
+holding an entry the stricter validator rejects would 422 on the
+next PATCH, and because a PATCH replaces the array wholesale, that
+locks the tenant out of editing the field at all.
+
+A lens's `model` id is shape-checked only, never resolved against a
+catalog: the receiver has no static allowlist (an id is proven by
+the live `POST .../models/test` probe), the same posture
+`validateModels` takes for a stage's model.
+
+The lenses reach the Job as `BOOP_CUSTOM_SKILLS_JSON`. They count
+against the tenant's dispatch quota alongside the catalog panel —
+the runner caps the whole panel at one number — so they are bounded
+by spend, not only by the 25-entry storage cap.
+
 **Persona assembly (BOOP-48).** `internal/persona` resolves the
 review voice: the `personas` row (seeded from the embedded
 `personas/*.json` fixtures — direct/lighthearted/formal — on first

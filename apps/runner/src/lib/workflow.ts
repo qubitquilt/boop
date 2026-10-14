@@ -1607,14 +1607,13 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
   // BOOP-30: the tenant's default skill set, when the admin
   // configured one, IS the panel — it replaces the classifier's
   // pick. Unknown names are dropped with a log line (a renamed
-  // catalog entry must not fail the run); the set is used
-  // wholesale, without the classifier's MAX_DISPATCH_SKILLS cap,
-  // because an explicit tenant list is an intentional spend
-  // decision. Custom tenant skills ({name, prompt} docs parsed
-  // at boot into ctx.customSkillBodies) join the panel after the
-  // defaults. Empty/absent doc → the classifier pick, unchanged.
+  // catalog entry must not fail the run). Tenant-authored lenses
+  // ({name, prompt} docs parsed at boot into ctx.customLenses)
+  // join the panel after the defaults.
+  // Empty/absent doc → the classifier pick, unchanged.
   let names = pick(state.classification || { type: "unknown", confidence: "low" });
   const skillSetRaw = ctx.defaultSkillSetJson;
+  const customNames = Object.keys(ctx.customLenses || {});
   if (typeof skillSetRaw === "string" && skillSetRaw.trim() !== "") {
     let requested: unknown;
     try {
@@ -1623,7 +1622,6 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
       requested = null;
     }
     if (Array.isArray(requested)) {
-      const customNames = Object.keys(ctx.customSkillBodies || {});
       const known = (n: string) =>
         Boolean(SKILLS[n]) || customNames.includes(n);
       const requestedNames = (requested as unknown[])
@@ -1653,13 +1651,10 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
         reason: "not a JSON array",
       });
     }
-  } else if (Object.keys(ctx.customSkillBodies || {}).length > 0) {
-    // No tenant default set, but custom skills exist: append
+  } else if (customNames.length > 0) {
+    // No tenant default set, but custom lenses exist: append
     // them to the classifier's panel.
-    names = [
-      ...names,
-      ...Object.keys(ctx.customSkillBodies!).filter((n) => !names.includes(n)),
-    ];
+    names = [...names, ...customNames.filter((n) => !names.includes(n))];
   }
   // BOOP-94 decisions 1 and 2. Both read the diff fingerprint, so
 // the read is behind the switches — a run with the decisions off
@@ -1697,6 +1692,32 @@ if (
     }
   }
 }
+  // BOOP-341: authored lenses count against the tenant's tier
+  // quota. Before this, every lens the tenant had ever written
+  // was appended after pickExperts — which is where the ceiling
+  // is applied — so a Solo tenant (quota 3) who authored 10
+  // lenses paid for 13 sequential expert calls per review, and
+  // the only bound on the document was the 64 KB request body.
+  // The whole panel is capped here, catalog and authored
+  // together, so one review costs one predictable number of
+  // expert calls.
+  //
+  // This sits AFTER the BOOP-94 block above on purpose: that
+  // block is what sets the ceiling, so capping first would let a
+  // complexity decision narrow the ceiling with no second pass to
+  // apply it. The bot-bump path returns from inside that block
+  // and is already a zero-expert review, so it never reaches
+  // here.
+  const quota = dispatchCeiling();
+  if (names.length > quota) {
+    const dropped = names.slice(quota);
+    names = names.slice(0, quota);
+    deps.log("dispatch", "panel capped at the tier quota", {
+      ceiling: quota,
+      dispatched: names,
+      dropped,
+    });
+  }
   // BOOP-342: an empty dispatch is not a clean pass. Before the
   // narrate placeholder can read it as "0 findings → approval",
   // synthesize a failed entry so the partial-failure narrative

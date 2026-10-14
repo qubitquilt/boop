@@ -299,3 +299,12 @@ names; a null allow-list means the classifier decides from
 the eligible menu. Custom skills stay on
 `tenant_config.custom_skills` (the "Add custom lens" removal
 in the ticket applies to platform lenses only).
+
+**Custom lenses (BOOP-341).** The same field is now the
+tenant-authored lens surface: `{name, prompt}` plus an optional
+per-lens `model` and `temperature`, with the prompt required and
+the lens count, name length, and unknown keys bounded. The page
+warns when the authored lenses meet the plan's dispatch ceiling,
+because lenses share that ceiling with the catalog panel and
+dispatch last — one review costs one predictable number of
+expert calls.

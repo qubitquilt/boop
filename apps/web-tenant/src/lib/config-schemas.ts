@@ -98,13 +98,48 @@ export const runnerResourcesSchema = z.strictObject({
 });
 export type RunnerResourcesDoc = z.infer<typeof runnerResourcesSchema>;
 
-export const customSkillsSchema = z.array(
-  z.object({
-    name: z.string().trim().min(1, "name is required"),
-    prompt: z.string().optional(),
-    skill_set: z.array(z.string().min(1)).optional(),
-  }),
-);
+/** Mirrors tenantconfig.MaxCustomSkills. */
+export const MAX_CUSTOM_SKILLS = 25;
+/** Mirrors tenantconfig.MaxCustomSkillNameChars. */
+export const MAX_CUSTOM_SKILL_NAME_CHARS = 64;
+
+/**
+ * BOOP-341: one tenant-authored review lens. Mirrors the
+ * receiver's validateCustomSkills entry-for-entry. `prompt` is
+ * required because the runner skips a prompt-less entry — a lens
+ * without one saved with a 200 and never dispatched. `strict()`
+ * is the posture every other object field takes in the receiver,
+ * and `skill_set` (accepted since BOOP-30, read by nothing) is
+ * gone with it.
+ *
+ * `model` / `temperature` are the v2 first-class per-lens
+ * overrides. They win over the tenant's `models` document for
+ * this lens, which stays the fallback.
+ */
+export const customSkillSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "name is required")
+      .max(MAX_CUSTOM_SKILL_NAME_CHARS, `name is capped at ${MAX_CUSTOM_SKILL_NAME_CHARS} chars`),
+    prompt: z.string().trim().min(1, "prompt is required — without one the lens never runs"),
+    model: z.string().trim().min(1, "model cannot be blank").optional(),
+    temperature: z
+      .number()
+      .min(0, "temperature cannot be below 0")
+      .max(2, "temperature cannot be above 2")
+      .optional(),
+  })
+  .strict();
+
+export const customSkillsSchema = z
+  .array(customSkillSchema)
+  .max(MAX_CUSTOM_SKILLS, `at most ${MAX_CUSTOM_SKILLS} lenses`)
+  .refine((rows) => new Set(rows.map((r) => r.name)).size === rows.length, {
+    message: "each lens name may appear at most once",
+  });
+export type CustomSkillDoc = z.infer<typeof customSkillSchema>;
 export type CustomSkillsDoc = z.infer<typeof customSkillsSchema>;
 
 /** The stage rows the models screen renders (BOOP-39 D6). */

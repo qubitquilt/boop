@@ -448,7 +448,10 @@ func TestAdminAPI_ConfigOverride(t *testing.T) {
 	}
 
 	// Distinct audit tag vs the tenant-side update action.
-	if _, err := st.PatchTenantConfigField(ctx, "acme", store.TenantConfigField("custom_skills"), json.RawMessage(`[{"name":"x","path":"./x"}]`), "github:4242", "10.0.0.1"); err != nil {
+	// BOOP-341 tightened the custom_skills entry shape, so this
+	// fixture is a v2 lens: a prompt is required and unknown keys
+	// are rejected.
+	if _, err := st.PatchTenantConfigField(ctx, "acme", store.TenantConfigField("custom_skills"), json.RawMessage(`[{"name":"x","prompt":"p"}]`), "github:4242", "10.0.0.1"); err != nil {
 		t.Fatalf("tenant-side patch: %v", err)
 	}
 	events, err := st.ListAuditEvents(ctx, 10)

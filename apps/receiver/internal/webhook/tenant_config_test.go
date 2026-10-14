@@ -154,7 +154,7 @@ func TestConfigPatch_AuditActorPrefixFollowsTheCookie(t *testing.T) {
 
 	resp := doAdminReq(t, srv, http.MethodPatch,
 		"/api/admin/tenants/acme/config/custom_skills", adminTok,
-		`{"doc":[{"name":"x","path":"./x"}],"override_reason":"pinpointing the regression"}`)
+		`{"doc":[{"name":"x","prompt":"p"}],"override_reason":"pinpointing the regression"}`)
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()

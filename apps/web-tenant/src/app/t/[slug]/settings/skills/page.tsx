@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, use } from "react";
-import { customSkillsSchema, type CustomSkillsDoc } from "@/lib/config-schemas";
+import { customSkillsSchema, MAX_CUSTOM_SKILLS, type CustomSkillDoc, type CustomSkillsDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
@@ -11,7 +11,8 @@ import { BoopApiError, tenantApi } from "@/lib/client-api";
  * custom_skills (D1). Catalog rows come from /api/skills
  * (the same source the runner's ConfigMap mounts render
  * from); toggling PATCHes default_skill_set. Custom skills
- * are {name, prompt} docs added into custom_skills.
+ * are the tenant-authored lenses of BOOP-341: {name, prompt}
+ * plus an optional per-lens model / temperature.
  */
 
 const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "1.5rem", maxWidth: 760 };
@@ -48,6 +49,13 @@ const input: React.CSSProperties = {
 const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
+const warn: React.CSSProperties = {
+  color: "var(--boop-status-failed-fg, #a02020)",
+  fontSize: "0.875rem",
+  border: "1px solid var(--boop-color-border)",
+  borderRadius: "var(--boop-radius-sm, 4px)",
+  padding: "0.5rem 0.7rem",
+};
 
 type Skill = {
   name: string;
@@ -70,6 +78,12 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   const [customs, setCustoms] = useState<CustomSkillsDoc>([]);
   const [newName, setNewName] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
+  // BOOP-341: blank means "inherit" — the lens falls back to the
+  // tenant's models document and then the runner default.
+  const [newModel, setNewModel] = useState("");
+  const [newTemperature, setNewTemperature] = useState("");
+  // Per-lens edit buffer, keyed by lens name. Absent = no pending edit.
+  const [edits, setEdits] = useState<Record<string, CustomSkillDoc>>({});
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -124,38 +138,85 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     await patchSkillSet(nextList);
   }
 
-  async function addCustom() {
-    const doc = [...customs, { name: newName.trim(), prompt: newPrompt }];
+  // BOOP-341: a lens is {name, prompt} plus an optional model /
+  // temperature. The blank model/temperature inputs mean "inherit",
+  // so they are omitted from the document rather than sent as "".
+  function lensFrom(name: string, prompt: string, model: string, temperature: string): CustomSkillDoc {
+    const lens: CustomSkillDoc = { name: name.trim(), prompt: prompt.trim() };
+    if (model.trim() !== "") lens.model = model.trim();
+    const t = Number(temperature);
+    if (temperature.trim() !== "" && Number.isFinite(t)) lens.temperature = t;
+    return lens;
+  }
+
+  // One PATCH path for every write below: validate the whole array
+  // (a PATCH replaces it wholesale, so a bad row anywhere fails the
+  // whole save) and only then update local state.
+  async function saveLenses(doc: CustomSkillsDoc, okText: string) {
     const parsed = customSkillsSchema.safeParse(doc);
     if (!parsed.success) {
       setStatus({ kind: "err", text: parsed.error.issues.map((i) => i.message).join("; ") });
-      return;
+      return false;
     }
     setStatus(null);
     try {
       await tenantApi().patchTenantConfigField(slug, "custom_skills", parsed.data);
-      setCustoms(doc);
-      setNewName("");
-      setNewPrompt("");
-      setStatus({ kind: "ok", text: "Custom skill saved." });
+      setCustoms(parsed.data);
+      setStatus({ kind: "ok", text: okText });
+      return true;
     } catch (e) {
       setStatus({ kind: "err", text: e instanceof BoopApiError ? `save failed (${e.status})` : String(e) });
+      return false;
     }
   }
 
+  async function addCustom() {
+    const ok = await saveLenses(
+      [...customs, lensFrom(newName, newPrompt, newModel, newTemperature)],
+      "Lens saved.",
+    );
+    if (!ok) return;
+    setNewName("");
+    setNewPrompt("");
+    setNewModel("");
+    setNewTemperature("");
+  }
+
   async function removeCustom(name: string) {
-    const doc = customs.filter((c) => c.name !== name);
-    try {
-      await tenantApi().patchTenantConfigField(slug, "custom_skills", doc);
-      setCustoms(doc);
-    } catch (e) {
-      setStatus({ kind: "err", text: e instanceof BoopApiError ? `save failed (${e.status})` : String(e) });
+    await saveLenses(customs.filter((c) => c.name !== name), `Removed ${name}.`);
+    setEdits((prev) => {
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+  }
+
+  async function saveEdit(name: string) {
+    const edit = edits[name];
+    if (!edit) return;
+    const next = customs.map((c) => (c.name === name ? edit : c));
+    if (await saveLenses(next, `Saved ${name}.`)) {
+      setEdits((prev) => {
+        const rest = { ...prev };
+        delete rest[name];
+        return rest;
+      });
     }
   }
+
+  const editOf = (lens: CustomSkillDoc): CustomSkillDoc => edits[lens.name] ?? lens;
+  const temperatureText = (lens: CustomSkillDoc) =>
+    typeof lens.temperature === "number" ? String(lens.temperature) : "";
 
   const activeCount = allowList === null ? resolved.length : allowList.length;
   const isEnabled = (name: string) =>
     allowList === null ? true : allowList.includes(name);
+  // BOOP-341: authored lenses share the tenant's dispatch quota
+  // with the catalog panel, and the runner dispatches the panel in
+  // order — defaults first, then lenses in the order listed. Say so
+  // plainly rather than letting a tenant wonder why their lens
+  // stopped running.
+  const overCeiling = quota > 0 && customs.length >= quota;
 
   return (
     <div style={page}>
@@ -185,29 +246,108 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
       </div>
 
       <div>
-        <h3 style={{ margin: "0 0 0.25rem" }}>Custom skills</h3>
+        <h3 style={{ margin: "0 0 0.25rem" }}>Custom lenses</h3>
         <p style={{ ...muted, margin: "0 0 0.75rem" }}>
-          Prompt-document overrides added to the dispatch pool. A name is required; the prompt rides to the Job verbatim.
+          Your own review lenses. The prompt is the lens checklist and rides to the Job verbatim — it is required,
+          because a lens with no prompt never runs. A model or temperature left blank inherits the runner default.
         </p>
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: 560 }}>
-          {customs.map((c) => (
-            <div key={c.name} style={{ ...item, justifyContent: "space-between" }}>
-              <span>
-                <strong>{c.name}</strong>
-                {c.prompt ? <div style={muted}>{c.prompt.slice(0, 80)}{c.prompt.length > 80 ? "…" : ""}</div> : null}
-              </span>
-              <button style={button} onClick={() => void removeCustom(c.name)}>
-                Remove
-              </button>
-            </div>
-          ))}
-          <div style={{ display: "grid", gridTemplateColumns: "180px minmax(0, 1fr) auto", gap: "0.5rem" }}>
-            <input style={input} placeholder="skill name" value={newName} onChange={(e) => setNewName(e.target.value)} />
-            <input style={input} placeholder="prompt (optional)" value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} />
+        {overCeiling ? (
+          <p style={{ ...warn, margin: "0 0 0.75rem" }}>
+            {plan} dispatches at most {quota} lenses per review. Your lenses share that ceiling with the catalog
+            skills above and are dispatched last, so lenses past position {quota} will not run.
+          </p>
+        ) : null}
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: 720 }}>
+          {customs.map((c) => {
+            const draft = editOf(c);
+            const dirty = draft !== c;
+            return (
+              <div
+                key={c.name}
+                style={{ ...item, flexDirection: "column", alignItems: "stretch", gap: "0.4rem" }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "0.5rem" }}>
+                  <span>
+                    <strong>{c.name}</strong>
+                    <div style={muted}>
+                      {c.prompt.slice(0, 120)}
+                      {c.prompt.length > 120 ? "…" : ""}
+                    </div>
+                  </span>
+                  <div style={{ display: "flex", gap: "0.35rem", flexShrink: 0 }}>
+                    {dirty ? (
+                      <button style={buttonPrimary} onClick={() => void saveEdit(c.name)}>
+                        Save
+                      </button>
+                    ) : null}
+                    <button style={button} onClick={() => void removeCustom(c.name)}>
+                      Remove
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7rem", gap: "0.5rem" }}>
+                  <input
+                    style={input}
+                    placeholder="model (blank = inherit)"
+                    value={draft.model ?? ""}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setEdits((prev) => {
+                        const next = { ...prev };
+                        const base = prev[c.name] ?? c;
+                        next[c.name] = v.trim() === "" ? { ...base, model: undefined } : { ...base, model: v };
+                        return next;
+                      });
+                    }}
+                  />
+                  <input
+                    style={input}
+                    inputMode="decimal"
+                    placeholder="temp 0–2"
+                    value={temperatureText(draft)}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setEdits((prev) => {
+                        const next = { ...prev };
+                        const base = prev[c.name] ?? c;
+                        const t = Number(raw);
+                        next[c.name] =
+                          raw.trim() === "" || !Number.isFinite(t)
+                            ? { ...base, temperature: undefined }
+                            : { ...base, temperature: t };
+                        return next;
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+          <div style={{ display: "grid", gridTemplateColumns: "180px minmax(0, 1fr)", gap: "0.5rem" }}>
+            <input style={input} placeholder="lens name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+            <input style={input} placeholder="prompt (required)" value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7rem auto", gap: "0.5rem" }}>
+            <input
+              style={input}
+              placeholder="model (blank = inherit)"
+              value={newModel}
+              onChange={(e) => setNewModel(e.target.value)}
+            />
+            <input
+              style={input}
+              inputMode="decimal"
+              placeholder="temp 0–2"
+              value={newTemperature}
+              onChange={(e) => setNewTemperature(e.target.value)}
+            />
             <button style={buttonPrimary} onClick={() => void addCustom()}>
               Add
             </button>
           </div>
+          <p style={muted}>
+            {customs.length} of {MAX_CUSTOM_SKILLS} lenses authored.
+          </p>
         </div>
       </div>
 
