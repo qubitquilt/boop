@@ -20,7 +20,7 @@
     "react-dom": "^18.3.1 || ^19.0.0"
   },
   "dependencies": {
-    "zod": "^4.6.5"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@boop/api-client": "workspace:*",
