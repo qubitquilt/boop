@@ -26,18 +26,28 @@ second deep-dive pass (BOOP-456..470).
 - **One parallel track.** Two workstreams are safe in parallel only
   when they share no files; this plan allows exactly one.
 
-## Wave 0 — decisions (before code)
+## Wave 0 — decisions
 
-No code. Resolve and record on epic BOO-296.
+Recorded 2026-10-14 on epic BOO-296 (decision-log comment). No code yet.
 
-- **Auto-fix interaction** — BOOP-444, BOOP-461, BOOP-470.
-- **Memory governance** — BOOP-464, BOOP-465, BOOP-466.
-- **New surfaces and scope** — BOOP-451 (multi-platform),
-  BOOP-452 (merge gating), BOOP-453 (SARIF), BOOP-454 (query/scan),
-  BOOP-455 (ticket compliance), BOOP-467 (verified handoff),
-  BOOP-468 (cross-repo), BOOP-469 (depth tiers).
-- **The pricing workstream** — the flat, no-seat, BYOK ladder from the
-  earlier positioning plan (separate epic).
+- **Auto-fix interaction** — BOOP-444 opt-in, write-gated; `auto_fix`
+  stays off by default. BOOP-461 yes (fix instruction blocks).
+  BOOP-470 no HITL gate; parked.
+- **Memory governance** — BOOP-464/465/466 yes, build the PR-history
+  substrate; mined rules require human approval; learned data is
+  per-tenant isolated and owner-controlled.
+- **New surfaces and scope** — BOOP-451 GitHub-first, clean seams
+  (refactor only, no new provider this horizon). BOOP-452 neutral
+  status check, never approves or blocks. BOOP-453 SARIF only.
+  BOOP-467 confirmed. BOOP-454, BOOP-455, and BOOP-468 parked or
+  deferred this wave.
+- **Depth + pricing** — BOOP-469 yes: auto-selected depth tied to the
+  ladder. Pricing: proceed with the flat, no-seat, BYOK-unlimited plus
+  bundled-allowance ladder (separate pricing epic; numbers
+  re-validated against `/api/stats` before publishing).
+
+**Tier 3 in scope:** 451, 452, 453, 464, 465, 466, 467, 469.
+**Tier 3 parked:** 454, 455, 468, 470.
 
 ## Wave 1 — finding fact-base (serial, first)
 

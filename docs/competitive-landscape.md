@@ -950,7 +950,9 @@ Grouped by leverage. Each item maps to a BOO ticket under epic BOOP-436.
 ## 14. Product decisions required
 
 These cross the "settle with the maintainer before code" line in the
-root `AGENTS.md`. They are questions, not tickets.
+root `AGENTS.md`. They are questions, not tickets. Decisions for the
+current wave were recorded 2026-10-14 on epic BOO-296 (decision-log
+comment); see that log for the resolved posture.
 
 1. **Merge gating (BOOP-452).** BoopPr today deliberately does not
    approve or block a merge. A neutral "BoopPr reviewed / failed"
