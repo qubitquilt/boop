@@ -88,6 +88,7 @@ import {
   gitEnvNoLfs,
 } from "./repo-cache.ts";
 import { collectPreflight, formatPreflight } from "./status.ts";
+import { renderPreviewTable, runSelection } from "../src/lib/selection.ts";
 import {
   inspectPreviousRun,
   applyResume,
@@ -173,6 +174,7 @@ function parseArgs(argv: string[]): {
   workdir: string | null;
   mode: ReviewMode;
   rerun: RerunMode | null;
+  preview: boolean;
   help: boolean;
 } {
   const out: ReturnType<typeof parseArgs> = {
@@ -182,12 +184,15 @@ function parseArgs(argv: string[]): {
     workdir: null,
     mode: "local",
     rerun: null,
+    preview: false,
     help: false,
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") {
       out.help = true;
+    } else if (a === "--preview") {
+      out.preview = true;
     } else if (a === "--out") {
       out.outDir = argv[++i] || null;
     } else if (a === "--model") {
@@ -228,6 +233,10 @@ Options:
                    failures and decides which experts to re-run
   --rerun-full     crash recovery bypass: wipe workdir + output and
                    start this review from scratch
+  --preview        dry run: clone the PR, run the deterministic file
+                   selector, print one line per changed file with its
+                   will-review decision and reason, then exit. No LLM
+                   call, no artifact, nothing posted.
   --help, -h       show this help
 
 Paths:
@@ -448,6 +457,33 @@ async function main() {
       console.error("[review] no installation token available; aborting.");
       process.exit(2);
     }
+  }
+
+  // BOOP-297: `--preview` is a deterministic dry run. It reuses the
+  // exact selector the review pipeline runs (runSelection), so the
+  // preview and the real run cannot drift. No LLM call, no artifact,
+  // nothing posted — just the per-file will-review decision and reason.
+  if (args.preview) {
+    const ranges = baseSha
+      ? [`${baseSha}...${headSha}`, `${baseSha}..${headSha}`]
+      : [`${baseRef}...${headSha}`, `${baseRef}..${headSha}`];
+    const result = await runSelection({
+      execFile,
+      fs: fs as unknown as import("../src/types.ts").FsLike,
+      repoDir,
+      ranges,
+      env: process.env,
+      errlog: (stage, msg, extra) =>
+        console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
+    });
+    if (result.decisions.length === 0) {
+      console.error(
+        `[review] selection resolved no changed files over ${ranges.join(", ")}; check the clone.`,
+      );
+      process.exit(1);
+    }
+    console.log(renderPreviewTable(result));
+    process.exit(0);
   }
 
   // Copy the skill mount into place.

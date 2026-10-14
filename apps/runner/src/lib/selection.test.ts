@@ -1,0 +1,346 @@
+// BOOP-297: deterministic file selection tests.
+//
+// The selector is a pure function, so most of this file pins the
+// ordering contract and the two invariants the ticket calls
+// load-bearing: secrets are never re-admitted by an include, and a
+// deleted file is never dispatched. The collector and rule-loader
+// tests use the same fake-execFile / fake-fs shape the other lib tests
+// use, so no real git or disk is touched.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  DEFAULT_MAX_LINES_PER_FILE,
+  collectSelectionInputs,
+  expandBraces,
+  globToRegExp,
+  loadReviewRules,
+  matchGlobs,
+  renderPreviewTable,
+  renderSelectionBlock,
+  renderSelectionFooter,
+  runSelection,
+  selectFiles,
+  type SelectionInput,
+  type SelectionOptions,
+} from "./selection.ts";
+import type { ExecFileLike, FsLike } from "../types.ts";
+
+function input(path: string, extra: Partial<SelectionInput> = {}): SelectionInput {
+  return { path, added: 1, deleted: 0, binary: false, status: "M", ...extra };
+}
+
+const NO_RULES: SelectionOptions = { include: [], exclude: [] };
+
+test("review: a normal source file is reviewed", () => {
+  const [d] = selectFiles([input("src/app.ts")], NO_RULES);
+  assert.equal(d!.willReview, true);
+  assert.equal(d!.reason, "review");
+});
+
+test("binary beats every later gate", () => {
+  const [d] = selectFiles(
+    [input("node_modules/x/logo.png", { binary: true })],
+    NO_RULES,
+  );
+  assert.equal(d!.reason, "binary");
+  assert.equal(d!.willReview, false);
+});
+
+test("secret path is never re-admitted by a user include", () => {
+  const rules: SelectionOptions = { include: [".env*", "**/*.pem"], exclude: [] };
+  const [env] = selectFiles([input(".env.production")], rules);
+  const [pem] = selectFiles([input("certs/server.pem")], rules);
+  assert.equal(env!.reason, "secret");
+  assert.equal(env!.willReview, false);
+  assert.equal(pem!.reason, "secret");
+  assert.equal(pem!.willReview, false);
+});
+
+test("user_exclude wins over user_include", () => {
+  const rules: SelectionOptions = {
+    include: ["src/**"],
+    exclude: ["src/generated/**"],
+  };
+  const [d] = selectFiles([input("src/generated/x.ts")], rules);
+  assert.equal(d!.reason, "user_exclude");
+});
+
+test("user_include bypasses unsupported_ext and default_exclude", () => {
+  const rules: SelectionOptions = {
+    include: ["assets/logo.bin", "dist/keep.js"],
+    exclude: [],
+  };
+  const [bin] = selectFiles([input("assets/logo.bin")], rules);
+  const [dist] = selectFiles([input("dist/keep.js")], rules);
+  assert.equal(bin!.reason, "user_include");
+  assert.equal(bin!.willReview, true);
+  assert.equal(dist!.reason, "user_include");
+  assert.equal(dist!.willReview, true);
+});
+
+test("deleted outranks an explicit include (nothing new to review)", () => {
+  const rules: SelectionOptions = { include: ["src/old.ts"], exclude: [] };
+  const [d] = selectFiles([input("src/old.ts", { status: "D" })], rules);
+  assert.equal(d!.reason, "deleted");
+  assert.equal(d!.willReview, false);
+});
+
+test("unsupported extension is dropped", () => {
+  const [d] = selectFiles([input("assets/thing.bin")], NO_RULES);
+  assert.equal(d!.reason, "unsupported_ext");
+});
+
+test("default excludes cover generated, vendored, snapshots, and lockfiles", () => {
+  const cases = [
+    "dist/app.min.js",
+    "package-lock.json",
+    "vendor/lib/x.go",
+    "src/__snapshots__/a.js",
+    "repo/fixtures/data.json",
+    "coverage/index.html",
+  ];
+  for (const p of cases) {
+    const [d] = selectFiles([input(p)], NO_RULES);
+    assert.equal(d!.willReview, false, `${p} should be excluded`);
+    assert.equal(d!.reason, "default_exclude", `${p} reason`);
+  }
+  // An unsupported extension is dropped before the default globs run, so
+  // a `.snap` reports unsupported_ext rather than default_exclude. Either
+  // way it is not reviewed.
+  const [snap] = selectFiles([input("src/__snapshots__/a.snap")], NO_RULES);
+  assert.equal(snap!.willReview, false);
+});
+
+test("tests are NOT default-excluded (the test lens keeps working)", () => {
+  for (const p of ["src/app.test.ts", "internal/store/store_test.go", "spec/x_spec.rb"]) {
+    const [d] = selectFiles([input(p)], NO_RULES);
+    assert.equal(d!.willReview, true, `${p} should be reviewed`);
+    assert.equal(d!.reason, "review");
+  }
+});
+
+test("too_large gates a diff over the line ceiling", () => {
+  const [big] = selectFiles(
+    [input("src/huge.go", { added: DEFAULT_MAX_LINES_PER_FILE, deleted: 1 })],
+    NO_RULES,
+  );
+  assert.equal(big!.reason, "too_large");
+  const [ok] = selectFiles(
+    [input("src/ok.go", { added: DEFAULT_MAX_LINES_PER_FILE })],
+    NO_RULES,
+  );
+  assert.equal(ok!.willReview, true);
+});
+
+test("custom maxLinesPerFile is honoured", () => {
+  const [d] = selectFiles(
+    [input("src/x.ts", { added: 10 })],
+    { include: [], exclude: [], maxLinesPerFile: 5 },
+  );
+  assert.equal(d!.reason, "too_large");
+});
+
+test("expandBraces expands a single group recursively", () => {
+  assert.deepEqual(expandBraces("*.{ts,tsx}"), ["*.ts", "*.tsx"]);
+  assert.deepEqual(expandBraces("a/{b,c}/d"), ["a/b/d", "a/c/d"]);
+  assert.deepEqual(expandBraces("plain"), ["plain"]);
+});
+
+test("globToRegExp: globstar matches zero or more directories", () => {
+  const re = globToRegExp("**/fixtures/**");
+  assert.equal(re.test("fixtures/a.json"), true);
+  assert.equal(re.test("src/fixtures/a.json"), true);
+  assert.equal(re.test("src/other/a.json"), false);
+});
+
+test("globToRegExp: a bare glob matches at any depth", () => {
+  const re = globToRegExp("*.lock");
+  assert.equal(re.test("Cargo.lock"), true);
+  assert.equal(re.test("sub/dir/Cargo.lock"), true);
+  assert.equal(re.test("sub/dir/Cargo.txt"), false);
+});
+
+test("globToRegExp is case-insensitive", () => {
+  assert.equal(globToRegExp("*.min.js").test("App.MIN.JS"), true);
+});
+
+test("matchGlobs returns the matched glob for the footer detail", () => {
+  assert.equal(matchGlobs("dist/x.js", ["dist/**"]), "dist/**");
+  assert.equal(matchGlobs("src/x.ts", ["dist/**"]), null);
+});
+
+// --- collection ---------------------------------------------------------
+
+const execScript = (script: Record<string, string>): ExecFileLike =>
+  (async (cmd: string, args: string[]) => {
+    const key = `${cmd} ${args.join(" ")}`;
+    const out = script[key];
+    if (out === undefined) return { stdout: "", stderr: "not mocked", exitCode: 128 };
+    return { stdout: out, stderr: "", exitCode: 0 };
+  }) as ExecFileLike;
+
+const NUMSTAT_KEY =
+  "git -c core.quotePath=false diff --no-renames --numstat base...head";
+const NAMESTATUS_KEY =
+  "git -c core.quotePath=false diff --no-renames --name-status base...head";
+
+test("collectSelectionInputs parses numstat + name-status and marks binary", async () => {
+  const execFile = execScript({
+    [NUMSTAT_KEY]: "3\t1\tsrc/app.ts\n-\t-\tassets/logo.png\n0\t4\tsrc/old.ts\n",
+    [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tassets/logo.png\nD\tsrc/old.ts\n",
+  });
+  const { range, inputs } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  assert.equal(range, "base...head");
+  const byPath = Object.fromEntries(inputs.map((i) => [i.path, i]));
+  assert.deepEqual(byPath["src/app.ts"], {
+    path: "src/app.ts", added: 3, deleted: 1, binary: false, status: "M",
+  });
+  assert.equal(byPath["assets/logo.png"]!.binary, true);
+  assert.equal(byPath["src/old.ts"]!.status, "D");
+  assert.equal(byPath["src/old.ts"]!.deleted, 4);
+});
+
+test("collectSelectionInputs falls back to the next candidate range", async () => {
+  const execFile = execScript({
+    "git -c core.quotePath=false diff --no-renames --numstat base..head":
+      "1\t0\tsrc/a.ts\n",
+    "git -c core.quotePath=false diff --no-renames --name-status base..head":
+      "A\tsrc/a.ts\n",
+  });
+  const { range, inputs } = await collectSelectionInputs(execFile, "/repo", [
+    "base...head",
+    "base..head",
+  ]);
+  assert.equal(range, "base..head");
+  assert.equal(inputs.length, 1);
+});
+
+test("collectSelectionInputs returns [] when every range fails", async () => {
+  const execFile = execScript({});
+  const { inputs } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  assert.deepEqual(inputs, []);
+});
+
+// --- rule loading -------------------------------------------------------
+
+function fsWithFiles(files: Record<string, string>): FsLike {
+  return {
+    readFile: async (p: string) => {
+      if (p in files) return files[p]!;
+      const err = new Error("ENOENT") as Error & { code?: string };
+      err.code = "ENOENT";
+      throw err;
+    },
+  } as unknown as FsLike;
+}
+
+test("loadReviewRules reads .boop/review.yaml include/exclude", async () => {
+  const fs = fsWithFiles({
+    "/repo/.boop/review.yaml":
+      'version: 1\ninclude:\n  - "src/legacy/**"\nexclude:\n  - "*.min.js"\nmax_lines_per_file: 42\n',
+  });
+  const rules = await loadReviewRules(fs, "/repo", {});
+  assert.deepEqual(rules.include, ["src/legacy/**"]);
+  assert.deepEqual(rules.exclude, ["*.min.js"]);
+  assert.equal(rules.maxLinesPerFile, 42);
+});
+
+test("loadReviewRules: env override replaces the file lists", async () => {
+  const fs = fsWithFiles({
+    "/repo/.boop/review.yaml": 'include:\n  - "from/file"\nexclude:\n  - "x"\n',
+  });
+  const rules = await loadReviewRules(fs, "/repo", {
+    BOOP_REVIEW_INCLUDE: "a/**",
+    BOOP_REVIEW_EXCLUDE: "",
+  });
+  assert.deepEqual(rules.include, ["a/**"]);
+  assert.deepEqual(rules.exclude, []);
+});
+
+test("loadReviewRules: a missing file is normal, a corrupt one is ignored", async () => {
+  const missing = await loadReviewRules(fsWithFiles({}), "/repo", {});
+  assert.deepEqual(missing.include, []);
+  const corrupt = await loadReviewRules(
+    fsWithFiles({ "/repo/.boop/review.yaml": ":::not yaml::: {" }),
+    "/repo",
+    {},
+  );
+  assert.deepEqual(corrupt.include, []);
+});
+
+// --- runSelection + rendering -------------------------------------------
+
+test("runSelection end-to-end classifies and separates reviewed from excluded", async () => {
+  const execFile = execScript({
+    [NUMSTAT_KEY]: "2\t0\tsrc/app.ts\n-\t-\tlogo.png\n3\t0\tdist/bundle.js\n",
+    [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tlogo.png\nM\tdist/bundle.js\n",
+  });
+  const result = await runSelection({
+    execFile,
+    fs: fsWithFiles({}),
+    repoDir: "/repo",
+    ranges: "base...head",
+    env: {},
+  });
+  assert.deepEqual(result.reviewed, ["src/app.ts"]);
+  assert.deepEqual(result.excluded.map((d) => d.path).sort(), ["dist/bundle.js", "logo.png"]);
+});
+
+test("renderSelectionFooter names skipped files and why, and is empty when nothing skipped", async () => {
+  const execFile = execScript({
+    [NUMSTAT_KEY]: "1\t0\tsrc/app.ts\n",
+    [NAMESTATUS_KEY]: "M\tsrc/app.ts\n",
+  });
+  const result = await runSelection({
+    execFile, fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+  });
+  assert.equal(renderSelectionFooter(result), "");
+
+  const withSkip = {
+    ...result,
+    decisions: [...result.decisions, selectFiles([input("dist/x.js")], NO_RULES)[0]!],
+    excluded: selectFiles([input("dist/x.js")], NO_RULES),
+  };
+  const footer = renderSelectionFooter(withSkip);
+  assert.match(footer, /Coverage:/);
+  assert.match(footer, /dist\/x\.js/);
+  assert.match(footer, /default-excluded/);
+});
+
+test("renderPreviewTable marks each file and summarises the count", async () => {
+  const execFile = execScript({
+    [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n-\t-\tbin.dat\n",
+    [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tbin.dat\n",
+  });
+  const result = await runSelection({
+    execFile, fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+  });
+  const out = renderPreviewTable(result);
+  assert.match(out, /\[x\] src\/a\.ts/);
+  assert.match(out, /\[ \] bin\.dat/);
+  assert.match(out, /1 of 2 files will be reviewed/);
+});
+
+test("renderSelectionBlock tells the model when everything was excluded", () => {
+  const decisions = selectFiles([input("dist/x.js"), input("bin.dat")], NO_RULES);
+  const result = { range: "r", decisions, reviewed: [], excluded: decisions };
+  const block = renderSelectionBlock(result);
+  assert.match(block, /All 2 changed files were skipped/);
+  assert.match(block, /Report no findings/);
+});
+
+test("renderSelectionBlock lists reviewed files and notes skipped ones", async () => {
+  const execFile = execScript({
+    [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n1\t0\tdist/x.js\n",
+    [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tdist/x.js\n",
+  });
+  const result = await runSelection({
+    execFile, fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+  });
+  const block = renderSelectionBlock(result);
+  assert.match(block, /## Review scope/);
+  assert.match(block, /- src\/a\.ts/);
+  assert.doesNotMatch(block, /- dist\/x\.js/);
+  assert.match(block, /1 other changed file was skipped/);
+});

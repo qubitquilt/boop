@@ -24,12 +24,16 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 11-sub-stage workflow
+The `sniff` macro-stage walks this 12-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-pr-narrative → walkthrough → classify → dispatch → gather →
+select → pr-narrative → walkthrough → classify → dispatch → gather →
 kill-filter → prior-findings → meta-review → narrate →
 ste-lint-mechanical → ste-lint-polisher.
+
+`select` (BOOP-297) is the deterministic file-selection gate; it
+runs before any LLM call, so a vendored bundle or a lockfile never
+reaches a model. See [Deterministic file selection](#deterministic-file-selection-boop-297).
 
 `pr-narrative` (BOOP-PR-META, PR grounding narrative) reads its
 prior context from one of two sources. Local runs read the meta
@@ -142,6 +146,52 @@ Three pieces shape the multi-expert dispatch:
   crashed run leaves exactly one dangling row as evidence
   instead of a silent gap.
 
+### Deterministic file selection (BOOP-297)
+
+The `select` sub-stage decides, per changed file, whether the review
+covers it — before any LLM call. `lib/selection.ts` holds the pure
+`selectFiles(inputs, options)` function; the stage collects the diff
+metadata and renders the result. The same function backs the local
+`bun run review --preview` dry run, so the preview and the review
+cannot drift.
+
+The reasons are ordered, first match wins:
+
+binary → `secret` → `user_exclude` → `user_include` (a bypass that
+returns review) → `unsupported_ext` → `default_exclude`, then the two
+post-gates `deleted` and `too_large`.
+
+- **secret paths are never re-admitted**, not even by a user include
+  rule — that is the one ordering the file's tests pin hardest.
+- **default excludes** cover generated code, derived/lock files,
+  snapshots and fixtures, vendored dependencies, and build-output
+  caches. Tests are deliberately **not** excluded (BoopPr dispatches a
+  test lens); `build/` and `bin/` are kept out too, because they often
+  hold hand-written sources. See `DEFAULT_EXCLUDE_GLOBS`.
+- **deleted** files are kept for context but never dispatched; they
+  have no new-side content. **too_large** gates a file whose diff line
+  count exceeds `max_lines_per_file` (default
+  `DEFAULT_MAX_LINES_PER_FILE`, 1500).
+
+Rules come from `<repoDir>/.boop/review.yaml` (a flat `include:` /
+`exclude:` mapping, plus an optional `max_lines_per_file`), overridden
+by `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE` when those env vars
+are set. An include bypasses the default gates but never the secret
+gate. A deleted file is never dispatched, not even when included.
+
+The scope is a **prompt signal, not a tool restriction**: the
+`reviewScopeBlock` (`ctx.reviewScopeBlock`) tells the walkthrough,
+experts, and narrator which files are in scope and that the rest were
+skipped; the `git_diff` tool can still read anything. The summary
+carries a mechanical **coverage footer** naming every skipped file and
+its reason, appended by the summary stage so it survives the
+placeholder and polisher paths.
+
+The stage is **fail-soft**: a collector error, an empty diff, or a
+corrupt `review.yaml` leaves `state.selection` unset, which means the
+whole diff is in scope — the pre-BOOP-297 behaviour. A selector bug
+must never be able to erase a review.
+
 ## File layout
 
 ```
@@ -162,6 +212,7 @@ apps/runner/
 │       ├── autofix.ts              # BOOP-160 the fixer agent loop (select → caches → edit/verify → bounds)
 │       ├── lfs.ts                  # BOOP-7 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-8 .boop/setup.yaml manifest load + run, <available-tests> renderer
+│       ├── selection.ts            # BOOP-297 pure file selector + collector + review.yaml rules + preview/footer renderers
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
@@ -326,6 +377,8 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_SENDER_LOGIN` | Job template | GitHub login of the issue_comment triggerer; rendered as "Triggered by @user". |
 | `BOOP_PARENT_RUN_ID` | Job template | Set on re-runs; feeds the prompt's PRIOR_RUN_CONTEXT block. |
 | `BOOP_DISPATCH_SNAPSHOT_PATH` | Job template | Q3 2026 in-flight dispatch snapshot (`expert-progress.json`); production points it at a Job-local path. |
+| `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE` | Job template (BOOP-297) | Comma- or newline-separated globs that override the repo's `.boop/review.yaml` include/exclude lists for this run. The include is a bypass (it re-admits a default-excluded or unsupported-extension file) but never re-admits a secret path. Set either to the empty string to clear the repo's list. |
+| `BOOP_SELECT_MAX_LINES` | Job template (BOOP-297) | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped. |
 | `BOOP_INIT_MODE` | Job template | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review). |
 | `BOOP_DEBUG` | Job template | Verbose/debug surfaces (e.g. reasoning capture in artifacts). |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` | Job template | App identity headers on every OpenRouter call; empty values are dropped. |
@@ -338,7 +391,7 @@ sets all of them; if a value is missing the Job fails to start.
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
-`sniff` stage walks the 11-sub-stage review sub-workflow listed
+`sniff` stage walks the 12-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
 stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
@@ -353,8 +406,8 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — pr-narrative → walkthrough → classify → dispatch →
-    gather → kill-filter → prior-findings → meta-review → narrate
+4.  sniff — select → pr-narrative → walkthrough → classify → dispatch
+    → gather → kill-filter → prior-findings → meta-review → narrate
     → ste-lint-mechanical → ste-lint-polisher
                                                      ← status: review
 5.  summary — post the summary comment (confidence badge,
@@ -675,7 +728,7 @@ receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 
 ## Prompt construction (`buildBoopPrompt`)
 
-The runner uses the 11-sub-stage pipeline listed under
+The runner uses the 12-sub-stage pipeline listed under
 [Review pipeline](#review-pipeline-sub-workflow). Seven LLM prompt
 templates are in play (an eighth one-shot meta-review fallback runs
 only when `BOOP_VALIDATE_ENABLED=0`):
@@ -683,7 +736,8 @@ only when `BOOP_VALIDATE_ENABLED=0`):
 1. **Walkthrough** — `lib/walkthrough.ts:buildWalkthroughPrompt`.
    One LLM call reads the diff and produces a 10–20 sentence
    human-readable summary. The expert sub-agents consume it
-   as shared context.
+   as shared context. Carries `ctx.reviewScopeBlock` (BOOP-297)
+   so the walkthrough stays on the selected files.
 2. **Expert dispatch** — `lib/experts.ts:buildExpertPrompt`.
    Each expert is one LLM call. The system prompt is the
    skill's markdown (`review/<name>.md`, prepended by the shared
@@ -705,6 +759,9 @@ only when `BOOP_VALIDATE_ENABLED=0`):
    final LLM call synthesizes the walkthrough + the gathered
    expert findings into the structured block. The
    narrator does not walk the catalog (the dispatched skills did).
+   It also carries `ctx.reviewScopeBlock`, and the summary stage
+   appends the mechanical coverage footer after it returns
+   (BOOP-297).
 
 The orchestrator (`skills/boop/SKILL.md`) is read from the
 ConfigMap mount at `/home/runner/.config/runner` and

@@ -852,7 +852,7 @@ unattended branch writes from Qodo's infrastructure.
 
 | Capability | BoopPr | Closest competitor |
 |---|---|---|
-| Staged multi-expert review + challenge/refine validator | 11-sub-stage pipeline, 28 skills, kill-filter, bounded meta-review | OCR multi-round; Qodo judge agent |
+| Staged multi-expert review + challenge/refine validator | 12-sub-stage pipeline, 28 skills, kill-filter, bounded meta-review | OCR multi-round; Qodo judge agent |
 | Cross-PR persistence | codegraph + `pr_summaries` + `pr_findings` fingerprints | Greptile graph + learning system; Qodo history index |
 | Tenant isolation, RBAC, billing | per-tenant GitHub App, session JWT, plan ladder | none at this granularity (all org-scoped) |
 | Sandboxed per-PR execution | k8s Job, Lease, PriorityClass, TTL | Greptile/CodeRabbit vendor cloud sandboxes |

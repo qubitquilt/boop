@@ -115,6 +115,34 @@ A footer (added by the runner, not by the skill) reads:
 > <sub>Posted by [BoopPr](https://github.com/qubitquilt/boop) ·
 > PR `a1b2c3d` · review #2 · good boy powered</sub>
 
+### Coverage footer (what was *not* reviewed)
+
+When a changed file is skipped before the model runs, the summary carries a
+deterministic coverage footer naming it and why:
+
+```markdown
+---
+> **Coverage:** 7 of 11 changed files reviewed before the model ran; 4 skipped by deterministic selection.
+>
+> - `dist/app.min.js` — default-excluded (generated, vendored, or build output) (dist/app.min.js)
+> - `pnpm-lock.yaml` — default-excluded (generated, vendored, or build output) (pnpm-lock.yaml)
+> - `assets/logo.png` — binary file
+> - `src/legacy/old.ts` — deleted file (no new code)
+```
+
+The footer is mechanical, not model-written, so it is present on every run
+including a degraded or placeholder summary. The same selection backs the
+`bun run review <PR> --preview` dry run, which prints one line per changed
+file with its will-review decision and reason and exits without an LLM call.
+
+The selector drops binary files, secret paths (never re-admitted, not even by
+an include rule), paths a repo excludes in `.boop/review.yaml` (or via
+`BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE`), unsupported file types,
+generated code, lockfiles, snapshots, fixtures, vendored dependencies, and
+build output — plus deleted files and diffs over the size ceiling. Tests are
+not excluded; a repo can add its own exclude rule. A file an `include` rule
+names is reviewed even when a default rule would skip it.
+
 ### 3. Inline comments (line-specific)
 
 0-8 review comments, each pinned to a line on the diff's right-hand side

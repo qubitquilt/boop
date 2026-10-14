@@ -102,7 +102,7 @@ Three engine-level notes the stage table doesn't carry:
 
 | Engine | Guarantees | Cost | New infra | Misfit |
 |---|---|---|---|---|
-| Temporal | Strong (durable timers, signals, child workflows) | New control plane + workers | Temporal cluster + DB | Too much; the macro workflow has 6 stages + a sub-workflow with 11 sub-stages. Temporal pays off when the workflow is long-lived or the team needs queryable state. |
+| Temporal | Strong (durable timers, signals, child workflows) | New control plane + workers | Temporal cluster + DB | Too much; the macro workflow has 6 stages + a sub-workflow with 12 sub-stages. Temporal pays off when the workflow is long-lived or the team needs queryable state. |
 | Custom K8s controller | Full control | New controller + CRDs | Controller Deployment + RBAC | More Go code than the runner itself; we would be re-implementing a workflow engine for one workflow. |
 | Argo Workflows | Already in cluster (or trivially added) | Moderate | Argo Workflows CRDs + controller | Limited retry policy per step; resume semantics are WorkflowTemplate-version-sensitive. A WorkflowTemplate change while a run is in flight can orphan the run. The DAG / fan-out it provides is appealing, but the dispatch is sequential and we'd still be wiring state into a side store. |
 | Stateful Job chain | K8s-native | Minimal | None | The orchestrator lives in the runner pod; state is persisted outside the pod. Resume depends on whatever external store we pick. |

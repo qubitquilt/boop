@@ -114,6 +114,11 @@ import {
 } from "./prior_findings.ts";
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
+  renderSelectionBlock,
+  renderSelectionFooter,
+  runSelection,
+} from "./selection.ts";
+import {
   readNarrative,
   writeNarrative,
   generateNarrative,
@@ -176,6 +181,7 @@ type MacroStageId =
   | "cleanup";
 
 type SubStageId =
+  | "select"
   | "pr-narrative"
   | "walkthrough"
   | "code-graph"
@@ -286,6 +292,18 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
 ] as const satisfies readonly Stage[];
 
 export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
+  {
+    id: "select",
+    statusStage: null,
+    description:
+      "BOOP-297: deterministically choose which changed files this review covers, before any LLM call. Reads the diff metadata (numstat + name-status) over the review range, runs the pure selector, records the decisions on state.selection, and renders the scope block the walkthrough + narrator prompts consume. Fail-soft: any collector error leaves selection unset and the review proceeds with the whole diff.",
+    input: "ctx.diffRange, deps.paths.repoDir, deps.execFile, .boop/review.yaml, deps.env",
+    output: "state.selection; ctx.reviewScopeBlock",
+    idempotent: true,
+    retryable: false,
+    gate: selectGate,
+    run: selectSubStage,
+  },
   {
     id: "pr-narrative",
     statusStage: null,
@@ -454,6 +472,19 @@ export function checklistUpdatesForStage(
     case "handshake":
     case "fetch":
       return { gather: { state: "in_progress" } };
+    case "select": {
+      // BOOP-297: the gather row names the selected scope so the
+      // author can see "reviewing 7 of 11 changed files" while the
+      // review runs. Silent when selection was skipped.
+      const s = state.selection;
+      if (!s) return {};
+      return {
+        gather: {
+          state: "in_progress",
+          detail: `reviewing ${s.reviewed.length} of ${s.decisions.length} changed file${s.decisions.length === 1 ? "" : "s"}`,
+        },
+      };
+    }
     case "walkthrough":
       return { gather: { state: "done" } };
     case "code-graph": {
@@ -1118,6 +1149,20 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("summaryStage: missing review or octokit (gate should have caught this)");
   }
+  // BOOP-297: append the deterministic coverage footer (what was not
+  // reviewed and why) mechanically, after the narrator and the STE
+  // polisher have both run. Doing it here — rather than asking the
+  // narrator to write it — makes the footer deterministic and
+  // available on every path, including the placeholder summary.
+  if (state.selection && state.review.summary) {
+    const footer = renderSelectionFooter(state.selection);
+    if (footer && !state.review.summary.includes("**Coverage:**")) {
+      state.review = {
+        ...state.review,
+        summary: `${state.review.summary}\n\n${footer}`,
+      };
+    }
+  }
   // Compute the inline keys here so postReview can enforce
   // "summary may only reference inline findings" before
   // the inlines stage actually posts. The keys come from
@@ -1244,6 +1289,70 @@ async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: S
 }
 
 // --- sub-stage gate + function -----------------------------------------
+
+// BOOP-297: selectGate is unconditional. Selection is an optimization,
+// not a correctness gate — "nothing selected" and "collector failed"
+// are both normal outcomes that must leave the run intact. Routing
+// either through a gate failure would mark the whole run parseFailed.
+async function selectGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function selectSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  if (!repoDir) return;
+  // Two candidate ranges: the review range the rest of the pipeline
+  // uses, then a two-dot direct compare that survives a shallow clone
+  // without a merge base. The collector takes the first git accepts.
+  const primary =
+    ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const direct =
+    ctx.reviewNumber > 1 && ctx.previousHeadSha
+      ? `${ctx.previousHeadSha}..${ctx.prHeadSha}`
+      : `${ctx.prBaseRef}..${ctx.prHeadSha}`;
+  const ranges = primary === direct ? [primary] : [primary, direct];
+  try {
+    const result = await runSelection({
+      execFile: deps.execFile,
+      fs: deps.fs,
+      repoDir,
+      ranges,
+      env: deps.env,
+      errlog: deps.errlog,
+    });
+    if (result.decisions.length === 0) {
+      deps.log("select", "no changed files resolved; selection skipped", {
+        range: result.range,
+      });
+      return;
+    }
+    state.selection = result;
+    ctx.reviewScopeBlock = renderSelectionBlock(result);
+    const byReason: Record<string, number> = {};
+    for (const d of result.excluded) {
+      byReason[d.reason] = (byReason[d.reason] || 0) + 1;
+    }
+    deps.log("select", "deterministic file selection complete", {
+      range: result.range,
+      total: result.decisions.length,
+      reviewed: result.reviewed.length,
+      excluded: result.excluded.length,
+      byReason,
+    });
+  } catch (err) {
+    // Fail-soft by contract: a selector bug, a git error, or a corrupt
+    // review.yaml must never erase a review. Without state.selection the
+    // whole diff is in scope — the pre-ticket behaviour.
+    deps.errlog("select", "selection skipped (fail-soft)", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
+}
 
 async function prNarrativeGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   if (!state.openrouterApiKey) {
