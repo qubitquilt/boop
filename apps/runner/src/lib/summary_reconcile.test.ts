@@ -1184,3 +1184,56 @@ test("reconcileSummary: a canonical-shaped tag like `B-1` folds into the lookup 
     /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:200` \|/,
   );
 });
+
+test("reconcileSummary: a `B-1` tag folds in the synthesis backfill too (BOOP-346)", () => {
+  // The backfill re-parses the inline's own tag, so it must use the same
+  // normalization as the walk. Otherwise a zero-kept table renders the
+  // pre-fix Info row and folds the blocking finding.
+  const findings: Finding[] = [
+    { id: "B-1", expert: "e", severity: "blocking", title: "one", body: "b", path: "a.ts", line: 5 },
+    { id: "F-1", expert: "e", severity: "follow-up", title: "two", body: "b", path: "b.ts", line: 9 },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| X1 | 🔴 Blocking | `a.ts:5` | invented |",
+    "",
+  ].join("\n");
+  const inlines = [{ path: "a.ts", line: 5, body: "anchored", narratorId: "B-1" }];
+  const { summary: out, report } = reconcileSummary(summary, findings, inlines);
+  assert.equal(report.rowsSynthesized, 1);
+  assert.match(out, /\| B1 \| 🔴 Blocking \|/);
+  assert.equal(/ℹ️ Info/.test(out), false);
+});
+
+test("reconcileSummary: an unresolvable or malformed tagged twin does not suppress the correct untagged one (BOOP-346)", () => {
+  // The identical comment is emitted once tagged and once untagged. The
+  // tag resolves to nothing (`B9` is out of range; `B-1a` fits no shape),
+  // so the untagged twin's positional mapping is the only correct one —
+  // it must win in either order rather than degrade the blocking finding.
+  const findings: Finding[] = [
+    { id: "B-1", expert: "e", severity: "blocking", title: "one", body: "b", path: "a.ts", line: 5 },
+    { id: "F-1", expert: "e", severity: "follow-up", title: "two", body: "b", path: "b.ts", line: 9 },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| X1 | 🔴 Blocking | `a.ts:5` | invented |",
+    "",
+  ].join("\n");
+  const untagged = { path: "a.ts", line: 5, body: "same body" };
+  for (const tag of ["B9", "B-1a"]) {
+    const tagged = { path: "a.ts", line: 5, body: "same body", narratorId: tag };
+    for (const inlines of [
+      [tagged, untagged],
+      [untagged, tagged],
+    ]) {
+      const { summary: out, report } = reconcileSummary(summary, findings, inlines);
+      assert.equal(report.rowsSynthesized, 1, `one row for tag ${tag}`);
+      assert.match(out, /\| B1 \| 🔴 Blocking \|/, `untagged twin wins for tag ${tag}`);
+      assert.equal(/ℹ️ Info/.test(out), false, `no Info row for tag ${tag}`);
+    }
+  }
+});

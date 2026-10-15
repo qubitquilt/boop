@@ -884,13 +884,14 @@ export type InlineComment = {
   // Equal to `line` for a single-line anchor; `0` when the
   // comment is unanchorable.
   endLine?: number;
-  // The narrator's row label (`B1`, `F2`, `O3`, `Q1`) for the finding
-  // this inline belongs to. Distinct from the canonical `Finding.id`
-  // (`B-1`): the reconciler maps this label to a table row without
-  // relying on positional order (boop-210-5 incident: 4 inlines matched
-  // 4 rows by position but postReview stripped the cells anyway because
-  // the reconciler's expert pin disagreed with the inline's path:line).
-  // Optional for back-compat with older narrator output.
+  // The finding label the narrator tagged this inline with: normally its
+  // row label (`B1`, `F2`), but the canonical-shaped `B-1` is accepted
+  // too — the reconciler normalizes either to the row's
+  // `<letters><digits>` key before matching. It maps that label to a
+  // table row without relying on positional order (boop-210-5 incident:
+  // 4 inlines matched 4 rows by position but postReview stripped the
+  // cells anyway because the reconciler's expert pin disagreed with the
+  // inline's path:line). Optional for back-compat with older output.
   narratorId?: string;
 };
 

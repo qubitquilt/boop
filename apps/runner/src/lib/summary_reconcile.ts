@@ -65,11 +65,11 @@ import type { DedupeRecordEntry, Finding } from "../types.ts";
 // canonical source; we accept the minimal projection here
 // so the reconciler has no transitive deps on Review.
 //
-// `narratorId` is the narrator's row label (`B1`, `F2`) for the finding
-// each inline belongs to; it is NOT the canonical `Finding.id` (`B-1`).
-// When present, the reconciler uses id-based matching instead of
-// position-based matching — the boop-210-5 fix. When absent (older model
-// output, pre-fix runs), fall back to position.
+// `narratorId` is the finding label the narrator tagged the inline with —
+// normally its row label (`B1`, `F2`), and the canonical-shaped `B-1` is
+// accepted and normalized to the same key. When present the reconciler
+// matches by id instead of position (the boop-210-5 fix); when absent
+// (older output), it falls back to position.
 export type InlineProjection = {
   path: string;
   line: number;
@@ -259,17 +259,52 @@ function lookupById(
   };
 }
 
-// buildInlineIndex maps narrator id -> the inline that backs it. Pure
-// tagged input maps by the narrator's tag; inlines without a tag fall
-// back to position, oldest model output first.
-//
-// Returns the map directly; there is no second index. Keys are
-// normalized to the `<letters><digits>` space `lookupById` reads with
-// (`${prefix.toUpperCase()}${num}`), so a lowercase `b1` tag or the
-// canonical-shaped `B-1` both resolve and both guard the fallback. A tag
-// outside that shape is ignored rather than stored under a key nothing
-// reads.
+// isValidInline is the shape every inline pass accepts: a path and a
+// positive integer line. `buildInlineIndex` and
+// `synthesizeRowsFromInlines` share it so they agree on which comments
+// count.
+function isValidInline(c: InlineProjection | null | undefined): c is InlineProjection {
+  return !!c && typeof c.path === "string" && Number.isInteger(c.line) && c.line > 0;
+}
+
+// commentKey is the identity two inlines share when they describe the
+// same comment: path, line, body.
+function commentKey(c: { path: string; line: number; body: string }): string {
+  return `${c.path}:${c.line}:${c.body}`;
+}
+
+// NARRATOR_ID_TAG_RE accepts the narrator's row label (`B1`) and the
+// canonical-shaped `B-1`; both normalize to the `<letters><digits>` key
+// `lookupById` reads with (`${prefix.toUpperCase()}${num}`).
 const NARRATOR_ID_TAG_RE = /^([A-Za-z]+)-?(\d+)$/;
+
+// parseNarratorTag normalizes a raw narrator tag to that key space, or
+// null when the tag fits no narrator-id shape. A tag outside the shape
+// is ignored rather than stored under a key nothing reads.
+function parseNarratorTag(tag: string | null | undefined): string | null {
+  if (!tag) return null;
+  const m = NARRATOR_ID_TAG_RE.exec(tag.trim());
+  if (!m?.[1] || !m[2]) return null;
+  return `${m[1].toUpperCase()}${m[2]}`;
+}
+
+// tagResolvesToFinding reports whether a normalized narrator id names a
+// canonical finding. An out-of-range tag (`B9`) fits the shape but backs
+// no finding, so it earns no precedence.
+function tagResolvesToFinding(
+  id: string,
+  index: Record<Severity, Finding[]>,
+  byId: Map<string, InlineProjection>,
+): boolean {
+  const m = /^([A-Za-z]+)(\d+)$/.exec(id);
+  if (!m?.[1] || !m[2]) return false;
+  return lookupById(index, m[1], Number(m[2]), byId) != null;
+}
+
+// buildInlineIndex maps narrator id -> the inline that backs it. Pure
+// tagged input maps by the narrator's tag; untagged inlines fall back to
+// position, oldest model output first. Returns the map directly; there
+// is no second index.
 function buildInlineIndex(
   findings: Finding[],
   inlines: InlineProjection[] | undefined,
@@ -278,30 +313,23 @@ function buildInlineIndex(
   if (!inlines || inlines.length === 0) return byId;
   const index = indexBySeverity(findings);
   // First pass: id-based matching. An inline carrying
-  // `narratorId: "B1"` maps to the canonical first blocking
-  // finding. This is the contract the SKILL.md now mandates.
+  // `narratorId: "B1"` maps to the canonical first blocking finding.
+  // This is the contract the SKILL.md now mandates. `parseNarratorTag`
+  // puts the key in the space `lookupById` reads, so a `b1` or `B-1`
+  // tag both resolves and guards the fallback.
   for (const c of inlines) {
-    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
-    if (!c.narratorId) continue;
-    const m = NARRATOR_ID_TAG_RE.exec(c.narratorId.trim());
-    if (!m?.[1] || !m[2]) continue;
-    byId.set(`${m[1].toUpperCase()}${m[2]}`, c);
+    if (!isValidInline(c)) continue;
+    const id = parseNarratorTag(c.narratorId);
+    if (!id) continue;
+    byId.set(id, c);
   }
-  // Second pass: position-based for inlines without a
-  // narratorId. Walk the inlines in emitted order and map
-  // each to the next UNCLAIMED canonical finding in
-  // severity-tier order (B-1, B-2, F-1, F-2, O-1, O-2,
-  // I-1, …). This is the boop-210-5 fallback path: inlines
-  // arrive in the same order as the table rows (the
-  // narrator's contract prior to id tagging).
-  const untagged = inlines.filter(
-    (c) =>
-      c &&
-      typeof c.path === "string" &&
-      Number.isInteger(c.line) &&
-      c.line > 0 &&
-      !c.narratorId,
-  );
+  // Second pass: position-based for untagged inlines. Walk the inlines
+  // in emitted order and map each to the next UNCLAIMED canonical
+  // finding in severity-tier order (B-1, B-2, F-1, F-2, O-1, O-2, I-1,
+  // …). This is the boop-210-5 fallback path: inlines arrive in the same
+  // order as the table rows (the narrator's contract prior to id
+  // tagging).
+  const untagged = inlines.filter((c) => isValidInline(c) && !c.narratorId);
   if (untagged.length > 0) {
     const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
     let cursor = 0;
@@ -425,23 +453,33 @@ function synthesizeRowsFromInlines(
   // path:line:body, the comment's identity.
   const inlineKeyToId = new Map<string, string>();
   for (const [id, c] of byId) {
-    inlineKeyToId.set(`${c.path}:${c.line}:${c.body}`, id);
+    inlineKeyToId.set(commentKey(c), id);
   }
 
-  // Comment identities the narrator tagged somewhere in the batch. When
-  // the same comment is emitted twice — once tagged, once not — the
-  // tagged twin carries the narrator's explicit label and the untagged
-  // twin a derived one, so the tag wins regardless of emission order.
-  const taggedKeys = new Set<string>();
+  // One inline per comment identity. Preference, best first:
+  //   1. a tag that resolves to a canonical finding (the narrator's
+  //      explicit label),
+  //   2. an untagged inline (its positional mapping),
+  //   3. a tag that fits no narrator-id shape or resolves to nothing.
+  // Without the ordering a malformed (`B-1a`) or out-of-range (`B9`) tag
+  // could suppress the untagged twin whose positional mapping is the
+  // only correct one.
+  const rank = (c: InlineProjection): number => {
+    const id = parseNarratorTag(c.narratorId);
+    if (id && tagResolvesToFinding(id, index, byId)) return 0;
+    return c.narratorId ? 2 : 1;
+  };
+  const chosen = new Map<string, InlineProjection>();
+  const order: string[] = [];
   for (const c of inlines || []) {
-    if (
-      c &&
-      typeof c.path === "string" &&
-      Number.isInteger(c.line) &&
-      c.line > 0 &&
-      c.narratorId
-    ) {
-      taggedKeys.add(`${c.path}:${c.line}:${c.body}`);
+    if (!isValidInline(c)) continue;
+    const key = commentKey(c);
+    const prev = chosen.get(key);
+    if (prev == null) {
+      chosen.set(key, c);
+      order.push(key);
+    } else if (rank(c) < rank(prev)) {
+      chosen.set(key, c);
     }
   }
 
@@ -449,27 +487,19 @@ function synthesizeRowsFromInlines(
   const canonicalFindings: Finding[] = [];
   const keptRows: Array<{ narratorId: string; path: string }> = [];
   const seenIds = new Set<string>();
-  // Two identical comments (same path:line:body) collapse here even when
-  // the narrator tagged one and left the other untagged — they can
-  // resolve to different ids, so the id set alone would emit both.
-  const seenKeys = new Set<string>();
   let fallbackCounter = 0;
-  for (const c of inlines || []) {
-    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
-    const key = `${c.path}:${c.line}:${c.body}`;
-    // An untagged twin yields to the tagged one, so a first-seen
-    // untagged inline cannot take the narrator's explicit label's row.
-    if (!c.narratorId && taggedKeys.has(key)) continue;
-    if (seenKeys.has(key)) continue;
-    // `c.narratorId` is the narrator's row label; the local carries the
-    // same name to the row cell and the ledger's `narratorId`.
-    let narratorId = c.narratorId || inlineKeyToId.get(key) || "";
+  for (const key of order) {
+    const c = chosen.get(key);
+    if (!c) continue;
+    // The narrator's own tag, normalized through the shared parser, so a
+    // `B-1`/`b1` label resolves here exactly as `buildInlineIndex` keyed
+    // it. Otherwise fall to the id the index derived.
+    let narratorId = parseNarratorTag(c.narratorId) || inlineKeyToId.get(key) || "";
     if (!narratorId) {
       fallbackCounter += 1;
       narratorId = `I${fallbackCounter}`;
     }
     if (seenIds.has(narratorId)) continue;
-    seenKeys.add(key);
     seenIds.add(narratorId);
 
     let tier: Severity = "info";
