@@ -1127,9 +1127,10 @@ test("reconcileSummary: a lowercase narrator tag is normalized, not overwritten 
   );
 });
 
-test("reconcileSummary: an identical comment tagged and untagged synthesizes one row (BOOP-346)", () => {
+test("reconcileSummary: an identical comment's tagged twin wins in either emission order (BOOP-346)", () => {
   // The narrator emitted the same comment twice, once tagged and once not.
-  // It must render once, not once per id it can resolve to.
+  // It renders once, and the tagged twin — the narrator's explicit label —
+  // survives regardless of which came first.
   const findings: Finding[] = [
     { id: "B-1", expert: "e", severity: "blocking", title: "one", body: "b", path: "a.ts", line: 5 },
     { id: "F-1", expert: "e", severity: "follow-up", title: "two", body: "b", path: "b.ts", line: 9 },
@@ -1141,10 +1142,45 @@ test("reconcileSummary: an identical comment tagged and untagged synthesizes one
     "| X1 | 🔴 Blocking | `a.ts:5` | invented |",
     "",
   ].join("\n");
+  const tagged = { path: "a.ts", line: 5, body: "same body", narratorId: "B1" };
+  const untagged = { path: "a.ts", line: 5, body: "same body" };
+  for (const inlines of [
+    [tagged, untagged],
+    [untagged, tagged],
+  ]) {
+    const { summary: out, report } = reconcileSummary(summary, findings, inlines);
+    assert.equal(report.rowsSynthesized, 1, "one row for the identical comment");
+    assert.match(out, /\| B1 \|/, "the tagged twin's label survives");
+    assert.equal(/\|\s*F1\s*\|/.test(out), false);
+    // The blocking finding keeps its row, so it is not recorded as folded.
+    assert.deepEqual(report.canonicalFolded.map((e) => e.id), ["F-1"]);
+  }
+});
+
+test("reconcileSummary: a canonical-shaped tag like `B-1` folds into the lookup key space (BOOP-346)", () => {
+  // The parser preserves the JSON `id` verbatim, so the canonical
+  // `Finding.id` shape reaches the tag. It resolves through the same
+  // `<letters><digits>` key lookupById reads instead of being stored under
+  // a key nothing looks up.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "",
+  ].join("\n");
   const inlines = [
-    { path: "a.ts", line: 5, body: "same body", narratorId: "B1" },
-    { path: "a.ts", line: 5, body: "same body" },
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "tagged B-1", narratorId: "B-1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 200, body: "untagged" },
   ];
-  const { report } = reconcileSummary(summary, findings, inlines);
-  assert.equal(report.rowsSynthesized, 1);
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/store\/installations\.go:191` \|/,
+  );
+  assert.match(
+    out,
+    /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:200` \|/,
+  );
 });
