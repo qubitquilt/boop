@@ -116,14 +116,14 @@ func (s *Store) GetFeatureFlag(ctx context.Context, tenantID, repoFullName, flag
 			FROM feature_flags
 			WHERE tenant_id = $1 AND flag_key = $2
 		`, tenantID, flagKey)
-		return scanFeatureFlag(row)
+		return scanFeatureFlag(row, false)
 	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT tenant_id, repo_full_name, flag_key, enabled, rollout_pct, updated_at
 		FROM feature_flag_repo_overrides
 		WHERE tenant_id = $1 AND repo_full_name = $2 AND flag_key = $3
 	`, tenantID, repoFullName, flagKey)
-	return scanRepoFeatureFlag(row)
+	return scanFeatureFlag(row, true)
 }
 
 // ListFeatureFlags returns every tenant-wide row, tenant_id
@@ -146,7 +146,7 @@ func (s *Store) ListFeatureFlags(ctx context.Context, tenantID string) ([]Featur
 	defer rows.Close()
 	out := []FeatureFlag{}
 	for rows.Next() {
-		f, err := scanFeatureFlag(rows)
+		f, err := scanFeatureFlag(rows, false)
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +189,7 @@ func (s *Store) ListRepoFeatureFlagOverrides(ctx context.Context, tenantID, repo
 	defer rows.Close()
 	out := []FeatureFlag{}
 	for rows.Next() {
-		f, err := scanRepoFeatureFlag(rows)
+		f, err := scanFeatureFlag(rows, true)
 		if err != nil {
 			return nil, err
 		}
@@ -266,42 +266,31 @@ func (s *Store) ResolveFeatureFlags(ctx context.Context, tenantID, repoFullName 
 	return out, nil
 }
 
-// scanFeatureFlag decodes one feature_flags row.
-func scanFeatureFlag(row interface{ Scan(dest ...any) error }) (FeatureFlag, error) {
+// scanFeatureFlag decodes one row. withRepo selects the
+// feature_flag_repo_overrides shape (the repo column precedes
+// flag_key); the tenant-wide feature_flags shape omits it. One
+// decoder keeps the two tables' decode honest — a change that
+// affects one cannot silently skip the other.
+func scanFeatureFlag(row interface{ Scan(dest ...any) error }, withRepo bool) (FeatureFlag, error) {
 	var (
-		f         FeatureFlag
-		enabled   int
-		updatedAt string
+		f            FeatureFlag
+		repoFullName string
+		enabled      int
+		updatedAt    string
 	)
-	err := row.Scan(&f.TenantID, &f.FlagKey, &enabled, &f.RolloutPct, &updatedAt)
+	dest := []any{&f.TenantID}
+	if withRepo {
+		dest = append(dest, &repoFullName)
+	}
+	dest = append(dest, &f.FlagKey, &enabled, &f.RolloutPct, &updatedAt)
+	err := row.Scan(dest...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FeatureFlag{}, ErrUnknownFeatureFlag
 	}
 	if err != nil {
 		return FeatureFlag{}, fmt.Errorf("store: scan feature flag: %w", err)
 	}
-	f.Enabled = enabled != 0
-	if t, err := time.Parse(time.RFC3339Nano, updatedAt); err == nil {
-		f.UpdatedAt = t
-	}
-	return f, nil
-}
-
-// scanRepoFeatureFlag decodes one feature_flag_repo_overrides
-// row, carrying the repo back on the struct.
-func scanRepoFeatureFlag(row interface{ Scan(dest ...any) error }) (FeatureFlag, error) {
-	var (
-		f         FeatureFlag
-		enabled   int
-		updatedAt string
-	)
-	err := row.Scan(&f.TenantID, &f.RepoFullName, &f.FlagKey, &enabled, &f.RolloutPct, &updatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return FeatureFlag{}, ErrUnknownFeatureFlag
-	}
-	if err != nil {
-		return FeatureFlag{}, fmt.Errorf("store: scan feature flag override: %w", err)
-	}
+	f.RepoFullName = repoFullName
 	f.Enabled = enabled != 0
 	if t, err := time.Parse(time.RFC3339Nano, updatedAt); err == nil {
 		f.UpdatedAt = t

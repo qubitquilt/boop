@@ -11,4 +11,5 @@ var runnerFeatureFlagKeys = []string{
 	"code_graph",
 	"code_history",
 	"auto_fix",
+	"learnings",
 }

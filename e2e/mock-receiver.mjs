@@ -469,7 +469,7 @@ const ROUTES = new Map([
   [
     "/api/admin/settings/flags",
     {
-      known_keys: ["code_graph", "code_history", "auto_fix"],
+      known_keys: ["code_graph", "code_history", "auto_fix", "learnings"],
       flags: [
         {
           tenant_id: "acme",

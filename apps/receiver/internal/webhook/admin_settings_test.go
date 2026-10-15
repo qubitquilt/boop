@@ -734,3 +734,51 @@ func TestFeatureFlagResolution_RepoOverrideBranches(t *testing.T) {
 		t.Fatalf("tenant-wide rollback broken for another repo: %+v (err %v)", flags, err)
 	}
 }
+
+// BOOP-354 review: ResolveFeatureFlags composes a tenant-wide read and
+// a per-repo override read. A scope-plumbing regression could leak
+// another tenant's override for the same owner/name — pinned by
+// seeding the same repo under two tenants with opposite decisions.
+func TestFeatureFlagResolution_NoCrossTenantOverrideLeak(t *testing.T) {
+	_, st, _ := newSettingsFixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "globex", DisplayName: "Globex", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	// Same owner/name under both tenants: acme's override is OFF,
+	// globex's is ON.
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", RepoFullName: "acme/boop", FlagKey: "sample", Enabled: false, RolloutPct: 100}); err != nil {
+		t.Fatalf("acme override: %v", err)
+	}
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "globex", RepoFullName: "acme/boop", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err != nil {
+		t.Fatalf("globex override: %v", err)
+	}
+	if flags, err := st.ResolveFeatureFlags(ctx, "acme", "acme/boop", 0); err != nil || flags["sample"] {
+		t.Fatalf("acme resolve leaked globex's override: %+v (err %v)", flags, err)
+	}
+	if flags, err := st.ResolveFeatureFlags(ctx, "globex", "acme/boop", 0); err != nil || !flags["sample"] {
+		t.Fatalf("globex resolve = %+v (err %v)", flags, err)
+	}
+}
+
+// BOOP-354 review: the resolver buckets by the run's user hash, so a
+// user outside a rollout's cohort does not get the flag. That is the
+// property the rerun must preserve by resolving in the ORIGINAL run's
+// cohort instead of bucket 0 (which would put every rerun inside every
+// rollout).
+func TestFeatureFlagResolution_CohortBucketing(t *testing.T) {
+	_, st, _ := newSettingsFixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 40}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	h := &Handler{store: st, logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
+	// userID 900077 -> bucket 77, outside the 40% rollout.
+	if got := h.resolveFeatureFlagsForSubmit(ctx, "acme", "", "", 900077); got != "" {
+		t.Fatalf("bucket 77 resolved %q, want off at rollout 40", got)
+	}
+	// absent/legacy user -> bucket 0 -> inside the rollout.
+	if got := h.resolveFeatureFlagsForSubmit(ctx, "acme", "", "", 0); got == "" {
+		t.Fatal("bucket 0 resolved empty, want on at rollout 40")
+	}
+}
