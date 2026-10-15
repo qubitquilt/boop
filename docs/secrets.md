@@ -336,6 +336,37 @@ The OpenRouter API key is a long-lived secret in OpenBao; it is read by
 the runner from `boop-secrets` and passed straight through to the model
 provider. OpenRouter does its own rate limiting and per-key accounting.
 
+## CI cache server (BOOP-347)
+
+The cache server in `ci-cache` (homelab-infra) deliberately introduces
+**no static credential**:
+
+- Runner authenticity is enforced by the GitHub-issued OIDC token every
+  cache request carries; the server verifies it against
+  `token.actions.githubusercontent.com`'s JWKS per request
+  (`SKIP_TOKEN_VALIDATION` stays unset). The tokens are minutes-lived
+  and minted per job, so there is nothing to rotate.
+- `MANAGEMENT_API_KEY` is unset, which disables the management API —
+  GC runs inside the server process, so nothing needs it. If a
+  management key is ever added, it lands in all four places
+  (Deployment env, ExternalSecret, OpenBao, this table).
+
+**Supply-chain surfaces to keep in mind when touching CI:**
+
+- The ARC runners run the falcondev fork of the official Actions runner
+  (`ghcr.io/falcondev-oss/actions-runner`) — a third-party-built
+  binary that executes untrusted PR code. It is digest-pinned in the
+  three scale-set manifests, and homelab-infra's `bump-fork-runner`
+  workflow greps `Runner.Worker.dll` for the
+  `CUSTOM_ACTIONS_RESULTS_URL` patch marker before opening a bump PR
+  (upstream #265 shipped releases where the patch was missing and
+  nothing failed). The cache-server image is digest-pinned the same
+  way.
+- The cache payload store is shared across all three runner tenants
+  (boop, qubit-quilt, family-picnic); treat entries as untrusted data,
+  which the server's design already assumes — restores are keyed to
+  the repo scope minted from the runner's OIDC token.
+
 ## Rotation
 
 | Secret | Rotation cadence | Procedure |

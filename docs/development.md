@@ -93,9 +93,9 @@ CI runs it on `boop-runner-set` like every other workflow here. That
 runner is a k8s pod — arm64, ubuntu base with git and nothing else —
 so the job installs Chromium's system libraries via
 `pnpm exec playwright install-deps` (the same `sudo apt-get` shape
-`api-drift.yaml` uses for `make`) and caches the browser under
-`/tmp/ms-playwright`, keyed on the lockfile. Without the cache every
-run re-downloads ~90MB and the apt step dominates the job.
+`api-drift.yaml` uses for `make`). Browsers are not cached
+([CI caching](#ci-caching) below): each run downloads them from the
+Playwright CDN, and the apt step still dominates the job.
 
 **Watch for port collisions on the first runs.** The suite binds
 :3001, :3002, :3003, and :8080. Each Actions runner runs one job at a
@@ -107,6 +107,37 @@ config.
 The report lands as a workflow artifact; the runner pods do not ship
 the GitHub CLI, so `gh` is not an option for surfacing failures (same
 constraint `api-drift.yaml` documents).
+
+#### CI caching
+
+The runners that execute this repo's workflows are the falcondev fork
+of the official Actions runner (`ghcr.io/falcondev-oss/actions-runner`,
+digest-pinned in homelab-infra's
+`apps/dev-tools/github-runner/overlays/pugquilt/`, kept current by the
+`bump-fork-runner` workflow there). The fork exists for one knob: the
+official runner overwrites `ACTIONS_RESULTS_URL` from the registration
+payload at job setup, so it cannot be pointed at a self-hosted cache
+server; the fork skips that overwrite when
+`CUSTOM_ACTIONS_RESULTS_URL` is set. It points at
+`http://gha-cache-server.ci-cache.svc:3000/` — the in-cluster
+[falcondev cache server](./infrastructure.md) whose payloads live on
+NFS (SQLite metadata stays on local-path; SQLite on NFS corrupts).
+
+Consequences worth knowing before you touch a workflow:
+
+- `setup-go` and `setup-bun` keep caching through `actions/cache`
+  internally — those hits come from the LAN server now, with no
+  workflow change. Do not "optimize" them away.
+- The explicit `actions/cache` steps for the pnpm store and the
+  Playwright browsers were retired (BOOP-351): cold runs download from
+  the registry/CDN, which measured out as the better trade once cache
+  churn no longer collided with the 10 GiB GitHub repo cap.
+- `prune-action-cache` is gone for the same reason — the server does
+  its own GC (30-day age, 200 GiB LRU cap).
+- The decisive health check is the server's `/metrics`:
+  `cache_requests_total` must move during a job. If it stays at 0, the
+  runner override is inert (upstream falcondev issue #265 shipped four
+  releases like that, silently) and caching has fallen back to GitHub.
 
 #### Public site (`apps/web-site`, :3003)
 
