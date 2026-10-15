@@ -153,4 +153,40 @@ test.describe("custom lens editor", () => {
     await expect(page.getByRole("button", { name: "Add" })).toBeDisabled();
     await expect(newLensTemperature(page)).toBeDisabled();
   });
+
+  // What this test pins, and what it does not.
+  //
+  // It pins the disabled layer and the copy: a failed load leaves
+  // every write control unusable and says why. That layer is derived
+  // from the same `loadState` the write guard reads, so a broken load
+  // cannot leave the controls enabled.
+  //
+  // It does NOT pin the guards inside `saveLenses` and `patchSkillSet`
+  // — deleting those leaves this spec green, because a disabled
+  // control cannot be clicked and so the handler is unreachable. The
+  // refusal decision itself is pinned in `lib/lens-draft.test.ts`
+  // (`lensWriteRefusal`), which is where the gate's text and the
+  // ready-only rule live. Reaching the handler past the disabled layer
+  // would mean force-enabling controls from the test, and React 19
+  // does not dispatch to a handler whose rendered props say disabled,
+  // so that path is not something the suite can drive deterministically.
+  test("a failed load disables the editor and says why", async ({
+    page,
+    tenant,
+  }) => {
+    await page.setExtraHTTPHeaders({ "x-boop-fail-config": "1" });
+    await tenant.open({ slug: "acme", path: "/settings/skills" });
+
+    // Addressed by text, not by role: Next's route announcer is also
+    // `role="alert"`, so a bare role locator matches two nodes and
+    // strict mode rejects it. The component's own alert keeps its role
+    // (that is the a11y contract); the selector is the thing to scope.
+    await expect(page.getByText(/load failed \(500\)/i)).toBeVisible();
+    await expect(page.getByText(/editing is disabled/i)).toBeVisible();
+
+    await expect(page.getByRole("button", { name: "Add" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Reload" })).toBeEnabled();
+    await expect(newLensTemperature(page)).toBeDisabled();
+    await expect(page.getByRole("textbox", { name: "lens name" })).toBeDisabled();
+  });
 });

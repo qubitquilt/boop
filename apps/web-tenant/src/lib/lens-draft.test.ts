@@ -1,7 +1,13 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 
-import { isDraftDirty, mergeLensDraft, renderedDraft, type LensDraft } from "./lens-draft";
+import {
+  isDraftDirty,
+  lensWriteRefusal,
+  mergeLensDraft,
+  renderedDraft,
+  type LensDraft,
+} from "./lens-draft";
 
 /**
  * BOOP-341, B1 — the blocking review finding.
@@ -43,6 +49,18 @@ test("a non-numeric temperature is an error, not a silent omit", () => {
     assert.ok(built.error, `${bad} must produce an error`);
     assert.equal("temperature" in built.lens, false, `${bad} must not land a temperature`);
   }
+});
+
+test("on error the ORIGINAL lens is returned, so a skipped error check is a no-op", () => {
+  // Both callers check `error`, but this pins what a future caller
+  // that ignores it gets. The earlier behavior returned the partial
+  // merge, which would have saved a lens with its temperature silently
+  // dropped — `built.lens.temperature` would be undefined here.
+  const stored = { name: "perf", prompt: "body", temperature: 0.4 };
+  const built = mergeLensDraft(stored, draft("hot"));
+  assert.ok(built.error);
+  assert.equal(built.lens.temperature, 0.4, "the stored temperature must survive");
+  assert.deepEqual(built.lens, stored);
 });
 
 test("an out-of-band temperature is an error here, not only at the schema", () => {
@@ -117,4 +135,32 @@ test("isDraftDirty: an unparseable draft still reads as dirty", () => {
   const stored = { name: "perf", prompt: "body", model: "m", temperature: 0.3 };
   assert.equal(isDraftDirty(stored, renderedDraft(stored)), false);
   assert.equal(isDraftDirty(stored, draft("0.7", "m")), true);
+});
+
+// --- the write gate (BOOP-341, review #7 F1) ----------------------------
+//
+// Every save on the skills screen replaces a stored array wholesale,
+// so a write issued from unloaded state is a delete, not an edit. The
+// decision lives here so it can be tested without a browser.
+
+test("lensWriteRefusal: ready is the only state a write may run from", () => {
+  assert.equal(lensWriteRefusal("ready", "Your saved lenses"), null);
+  for (const state of ["loading", "failed"] as const) {
+    const refusal = lensWriteRefusal(state, "Your saved lenses");
+    assert.ok(refusal, `${state} must refuse`);
+    assert.match(String(refusal), /could not be loaded/);
+    assert.match(String(refusal), /overwriting it/);
+  }
+});
+
+test("lensWriteRefusal: the artifact is named, because two stored things share the gate", () => {
+  // `saveLenses` and `patchSkillSet` both route through this refusal,
+  // but the thing at risk differs: the lens array on one path, the
+  // stored skill set on the other. A message naming lenses would be
+  // wrong on the second.
+  const lenses = lensWriteRefusal("failed", "Your saved lenses") ?? "";
+  const skillSet = lensWriteRefusal("failed", "Your saved skill set") ?? "";
+  assert.match(String(lenses), /Your saved lenses/);
+  assert.match(String(skillSet), /Your saved skill set/);
+  assert.doesNotMatch(skillSet, /lens/);
 });

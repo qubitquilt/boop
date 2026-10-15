@@ -24,6 +24,7 @@ const PORT = Number(process.env.MOCK_RECEIVER_PORT ?? 8080);
 // follows the stream's end event returns the terminal row.
 let liveStreamServed = false;
 
+
 // The live run's detail rows: running before the stream ends,
 // succeeded after (heartbeat far in the past, which is the
 // stale-heartbeat badge fixture).
@@ -874,6 +875,7 @@ const server = createServer((req, res) => {
   // Unmatched GETs get a clean 404 so the page takes its own
   // "no data" branch rather than a crash. Writes are refused: a
   // spec that needs one should stub it explicitly.
+  //
   const status = req.method === "GET" ? 404 : 501;
   res.writeHead(status, {
     "content-type": "application/json",

@@ -12,6 +12,30 @@ import type { CustomLens } from "./config-schemas";
  */
 export type LensDraft = { model: string; temperature: string };
 
+/**
+ * The write gate for a screen whose saves replace a stored value
+ * wholesale.
+ *
+ * `ready` is the only state a write may run from. Every other state
+ * returns the refusal to show, parameterized by the at-risk artifact:
+ * the lens array and the skill set are different stored things behind
+ * the same gate, and a message naming lenses would be wrong on the
+ * second path.
+ *
+ * Pure, so the decision is testable without a browser. The call sites
+ * in the skills page delegate to it; see the e2e spec for what that
+ * does and does not pin.
+ */
+export type LensLoadState = "loading" | "ready" | "failed";
+
+export function lensWriteRefusal(
+  state: LensLoadState,
+  artifact: string,
+): string | null {
+  if (state === "ready") return null;
+  return `${artifact} could not be loaded, so saving is disabled to avoid overwriting it. Reload the page to try again.`;
+}
+
 /** The stored lens rendered into the shape the boxes hold. */
 export function renderedDraft(lens: CustomLens): LensDraft {
   return {
@@ -40,8 +64,10 @@ export function renderedDraft(lens: CustomLens): LensDraft {
  * gate. The receiver rejects out-of-band values too; a direct API
  * client gets its 422 there.
  *
- * On error the returned lens is the partial result and is not to be
- * saved; callers surface `error` and stop.
+ * On error the returned lens is the ORIGINAL, untouched, not the
+ * partial merge. Both callers check `error`, but a future caller that
+ * skips it would otherwise save a lens with the temperature silently
+ * dropped — a misuse that should be a no-op, not a partial write.
  */
 export function mergeLensDraft(
   lens: CustomLens,
@@ -55,7 +81,7 @@ export function mergeLensDraft(
   if (temperature !== "") {
     const t = Number(temperature);
     if (!Number.isFinite(t) || t < 0 || t > 2) {
-      return { lens: next, error: `${lens.name}: temperature must be a number between 0 and 2` };
+      return { lens, error: `${lens.name}: temperature must be a number between 0 and 2` };
     }
     next.temperature = t;
   }

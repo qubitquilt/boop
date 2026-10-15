@@ -7,7 +7,7 @@ import {
   type CustomLens,
   type CustomLensDoc,
 } from "@/lib/config-schemas";
-import { isDraftDirty, mergeLensDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
+import { isDraftDirty, lensWriteRefusal, mergeLensDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
@@ -131,10 +131,27 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
         // the receiver enforces. Guessing [] and then letting a write
         // follow is exactly the erase path, so refuse the screen
         // instead of defaulting it.
+        //
+        // An array is still parsed, not cast: `ready` is the state
+        // that makes writes safe, so it has to hold something the
+        // schema accepts. A cast would let a document that fails
+        // `customLensListSchema` reach `ready`, and the first write
+        // would then fail with a whole-document error naming no row —
+        // whereas a refused load says exactly what could not be read.
         if (config.custom_skills === undefined || config.custom_skills === null) {
           setCustoms([]);
         } else if (Array.isArray(config.custom_skills)) {
-          setCustoms(config.custom_skills as unknown as CustomLensDoc);
+          const parsed = customLensListSchema.safeParse(
+            config.custom_skills as unknown as unknown[],
+          );
+          if (!parsed.success) {
+            setLoadError(
+              `saved lenses could not be read (${parsed.error.issues[0]?.message ?? "invalid shape"})`,
+            );
+            setLoadState("failed");
+            return;
+          }
+          setCustoms(parsed.data);
         } else {
           setLoadError("custom lenses could not be read");
           setLoadState("failed");
@@ -152,24 +169,30 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     };
   }, [slug]);
 
-  // The refusal every write shares. Kept in one place so the guard
-  // reads the same whether it fires from a click or a stray handler.
-  const refuseUnloaded = () => {
-    setStatus({
-      kind: "err",
-      text: "Lenses could not be loaded, so saving is disabled to avoid overwriting them. Reload the page to try again.",
-    });
-    return false;
+  // The refusal every write shares, decided in lib/lens-draft so the
+  // gate is testable without a browser. Parameterized by the at-risk
+  // artifact: two different stored things sit behind this guard, and a
+  // message naming lenses would be wrong on the skill-set path.
+  const refuseUnloaded = (artifact: string) => {
+    const refusal = lensWriteRefusal(loadState, artifact);
+    if (refusal === null) return null;
+    setStatus({ kind: "err", text: refusal });
+    return refusal;
   };
 
-  async function patchSkillSet(next: string[]) {
-    if (!canEdit) return refuseUnloaded();
+  async function patchSkillSet(next: string[]): Promise<boolean> {
+    if (!canEdit) {
+      refuseUnloaded("Your saved skill set");
+      return false;
+    }
     setStatus(null);
     try {
       await tenantApi().patchTenantConfigField(slug, "default_skill_set", next);
       setStatus({ kind: "ok", text: "Saved." });
+      return true;
     } catch (e) {
       setStatus({ kind: "err", text: e instanceof BoopApiError ? `save failed (${e.status})` : String(e) });
+      return false;
     }
   }
 
@@ -177,6 +200,10 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   // skill names. A null allow-list means "the classifier
   // decides"; the first toggle materializes the full
   // eligible set minus the toggled one.
+  //
+  // State moves only on success, matching the lens paths: `toggle`
+  // used to set `allowList` before the guard could refuse, which left
+  // the checkbox moved with no write behind it.
   async function toggle(name: string) {
     const current = allowList ?? resolved.map((s) => s.name);
     const next = new Set(current);
@@ -186,8 +213,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
       next.add(name);
     }
     const nextList = [...next].sort();
-    setAllowList(nextList);
-    await patchSkillSet(nextList);
+    if (await patchSkillSet(nextList)) setAllowList(nextList);
   }
 
   // BOOP-341: a lens is {name, prompt} plus an optional model /
@@ -204,7 +230,10 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   // function is what releases a wholesale-replace PATCH, so running it
   // against a `customs` that was never loaded erases the stored array.
   async function saveLenses(doc: CustomLensDoc, okText: string) {
-    if (!canEdit) return refuseUnloaded();
+    if (!canEdit) {
+      refuseUnloaded("Your saved lenses");
+      return false;
+    }
     const parsed = customLensListSchema.safeParse(doc);
     if (!parsed.success) {
       setStatus({ kind: "err", text: parsed.error.issues.map((i) => i.message).join("; ") });
@@ -256,7 +285,11 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   }
 
   async function removeCustom(name: string) {
-    await saveLenses(customs.filter((c) => c.name !== name), `Removed ${name}.`);
+    // The boolean matters: clearing the draft before knowing the save
+    // happened threw away edit text for a lens that still existed when
+    // the save was refused or failed.
+    const ok = await saveLenses(customs.filter((c) => c.name !== name), `Removed ${name}.`);
+    if (!ok) return;
     clearDraft(name);
   }
 
