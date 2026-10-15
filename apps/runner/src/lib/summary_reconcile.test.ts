@@ -1205,6 +1205,8 @@ test("reconcileSummary: a `B-1` tag folds in the synthesis backfill too (BOOP-34
   assert.equal(report.rowsSynthesized, 1);
   assert.match(out, /\| B1 \| 🔴 Blocking \|/);
   assert.equal(/ℹ️ Info/.test(out), false);
+  // The blocking finding keeps its row, so it is not recorded as folded.
+  assert.deepEqual(report.canonicalFolded.map((e) => e.id), ["F-1"]);
 });
 
 test("reconcileSummary: an unresolvable or malformed tagged twin does not suppress the correct untagged one (BOOP-346)", () => {
@@ -1234,6 +1236,8 @@ test("reconcileSummary: an unresolvable or malformed tagged twin does not suppre
       assert.equal(report.rowsSynthesized, 1, `one row for tag ${tag}`);
       assert.match(out, /\| B1 \| 🔴 Blocking \|/, `untagged twin wins for tag ${tag}`);
       assert.equal(/ℹ️ Info/.test(out), false, `no Info row for tag ${tag}`);
+      // The blocking finding keeps its row, so it is not recorded as folded.
+      assert.deepEqual(report.canonicalFolded.map((e) => e.id), ["F-1"], `fold ledger for tag ${tag}`);
     }
   }
 });
