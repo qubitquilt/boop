@@ -207,9 +207,10 @@ jobs:
           # cache cap. The runner's other caches are unrelated here —
           # this job runs no package manager. They land on the
           # in-cluster cache server since BOOP-347: setup-go and
-          # setup-bun cache internally, and the pnpm-store and
-          # Playwright steps live in e2e.yaml (retired by BOOP-351,
-          # restored by BOOP-355).
+          # setup-bun cache internally, the pnpm-store steps run in
+          # e2e.yaml and each checks job in this repo, and the
+          # Playwright steps run only in e2e.yaml (all retired by
+          # BOOP-351, restored by BOOP-355).
           cache-from: |
             type=registry,ref=buildcache.buildx-builder.svc:5000/boop-cache/web-site:main
             type=gha,scope=${{ steps.scope.outputs.scope }}
