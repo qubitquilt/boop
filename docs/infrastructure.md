@@ -66,6 +66,7 @@ hold the detail. Component internals live in
 | `boop-webhook-<slug>` | Traefik IngressRoute CRs | `dev-tools` (managed) | Per-tenant webhook routing, created by the receiver's controller (BOOP-22) | [receiver.md](./receiver.md) |
 | Traefik middlewares | Middleware CRs | overlay | Rate limit + body cap on the webhook edge | [deployment.md](./deployment.md#overlayspugquilt) |
 | `backup-cronjob.yaml` | CronJob (not scheduled) | `dev-tools` | Alternative to the built-in backup loop; present in `base/` but **not** in `kustomization.yaml` resources | [deployment.md](./deployment.md#base) |
+| `gha-cache-server` | Deployment (1 replica) + Service + 2 PVCs + NetworkPolicy | `ci-cache` (homelab-infra) | In-cluster GitHub Actions cache backend for the ARC runners that execute this repo's CI (BOOP-347); `actions/cache` traffic transparently lands on NFS instead of GitHub's cache service | Below and [development.md](./development.md#ci-caching) |
 
 ## External dependencies
 
@@ -95,6 +96,7 @@ in the tenants table (documented risk in [secrets.md](./secrets.md)).
 | RustFS | Artifacts missing for new runs | Presign 503 → runner circuit-breaks, review completes | Populate `rustfs-admin` keys; see [operations.md](./operations.md) |
 | DNS | Everything network fails | Probes kill the receiver pod; Jobs fail on first fetch | Check CoreDNS + `allow-dns` policy |
 | Receiver itself | Webhooks 500 (redelivered) | Runner POSTs fail (`dashboard post error`) but reviews finish | `kubectl rollout status`; reviews are self-contained once submitted |
+| `gha-cache-server` (BOOP-347) | Nothing user-visible | CI jobs lose cache hits: every run re-downloads pnpm stores and browsers from public CDNs and Go modules from the proxy — slower CI, **not** failed builds. Artifact passthrough proxies through the server, so a hard outage can also break `upload-artifact` while it lasts | Pod runs in `ci-cache` (homelab-infra, `pugquilt-dev-tools-github-runner` ArgoCD app). Restart it; caches are disposable (SQLite on local-path, payloads on NFS), a lost volume only costs a wave of cold caches |
 
 ## Storage and lifecycle
 

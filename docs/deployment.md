@@ -108,7 +108,12 @@ stage of the chain.
 | `sync-image-digests` | `workflow_run` of either build, on `success` | n/a | runs after every successful build |
 | `sync-image-digests` | `workflow_dispatch` | n/a | manual re-run from the Actions tab |
 | `pinact` | `push`/`pull_request` scoped to `.github/workflows/**` | n/a | CI guard: fails when any `uses:` line is not pinned to a commit SHA |
-| `prune-action-cache` | `schedule` (daily 03:30 UTC) | no | deletes Actions caches once usage passes 6 of the 10 GiB repo cap: caches on `refs/pull/*` refs, caches unused for 14 days, and large buildkit blobs that duplicate a more recently used layer of the same size (the buildx `mode=max` export re-keys the ~886 MB toolchains layer whenever the `ubuntu:24.04` base or an apt package drifts). Capped at 40% of usage per run. Manual: `workflow_dispatch` |
+
+`prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
+caches moved to the in-cluster cache server (BOOP-347, see
+[infrastructure.md](./infrastructure.md)) and the buildkit blobs to the
+in-cluster registry, so nothing needs pruning against the 10 GiB
+GitHub repo cap anymore.
 
 The two image workflows are independently scoped via `on.push.paths:`
 (QUB-119 / PR #166):
