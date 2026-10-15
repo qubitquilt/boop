@@ -1081,7 +1081,40 @@ test("reconcileSummary: the positional fallback never overwrites a narrator tag 
   ].join("\n");
   const inlines = [
     { path: "apps/receiver/internal/store/installations.go", line: 191, body: "tagged B1", narratorId: "B1" },
-    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "untagged" },
+    { path: "apps/receiver/internal/store/installations.go", line: 200, body: "untagged" },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  // B1 keeps its tag's anchor...
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/store\/installations\.go:191` \|/,
+  );
+  // ...and the untagged inline maps to the next UNCLAIMED finding (F1),
+  // moving its row to the inline's anchor. The inline sits off F1's expert
+  // pin on purpose: were the fallback reverted, F1 would keep `:184`, so
+  // this assertion proves the map-to-next-unclaimed half.
+  assert.match(
+    out,
+    /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:200` \|/,
+  );
+});
+
+test("reconcileSummary: a lowercase narrator tag is normalized, not overwritten (BOOP-346)", () => {
+  // The parser preserves the tag verbatim, so the legacy `b1:` form
+  // arrives lowercase while lookupById reads the index uppercased. The
+  // guard must compare in the same space, or the fallback overwrites the
+  // tag and moves the blocking row to the untagged anchor.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "tagged b1", narratorId: "b1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 200, body: "untagged" },
   ];
   const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
   assert.match(
@@ -1090,6 +1123,28 @@ test("reconcileSummary: the positional fallback never overwrites a narrator tag 
   );
   assert.match(
     out,
-    /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:184` \|/,
+    /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:200` \|/,
   );
+});
+
+test("reconcileSummary: an identical comment tagged and untagged synthesizes one row (BOOP-346)", () => {
+  // The narrator emitted the same comment twice, once tagged and once not.
+  // It must render once, not once per id it can resolve to.
+  const findings: Finding[] = [
+    { id: "B-1", expert: "e", severity: "blocking", title: "one", body: "b", path: "a.ts", line: 5 },
+    { id: "F-1", expert: "e", severity: "follow-up", title: "two", body: "b", path: "b.ts", line: 9 },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| X1 | 🔴 Blocking | `a.ts:5` | invented |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "a.ts", line: 5, body: "same body", narratorId: "B1" },
+    { path: "a.ts", line: 5, body: "same body" },
+  ];
+  const { report } = reconcileSummary(summary, findings, inlines);
+  assert.equal(report.rowsSynthesized, 1);
 });

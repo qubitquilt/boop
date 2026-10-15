@@ -218,7 +218,7 @@ function idFromFinding(index: Record<Severity, Finding[]>, f: Finding): string {
 //
 // When the narrator emitted inlines with `narratorId` tags, the
 // byId index maps the narrator's id (`B1`) directly to the
-// inline. When inlines are unflagged, byId is still populated
+// inline. When inlines are untagged, byId is still populated
 // via the position-based fallback in buildInlineIndex. Either
 // way, when an inline matches this row's id, prefer its
 // path:line over the expert's. The author sees the inline on
@@ -263,31 +263,39 @@ function lookupById(
 // (`B1`, `F2`, `O3`) for direct lookup. Inlines without a
 // narratorId fall back to the position-based grouping so
 // older model output still maps correctly.
+// buildInlineIndex maps narrator id -> the inline that backs it. Pure
+// tagged input maps by the narrator's tag; inlines without a tag fall
+// back to position, oldest model output first.
+//
+// Returns the map directly; there is no second index. `byId` keys are
+// normalized to the uppercase form `lookupById` reads with, so a
+// lowercase tag like the legacy `b1:` form still resolves.
 function buildInlineIndex(
   findings: Finding[],
   inlines: InlineProjection[] | undefined,
-): {
-  byId: Map<string, InlineProjection>;
-} {
+): Map<string, InlineProjection> {
   const byId = new Map<string, InlineProjection>();
-  if (!inlines || inlines.length === 0) return { byId };
+  if (!inlines || inlines.length === 0) return byId;
   const index = indexBySeverity(findings);
   // First pass: id-based matching. An inline carrying
   // `narratorId: "B1"` maps to the canonical first blocking
   // finding. This is the contract the SKILL.md now mandates.
+  // `lookupById` reads this map with `${prefix.toUpperCase()}${num}`, so
+  // the key is normalized the same way here; otherwise a lowercase tag
+  // is stored verbatim and never matches (nor guards the fallback).
   for (const c of inlines) {
     if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     if (!c.narratorId) continue;
-    byId.set(c.narratorId, c);
+    byId.set(c.narratorId.toUpperCase(), c);
   }
   // Second pass: position-based for inlines without a
   // narratorId. Walk the inlines in emitted order and map
-  // each to the next canonical finding in severity-tier
-  // order (B-1, B-2, F-1, F-2, O-1, O-2, I-1, …). This is
-  // the boop-210-5 fallback path: inlines arrive in the
-  // same order as the table rows (the narrator's contract
-  // prior to id tagging).
-  const unflagged = inlines.filter(
+  // each to the next UNCLAIMED canonical finding in
+  // severity-tier order (B-1, B-2, F-1, F-2, O-1, O-2,
+  // I-1, …). This is the boop-210-5 fallback path: inlines
+  // arrive in the same order as the table rows (the
+  // narrator's contract prior to id tagging).
+  const untagged = inlines.filter(
     (c) =>
       c &&
       typeof c.path === "string" &&
@@ -295,7 +303,7 @@ function buildInlineIndex(
       c.line > 0 &&
       !c.narratorId,
   );
-  if (unflagged.length > 0) {
+  if (untagged.length > 0) {
     const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
     let cursor = 0;
     const flat: Finding[] = [];
@@ -305,7 +313,7 @@ function buildInlineIndex(
         if (f) flat.push(f);
       }
     }
-    for (let k = 0; k < flat.length && cursor < unflagged.length; k++) {
+    for (let k = 0; k < flat.length && cursor < untagged.length; k++) {
       const f = flat[k];
       if (!f) continue;
       // Minted positionally for an inline the narrator never tagged, so
@@ -315,14 +323,14 @@ function buildInlineIndex(
       // and map the untagged inline to the next unclaimed finding. The
       // fallback must never overwrite a label the narrator set.
       if (byId.has(derivedNarratorId)) continue;
-      const c = unflagged[cursor];
+      const c = untagged[cursor];
       if (c) {
         byId.set(derivedNarratorId, c);
       }
       cursor += 1;
     }
   }
-  return { byId };
+  return byId;
 }
 
 // groupInlinesByTableOrder was the original positional
@@ -413,10 +421,9 @@ function synthesizeRowsFromInlines(
   keptRows: Array<{ narratorId: string; path: string }>;
 } {
   const index = indexBySeverity(findings);
-  const { byId } = buildInlineIndex(findings, inlines);
-  // Invert byId so untagged inlines resolve to their mapped id.
-  // Key on path:line:body — two identical inlines collapse onto
-  // the same id, which the seenIds set then dedupes.
+  const byId = buildInlineIndex(findings, inlines);
+  // Invert byId so untagged inlines resolve to their mapped id. Key on
+  // path:line:body, the comment's identity.
   const inlineKeyToId = new Map<string, string>();
   for (const [id, c] of byId) {
     inlineKeyToId.set(`${c.path}:${c.line}:${c.body}`, id);
@@ -426,10 +433,15 @@ function synthesizeRowsFromInlines(
   const canonicalFindings: Finding[] = [];
   const keptRows: Array<{ narratorId: string; path: string }> = [];
   const seenIds = new Set<string>();
+  // Two identical comments (same path:line:body) collapse here even when
+  // the narrator tagged one and left the other untagged — they can
+  // resolve to different ids, so the id set alone would emit both.
+  const seenKeys = new Set<string>();
   let fallbackCounter = 0;
   for (const c of inlines || []) {
     if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     const key = `${c.path}:${c.line}:${c.body}`;
+    if (seenKeys.has(key)) continue;
     // `c.narratorId` is the narrator's row label; the local carries the
     // same name to the row cell and the ledger's `narratorId`.
     let narratorId = c.narratorId || inlineKeyToId.get(key) || "";
@@ -438,6 +450,7 @@ function synthesizeRowsFromInlines(
       narratorId = `I${fallbackCounter}`;
     }
     if (seenIds.has(narratorId)) continue;
+    seenKeys.add(key);
     seenIds.add(narratorId);
 
     let tier: Severity = "info";
@@ -589,7 +602,7 @@ function findingsTableSpans(lines: string[]): FindingsTableSpan[] {
 //     would lose a live finding while the fold re-adds the unanchorable
 //     body.
 //
-// An id-less (legacy) comment is never a drop candidate. A shared path
+// An untagged (legacy) comment is never a drop candidate. A shared path
 // proves proximity, not ownership: dropping by path can delete a
 // finding whose own inline never anchored, and nothing guarantees that
 // finding reaches the fold. The duplicate prose entry the caller
@@ -851,7 +864,7 @@ export function reconcileSummary(
       },
     };
   }
-  const inlineIndex = buildInlineIndex(findings, inlineComments);
+  const inlineById = buildInlineIndex(findings, inlineComments);
 
   const lines = summary.split("\n");
   const out: string[] = [];
@@ -903,7 +916,7 @@ export function reconcileSummary(
         ? `${pathText ?? ""}:${lineText}`
         : (pathText ?? "");
       const matched = idPrefix && idNum
-        ? lookupById(index, idPrefix, Number(idNum), inlineIndex.byId)
+        ? lookupById(index, idPrefix, Number(idNum), inlineById)
         : undefined;
       if (!matched) {
         rowsDropped += 1;
