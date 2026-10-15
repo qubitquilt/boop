@@ -1709,7 +1709,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   deps.log("code-graph", "briefing rendered", {
     symbols: briefing.symbolCount,
     unresolved: briefing.unresolved,
-    bytes: briefing.text.length,
+    bytes: Buffer.byteLength(briefing.text),
   });
 }
 
@@ -1793,7 +1793,7 @@ async function learningsSubStage(
   deps.log("learnings", doc ? "document read" : "no document yet; seeding empty", {
     bytes: Buffer.byteLength(body),
     revision: doc?.revision ?? 0,
-    blockBytes: block.length,
+    blockBytes: Buffer.byteLength(block),
   });
 }
 
@@ -3223,9 +3223,20 @@ async function reflectionSubStage(
     });
     return;
   }
-  deps.log("reflection", "document written", {
-    lines: result.lines,
-    bytes: Buffer.byteLength(result.body),
-    baseRevision: doc.revision,
+  if (outcome === "written") {
+    deps.log("reflection", "document written", {
+      lines: result.lines,
+      bytes: Buffer.byteLength(result.body),
+      baseRevision: doc.revision,
+    });
+    return;
+  }
+  // Unreachable while LearningsWriteOutcome has three members; the
+  // `never` binding makes the compiler prove that. If a fourth is
+  // added, this fails loudly instead of falling through and logging
+  // success for a write that did not land.
+  const unhandled: never = outcome;
+  deps.errlog("reflection", "unexpected learnings write outcome; not reported as written", {
+    outcome: String(unhandled),
   });
 }

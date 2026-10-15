@@ -473,13 +473,19 @@ test("edit_learnings refuses a document past the cap rather than truncating it",
     /split the section instead/,
   );
 });
-test("byte counts in the stage logs are bytes, not UTF-16 code units (BOOP-299)", async () => {
-  // F1 residual: the model reads the edit_learnings result, and the
-  // receiver logs real bytes for the same write. A four-byte
-  // character is 2 UTF-16 code units, so `.length` under-reports.
+test("every byte count the turn emits is bytes, not UTF-16 code units (BOOP-299)", async () => {
+  // The model reads the edit_learnings result, and the receiver logs
+  // real bytes for the same write, so a `.length` under-reports at
+  // both. A four-byte character is 2 UTF-16 code units.
+  //
+  // BOTH surfaces are pinned here: the tool result the model sees and
+  // the "turn finished" stage log. Asserting only the tool result
+  // would leave reverting the log line to `.length` green, which is
+  // what a test named for "the stage logs" must not do.
   const multibyte = "# 见出\n\n- 🐕 knows\n";
   const body = multibyte;
   const { fs } = makeFs();
+  const logged: Array<{ msg: string; extra?: Record<string, unknown> }> = [];
   let reported: number | undefined;
   await runReflection(
     baseInput(body),
@@ -487,6 +493,9 @@ test("byte counts in the stage logs are bytes, not UTF-16 code units (BOOP-299)"
     makeCtx(),
     makeDeps({
       fs,
+      log: (_s: string, msg: string, extra?: Record<string, unknown>) => {
+        logged.push({ msg, extra });
+      },
       callOpenRouter: async (_p, d) => {
         const edit = toolsOf(d).find((t) => t.name === "edit_learnings");
         const out = (await edit!.execute({ content: body })) as { bytes: number };
@@ -495,6 +504,15 @@ test("byte counts in the stage logs are bytes, not UTF-16 code units (BOOP-299)"
       },
     }),
   );
-  assert.equal(reported, Buffer.byteLength(body), "must report wire bytes");
+  const expected = Buffer.byteLength(body);
+  assert.equal(reported, expected, "the tool result must report wire bytes");
   assert.notEqual(reported, body.length, "the fixture must distinguish units from bytes");
+  const finished = logged.find((l) => l.msg === "turn finished");
+  assert.ok(finished, `expected the turn-finished log; got ${JSON.stringify(logged)}`);
+  assert.equal(finished.extra?.bytes, expected, "the stage log must report wire bytes");
+  assert.notEqual(
+    finished.extra?.bytes,
+    body.length,
+    "the stage log must not report UTF-16 code units",
+  );
 });

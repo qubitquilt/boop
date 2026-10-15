@@ -350,12 +350,12 @@ test('postRepoLearnings reports a 5xx at error level and returns "failed"', asyn
   sent.length = 0;
   const errs = [];
   const { postRepoLearnings } = await import("./dashboard.ts");
-  const ok = await postRepoLearnings("# Build\n", 3, makeCtx(), {
+  const outcome = await postRepoLearnings("# Build\n", 3, makeCtx(), {
     log: () => {},
     errlog: (...args) => errs.push(args),
     fetchImpl: async () => ({ status: 500, text: async () => "store error" }),
   });
-  assert.equal(ok, "failed");
+  assert.equal(outcome, "failed");
   assert.ok(
     errs.some((a) => String(a[1]).includes("exhausted retries")),
     `expected an exhaustion line; got ${JSON.stringify(errs)}`,
@@ -369,7 +369,7 @@ test("postRepoLearnings names a 413 instead of retrying it", async () => {
   const errs = [];
   let calls = 0;
   const { postRepoLearnings } = await import("./dashboard.ts");
-  const ok = await postRepoLearnings("# Build\n", 3, makeCtx(), {
+  const outcome = await postRepoLearnings("# Build\n", 3, makeCtx(), {
     log: () => {},
     errlog: (...args) => errs.push(args),
     fetchImpl: async () => {
@@ -377,7 +377,7 @@ test("postRepoLearnings names a 413 instead of retrying it", async () => {
       return { status: 413, text: async () => "learnings document too large" };
     },
   });
-  assert.equal(ok, "failed");
+  assert.equal(outcome, "failed");
   assert.equal(calls, 1, "413 must not be retried");
   assert.ok(
     errs.some((a) => String(a[1]).includes("receiver's cap")),
@@ -388,11 +388,11 @@ test("postRepoLearnings names a 413 instead of retrying it", async () => {
 test('postRepoLearnings returns "written" on a 204', async () => {
   sent.length = 0;
   const { postRepoLearnings } = await import("./dashboard.ts");
-  const ok = await postRepoLearnings("# Build\n", 3, makeCtx(), {
+  const outcome = await postRepoLearnings("# Build\n", 3, makeCtx(), {
     log: () => {},
     fetchImpl: makeFetchOK(),
   });
-  assert.equal(ok, "written");
+  assert.equal(outcome, "written");
 });
 
 test("the byte cap counts bytes, not UTF-16 code units (BOOP-299)", async () => {
@@ -406,7 +406,7 @@ test("the byte cap counts bytes, not UTF-16 code units (BOOP-299)", async () => 
   // K four-byte chars = 2K units, 4K bytes. K = cap/3 sits in the
   // window where units < cap but bytes > cap.
   const chars = Math.floor(REPO_LEARNINGS_MAX_BYTES / 3);
-  const ok = await postRepoLearnings("👍".repeat(chars), 1, makeCtx(), {
+  const outcome = await postRepoLearnings("👍".repeat(chars), 1, makeCtx(), {
     log: () => {},
     errlog: (...args) => errs.push(args),
     fetchImpl: async () => {
@@ -414,7 +414,7 @@ test("the byte cap counts bytes, not UTF-16 code units (BOOP-299)", async () => 
       return { status: 204, text: async () => "" };
     },
   });
-  assert.equal(ok, "failed", "an over-cap-in-bytes payload must be refused");
+  assert.equal(outcome, "failed", "an over-cap-in-bytes payload must be refused");
   assert.equal(sent.length, 0, "nothing may reach the receiver");
   assert.ok(
     errs.some((a) => String(a[1]).includes("byte cap")),
@@ -426,14 +426,14 @@ test("the byte cap still admits a payload that is under it in bytes", async () =
   // Non-vacuity: the F1 fix must not refuse everything.
   sent.length = 0;
   const { postRepoLearnings } = await import("./dashboard.ts");
-  const ok = await postRepoLearnings("# Build\n\n- pnpm test\n", 1, makeCtx(), {
+  const outcome = await postRepoLearnings("# Build\n\n- pnpm test\n", 1, makeCtx(), {
     log: () => {},
     fetchImpl: async () => {
       sent.push({});
       return { status: 204, text: async () => "" };
     },
   });
-  assert.equal(ok, "written");
+  assert.equal(outcome, "written");
   assert.equal(sent.length, 1);
 });
 

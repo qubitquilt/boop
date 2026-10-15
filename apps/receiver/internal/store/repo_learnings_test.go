@@ -194,7 +194,22 @@ func TestRepoLearnings_ForeignTenantIsRejected(t *testing.T) {
 	}
 }
 
-func TestRepoLearnings_UpsertReturnsTheRowItWrote(t *testing.T) {
+// SCOPE, stated plainly because the name once implied more: this
+// pins the RETURNED-ROW contract only — that the caller receives the
+// values the statement wrote, at the bumped revision, rather than an
+// echo of the argument.
+//
+// It does NOT guard the round-trip hazard that motivated the rework
+// (an upsert that commits and then fails its re-read, reporting a
+// landed write as a 500). That hazard is removed by construction, not
+// covered by a test: the upsert is a single statement with no
+// post-commit operation, so there is no seam between the write and
+// the reply at which a failure could be injected. Reverting to
+// exec-then-re-read would leave this test green — a plain database
+// handle cannot fail the second statement on demand, and this repo
+// does not use a mocking library. Recorded here so nobody mistakes
+// this for the guard it is not.
+func TestRepoLearnings_UpsertReturnsTheValuesItWrote(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
@@ -204,11 +219,6 @@ func TestRepoLearnings_UpsertReturnsTheRowItWrote(t *testing.T) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 
-	// The upsert answers with the row it wrote, via RETURNING, rather
-	// than re-reading it. A separate re-read could fail AFTER the
-	// write committed, and the handler would report a landed write as
-	// a 500 — the runner would retry into a 409 and log that the
-	// document never landed when it had.
 	created, err := s.UpsertRepoLearnings(ctx, RepoLearnings{
 		TenantID: "acme", Owner: "qubitquilt", Repo: "boop",
 		Body: "# Build\n", UpdatedRunID: "run-1",
@@ -223,8 +233,8 @@ func TestRepoLearnings_UpsertReturnsTheRowItWrote(t *testing.T) {
 		t.Fatalf("created timestamps missing: %+v", created)
 	}
 
-	// And the returned row is the stored row, not an echo: the update
-	// answer must carry the bumped revision.
+	// The returned row is the statement's own result, not an echo of
+	// the argument: the update answer carries the bumped revision.
 	updated, err := s.UpsertRepoLearnings(ctx, RepoLearnings{
 		TenantID: "acme", Owner: "qubitquilt", Repo: "boop",
 		Body: "# Build\n\n- go vet\n", Revision: created.Revision, UpdatedRunID: "run-2",

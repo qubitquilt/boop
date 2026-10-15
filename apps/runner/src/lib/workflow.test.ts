@@ -805,7 +805,7 @@ test("an empty document is written through, not swallowed (BOOP-299)", async () 
     },
   });
   const { postRepoLearnings } = await import("./dashboard.ts");
-  const sent = await postRepoLearnings(
+  const outcome = await postRepoLearnings(
     "",
     9,
     {
@@ -815,7 +815,7 @@ test("an empty document is written through, not swallowed (BOOP-299)", async () 
     } as never,
     deps as never,
   );
-  assert.equal(sent, "written");
+  assert.equal(outcome, "written");
   assert.deepEqual(body, { body: "", base_revision: 9 });
 });
 
@@ -835,7 +835,7 @@ test("an oversize document is refused before it reaches the receiver (BOOP-299)"
   });
   const { postRepoLearnings, REPO_LEARNINGS_MAX_BYTES } = await import("./dashboard.ts");
   const huge = "a".repeat(REPO_LEARNINGS_MAX_BYTES + 1);
-  const sent = await postRepoLearnings(
+  const outcome = await postRepoLearnings(
     huge,
     1,
     {
@@ -845,7 +845,7 @@ test("an oversize document is refused before it reaches the receiver (BOOP-299)"
     } as never,
     deps as never,
   );
-  assert.equal(sent, "failed");
+  assert.equal(outcome, "failed");
   assert.equal(posts.length, 0, "nothing may be sent when the payload is over the cap");
   assert.ok(
     errors.some((m) => m.includes("byte cap")),
@@ -5594,4 +5594,24 @@ test("reflection without dashboard credentials is a no-op, not a failed write (B
   );
   // parseFailed is untouched: the run is not failed by this.
   assert.equal(state.parseFailed, undefined);
+});
+
+test("the learnings seeding log reports bytes, not UTF-16 code units (BOOP-299)", async () => {
+  // O2: BOTH fields on this one log line describe the same document,
+  // so a `.length` on either reports the document in two units under
+  // two names that both claim bytes.
+  const multibyte = "# 見出し\n\n- 🐕 の学び\n";
+  const { deps, ctx } = await runLearnings({}, { body: multibyte, revision: 2 });
+  const line = deps.calls.log.find(
+    (l: { stage: string; msg: string }) => l.stage === "learnings" && l.msg === "document read",
+  );
+  assert.ok(line, `expected the document-read log; got ${JSON.stringify(deps.calls.log)}`);
+  const extra = (line as { extra?: Record<string, number> }).extra ?? {};
+  assert.equal(extra.bytes, Buffer.byteLength(multibyte), "bytes must be wire bytes");
+  assert.notEqual(extra.bytes, multibyte.length, "the fixture must distinguish units from bytes");
+  // blockBytes is the rendered TOC block; it must be bytes of THAT
+  // string, not its UTF-16 units.
+  const block = ctx.learningsBlock ?? "";
+  assert.equal(extra.blockBytes, Buffer.byteLength(block), "blockBytes must be wire bytes");
+  assert.notEqual(extra.blockBytes, block.length, "the block must distinguish units from bytes");
 });

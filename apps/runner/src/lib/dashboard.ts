@@ -43,7 +43,9 @@ export const REPO_LEARNINGS_MAX_BYTES = 1 << 20;
  * that by reading the return as a boolean.
  *
  *   "written"      the receiver accepted the write
- *   "failed"       the write was attempted and did not land
+ *   "failed"       the document did not land: either the receiver
+ *                  refused it, or the runner refused it before
+ *                  sending (over the byte cap, or not a string)
  *   "unconfigured" there is no receiver to write to; nothing was sent
  */
 export type LearningsWriteOutcome = "written" | "failed" | "unconfigured";

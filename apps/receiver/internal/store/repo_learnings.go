@@ -58,7 +58,12 @@ var ErrStaleLearnings = errors.New("store: repo learnings revision conflict")
 const repoLearningsColumns = `tenant_id, owner, repo, body, revision,
 	COALESCE(updated_run_id, ''), created_at, updated_at`
 
-func scanRepoLearnings(row interface{ Scan(...any) error }) (RepoLearnings, error) {
+// scanRepoLearningsRow scans one row and maps NOTHING. What an absent
+// row means is the caller's question: "no such document" on the read
+// path, "the revision guard rejected the write" on the upsert path.
+// One shared mapping for both put the upsert's conflict signal in a
+// comment instead of in the statement.
+func scanRepoLearningsRow(row interface{ Scan(...any) error }) (RepoLearnings, error) {
 	var (
 		l         RepoLearnings
 		createdAt string
@@ -66,10 +71,7 @@ func scanRepoLearnings(row interface{ Scan(...any) error }) (RepoLearnings, erro
 	)
 	if err := row.Scan(&l.TenantID, &l.Owner, &l.Repo, &l.Body, &l.Revision,
 		&l.UpdatedRunID, &createdAt, &updatedAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return RepoLearnings{}, ErrUnknownRepoLearnings
-		}
-		return RepoLearnings{}, fmt.Errorf("store: scan repo_learnings: %w", err)
+		return RepoLearnings{}, err
 	}
 	created, err := parseTimeCol(createdAt)
 	if err != nil {
@@ -81,6 +83,19 @@ func scanRepoLearnings(row interface{ Scan(...any) error }) (RepoLearnings, erro
 	}
 	l.CreatedAt = created
 	l.UpdatedAt = updated
+	return l, nil
+}
+
+// scanRepoLearnings is the READ path's scanner: no row means the
+// document does not exist.
+func scanRepoLearnings(row interface{ Scan(...any) error }) (RepoLearnings, error) {
+	l, err := scanRepoLearningsRow(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return RepoLearnings{}, ErrUnknownRepoLearnings
+		}
+		return RepoLearnings{}, fmt.Errorf("store: scan repo_learnings: %w", err)
+	}
 	return l, nil
 }
 
@@ -131,12 +146,15 @@ func (s *Store) UpsertRepoLearnings(ctx context.Context, l RepoLearnings) (RepoL
 		WHERE repo_learnings.revision = $7
 		RETURNING `+repoLearningsColumns,
 		l.TenantID, l.Owner, l.Repo, l.Body, l.UpdatedRunID, now, l.Revision)
-	saved, err := scanRepoLearnings(row)
+	saved, err := scanRepoLearningsRow(row)
 	if err != nil {
-		// scanRepoLearnings maps sql.ErrNoRows to this sentinel, and
-		// the only way this statement yields no row is the revision
-		// guard rejecting the update.
-		if errors.Is(err, ErrUnknownRepoLearnings) {
+		// sql.ErrNoRows here has exactly one cause, and it belongs to
+		// THIS statement: the revision guard in the conflict clause's
+		// WHERE rejected the update. Matched directly rather than
+		// borrowed from the read path's "no such document" mapping,
+		// so a second no-row path in this statement cannot surface as
+		// a wrong conflict.
+		if errors.Is(err, sql.ErrNoRows) {
 			return RepoLearnings{}, ErrStaleLearnings
 		}
 		return RepoLearnings{}, fmt.Errorf("store: upsert repo_learnings: %w", err)
