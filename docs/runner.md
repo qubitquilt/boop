@@ -778,7 +778,7 @@ The parser (`openrouter/parser.ts`):
    carrying `existing_code` is recorded with `line: 0` (the anchor
    sentinel — the line is resolved later); a JSON line with no
    snippet honours its `line`. Builds
-   `{ path, line, body, findingId?, existingCode? }` records.
+   `{ path, line, body, narratorId?, existingCode? }` records.
 
 ### Snippet anchoring (BOOP-438)
 
@@ -827,8 +827,9 @@ The runner then:
   dropped, or no table at all — the reconciler synthesizes rows from
   the inline comments so the posted summary never carries an empty
   Findings section next to posted inlines. A tagged inline
-  (`findingId`) that maps to a canonical finding inherits that
-  finding's tier; unknown or unmapped ids fall back to the Info tier.
+  (`narratorId`, the narrator's row label) that maps to a canonical
+  finding inherits that finding's tier; unknown or unmapped ids fall
+  back to the Info tier.
   The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
   `rowsDropped` / `rowsSynthesized` plus `canonicalFolded` — the
   dedupe record for canonical findings the narrator merged into
