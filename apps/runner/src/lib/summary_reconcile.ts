@@ -227,31 +227,37 @@ function idFromFinding(index: Record<Severity, Finding[]>, f: Finding): string {
 // findings only live in the prose), but in that case the
 // postReview placement check will strip the cell because no
 // inline key matches. Surface that as `rowsPatchedNoInline`.
-function lookupById(
+// findingAt resolves (prefix, num) to a canonical finding, or undefined
+// when the prefix is unknown or the number is out of range. The one
+// place that decision is made; `lookupById` and `tagResolvesToFinding`
+// both read it.
+function findingAt(
   index: Record<Severity, Finding[]>,
   prefix: string,
   num: number,
-  inlineById: Map<string, InlineProjection>,
-): { finding: Finding; narratorId: string; inlinePathLine?: string } | undefined {
+): Finding | undefined {
   const tier = ID_PREFIX_TO_TIER[prefix];
   if (!tier) return undefined;
   const list = index[tier];
   if (!list) return undefined;
   const n = num - 1;
   if (n < 0 || n >= list.length) return undefined;
-  const finding = list[n];
+  return list[n];
+}
+
+function lookupById(
+  index: Record<Severity, Finding[]>,
+  prefix: string,
+  num: number,
+  inlineById: Map<string, InlineProjection>,
+): { finding: Finding; narratorId: string; inlinePathLine?: string } | undefined {
+  const finding = findingAt(index, prefix, num);
   if (!finding) return undefined;
   const narratorId = `${prefix.toUpperCase()}${num}`;
   const inline = inlineById.get(narratorId);
-  let inlinePathLine: string | undefined;
-  if (
-    inline &&
-    typeof inline.path === "string" &&
-    Number.isInteger(inline.line) &&
-    inline.line > 0
-  ) {
-    inlinePathLine = `${inline.path}:${inline.line}`;
-  }
+  const inlinePathLine = isValidInline(inline)
+    ? `${inline.path}:${inline.line}`
+    : undefined;
   return {
     finding,
     narratorId,
@@ -288,17 +294,18 @@ function parseNarratorTag(tag: string | null | undefined): string | null {
   return `${m[1].toUpperCase()}${m[2]}`;
 }
 
-// tagResolvesToFinding reports whether a normalized narrator id names a
-// canonical finding. An out-of-range tag (`B9`) fits the shape but backs
-// no finding, so it earns no precedence.
+// tagResolvesToFinding reports whether a raw narrator tag names a
+// canonical finding. It parses through the shared normalizer, so `B1`,
+// `b1` and `B-1` all resolve; an out-of-range tag (`B9`) fits the shape
+// but backs no finding, so it earns no precedence.
 function tagResolvesToFinding(
-  id: string,
+  tag: string | null | undefined,
   index: Record<Severity, Finding[]>,
-  byId: Map<string, InlineProjection>,
 ): boolean {
-  const m = /^([A-Za-z]+)(\d+)$/.exec(id);
+  const id = parseNarratorTag(tag);
+  const m = id ? NARRATOR_ID_TAG_RE.exec(id) : null;
   if (!m?.[1] || !m[2]) return false;
-  return lookupById(index, m[1], Number(m[2]), byId) != null;
+  return findingAt(index, m[1], Number(m[2])) != null;
 }
 
 // buildInlineIndex maps narrator id -> the inline that backs it. Pure
@@ -450,7 +457,10 @@ function synthesizeRowsFromInlines(
   const index = indexBySeverity(findings);
   const byId = buildInlineIndex(findings, inlines);
   // Invert byId so untagged inlines resolve to their mapped id. Key on
-  // path:line:body, the comment's identity.
+  // path:line:body, the comment's identity. For a shared key
+  // `buildInlineIndex` runs the tag pass first and the positional pass
+  // last, so the positional mapping is what an untagged twin reads — the
+  // twin test pins that ordering.
   const inlineKeyToId = new Map<string, string>();
   for (const [id, c] of byId) {
     inlineKeyToId.set(commentKey(c), id);
@@ -465,19 +475,20 @@ function synthesizeRowsFromInlines(
   // could suppress the untagged twin whose positional mapping is the
   // only correct one.
   const rank = (c: InlineProjection): number => {
-    const id = parseNarratorTag(c.narratorId);
-    if (id && tagResolvesToFinding(id, index, byId)) return 0;
+    if (tagResolvesToFinding(c.narratorId, index)) return 0;
     return c.narratorId ? 2 : 1;
   };
   const chosen = new Map<string, InlineProjection>();
-  const order: string[] = [];
+  // First-seen comment-identity order, not rank order; `chosen` holds the
+  // best-ranked inline per key.
+  const emissionOrder: string[] = [];
   for (const c of inlines || []) {
     if (!isValidInline(c)) continue;
     const key = commentKey(c);
     const prev = chosen.get(key);
     if (prev == null) {
       chosen.set(key, c);
-      order.push(key);
+      emissionOrder.push(key);
     } else if (rank(c) < rank(prev)) {
       chosen.set(key, c);
     }
@@ -488,7 +499,7 @@ function synthesizeRowsFromInlines(
   const keptRows: Array<{ narratorId: string; path: string }> = [];
   const seenIds = new Set<string>();
   let fallbackCounter = 0;
-  for (const key of order) {
+  for (const key of emissionOrder) {
     const c = chosen.get(key);
     if (!c) continue;
     // The narrator's own tag, normalized through the shared parser, so a
