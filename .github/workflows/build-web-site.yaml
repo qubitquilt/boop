@@ -92,7 +92,14 @@ jobs:
       # server (BOOP-347), not the public registry (BOOP-355).
       - name: Resolve the pnpm store path
         id: pnpm-store
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          path="$(pnpm store path --silent)"
+          if [ -z "$path" ]; then
+            echo "pnpm store path --silent produced no output" >&2
+            exit 1
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Cache the pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -204,13 +211,9 @@ jobs:
           # The GHA cache stays as a read-only fallback for a cold or
           # missing registry; nothing is exported to GHA anymore, so
           # the ~7.9 GiB of buildkit blobs drained out of the repo
-          # cache cap. The runner's other caches are unrelated here —
-          # this job runs no package manager. They land on the
-          # in-cluster cache server since BOOP-347: setup-go and
-          # setup-bun cache internally, the pnpm-store steps run in
-          # e2e.yaml and each checks job in this repo, and the
-          # Playwright steps run only in e2e.yaml (all retired by
-          # BOOP-351, restored by BOOP-355).
+          # cache cap. This job runs no package manager, so the other
+          # runner-side caches are out of scope — see
+          # docs/development.md#ci-caching for the full inventory.
           cache-from: |
             type=registry,ref=buildcache.buildx-builder.svc:5000/boop-cache/web-site:main
             type=gha,scope=${{ steps.scope.outputs.scope }}

@@ -81,10 +81,17 @@ jobs:
       # restore never leaves the network (BOOP-355).
       - name: Resolve the pnpm store path
         id: pnpm-store
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          path="$(pnpm store path --silent)"
+          if [ -z "$path" ]; then
+            echo "pnpm store path --silent produced no output" >&2
+            exit 1
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Cache the pnpm store
-        id: pnpm-cache
+        id: pnpm-store-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
@@ -160,7 +167,7 @@ jobs:
       # '' miss — and the sizes read out what the installs produced.
       - name: Report cache state
         run: |
-          echo "pnpm store cache-hit: '${{ steps.pnpm-cache.outputs.cache-hit }}'"
+          echo "pnpm store cache-hit: '${{ steps.pnpm-store-cache.outputs.cache-hit }}'"
           du -sh "${{ steps.pnpm-store.outputs.path }}"
           echo "browsers cache-hit: '${{ steps.browser-cache.outputs.cache-hit }}'"
           du -sh "$PLAYWRIGHT_BROWSERS_PATH"

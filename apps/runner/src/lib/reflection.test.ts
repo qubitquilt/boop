@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { buildLearningsToc, LEARNINGS_MAX_LINES } from "./learnings.ts";
 import {
   REFLECTION_MAX_ROUNDS,
+  REFLECTION_TIMEOUT_MS,
   buildReflectionPrompt,
   runReflection,
 } from "./reflection.ts";
@@ -379,7 +380,13 @@ test("the turn's call is bounded in steps and time", async () => {
     }),
   );
   assert.equal(seen.stepCap, REFLECTION_MAX_ROUNDS);
-  assert.ok(seen.timeoutMs && seen.timeoutMs < 25 * 60 * 1000);
+  // Pin the documented magnitudes, not just the wiring — a drift in
+  // either constant would otherwise pass through both tests untouched.
+  assert.equal(REFLECTION_MAX_ROUNDS, 6);
+  assert.equal(seen.timeoutMs, REFLECTION_TIMEOUT_MS);
+  assert.equal(REFLECTION_TIMEOUT_MS, 120_000);
+  // The turn budget stays well within the job's 25-minute timeout.
+  assert.ok(seen.timeoutMs < 25 * 60 * 1000);
   // Prose curation, not analysis: a reasoning model would burn the
   // budget thinking about a document edit.
   assert.deepEqual(seen.reasoning, { effort: "low", exclude: true });
