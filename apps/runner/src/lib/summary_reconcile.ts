@@ -118,8 +118,10 @@ export type ReconcileReport = {
   rowsDropped: number;
   // Sample of dropped rows for the run log. The narrator's
   // table is short (typically ≤ 8 rows); surfacing every drop
-  // is cheap and gives the dashboard something to graph.
-  droppedSamples: Array<{ id: string; pathLine: string }>;
+  // is cheap and gives the dashboard something to graph. The
+  // `narratorId` is the dropped row's narrator label (not a
+  // canonical `Finding.id`).
+  droppedSamples: Array<{ narratorId: string; pathLine: string }>;
   // Rows whose path:line was patched because no inline comment
   // matches. The postReview placement check will strip those
   // cells before posting, leaving empty File : Line columns
@@ -129,7 +131,7 @@ export type ReconcileReport = {
   // matching inline and the posted summary showed empty
   // cells — this counter makes that visible in the run log.
   rowsPatchedNoInline: number;
-  rowsPatchedNoInlineSamples: Array<{ id: string; expected: string }>;
+  rowsPatchedNoInlineSamples: Array<{ narratorId: string; expected: string }>;
   // Rows synthesized from inline comments because the walked
   // table kept zero rows (all dropped, or no table at all).
   // 0 when the table survived with at least one row — see
@@ -309,9 +311,11 @@ function buildInlineIndex(
       const c = unflagged[cursor];
       const f = flat[k];
       if (!f) continue;
-      const narratorId = idFromFinding(index, f);
+      // Minted positionally for an inline the narrator never tagged, so
+      // it is a derived label, not the narrator's own.
+      const derivedNarratorId = idFromFinding(index, f);
       if (c) {
-        byId.set(narratorId, c);
+        byId.set(derivedNarratorId, c);
       }
       cursor += 1;
     }
@@ -854,8 +858,8 @@ export function reconcileSummary(
   let rowsPatched = 0;
   let rowsDropped = 0;
   let rowsPatchedNoInline = 0;
-  const droppedSamples: Array<{ id: string; pathLine: string }> = [];
-  const rowsPatchedNoInlineSamples: Array<{ id: string; expected: string }> = [];
+  const droppedSamples: Array<{ narratorId: string; pathLine: string }> = [];
+  const rowsPatchedNoInlineSamples: Array<{ narratorId: string; expected: string }> = [];
   // The ledger the walk and the synthesis pass accumulate, and the fold
   // computation reads. See ReconcileLedger for what each set owes the
   // dedupe record.
@@ -907,7 +911,7 @@ export function reconcileSummary(
         // not a narrator fold (2026-09-16 review, F1).
         ledger.droppedPathLines.add(pathLine);
         if (droppedSamples.length < 5) {
-          droppedSamples.push({ id: rowNarratorId, pathLine });
+          droppedSamples.push({ narratorId: rowNarratorId, pathLine });
         }
         continue;
       }
@@ -952,7 +956,7 @@ export function reconcileSummary(
         rowsPatchedNoInline += 1;
         if (rowsPatchedNoInlineSamples.length < 5) {
           rowsPatchedNoInlineSamples.push({
-            id: expectedNarratorId,
+            narratorId: expectedNarratorId,
             expected: expectedPathLine,
           });
         }

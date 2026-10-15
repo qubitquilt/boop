@@ -123,7 +123,7 @@ test("reconcileSummary: drops out-of-range id rows", () => {
   assert.equal(out.includes("apps/no/such/file.go"), false);
   assert.equal(report.rowsDropped, 1);
   assert.equal(report.droppedSamples.length, 1);
-  assert.equal(report.droppedSamples[0]?.id, "F3");
+  assert.equal(report.droppedSamples[0]?.narratorId, "F3");
 });
 
 test("reconcileSummary: drops unknown-prefix rows (narrator used X1)", () => {
@@ -142,7 +142,7 @@ test("reconcileSummary: drops unknown-prefix rows (narrator used X1)", () => {
   assert.equal(out.includes("X1"), false);
   assert.equal(out.includes("apps/no/such/file.go"), false);
   assert.equal(report.rowsDropped, 1);
-  assert.equal(report.droppedSamples[0]?.id, "X1");
+  assert.equal(report.droppedSamples[0]?.narratorId, "X1");
 });
 
 test("reconcileSummary: leaves summary alone when no canonical findings", () => {
@@ -365,7 +365,7 @@ test("reconcileSummary: surfaces rowsPatchedNoInline when row has no matching in
   assert.equal(report.rowsPatched, 3);
   assert.equal(report.rowsPatchedNoInline, 1);
   assert.equal(report.rowsPatchedNoInlineSamples.length, 1);
-  assert.equal(report.rowsPatchedNoInlineSamples[0]?.id, "F2");
+  assert.equal(report.rowsPatchedNoInlineSamples[0]?.narratorId, "F2");
   assert.equal(
     report.rowsPatchedNoInlineSamples[0]?.expected,
     "apps/receiver/internal/store/rate_limit.go:98",
@@ -389,7 +389,7 @@ test("reconcileSummary: falls back to expert pin when no inlines supplied (back-
   assert.equal(out.includes("handler.go:1213"), false);
   assert.equal(report.rowsPatched, 1);
   assert.equal(report.rowsPatchedNoInline, 1);
-  assert.equal(report.rowsPatchedNoInlineSamples[0]?.id, "B1");
+  assert.equal(report.rowsPatchedNoInlineSamples[0]?.narratorId, "B1");
 });
 
 test("reconcileSummary: matches by narratorId when narrator tags inlines (boop-210-5 contract)", () => {
