@@ -204,11 +204,12 @@ jobs:
           # The GHA cache stays as a read-only fallback for a cold or
           # missing registry; nothing is exported to GHA anymore, so
           # the ~7.9 GiB of buildkit blobs drained out of the repo
-          # cache cap. The small setup caches are unrelated to this:
-          # since BOOP-347 the runner hands them to the in-cluster
-          # cache server, and the explicit pnpm/Playwright steps that
-          # BOOP-351 retired are back (BOOP-355), served from the LAN
-          # (setup-go and setup-bun keep caching internally).
+          # cache cap. The runner's other caches are unrelated here —
+          # this job runs no package manager. They land on the
+          # in-cluster cache server since BOOP-347: setup-go and
+          # setup-bun cache internally, and the pnpm-store and
+          # Playwright steps live in e2e.yaml (retired by BOOP-351,
+          # restored by BOOP-355).
           cache-from: |
             type=registry,ref=buildcache.buildx-builder.svc:5000/boop-cache/web-site:main
             type=gha,scope=${{ steps.scope.outputs.scope }}

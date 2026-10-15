@@ -95,8 +95,8 @@ so the job installs Chromium's system libraries via
 `pnpm exec playwright install-deps` (the same `sudo apt-get` shape
 `api-drift.yaml` uses for `make`). Browsers and the pnpm store are
 cached through `actions/cache` ([CI caching](#ci-caching) below):
-restores come from the LAN cache server, not the Playwright CDN or
-npm, and the apt step still dominates the job.
+exact-key restores come from the LAN cache server, and the apt step
+still dominates the job.
 
 **Watch for port collisions on the first runs.** The suite binds
 :3001, :3002, :3003, and :8080. Each Actions runner runs one job at a
@@ -131,9 +131,13 @@ Consequences worth knowing before you touch a workflow:
   workflow change. Do not "optimize" them away.
 - The explicit `actions/cache` steps for the pnpm store and the
   Playwright browsers were retired by BOOP-351 and restored by
-  BOOP-355 (`e2e.yaml` and the three `build-web-*` checks jobs). They
-  are keyed on the lockfile and served from the LAN server, so the two
-  largest transfers never touch the public registry or CDN.
+  BOOP-355 (`e2e.yaml` and the three `build-web-*` checks jobs). The
+  store keys on the lockfile; the browsers key on the resolved
+  Playwright version, so an unrelated dependency bump keeps its
+  browser hit. Exact-key restores come from the LAN server. After a
+  change to the key's input, the prefix restore serves the previous
+  tree and the delta — the changed packages or the new browser —
+  still comes from the registry or CDN on that run.
 - `prune-action-cache` is gone for the same reason — the server does
   its own GC (30-day age, 200 GiB LRU cap).
 - The decisive health check is the server's `/metrics`:

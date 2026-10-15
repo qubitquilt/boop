@@ -84,6 +84,7 @@ jobs:
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
       - name: Cache the pnpm store
+        id: pnpm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
@@ -123,16 +124,40 @@ jobs:
       # on the pod, which dominates the job's wall clock. Served from
       # the LAN cache server (BOOP-347) rather than the Playwright CDN,
       # restored here by BOOP-355.
+      #
+      # The key uses the resolved Playwright version, not the lockfile
+      # hash: the browser set moves only when Playwright does, so an
+      # unrelated dependency bump keeps its hit instead of
+      # re-downloading the browser from the CDN (BOOP-355 review).
+      - name: Resolve the Playwright version
+        id: playwright-version
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
+        id: browser-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: /tmp/ms-playwright
-          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
           restore-keys: |
             ms-playwright-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Chromium
         run: pnpm exec playwright install chromium
+
+      # A cache miss is not an error: actions/cache logs it and the run
+      # degrades to a cold download — the BOOP-146 apt-cache failure
+      # stayed hidden until someone measured two runs. Surface the
+      # outcome here. The sizes are the ground truth: cache-hit is
+      # 'true' only on an exact primary key and 'false' on a prefix
+      # restore, so a populated directory with a 'false' flag is still
+      # a restore.
+      - name: Report cache state
+        run: |
+          echo "pnpm store cache-hit: ${{ steps.pnpm-cache.outputs.cache-hit }}"
+          du -sh "$(pnpm store path)" 2>/dev/null || echo "pnpm store: empty (cold run)"
+          echo "browsers cache-hit: ${{ steps.browser-cache.outputs.cache-hit }}"
+          du -sh "$PLAYWRIGHT_BROWSERS_PATH" 2>/dev/null || echo "browsers: empty (cold run)"
 
       # Playwright boots the apps itself (webServer in the config),
       # so nothing is started here — starting them again would put two
