@@ -121,9 +121,9 @@ export const REVIEW_SKILLS_DIR = "review" as const;
 export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 
 // BOOP-299: where the repo-learnings document is seeded for a run.
-// Lives with the other path constants rather than in lib/learnings.ts,
-// so loadConfig does not pull a feature module (and its agent SDK
-// dependency) in just to read a default.
+// Lives with the other path constants rather than in lib/learnings.ts
+// so a default string does not drag a feature module into
+// loadConfig's import graph.
 //
 // Deliberately NOT under repoDir: the document is a BoopPr artifact,
 // not part of the PR. A file inside the clone would show up in the

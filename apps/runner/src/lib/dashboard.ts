@@ -33,6 +33,21 @@ export const READ_TIMEOUT_MS = 5000;
 // a looser one lets the receiver's 413 be the only feedback.
 export const REPO_LEARNINGS_MAX_BYTES = 1 << 20;
 
+/**
+ * LearningsWriteOutcome is the learnings write's three-way result.
+ *
+ * A plain boolean cannot carry it. Collapsing "no receiver is
+ * configured" into `false` once made the reflection stage log that a
+ * stored document had been left unchanged on deployments that have no
+ * store at all. Naming the outcomes means a caller cannot re-create
+ * that by reading the return as a boolean.
+ *
+ *   "written"      the receiver accepted the write
+ *   "failed"       the write was attempted and did not land
+ *   "unconfigured" there is no receiver to write to; nothing was sent
+ */
+export type LearningsWriteOutcome = "written" | "failed" | "unconfigured";
+
 type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 
 // runUrl builds the per-endpoint URL for a run. The run id is
@@ -44,11 +59,12 @@ type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 // and the encodeURIComponent + fallback can't drift (O1 on
 // PR #198).
 //
-// Exported so the runner's READ helpers address the same run row the
-// POSTs do. A read that inlines `ctx.jobName || ""` addresses
+// A read that inlines `ctx.jobName || ""` addresses
 // `/api/runs//...` when BOOP_JOB_NAME is unset — a different row than
-// every write in the same run.
-export function runUrl(ctx: Ctx, suffix: string): string {
+// every write in the same run, which is why the read helpers route
+// through it too (via fetchRunJson). Not exported: nothing outside
+// this module needs it.
+function runUrl(ctx: Ctx, suffix: string): string {
   const name = ctx.jobName || jobNameFromCtx(ctx);
   return `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(name)}/${suffix}`;
 }
@@ -356,15 +372,14 @@ export async function postRepoLearnings(
   baseRevision: number,
   ctx: Ctx,
   deps: DashboardDeps,
-): Promise<boolean | undefined> {
+): Promise<LearningsWriteOutcome> {
   // An unconfigured dashboard is a NO-OP, not a failed write — the
-  // same contract every other POST helper here has. Returning false
+  // same contract every other POST helper here has. Returning "failed"
   // made the reflection stage log that "the stored document is
   // unchanged" on a deployment with no receiver at all, naming a
-  // document that does not exist. `undefined` lets the caller say
-  // something true instead.
-  if (!ctx.dashboardUrl || !ctx.dashboardToken) return undefined;
-  if (typeof body !== "string") return false;
+  // document that does not exist.
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return "unconfigured";
+  if (typeof body !== "string") return "failed";
   const url = runUrl(ctx, "learnings");
   const payload = JSON.stringify({ body, base_revision: baseRevision });
   // Bytes, not lines. LEARNINGS_MAX_LINES bounds how much the TOC
@@ -384,9 +399,10 @@ export async function postRepoLearnings(
       bytes: payloadBytes,
       cap: REPO_LEARNINGS_MAX_BYTES,
     });
-    return false;
+    return "failed";
   }
-  return postWithRetry(url, payload, ctx.dashboardToken, deps, "learnings");
+  const landed = await postWithRetry(url, payload, ctx.dashboardToken, deps, "learnings");
+  return landed ? "written" : "failed";
 }
 
 // fetchPriorSummary (BOOP-124) reads the PR's latest structured

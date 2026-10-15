@@ -193,3 +193,53 @@ func TestRepoLearnings_ForeignTenantIsRejected(t *testing.T) {
 		t.Fatal("upsert for an unknown tenant succeeded, want a foreign-key failure")
 	}
 }
+
+func TestRepoLearnings_UpsertReturnsTheRowItWrote(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.UpsertTenant(ctx, Tenant{
+		ID: "acme", DisplayName: "Acme", Plan: PlanSolo, StorageQuotaGB: 10,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+
+	// The upsert answers with the row it wrote, via RETURNING, rather
+	// than re-reading it. A separate re-read could fail AFTER the
+	// write committed, and the handler would report a landed write as
+	// a 500 — the runner would retry into a 409 and log that the
+	// document never landed when it had.
+	created, err := s.UpsertRepoLearnings(ctx, RepoLearnings{
+		TenantID: "acme", Owner: "qubitquilt", Repo: "boop",
+		Body: "# Build\n", UpdatedRunID: "run-1",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if created.Revision != 1 || created.Body != "# Build\n" || created.UpdatedRunID != "run-1" {
+		t.Fatalf("created = %+v, want revision 1 with its own body and run", created)
+	}
+	if created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() {
+		t.Fatalf("created timestamps missing: %+v", created)
+	}
+
+	// And the returned row is the stored row, not an echo: the update
+	// answer must carry the bumped revision.
+	updated, err := s.UpsertRepoLearnings(ctx, RepoLearnings{
+		TenantID: "acme", Owner: "qubitquilt", Repo: "boop",
+		Body: "# Build\n\n- go vet\n", Revision: created.Revision, UpdatedRunID: "run-2",
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.Revision != 2 {
+		t.Fatalf("updated revision = %d, want 2", updated.Revision)
+	}
+	stored, err := s.GetRepoLearnings(ctx, "acme", "qubitquilt", "boop")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if stored.Revision != updated.Revision || stored.Body != updated.Body {
+		t.Fatalf("returned row %+v does not match the stored row %+v", updated, stored)
+	}
+}

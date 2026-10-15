@@ -190,7 +190,10 @@ export function buildReflectionTools(
           );
         }
         await fs.writeFile(filePath, content);
-        return { bytes: content.length, ok: true as const };
+        // Buffer.byteLength, not .length: the model reads this
+        // number, and a string's length counts UTF-16 code units
+        // while the receiver logs real bytes for the same write.
+        return { bytes: Buffer.byteLength(content), ok: true as const };
       },
     }),
   ];
@@ -311,7 +314,7 @@ export async function runReflection(
     return { ...skipped, telemetry: buildTelemetry(result, err) };
   }
   deps.log?.("reflection", "turn finished", {
-    bytes: final.length,
+    bytes: Buffer.byteLength(final),
     durationMs: result.durationMs ?? Date.now() - startedAt,
     usage: result.usage,
   });

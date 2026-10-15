@@ -37,24 +37,43 @@ type repoLearningsRequest struct {
 	BaseRevision int64 `json:"base_revision"`
 }
 
-// learningsScope resolves the run in the URL and returns the repo
-// key it addresses. The second return is false when the run is not
-// visible yet (the runner should retry on its next stage) or when
-// the run predates tenant scoping and cannot address a document.
-func (h *Handler) learningsScope(r *http.Request) (runID string, key [3]string, ok bool) {
+// learningsScope is the repo document one run addresses, resolved
+// from the run row rather than the request body.
+//
+// Named fields, not a positional [3]string: every consumer would
+// otherwise decode the key by index, and swapping owner and repo
+// would compile while writing one repository's document under
+// another's key.
+type learningsScope struct {
+	RunID    string
+	TenantID string
+	Owner    string
+	Repo     string
+}
+
+// resolveLearningsScope reads the run named in the URL and returns
+// the scope it addresses. ok is false when the run is not visible yet
+// (the runner should retry on its next stage) or when the run
+// predates tenant scoping and cannot address a document.
+func (h *Handler) resolveLearningsScope(r *http.Request) (learningsScope, bool) {
 	id := r.PathValue("id")
 	if id == "" {
-		return "", key, false
+		return learningsScope{}, false
 	}
 	run, err := h.store.GetRun(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
-			return "", key, false
+			return learningsScope{}, false
 		}
 		h.logger.Warn("repo learnings: get run", "run", id, "err", err)
-		return "", key, false
+		return learningsScope{}, false
 	}
-	return id, [3]string{run.TenantID, run.Owner, run.Repo}, true
+	return learningsScope{
+		RunID:    id,
+		TenantID: run.TenantID,
+		Owner:    run.Owner,
+		Repo:     run.Repo,
+	}, true
 }
 
 // RepoLearningsGet handles GET /api/runs/:id/learnings — the
@@ -70,18 +89,18 @@ func (h *Handler) RepoLearningsGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	_, key, ok := h.learningsScope(r)
+	scope, ok := h.resolveLearningsScope(r)
 	if !ok {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
-	doc, err := h.store.GetRepoLearnings(r.Context(), key[0], key[1], key[2])
+	doc, err := h.store.GetRepoLearnings(r.Context(), scope.TenantID, scope.Owner, scope.Repo)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownRepoLearnings) {
 			http.Error(w, "no learnings document yet", http.StatusNotFound)
 			return
 		}
-		h.logger.Warn("get repo learnings", "repo", key[1]+"/"+key[2], "err", err)
+		h.logger.Warn("get repo learnings", "repo", scope.Owner+"/"+scope.Repo, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
@@ -122,12 +141,12 @@ func (h *Handler) RepoLearningsPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	runID, key, ok := h.learningsScope(r)
+	scope, ok := h.resolveLearningsScope(r)
 	if !ok {
 		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
-	if key[0] == "" {
+	if scope.TenantID == "" {
 		// A run predating tenant scoping cannot address a repo
 		// document; failing loudly beats writing one tenant's
 		// knowledge into another tenant's key.
@@ -139,12 +158,12 @@ func (h *Handler) RepoLearningsPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved, err := h.store.UpsertRepoLearnings(r.Context(), store.RepoLearnings{
-		TenantID:     key[0],
-		Owner:        key[1],
-		Repo:         key[2],
+		TenantID:     scope.TenantID,
+		Owner:        scope.Owner,
+		Repo:         scope.Repo,
 		Body:         body.Body,
 		Revision:     body.BaseRevision,
-		UpdatedRunID: runID,
+		UpdatedRunID: scope.RunID,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrStaleLearnings) {
@@ -152,16 +171,16 @@ func (h *Handler) RepoLearningsPost(w http.ResponseWriter, r *http.Request) {
 			// stands; ours was derived from a body that no longer
 			// exists. 409, not 500 — retrying would not help.
 			h.logger.Info("repo learnings: revision conflict, keeping stored document",
-				"repo", key[1]+"/"+key[2], "run", runID)
+				"repo", scope.Owner+"/"+scope.Repo, "run", scope.RunID)
 			http.Error(w, "learnings document was updated by another run", http.StatusConflict)
 			return
 		}
-		h.logger.Warn("upsert repo learnings", "repo", key[1]+"/"+key[2], "err", err)
+		h.logger.Warn("upsert repo learnings", "repo", scope.Owner+"/"+scope.Repo, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
 	h.logger.Info("repo learnings written",
-		"repo", key[1]+"/"+key[2], "run", runID,
+		"repo", scope.Owner+"/"+scope.Repo, "run", scope.RunID,
 		"revision", saved.Revision, "bytes", len(saved.Body))
 	w.WriteHeader(http.StatusNoContent)
 }

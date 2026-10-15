@@ -343,7 +343,7 @@ test("postPriorFindings echoes the pr_findings fingerprint (BOOP-123)", async ()
 
 // --- BOOP-299: the learnings write path reports its own failures ---
 
-test("postRepoLearnings reports a 5xx at error level and returns false", async () => {
+test('postRepoLearnings reports a 5xx at error level and returns "failed"', async () => {
   // The write path used to reduce every failure to a low-level log
   // line while the caller logged success. This pins that the caller
   // has something to branch on AND that a failure is visible.
@@ -355,7 +355,7 @@ test("postRepoLearnings reports a 5xx at error level and returns false", async (
     errlog: (...args) => errs.push(args),
     fetchImpl: async () => ({ status: 500, text: async () => "store error" }),
   });
-  assert.equal(ok, false);
+  assert.equal(ok, "failed");
   assert.ok(
     errs.some((a) => String(a[1]).includes("exhausted retries")),
     `expected an exhaustion line; got ${JSON.stringify(errs)}`,
@@ -377,7 +377,7 @@ test("postRepoLearnings names a 413 instead of retrying it", async () => {
       return { status: 413, text: async () => "learnings document too large" };
     },
   });
-  assert.equal(ok, false);
+  assert.equal(ok, "failed");
   assert.equal(calls, 1, "413 must not be retried");
   assert.ok(
     errs.some((a) => String(a[1]).includes("receiver's cap")),
@@ -385,14 +385,14 @@ test("postRepoLearnings names a 413 instead of retrying it", async () => {
   );
 });
 
-test("postRepoLearnings returns true on a 204", async () => {
+test('postRepoLearnings returns "written" on a 204', async () => {
   sent.length = 0;
   const { postRepoLearnings } = await import("./dashboard.ts");
   const ok = await postRepoLearnings("# Build\n", 3, makeCtx(), {
     log: () => {},
     fetchImpl: makeFetchOK(),
   });
-  assert.equal(ok, true);
+  assert.equal(ok, "written");
 });
 
 test("the byte cap counts bytes, not UTF-16 code units (BOOP-299)", async () => {
@@ -414,7 +414,7 @@ test("the byte cap counts bytes, not UTF-16 code units (BOOP-299)", async () => 
       return { status: 204, text: async () => "" };
     },
   });
-  assert.equal(ok, false, "an over-cap-in-bytes payload must be refused");
+  assert.equal(ok, "failed", "an over-cap-in-bytes payload must be refused");
   assert.equal(sent.length, 0, "nothing may reach the receiver");
   assert.ok(
     errs.some((a) => String(a[1]).includes("byte cap")),
@@ -433,7 +433,7 @@ test("the byte cap still admits a payload that is under it in bytes", async () =
       return { status: 204, text: async () => "" };
     },
   });
-  assert.equal(ok, true);
+  assert.equal(ok, "written");
   assert.equal(sent.length, 1);
 });
 
@@ -453,7 +453,7 @@ test("an unconfigured dashboard is a no-op, not a failed write (BOOP-299)", asyn
       return { status: 204, text: async () => "" };
     },
   });
-  assert.equal(outcome, undefined, "unconfigured must read as a no-op, not a failure");
+  assert.equal(outcome, "unconfigured", "unconfigured must read as a no-op, not a failure");
   assert.equal(sent.length, 0);
   assert.equal(errs.length, 0, "no error line for a deployment with no receiver");
 });
@@ -491,4 +491,36 @@ test("a literal-null body falls back instead of throwing (BOOP-299)", async () =
   );
   assert.equal(out, null, "a null body is 'no document', not a crash");
   void errs;
+});
+
+test("the outcome type covers exactly the three the caller branches on (BOOP-299)", async () => {
+  // F2: the contract was prose in a body comment. The named type is
+  // now the signature, so a future caller cannot read it as a plain
+  // boolean — the shape of that mistake is what produced the
+  // unconfigured-dashboard bug.
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  const seen = new Set<string>();
+  seen.add(
+    await postRepoLearnings("# Build\n", 1, makeCtx({ dashboardUrl: null }), {
+      log: () => {},
+      fetchImpl: async () => ({ status: 204, text: async () => "{}" }),
+    }),
+  );
+  seen.add(
+    await postRepoLearnings("# Build\n", 1, makeCtx(), {
+      log: () => {},
+      fetchImpl: async () => ({ status: 500, text: async () => "boom" }),
+    }),
+  );
+  seen.add(
+    await postRepoLearnings("# Build\n", 1, makeCtx(), {
+      log: () => {},
+      fetchImpl: makeFetchOK(),
+    }),
+  );
+  assert.deepEqual(
+    [...seen].sort(),
+    ["failed", "unconfigured", "written"],
+    "every outcome the caller branches on must be reachable, and no other",
+  );
 });

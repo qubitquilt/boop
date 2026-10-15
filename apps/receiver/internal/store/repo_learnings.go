@@ -103,16 +103,23 @@ func (s *Store) GetRepoLearnings(ctx context.Context, tenantID, owner, repo stri
 //
 // BaseRevision (the Revision the caller read, 0 for a first run)
 // rides the conflict clause's WHERE, so the update lands only if
-// the stored row still carries that revision. A rejected write is
-// zero rows affected — an insert is always one — which is how this
-// distinguishes "someone else curated first" from a successful
-// write without a second round trip.
+// the stored row still carries that revision: a rejected guard
+// produces no row at all, which is how "someone else curated first"
+// is distinguished from a write.
+//
+// RETURNING, not a follow-up SELECT. The row this statement writes
+// is the row it returns, in one round trip. A separate re-read could
+// fail transiently AFTER the write had committed, and the handler
+// would report a landed write as a 500 — the runner would then retry
+// into a 409 and log that the document never landed when it had.
+// With RETURNING there is nothing left to fail between the commit
+// and the reply.
 func (s *Store) UpsertRepoLearnings(ctx context.Context, l RepoLearnings) (RepoLearnings, error) {
 	if l.TenantID == "" || l.Owner == "" || l.Repo == "" {
 		return RepoLearnings{}, errors.New("store: UpsertRepoLearnings: empty key")
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := s.db.ExecContext(ctx, `
+	row := s.db.QueryRowContext(ctx, `
 		INSERT INTO repo_learnings (
 			tenant_id, owner, repo, body, revision, updated_run_id, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, 1, $5, $6, $6)
@@ -122,15 +129,17 @@ func (s *Store) UpsertRepoLearnings(ctx context.Context, l RepoLearnings) (RepoL
 			updated_run_id = excluded.updated_run_id,
 			updated_at     = excluded.updated_at
 		WHERE repo_learnings.revision = $7
-	`, l.TenantID, l.Owner, l.Repo, l.Body, l.UpdatedRunID, now, l.Revision)
+		RETURNING `+repoLearningsColumns,
+		l.TenantID, l.Owner, l.Repo, l.Body, l.UpdatedRunID, now, l.Revision)
+	saved, err := scanRepoLearnings(row)
 	if err != nil {
+		// scanRepoLearnings maps sql.ErrNoRows to this sentinel, and
+		// the only way this statement yields no row is the revision
+		// guard rejecting the update.
+		if errors.Is(err, ErrUnknownRepoLearnings) {
+			return RepoLearnings{}, ErrStaleLearnings
+		}
 		return RepoLearnings{}, fmt.Errorf("store: upsert repo_learnings: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return RepoLearnings{}, ErrStaleLearnings
-	}
-	// Re-read rather than echo the argument back: the stored row
-	// is the authority for the new revision, and the caller needs
-	// it for its next write.
-	return s.GetRepoLearnings(ctx, l.TenantID, l.Owner, l.Repo)
+	return saved, nil
 }

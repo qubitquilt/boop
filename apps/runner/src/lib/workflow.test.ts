@@ -815,7 +815,7 @@ test("an empty document is written through, not swallowed (BOOP-299)", async () 
     } as never,
     deps as never,
   );
-  assert.equal(sent, true);
+  assert.equal(sent, "written");
   assert.deepEqual(body, { body: "", base_revision: 9 });
 });
 
@@ -845,7 +845,7 @@ test("an oversize document is refused before it reaches the receiver (BOOP-299)"
     } as never,
     deps as never,
   );
-  assert.equal(sent, false);
+  assert.equal(sent, "failed");
   assert.equal(posts.length, 0, "nothing may be sent when the payload is over the cap");
   assert.ok(
     errors.some((m) => m.includes("byte cap")),

@@ -473,3 +473,28 @@ test("edit_learnings refuses a document past the cap rather than truncating it",
     /split the section instead/,
   );
 });
+test("byte counts in the stage logs are bytes, not UTF-16 code units (BOOP-299)", async () => {
+  // F1 residual: the model reads the edit_learnings result, and the
+  // receiver logs real bytes for the same write. A four-byte
+  // character is 2 UTF-16 code units, so `.length` under-reports.
+  const multibyte = "# 见出\n\n- 🐕 knows\n";
+  const body = multibyte;
+  const { fs } = makeFs();
+  let reported: number | undefined;
+  await runReflection(
+    baseInput(body),
+    { body, revision: 0 },
+    makeCtx(),
+    makeDeps({
+      fs,
+      callOpenRouter: async (_p, d) => {
+        const edit = toolsOf(d).find((t) => t.name === "edit_learnings");
+        const out = (await edit!.execute({ content: body })) as { bytes: number };
+        reported = out.bytes;
+        return { text: "", model: "m", usage: null } as unknown as CallResult;
+      },
+    }),
+  );
+  assert.equal(reported, Buffer.byteLength(body), "must report wire bytes");
+  assert.notEqual(reported, body.length, "the fixture must distinguish units from bytes");
+});

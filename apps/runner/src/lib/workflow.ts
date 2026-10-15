@@ -1791,7 +1791,7 @@ async function learningsSubStage(
   // readable one.
   ctx.learningsAvailable = true;
   deps.log("learnings", doc ? "document read" : "no document yet; seeding empty", {
-    bytes: body.length,
+    bytes: Buffer.byteLength(body),
     revision: doc?.revision ?? 0,
     blockBytes: block.length,
   });
@@ -3198,8 +3198,8 @@ async function reflectionSubStage(
     });
     return;
   }
-  const written = await postRepoLearnings(result.body, doc.revision, ctx, deps);
-  if (written === undefined) {
+  const outcome = await postRepoLearnings(result.body, doc.revision, ctx, deps);
+  if (outcome === "unconfigured") {
     // No receiver configured. Not a failed write: there is nothing
     // to write to, and the document still lives in the seeded
     // workspace file for this run. An error here would fire on every
@@ -3207,25 +3207,25 @@ async function reflectionSubStage(
     // dashboard credentials.
     deps.log("reflection", "no dashboard credentials; document not persisted", {
       lines: result.lines,
-      bytes: result.body.length,
+      bytes: Buffer.byteLength(result.body),
     });
     return;
   }
-  if (!written) {
+  if (outcome === "failed") {
     // The write failed, or was refused as oversize. Saying "written"
     // here is exactly the silent failure this log exists to prevent:
     // the run would read as successful while the document never
     // moved.
     deps.errlog("reflection", "document write did not land; the stored document is unchanged", {
       lines: result.lines,
-      bytes: result.body.length,
+      bytes: Buffer.byteLength(result.body),
       baseRevision: doc.revision,
     });
     return;
   }
   deps.log("reflection", "document written", {
     lines: result.lines,
-    bytes: result.body.length,
+    bytes: Buffer.byteLength(result.body),
     baseRevision: doc.revision,
   });
 }
