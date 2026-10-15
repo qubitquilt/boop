@@ -268,11 +268,9 @@ function buildInlineIndex(
   inlines: InlineProjection[] | undefined,
 ): {
   byId: Map<string, InlineProjection>;
-  byPosition: Map<Severity, InlineProjection[]>;
 } {
   const byId = new Map<string, InlineProjection>();
-  const byPosition = new Map<Severity, InlineProjection[]>();
-  if (!inlines || inlines.length === 0) return { byId, byPosition };
+  if (!inlines || inlines.length === 0) return { byId };
   const index = indexBySeverity(findings);
   // First pass: id-based matching. An inline carrying
   // `narratorId: "B1"` maps to the canonical first blocking
@@ -308,19 +306,23 @@ function buildInlineIndex(
       }
     }
     for (let k = 0; k < flat.length && cursor < unflagged.length; k++) {
-      const c = unflagged[cursor];
       const f = flat[k];
       if (!f) continue;
       // Minted positionally for an inline the narrator never tagged, so
       // it is a derived label, not the narrator's own.
       const derivedNarratorId = idFromFinding(index, f);
+      // A tagged inline already claims this canonical finding; leave it
+      // and map the untagged inline to the next unclaimed finding. The
+      // fallback must never overwrite a label the narrator set.
+      if (byId.has(derivedNarratorId)) continue;
+      const c = unflagged[cursor];
       if (c) {
         byId.set(derivedNarratorId, c);
       }
       cursor += 1;
     }
   }
-  return { byId, byPosition };
+  return { byId };
 }
 
 // groupInlinesByTableOrder was the original positional
