@@ -2023,7 +2023,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// Public tenant PR-view link (BOOP_PR_URL) the runner
 		// renders as the summary footer's PR link. Same empty
 		// semantics as RunURL.
-		PRURL:          h.publicPRURL(tenantID, args.owner, args.repo, fmt.Sprintf("%d", args.number)),
+		PRURL:          h.publicPRURL(tenantID, args.owner, args.repo, args.number),
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// BOOP-15: tenant PVC. Empty when the
@@ -2934,18 +2934,20 @@ func (h *Handler) publicRunURL(tenantID, jobName string) string {
 
 // publicPRURL builds the tenant-side PR-view URL for the summary
 // footer's PR link: <PublicBaseURL>/t/<tenant>/prs/<owner>/<repo>/
-// <number>. Empty PublicBaseURL yields "" (the runner omits the
-// link rather than guessing an origin). A tenant-less legacy run
-// (empty tenantID) has no tenant page to deep-link, so it also
-// yields "".
-func (h *Handler) publicPRURL(tenantID, owner, repo, number string) string {
+// <number>. The shape mirrors apps/web-tenant/src/app/t/[slug]/
+// prs/[owner]/[repo]/[number]/page.tsx; a rename there breaks
+// every footer link. Empty PublicBaseURL yields "" (the runner
+// omits the link rather than guessing an origin). A tenant-less
+// legacy run (empty tenantID) has no tenant page to deep-link,
+// so it also yields "".
+func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 	if h.cfg.PublicBaseURL == "" || tenantID == "" {
 		return ""
 	}
 	return strings.TrimRight(h.cfg.PublicBaseURL, "/") + "/t/" +
 		url.PathEscape(tenantID) + "/prs/" +
 		url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/" +
-		url.PathEscape(number)
+		url.PathEscape(strconv.Itoa(number))
 }
 
 // resolveTenantForJob returns the (tenantID, priorityClass)

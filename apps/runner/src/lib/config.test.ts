@@ -573,3 +573,19 @@ test("autoFixWorstCaseMs = review ceiling + fixer slice + posting headroom", () 
   assert.equal(autoFixWorstCaseMs(1_200_000), 50 * 60 * 1000);
   assert.equal(autoFixWorstCaseMs(600_000, 25 * 60 * 1000), 40 * 60 * 1000);
 });
+
+// --- F3: env-name contract for footer links ----------------------------
+
+// The receiver stamps BOOP_RUN_URL and BOOP_PR_URL; a typo in
+// either spelling (e.g., BOOP_RUN_URL vs BOOP_RUNURL) ships
+// a footer that renders unlinked, indistinguishable from an
+// unset PUBLIC_API_URL. These two cases close the loop.
+test("loadConfig parses BOOP_RUN_URL into runUrl", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_RUN_URL: "https://app.booppr.com/t/acme/runs/review-1" });
+  assert.equal(ctx.runUrl, "https://app.booppr.com/t/acme/runs/review-1");
+});
+
+test("loadConfig parses BOOP_PR_URL into prUrl", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_PR_URL: "https://app.booppr.com/t/acme/prs/o/r/42" });
+  assert.equal(ctx.prUrl, "https://app.booppr.com/t/acme/prs/o/r/42");
+});

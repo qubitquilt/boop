@@ -354,7 +354,7 @@ func TestPublicTenantURLs(t *testing.T) {
 	if got, want := h.publicRunURL("acme", "boop-acme-boop-1-aaaaaaa"), "https://app.booppr.com/t/acme/runs/boop-acme-boop-1-aaaaaaa"; got != want {
 		t.Errorf("publicRunURL = %q, want %q", got, want)
 	}
-	if got, want := h.publicPRURL("acme", "qubitquilt", "boop", "42"), "https://app.booppr.com/t/acme/prs/qubitquilt/boop/42"; got != want {
+	if got, want := h.publicPRURL("acme", "qubitquilt", "boop", 42), "https://app.booppr.com/t/acme/prs/qubitquilt/boop/42"; got != want {
 		t.Errorf("publicPRURL = %q, want %q", got, want)
 	}
 	// No public origin, or a tenant-less legacy run: yield no link
@@ -363,11 +363,59 @@ func TestPublicTenantURLs(t *testing.T) {
 	if got := empty.publicRunURL("acme", "job"); got != "" {
 		t.Errorf("publicRunURL with no base = %q, want empty", got)
 	}
-	if got := empty.publicPRURL("acme", "o", "r", "1"); got != "" {
+	if got := empty.publicPRURL("acme", "o", "r", 1); got != "" {
 		t.Errorf("publicPRURL with no base = %q, want empty", got)
 	}
-	if got := h.publicPRURL("", "o", "r", "1"); got != "" {
+	if got := h.publicPRURL("", "o", "r", 1); got != "" {
 		t.Errorf("publicPRURL with no tenant = %q, want empty", got)
+	}
+}
+
+func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	h.cfg.PublicBaseURL = "https://app.booppr.com"
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-url-test",
+		owner:            "qubitquilt",
+		repo:             "boop",
+		number:           513,
+		headSHA:          "f0674163ec69aefa32f4f0e85778bea42fd4df67",
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("submitJobCore outcome = %d, want success", res.Outcome)
+	}
+
+	jobName := store.BuildJobName("qubitquilt", "boop", 513, "f0674163ec69aefa32f4f0e85778bea42fd4df67")
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+
+	cont := job.Spec.Template.Spec.Containers[0]
+	var prURL string
+	for _, e := range cont.Env {
+		if e.Name == "BOOP_PR_URL" {
+			prURL = e.Value
+			break
+		}
+	}
+	want := "https://app.booppr.com/t/acme/prs/qubitquilt/boop/513"
+	if prURL != want {
+		t.Errorf("BOOP_PR_URL = %q, want %q", prURL, want)
 	}
 }
 
