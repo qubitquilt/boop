@@ -837,6 +837,25 @@ const server = createServer((req, res) => {
     return;
   }
 
+  // BOOP-341: a load-failure switch for the tenant config. The lens
+  // editor is only safe to write from loaded state — a PATCH replaces
+  // the whole array, so a save issued against the empty default erases
+  // every stored lens — and the spec that pins that gate needs a way to
+  // make the fetch fail. Header-triggered rather than a sticky flag:
+  // Playwright runs two workers, and a global toggle would leak into
+  // whatever else was in flight.
+  if (
+    pathname === "/api/tenants/acme/config" &&
+    req.headers["x-boop-fail-config"] === "1"
+  ) {
+    res.writeHead(500, {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+    });
+    res.end(JSON.stringify({ error: "mock receiver: injected config failure" }));
+    return;
+  }
+
   // The tenant middleware's live-membership fallback hits this from
   // inside the server, so it has to answer too. Function-valued
   // routes render from the query string (the /api/admin/runs

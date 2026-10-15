@@ -1,4 +1,4 @@
-import type { CustomLensDoc } from "./config-schemas";
+import type { CustomLens } from "./config-schemas";
 
 /**
  * BOOP-341: the raw text of one custom lens's override boxes.
@@ -13,7 +13,7 @@ import type { CustomLensDoc } from "./config-schemas";
 export type LensDraft = { model: string; temperature: string };
 
 /** The stored lens rendered into the shape the boxes hold. */
-export function renderedDraft(lens: CustomLensDoc): LensDraft {
+export function renderedDraft(lens: CustomLens): LensDraft {
   return {
     model: lens.model ?? "",
     temperature: typeof lens.temperature === "number" ? String(lens.temperature) : "",
@@ -21,29 +21,40 @@ export function renderedDraft(lens: CustomLensDoc): LensDraft {
 }
 
 /**
- * Builds the lens a draft describes.
+ * Builds the lens a draft describes: the base lens plus whatever the
+ * draft overrides. Named for the merge rather than for a construction
+ * from the draft alone — the identity (`name`, `prompt`) and any unset
+ * override come from `lens`, and only the boxes the user touched come
+ * from `draft`. `mergeLensDraft(lens, draft)` reads the way that
+ * actually works; the earlier `lensFromDraft` suggested the draft was
+ * the sole input.
  *
  * Blank means "inherit", so the key is omitted rather than sent as
- * "". A temperature that is present but not a number is an ERROR, not
- * a silent omit: dropping it would report a successful save for a
- * setting that never applied, which is the same saved-but-never-
- * applied shape the required-prompt rule closes on the receiver.
+ * "". A temperature that is present but not a usable number in `[0, 2]`
+ * is an ERROR, not a silent omit: dropping it would report a successful
+ * save for a setting that never applied, which is the same saved-but-
+ * never-applied shape the required-prompt rule closes on the receiver.
+ *
+ * The band is enforced here as well as in `customLensSchema`, so the
+ * message is true of this function rather than a promise about a later
+ * gate. The receiver rejects out-of-band values too; a direct API
+ * client gets its 422 there.
  *
  * On error the returned lens is the partial result and is not to be
  * saved; callers surface `error` and stop.
  */
-export function lensFromDraft(
-  lens: CustomLensDoc,
+export function mergeLensDraft(
+  lens: CustomLens,
   draft: LensDraft,
-): { lens: CustomLensDoc; error: string | null } {
-  const next: CustomLensDoc = { name: lens.name, prompt: lens.prompt };
+): { lens: CustomLens; error: string | null } {
+  const next: CustomLens = { name: lens.name, prompt: lens.prompt };
   const model = draft.model.trim();
   if (model !== "") next.model = model;
 
   const temperature = draft.temperature.trim();
   if (temperature !== "") {
     const t = Number(temperature);
-    if (!Number.isFinite(t)) {
+    if (!Number.isFinite(t) || t < 0 || t > 2) {
       return { lens: next, error: `${lens.name}: temperature must be a number between 0 and 2` };
     }
     next.temperature = t;
@@ -57,7 +68,7 @@ export function lensFromDraft(
  * as a pending edit — otherwise the Save button would vanish on
  * exactly the input that needs correcting.
  */
-export function isDraftDirty(lens: CustomLensDoc, draft: LensDraft): boolean {
+export function isDraftDirty(lens: CustomLens, draft: LensDraft): boolean {
   const rendered = renderedDraft(lens);
   return draft.model !== rendered.model || draft.temperature !== rendered.temperature;
 }

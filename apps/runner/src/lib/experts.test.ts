@@ -1804,3 +1804,47 @@ test("makeCustomExpert: each override falls back independently", async () => {
     "with nothing set anywhere the temperature key must be omitted, not sent as null",
   );
 });
+
+// BOOP-341: 0 is a real temperature, not "unset".
+//
+// The consumer derives the call temperature as
+// `lensTemperature ?? inheritedTemperature`. Every other precedence
+// case here uses a truthy lens temperature or none at all, so swapping
+// that `??` for `||` would keep the whole suite green while silently
+// turning a lens pinned to 0 into one running at the inherited
+// temperature. The falsy case has to be asserted explicitly.
+test("makeCustomExpert: a lens temperature of 0 is pinned, not treated as unset", async () => {
+  const { calls, deps } = recordingCallDeps();
+  const baseCtx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "minimax/minimax-m3",
+    agentSettings: {
+      walkthrough: { model: null, temperature: null },
+      narrator: { model: null, temperature: null },
+      ste_polisher: { model: null, temperature: null },
+      experts: {
+        // A non-zero inherited temperature is what a `||` regression
+        // would fall back to. Without it the bug would be invisible:
+        // both branches would yield 0.
+        "deterministic-lens": { model: null, temperature: 0.9 },
+      },
+    },
+  };
+  await runExperts(["deterministic-lens"], baseCtx as never, {
+    ...deps,
+    expertOverrides: {
+      "deterministic-lens": makeCustomExpert({
+        name: "deterministic-lens",
+        prompt: "p",
+        temperature: 0,
+      }),
+    },
+  } as never);
+
+  assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0]?.temperature,
+    0,
+    "a lens temperature of 0 must be dispatched as 0, not fall back to the inherited 0.9",
+  );
+});

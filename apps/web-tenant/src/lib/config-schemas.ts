@@ -101,13 +101,17 @@ export type RunnerResourcesDoc = z.infer<typeof runnerResourcesSchema>;
 /**
  * BOOP-341: the tenant-authored "custom lens" surface.
  *
- * Naming note — the two nouns are deliberate, not drift. The wire
- * field and the DB column are `custom_skills` and stay that way
- * (renaming them would break every stored tenant), which is what the
- * plural exports below name: `customSkillsSchema` / `CustomSkillsDoc`
- * are the whole document the settings page PATCHes, and `*skills*`
- * there is the retained wire vocabulary. One entry is a *lens*, so
- * `customLensSchema` / `CustomLensDoc` say lens. `docs/receiver.md`
+ * Naming note — the two nouns are deliberate, not drift, and the type
+ * names are now consistent with each other: `CustomLens` is one entry
+ * and `CustomLensDoc` is the document (the array) the settings page
+ * PATCHes, the same `<Thing>` / `<Thing>Doc` pairing `PersonaDoc` and
+ * friends already use above.
+ *
+ * The only surviving `skills` spelling is the wire field and DB column
+ * `custom_skills`, which cannot be renamed without breaking every
+ * stored tenant. `customLensListSchema` validates that document, so
+ * the *validation* is named for what it validates (a list of lenses)
+ * while the *field* keeps its historical name. `docs/receiver.md`
  * states the same mapping on the receiver side.
  */
 
@@ -169,14 +173,14 @@ export const customLensSchema = z
   })
   .strict();
 
-export const customSkillsSchema = z
+export const customLensListSchema = z
   .array(customLensSchema)
   .max(MAX_CUSTOM_LENSES, `at most ${MAX_CUSTOM_LENSES} lenses`)
   .refine((rows) => new Set(rows.map((r) => r.name)).size === rows.length, {
     message: "each lens name may appear at most once",
   });
-export type CustomLensDoc = z.infer<typeof customLensSchema>;
-export type CustomSkillsDoc = z.infer<typeof customSkillsSchema>;
+export type CustomLens = z.infer<typeof customLensSchema>;
+export type CustomLensDoc = z.infer<typeof customLensListSchema>;
 
 /** The stage rows the models screen renders (BOOP-39 D6). */
 export const MODEL_STAGES = [

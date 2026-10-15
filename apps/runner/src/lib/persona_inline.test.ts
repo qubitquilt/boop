@@ -88,7 +88,13 @@ test("parseCustomSkillsDoc: carries the v2 per-lens model and temperature", () =
       { name: "blank-model", prompt: "body", model: "   " },
       { name: "bad-temp", prompt: "body", temperature: "hot" },
       { name: "hot-temp", prompt: "body", temperature: 2.5 },
-      { name: "nan-temp", prompt: "body", temperature: Number.NaN },
+      // `null` is what a NaN actually serializes to — JSON has no NaN
+      // literal, so an inbound document can only carry null, a string,
+      // or a number here. This pins the null case the wire can really
+      // deliver; an earlier version of this fixture wrote
+      // `Number.NaN` and silently tested null while claiming to pin a
+      // NaN parse path that cannot exist.
+      { name: "null-temp", prompt: "body", temperature: null },
     ]),
   );
   assert.equal(error, "");
@@ -100,7 +106,7 @@ test("parseCustomSkillsDoc: carries the v2 per-lens model and temperature", () =
   });
   // Trimmed on the way in — the model id goes straight to the API.
   assert.equal(lenses["model-only"].model, "openai/gpt-5");
-  for (const name of ["bad-model", "blank-model", "bad-temp", "hot-temp", "nan-temp"]) {
+  for (const name of ["bad-model", "blank-model", "bad-temp", "hot-temp", "null-temp"]) {
     assert.equal("model" in lenses[name], false, `${name} must not carry a model`);
     assert.equal("temperature" in lenses[name], false, `${name} must not carry a temperature`);
   }

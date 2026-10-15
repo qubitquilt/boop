@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 
-import { isDraftDirty, lensFromDraft, renderedDraft, type LensDraft } from "./lens-draft";
+import { isDraftDirty, mergeLensDraft, renderedDraft, type LensDraft } from "./lens-draft";
 
 /**
  * BOOP-341, B1 — the blocking review finding.
@@ -30,24 +30,41 @@ test("decimal text derives the number it spells", () => {
   // Falsifiable: a conversion that mishandled the separator
   // (Number("0.7") is 0.7, but parseInt or a split-on-dot would not)
   // fails here.
-  assert.equal(lensFromDraft(LENS, draft("0.7")).lens.temperature, 0.7);
-  assert.equal(lensFromDraft(LENS, draft("1.25")).lens.temperature, 1.25);
-  assert.equal(lensFromDraft(LENS, draft(".5")).lens.temperature, 0.5);
+  assert.equal(mergeLensDraft(LENS, draft("0.7")).lens.temperature, 0.7);
+  assert.equal(mergeLensDraft(LENS, draft("1.25")).lens.temperature, 1.25);
+  assert.equal(mergeLensDraft(LENS, draft(".5")).lens.temperature, 0.5);
 });
 
 test("a non-numeric temperature is an error, not a silent omit", () => {
   // The add form used to drop the value and report a successful
   // save. Callers must get an error they can show.
   for (const bad of ["hot", "1..2", "0,7", "NaN", "Infinity"]) {
-    const built = lensFromDraft(LENS, draft(bad));
+    const built = mergeLensDraft(LENS, draft(bad));
     assert.ok(built.error, `${bad} must produce an error`);
     assert.equal("temperature" in built.lens, false, `${bad} must not land a temperature`);
   }
 });
 
+test("an out-of-band temperature is an error here, not only at the schema", () => {
+  // The error message promises a 0–2 band, so this function has to
+  // enforce it: a message that only the later zod gate makes true is
+  // a comment pretending to be a check. `5` used to pass silently.
+  for (const bad of ["5", "-0.1", "2.1", "100"]) {
+    const built = mergeLensDraft(LENS, draft(bad));
+    assert.ok(built.error, `${bad} must produce an error`);
+    assert.equal("temperature" in built.lens, false, `${bad} must not land a temperature`);
+  }
+  // The band edges themselves stay valid.
+  for (const [text, want] of [["0", 0], ["2", 2]] as const) {
+    const built = mergeLensDraft(LENS, draft(text));
+    assert.equal(built.error, null, `${text} must pass`);
+    assert.equal(built.lens.temperature, want);
+  }
+});
+
 test("blank means inherit, so the key is omitted", () => {
   for (const blank of ["", "   "]) {
-    const built = lensFromDraft(LENS, { model: "", temperature: blank });
+    const built = mergeLensDraft(LENS, { model: "", temperature: blank });
     assert.equal(built.error, null);
     assert.equal("temperature" in built.lens, false);
     assert.equal("model" in built.lens, false);
@@ -57,7 +74,7 @@ test("blank means inherit, so the key is omitted", () => {
 test("the model rides through trimmed, and independently of temperature", () => {
   // A model with no temperature: the model applies, the temperature
   // key stays absent so the inherited value survives.
-  const built = lensFromDraft(LENS, draft("", "  anthropic/claude-sonnet-4  "));
+  const built = mergeLensDraft(LENS, draft("", "  anthropic/claude-sonnet-4  "));
   assert.equal(built.error, null);
   assert.equal(built.lens.model, "anthropic/claude-sonnet-4");
   assert.equal("temperature" in built.lens, false);
@@ -65,7 +82,7 @@ test("the model rides through trimmed, and independently of temperature", () => 
 
 test("the prompt and name are carried, never rebuilt from the draft", () => {
   // The draft only owns the overrides; a save must not drop the body.
-  const built = lensFromDraft(LENS, draft("0.5"));
+  const built = mergeLensDraft(LENS, draft("0.5"));
   assert.equal(built.lens.name, "perf");
   assert.equal(built.lens.prompt, "body");
 });
@@ -80,7 +97,7 @@ test("zero and the band edges are numbers, not inherit", () => {
   // (Truthiness on the trimmed string would NOT be caught — "0" is
   // truthy — so that is not the regression this pins.)
   for (const [text, want] of [["0", 0], ["2", 2], ["0.0", 0]] as const) {
-    const built = lensFromDraft(LENS, draft(text));
+    const built = mergeLensDraft(LENS, draft(text));
     assert.equal(built.error, null);
     assert.equal(built.lens.temperature, want);
   }

@@ -2,12 +2,12 @@
 
 import { useEffect, useState, use } from "react";
 import {
-  customSkillsSchema,
+  customLensListSchema,
   MAX_CUSTOM_LENSES,
+  type CustomLens,
   type CustomLensDoc,
-  type CustomSkillsDoc,
 } from "@/lib/config-schemas";
-import { isDraftDirty, lensFromDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
+import { isDraftDirty, mergeLensDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
@@ -81,7 +81,18 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   const [plan, setPlan] = useState("solo");
   const [quota, setQuota] = useState(0);
   const [allowList, setAllowList] = useState<string[] | null>(null);
-  const [customs, setCustoms] = useState<CustomSkillsDoc>([]);
+  const [customs, setCustoms] = useState<CustomLensDoc>([]);
+  // BOOP-341: every write on this screen PATCHes a bare array, and the
+  // receiver merge-patches — which, per RFC 7396, REPLACES an array
+  // target wholesale rather than merging it. So a write issued from
+  // unloaded state is not an edit, it is a delete: `customs` defaults
+  // to [] and only the successful fetch replaces it, so one Add after
+  // a failed load would overwrite every authored lens with a
+  // one-element array and report success. Writes are gated on the load
+  // having actually completed, and that gate is the only thing
+  // standing between a transient fetch error and silent data loss.
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
+  const canEdit = loadState === "ready";
   // BOOP-341: the add form and the per-row editors hold their pending
   // input in the SAME shape (LensDraft — raw text, not parsed
   // numbers) so a new override field lands in one place rather than
@@ -102,6 +113,8 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
 
   useEffect(() => {
     let alive = true;
+    setLoadState("loading");
+    setLoadError(null);
     (async () => {
       try {
         const [list, config] = await Promise.all([
@@ -114,9 +127,24 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
         setPlan(list.plan ?? "solo");
         setQuota(list.quota ?? 0);
         setAllowList(config.default_skill_set ?? null);
-        if (Array.isArray(config.custom_skills)) setCustoms(config.custom_skills as unknown as CustomSkillsDoc);
+        // A present-but-not-an-array `custom_skills` breaks the shape
+        // the receiver enforces. Guessing [] and then letting a write
+        // follow is exactly the erase path, so refuse the screen
+        // instead of defaulting it.
+        if (config.custom_skills === undefined || config.custom_skills === null) {
+          setCustoms([]);
+        } else if (Array.isArray(config.custom_skills)) {
+          setCustoms(config.custom_skills as unknown as CustomLensDoc);
+        } else {
+          setLoadError("custom lenses could not be read");
+          setLoadState("failed");
+          return;
+        }
+        setLoadState("ready");
       } catch (e) {
-        if (alive) setLoadError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
+        if (!alive) return;
+        setLoadError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
+        setLoadState("failed");
       }
     })();
     return () => {
@@ -124,7 +152,18 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     };
   }, [slug]);
 
+  // The refusal every write shares. Kept in one place so the guard
+  // reads the same whether it fires from a click or a stray handler.
+  const refuseUnloaded = () => {
+    setStatus({
+      kind: "err",
+      text: "Lenses could not be loaded, so saving is disabled to avoid overwriting them. Reload the page to try again.",
+    });
+    return false;
+  };
+
   async function patchSkillSet(next: string[]) {
+    if (!canEdit) return refuseUnloaded();
     setStatus(null);
     try {
       await tenantApi().patchTenantConfigField(slug, "default_skill_set", next);
@@ -160,8 +199,13 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   // One PATCH path for every write below: validate the whole array
   // (a PATCH replaces it wholesale, so a bad row anywhere fails the
   // whole save) and only then update local state.
-  async function saveLenses(doc: CustomSkillsDoc, okText: string) {
-    const parsed = customSkillsSchema.safeParse(doc);
+  //
+  // The `canEdit` guard is the load gate, not a UI nicety: this
+  // function is what releases a wholesale-replace PATCH, so running it
+  // against a `customs` that was never loaded erases the stored array.
+  async function saveLenses(doc: CustomLensDoc, okText: string) {
+    if (!canEdit) return refuseUnloaded();
+    const parsed = customLensListSchema.safeParse(doc);
     if (!parsed.success) {
       setStatus({ kind: "err", text: parsed.error.issues.map((i) => i.message).join("; ") });
       return false;
@@ -178,8 +222,8 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     }
   }
 
-  const draftFor = (lens: CustomLensDoc): LensDraft => drafts[lens.name] ?? renderedDraft(lens);
-  const isDirty = (lens: CustomLensDoc): boolean => isDraftDirty(lens, draftFor(lens));
+  const draftFor = (lens: CustomLens): LensDraft => drafts[lens.name] ?? renderedDraft(lens);
+  const isDirty = (lens: CustomLens): boolean => isDraftDirty(lens, draftFor(lens));
 
   const setDraft = (name: string, patch: Partial<LensDraft>) => {
     setDrafts((prev) => {
@@ -199,7 +243,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     });
 
   async function addCustom() {
-    const built = lensFromDraft({ name: newName.trim(), prompt: newPrompt }, newDraft);
+    const built = mergeLensDraft({ name: newName.trim(), prompt: newPrompt }, newDraft);
     if (built.error) {
       setStatus({ kind: "err", text: built.error });
       return;
@@ -216,8 +260,8 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     clearDraft(name);
   }
 
-  async function saveEdit(lens: CustomLensDoc) {
-    const built = lensFromDraft(lens, draftFor(lens));
+  async function saveEdit(lens: CustomLens) {
+    const built = mergeLensDraft(lens, draftFor(lens));
     if (built.error) {
       setStatus({ kind: "err", text: built.error });
       return;
@@ -250,11 +294,23 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
           {activeCount} of {eligible} enabled · ceiling {quota} for {plan}. The dispatch panel the next runner Job
           draws from; a toggled-off skill is skipped entirely. Toggles beyond the ceiling do not dispatch.
         </p>
-        {loadError ? <p role="alert">{loadError}</p> : null}
+        {loadError ? (
+          <p role="alert" style={{ ...warn, margin: "0 0 0.75rem" }}>
+            {loadError}. Editing is disabled so a save cannot overwrite your saved lenses.{" "}
+            <button style={button} onClick={() => window.location.reload()}>
+              Reload
+            </button>
+          </p>
+        ) : null}
         <div style={{ ...list, gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 280px), 1fr))" }}>
           {resolved.map((s) => (
             <label key={s.name} style={item}>
-              <input type="checkbox" checked={isEnabled(s.name)} onChange={() => void toggle(s.name)} />
+              <input
+                type="checkbox"
+                checked={isEnabled(s.name)}
+                disabled={!canEdit}
+                onChange={() => void toggle(s.name)}
+              />
               <span>
                 <strong>{s.display_name}</strong>{" "}
                 {s.tier_min !== "solo" ? (
@@ -277,9 +333,9 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
         </p>
         {lensesAtOrPastCeiling ? (
           <p style={{ ...warn, margin: "0 0 0.75rem" }}>
-            {plan} dispatches at most {quota} lenses per review, and your lenses share that ceiling with the catalog
-            skills above. Lenses are dispatched last, so once the catalog panel fills the ceiling none of them run.
-            Keep the authored list short, or turn catalog skills off above.
+            {plan} dispatches at most {quota} skills per review, and your lenses share that ceiling with the catalog
+            skills above. What fits is decided on the merged panel, which this page cannot see, so some of these may
+            not run. Keep the authored list short, or turn catalog skills off above.
           </p>
         ) : null}
         <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: 720 }}>
@@ -301,11 +357,11 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
                   </span>
                   <div style={{ display: "flex", gap: "0.35rem", flexShrink: 0 }}>
                     {dirty ? (
-                      <button style={buttonPrimary} onClick={() => void saveEdit(c)}>
+                      <button style={buttonPrimary} disabled={!canEdit} onClick={() => void saveEdit(c)}>
                         Save
                       </button>
                     ) : null}
-                    <button style={button} onClick={() => void removeCustom(c.name)}>
+                    <button style={button} disabled={!canEdit} onClick={() => void removeCustom(c.name)}>
                       Remove
                     </button>
                   </div>
@@ -316,6 +372,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
                     aria-label={`model for ${c.name}`}
                     placeholder="model (blank = inherit)"
                     value={draft.model}
+                    disabled={!canEdit}
                     onChange={(e) => setDraft(c.name, { model: e.target.value })}
                   />
                   <input
@@ -324,6 +381,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
                     inputMode="decimal"
                     placeholder="temp 0–2"
                     value={draft.temperature}
+                    disabled={!canEdit}
                     onChange={(e) => setDraft(c.name, { temperature: e.target.value })}
                   />
                 </div>
@@ -331,8 +389,20 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
             );
           })}
           <div style={{ display: "grid", gridTemplateColumns: "180px minmax(0, 1fr)", gap: "0.5rem" }}>
-            <input style={input} placeholder="lens name" value={newName} onChange={(e) => setNewName(e.target.value)} />
-            <input style={input} placeholder="prompt (required)" value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} />
+            <input
+              style={input}
+              placeholder="lens name"
+              value={newName}
+              disabled={!canEdit}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <input
+              style={input}
+              placeholder="prompt (required)"
+              value={newPrompt}
+              disabled={!canEdit}
+              onChange={(e) => setNewPrompt(e.target.value)}
+            />
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7rem auto", gap: "0.5rem" }}>
             <input
@@ -340,6 +410,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
               aria-label="model for the new lens"
               placeholder="model (blank = inherit)"
               value={newDraft.model}
+              disabled={!canEdit}
               onChange={(e) => setNewDraft((d) => ({ ...d, model: e.target.value }))}
             />
             <input
@@ -348,9 +419,10 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
               inputMode="decimal"
               placeholder="temp 0–2"
               value={newDraft.temperature}
+              disabled={!canEdit}
               onChange={(e) => setNewDraft((d) => ({ ...d, temperature: e.target.value }))}
             />
-            <button style={buttonPrimary} onClick={() => void addCustom()}>
+            <button style={buttonPrimary} disabled={!canEdit} onClick={() => void addCustom()}>
               Add
             </button>
           </div>

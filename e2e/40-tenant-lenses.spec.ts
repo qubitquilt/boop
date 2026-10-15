@@ -38,6 +38,16 @@ const perfLensTemperature = (page: Page) =>
   page.getByRole("textbox", { name: `temperature for ${LENS}` });
 
 /**
+ * The ADD form's temperature box. It is a different input from the
+ * row's, bound through the same raw-text draft shape but rendered by a
+ * separate JSX block — so a numeric round-trip reintroduced in one does
+ * not fail a test aimed at the other. The add form is also the surface
+ * a new tenant meets first.
+ */
+const newLensTemperature = (page: Page) =>
+  page.getByRole("textbox", { name: "temperature for the new lens" });
+
+/**
  * Land on the screen and wait for the SAVED lens to render.
  *
  * Two waits, both load-bearing.
@@ -105,5 +115,42 @@ test.describe("custom lens editor", () => {
 
     await expect(page.getByText(/temperature must be a number/i)).toBeVisible();
     await expect(page.getByText(/^Saved /)).toHaveCount(0);
+  });
+
+  test("the add form's temperature box holds a decimal too", async ({
+    page,
+    tenant,
+  }) => {
+    await openLoaded(page, tenant);
+
+    // The add form renders its own copy of the override pair, so the
+    // row's test above cannot see a regression here. Same assertion,
+    // same reason: pressSequentially is what exposes a numeric
+    // round-trip, because the bug lives in the intermediate prefixes.
+    await newLensTemperature(page).pressSequentially("0.7");
+    await expect(newLensTemperature(page)).toHaveValue("0.7");
+  });
+
+  test("a failed load disables the editor instead of allowing an overwrite", async ({
+    page,
+    tenant,
+  }) => {
+    // The load gate is the only thing between a transient fetch error
+    // and silent data loss: `customs` defaults to [] and the receiver
+    // merge-patch REPLACES an array target, so one Add from unloaded
+    // state overwrites every authored lens with a one-element array
+    // and reports success. The mock fails the config fetch on this
+    // request header only.
+    await page.setExtraHTTPHeaders({ "x-boop-fail-config": "1" });
+    await tenant.open({ slug: "acme", path: "/settings/skills" });
+
+    // Addressed by text, not by role: Next's route announcer is also
+    // `role="alert"`, so a bare role locator matches two nodes and
+    // strict mode rejects it. The component's own alert keeps its role
+    // (that is the a11y contract); the selector is the thing to scope.
+    await expect(page.getByText(/load failed \(500\)/i)).toBeVisible();
+    await expect(page.getByText(/editing is disabled/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add" })).toBeDisabled();
+    await expect(newLensTemperature(page)).toBeDisabled();
   });
 });
