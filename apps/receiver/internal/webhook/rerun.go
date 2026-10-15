@@ -416,7 +416,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// tenant_id (a legacy run) skips the tenant-scoped resolvers.
 	inline := h.resolveTenantConfigInline(ctx, prior.TenantID)
 	prTypeExpertsJSON := h.resolvePRTypeExpertsJSON(ctx)
-	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, prior.TenantID, 0)
+	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, prior.TenantID, prior.Owner, prior.Repo, 0)
 	// A stored BYOK key must reach the rerun Job too, and a key the
 	// KMS cannot decrypt must refuse the rerun rather than silently
 	// downgrade to the platform key (same contract as submitJobCore).

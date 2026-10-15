@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 35
+const currentSchemaVersion = 36
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -988,6 +988,20 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 35: %w", err)
 		}
 		v = 35
+	}
+	// v36 (BOOP-354) adds feature_flag_repo_overrides: a repo
+	// may carry its own flag decision that OVERRIDES the
+	// tenant-wide feature_flags row for that repo. A separate
+	// table keeps the additive migration honest — the tenant
+	// row and its primary key are untouched, and "no row at
+	// repo scope" (inherit) stays distinct from "row present
+	// but disabled" (explicit off) without a nullable key that
+	// a unique constraint cannot dedupe. See the v36 block below.
+	if v < 36 {
+		if err := applyBlock(ctx, db, 36, "migrateV36", migrateV36); err != nil {
+			return fmt.Errorf("migration 36: %w", err)
+		}
+		v = 36
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2618,5 +2632,23 @@ func migrateV35(ctx context.Context, tx *sql.Tx) error {
 		PRIMARY KEY (tenant_id, owner, repo)
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_repo_learnings_updated ON repo_learnings(tenant_id, updated_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV36 (BOOP-354) creates feature_flag_repo_overrides.
+// See the v36 block in applyMigrations for the rationale.
+func migrateV36(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v36")
+	m.createTable(`CREATE TABLE IF NOT EXISTS feature_flag_repo_overrides (
+			tenant_id      TEXT NOT NULL,
+			repo_full_name TEXT NOT NULL,
+			flag_key       TEXT NOT NULL,
+			enabled        BIGINT NOT NULL DEFAULT 0,
+			rollout_pct    BIGINT NOT NULL DEFAULT 100,
+			updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+			PRIMARY KEY (tenant_id, repo_full_name, flag_key)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flag_repo_overrides_tenant ON feature_flag_repo_overrides(tenant_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flag_repo_overrides_repo ON feature_flag_repo_overrides(tenant_id, repo_full_name)`)
 	return m.migrationError()
 }

@@ -714,6 +714,8 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagsList))))
 	mux.HandleFunc("PUT /api/admin/settings/flags/{tenantId}/{flagKey}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagUpsert))))
+	mux.HandleFunc("DELETE /api/admin/settings/flags/{tenantId}/{flagKey}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagDelete))))
 	mux.HandleFunc("GET /api/admin/settings/admins", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAdminsList))))
 	mux.HandleFunc("POST /api/admin/settings/admins", enforceJSONAccept(

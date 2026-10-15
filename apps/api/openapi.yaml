@@ -1541,6 +1541,40 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    delete:
+      tags: [admin]
+      operationId: deleteAdminFlag
+      summary: >-
+        Delete one feature flag (BOOP-354). Audited as
+        `flag.delete`. A `repo_full_name` query selects a
+        repo override; absent deletes the tenant-wide row and
+        the tenant-wide decision applies again. The next Job
+        the tenant submits resolves the new state.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: flagKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: repo_full_name
+          in: query
+          required: false
+          schema: { type: string }
+          description: owner/name; selects a repo override.
+      responses:
+        "200":
+          description: The deleted row's key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminFlagDeleteResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/settings/admins:
     get:
       tags: [admin]
@@ -3086,20 +3120,37 @@ components:
     # BOOP-44: the platform-settings surface.
     FeatureFlag:
       type: object
-      required: [tenant_id, flag_key, enabled, rollout_pct, updated_at]
+      required: [tenant_id, repo_full_name, flag_key, enabled, rollout_pct, updated_at]
       properties:
         tenant_id: { type: string }
+        # BOOP-354: empty for a tenant-wide row, owner/name for a
+        # repo override.
+        repo_full_name: { type: string }
         flag_key: { type: string }
         enabled: { type: boolean }
         rollout_pct: { type: integer, minimum: 0, maximum: 100 }
         updated_at: { type: string, format: date-time }
     AdminFlagsResponse:
       type: object
-      required: [flags]
+      required: [flags, known_keys]
       properties:
         flags:
           type: array
           items: { $ref: "#/components/schemas/FeatureFlag" }
+        # BOOP-354: the runner's flag keys (generated from
+        # src/lib/flags.ts) so the admin UI can mark a key the
+        # runner does not recognise.
+        known_keys:
+          type: array
+          items: { type: string }
+    AdminFlagDeleteResponse:
+      type: object
+      required: [tenant_id, flag_key, repo_full_name, deleted]
+      properties:
+        tenant_id: { type: string }
+        flag_key: { type: string }
+        repo_full_name: { type: string }
+        deleted: { type: boolean }
     # --- BOOP-103: retrospective read surface ---------------------------
     AdminRetrospective:
       type: object
@@ -3261,6 +3312,10 @@ components:
       properties:
         enabled: { type: boolean }
         rollout_pct: { type: integer, minimum: 0, maximum: 100 }
+        # BOOP-354: an owner/name repo writes a repo-scoped
+        # override instead of the tenant-wide row. Absent writes
+        # the tenant-wide row.
+        repo_full_name: { type: string }
     PlatformAdmin:
       type: object
       required: [oidc_sub, email, display_name, added_at, added_by]

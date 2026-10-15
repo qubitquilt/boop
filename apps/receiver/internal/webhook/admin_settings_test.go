@@ -54,6 +54,7 @@ func newSettingsFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.Ses
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/admin/settings/flags", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminFlagsList)))
 	mux.HandleFunc("PUT /api/admin/settings/flags/{tenantId}/{flagKey}", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminFlagUpsert)))
+	mux.HandleFunc("DELETE /api/admin/settings/flags/{tenantId}/{flagKey}", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminFlagDelete)))
 	mux.HandleFunc("GET /api/admin/settings/admins", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminAdminsList)))
 	mux.HandleFunc("POST /api/admin/settings/admins", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminAdminGrant)))
 	mux.HandleFunc("DELETE /api/admin/settings/admins/{sub}", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminAdminRevoke)))
@@ -158,7 +159,7 @@ func TestFeatureFlagResolution_SubmitStamp(t *testing.T) {
 
 	// Bucket 41 (user 123441 % 100... user id 900001 → 1) —
 	// 100% reaches every bucket.
-	flags, err := st.ResolveFeatureFlags(ctx, "acme", 41)
+	flags, err := st.ResolveFeatureFlags(ctx, "acme", "", 41)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -170,7 +171,7 @@ func TestFeatureFlagResolution_SubmitStamp(t *testing.T) {
 	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 50}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	flags, err = st.ResolveFeatureFlags(ctx, "acme", 60)
+	flags, err = st.ResolveFeatureFlags(ctx, "acme", "", 60)
 	if err != nil {
 		t.Fatalf("resolve 60: %v", err)
 	}
@@ -182,7 +183,7 @@ func TestFeatureFlagResolution_SubmitStamp(t *testing.T) {
 	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: false, RolloutPct: 100}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	flags, err = st.ResolveFeatureFlags(ctx, "acme", 0)
+	flags, err = st.ResolveFeatureFlags(ctx, "acme", "", 0)
 	if err != nil || len(flags) != 0 {
 		t.Fatalf("disabled flag resolved %+v (err %v)", flags, err)
 	}
@@ -190,13 +191,13 @@ func TestFeatureFlagResolution_SubmitStamp(t *testing.T) {
 	// The submit-time helper marshals the map to the env
 	// shape; unknown tenants / no flags resolve to "".
 	h := &Handler{store: st, logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
-	if got := h.resolveFeatureFlagsForSubmit(ctx, "ghost", 0); got != "" {
+	if got := h.resolveFeatureFlagsForSubmit(ctx, "ghost", "", "", 0); got != "" {
 		t.Fatalf("unknown tenant resolved %q", got)
 	}
 	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	got := h.resolveFeatureFlagsForSubmit(ctx, "acme", 900001)
+	got := h.resolveFeatureFlagsForSubmit(ctx, "acme", "", "", 900001)
 	var parsed map[string]bool
 	if err := json.Unmarshal([]byte(got), &parsed); err != nil {
 		t.Fatalf("marshal shape: %v (%q)", err, got)
@@ -423,7 +424,7 @@ func TestFeatureFlag_NextJobCarriesResolvedSet(t *testing.T) {
 	}
 	// The same resolution the submit path runs (bucket 0 —
 	// legacy-path runs have no user id).
-	flags, err := st.ResolveFeatureFlags(ctx, "acme", 0)
+	flags, err := st.ResolveFeatureFlags(ctx, "acme", "", 0)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -481,5 +482,142 @@ func TestFeatureFlag_NextJobCarriesResolvedSet(t *testing.T) {
 				t.Fatalf("disabled flag emitted %s=%q", e.Name, e.Value)
 			}
 		}
+	}
+}
+
+// BOOP-354: a repo override carries its own decision, replaces
+// the tenant-wide row for that repo (including an explicit off),
+// is visible in the list with the runner's known keys, and
+// deleting it falls back to the tenant row.
+func TestAdminFlags_RepoOverrideAndDelete(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+	ctx := context.Background()
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "acme", Name: "boop"}); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+
+	// Tenant-wide on.
+	if code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"rollout_pct":100}`); code != http.StatusOK {
+		t.Fatalf("tenant upsert: %d %s", code, body)
+	}
+	// Repo override that turns it OFF for acme/boop.
+	code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":false,"rollout_pct":100,"repo_full_name":"acme/boop"}`)
+	if code != http.StatusOK {
+		t.Fatalf("repo upsert: %d %s", code, body)
+	}
+	var flag store.FeatureFlag
+	if err := json.Unmarshal([]byte(body), &flag); err != nil || flag.RepoFullName != "acme/boop" {
+		t.Fatalf("repo flag = %+v (err %v)", flag, err)
+	}
+
+	// Resolution: the override suppresses the tenant-wide on for
+	// that repo; another repo still inherits it.
+	flags, err := st.ResolveFeatureFlags(ctx, "acme", "acme/boop", 0)
+	if err != nil || flags["sample"] {
+		t.Fatalf("repo override did not suppress: %+v (err %v)", flags, err)
+	}
+	flags, err = st.ResolveFeatureFlags(ctx, "acme", "acme/other", 0)
+	if err != nil || !flags["sample"] {
+		t.Fatalf("other repo did not inherit: %+v (err %v)", flags, err)
+	}
+
+	// The list shows both rows plus the runner's known keys.
+	_, body = settingsRequest(t, srv, tok, http.MethodGet, "/api/admin/settings/flags", "")
+	var page AdminFlagsResponse
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(page.Flags) != 2 {
+		t.Fatalf("flags = %+v, want tenant + repo rows", page.Flags)
+	}
+	if len(page.KnownKeys) != len(runnerFeatureFlagKeys) || page.KnownKeys[0] != runnerFeatureFlagKeys[0] {
+		t.Fatalf("known_keys = %+v, want %+v", page.KnownKeys, runnerFeatureFlagKeys)
+	}
+
+	// Delete the override — the tenant-wide on applies again.
+	// The repo travels in the query (owner/name has a slash).
+	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/flags/acme/sample?repo_full_name=acme%2Fboop", ""); code != http.StatusOK {
+		t.Fatalf("delete override status = %d", code)
+	}
+	flags, err = st.ResolveFeatureFlags(ctx, "acme", "acme/boop", 0)
+	if err != nil || !flags["sample"] {
+		t.Fatalf("override delete did not fall back: %+v (err %v)", flags, err)
+	}
+	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/flags/acme/sample?repo_full_name=acme%2Fboop", ""); code != http.StatusNotFound {
+		t.Fatalf("double delete status = %d, want 404", code)
+	}
+
+	// The delete is audited as flag.delete.
+	events, err := st.ListAuditEvents(ctx, 20)
+	if err != nil {
+		t.Fatalf("audit list: %v", err)
+	}
+	found := false
+	for _, ev := range events {
+		if ev.Action == "flag.delete" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no flag.delete audit row in %+v", events)
+	}
+}
+
+// BOOP-354 decision 6: a repo override must name a repo the
+// tenant actually has.
+func TestAdminFlag_RepoValidation(t *testing.T) {
+	srv, _, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+	if code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"repo_full_name":"ghost/nope"}`); code != http.StatusBadRequest {
+		t.Fatalf("unknown repo status = %d, want 400; body=%s", code, body)
+	}
+	if code, _ := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"repo_full_name":"boop"}`); code != http.StatusBadRequest {
+		t.Fatalf("malformed repo status = %d, want 400", code)
+	}
+}
+
+// BOOP-354: the resolver's two remaining branches — a repo
+// override that turns a key ON with no tenant row, and one that
+// is enabled but whose rollout misses the bucket (suppressing a
+// tenant-wide on for that repo only).
+func TestFeatureFlagResolution_RepoOverrideBranches(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+	ctx := context.Background()
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "acme", Name: "boop"}); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+
+	// (a) Repo override turns a key ON when there is no tenant row.
+	if code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/code_graph", `{"enabled":true,"rollout_pct":100,"repo_full_name":"acme/boop"}`); code != http.StatusOK {
+		t.Fatalf("override upsert: %d %s", code, body)
+	}
+	flags, err := st.ResolveFeatureFlags(ctx, "acme", "acme/boop", 0)
+	if err != nil || !flags["code_graph"] {
+		t.Fatalf("repo override did not turn key on: %+v (err %v)", flags, err)
+	}
+	// A repo with no override does not get it.
+	flags, err = st.ResolveFeatureFlags(ctx, "acme", "acme/other", 0)
+	if err != nil || flags["code_graph"] {
+		t.Fatalf("key leaked to a repo with no override: %+v (err %v)", flags, err)
+	}
+
+	// (b) Repo override enabled but rollout misses the bucket
+	// suppresses a tenant-wide on for that repo only.
+	if code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"rollout_pct":100}`); code != http.StatusOK {
+		t.Fatalf("tenant upsert: %d %s", code, body)
+	}
+	if code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"rollout_pct":40,"repo_full_name":"acme/boop"}`); code != http.StatusOK {
+		t.Fatalf("override upsert: %d %s", code, body)
+	}
+	if flags, err = st.ResolveFeatureFlags(ctx, "acme", "acme/boop", 60); err != nil || flags["sample"] {
+		t.Fatalf("override rollout miss did not suppress: %+v (err %v)", flags, err)
+	}
+	if flags, err = st.ResolveFeatureFlags(ctx, "acme", "acme/boop", 10); err != nil || !flags["sample"] {
+		t.Fatalf("override rollout hit did not resolve on: %+v (err %v)", flags, err)
+	}
+	if flags, err = st.ResolveFeatureFlags(ctx, "acme", "acme/other", 60); err != nil || !flags["sample"] {
+		t.Fatalf("tenant-wide rollback broken for another repo: %+v (err %v)", flags, err)
 	}
 }

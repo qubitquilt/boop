@@ -341,15 +341,25 @@ type AdminCancelResponse struct {
 	RunId       string `json:"run_id"`
 }
 
+// AdminFlagDeleteResponse defines model for AdminFlagDeleteResponse.
+type AdminFlagDeleteResponse struct {
+	Deleted      bool   `json:"deleted"`
+	FlagKey      string `json:"flag_key"`
+	RepoFullName string `json:"repo_full_name"`
+	TenantId     string `json:"tenant_id"`
+}
+
 // AdminFlagUpsertRequest defines model for AdminFlagUpsertRequest.
 type AdminFlagUpsertRequest struct {
-	Enabled    bool `json:"enabled"`
-	RolloutPct *int `json:"rollout_pct,omitempty"`
+	Enabled      bool    `json:"enabled"`
+	RepoFullName *string `json:"repo_full_name,omitempty"`
+	RolloutPct   *int    `json:"rollout_pct,omitempty"`
 }
 
 // AdminFlagsResponse defines model for AdminFlagsResponse.
 type AdminFlagsResponse struct {
-	Flags []FeatureFlag `json:"flags"`
+	Flags     []FeatureFlag `json:"flags"`
+	KnownKeys []string      `json:"known_keys"`
 }
 
 // AdminModelMixResponse defines model for AdminModelMixResponse.
@@ -823,11 +833,12 @@ type CLICallbackResponseRole string
 
 // FeatureFlag defines model for FeatureFlag.
 type FeatureFlag struct {
-	Enabled    bool      `json:"enabled"`
-	FlagKey    string    `json:"flag_key"`
-	RolloutPct int       `json:"rollout_pct"`
-	TenantId   string    `json:"tenant_id"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Enabled      bool      `json:"enabled"`
+	FlagKey      string    `json:"flag_key"`
+	RepoFullName string    `json:"repo_full_name"`
+	RolloutPct   int       `json:"rollout_pct"`
+	TenantId     string    `json:"tenant_id"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // FeedbackListResponse defines model for FeedbackListResponse.
@@ -1822,6 +1833,12 @@ type ListAdminRunsParams struct {
 	To           *time.Time `form:"to,omitempty" json:"to,omitempty"`
 	Cursor       *string    `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit        *int       `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// DeleteAdminFlagParams defines parameters for DeleteAdminFlag.
+type DeleteAdminFlagParams struct {
+	// RepoFullName owner/name; selects a repo override.
+	RepoFullName *string `form:"repo_full_name,omitempty" json:"repo_full_name,omitempty"`
 }
 
 // ListAdminSkillsParams defines parameters for ListAdminSkills.

@@ -1119,7 +1119,8 @@ export interface paths {
         /** Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. */
         put: operations["upsertAdminFlag"];
         post?: never;
-        delete?: never;
+        /** Delete one feature flag (BOOP-354). Audited as `flag.delete`. A `repo_full_name` query selects a repo override; absent deletes the tenant-wide row and the tenant-wide decision applies again. The next Job the tenant submits resolves the new state. */
+        delete: operations["deleteAdminFlag"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2211,6 +2212,7 @@ export interface components {
         };
         FeatureFlag: {
             tenant_id: string;
+            repo_full_name: string;
             flag_key: string;
             enabled: boolean;
             rollout_pct: number;
@@ -2219,6 +2221,13 @@ export interface components {
         };
         AdminFlagsResponse: {
             flags: components["schemas"]["FeatureFlag"][];
+            known_keys: string[];
+        };
+        AdminFlagDeleteResponse: {
+            tenant_id: string;
+            flag_key: string;
+            repo_full_name: string;
+            deleted: boolean;
         };
         AdminRetrospective: {
             id: string;
@@ -2335,6 +2344,7 @@ export interface components {
         AdminFlagUpsertRequest: {
             enabled: boolean;
             rollout_pct?: number;
+            repo_full_name?: string;
         };
         PlatformAdmin: {
             oidc_sub: string;
@@ -4885,6 +4895,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeatureFlag"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    deleteAdminFlag: {
+        parameters: {
+            query?: {
+                /** @description owner/name; selects a repo override. */
+                repo_full_name?: string;
+            };
+            header?: never;
+            path: {
+                tenantId: string;
+                flagKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deleted row's key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFlagDeleteResponse"];
                 };
             };
             400: components["responses"]["BadParam"];
