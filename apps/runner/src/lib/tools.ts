@@ -871,14 +871,21 @@ export function buildAgentTools(
       ? [gitLogTool(execFile, repoDir, caps.gitLog, deps)]
       : []),
     // BOOP-299: the reader half of the repo-learnings pair, from the
-    // same factory the reflection turn uses. Keyed on
-    // ctx.learningsAvailable — the `learnings` sub-stage's explicit
-    // "seeded and safe to read" signal, set alongside the file write
-    // itself. Not on learningsFile (populated at boot whether or not
-    // the flag is on) and not on learningsBlock (which would couple
-    // tool registration to how the prompt renders, so a cosmetic
-    // change to the block could silently re-scope every surface).
-    ...(ctx?.learningsAvailable && ctx?.learningsFile
+    // same factory the reflection turn uses.
+    //
+    // Keyed on ctx.learningsAvailable — the `learnings` sub-stage's
+    // explicit "seeded and safe to read" signal, set alongside the
+    // file write itself. Not on learningsFile (populated at boot
+    // whether or not the flag is on) and not on learningsBlock (which
+    // would couple tool registration to how the prompt renders).
+    //
+    // REVIEW SURFACE ONLY. Availability is a side effect of sub-stage
+    // ordering, so it is still true by the time the `fix` macro stage
+    // builds its tools — and the fixer's prompt carries no learnings
+    // block, so a reader there is a tool nothing asked for. Gating on
+    // the surface means a future stage that reorders the sub-workflow
+    // cannot silently change who can read the document.
+    ...(surface === "review" && ctx?.learningsAvailable && ctx?.learningsFile
       ? [buildReadLearningsTool(fs, ctx.learningsFile)]
       : []),
   ];

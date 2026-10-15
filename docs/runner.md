@@ -1063,6 +1063,13 @@ would couple tool registration to how the prompt renders, so a
 cosmetic change to the block could silently re-scope every
 surface).
 
+Availability is a side effect of sub-stage ordering, so it is still
+true by the time the `fix` macro stage builds its tools — and the
+fixer's prompt carries no learnings block, making a reader there a
+tool nothing asked for. Registration is therefore **review-surface
+only**, so reordering the sub-workflow cannot silently change who
+can read the document.
+
 **`reflection`** is the last sub-stage: one dedicated LLM turn
 whose only job is to curate the document in place. It is a separate
 turn rather than another lens because the work is different in
@@ -1119,10 +1126,16 @@ help.
 
 Every failure mode here is non-fatal by construction. No dashboard
 credentials, a 404 (the repo has no document yet), a 5xx, or a
-network error all resolve to "seed an empty document", the GET is
-bounded by a 5s abort like every other receiver call, and a failed
-turn leaves the document exactly as it was found. A knowledge
-feature that can fail a review is not a knowledge feature.
+network error all resolve to "seed an empty document", every
+receiver GET goes through one shared bounded client
+(`fetchRunJson`), and a failed turn leaves the document exactly as
+it was found. A knowledge feature that can fail a review is not a
+knowledge feature.
+
+An **empty** body is a legitimate write and is sent: a reflection
+turn that prunes every section leaves an empty document, and
+dropping that write would leave the stale content in place forever
+while every future run keeps paying to render its TOC.
 
 `BOOP_LEARNINGS_FILE` overrides where the document is seeded
 (default `/work/.boop/learnings.md`). It is deliberately not under

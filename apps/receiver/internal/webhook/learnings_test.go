@@ -13,10 +13,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,6 +231,36 @@ func TestBOOP299_LearningsPostValidatesItsBody(t *testing.T) {
 				t.Fatalf("POST %q = %d, want %d", tc.body, rec.Code, tc.want)
 			}
 		})
+	}
+}
+
+func TestBOOP299_LearningsPostRejectsAnOversizeBody(t *testing.T) {
+	h := newBOOP299Handler(t)
+	run := seedBOOP299Run(t, h, "boop-qubitquilt-boop-12-aaaaaaa", "acme")
+	token := boop299Token(t, run.ID)
+
+	// The ceiling is an unenforced comment unless something proves it
+	// bites. Without the MaxBytesReader the receiver would happily
+	// store a multi-megabyte blob in a row every future run renders
+	// a TOC of.
+	oversize := `{"body":"# x\n` + strings.Repeat("a", repoLearningsMaxBytes) + `","base_revision":0}`
+	req := httptest.NewRequest(http.MethodPost, "/api/runs/"+run.ID+"/learnings", strings.NewReader(oversize))
+	req.SetPathValue("id", run.ID)
+	req.Header.Set("X-BOOP-Runner-Token", token)
+	rec := httptest.NewRecorder()
+	h.RepoLearningsPost(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize POST = %d, want 413 (body %q)", rec.Code, rec.Body.String())
+	}
+	// Not "bad json": an oversize body is well-formed and the caller
+	// needs to know the ceiling was the problem.
+	if got := rec.Body.String(); !strings.Contains(got, "too large") {
+		t.Errorf("body = %q, want a too-large reason", got)
+	}
+
+	// Nothing was written.
+	if _, err := h.store.GetRepoLearnings(context.Background(), "acme", "qubitquilt", "boop"); !errors.Is(err, store.ErrUnknownRepoLearnings) {
+		t.Fatalf("an oversize body must not create the row, got err = %v", err)
 	}
 }
 

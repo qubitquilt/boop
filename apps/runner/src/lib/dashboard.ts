@@ -260,6 +260,63 @@ export async function postPriorFindings(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
+/**
+ * BOOP-299: the runner's single receiver-GET client.
+ *
+ * Four call sites used to hand-roll this — `fetchPriorFindings`,
+ * `fetchPriorSummary`, and `fetchRepoLearnings` each inlined the URL
+ * and their own header set, and they had already drifted: only one
+ * went through `runUrl` (so the others addressed
+ * `/api/runs//…` when BOOP_JOB_NAME was unset) and none of them
+ * bounded the call. The drift is the reason this exists; a copy is
+ * not.
+ *
+ * Every result is a null/fallback rather than a throw — prior
+ * context and repository knowledge are both optimizations, never
+ * gates, and a read that can fail a review is a bug in its caller.
+ */
+export async function fetchRunJson<T>(
+  ctx: Ctx,
+  suffix: string,
+  fallback: T,
+  deps: DashboardDeps,
+): Promise<T> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return fallback;
+  const url = runUrl(ctx, suffix);
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+    let res: { status: number; text: () => Promise<string> };
+    try {
+      res = await (deps.fetchImpl as FetchLike)(url, {
+        method: "GET",
+        headers: {
+          "X-BOOP-Runner-Token": ctx.dashboardToken,
+          Accept: "application/json",
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    // 404 is the normal state of "not there yet" for every one of
+    // these endpoints, so it is the quiet path rather than a log.
+    if (res.status === 404) return fallback;
+    if (res.status < 200 || res.status >= 300) {
+      deps.errlog?.("dashboard", "fetch rejected", { url, status: res.status });
+      return fallback;
+    }
+    const text = await res.text();
+    if (!text) return fallback;
+    return JSON.parse(text) as T;
+  } catch (err) {
+    deps.errlog?.("dashboard", "fetch error", {
+      url,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return fallback;
+  }
+}
 // postRepoLearnings (BOOP-299) writes the repository's learnings
 // document back after the reflection turn edited it.
 //
@@ -273,8 +330,13 @@ export async function postPriorFindings(
 // exists.
 //
 // The "nothing changed" case never reaches here — the reflection
-// sub-stage compares the bytes first — so a 204 means the
-// document really did move.
+// sub-stage compares the bytes first — so a 204 means the document
+// really did move.
+//
+// An EMPTY body is a legitimate write and must go through. A
+// reflection turn that prunes every section leaves an empty
+// document, and refusing to send it means the stale content survives
+// forever while every future run keeps paying to render its TOC.
 export async function postRepoLearnings(
   body: string,
   baseRevision: number,
@@ -282,7 +344,7 @@ export async function postRepoLearnings(
   deps: DashboardDeps,
 ): Promise<void> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
-  if (typeof body !== "string" || body.length === 0) return;
+  if (typeof body !== "string") return;
   const url = runUrl(ctx, "learnings");
   const payload = JSON.stringify({ body, base_revision: baseRevision });
   await postWithRetry(url, payload, ctx.dashboardToken, deps);
@@ -298,24 +360,10 @@ export async function fetchPriorSummary(
   ctx: Ctx,
   deps: DashboardDeps,
 ): Promise<import("./summary_artifact.ts").SummaryArtifact | null> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-  const url = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(ctx.jobName || "")}/prior_summary`;
-  try {
-    const res = await (deps.fetchImpl as FetchLike)(url, {
-      method: "GET",
-      headers: { "X-BOOP-Runner-Token": ctx.dashboardToken },
-    });
-    if (res.status === 404 || res.status < 200 || res.status >= 300) {
-      return null;
-    }
-    const body = JSON.parse(await res.text()) as { summary?: import("./summary_artifact.ts").SummaryArtifact | null };
-    return body.summary ?? null;
-  } catch (err) {
-    deps.errlog?.("prior-summary", "fetch failed", {
-      err: String(err instanceof Error ? err.message : err),
-    });
-    return null;
-  }
+  const parsed = await fetchRunJson<{
+    summary?: import("./summary_artifact.ts").SummaryArtifact | null;
+  }>(ctx, "prior_summary", {}, deps);
+  return parsed.summary ?? null;
 }
 
 // postRunStats (BOOP-135) ships the end-of-run

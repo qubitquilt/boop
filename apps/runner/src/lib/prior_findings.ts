@@ -29,6 +29,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import type { Ctx, Deps, Finding, PriorFindingStatus } from "../types.ts";
 import { creditNotVerifiable } from "./decisions/new.ts";
+import { fetchRunJson } from "./dashboard.ts";
 
 const execFileAsync = promisify(defaultExecFile);
 
@@ -79,42 +80,25 @@ export type PriorFindingInput = {
 // /api/runs/{id}/prior-findings endpoint and returns the
 // decoded array. Empty array on 404 (no prior runs for
 // this PR) — first reviews always return [].
+//
+// Routed through the shared receiver-GET client (BOOP-299) rather
+// than its own copy: the inline URL here addressed
+// `/api/runs//…` when BOOP_JOB_NAME was unset, and the call was
+// unbounded.
 export async function fetchPriorFindings(
   ctx: Ctx,
   deps: Deps,
-  fetchImpl: Deps["fetchImpl"],
+  _fetchImpl: Deps["fetchImpl"],
 ): Promise<PriorFindingInput[]> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return [];
   if (ctx.reviewNumber <= 1) return [];
-  const url = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(
-    ctx.jobName || "",
-  )}/prior-findings`;
-  try {
-    const res = await fetchImpl(url, {
-      method: "GET",
-      headers: {
-        "X-BOOP-Runner-Token": ctx.dashboardToken,
-      },
-    });
-    if (res.status === 404) return [];
-    if (res.status < 200 || res.status >= 300) {
-      deps.errlog?.("prior-findings", "fetch failed", {
-        url,
-        status: res.status,
-      });
-      return [];
-    }
-    const body = await res.text();
-    if (!body) return [];
-    const parsed = JSON.parse(body) as { findings?: PriorFindingInput[] };
-    return Array.isArray(parsed.findings) ? parsed.findings : [];
-  } catch (err) {
-    deps.errlog?.("prior-findings", "fetch error", {
-      url,
-      err: String(err instanceof Error ? err.message : err),
-    });
-    return [];
-  }
+  const parsed = await fetchRunJson<{ findings?: PriorFindingInput[] }>(
+    ctx,
+    "prior-findings",
+    {},
+    deps,
+  );
+  return Array.isArray(parsed.findings) ? parsed.findings : [];
 }
 
 // RunIndexRow is one line of the per-PR meta dir's runs.jsonl.

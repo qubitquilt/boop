@@ -535,13 +535,19 @@ async function runLearnings(
   ctxOverrides = {},
   fetchBody: unknown = null,
   fsOverrides = {},
+  seedFiles: Record<string, string> = {},
 ) {
   // A real fs seam, because the stage SEEDS the document before
   // dispatch — that seed is the bug this stage was written to avoid,
-  // so the fixture has to be able to observe it.
-  const files = new Map<string, string>();
+  // so the fixture has to be able to observe it. Seeded with a STALE
+  // copy by default so a test can prove the stage overwrites it.
+  const files = new Map<string, string>(Object.entries(seedFiles));
   const dirs: string[] = [];
   const deps = recordingDeps({
+    // buildAgentTools needs all three of paths/fs/execFile before it
+    // registers anything, so the handoff test can drive a real
+    // registered tool rather than a hand-built one.
+    execFile: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
     fs: {
       readFile: async (p: string) => files.get(p) ?? "",
       writeFile: async (p: string, body: string) => {
@@ -683,6 +689,105 @@ test("learnings no-ops silently when the flag is off", async () => {
   assert.equal(state.learnings, undefined);
   // Nothing fetched, nothing written, no reader advertised.
   assert.equal(files.size, 0);
+});
+
+test("the seeded document reaches the tool buildAgentTools registers (BOOP-299)", async () => {
+  // The stage→tool handoff, end to end. The sub-stage sets
+  // ctx.learningsAvailable and writes the file; buildAgentTools
+  // reads those same two fields to register the reader. Until now
+  // the two sides agreed only by a shared path LITERAL, so a rename
+  // on either side would leave both suites green while every expert
+  // read failed.
+  //
+  // Seeded over a STALE file deliberately: a run whose workspace was
+  // reused must serve the document just fetched, not the copy left
+  // behind by the previous run.
+  const { ctx, deps } = await runLearnings(
+    {},
+    { body: LEARNINGS_DOC, revision: 4 },
+    {},
+    { "/work/.boop/learnings.md": "# STALE COPY FROM A PREVIOUS RUN\n" },
+  );
+  const { buildAgentTools } = await import("./tools.ts");
+  const tools = buildAgentTools(ctx, deps as never) as Array<{
+    function?: { name?: string; inputSchema: { shape: Record<string, unknown> }; execute: (a: Record<string, unknown>) => Promise<unknown> };
+  }>;
+  const read = tools.find((t) => t.function?.name === "read_learnings");
+  assert.ok(read, "the seeded document must produce a registered reader");
+  const out = (await read.function!.execute({ from: 1, to: 3 })) as { lines: string };
+  // Lines 1-3 of the document JUST FETCHED — not the stale copy the
+  // fixture seeded the workspace with.
+  assert.equal(out.lines, "# Build & test\n\n- the Go receiver suite needs Postgres at BOOP_TEST_DATABASE_URL");
+});
+
+test("reflection survives a 409 from a concurrent run's curation", async () => {
+  // The losing race is the normal outcome when two reviews of one
+  // repo finish their reflection turns together. It must be logged
+  // and absorbed: the stored document is the sibling run's, and the
+  // review that just posted is unaffected either way.
+  const posts: Array<{ status: number }> = [];
+  const deps = recordingDeps({
+    fetchImpl: async () => {
+      posts.push({ status: 409 });
+      return { status: 409, text: async () => "learnings document was updated by another run" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 9,
+        body: "# Build & test\n\n- a new fact\n",
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  // It attempted exactly one write and did not throw.
+  assert.equal(posts.length, 1);
+  assert.equal(state.parseFailed, undefined, "a 409 must not fail the run");
+});
+
+test("the reflection POST payload matches the receiver's request struct (BOOP-299)", async () => {
+  // The wire contract agrees by JSON tags in two languages. A rename
+  // on either side passes both suites while every write fails to
+  // decode, so pin the keys the runner emits. The receiver side is
+  // pinned by learnings_test.go's DisallowUnknownFields cases.
+  let body: unknown;
+  const deps = recordingDeps({
+    fetchImpl: async (_url: string, init: { body?: string }) => {
+      body = JSON.parse(init.body ?? "{}");
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  await postRepoLearnings(
+    "# Build\n",
+    7,
+    {
+      dashboardUrl: "http://boop-receiver:8080",
+      dashboardToken: "secret",
+      jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    } as never,
+    deps as never,
+  );
+  assert.deepEqual(Object.keys(body as object).sort(), ["base_revision", "body"]);
+  assert.deepEqual(body, { body: "# Build\n", base_revision: 7 });
 });
 
 test("reflection writes the document back only when the turn changed it", async () => {

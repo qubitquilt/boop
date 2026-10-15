@@ -38,6 +38,7 @@ import {
   type RepoLearningsDoc,
 } from "./learnings.ts";
 import { buildTelemetry } from "./openrouter/telemetry.ts";
+import { callOpenRouter } from "./openrouter/sdk.ts";
 import type { Ctx, Deps, Finding, FsLike, Telemetry } from "../types.ts";
 
 /** REFLECTION_TIMEOUT_MS bounds the turn.
@@ -236,10 +237,15 @@ export async function runReflection(
     body: "",
     telemetry: null,
   };
-  const callOpenRouterFn = deps.callOpenRouter;
+  // `deps.callOpenRouter` is a TEST SEAM (see types.ts) — production
+  // never assigns it. Resolving it the way every other LLM stage does
+  // is what keeps this turn reachable at all; short-circuiting on its
+  // absence meant the stage logged "skipping" on every production run
+  // and the feature never ran outside tests.
+  const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
   const fs = deps.fs;
-  if (!callOpenRouterFn || !fs) {
-    deps.errlog?.("reflection", "no LLM or fs seam; skipping", {});
+  if (!fs) {
+    deps.errlog?.("reflection", "no fs seam; skipping", {});
     return skipped;
   }
   const model = ctx.openrouterModel;

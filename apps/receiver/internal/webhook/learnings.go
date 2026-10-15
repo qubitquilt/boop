@@ -109,6 +109,16 @@ func (h *Handler) RepoLearningsPost(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, repoLearningsMaxBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
+		// An oversize body is not malformed JSON, and answering
+		// "bad json" sends the caller looking at the wrong thing.
+		// The runner truncates at a line boundary long before this
+		// ceiling, so a body that reaches it is a caller bug — say
+		// so, and say how big it may be.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "learnings document too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}

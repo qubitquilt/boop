@@ -190,7 +190,7 @@ export type Ctx = {
   // BOOP-299: absolute path of the seeded learnings document,
   // from BOOP_LEARNINGS_FILE. This is NOT the switch for the
   // `read_learnings` tool — buildAgentTools keys that off
-  // learningsBlock, because this field is populated at boot
+  // learningsAvailable, because this field is populated at boot
   // whether or not the `learnings` flag is on.
   learningsFile?: string;
   // BOOP-299: the document has been seeded to learningsFile and is

@@ -27,8 +27,8 @@
 import { tool } from "@openrouter/agent";
 import { z } from "zod";
 
-import { READ_TIMEOUT_MS, runUrl } from "./dashboard.ts";
-import type { Ctx, Deps, FetchLike, FsLike } from "../types.ts";
+import { fetchRunJson } from "./dashboard.ts";
+import type { Ctx, Deps, FsLike } from "../types.ts";
 
 /**
  * LEARNINGS_MAX_LINES caps the stored document, and it is the ONLY
@@ -240,50 +240,20 @@ export async function fetchRepoLearnings(
   deps: Deps,
 ): Promise<RepoLearningsDoc | null> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-  const url = runUrl(ctx, "learnings");
-  try {
-    // Bounded like every other receiver call, and addressed through
-    // the shared runUrl so the read and the reflection turn's write
-    // resolve to the same run row even when BOOP_JOB_NAME is unset.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
-    let res: Awaited<ReturnType<FetchLike>>;
-    try {
-      res = await (deps.fetchImpl as FetchLike)(url, {
-        method: "GET",
-        headers: {
-          "X-BOOP-Runner-Token": ctx.dashboardToken,
-          Accept: "application/json",
-        },
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (res.status === 404) return null;
-    if (res.status < 200 || res.status >= 300) {
-      deps.errlog?.("learnings", "fetch failed", { url, status: res.status });
-      return null;
-    }
-    const raw = await res.text();
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as {
-      body?: unknown;
-      revision?: unknown;
-    };
-    const body = typeof parsed.body === "string" ? parsed.body : "";
-    const revision = typeof parsed.revision === "number" ? parsed.revision : 0;
-    return {
-      body: truncateAtLineBoundary(body, LEARNINGS_MAX_LINES),
-      revision,
-    };
-  } catch (err) {
-    deps.errlog?.("learnings", "fetch error", {
-      url,
-      err: String(err instanceof Error ? err.message : err),
-    });
-    return null;
-  }
+  // Routed through the shared receiver-GET client so this read
+  // addresses the same run row every POST in the run does (the
+  // inline URL addressed `/api/runs//…` when BOOP_JOB_NAME was
+  // unset) and is bounded like the rest.
+  const parsed = await fetchRunJson<{ body?: unknown; revision?: unknown }>(
+    ctx,
+    "learnings",
+    {},
+    deps,
+  );
+  const body = typeof parsed.body === "string" ? parsed.body : "";
+  const revision = typeof parsed.revision === "number" ? parsed.revision : 0;
+  if (body === "" && revision === 0) return null;
+  return { body: truncateAtLineBoundary(body, LEARNINGS_MAX_LINES), revision };
 }
 
 /**

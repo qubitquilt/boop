@@ -245,44 +245,69 @@ test("runReflection survives a failed turn without changing the document", async
   assert.equal(files.get(FILE), body);
 });
 
-test("runReflection skips without an LLM seam, a model, or an fs seam", async () => {
-  const input = baseInput("# Build\n");
-  const body = "# Build\n";
-  const doc = { body: body, revision: 0 };
+test("the turn resolves the real SDK when the test seam is unset", async () => {
+  // Regression: `deps.callOpenRouter` is a TEST SEAM — production
+  // never assigns it. Resolving it only from that field made the
+  // stage log "skipping" on every production run, so the feature
+  // was inert outside tests while every test passed.
+  //
+  // With the seam unset and no API key in the environment the real
+  // SDK must be REACHED (and fail on the missing key). Assert on the
+  // error, not on the absence of a call: a short-circuit on the
+  // absent seam would log "no LLM seam" and return without calling
+  // anything, which is the bug.
   const errors: string[] = [];
-  const errlog = (_s: string, m: string) => errors.push(m);
+  const { fs } = makeFs();
+  const deps = makeDeps({ fs, errlog: (_s, m) => errors.push(m) });
+  assert.equal(deps.callOpenRouter, undefined, "precondition: no seam injected");
+  const result = await runReflection(
+    baseInput("# Build\n"),
+    { body: "# Build\n", revision: 0 },
+    makeCtx({ openrouterModel: "test/model" }),
+    deps,
+  );
+  assert.ok(
+    errors.some((m) => m.includes("turn failed")),
+    `expected the real SDK to be reached and fail; got ${JSON.stringify(errors)}`,
+  );
+  assert.ok(
+    !errors.some((m) => m.includes("no LLM")),
+    "must not short-circuit on an absent test seam",
+  );
+  assert.equal(result.ran, false);
+});
 
-  assert.equal(
-    (await runReflection(input, doc, makeCtx(), makeDeps({ errlog }))).ran,
-    false,
+test("runReflection skips without an fs seam", async () => {
+  const body = "# Build\n";
+  const errors: string[] = [];
+  const result = await runReflection(
+    baseInput(body),
+    { body, revision: 0 },
+    makeCtx(),
+    makeDeps({
+      fs: undefined as unknown as FsLike,
+      callOpenRouter: makeCall({ prompts: [] }),
+      errlog: (_s, m) => errors.push(m),
+    }),
   );
-  assert.equal(
-    (
-      await runReflection(
-        input,
-        doc,
-        makeCtx({ openrouterModel: null }),
-        makeDeps({ callOpenRouter: makeCall({ prompts: [] }), errlog }),
-      )
-    ).ran,
-    false,
+  assert.equal(result.ran, false);
+  assert.deepEqual(errors, ["no fs seam; skipping"]);
+});
+
+test("runReflection skips when the model is unset", async () => {
+  const body = "# Build\n";
+  const errors: string[] = [];
+  const result = await runReflection(
+    baseInput(body),
+    { body, revision: 0 },
+    makeCtx({ openrouterModel: null }),
+    makeDeps({
+      errlog: (_s, m) => errors.push(m),
+      callOpenRouter: makeCall({ prompts: [] }),
+    }),
   );
-  assert.equal(
-    (
-      await runReflection(
-        input,
-        doc,
-        makeCtx(),
-        makeDeps({
-          fs: undefined as unknown as FsLike,
-          callOpenRouter: makeCall({ prompts: [] }),
-          errlog,
-        }),
-      )
-    ).ran,
-    false,
-  );
-  assert.equal(errors.length, 3);
+  assert.equal(result.ran, false);
+  assert.deepEqual(errors, ["OPENROUTER_MODEL is unset or empty; skipping"]);
 });
 
 test("neither reflection tool takes a path (BOOP-299 security claim)", async () => {
@@ -390,7 +415,6 @@ test("a curation edit keeps every line the store was holding", async () => {
   // one-line edit at the top must return a document of the same
   // length with the same tail.
   const original = Array.from({ length: 1500 }, (_, i) => `- fact ${i}`).join("\n");
-  const edited = `- new first line\n${original}`;
   const { fs, files } = makeFs();
   const result = await runReflection(
     baseInput(original),
@@ -398,20 +422,26 @@ test("a curation edit keeps every line the store was holding", async () => {
     makeCtx(),
     makeDeps({
       fs,
+      // Read the file off disk, prepend, write back what was READ
+      // through the real `edit_learnings` tool. Building the edit
+      // from this test's own fixture would write the full document
+      // back regardless of what was seeded, so a seed cap narrower
+      // than the stored cap could never fail this test — it would be
+      // decorating the assertion rather than testing it.
       callOpenRouter: async (_p, d) => {
+        const onDisk = String(files.get(FILE));
         const edit = toolsOf(d).find((t) => t.name === "edit_learnings");
-        await edit?.execute({ content: edited });
+        await edit!.execute({ content: `- new first line\n${onDisk}` });
         return { text: "", model: "m", usage: null } as unknown as CallResult;
       },
     }),
   );
   assert.equal(result.changed, true);
-  assert.equal(result.lines, edited.split("\n").length);
-  assert.equal(result.body, edited);
-  // The tail survives — this is the assertion that would have caught
-  // the 1200-vs-2000 window.
-  assert.ok(result.body.includes("- fact 1499"));
-  assert.equal(files.get(FILE), edited);
+  // The tail survives — this is the assertion that catches a narrow
+  // seed, because the edit is derived from whatever was seeded.
+  assert.ok(result.body.includes("- fact 1499"), "the tail of the document must survive");
+  assert.equal(result.lines, result.body.split("\n").length);
+  assert.equal(files.get(FILE), result.body);
 });
 
 test("edit_learnings refuses a document past the cap rather than truncating it", async () => {
