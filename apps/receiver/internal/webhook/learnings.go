@@ -116,6 +116,15 @@ func (h *Handler) RepoLearningsGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if scope.TenantID == "" {
+		// Mirror the POST's check. An unscoped run cannot address a
+		// document under any tenant, so answering the "no document
+		// yet" 404 told the runner this was a healthy first review and
+		// it learned otherwise only at write time — the same run
+		// getting two different answers depending on the method.
+		http.Error(w, "run has no tenant scope", http.StatusBadRequest)
+		return
+	}
 	doc, err := h.store.GetRepoLearnings(r.Context(), scope.TenantID, scope.Owner, scope.Repo)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownRepoLearnings) {

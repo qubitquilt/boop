@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { run } from "./index.ts";
+import { run, buildOrchestratorLensRow } from "./index.ts";
 import { createCleanupRegistry } from "./lib/git.ts";
 
 // Integration tests for the runner pipeline.
@@ -1645,4 +1645,40 @@ test("run: production run uploads run.jsonl as a `logs` artifact after the telem
     logsPresign > lastTelemetry.i,
     "logs artifact must upload after the telemetry flush + stats POST",
   );
+});
+
+test("buildOrchestratorLensRow takes model/provider from any source, including the reflection turn (BOOP-299)", () => {
+  // O1: rt joined the cost aggregate but not the model/provider
+  // chains, so a run whose only orchestrator telemetry came from the
+  // reflection turn reported cost with an empty model.
+
+  const reflectionOnly = {
+    review: { summary: "s", inlineComments: [], confidence: "high", telemetry: null },
+    reflectionTelemetry: {
+      model: "vendor/reflect-1",
+      provider: "vendor",
+      inputTokens: 10,
+      outputTokens: 2,
+      costUsd: 0.5,
+    },
+  };
+  const row = buildOrchestratorLensRow(reflectionOnly);
+  assert.ok(row, "a reflection-only run must still produce an orchestrator row");
+  assert.equal(row.model, "vendor/reflect-1", "the reflection model must reach the row");
+  assert.equal(row.provider, "vendor", "the reflection provider must reach the row");
+  assert.equal(row.costUsd, 0.5, "its cost is already aggregated");
+
+  // And the ordering still prefers the nearer sources when several
+  // are present, so adding rt did not displace them.
+  const mixed = {
+    ...reflectionOnly,
+    walkthroughTelemetry: {
+      model: "vendor/walk-1",
+      provider: "walkvendor",
+      inputTokens: 1,
+      outputTokens: 1,
+      costUsd: 0,
+    },
+  };
+  assert.equal(buildOrchestratorLensRow(mixed).model, "vendor/walk-1");
 });

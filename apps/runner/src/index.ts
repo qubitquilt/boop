@@ -729,7 +729,10 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
   await deps.artifacts?.uploadRunLog(state.runLog, deps.log);
 }
 
-function buildOrchestratorLensRow(state: State): import("./types.ts").LensTelemetry | null {
+// Exported for its own test: the model/provider fallback chain is a
+// pure function of State, and reaching it through run() would mean
+// wiring the whole pipeline to assert one ordering.
+export function buildOrchestratorLensRow(state: State): import("./types.ts").LensTelemetry | null {
   const wt = state.walkthroughTelemetry;
   const ct = state.classificationTelemetry;
   const nt = state.review?.telemetry;
@@ -738,8 +741,11 @@ function buildOrchestratorLensRow(state: State): import("./types.ts").LensTeleme
   const rt = state.reflectionTelemetry;
   const sources = [wt, ct, nt, rt].filter((t): t is NonNullable<typeof t> => !!t);
   if (sources.length === 0) return null;
-  const model = nt?.model ?? wt?.model ?? ct?.model ?? "";
-  const provider = nt?.provider ?? wt?.provider ?? ct?.provider ?? "";
+  // rt is in the chain too: it is one of the sources the cost
+  // aggregate sums, so a reflection-only run would otherwise report
+  // cost with an empty model.
+  const model = nt?.model ?? wt?.model ?? ct?.model ?? rt?.model ?? "";
+  const provider = nt?.provider ?? wt?.provider ?? ct?.provider ?? rt?.provider ?? "";
   let inputTokens = 0;
   let outputTokens = 0;
   let reasoningTokens = 0;

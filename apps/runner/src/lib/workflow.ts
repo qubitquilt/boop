@@ -365,7 +365,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     description:
       "Read this repository's rolling learnings document from the receiver and render its heading TOC into ctx.learningsBlock. The body is NEVER inlined — the TOC is the whole point, because it keeps the context cost flat no matter how long the document grows. Gated on the `learnings` feature flag; silent no-op otherwise.",
     input: "ctx.featureFlags, ctx.learningsFile, ctx.dashboardUrl, ctx.dashboardToken",
-    output: "state.learnings, ctx.learningsBlock",
+    output: "state.learnings, ctx.learningsBlock, ctx.learningsAvailable",
     idempotent: true,
     retryable: false,
     gate: learningsGate,

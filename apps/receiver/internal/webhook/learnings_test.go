@@ -289,15 +289,25 @@ func TestBOOP299_LearningsRunWithoutTenantScopeIsRejected(t *testing.T) {
 	// A legacy run with no tenant cannot address a repo document.
 	// Failing loudly beats writing one tenant's knowledge under
 	// another tenant's key.
+	//
+	// BOTH methods must say so. The GET used to answer the same
+	// "no document yet" 404 a healthy first review gets, so the
+	// runner seeded an empty TOC and learned the truth only when the
+	// write path rejected it — one run, two answers.
+	const want = "run has no tenant scope\n"
 	rec := boop299Post(t, h, run.ID, token, map[string]any{"body": "# x\n"})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("POST from an unscoped run = %d, want 400 (body %q)", rec.Code, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != "run has no tenant scope\n" {
-		t.Errorf("body = %q, want the tenant-scope reason", got)
+	if got := rec.Body.String(); got != want {
+		t.Errorf("POST body = %q, want the tenant-scope reason", got)
 	}
-	if rec := boop299Get(t, h, run.ID, token); rec.Code != http.StatusNotFound {
-		t.Errorf("GET from an unscoped run = %d, want 404", rec.Code)
+	got := boop299Get(t, h, run.ID, token)
+	if got.Code != http.StatusBadRequest {
+		t.Fatalf("GET from an unscoped run = %d, want 400 (body %q)", got.Code, got.Body.String())
+	}
+	if got.Body.String() != want {
+		t.Errorf("GET body = %q, want the same reason the POST gives", got.Body.String())
 	}
 }
 

@@ -119,9 +119,11 @@ func (s *Store) GetRepoLearnings(ctx context.Context, tenantID, owner, repo stri
 // UpsertRepoLearnings writes a new body for a repo, creating the
 // row when it does not exist yet, and returns the persisted row.
 //
-// BaseRevision (the Revision the caller read, 0 for a first run)
-// rides the conflict clause's WHERE, so the update lands only if
-// the stored row still carries that revision: a rejected guard
+// Revision carries two roles by position, and the caller sets the
+// INPUT one: on the way in it is the revision the caller read (0 for
+// a first run) and rides the conflict clause's WHERE, so the update
+// lands only if the stored row still carries that revision. On the
+// way out it is the revision now stored. A rejected guard
 // produces no row at all, which is how "someone else curated first"
 // is distinguished from a write.
 //
