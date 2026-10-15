@@ -128,7 +128,13 @@ function linkedLabel(label: string, url?: string | null): string {
 // always renders (including review #1) so every review keeps a run
 // pointer after the artifacts block lost its Run line; the PR link
 // points at the tenant PR view.
-function renderSummaryFooter(ctx: Ctx, reviewNumber: number): string {
+export type SummaryFooterCtx = {
+  prHeadSha: string;
+  prUrl?: string | null;
+  runUrl?: string | null;
+};
+
+export function renderSummaryFooter(ctx: SummaryFooterCtx, reviewNumber: number): string {
   const pr = linkedLabel(`PR \`${shortSha(ctx.prHeadSha)}\``, ctx.prUrl);
   const review = linkedLabel(`review #${reviewNumber}`, ctx.runUrl);
   return `<sub>Posted by [BoopPr](https://booppr.com) · ${pr} · ${review} · good boy powered</sub>`;

@@ -147,11 +147,10 @@ type TenantConfig struct {
 // too.
 func DefaultTenantConfig(tenantID string) TenantConfig {
 	// persona defaults to the Boop voice: the seed lines
-	// mirror the curated pools in persona.md (TL;DR
-	// openers, praise openers, closing emotes). The
-	// runner treats a missing key as "not overridden",
-	// so this document is display + override surface,
-	// not a hard contract.
+	// mirror the curated voice shape (TL;DR openers,
+	// praise openers). The runner treats a missing key
+	// as "not overridden", so this document is display +
+	// override surface, not a hard contract.
 	persona := json.RawMessage(`{
 		"name": "Boop",
 		"voice": "friendly pug mascot: playful chrome, precise and terse findings; inline comment bodies stay technical and emoji-free",

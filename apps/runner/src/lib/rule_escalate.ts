@@ -14,11 +14,9 @@
 // in `rateLimitReply` (handler.go:789). The SKILL.md at
 // apps/k8s/base/runner-config/skills/boop/SKILL.md says:
 //
-//   "No emoji in any comment body. The persona pool's
-//    emote format is `*wags tail*` (asterisks, not 🐾).
-//    The 🐾 lives in the chrome — the status thread, the
-//    review header, the README — not in user-visible
-//    payloads."
+//   "No emoji in any comment body. Emoji belongs only
+//    in chrome — the status thread, the review header,
+//    the README — not in user-visible payloads."
 //
 // The reviewer LLM downgraded this to "Optional / keep if
 // intentional" because the 🐾 looks like product voice.
@@ -52,11 +50,9 @@ import type { Finding } from "../types.ts";
 // keeps the test surface small.
 const EMOJI_CODEPOINT_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
-// ASCII stand-ins the persona pool uses to avoid emoji in
-// payloads (e.g., the "*ears perked*" TL;DR opener). These
-// are fine on their own — we only escalate when the body
-// contains an actual emoji code point, which is what
-// SKILL.md prohibits.
+// ASCII stand-ins like *wags tail* are fine on their own
+// — we only escalate when the body contains an actual
+// emoji code point, which SKILL.md prohibits.
 const CODE_PATH_RE = /^(apps|internal)\//;
 
 const STRING_LITERAL_HINT_RE =
@@ -99,7 +95,7 @@ export function escalateFindings(
           id: f.id,
           path: f.path,
           line: f.line as number,
-          reason: "SKILL.md: emoji in code payload (chrome-only)",
+          reason: "SKILL.md: emoji in code payload (chrome-only, no emote exception)",
         });
       }
       out.push({
@@ -107,7 +103,7 @@ export function escalateFindings(
         severity: "blocking",
         body:
           `${f.body}\n\n` +
-          `> **Escalated to Blocking by runner:** SKILL.md says "No emoji in any comment body. The 🐾 lives in the chrome — the status thread, the review header, the README — not in user-visible payloads." The 🐾 here is in a code path that builds a payload string; strip it or use the persona-pool emote format (e.g., \`*wags tail*\`) instead.`,
+          `> **Escalated to Blocking by runner:** SKILL.md says "No emoji in any comment body. Emoji belongs only in chrome — the status thread, the review header, the README — not in user-visible payloads." The 🐾 here is in a code path that builds a payload string; strip all emoji from payloads; there is no emote exception for user-visible strings.`,
       });
       continue;
     }
