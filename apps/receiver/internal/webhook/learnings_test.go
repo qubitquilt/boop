@@ -300,3 +300,34 @@ func TestBOOP299_LearningsRunWithoutTenantScopeIsRejected(t *testing.T) {
 		t.Errorf("GET from an unscoped run = %d, want 404", rec.Code)
 	}
 }
+
+func TestBOOP299_LearningsTransientRunErrorIsNotAFourOhFour(t *testing.T) {
+	h := newBOOP299Handler(t)
+	run := seedBOOP299Run(t, h, "boop-qubitquilt-boop-13-aaaaaaa", "acme")
+	token := boop299Token(t, run.ID)
+
+	// Induce a transient store failure: the pool is closed, so GetRun
+	// fails with a driver error rather than ErrUnknownRun.
+	if err := h.store.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	// An unknown run is a 404 the runner treats as "not visible yet".
+	// A TRANSIENT failure must not wear that answer: the very next
+	// store call on the same request would have been a 500 for the
+	// same fault, and the handler comment promises a retry. Without
+	// the distinction the runner silently retries against a store it
+	// cannot read at all.
+	rec := boop299Get(t, h, run.ID, token)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("GET with a failing store = %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); !strings.Contains(got, "store error") {
+		t.Errorf("body = %q, want the store-error reason", got)
+	}
+
+	post := boop299Post(t, h, run.ID, token, map[string]any{"body": "# x\n"})
+	if post.Code != http.StatusInternalServerError {
+		t.Fatalf("POST with a failing store = %d, want 500 (body %q)", post.Code, post.Body.String())
+	}
+}

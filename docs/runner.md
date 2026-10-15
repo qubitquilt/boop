@@ -234,7 +234,8 @@ apps/runner/
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
 │       ├── learnings.ts            # BOOP-299 the repo-learnings read adapter, heading-TOC renderer, seed + line-boundary cap (pure — no agent SDK)
-│       ├── reflection.ts           # BOOP-299 the end-of-run curation turn (prompt, scoped tools, seed + read-back)
+│       ├── learnings_tools.ts      # BOOP-299 the read/write tool PAIR (shared reader + reflection-only writer)
+│       ├── reflection.ts           # BOOP-299 the end-of-run curation turn (prompt + orchestration; tools live in learnings_tools.ts)
 │       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
 │       ├── decisions/              # BOOP-90 Decisions API (Jev) client
 │       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
@@ -1050,7 +1051,7 @@ would be multiplied by the dispatch width exactly the way
 prompt cost would grow with it. Instead the model gets the TOC plus
 the file path and pulls a section out on demand with
 `read_learnings`, a range reader pinned to the one seeded file
-(`lib/tools.ts`, registered by `buildAgentTools` only when
+(`lib/learnings_tools.ts`, registered by `buildAgentTools` only when
 `ctx.learningsAvailable` is set). When tools are off the block
 degrades to orientation rather than pointing at a tool the model
 does not have.
@@ -1079,7 +1080,7 @@ kind — the lenses read a diff and report what is wrong with it,
 this reads a finished review and writes down what was true of the
 repository.
 
-Its tool surface (`lib/reflection.ts`) is exactly two tools, both
+Its tool surface (`lib/learnings_tools.ts`) is exactly two tools, both
 taking no path argument and pinned to the seeded file:
 `read_learnings` (the same range reader) and `edit_learnings`
 (whole-file write). No shell, no git, no repo tools — the same

@@ -26,20 +26,16 @@
 //   reviewed repo" — and the cure is the same: do not construct
 //   those tools anywhere in this path.
 
-import { tool } from "@openrouter/agent";
-import { z } from "zod";
-
 import {
   LEARNINGS_MAX_LINES,
-  LEARNINGS_READ_MAX_LINES,
   seedLearningsFile,
   truncateAtLineBoundary,
   type RepoLearningsDoc,
 } from "./learnings.ts";
-import { buildReadLearningsTool } from "./tools.ts";
+import { buildReflectionTools } from "./learnings_tools.ts";
 import { buildTelemetry } from "./openrouter/telemetry.ts";
 import { callOpenRouter } from "./openrouter/sdk.ts";
-import type { Ctx, Deps, Finding, FsLike, Telemetry } from "../types.ts";
+import type { Ctx, Deps, Finding, Telemetry } from "../types.ts";
 
 /** REFLECTION_TIMEOUT_MS bounds the turn.
  *
@@ -151,53 +147,6 @@ export function buildReflectionPrompt(input: ReflectionInput): string {
   ].join("\n");
 }
 
-/**
- * buildReflectionTools returns the turn's entire tool surface: a
- * range reader and a whole-file writer, both pinned to `filePath`.
- *
- * There is no path parameter on either tool and no way for the
- * model to name a different file. That is the whole security
- * argument — there is nothing to guard because there is nothing to
- * choose. The reader is the SAME factory the experts get
- * (lib/tools.ts); only the writer is new, and only this surface
- * has one.
- */
-export function buildReflectionTools(
-  fs: FsLike,
-  filePath: string,
-): unknown[] {
-  return [
-    buildReadLearningsTool(fs, filePath),
-    tool({
-      name: "edit_learnings",
-      description:
-        "Replace this repository's learnings document with the complete new contents. " +
-        "This is a whole-file write, not a patch. Read the ranges you are changing first. " +
-        "The runner compares the result against what it seeded and sends nothing if " +
-        "the bytes are identical.",
-      inputSchema: z.object({
-        content: z
-          .string()
-          .describe("The COMPLETE new document. This replaces the whole file."),
-      }),
-      timeoutMs: 10_000,
-      maxConcurrency: 1,
-      execute: async ({ content }: { content: string }) => {
-        const capped = truncateAtLineBoundary(content, LEARNINGS_MAX_LINES);
-        if (capped !== content) {
-          throw new Error(
-            `edit_learnings: content exceeds ${LEARNINGS_MAX_LINES} lines; split the section instead of exceeding it`,
-          );
-        }
-        await fs.writeFile(filePath, content);
-        // Buffer.byteLength, not .length: the model reads this
-        // number, and a string's length counts UTF-16 code units
-        // while the receiver logs real bytes for the same write.
-        return { bytes: Buffer.byteLength(content), ok: true as const };
-      },
-    }),
-  ];
-}
 
 export type ReflectionResult = {
   /** Whether the turn ran to completion. A false here means the

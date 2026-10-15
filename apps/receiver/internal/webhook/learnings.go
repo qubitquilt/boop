@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -52,28 +53,50 @@ type learningsScope struct {
 }
 
 // resolveLearningsScope reads the run named in the URL and returns
-// the scope it addresses. ok is false when the run is not visible yet
-// (the runner should retry on its next stage) or when the run
-// predates tenant scoping and cannot address a document.
-func (h *Handler) resolveLearningsScope(r *http.Request) (learningsScope, bool) {
+// the scope it addresses.
+//
+// The error is returned as-is rather than collapsed into a bool: a
+// TRANSIENT store failure and an unknown run are different answers,
+// and only one of them is a 404. Folding both into "not found" told
+// the runner that a run it cannot currently read does not exist, while
+// the very next store call on the same request would have answered
+// 500 for the same fault.
+func (h *Handler) resolveLearningsScope(r *http.Request) (learningsScope, error) {
 	id := r.PathValue("id")
 	if id == "" {
-		return learningsScope{}, false
+		return learningsScope{}, store.ErrUnknownRun
 	}
 	run, err := h.store.GetRun(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, store.ErrUnknownRun) {
-			return learningsScope{}, false
-		}
-		h.logger.Warn("repo learnings: get run", "run", id, "err", err)
-		return learningsScope{}, false
+		// store.ErrUnknownRun passes through: the run is not visible
+		// yet and the runner retries on its next stage.
+		return learningsScope{}, err
 	}
 	return learningsScope{
 		RunID:    id,
 		TenantID: run.TenantID,
 		Owner:    run.Owner,
 		Repo:     run.Repo,
-	}, true
+	}, nil
+}
+
+// resolveLearningsScopeOr500 maps that error onto the wire: an unknown
+// run is a 404, anything else is a 500. Returns false when it has
+// already written the response.
+func (h *Handler) resolveLearningsScopeOr500(w http.ResponseWriter, r *http.Request) (learningsScope, bool) {
+	scope, err := h.resolveLearningsScope(r)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			// The runner's normal "not yet" answer; it retries on its
+			// next stage rather than treating this as a defect.
+			http.Error(w, "run not found", http.StatusNotFound)
+			return learningsScope{}, false
+		}
+		h.logger.Warn("repo learnings: get run", "run", r.PathValue("id"), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return learningsScope{}, false
+	}
+	return scope, true
 }
 
 // RepoLearningsGet handles GET /api/runs/:id/learnings — the
@@ -89,9 +112,8 @@ func (h *Handler) RepoLearningsGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	scope, ok := h.resolveLearningsScope(r)
+	scope, ok := h.resolveLearningsScopeOr500(w, r)
 	if !ok {
-		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
 	doc, err := h.store.GetRepoLearnings(r.Context(), scope.TenantID, scope.Owner, scope.Repo)
@@ -104,7 +126,26 @@ func (h *Handler) RepoLearningsGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, doc)
+	// An explicit wire type, not the store struct. The runner reads
+	// exactly body + revision; naming them here means a store field
+	// rename cannot silently change the response the runner parses,
+	// and the receiver side of the contract is visible at the edge.
+	writeJSON(w, http.StatusOK, repoLearningsWire{
+		Body:       doc.Body,
+		Revision:   doc.Revision,
+		UpdatedAt:  doc.UpdatedAt,
+		UpdatedRun: doc.UpdatedRunID,
+	})
+}
+
+// repoLearningsWire is the GET response body. Deliberately its own
+// type: the store struct is a persistence shape and this is a wire
+// shape, and they are allowed to diverge.
+type repoLearningsWire struct {
+	Body       string    `json:"body"`
+	Revision   int64     `json:"revision"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	UpdatedRun string    `json:"updated_run_id"`
 }
 
 // RepoLearningsPost handles POST /api/runs/:id/learnings — the
@@ -141,9 +182,8 @@ func (h *Handler) RepoLearningsPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	scope, ok := h.resolveLearningsScope(r)
+	scope, ok := h.resolveLearningsScopeOr500(w, r)
 	if !ok {
-		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
 	if scope.TenantID == "" {

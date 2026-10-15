@@ -397,7 +397,11 @@ export async function postRepoLearnings(
   // below both promise bytes.
   const payloadBytes = Buffer.byteLength(payload);
   if (payloadBytes > REPO_LEARNINGS_MAX_BYTES) {
-    deps.errlog("learnings", "document exceeds the receiver's byte cap; not sending", {
+    // `deps.errlog || deps.log`, matching the sibling branches in
+    // postWithRetry: the bag is typed with errlog required, but a
+    // partial bag must degrade to a log line rather than throw on the
+    // very path that reports a failure.
+    (deps.errlog || deps.log)("learnings", "document exceeds the receiver's byte cap; not sending", {
       bytes: payloadBytes,
       cap: REPO_LEARNINGS_MAX_BYTES,
     });

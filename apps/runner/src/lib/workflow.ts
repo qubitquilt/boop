@@ -1777,10 +1777,12 @@ async function learningsSubStage(
   const block = buildLearningsBlock({
     body,
     filePath: file,
-    // The block points at read_learnings, which buildAgentTools
-    // registers off ctx.learningsAvailable. One field, set here in
-    // the same breath as the seed, so the prompt and the tool can
-    // never disagree.
+    // canRead mirrors buildAgentTools's own gate on the tool SET
+    // (ctx.toolsEnabled), so the block never tells a model to call a
+    // tool the runtime will not register. Whether the document FILE
+    // exists is a different question, already answered: the seed
+    // above succeeded, which is what sets ctx.learningsAvailable and
+    // makes the reader registerable at all.
     canRead: ctx.toolsEnabled !== false,
   });
   // A repo with nothing worth showing keeps the block unset rather
@@ -3216,7 +3218,7 @@ async function reflectionSubStage(
     // here is exactly the silent failure this log exists to prevent:
     // the run would read as successful while the document never
     // moved.
-    deps.errlog("reflection", "document write did not land; the stored document is unchanged", {
+    (deps.errlog || deps.log)("reflection", "document write did not land; the stored document is unchanged", {
       lines: result.lines,
       bytes: Buffer.byteLength(result.body),
       baseRevision: doc.revision,
@@ -3236,7 +3238,7 @@ async function reflectionSubStage(
   // added, this fails loudly instead of falling through and logging
   // success for a write that did not land.
   const unhandled: never = outcome;
-  deps.errlog("reflection", "unexpected learnings write outcome; not reported as written", {
+  (deps.errlog || deps.log)("reflection", "unexpected learnings write outcome; not reported as written", {
     outcome: String(unhandled),
   });
 }

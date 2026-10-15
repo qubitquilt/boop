@@ -5703,3 +5703,204 @@ test("the document-written log's byte count is bytes, not UTF-16 units (BOOP-299
   assert.notEqual(expected, multibyte.length, "the fixture must distinguish units from bytes");
   assert.equal(line.extra?.bytes, expected, "the written log must report wire bytes");
 });
+
+// --- BOOP-299 round 9: the seams the review named as uncovered ---
+
+test("the reflection stage drives the REAL turn, not just the stub (BOOP-299)", async () => {
+  // Every other reflection test here injects a fake runReflection,
+  // and the reflection unit tests drive the turn directly. Their
+  // joint had no coverage: a mis-wired summary, findings list, TOC,
+  // or file path stays green on both sides and surfaces only as a
+  // wrong or skipped POST in production.
+  //
+  // So this test stubs ONLY the LLM call. The real runReflection runs.
+  let posted: { body?: string; base_revision?: number } | undefined;
+  let builtPrompt = "";
+  const seeded = "# Build & test\n\n- pnpm test\n";
+  const edited = "# Build & test\n\n- pnpm test\n- go vet ./...\n";
+  const files = new Map<string, string>();
+  const deps = recordingDeps({
+    // A real fs seam: the stage seeds the document before dispatch and
+    // the turn reads it back, so a readFile-only stub would skip the
+    // whole turn and this test would pass for the wrong reason.
+    fs: {
+      readFile: async (p: string) => files.get(p) ?? "",
+      writeFile: async (p: string, body: string) => {
+        files.set(p, body);
+      },
+      mkdir: async () => {},
+      unlink: async () => {},
+      rm: async () => {},
+    },
+    fetchImpl: async (url: string, init: { body?: string }) => {
+      if (String(url).endsWith("/learnings")) posted = JSON.parse(init.body ?? "{}");
+      return { status: 204, text: async () => "" };
+    },
+    callOpenRouter: async (prompt: string, callDeps: { tools?: unknown[] }) => {
+      builtPrompt = prompt;
+      const tools = ((callDeps.tools ?? []) as Array<{
+        function?: { name?: string; execute: (a: Record<string, unknown>) => Promise<unknown> };
+      }>).map((t) => t.function);
+      const edit = tools.find((t) => t?.name === "edit_learnings");
+      await edit!.execute({ content: edited });
+      return { text: "", model: "m", usage: null };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    openrouterModel: "test/model",
+  };
+  const state = {
+    learnings: { body: seeded, revision: 11 },
+    review: { ...fakeReview(), summary: "## TL;DR\nReal summary text." },
+    findings: [
+      {
+        id: "f1",
+        expert: "correctness",
+        severity: "blocking" as const,
+        title: "A real finding title",
+        body: "…",
+        path: "src/x.ts",
+      },
+    ],
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(ctx, deps, {}, state);
+
+  assert.ok(posted, "the stage must POST the curated document");
+  assert.equal(posted!.body, edited, "the POST must carry what the turn wrote");
+  assert.equal(
+    posted!.base_revision,
+    11,
+    "the POST must quote the revision the run READ, not a recomputed one",
+  );
+  // The turn ran against the real inputs: the prompt it built must
+  // have carried the run's summary, findings, and the TOC.
+  const prompt = builtPrompt;
+  assert.match(prompt, /Real summary text/, "the prompt must carry the run's summary");
+  assert.match(prompt, /A real finding title/, "the prompt must carry the run's findings");
+  assert.match(prompt, /Build & test \(L1-L4\)/, "the prompt must carry the document's TOC");
+  assert.match(prompt, /\/work\/\.boop\/learnings\.md/, "the prompt must carry the file path");
+});
+
+test("every receiver read addresses a non-empty run segment without BOOP_JOB_NAME (BOOP-299)", async () => {
+  // Routing reads through runUrl is what keeps an unset job name from
+  // producing `/api/runs//…`. Nothing pinned that shape, so the next
+  // helper that inlines the URL would reintroduce it silently.
+  const captured: string[] = [];
+  const deps = recordingDeps({
+    fetchImpl: async (url: string) => {
+      captured.push(String(url));
+      return { status: 404, text: async () => "" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    jobName: null,
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    reviewNumber: 2,
+  };
+  const { fetchRepoLearnings } = await import("./learnings.ts");
+  const { fetchPriorFindings } = await import("./prior_findings.ts");
+  const { fetchPriorSummary } = await import("./dashboard.ts");
+  await fetchRepoLearnings(ctx as never, deps as never);
+  await fetchPriorFindings(ctx as never, deps as never);
+  await fetchPriorSummary(ctx as never, deps as never);
+
+  assert.equal(captured.length, 3, `expected three reads; got ${JSON.stringify(captured)}`);
+  for (const url of captured) {
+    assert.doesNotMatch(url, /\/api\/runs\/\//, `empty run segment in ${url}`);
+    const segment = url.split("/api/runs/")[1]!.split("/")[0]!;
+    assert.ok(segment.length > 0, `run segment must be non-empty in ${url}`);
+    assert.notEqual(segment, "undefined", `derived id must not be the string "undefined" in ${url}`);
+  }
+});
+
+// The wait IS the assertion here: READ_TIMEOUT_MS is 5s, so this test
+// needs more than bun's default per-test budget. Kept as the real
+// duration rather than making the bound injectable — the production
+// API should not grow a parameter only a test wants.
+test("fetchRunJson keeps its never-throws contract and its abort bound (BOOP-299)", { timeout: 20_000 }, async () => {
+  // The timeout is the one behavior of the shared GET client nothing
+  // exercised: every fake fetch in the suite ignores the signal, so
+  // deleting the timer keeps every suite green.
+  //
+  // The fake fetch here settles ONLY on abort, so removing the bound
+  // leaves the promise pending instead of quietly passing.
+  const { fetchRunJson, READ_TIMEOUT_MS } = await import("./dashboard.ts");
+  assert.ok(READ_TIMEOUT_MS > 0, "the bound must be a positive duration");
+  let sawAbortSignal = false;
+  const started = Date.now();
+  const out = await fetchRunJson(
+    { dashboardUrl: "http://x", dashboardToken: "t", jobName: "j", prOwner: "a", prRepo: "b", prNumber: 1, prHeadSha: "s" } as never,
+    "learnings",
+    { fallback: true } as never,
+    {
+      log: () => {},
+      errlog: () => {},
+      fetchImpl: ((_url: string, init: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          sawAbortSignal = Boolean(signal);
+          signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        })) as never,
+    } as never,
+  );
+  assert.equal(sawAbortSignal, true, "the client must pass an abort signal to fetch");
+  assert.deepEqual(out, { fallback: true }, "an aborted read degrades to the fallback");
+  assert.ok(
+    Date.now() - started < READ_TIMEOUT_MS + 3000,
+    "the read must not outlive its bound by much",
+  );
+});
+
+test("the learnings block reaches the expert and narrator prompts (BOOP-299)", async () => {
+  // F4: deleting the spread in either prompt builder leaves every
+  // suite green while every prompt silently loses the block — the
+  // inert-feature shape the reflection regression test exists to
+  // catch. One assertion per surface, on the built prompt.
+  const { buildExpertPrompt } = await import("./experts.ts");
+  const { buildBoopPrompt } = await import("./openrouter.ts");
+  const block = "## What we already know about this repository\n\n- Build & test (L1-L4)";
+  const ctx = {
+    ...fakeCtx,
+    learningsBlock: block,
+    learningsFile: "/work/.boop/learnings.md",
+    // The block is injected in the multi-expert section of the
+    // narrator prompt, which is only built when there is a
+    // walkthrough or a finding to narrate.
+    walkthrough: "## What the PR does\n\n- a bullet",
+    findings: [],
+    availableTests: "",
+  } as never;
+  const deps = {
+    fs: { readFile: async () => "skill body\n" },
+    execFile: async () => ({ stdout: "" }),
+    paths: { configSrc: "/cfg", repoDir: "/work/repo" },
+    log: () => {},
+    retries: { skill: 1, lens: 1 },
+  } as never;
+
+  const expert = buildExpertPrompt("mixed-responsibilities", ctx, deps, "the facet brief");
+  assert.ok(
+    expert.includes(block),
+    "the expert prompt must carry the learnings block when it is set",
+  );
+
+  const narrator = await buildBoopPrompt(ctx, deps);
+  assert.ok(
+    narrator.includes(block),
+    "the narrator prompt must carry the learnings block when it is set",
+  );
+
+  // And absent means absent: neither prompt invents a block.
+  const bare = { ...(ctx as Record<string, unknown>) };
+  delete bare.learningsBlock;
+  const expertBare = buildExpertPrompt("mixed-responsibilities", bare as never, deps, "brief");
+  assert.ok(!expertBare.includes("- Build & test (L1-L4)"), "no block, no claim");
+});
