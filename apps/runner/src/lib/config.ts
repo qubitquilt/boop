@@ -120,6 +120,16 @@ export const REVIEW_SKILLS_DIR = "review" as const;
 // context.
 export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 
+// BOOP-299: where the repo-learnings document is seeded for a run.
+// Lives with the other path constants rather than in lib/learnings.ts
+// so a default string does not drag a feature module into
+// loadConfig's import graph.
+//
+// Deliberately NOT under repoDir: the document is a BoopPr artifact,
+// not part of the PR. A file inside the clone would show up in the
+// diff and be reachable by the auto-fixer's commit.
+export const LEARNINGS_DEFAULT_FILE = "/work/.boop/learnings.md";
+
 // BOOP-95: the retrospective rubric. Loaded the same way — read from the
 // runner-config ConfigMap mount (BOOP-104 wires the mount) — and used as the
 // system prompt for all three retro passes. Not a review skill and not
@@ -361,6 +371,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   modelsJson: string | null;
   defaultSkillSetJson: string | null;
   customSkillsJson: string | null;
+  // BOOP-299: where the repo's learnings document is seeded for
+  // this run. Deliberately NOT inside repoDir — the document is a
+  // BoopPr artifact, not part of the PR, and a file under the
+  // clone would show up in the diff and be reachable by the
+  // auto-fixer's commit. Overridable so a local run can put it
+  // somewhere writable on a workstation.
+  learningsFile: string;
 } {
   const required = [
     "PR_OWNER",
@@ -621,6 +638,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     modelsJson: env.BOOP_MODELS_JSON || null,
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
     customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,
+    learningsFile: env.BOOP_LEARNINGS_FILE || LEARNINGS_DEFAULT_FILE,
   };
 }
 

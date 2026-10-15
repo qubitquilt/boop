@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 34
+const currentSchemaVersion = 35
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -959,11 +959,35 @@ func applyMigrations(db *sql.DB) error {
 	// holding an entry the new validator rejects would lock that
 	// tenant out of every later edit. Normalizing first means the
 	// stricter rules apply to writes only. See the v34 block below.
+	//
+	// v35 (BOOP-299): the repo_learnings table — the durable,
+	// repo-scoped knowledge document the runner reads at the top
+	// of a review (as a heading TOC, never the body) and rewrites
+	// in place during the end-of-run reflection turn. One row per
+	// (tenant, owner, repo); it outlives every PR, so unlike
+	// pr_findings it FKs to tenants rather than to prs.
+	//
+	// `revision` is the optimistic-concurrency token, not a
+	// counter for its own sake: two reviews of the same repo can
+	// finish their reflection turns concurrently, and without it
+	// the slower write silently discards the faster one's
+	// curation. UpsertRepoLearnings takes the revision the runner
+	// read and 409s on a mismatch, so the loser keeps the winner's
+	// document instead of overwriting it.
 	if v < 34 {
 		if err := applyBlock(ctx, db, 34, "migrateV34", migrateV34); err != nil {
 			return fmt.Errorf("migration 34: %w", err)
 		}
 		v = 34
+	}
+	// v35 (BOOP-299): repo_learnings. See the v35 block above for the
+	// table's rationale. Landed after BOOP-341's v34, so the numbering
+	// moved rather than the content.
+	if v < 35 {
+		if err := applyBlock(ctx, db, 35, "migrateV35", migrateV35); err != nil {
+			return fmt.Errorf("migration 35: %w", err)
+		}
+		v = 35
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2565,5 +2589,34 @@ func migrateV34(ctx context.Context, tx *sql.Tx) error {
 			) AS g
 		), '[]'::jsonb)
 		WHERE jsonb_typeof(tc.custom_skills) = 'array'`)
+	return m.migrationError()
+}
+
+// migrateV35 (BOOP-299) creates `repo_learnings`: the rolling
+// markdown document that carries what BoopPr has learned about a
+// repository across reviews. See the v35 block in applyMigrations
+// for the revision rationale.
+//
+// The FK is to tenants, not to tenant_repos: a tenant onboarded
+// before BOOP-214 has no tenant_repos row, and the learnings
+// document must survive a repo being un-onboarded so the knowledge
+// is there when it comes back. updated_run_id carries NO FK for
+// the reason pr_findings carries none — retention prunes runs,
+// and an FK would turn a routine prune into a write failure. The
+// run anchor is provenance, not integrity.
+func migrateV35(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v35")
+	m.createTable(`CREATE TABLE IF NOT EXISTS repo_learnings (
+		tenant_id      TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		owner          TEXT NOT NULL,
+		repo           TEXT NOT NULL,
+		body           TEXT NOT NULL DEFAULT '',
+		revision       BIGINT NOT NULL DEFAULT 0,
+		updated_run_id TEXT,
+		created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+		updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (tenant_id, owner, repo)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_repo_learnings_updated ON repo_learnings(tenant_id, updated_at DESC)`)
 	return m.migrationError()
 }

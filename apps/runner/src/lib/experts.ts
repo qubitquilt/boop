@@ -377,6 +377,11 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
     ...(ctx.codeGraphBlock
       ? [ctx.codeGraphBlock, ""]
       : []),
+    // BOOP-299: the repository's rolling learnings document, as a
+    // heading TOC with line ranges. The body is never inlined —
+    // `read_learnings` is what pulls a section out, so the cost of
+    // this block does not grow with the document.
+    ...(ctx.learningsBlock ? [ctx.learningsBlock, ""] : []),
     "# Brief (facet handoff)",
     "",
     brief,

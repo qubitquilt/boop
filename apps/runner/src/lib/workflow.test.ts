@@ -115,6 +115,8 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //   - ste-lint-polisher: adaptive LLM loop that rewrites
   //     drift until the threshold is met (or the loop
   //     plateaus / exhausts the iteration budget).
+  //   - reflection (BOOP-299): the end-of-run turn that edits
+  //     the repository's learnings document in place.
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
@@ -122,6 +124,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "pr-narrative",
       "walkthrough",
       "code-graph",
+      "learnings",
       "classify",
       "dispatch",
       "gather",
@@ -131,6 +134,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
+      "reflection",
     ],
   );
 });
@@ -446,7 +450,7 @@ async function promptAdvertises(toolName: string, deps: Record<string, unknown>)
 }
 
 /** Deps whose execFile/fs answer the briefing's calls. */
-function codeGraphDeps({ present = true, symbols = {} } = {}) {
+function codeGraphDeps({ present = true, symbols = {}, changed = "src/lib/git.ts\n" } = {}) {
   const deps = recordingDeps();
   deps.fs = {
     readFile: async () => "fake",
@@ -457,7 +461,7 @@ function codeGraphDeps({ present = true, symbols = {} } = {}) {
   };
   deps.execFile = async (cmd, args) => {
     if (cmd === "git") {
-      return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+      return { stdout: changed, exitCode: 0 };
     }
     const rest = args[0] === "-p" ? args.slice(2) : args;
     if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
@@ -486,8 +490,13 @@ const GIT_SYMBOLS = {
 };
 
 /** Run only the code-graph sub-stage. */
-async function runCodeGraph(ctxOverrides = {}, depsOverrides = {}, symbols = GIT_SYMBOLS) {
-  const deps = codeGraphDeps({ symbols });
+async function runCodeGraph(
+  ctxOverrides = {},
+  depsOverrides = {},
+  symbols = GIT_SYMBOLS,
+  changed = "src/lib/git.ts\n",
+) {
+  const deps = codeGraphDeps({ symbols, changed });
   Object.assign(deps, depsOverrides);
   const ctx = {
     ...fakeCtx,
@@ -507,6 +516,435 @@ test("code-graph sub-stage gates open even when it cannot run", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   const deps = codeGraphDeps({ present: false });
   const gate = await stage.gate({}, { ...fakeCtx, featureFlags: {} }, deps);
+  assert.equal(gate.ok, true, "gate must not fail on an optional stage");
+});
+
+// --- BOOP-299: learnings + reflection sub-stages -------------------------
+//
+// The stage-level contract is the exit criterion: the document is
+// injected as a TOC with the body never inlined, and a run that
+// changes nothing skips the write.
+
+const LEARNINGS_DOC = [
+  "# Build & test",
+  "",
+  "- the Go receiver suite needs Postgres at BOOP_TEST_DATABASE_URL",
+  "",
+  "## TypeScript",
+  "",
+  "- `bun test src/lib/*.test.ts`",
+].join("\n");
+
+/** Run only the `learnings` sub-stage. */
+async function runLearnings(
+  ctxOverrides = {},
+  fetchBody: unknown = null,
+  fsOverrides = {},
+  seedFiles: Record<string, string> = {},
+) {
+  // A real fs seam, because the stage SEEDS the document before
+  // dispatch — that seed is the bug this stage was written to avoid,
+  // so the fixture has to be able to observe it. Seeded with a STALE
+  // copy by default so a test can prove the stage overwrites it.
+  const files = new Map<string, string>(Object.entries(seedFiles));
+  const dirs: string[] = [];
+  const deps = recordingDeps({
+    // buildAgentTools needs all three of paths/fs/execFile before it
+    // registers anything, so the handoff test can drive a real
+    // registered tool rather than a hand-built one.
+    execFile: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+    fs: {
+      readFile: async (p: string) => files.get(p) ?? "",
+      writeFile: async (p: string, body: string) => {
+        files.set(p, body);
+      },
+      mkdir: async (p: string) => {
+        dirs.push(p);
+      },
+      unlink: async () => {},
+      rm: async () => {},
+      ...fsOverrides,
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: fetchBody ? 200 : 404,
+      text: async () => (fetchBody ? JSON.stringify(fetchBody) : ""),
+    }),
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    featureFlags: { learnings: true },
+    ...ctxOverrides,
+  };
+  const state = {};
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "learnings");
+  await stage.run(ctx, deps, {}, state);
+  return { ctx, state, deps, files, dirs };
+}
+
+/** Run only the `reflection` sub-stage, recording any POST. */
+async function runReflectionStage(stateOverrides = {}, resultOverrides = {}) {
+  const posts = [];
+  const deps = recordingDeps({
+    fetchImpl: async (url, init) => {
+      posts.push({ url, init });
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+    ...stateOverrides,
+  };
+  // runReflection is an Overrides seam, not a Deps field — the
+  // sub-stage reads it off the third argument to stage.run.
+  const overrides = {
+    runReflection: async () => ({
+      ran: true,
+      changed: false,
+      lines: 8,
+      body: "",
+      telemetry: null,
+      ...resultOverrides,
+    }),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(ctx, deps, overrides, state);
+  return { posts, deps, state };
+}
+
+test("learnings sub-stage gates open even when it cannot run", async () => {
+  // A gate failure short-circuits the run. "Flag off" and "no
+  // document yet" are states of the world, not failures.
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "learnings");
+  const gate = await stage.gate({}, { ...fakeCtx, featureFlags: {} }, recordingDeps());
+  assert.equal(gate.ok, true, "gate must not fail on an optional stage");
+});
+
+test("learnings injects a TOC and never the body", async () => {
+  const { ctx, state } = await runLearnings(
+    {},
+    { body: LEARNINGS_DOC, revision: 4 },
+  );
+  assert.match(ctx.learningsBlock, /- Build & test \(L1-L7\)/);
+  assert.match(ctx.learningsBlock, /  - TypeScript \(L5-L7\)/);
+  // The load-bearing assertion for the whole feature.
+  assert.doesNotMatch(ctx.learningsBlock, /BOOP_TEST_DATABASE_URL/);
+  assert.doesNotMatch(ctx.learningsBlock, /bun test src/);
+  assert.equal(state.learnings.revision, 4);
+  assert.equal(state.learnings.body, LEARNINGS_DOC);
+});
+
+test("learnings seeds the document to disk before dispatch (BOOP-299)", async () => {
+  // Regression: the prompt tells every expert to read ranges out of
+  // this path, and the experts run before the reflection turn. If
+  // the seed only happens there, the first `read_learnings` call is
+  // an ENOENT on a fresh workspace — or, worse, a stale read on a
+  // reused one.
+  const { ctx, files, dirs } = await runLearnings(
+    {},
+    { body: LEARNINGS_DOC, revision: 4 },
+  );
+  assert.equal(files.get("/work/.boop/learnings.md"), LEARNINGS_DOC);
+  assert.deepEqual(dirs, ["/work/.boop"]);
+  // The reader is advertised only because the seed succeeded.
+  assert.equal(ctx.learningsAvailable, true);
+});
+
+test("learnings seeds an empty file when the repo has no document", async () => {
+  // A 404 is the normal state of a repo nobody has reviewed yet. The
+  // file must still exist, or the very first expert read fails.
+  const { ctx, state, files } = await runLearnings({}, null);
+  assert.equal(files.get("/work/.boop/learnings.md"), "");
+  assert.equal(state.learnings.revision, 0);
+  assert.equal(state.learnings.body, "");
+  assert.equal(ctx.learningsAvailable, true);
+  // Nothing to show, so nothing rendered.
+  assert.equal(ctx.learningsBlock, undefined);
+});
+
+test("learnings skips the block and the reader when the seed fails", async () => {
+  // Cannot promise a readable file we failed to write. A block plus
+  // a broken reader is worse than neither.
+  const { ctx, state } = await runLearnings({}, { body: LEARNINGS_DOC, revision: 4 }, {
+    writeFile: async () => {
+      throw new Error("EROFS: read-only file system");
+    },
+  });
+  assert.equal(ctx.learningsBlock, undefined);
+  assert.equal(ctx.learningsAvailable, undefined);
+  assert.equal(state.learnings, undefined);
+});
+
+test("learnings no-ops silently when the flag is off", async () => {
+  const { ctx, state, files } = await runLearnings({ featureFlags: {} });
+  assert.equal(ctx.learningsBlock, undefined);
+  assert.equal(ctx.learningsAvailable, undefined);
+  assert.equal(state.learnings, undefined);
+  // Nothing fetched, nothing written, no reader advertised.
+  assert.equal(files.size, 0);
+});
+
+test("the seeded document reaches the tool buildAgentTools registers (BOOP-299)", async () => {
+  // The stage→tool handoff, end to end. The sub-stage sets
+  // ctx.learningsAvailable and writes the file; buildAgentTools
+  // reads those same two fields to register the reader. Until now
+  // the two sides agreed only by a shared path LITERAL, so a rename
+  // on either side would leave both suites green while every expert
+  // read failed.
+  //
+  // Seeded over a STALE file deliberately: a run whose workspace was
+  // reused must serve the document just fetched, not the copy left
+  // behind by the previous run.
+  const { ctx, deps } = await runLearnings(
+    {},
+    { body: LEARNINGS_DOC, revision: 4 },
+    {},
+    { "/work/.boop/learnings.md": "# STALE COPY FROM A PREVIOUS RUN\n" },
+  );
+  const { buildAgentTools } = await import("./tools.ts");
+  const tools = buildAgentTools(ctx, deps as never) as Array<{
+    function?: { name?: string; inputSchema: { shape: Record<string, unknown> }; execute: (a: Record<string, unknown>) => Promise<unknown> };
+  }>;
+  const read = tools.find((t) => t.function?.name === "read_learnings");
+  assert.ok(read, "the seeded document must produce a registered reader");
+  const out = (await read.function!.execute({ from: 1, to: 3 })) as { lines: string };
+  // Lines 1-3 of the document JUST FETCHED — not the stale copy the
+  // fixture seeded the workspace with.
+  assert.equal(out.lines, "# Build & test\n\n- the Go receiver suite needs Postgres at BOOP_TEST_DATABASE_URL");
+});
+
+test("reflection survives a 409 from a concurrent run's curation", async () => {
+  // The losing race is the normal outcome when two reviews of one
+  // repo finish their reflection turns together. It must be logged
+  // and absorbed: the stored document is the sibling run's, and the
+  // review that just posted is unaffected either way.
+  const posts: Array<{ status: number }> = [];
+  const deps = recordingDeps({
+    fetchImpl: async () => {
+      posts.push({ status: 409 });
+      return { status: 409, text: async () => "learnings document was updated by another run" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 9,
+        body: "# Build & test\n\n- a new fact\n",
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  // It attempted exactly one write and did not throw.
+  assert.equal(posts.length, 1);
+  assert.equal(state.parseFailed, undefined, "a 409 must not fail the run");
+});
+
+test("the reflection POST payload matches the receiver's request struct (BOOP-299)", async () => {
+  // The wire contract agrees by JSON tags in two languages. A rename
+  // on either side passes both suites while every write fails to
+  // decode, so pin the keys the runner emits. The receiver side is
+  // pinned by learnings_test.go's DisallowUnknownFields cases.
+  let body: unknown;
+  const deps = recordingDeps({
+    fetchImpl: async (_url: string, init: { body?: string }) => {
+      body = JSON.parse(init.body ?? "{}");
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  await postRepoLearnings(
+    "# Build\n",
+    7,
+    {
+      dashboardUrl: "http://boop-receiver:8080",
+      dashboardToken: "secret",
+      jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    } as never,
+    deps as never,
+  );
+  assert.deepEqual(Object.keys(body as object).sort(), ["base_revision", "body"]);
+  assert.deepEqual(body, { body: "# Build\n", base_revision: 7 });
+});
+
+test("an empty document is written through, not swallowed (BOOP-299)", async () => {
+  // The fix this pins: an empty body is a legitimate write. A
+  // reflection turn that prunes every section leaves an empty
+  // document, and refusing to send it leaves the stale content in
+  // place forever while every future run keeps rendering its TOC.
+  // Every other write test posts a non-empty body, so re-adding the
+  // old length guard would pass the whole suite.
+  let body: unknown;
+  const deps = recordingDeps({
+    fetchImpl: async (_url: string, init: { body?: string }) => {
+      body = JSON.parse(init.body ?? "{}");
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  const outcome = await postRepoLearnings(
+    "",
+    9,
+    {
+      dashboardUrl: "http://boop-receiver:8080",
+      dashboardToken: "secret",
+      jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    } as never,
+    deps as never,
+  );
+  assert.equal(outcome, "written");
+  assert.deepEqual(body, { body: "", base_revision: 9 });
+});
+
+test("an oversize document is refused before it reaches the receiver (BOOP-299)", async () => {
+  // LEARNINGS_MAX_LINES bounds lines, not bytes. The receiver caps
+  // the body at 1 MiB, so a document of long lines would be rejected
+  // there while this side reported success. Refused here so the
+  // failure is named instead of arriving as a bare 413.
+  const posts: unknown[] = [];
+  const errors: string[] = [];
+  const deps = recordingDeps({
+    errlog: (_s: string, m: string) => errors.push(m),
+    fetchImpl: async (_url: string, init: { body?: string }) => {
+      posts.push(init.body);
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const { postRepoLearnings, REPO_LEARNINGS_MAX_BYTES } = await import("./dashboard.ts");
+  const huge = "a".repeat(REPO_LEARNINGS_MAX_BYTES + 1);
+  const outcome = await postRepoLearnings(
+    huge,
+    1,
+    {
+      dashboardUrl: "http://boop-receiver:8080",
+      dashboardToken: "secret",
+      jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    } as never,
+    deps as never,
+  );
+  assert.equal(outcome, "failed");
+  assert.equal(posts.length, 0, "nothing may be sent when the payload is over the cap");
+  assert.ok(
+    errors.some((m) => m.includes("byte cap")),
+    `expected a byte-cap line; got ${JSON.stringify(errors)}`,
+  );
+});
+
+test("a failed write is reported, not logged as written (BOOP-299)", async () => {
+  // The silent-failure path: postWithRetry reduces every failure to a
+  // log line, so a stage that logs "written" unconditionally reports
+  // success while the document never moved.
+  const errors: string[] = [];
+  const deps = recordingDeps({
+    errlog: (_s: string, m: string) => errors.push(m),
+    fetchImpl: async () => ({ status: 500, text: async () => "store error" }),
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 9,
+        body: "# Build & test\n\n- a new fact\n",
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  assert.ok(
+    deps.calls.log.every((l: { msg: string }) => !l.msg.includes("document written")),
+    "a failed write must not log as written",
+  );
+  assert.ok(
+    errors.some((m) => m.includes("did not land")),
+    `expected a failure line; got ${JSON.stringify(errors)}`,
+  );
+});
+
+test("reflection writes the document back only when the turn changed it", async () => {
+  const { posts } = await runReflectionStage(
+    {},
+    { changed: true, body: "# Build & test\n\n- a new fact\n" },
+  );
+  assert.equal(posts.length, 1);
+  assert.equal(
+    posts[0].url,
+    "http://boop-receiver:8080/api/runs/boop-qubitquilt-boop-1-aaaaaaa/learnings",
+  );
+  assert.equal(posts[0].init.headers["X-BOOP-Runner-Token"], "secret");
+  // The revision the READ was taken at, so a concurrent run's
+  // curation wins rather than being overwritten.
+  assert.deepEqual(JSON.parse(posts[0].init.body), {
+    body: "# Build & test\n\n- a new fact\n",
+    base_revision: 4,
+  });
+});
+
+test("reflection skips the write when the turn changed nothing", async () => {
+  // The exit criterion: "a run that changes nothing skips the
+  // write". Most PRs teach a repository nothing.
+  const { posts } = await runReflectionStage({}, { changed: false, body: LEARNINGS_DOC });
+  assert.equal(posts.length, 0);
+});
+
+test("reflection skips the write when the turn did not run", async () => {
+  const { posts } = await runReflectionStage(
+    {},
+    { ran: false, changed: true, body: "# rewritten\n" },
+  );
+  assert.equal(posts.length, 0);
+});
+
+test("reflection no-ops when no document was seeded", async () => {
+  const { posts } = await runReflectionStage({ learnings: undefined });
+  assert.equal(posts.length, 0);
+});
+
+test("reflection sub-stage gates open even when it cannot run", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  const gate = await stage.gate({}, { ...fakeCtx }, recordingDeps());
   assert.equal(gate.ok, true, "gate must not fail on an optional stage");
 });
 
@@ -2612,18 +3050,21 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297: the
-  // sub-workflow now has thirteen sub-stages (select, pr-narrative,
-  // walkthrough, code-graph, classify, dispatch, gather,
-  // kill-filter, prior-findings, meta-review, narrate,
-  // ste-lint-mechanical, ste-lint-polisher). All thirteen are
-  // recorded in state.sub.sniff on a clean run.
+// QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
+  // BOOP-299: the sub-workflow now has fifteen sub-stages (select,
+  // pr-narrative, walkthrough, code-graph, learnings, classify,
+  // dispatch, gather, kill-filter, prior-findings, meta-review,
+  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection).
+  // All fifteen are recorded in state.sub.sniff on a clean run —
+  // including `learnings` and `reflection`, both of which pass
+  // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
     sniff: [
       "select",
       "pr-narrative",
       "walkthrough",
       "code-graph",
+      "learnings",
       "classify",
       "dispatch",
       "gather",
@@ -2633,6 +3074,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
+      "reflection",
     ],
   });
 });
@@ -5101,4 +5543,364 @@ test("checklistUpdatesForStage: inlines row reads the stage-recorded unanchored 
     state: "done",
     detail: "1 posted, 2 unanchored (in summary)",
   });
+});
+
+test("reflection without dashboard credentials is a no-op, not a failed write (BOOP-299)", async () => {
+  // F2: with the `learnings` flag on and no dashboard credentials,
+  // the old code logged an error naming "the stored document" —
+  // which does not exist — on every edited document. There is
+  // nothing to write to; that is not a failure.
+  const posts: unknown[] = [];
+  const errors: string[] = [];
+  const infos: string[] = [];
+  const deps = recordingDeps({
+    errlog: (_s: string, m: string) => errors.push(m),
+    log: (stage: string, msg: string) => infos.push(`${stage}: ${msg}`),
+    fetchImpl: async () => {
+      posts.push({});
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: null,
+    dashboardToken: null,
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 9,
+        body: "# Build & test\n\n- a new fact\n",
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  assert.equal(posts.length, 0, "nothing is sent when there is no receiver");
+  assert.equal(
+    errors.filter((m) => m.includes("did not land")).length,
+    0,
+    `an unconfigured dashboard must not read as a failed write; got ${JSON.stringify(errors)}`,
+  );
+  assert.ok(
+    infos.some((m) => m.includes("no dashboard credentials")),
+    `expected one info line; got ${JSON.stringify(infos)}`,
+  );
+  // parseFailed is untouched: the run is not failed by this.
+  assert.equal(state.parseFailed, undefined);
+});
+
+test("the learnings seeding log reports bytes, not UTF-16 code units (BOOP-299)", async () => {
+  // O2: BOTH fields on this one log line describe the same document,
+  // so a `.length` on either reports the document in two units under
+  // two names that both claim bytes.
+  const multibyte = "# 見出し\n\n- 🐕 の学び\n";
+  const { deps, ctx } = await runLearnings({}, { body: multibyte, revision: 2 });
+  const line = deps.calls.log.find(
+    (l: { stage: string; msg: string }) => l.stage === "learnings" && l.msg === "document read",
+  );
+  assert.ok(line, `expected the document-read log; got ${JSON.stringify(deps.calls.log)}`);
+  const extra = (line as { extra?: Record<string, number> }).extra ?? {};
+  assert.equal(extra.bytes, Buffer.byteLength(multibyte), "bytes must be wire bytes");
+  assert.notEqual(extra.bytes, multibyte.length, "the fixture must distinguish units from bytes");
+  // blockBytes is the rendered TOC block; it must be bytes of THAT
+  // string, not its UTF-16 units.
+  const block = ctx.learningsBlock ?? "";
+  assert.equal(extra.blockBytes, Buffer.byteLength(block), "blockBytes must be wire bytes");
+  assert.notEqual(extra.blockBytes, block.length, "the block must distinguish units from bytes");
+});
+
+test("the code-graph briefing log's byte count is bytes, not UTF-16 units (BOOP-299)", async () => {
+  // F2: the code-graph briefing's `bytes` field had the same
+  // `.length` habit and no test, so reverting it stayed green. A
+  // multibyte changed file is what puts the distinction in the
+  // rendered block: a four-byte character is 2 UTF-16 code units.
+  const multibyte = "src/lib/見出し.ts\n";
+  const { deps, state } = await runCodeGraph(
+    { featureFlags: { code_graph: true } },
+    {},
+    {
+      "callers:見出し": {
+        symbol: "見出し",
+        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
+        callers: [{ name: "cloneRepo", filePath: "src/lib/workflow.ts", startLine: 10 }],
+      },
+      "callees:見出し": {
+        symbol: "見出し",
+        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
+        callees: [{ name: "execFile", filePath: "src/lib/git.ts", startLine: 130 }],
+      },
+    },
+    multibyte,
+  );
+  const text = state.codeGraphBriefing?.text ?? "";
+  assert.ok(text, "expected a rendered briefing");
+  assert.ok(text.includes("見出し"), "the fixture must put multibyte characters in the block");
+  const expected = Buffer.byteLength(text);
+  assert.notEqual(expected, text.length, "the fixture must distinguish units from bytes");
+  const line = deps.calls.log.find(
+    (l: { stage: string; msg: string }) => l.stage === "code-graph" && l.msg === "briefing rendered",
+  );
+  assert.ok(line, `expected the briefing-rendered log; got ${JSON.stringify(deps.calls.log)}`);
+  assert.equal(
+    (line as { extra?: { bytes?: number } }).extra?.bytes,
+    expected,
+    "the log must report wire bytes for the block it rendered",
+  );
+});
+
+test("the document-written log's byte count is bytes, not UTF-16 units (BOOP-299)", async () => {
+  // F2: the success line had the same gap as the failure and no-op
+  // lines. The write path now reports three outcomes and each logs
+  // the document's size; the one a maintainer sees most often is the
+  // success line, so it gets pinned too.
+  const multibyte = "# 見出し\n\n- 🐕 の学び\n";
+  const logged: Array<{ msg: string; extra?: Record<string, unknown> }> = [];
+  const deps = recordingDeps({
+    log: (_s: string, msg: string, extra?: Record<string, unknown>) => logged.push({ msg, extra }),
+    fetchImpl: async () => ({ status: 204, text: async () => "" }),
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: multibyte, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 4,
+        body: multibyte,
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  const line = logged.find((l) => l.msg === "document written");
+  assert.ok(line, `expected the written log; got ${JSON.stringify(logged)}`);
+  const expected = Buffer.byteLength(multibyte);
+  assert.notEqual(expected, multibyte.length, "the fixture must distinguish units from bytes");
+  assert.equal(line.extra?.bytes, expected, "the written log must report wire bytes");
+});
+
+// --- BOOP-299 round 9: the seams the review named as uncovered ---
+
+test("the reflection stage drives the REAL turn, not just the stub (BOOP-299)", async () => {
+  // Every other reflection test here injects a fake runReflection,
+  // and the reflection unit tests drive the turn directly. Their
+  // joint had no coverage: a mis-wired summary, findings list, TOC,
+  // or file path stays green on both sides and surfaces only as a
+  // wrong or skipped POST in production.
+  //
+  // So this test stubs ONLY the LLM call. The real runReflection runs.
+  let posted: { body?: string; base_revision?: number } | undefined;
+  let builtPrompt = "";
+  const seeded = "# Build & test\n\n- pnpm test\n";
+  const edited = "# Build & test\n\n- pnpm test\n- go vet ./...\n";
+  const files = new Map<string, string>();
+  const deps = recordingDeps({
+    // A real fs seam: the stage seeds the document before dispatch and
+    // the turn reads it back, so a readFile-only stub would skip the
+    // whole turn and this test would pass for the wrong reason.
+    fs: {
+      readFile: async (p: string) => files.get(p) ?? "",
+      writeFile: async (p: string, body: string) => {
+        files.set(p, body);
+      },
+      mkdir: async () => {},
+      unlink: async () => {},
+      rm: async () => {},
+    },
+    fetchImpl: async (url: string, init: { body?: string }) => {
+      if (String(url).endsWith("/learnings")) posted = JSON.parse(init.body ?? "{}");
+      return { status: 204, text: async () => "" };
+    },
+    callOpenRouter: async (prompt: string, callDeps: { tools?: unknown[] }) => {
+      builtPrompt = prompt;
+      const tools = ((callDeps.tools ?? []) as Array<{
+        function?: { name?: string; execute: (a: Record<string, unknown>) => Promise<unknown> };
+      }>).map((t) => t.function);
+      const edit = tools.find((t) => t?.name === "edit_learnings");
+      await edit!.execute({ content: edited });
+      return { text: "", model: "m", usage: null };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    openrouterModel: "test/model",
+  };
+  const state = {
+    learnings: { body: seeded, revision: 11 },
+    review: { ...fakeReview(), summary: "## TL;DR\nReal summary text." },
+    findings: [
+      {
+        id: "f1",
+        expert: "correctness",
+        severity: "blocking" as const,
+        title: "A real finding title",
+        body: "…",
+        path: "src/x.ts",
+      },
+    ],
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(ctx, deps, {}, state);
+
+  assert.ok(posted, "the stage must POST the curated document");
+  assert.equal(posted!.body, edited, "the POST must carry what the turn wrote");
+  assert.equal(
+    posted!.base_revision,
+    11,
+    "the POST must quote the revision the run READ, not a recomputed one",
+  );
+  // The turn ran against the real inputs: the prompt it built must
+  // have carried the run's summary, findings, and the TOC.
+  const prompt = builtPrompt;
+  assert.match(prompt, /Real summary text/, "the prompt must carry the run's summary");
+  assert.match(prompt, /A real finding title/, "the prompt must carry the run's findings");
+  assert.match(prompt, /Build & test \(L1-L4\)/, "the prompt must carry the document's TOC");
+  assert.match(prompt, /\/work\/\.boop\/learnings\.md/, "the prompt must carry the file path");
+});
+
+test("every receiver read addresses a non-empty run segment without BOOP_JOB_NAME (BOOP-299)", async () => {
+  // Routing reads through runUrl is what keeps an unset job name from
+  // producing `/api/runs//…`. Nothing pinned that shape, so the next
+  // helper that inlines the URL would reintroduce it silently.
+  const captured: string[] = [];
+  const deps = recordingDeps({
+    fetchImpl: async (url: string) => {
+      captured.push(String(url));
+      return { status: 404, text: async () => "" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    jobName: null,
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    reviewNumber: 2,
+  };
+  const { fetchRepoLearnings } = await import("./learnings.ts");
+  const { fetchPriorFindings } = await import("./prior_findings.ts");
+  const { fetchPriorSummary } = await import("./dashboard.ts");
+  await fetchRepoLearnings(ctx as never, deps as never);
+  await fetchPriorFindings(ctx as never, deps as never);
+  await fetchPriorSummary(ctx as never, deps as never);
+
+  assert.equal(captured.length, 3, `expected three reads; got ${JSON.stringify(captured)}`);
+  for (const url of captured) {
+    assert.doesNotMatch(url, /\/api\/runs\/\//, `empty run segment in ${url}`);
+    const segment = url.split("/api/runs/")[1]!.split("/")[0]!;
+    assert.ok(segment.length > 0, `run segment must be non-empty in ${url}`);
+    assert.notEqual(segment, "undefined", `derived id must not be the string "undefined" in ${url}`);
+  }
+});
+
+// The wait IS the assertion here: READ_TIMEOUT_MS is 5s, so this test
+// needs more than bun's default per-test budget. Kept as the real
+// duration rather than making the bound injectable — the production
+// API should not grow a parameter only a test wants.
+test("fetchRunJson keeps its never-throws contract and its abort bound (BOOP-299)", { timeout: 20_000 }, async () => {
+  // The timeout is the one behavior of the shared GET client nothing
+  // exercised: every fake fetch in the suite ignores the signal, so
+  // deleting the timer keeps every suite green.
+  //
+  // The fake fetch here settles ONLY on abort, so removing the bound
+  // leaves the promise pending instead of quietly passing.
+  const { fetchRunJson, READ_TIMEOUT_MS } = await import("./dashboard.ts");
+  assert.ok(READ_TIMEOUT_MS > 0, "the bound must be a positive duration");
+  let sawAbortSignal = false;
+  const started = Date.now();
+  const out = await fetchRunJson(
+    { dashboardUrl: "http://x", dashboardToken: "t", jobName: "j", prOwner: "a", prRepo: "b", prNumber: 1, prHeadSha: "s" } as never,
+    "learnings",
+    { fallback: true } as never,
+    {
+      log: () => {},
+      errlog: () => {},
+      fetchImpl: ((_url: string, init: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          sawAbortSignal = Boolean(signal);
+          signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        })) as never,
+    } as never,
+  );
+  assert.equal(sawAbortSignal, true, "the client must pass an abort signal to fetch");
+  assert.deepEqual(out, { fallback: true }, "an aborted read degrades to the fallback");
+  assert.ok(
+    Date.now() - started < READ_TIMEOUT_MS + 3000,
+    "the read must not outlive its bound by much",
+  );
+});
+
+test("the learnings block reaches the expert and narrator prompts (BOOP-299)", async () => {
+  // F4: deleting the spread in either prompt builder leaves every
+  // suite green while every prompt silently loses the block — the
+  // inert-feature shape the reflection regression test exists to
+  // catch. One assertion per surface, on the built prompt.
+  const { buildExpertPrompt } = await import("./experts.ts");
+  const { buildBoopPrompt } = await import("./openrouter.ts");
+  const block = "## What we already know about this repository\n\n- Build & test (L1-L4)";
+  const ctx = {
+    ...fakeCtx,
+    learningsBlock: block,
+    learningsFile: "/work/.boop/learnings.md",
+    // The block is injected in the multi-expert section of the
+    // narrator prompt, which is only built when there is a
+    // walkthrough or a finding to narrate.
+    walkthrough: "## What the PR does\n\n- a bullet",
+    findings: [],
+    availableTests: "",
+  } as never;
+  const deps = {
+    fs: { readFile: async () => "skill body\n" },
+    execFile: async () => ({ stdout: "" }),
+    paths: { configSrc: "/cfg", repoDir: "/work/repo" },
+    log: () => {},
+    retries: { skill: 1, lens: 1 },
+  } as never;
+
+  const expert = buildExpertPrompt("mixed-responsibilities", ctx, deps, "the facet brief");
+  assert.ok(
+    expert.includes(block),
+    "the expert prompt must carry the learnings block when it is set",
+  );
+
+  const narrator = await buildBoopPrompt(ctx, deps);
+  assert.ok(
+    narrator.includes(block),
+    "the narrator prompt must carry the learnings block when it is set",
+  );
+
+  // And absent means absent: neither prompt invents a block.
+  const bare = { ...(ctx as Record<string, unknown>) };
+  delete bare.learningsBlock;
+  const expertBare = buildExpertPrompt("mixed-responsibilities", bare as never, deps, "brief");
+  assert.ok(!expertBare.includes("- Build & test (L1-L4)"), "no block, no claim");
 });

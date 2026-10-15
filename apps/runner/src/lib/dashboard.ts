@@ -22,6 +22,33 @@ import type { RunStatsReport } from "./run-stats.ts";
 
 const POST_TIMEOUT_MS = 5000;
 const POST_RETRIES = 1;
+// BOOP-299: the same bound for the learnings GET. The document can
+// be 2000 lines; it still must not hang the review past its budget,
+// and an unbounded read is how a knowledge feature becomes the
+// reason a review times out.
+export const READ_TIMEOUT_MS = 5000;
+// BOOP-299: mirrors the receiver's repoLearningsMaxBytes (1 MiB).
+// The two are a contract — a runner-side bound stricter than the
+// receiver's rejects documents the receiver would have accepted, and
+// a looser one lets the receiver's 413 be the only feedback.
+export const REPO_LEARNINGS_MAX_BYTES = 1 << 20;
+
+/**
+ * LearningsWriteOutcome is the learnings write's three-way result.
+ *
+ * A plain boolean cannot carry it. Collapsing "no receiver is
+ * configured" into `false` once made the reflection stage log that a
+ * stored document had been left unchanged on deployments that have no
+ * store at all. Naming the outcomes means a caller cannot re-create
+ * that by reading the return as a boolean.
+ *
+ *   "written"      the receiver accepted the write
+ *   "failed"       the document did not land: either the receiver
+ *                  refused it, or the runner refused it before
+ *                  sending (over the byte cap, or not a string)
+ *   "unconfigured" there is no receiver to write to; nothing was sent
+ */
+export type LearningsWriteOutcome = "written" | "failed" | "unconfigured";
 
 type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 
@@ -33,6 +60,12 @@ type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 // centralises the URL pattern so a future endpoint is one line
 // and the encodeURIComponent + fallback can't drift (O1 on
 // PR #198).
+//
+// A read that inlines `ctx.jobName || ""` addresses
+// `/api/runs//...` when BOOP_JOB_NAME is unset — a different row than
+// every write in the same run, which is why the read helpers route
+// through it too (via fetchRunJson). Not exported: nothing outside
+// this module needs it.
 function runUrl(ctx: Ctx, suffix: string): string {
   const name = ctx.jobName || jobNameFromCtx(ctx);
   return `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(name)}/${suffix}`;
@@ -100,7 +133,9 @@ export function postStage(
     ended: !!opts.ended,
     meta: opts.meta || undefined,
   });
-  return postWithRetry(url, body, ctx.dashboardToken, deps);
+  // postWithRetry reports whether the write landed (BOOP-299), but
+  // the stage rows are fire-and-forget; keep the void contract.
+  return postWithRetry(url, body, ctx.dashboardToken, deps).then(() => {});
 }
 
 export function startHeartbeat(
@@ -250,6 +285,132 @@ export async function postPriorFindings(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
+/**
+ * BOOP-299: the runner's single receiver-GET client.
+ *
+ * Four call sites used to hand-roll this — `fetchPriorFindings`,
+ * `fetchPriorSummary`, and `fetchRepoLearnings` each inlined the URL
+ * and their own header set, and they had already drifted: only one
+ * went through `runUrl` (so the others addressed
+ * `/api/runs//…` when BOOP_JOB_NAME was unset) and none of them
+ * bounded the call. The drift is the reason this exists; a copy is
+ * not.
+ *
+ * Every result is a null/fallback rather than a throw — prior
+ * context and repository knowledge are both optimizations, never
+ * gates, and a read that can fail a review is a bug in its caller.
+ */
+export async function fetchRunJson<T>(
+  ctx: Ctx,
+  suffix: string,
+  fallback: T,
+  deps: DashboardDeps,
+  label: string = suffix,
+): Promise<T> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return fallback;
+  const url = runUrl(ctx, suffix);
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+    let res: { status: number; text: () => Promise<string> };
+    try {
+      res = await (deps.fetchImpl as FetchLike)(url, {
+        method: "GET",
+        headers: {
+          "X-BOOP-Runner-Token": ctx.dashboardToken,
+          Accept: "application/json",
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    // 404 is the normal state of "not there yet" for every one of
+    // these endpoints, so it is the quiet path rather than a log.
+    if (res.status === 404) return fallback;
+    if (res.status < 200 || res.status >= 300) {
+      deps.errlog?.(label, "fetch rejected", { url, status: res.status });
+      return fallback;
+    }
+    const text = await res.text();
+    if (!text) return fallback;
+    // A body of literal `null` (or any non-object) parses
+    // successfully and would hand the caller a value whose property
+    // access throws — breaking the never-throws contract every
+    // reader here documents. Fall back instead.
+    const parsed: unknown = JSON.parse(text);
+    if (parsed === null || typeof parsed !== "object") return fallback;
+    return parsed as T;
+  } catch (err) {
+    deps.errlog?.(label, "fetch error", {
+      url,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return fallback;
+  }
+}
+// postRepoLearnings (BOOP-299) writes the repository's learnings
+// document back after the reflection turn edited it.
+//
+// Unlike every other POST here, this one carries a concurrency
+// token. `baseRevision` is the revision the run read at the top of
+// the review; the receiver rejects a write derived from a body that
+// is no longer current with a 409, which postWithRetry logs and
+// drops. That is the right outcome rather than a retry: the stored
+// document is the one a sibling run curated from a newer read, and
+// this run's version was derived from a body that no longer
+// exists.
+//
+// The "nothing changed" case never reaches here — the reflection
+// sub-stage compares the bytes first — so a 204 means the document
+// really did move.
+//
+// An EMPTY body is a legitimate write and must go through. A
+// reflection turn that prunes every section leaves an empty
+// document, and refusing to send it means the stale content survives
+// forever while every future run keeps paying to render its TOC.
+export async function postRepoLearnings(
+  body: string,
+  baseRevision: number,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<LearningsWriteOutcome> {
+  // An unconfigured dashboard is a NO-OP, not a failed write — the
+  // same contract every other POST helper here has. Returning "failed"
+  // made the reflection stage log that "the stored document is
+  // unchanged" on a deployment with no receiver at all, naming a
+  // document that does not exist.
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return "unconfigured";
+  if (typeof body !== "string") return "failed";
+  const url = runUrl(ctx, "learnings");
+  const payload = JSON.stringify({ body, base_revision: baseRevision });
+  // Bytes, not lines. LEARNINGS_MAX_LINES bounds how much the TOC
+  // can advertise, not how large the payload is, and the receiver
+  // caps the body at 1 MiB — so a document of long lines would be
+  // rejected there while this side reported success. Checked here so
+  // the caller learns about it, and so the failure is named rather
+  // than arriving as a 413.
+  // Buffer.byteLength, not .length: a string's length counts UTF-16
+  // code units, and a document full of multibyte characters can be
+  // under the cap in units while over it on the wire. The receiver's
+  // 413 would back that up today, but the constant and the log field
+  // below both promise bytes.
+  const payloadBytes = Buffer.byteLength(payload);
+  if (payloadBytes > REPO_LEARNINGS_MAX_BYTES) {
+    // `deps.errlog || deps.log`, matching the sibling branches in
+    // postWithRetry: the bag is typed with errlog required, but a
+    // partial bag must degrade to a log line rather than throw on the
+    // very path that reports a failure.
+    (deps.errlog || deps.log)("learnings", "document exceeds the receiver's byte cap; not sending", {
+      bytes: payloadBytes,
+      cap: REPO_LEARNINGS_MAX_BYTES,
+    });
+    return "failed";
+  }
+  const landed = await postWithRetry(url, payload, ctx.dashboardToken, deps, "learnings");
+  return landed ? "written" : "failed";
+}
+
 // fetchPriorSummary (BOOP-124) reads the PR's latest structured
 // summary back from the receiver — the narrate stage's prior
 // context, and the production replacement for the local
@@ -260,24 +421,10 @@ export async function fetchPriorSummary(
   ctx: Ctx,
   deps: DashboardDeps,
 ): Promise<import("./summary_artifact.ts").SummaryArtifact | null> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-  const url = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(ctx.jobName || "")}/prior_summary`;
-  try {
-    const res = await (deps.fetchImpl as FetchLike)(url, {
-      method: "GET",
-      headers: { "X-BOOP-Runner-Token": ctx.dashboardToken },
-    });
-    if (res.status === 404 || res.status < 200 || res.status >= 300) {
-      return null;
-    }
-    const body = JSON.parse(await res.text()) as { summary?: import("./summary_artifact.ts").SummaryArtifact | null };
-    return body.summary ?? null;
-  } catch (err) {
-    deps.errlog?.("prior-summary", "fetch failed", {
-      err: String(err instanceof Error ? err.message : err),
-    });
-    return null;
-  }
+  const parsed = await fetchRunJson<{
+    summary?: import("./summary_artifact.ts").SummaryArtifact | null;
+  }>(ctx, "prior_summary", {}, deps, "prior-summary");
+  return parsed.summary ?? null;
 }
 
 // postRunStats (BOOP-135) ships the end-of-run
@@ -307,7 +454,9 @@ async function postWithRetry(
   body: string,
   token: string,
   deps: DashboardDeps,
-): Promise<void> {
+  label: string = "dashboard",
+): Promise<boolean> {
+  let lastStatus = 0;
   for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
     try {
       const ac = new AbortController();
@@ -322,25 +471,43 @@ async function postWithRetry(
         signal: ac.signal,
       });
       clearTimeout(timer);
-      if (res.status >= 200 && res.status < 300) return;
+      if (res.status >= 200 && res.status < 300) return true;
+      lastStatus = res.status;
       if (res.status === 401) {
         const emit = deps.errlog || deps.log;
-        emit("dashboard", "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
+        emit(label, "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
           url,
           status: 401,
         });
-        return;
+        return false;
+      }
+      // 413 is not retryable and deserves its own line: the payload
+      // is over the receiver's cap, so every retry fails identically
+      // while the caller reports success.
+      if (res.status === 413) {
+        (deps.errlog || deps.log)(
+          label,
+          "post rejected: payload exceeds the receiver's cap",
+          { url, bytes: Buffer.byteLength(body) },
+        );
+        return false;
       }
       if (res.status < 500 && res.status !== 202) {
-        deps.log("dashboard", "post rejected", { url, status: res.status });
-        return;
+        deps.log(label, "post rejected", { url, status: res.status });
+        return false;
       }
-      deps.log("dashboard", "post failed", { url, status: res.status, attempt });
+      deps.log(label, "post failed", { url, status: res.status, attempt });
     } catch (err) {
-      deps.log("dashboard", "post error", { url, err: String(err instanceof Error ? err.message : err), attempt });
+      deps.log(label, "post error", { url, err: String(err instanceof Error ? err.message : err), attempt });
     }
     if (attempt < POST_RETRIES) {
       await sleep(200 * (attempt + 1));
     }
   }
+  // Out of retries: report it. A caller that logs its own success
+  // unconditionally turns every one of these into a silent no-op.
+  // `errlog` is optional on the deps bag (tests pass only log +
+  // fetchImpl), so fall back the same way the 401 branch does.
+  (deps.errlog || deps.log)(label, "post exhausted retries", { url, status: lastStatus });
+  return false;
 }

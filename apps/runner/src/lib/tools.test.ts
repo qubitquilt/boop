@@ -330,6 +330,94 @@ function buildTools(opts = {}) {
   return buildAgentTools(opts.ctx ?? { diffRange: "main...abc" }, deps);
 }
 
+// --- read_learnings (BOOP-299) ----------------------------------------
+
+test("read_learnings is absent when the document was not seeded", () => {
+  // ctx.learningsAvailable is the `learnings` sub-stage's explicit
+  // "seeded and safe to read" signal. Neither the configured path
+  // (populated at boot whether or not the flag is on) nor a rendered
+  // block may stand in for it — the tool is only safe when a file is
+  // actually behind it.
+  assert.equal(hasTool(buildTools(), "read_learnings"), false);
+  assert.equal(
+    hasTool(
+      buildTools({
+        ctx: { diffRange: "main...abc", learningsFile: "/work/.boop/learnings.md" },
+      }),
+      "read_learnings",
+    ),
+    false,
+    "a configured path alone must not register the reader",
+  );
+  assert.equal(
+    hasTool(
+      buildTools({
+        ctx: {
+          diffRange: "main...abc",
+          learningsFile: "/work/.boop/learnings.md",
+          learningsBlock: "## What we already know\n\n- Build (L1-L3)\n",
+        },
+      }),
+      "read_learnings",
+    ),
+    false,
+    "a rendered block alone must not register the reader — presentation is not availability",
+  );
+});
+
+test("read_learnings is registered when the sub-stage reports the document available", () => {
+  const tools = buildTools({
+    ctx: {
+      diffRange: "main...abc",
+      learningsFile: "/work/.boop/learnings.md",
+      learningsAvailable: true,
+    },
+  });
+  assert.ok(hasTool(tools, "read_learnings"));
+  // No writer reaches the review path: only the reflection turn may
+  // edit the document.
+  assert.equal(hasTool(tools, "edit_learnings"), false);
+});
+
+test("read_learnings reads a 1-based inclusive line range", async () => {
+  const file = "/work/.boop/learnings.md";
+  const tools = buildTools({
+    ctx: { diffRange: "main...abc", learningsFile: file, learningsAvailable: true },
+    fs: makeFsFake({ [file]: "l1\nl2\nl3\nl4\nl5" }),
+  });
+  const out = await findTool(tools, "read_learnings").execute({ from: 2, to: 4 });
+  assert.equal(out.lines, "l2\nl3\nl4");
+});
+
+test("read_learnings refuses a read wider than the cap", async () => {
+  // The document exists so a run pays only for the section it
+  // decides it needs. A tool that hands over everything turns that
+  // into a suggestion.
+  const file = "/work/.boop/learnings.md";
+  const tools = buildTools({
+    ctx: { diffRange: "main...abc", learningsFile: file, learningsAvailable: true },
+    fs: makeFsFake({ [file]: "x" }),
+  });
+  await assert.rejects(
+    () => findTool(tools, "read_learnings").execute({ from: 1, to: 301 }),
+    /the cap is 300/,
+  );
+});
+
+test("read_learnings takes no path argument (BOOP-299 security claim)", () => {
+  // The tool surface's whole argument is "there is nothing to
+  // choose". A path input would break it, so pin the schema shape
+  // rather than the tool name — a name check passes unchanged if a
+  // path is added.
+  const file = "/work/.boop/learnings.md";
+  const tools = buildTools({
+    ctx: { diffRange: "main...abc", learningsFile: file, learningsAvailable: true },
+  });
+  const shape = findTool(tools, "read_learnings").inputSchema.shape;
+  assert.deepEqual(Object.keys(shape).sort(), ["from", "to"]);
+  assert.equal(shape.path, undefined);
+});
+
 // --- run_command execute --------------------------------------------
 
 test("run_command returns stdout/stderr + exitCode on success", async () => {
@@ -1283,4 +1371,29 @@ test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)
       `${name} is passed through but cache-prep does not manage it — no mkdir, no prune, an unmanaged PVC consumer`,
     );
   }
+});
+
+test("read_learnings is review-surface only (BOOP-299)", () => {
+  // Availability is a side effect of sub-stage ordering, so it is
+  // still true when the `fix` macro stage builds its tools. The
+  // fixer's prompt carries no learnings block, so a reader there is
+  // a tool nothing asked for. Without this negative assertion the
+  // surface conjunct is only ever true by default and its removal
+  // would pass the suite.
+  const ctx = {
+    diffRange: "main...abc",
+    learningsFile: "/work/.boop/learnings.md",
+    learningsAvailable: true,
+  };
+  const deps = { ...makeRepoDirDeps(), execFile: makeExecFileFake().fn, fs: makeFsFake({}) };
+  const review = buildAgentTools(ctx, deps, { surface: "review" });
+  const fixer = buildAgentTools(ctx, deps, { surface: "fixer" });
+  assert.ok(hasTool(review, "read_learnings"), "the review surface keeps the reader");
+  assert.equal(
+    hasTool(fixer, "read_learnings"),
+    false,
+    "the fixer surface must not get a reader its prompt never mentions",
+  );
+  // The default surface is review, so an unqualified build keeps it.
+  assert.ok(hasTool(buildAgentTools(ctx, deps), "read_learnings"));
 });

@@ -659,6 +659,12 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
           ctx.codeGraphBlock
             ? [ctx.codeGraphBlock, ""].join("\n")
             : "",
+          // BOOP-299: the repository's learnings document, as a
+          // heading TOC with line ranges. Body never inlined —
+          // `read_learnings` is what pulls a section out.
+          ctx.learningsBlock
+            ? [ctx.learningsBlock, ""].join("\n")
+            : "",
           ctx.coverageGaps && ctx.coverageGaps.length > 0
             ? [
                 "## Coverage gaps (audit could not cover)",

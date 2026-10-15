@@ -24,12 +24,13 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 12-sub-stage workflow
+The `sniff` macro-stage walks this 15-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-select → pr-narrative → walkthrough → classify → dispatch → gather →
-kill-filter → prior-findings → meta-review → narrate →
-ste-lint-mechanical → ste-lint-polisher.
+select → pr-narrative → walkthrough → code-graph → learnings →
+classify → dispatch → gather → kill-filter → prior-findings →
+meta-review → narrate → ste-lint-mechanical → ste-lint-polisher →
+reflection.
 
 `select` (BOOP-297) is the deterministic file-selection gate; it
 runs before any LLM call, so a vendored bundle or a lockfile never
@@ -232,6 +233,9 @@ apps/runner/
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
+│       ├── learnings.ts            # BOOP-299 the repo-learnings read adapter, heading-TOC renderer, seed + line-boundary cap (pure — no agent SDK)
+│       ├── learnings_tools.ts      # BOOP-299 the read/write tool PAIR (shared reader + reflection-only writer)
+│       ├── reflection.ts           # BOOP-299 the end-of-run curation turn (prompt + orchestration; tools live in learnings_tools.ts)
 │       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
 │       ├── decisions/              # BOOP-90 Decisions API (Jev) client
 │       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
@@ -361,6 +365,8 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_REACTION_COMMENT_ID` | Job template | Comment to react on failure (usually the trigger comment) |
 | `BOOP_REVIEW_NUMBER` | Job template | 1-based index of this review; used for the `re-review #N` header |
 | `BOOP_BOT_LOGIN` | `BOT_LOGIN` on receiver | GitHub login of the bot App (e.g. `booppr[bot]`). When set on a re-review, the runner resolves outdated Boop review threads and minimizes prior Boop issue comments. |
+| `BOOP_REPO_DIR` / `BOOP_CONFIG_SRC` | local runs only | Override the clone and ConfigMap-mount paths. The Job template pins `/work/repo` and `/home/runner/.config/runner`. |
+| `BOOP_LEARNINGS_FILE` | local runs only (BOOP-299) | Where the repo's learnings document is seeded for this run. Default `/work/.boop/learnings.md`. Deliberately not under `repoDir` — the document is a BoopPr artifact, not part of the PR. See [Repo learnings](#repo-learnings-sub-workflow-learnings--reflection-boop-299). |
 | `BOOP_SKIP_SKILL` | Job template | `1` for a minimal-prompt smoke test (debug only) |
 | `BOOP_RTK_DISABLED` | Job template | `1` to bypass the [rtk adapter](#rtk-adapter-qub-85) — the runner's file reads go straight to `fs.readFile`, the pre-QUB-85 behavior. Use to reproduce a regression or to debug a poisoned rtk install without rebuilding the image. |
 | `BOOP_NO_STATUS_COMMENT` | Job template | `1` to skip the status comment surface and use reactions on the trigger comment instead (QUB-114). The receiver sets this on issue_comment triggers; the runner does NOT post or PATCH a status comment, and adds a single terminal reaction (🎉 on done, 👎 on failed) on the trigger comment. |
@@ -422,9 +428,10 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — select → pr-narrative → walkthrough → classify → dispatch
-    → gather → kill-filter → prior-findings → meta-review → narrate
-    → ste-lint-mechanical → ste-lint-polisher
+4.  sniff — select → pr-narrative → walkthrough → code-graph →
+    learnings → classify → dispatch → gather → kill-filter →
+    prior-findings → meta-review → narrate → ste-lint-mechanical
+    → ste-lint-polisher → reflection
                                                      ← status: review
 5.  summary — post the summary comment (confidence badge,
     boop-head-sha / boop-review-id dedup markers, artifacts block)
@@ -1004,6 +1011,161 @@ LLM loop (`BOOP_STE_LINT_ENABLED=0`) and still see drift counts
 on the dashboard. It also means resume (QUB-92) can skip the
 polisher stage cleanly when a prior pod already passed it.
 
+## Repo learnings (sub-workflow: `learnings` + `reflection`, BOOP-299)
+
+Two stages carry what BoopPr has learned about a repository across
+reviews. Both are gated on the `learnings` feature flag; with the
+flag off each logs one skip line and the pipeline is byte-identical
+to a pre-BOOP-299 run.
+
+The durable state is one markdown document per `(tenant, owner,
+repo)`, held in the receiver's `repo_learnings` row. The runner
+never parses it for storage purposes — it renders it into prompts
+and writes back what a model changed.
+
+**`learnings`** runs after `code-graph` and before `classify`. It
+reads the document from `GET /api/runs/{id}/learnings`, **seeds it
+to `ctx.learningsFile`**, and renders `ctx.learningsBlock`, which
+every expert prompt and the narrator prompt carry.
+
+The seed happens here, before dispatch, and that ordering is
+load-bearing. The prompt tells every expert to read ranges out of
+this path, so the file has to exist by the time the first expert
+calls `read_learnings` — the reflection turn that also writes it
+runs last. Seeding only there means an ENOENT on a fresh workspace
+and a stale read on a reused one. When the seed fails, the stage
+skips the block and the reader together rather than pointing a
+model at a file that is not there.
+
+**The body is never inlined.** Only a heading table of contents
+with line ranges is:
+
+```
+- Build & test (L1-L42)
+  - Go receiver (L12-L31)
+```
+
+That is the whole point of the design. A block carrying the body
+would be multiplied by the dispatch width exactly the way
+`codeGraphBlock` is, and the document only ever grows — so the
+prompt cost would grow with it. Instead the model gets the TOC plus
+the file path and pulls a section out on demand with
+`read_learnings`, a range reader pinned to the one seeded file
+(`lib/learnings_tools.ts`, registered by `buildAgentTools` only when
+`ctx.learningsAvailable` is set). When tools are off the block
+degrades to orientation rather than pointing at a tool the model
+does not have.
+
+`ctx.learningsAvailable` is the explicit switch, set by the
+`learnings` sub-stage in the same breath as a successful seed.
+`seedLearningsFile` in `lib/learnings.ts` is the single seed site,
+called by both the sub-stage and the reflection turn. It
+is deliberately neither `ctx.learningsFile` (populated at boot
+whether or not the flag is on) nor `ctx.learningsBlock` (which
+would couple tool registration to how the prompt renders, so a
+cosmetic change to the block could silently re-scope every
+surface).
+
+Availability is a side effect of sub-stage ordering, so it is still
+true by the time the `fix` macro stage builds its tools — and the
+fixer's prompt carries no learnings block, making a reader there a
+tool nothing asked for. Registration is therefore **review-surface
+only**, so reordering the sub-workflow cannot silently change who
+can read the document.
+
+**`reflection`** is the last sub-stage: one dedicated LLM turn
+whose only job is to curate the document in place. It is a separate
+turn rather than another lens because the work is different in
+kind — the lenses read a diff and report what is wrong with it,
+this reads a finished review and writes down what was true of the
+repository.
+
+Its tool surface (`lib/learnings_tools.ts`) is exactly two tools, both
+taking no path argument and pinned to the seeded file:
+`read_learnings` (the same range reader) and `edit_learnings`
+(whole-file write). No shell, no git, no repo tools — the same
+hazard `lib/retro/run.ts` documents, where handing an agent the
+repository's tool set is precisely how you get "please fix the
+reviewed repo". The cure is the same: do not construct those tools
+anywhere in this path.
+
+The turn is bounded at 6 rounds and 120s, with low reasoning
+effort. Curation is prompt discipline rather than code: one fact
+per `- ` line, evergreen only (no commit SHAs, branch names,
+dates, or line numbers), prune what this run contradicts, dedupe,
+no section over ~300 lines so a future run reads it in one range.
+
+Three properties the exit criterion names:
+
+- **A run that changes nothing skips the write.** The runner reads
+  the file back off disk and compares the bytes against what it
+  seeded. Identical means no POST — which also means the revision
+  does not move and the next run's write is not rejected for
+  nothing.
+- **Content is truncated at a line boundary.** A half-written
+  heading would produce a TOC entry pointing at a range the model
+  reads as prose, and the next run would inherit the mistake.
+- **The body the model wrote is what ships, not the body it
+  reported.** `runReflection` re-reads the file rather than
+  trusting the model's account of its own edit.
+
+**The write path reports its own outcome.** `postWithRetry` and
+`postRepoLearnings` return whether the write landed, and the
+reflection stage logs "document written" only when it did — a
+failure gets its own error line naming the revision and the byte
+count. Without that, a stage that logs success unconditionally
+turns every dropped write into a silent no-op. A 413 (over the
+receiver's cap) is refused before the request leaves the runner
+rather than retried: it is not transient, and the byte cap
+(`REPO_LEARNINGS_MAX_BYTES`, mirroring the receiver's 1 MiB) exists
+because `LEARNINGS_MAX_LINES` bounds lines, not bytes — a document
+of long lines would otherwise be rejected by the receiver while
+this side reported success.
+
+An absent body and an empty one are different things. A payload
+carrying a revision but no body is a partial response or an error
+envelope, and it resolves to "no document" rather than to an empty
+document that happens to wear a **valid** revision — that document
+would be eligible for a write, and a later prune would legally
+overwrite the stored row with content derived from nothing.
+
+**One cap, not two.** The document cap is `LEARNINGS_MAX_LINES`
+(2000) and it is the only cap. The reflection turn seeds the whole
+stored document, the edit is a whole-file write, and the POST ships
+the file back — so a narrower *working* window would make the
+replacement payload silently drop everything past it, losing
+accumulated knowledge on any edit. A single `read_learnings` call
+is separately capped at 300 lines, which bounds context without
+touching what gets stored.
+
+**Concurrency.** Two reviews of the same repo can reach their
+reflection turns at once. The write quotes the `revision` the read
+was taken at, and the receiver rejects a write derived from a body
+that is no longer current with a 409 — the stored document is the
+one a sibling run curated from a newer read, so last-write-wins
+would be a silent lost update on durable shared state. `POST
+/api/runs/{id}/learnings` never retries a 409; retrying would not
+help.
+
+Every failure mode here is non-fatal by construction. No dashboard
+credentials, a 404 (the repo has no document yet), a 5xx, or a
+network error all resolve to "seed an empty document", every
+receiver GET goes through one shared bounded client
+(`fetchRunJson`), and a failed turn leaves the document exactly as
+it was found. A knowledge feature that can fail a review is not a
+knowledge feature.
+
+An **empty** body is a legitimate write and is sent: a reflection
+turn that prunes every section leaves an empty document, and
+dropping that write would leave the stale content in place forever
+while every future run keeps paying to render its TOC.
+
+`BOOP_LEARNINGS_FILE` overrides where the document is seeded
+(default `/work/.boop/learnings.md`). It is deliberately not under
+`repoDir`: the document is a BoopPr artifact, not part of the PR,
+and a file inside the clone would show up in the diff and be
+reachable by the auto-fixer's commit.
+
 ## Status thread (`postStatus`)
 
 The receiver pre-creates the status comment with a header like:
@@ -1385,6 +1547,7 @@ Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
 `classify`, `dispatch`, `expert`, `gather`, `kill-filter`,
 `prior-findings`, `meta-review`, `narrate`, `narrator` (the SDK
 call), `ste-lint-mechanical`, `ste-lint-polisher`, `ste-polisher`,
+`learnings`, `reflection`,
 `openrouter`, `validate`, `status`, `review`, `inline`, `cleanup`,
 `dashboard`, `done`, `fatal` (plus `init` on the BOOP-14
 onboarding path and `artifacts` when artifact uploads run).

@@ -43,6 +43,15 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
       the best draft seen — a partially polished review ships,
       the loop never fails the run.
       Skipped when `BOOP_STE_LINT_ENABLED=0`.
+    - **learnings** — reads the repository's rolling markdown
+      knowledge document and injects only its heading TOC with
+      line ranges. The body is never inlined, so the context
+      cost stays flat as the document grows.
+      Skipped when the `learnings` feature flag is off.
+    - **reflection** — one end-of-run turn that edits that
+      document in place through a two-tool, path-pinned surface.
+      The runner compares the bytes and writes back only when
+      something actually changed.
  6. Posts the summary as a single PR comment and the inline
     comments as line-pinned review comments.
 
@@ -88,3 +97,4 @@ per-arch rtk tarball is selected from the GitHub release via
 | `BOOP_DECISION_<NAME>` | optional; per-decision switch, e.g. `BOOP_DECISION_BOT_BUMP=1`. The BOOP-94 decisions all default off |
 | `BOOP_STE_MAX_DRIFT` | optional; maximum drift count the polisher accepts (default `0`, strict) |
 | `BOOP_STE_MAX_ITERATIONS` | optional; hard cap on the polisher's adaptive loop (default `5`; the loop also stops early on no-improvement plateau) |
+| `BOOP_LEARNINGS_FILE` | optional; where the repo-learnings document is seeded (default `/work/.boop/learnings.md`). Deliberately outside `/work/repo` — it is a BoopPr artifact, not part of the PR. |
