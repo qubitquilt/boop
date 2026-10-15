@@ -273,6 +273,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   dashboardToken: string | null;
   // Public tenant run-view URL (BOOP_RUN_URL); null = no link.
   runUrl: string | null;
+  // Public tenant PR-view URL (BOOP_PR_URL); null = unlinked label.
+  prUrl: string | null;
   jobName: string | null;
   parentRunId: string | null;
   openrouterModel: string | null;
@@ -479,6 +481,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     dashboardUrl: env.BOOP_DASHBOARD_URL || null,
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || null,
     runUrl: env.BOOP_RUN_URL || null,
+    prUrl: env.BOOP_PR_URL || null,
     jobName: env.BOOP_JOB_NAME || null,
     // BOOP-15: tenantRepo + repoMountPath. Empty when
     // the receiver does not provision a tenant PVC (the

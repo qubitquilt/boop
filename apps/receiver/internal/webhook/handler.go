@@ -93,12 +93,13 @@ type Config struct {
 	JobTokenSecret string
 	// PublicBaseURL is the operator-facing web origin (e.g.
 	// "https://app.booppr.com"). The Job builder stamps
-	// BOOP_RUN_URL = <PublicBaseURL>/t/<tenant>/runs/<job> so the
-	// runner's summary comment can link the tenant-side run view
-	// instead of leaking the in-cluster dashboard Service URL
-	// (BOOP_DASHBOARD_URL stays in-cluster only — the token-scoped
-	// telemetry surface). Empty disables the link (the artifacts
-	// block then carries no run link at all).
+	// BOOP_RUN_URL = <PublicBaseURL>/t/<tenant>/runs/<job> and
+	// BOOP_PR_URL = <PublicBaseURL>/t/<tenant>/prs/<owner>/<repo>/<n>
+	// so the runner's summary footer can link the tenant-side run
+	// and PR views instead of leaking the in-cluster dashboard
+	// Service URL (BOOP_DASHBOARD_URL stays in-cluster only — the
+	// token-scoped telemetry surface). Empty renders both labels
+	// unlinked.
 	PublicBaseURL string
 	// BOOP-23 / BOOP-24: the HS256 session-JWT
 	// signer shared with /auth/callback.
@@ -2014,11 +2015,15 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		TriggeredBy: args.triggeredBy,
 		BotLogin:    h.cfg.BotLogin,
 		JobName:     jobName,
-		// Public tenant run-view link for the summary comment's
-		// artifacts block (BOOP_RUN_URL). Empty when
-		// PUBLIC_API_URL is unset — the runner then omits the
-		// link; it never renders the in-cluster DashboardURL.
-		RunURL:         h.publicRunURL(tenantID, jobName),
+		// Public tenant run-view link (BOOP_RUN_URL) the runner
+		// renders in the summary footer. Empty when PUBLIC_API_URL
+		// is unset — the runner then renders the label unlinked;
+		// it never prints the in-cluster DashboardURL.
+		RunURL: h.publicRunURL(tenantID, jobName),
+		// Public tenant PR-view link (BOOP_PR_URL) the runner
+		// renders as the summary footer's PR link. Same empty
+		// semantics as RunURL.
+		PRURL:          h.publicPRURL(tenantID, args.owner, args.repo, fmt.Sprintf("%d", args.number)),
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// BOOP-15: tenant PVC. Empty when the
@@ -2357,9 +2362,14 @@ type templateVars struct {
 	DashboardURL string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
 	// RunURL is the public tenant run-view link
 	// (<PublicBaseURL>/t/<tenant>/runs/<job>) the runner renders
-	// in the artifacts block; empty = no link (never render the
+	// in the summary footer; empty = no link (never render the
 	// in-cluster DashboardURL in comments).
-	RunURL         string
+	RunURL string
+	// PRURL is the public tenant PR-view link
+	// (<PublicBaseURL>/t/<tenant>/prs/<owner>/<repo>/<number>) the
+	// runner renders as the summary footer's PR link; empty = no
+	// link (the footer then shows the bare short SHA).
+	PRURL          string
 	JobTokenSecret string // BOOP-13: HMAC secret used by mintJobToken; the receiver mints a per-Job token and stamps BOOP_DASHBOARD_TOKEN on the Job env. Empty disables telemetry capture.
 	JobName        string // the K8s Job name, which the runner reports back as the run id
 	// BOOP-15: tenant PVC. PVCName is the K8s PVC name
@@ -2910,17 +2920,32 @@ func writeAck(w http.ResponseWriter, status, detail, delivery string) {
 func (h *Handler) Store() *store.Store { return h.store }
 
 // publicRunURL builds the tenant-side run-view URL for the
-// summary comment's artifacts block: <PublicBaseURL>/t/<tenant>/
-// runs/<job>. Empty PublicBaseURL yields "" (the runner omits the
-// link rather than guessing an origin). A tenant-less legacy run
-// (empty tenantID) has no tenant page to deep-link, so it also
-// yields "".
+// summary footer: <PublicBaseURL>/t/<tenant>/runs/<job>. Empty
+// PublicBaseURL yields "" (the runner omits the link rather than
+// guessing an origin). A tenant-less legacy run (empty tenantID)
+// has no tenant page to deep-link, so it also yields "".
 func (h *Handler) publicRunURL(tenantID, jobName string) string {
 	if h.cfg.PublicBaseURL == "" || tenantID == "" {
 		return ""
 	}
 	return strings.TrimRight(h.cfg.PublicBaseURL, "/") + "/t/" +
 		url.PathEscape(tenantID) + "/runs/" + url.PathEscape(jobName)
+}
+
+// publicPRURL builds the tenant-side PR-view URL for the summary
+// footer's PR link: <PublicBaseURL>/t/<tenant>/prs/<owner>/<repo>/
+// <number>. Empty PublicBaseURL yields "" (the runner omits the
+// link rather than guessing an origin). A tenant-less legacy run
+// (empty tenantID) has no tenant page to deep-link, so it also
+// yields "".
+func (h *Handler) publicPRURL(tenantID, owner, repo, number string) string {
+	if h.cfg.PublicBaseURL == "" || tenantID == "" {
+		return ""
+	}
+	return strings.TrimRight(h.cfg.PublicBaseURL, "/") + "/t/" +
+		url.PathEscape(tenantID) + "/prs/" +
+		url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/" +
+		url.PathEscape(number)
 }
 
 // resolveTenantForJob returns the (tenantID, priorityClass)

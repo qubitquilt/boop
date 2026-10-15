@@ -24,7 +24,6 @@ export const personaSchema = z.strictObject({
     .strictObject({
       tldr_openers: z.array(z.string().min(1)).optional(),
       praise_openers: z.array(z.string().min(1)).optional(),
-      closing_emotes: z.array(z.string().min(1)).optional(),
     })
     .optional(),
 });

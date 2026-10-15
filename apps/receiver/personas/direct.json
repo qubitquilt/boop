@@ -5,8 +5,7 @@
   "vocabulary": ["finding", "evidence", "rationale"],
   "sample_lines": {
     "tldr_openers": ["Here is the review."],
-    "praise_openers": ["Clean change."],
-    "closing_emotes": []
+    "praise_openers": ["Clean change."]
   },
   "hard_rules": [
     "Every finding names a path and a line.",

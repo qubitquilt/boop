@@ -111,8 +111,6 @@ is below the threshold or the iteration budget is exhausted.
   🐾, 🤝, 🥎, 👃, ❌, or 🦴 land in a finding body. The mechanical
   linter does not check this today; the runner's parser will reject a
   body that contains them via the post-parse validation. Stay clean.
-- **Do not change the persona flourishes.** A `*wags tail*` is one of
-  the curated phrases; it is not drift. Leave it.
 
 ---
 

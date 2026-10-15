@@ -1037,11 +1037,17 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		{Name: "BOOP_DASHBOARD_TOKEN", Value: jobToken},
 		{Name: "BOOP_JOB_NAME", Value: v.JobName},
 		// Public tenant run-view link (QUB-115): the runner's
-		// artifacts block links this instead of ever printing
+		// summary footer links this instead of ever printing
 		// the in-cluster BOOP_DASHBOARD_URL. Empty when the
-		// operator has not set PUBLIC_API_URL; the runner omits
-		// the link line entirely in that case.
+		// operator has not set PUBLIC_API_URL; the runner renders
+		// the label unlinked in that case.
 		{Name: "BOOP_RUN_URL", Value: v.RunURL},
+		// Public tenant PR-view link: the runner's summary footer
+		// links this instead of a bare short SHA. Empty when the
+		// operator has not set PUBLIC_API_URL, or in the legacy
+		// tenant-less path; the runner then renders the PR label
+		// unlinked.
+		{Name: "BOOP_PR_URL", Value: v.PRURL},
 	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses

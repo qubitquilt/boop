@@ -112,8 +112,14 @@ before merging.]
 
 A footer (added by the runner, not by the skill) reads:
 
-> <sub>Posted by [BoopPr](https://github.com/qubitquilt/boop) ·
-> PR `a1b2c3d` · review #2 · good boy powered</sub>
+> <sub>Posted by [BoopPr](https://booppr.com) ·
+> [PR `a1b2c3d`](https://app.booppr.com/t/acme/prs/acme/boop/42) ·
+> [review #2](https://app.booppr.com/t/acme/runs/boop-acme-boop-42-a1b2c3d) ·
+> good boy powered</sub>
+
+The PR label links the tenant PR view and the review label links the
+tenant run view; when the operator has not set `PUBLIC_API_URL` (or on
+a tenant-less legacy run) both render as plain, unlinked labels.
 
 ### Coverage footer (what was *not* reviewed)
 

@@ -313,6 +313,64 @@ func TestBuildJobForwardsOpenRouterModel(t *testing.T) {
 	}
 }
 
+func TestBuildJobForwardsTenantURLs(t *testing.T) {
+	// The two public tenant links the runner renders in the summary
+	// footer. A refactor that drops either env var from the list
+	// would otherwise only surface as an unlinked footer in a real
+	// review.
+	const runURL = "https://app.booppr.com/t/acme/runs/boop-o-r-1-0123456"
+	const prURL = "https://app.booppr.com/t/acme/prs/o/r/1"
+	job, err := buildJob(templateVars{
+		Owner:          "o",
+		Repo:           "r",
+		Number:         "1",
+		SHA:            "0123456789abcdef",
+		SHA7:           "0123456",
+		BaseRef:        "main",
+		Image:          "img",
+		InstallationID: "1",
+		RunURL:         runURL,
+		PRURL:          prURL,
+		JobTokenSecret: "test-job-token-secret",
+	})
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	env := job.Spec.Template.Spec.Containers[0].Env
+	got := map[string]string{}
+	for _, e := range env {
+		got[e.Name] = e.Value
+	}
+	if got["BOOP_RUN_URL"] != runURL {
+		t.Errorf("BOOP_RUN_URL = %q, want %q", got["BOOP_RUN_URL"], runURL)
+	}
+	if got["BOOP_PR_URL"] != prURL {
+		t.Errorf("BOOP_PR_URL = %q, want %q", got["BOOP_PR_URL"], prURL)
+	}
+}
+
+func TestPublicTenantURLs(t *testing.T) {
+	h := &Handler{cfg: Config{PublicBaseURL: "https://app.booppr.com/"}}
+	if got, want := h.publicRunURL("acme", "boop-acme-boop-1-aaaaaaa"), "https://app.booppr.com/t/acme/runs/boop-acme-boop-1-aaaaaaa"; got != want {
+		t.Errorf("publicRunURL = %q, want %q", got, want)
+	}
+	if got, want := h.publicPRURL("acme", "qubitquilt", "boop", "42"), "https://app.booppr.com/t/acme/prs/qubitquilt/boop/42"; got != want {
+		t.Errorf("publicPRURL = %q, want %q", got, want)
+	}
+	// No public origin, or a tenant-less legacy run: yield no link
+	// rather than a guessed origin.
+	empty := &Handler{}
+	if got := empty.publicRunURL("acme", "job"); got != "" {
+		t.Errorf("publicRunURL with no base = %q, want empty", got)
+	}
+	if got := empty.publicPRURL("acme", "o", "r", "1"); got != "" {
+		t.Errorf("publicPRURL with no base = %q, want empty", got)
+	}
+	if got := h.publicPRURL("", "o", "r", "1"); got != "" {
+		t.Errorf("publicPRURL with no tenant = %q, want empty", got)
+	}
+}
+
 func TestBuildJob(t *testing.T) {
 	job, err := buildJob(templateVars{
 		Owner:           "michaelruelas",

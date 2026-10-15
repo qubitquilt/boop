@@ -261,8 +261,14 @@ runner wraps it with:
 
 <body the model produced>
 
-<sub>Posted by [BoopPr](https://github.com/qubitquilt/boop) · PR `<sha7>` · [review #N · ]good boy powered</sub>
+<sub>Posted by [BoopPr](https://booppr.com) · [PR `<sha7>`](<PR view>) · [review #N](<run view>) · good boy powered</sub>
 ```
+
+The PR label links `<PUBLIC_API_URL>/t/<slug>/prs/<owner>/<repo>/<n>` and
+the review label links `<PUBLIC_API_URL>/t/<slug>/runs/<job>`; the
+review label renders for every review, including the first. When
+`PUBLIC_API_URL` is unset (or on a tenant-less legacy run) both labels
+render unlinked. The body never carries the in-cluster dashboard URL.
 
 The body is trimmed to 65 KB (GitHub's hard cap on issue comments) by
 appending `…(truncated)` if needed.

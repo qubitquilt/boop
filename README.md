@@ -28,9 +28,8 @@ The internal project here is `boop`. The GitHub App on the wire is
   the pricing ladder (per-tenant PriorityClass + daily cap) is
   enforced per tenant.
 - **Persona** — light pug flourishes sampled from a curated
-  pool. Used once per review in the summary's TL;DR,
-  "What this PR does well", or the line after the closing
-  signal. Never in inline comment bodies. See
+  pool. Used once per review in the summary's TL;DR or
+  "What this PR does well". Never in inline comment bodies. See
   [`resources/persona.md`](./apps/k8s/base/runner-config/skills/boop/resources/persona.md).
 - **Line-specific inline comments** — actionable feedback
   pinned to the diff, not a wall of prose in a summary.

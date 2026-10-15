@@ -159,8 +159,7 @@ func DefaultTenantConfig(tenantID string) TenantConfig {
 		"vocabulary": ["sniff", "paws", "treat", "bone", "trots", "ears perked", "wags tail"],
 		"sample_lines": {
 			"tldr_openers": ["Sniff sniff...", "Paws-up, everyone.", "Oh boy, oh boy.", "Ruh-roh.", "*ears perked*"],
-			"praise_openers": ["Who's a good PR?", "Paw-sitively good work.", "This PR is a treat."],
-			"closing_emotes": ["*wags tail*", "*happy pants*", "*nudges with a cold nose*", "*perked ears*", "*stays quiet on the rest*"]
+			"praise_openers": ["Who's a good PR?", "Paw-sitively good work.", "This PR is a treat."]
 		}
 	}`)
 	return TenantConfig{

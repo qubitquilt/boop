@@ -69,13 +69,11 @@ export type ReviewArtifacts = {
   bundleDir?: string | null;
   streamsDir?: string | null;
   lenses?: string[];
+  // dashboardUrl is accepted but deliberately never rendered: it is
+  // the in-cluster Service DNS and must not surface in a comment
+  // (2026-10-07: leaked in PR #335's review). The run link now lives
+  // in the summary footer, not this block.
   dashboardUrl?: string | null;
-  // runUrl is the PUBLIC tenant run-view link the receiver
-  // stamps as BOOP_RUN_URL (<public origin>/t/<slug>/runs/<job>).
-  // It is the only URL the artifacts block renders — the raw
-  // dashboardUrl is the in-cluster Service DNS and must never
-  // surface in a comment (2026-10-07: leaked in PR #335's review).
-  runUrl?: string | null;
 };
 
 // renderArtifactsBlock builds the `### Artifacts` markdown block
@@ -94,13 +92,7 @@ export function renderArtifactsBlock(
   const streams = (a.streamsDir || "").trim();
   const reviewId = (a.reviewId || "").trim();
   const lenses = (a.lenses || []).filter(Boolean);
-  // Protocol gate: only an https run link renders. A non-https
-  // value (a misconfigured env) renders no link at all — and does
-  // not keep an otherwise-empty block alive.
-  const runUrl = /^https:\/\//.test((a.runUrl || "").trim())
-    ? (a.runUrl || "").trim()
-    : "";
-  if (!bundle && !streams && !reviewId && lenses.length === 0 && !runUrl) {
+  if (!bundle && !streams && !reviewId && lenses.length === 0) {
     return "";
   }
   lines.push("### Artifacts", "");
@@ -120,10 +112,26 @@ export function renderArtifactsBlock(
       `- Streams: \`${streams}/<stage>/<stage>.summary.md\` — per-lens digests of every model call`,
     );
   }
-  if (runUrl) {
-    lines.push(`- Run: ${runUrl}`);
-  }
   return lines.join("\n");
+}
+
+// linkedLabel renders a Markdown link when the URL is https, and the
+// plain label otherwise. The receiver leaves BOOP_PR_URL / BOOP_RUN_URL
+// empty when PUBLIC_API_URL is unset, so the footer degrades to
+// unlinked labels rather than broken links.
+function linkedLabel(label: string, url?: string | null): string {
+  const trimmed = (url || "").trim();
+  return /^https:\/\//.test(trimmed) ? `[${label}](${trimmed})` : label;
+}
+
+// renderSummaryFooter builds the comment's closing line. The run link
+// always renders (including review #1) so every review keeps a run
+// pointer after the artifacts block lost its Run line; the PR link
+// points at the tenant PR view.
+function renderSummaryFooter(ctx: Ctx, reviewNumber: number): string {
+  const pr = linkedLabel(`PR \`${shortSha(ctx.prHeadSha)}\``, ctx.prUrl);
+  const review = linkedLabel(`review #${reviewNumber}`, ctx.runUrl);
+  return `<sub>Posted by [BoopPr](https://booppr.com) · ${pr} · ${review} · good boy powered</sub>`;
 }
 
 export async function postStatus(
@@ -374,7 +382,6 @@ export async function postReview(
     : body;
   const cleaned = sanitized.replace(/\n{3,}/g, "\n\n").trim();
   const trimmed = cleaned.length > max ? cleaned.slice(0, max - 50) + "\n\n…(truncated)" : cleaned;
-  const reviewTag = reviewNumber > 1 ? ` · review #${reviewNumber}` : "";
   const badge = confidenceBadgeLocal(confidence || "medium");
   const headMarker = `${HEAD_SHA_MARKER_PREFIX} ${ctx.prHeadSha} ${HTML_COMMENT_CLOSE}`;
   const reviewIdMarker = ctx.reviewId
@@ -390,7 +397,7 @@ export async function postReview(
     `${badge}\n\n` +
     trimmed +
     (artifactsBlock ? `\n\n${artifactsBlock}` : "") +
-    `\n\n<sub>Posted by [BoopPr](https://github.com/qubitquilt/boop) · PR \`${shortSha(ctx.prHeadSha)}\`${reviewTag} · good boy powered</sub>` +
+    `\n\n${renderSummaryFooter(ctx, reviewNumber)}` +
     `\n${headMarker}` +
     reviewIdMarker;
 

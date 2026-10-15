@@ -150,10 +150,8 @@ The runner's `lib/workflow.ts` walks six macro stages:
 
 The narrator picks up the persona
 (`apps/k8s/base/runner-config/skills/boop/resources/persona.md`) —
-one light pug flourish per review, in the TL;DR opener, "What
-this PR does well" opener, or the line after the closing
-`Approving | Changes requested | Commented` token. Never in inline
-comment bodies.
+one light pug flourish per review, in the TL;DR opener or the
+"What this PR does well" opener. Never in inline comment bodies.
 
 After parse, the review sub-workflow's two STE stages take over:
 

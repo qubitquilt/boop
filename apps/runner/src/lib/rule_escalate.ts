@@ -53,8 +53,8 @@ import type { Finding } from "../types.ts";
 const EMOJI_CODEPOINT_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
 // ASCII stand-ins the persona pool uses to avoid emoji in
-// payloads (e.g., "*wags tail*", "*nudges*"). These are
-// fine on their own — we only escalate when the body
+// payloads (e.g., the "*ears perked*" TL;DR opener). These
+// are fine on their own — we only escalate when the body
 // contains an actual emoji code point, which is what
 // SKILL.md prohibits.
 const CODE_PATH_RE = /^(apps|internal)\//;

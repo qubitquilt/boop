@@ -104,10 +104,9 @@ and any contract or process change implied.
   PriorityClass and daily cap (see [pricing.md](./pricing.md)).
 - **Persona.** A curated pool of light pug flourishes
   (`resources/persona.md`) that the narrator samples from
-  once per review. Used in the summary TL;DR opener, the
-  "What this PR does well" opener, and the line after the
-  closing `Approving | Changes requested | Commented`
-  token. Never in inline comment bodies.
+  once per review. Used in the summary TL;DR opener and the
+  "What this PR does well" opener. Never in inline comment
+  bodies.
 - **Voice contract.** The summary and inline comments are what the author
   sees. The skill enforces a hard voice contract (ASD-STE-flavored, no
   slop, no marketing adjectives, no contractions, no emoji in finding
