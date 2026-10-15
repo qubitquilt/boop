@@ -556,3 +556,54 @@ func TestHmacFailActor(t *testing.T) {
 		})
 	}
 }
+
+// BOOP-354 review: the rerun call site joins prior.Owner/prior.Repo and
+// resolves repo overrides. Pinned by asserting the created Job's
+// BOOP_FEATURE_FLAGS_JSON reflects an override, so dropping the repo
+// args at the call site (which would resolve tenant-wide) fails here.
+func TestCreateRerunJob_ResolvesRepoOverride(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	ctx := context.Background()
+	if _, err := h.store.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := h.store.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "a", Name: "b"}); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+	// Tenant-wide on; a repo override that turns it OFF for a/b.
+	if _, err := h.store.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err != nil {
+		t.Fatalf("tenant flag: %v", err)
+	}
+	if _, err := h.store.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", RepoFullName: "a/b", FlagKey: "sample", Enabled: false, RolloutPct: 100}); err != nil {
+		t.Fatalf("override: %v", err)
+	}
+	prior := store.Run{
+		ID:             "boop-a-b-1-aaaaaaa",
+		Owner:          "a",
+		Repo:           "b",
+		PRNumber:       1,
+		CommitSHA:      "aaaaaaa1234567",
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		InstallationID: 12345,
+		TenantID:       "acme",
+		Status:         store.StatusFailed,
+		StartedAt:      time.Now().UTC(),
+	}
+	if _, err := h.store.UpsertRun(ctx, prior); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	newID, err := h.CreateRerunJob(ctx, prior, "test rerun")
+	if err != nil {
+		t.Fatalf("CreateRerunJob: %v", err)
+	}
+	job, err := h.kube.BatchV1().Jobs("dev-tools").Get(ctx, newID, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "BOOP_FEATURE_FLAGS_JSON" {
+			t.Fatalf("repo-off override emitted %s=%q; the rerun call site must resolve the override, not the tenant-wide row", env.Name, env.Value)
+		}
+	}
+}

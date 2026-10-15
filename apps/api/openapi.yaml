@@ -1548,11 +1548,12 @@ paths:
       tags: [admin]
       operationId: deleteAdminFlag
       summary: >-
-        Delete one feature flag (BOOP-354). Audited as
-        `flag.delete`. A `repo_full_name` query selects a
-        repo override; absent deletes the tenant-wide row and
-        the tenant-wide decision applies again. The next Job
-        the tenant submits resolves the new state.
+        Delete one feature flag (BOOP-354). Audited as `flag.delete`,
+        recording the deleted row's scope, enabled, and rollout_pct so a
+        mistaken delete is recoverable. A `repo_full_name` query deletes
+        a repo override, after which the tenant-wide row governs that
+        repo again; absent deletes the tenant-wide row itself. The next
+        Job the tenant submits resolves the new state.
       security: [{ boopSession: [] }]
       parameters:
         - name: tenantId

@@ -3,8 +3,8 @@ package webhook
 // BOOP-44: the platform-settings surface.
 //
 //	GET    /api/admin/settings/flags                          (all flag rows + known keys)
-//	PUT    /api/admin/settings/flags/{tenantId}/{flagKey}     (upsert, audited; ?repo via body)
-//	DELETE /api/admin/settings/flags/{tenantId}/{flagKey}     (delete, audited; ?repo_full_name=)
+//	PUT    /api/admin/settings/flags/{tenantId}/{flagKey}     (upsert, audited; repo_full_name via body)
+//	DELETE /api/admin/settings/flags/{tenantId}/{flagKey}     (delete, audited; repo_full_name via query)
 //	GET    /api/admin/settings/admins                         (platform_admins rows)
 //	POST   /api/admin/settings/admins                         (grant, audited)
 //	DELETE /api/admin/settings/admins/{sub}                   (revoke, audited)
@@ -219,7 +219,8 @@ func (h *Handler) AdminFlagDelete(w http.ResponseWriter, r *http.Request) {
 	repoFullName := strings.TrimSpace(r.URL.Query().Get("repo_full_name"))
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	if err := h.store.DeleteFeatureFlag(ctx, tenantID, repoFullName, flagKey); err != nil {
+	deleted, err := h.store.DeleteFeatureFlag(ctx, tenantID, repoFullName, flagKey)
+	if err != nil {
 		if errors.Is(err, store.ErrUnknownFeatureFlag) {
 			http.Error(w, "unknown flag", http.StatusNotFound)
 			return
@@ -228,19 +229,23 @@ func (h *Handler) AdminFlagDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	// Record the deleted row's shape (scope, enabled, rollout) so a
+	// mistaken delete on this destructive endpoint can be restored
+	// (BOOP-354 review).
 	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
 		Action:   "flag.delete",
 		Actor:    sessionActor(r),
 		TargetID: tenantID,
 		Details: store.MarshalDetails(map[string]any{
-			"flag_key": flagKey, "repo_full_name": repoFullName, "ip": clientIP(r),
+			"flag_key": deleted.FlagKey, "repo_full_name": deleted.RepoFullName,
+			"enabled": deleted.Enabled, "rollout_pct": deleted.RolloutPct, "ip": clientIP(r),
 		}),
 	}); err != nil {
 		h.logger.Warn("admin flag delete audit", "tenant", tenantID, "err", err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tenant_id": tenantID, "flag_key": flagKey,
-		"repo_full_name": repoFullName, "deleted": true,
+		"tenant_id": tenantID, "flag_key": deleted.FlagKey,
+		"repo_full_name": deleted.RepoFullName, "deleted": true,
 	})
 }
 

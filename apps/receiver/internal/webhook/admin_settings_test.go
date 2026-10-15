@@ -274,6 +274,11 @@ func TestAdminFlagDelete_TenantWideBranch(t *testing.T) {
 	for _, ev := range events {
 		if ev.Action == "flag.delete" {
 			found = true
+			// The audit records the deleted row's shape so a
+			// mistaken delete can be restored (BOOP-354 review).
+			if !strings.Contains(ev.Details, `"enabled":true`) || !strings.Contains(ev.Details, `"rollout_pct":100`) {
+				t.Fatalf("flag.delete details missing the deleted row's shape: %s", ev.Details)
+			}
 		}
 	}
 	if !found {
@@ -780,5 +785,21 @@ func TestFeatureFlagResolution_CohortBucketing(t *testing.T) {
 	// absent/legacy user -> bucket 0 -> inside the rollout.
 	if got := h.resolveFeatureFlagsForSubmit(ctx, "acme", "", "", 0); got == "" {
 		t.Fatal("bucket 0 resolved empty, want on at rollout 40")
+	}
+}
+
+// BOOP-354 review: repo identity is case-sensitive against
+// tenant_repos, so a request whose casing does not match is rejected
+// rather than stored as a dead override the resolver's join would
+// never match.
+func TestAdminFlagUpsert_RepoCaseMustMatch(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+	ctx := context.Background()
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "acme", Name: "boop"}); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+	if code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"repo_full_name":"ACME/boop"}`); code != http.StatusBadRequest {
+		t.Fatalf("mixed-case repo status = %d, want 400; body=%s", code, body)
 	}
 }

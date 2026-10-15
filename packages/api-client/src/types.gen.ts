@@ -1119,7 +1119,7 @@ export interface paths {
         /** Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. A `repo_full_name` in the body writes a repo-scoped override; the sibling DELETE reads the same value from the `repo_full_name` query param (a slash cannot be a path segment). */
         put: operations["upsertAdminFlag"];
         post?: never;
-        /** Delete one feature flag (BOOP-354). Audited as `flag.delete`. A `repo_full_name` query selects a repo override; absent deletes the tenant-wide row and the tenant-wide decision applies again. The next Job the tenant submits resolves the new state. */
+        /** Delete one feature flag (BOOP-354). Audited as `flag.delete`, recording the deleted row's scope, enabled, and rollout_pct so a mistaken delete is recoverable. A `repo_full_name` query deletes a repo override, after which the tenant-wide row governs that repo again; absent deletes the tenant-wide row itself. The next Job the tenant submits resolves the new state. */
         delete: operations["deleteAdminFlag"];
         options?: never;
         head?: never;

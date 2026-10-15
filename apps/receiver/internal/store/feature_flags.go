@@ -201,32 +201,29 @@ func (s *Store) ListRepoFeatureFlagOverrides(ctx context.Context, tenantID, repo
 	return out, nil
 }
 
-// DeleteFeatureFlag removes one row, or
+// DeleteFeatureFlag removes one row and returns it, or
 // ErrUnknownFeatureFlag. An empty repoFullName deletes the
 // tenant-wide row; a set repoFullName deletes the repo
-// override (leaving the tenant-wide row to apply again). A
-// deleted flag resolves as absent on the next Job — no
-// receiver restart needed.
-func (s *Store) DeleteFeatureFlag(ctx context.Context, tenantID, repoFullName, flagKey string) error {
-	var res sql.Result
-	var err error
+// override (leaving the tenant-wide row to apply again). The
+// returned row feeds the delete audit so an operator can
+// restore a mistaken delete (BOOP-354). A deleted flag
+// resolves as absent on the next Job — no receiver restart
+// needed.
+func (s *Store) DeleteFeatureFlag(ctx context.Context, tenantID, repoFullName, flagKey string) (FeatureFlag, error) {
 	if repoFullName == "" {
-		res, err = s.db.ExecContext(ctx, `
-			DELETE FROM feature_flags WHERE tenant_id = $1 AND flag_key = $2
+		row := s.db.QueryRowContext(ctx, `
+			DELETE FROM feature_flags
+			WHERE tenant_id = $1 AND flag_key = $2
+			RETURNING tenant_id, flag_key, enabled, rollout_pct, updated_at
 		`, tenantID, flagKey)
-	} else {
-		res, err = s.db.ExecContext(ctx, `
-			DELETE FROM feature_flag_repo_overrides
-			WHERE tenant_id = $1 AND repo_full_name = $2 AND flag_key = $3
-		`, tenantID, repoFullName, flagKey)
+		return scanFeatureFlag(row, false)
 	}
-	if err != nil {
-		return fmt.Errorf("store: delete feature flag: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrUnknownFeatureFlag
-	}
-	return nil
+	row := s.db.QueryRowContext(ctx, `
+		DELETE FROM feature_flag_repo_overrides
+		WHERE tenant_id = $1 AND repo_full_name = $2 AND flag_key = $3
+		RETURNING tenant_id, repo_full_name, flag_key, enabled, rollout_pct, updated_at
+	`, tenantID, repoFullName, flagKey)
+	return scanFeatureFlag(row, true)
 }
 
 // ResolveFeatureFlags answers the submitJob question: which
