@@ -102,7 +102,6 @@ export function renderPersonaDoc(raw: string): string | null {
     sample_lines?: {
       tldr_openers?: unknown;
       praise_openers?: unknown;
-      closing_emotes?: unknown;
     };
   };
   try {
@@ -159,18 +158,6 @@ export function renderPersonaDoc(raw: string): string | null {
         "Use when the section is non-empty. One short phrase followed by the actual praise.",
         "",
         ...(samples.praise_openers as unknown[])
-          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
-          .map((v) => `- "${v.trim()}"`),
-        "",
-      );
-    }
-    if (Array.isArray(samples.closing_emotes)) {
-      sections.push(
-        "## Closing flourish (after the merge-signal line)",
-        "",
-        "Drop a single action emote after the merge-signal line. The emote is a closing signature, not a separate paragraph.",
-        "",
-        ...(samples.closing_emotes as unknown[])
           .filter((v): v is string => typeof v === "string" && v.trim() !== "")
           .map((v) => `- "${v.trim()}"`),
         "",

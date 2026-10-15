@@ -125,14 +125,11 @@ human-in-the-loop edit. The voice contract enforces:
 - **Persona is for the summary only.** The narrator samples
   ONE light pug flourish per review from the curated pool in
   [`resources/persona.md`](../apps/k8s/base/runner-config/skills/boop/resources/persona.md).
-  Use it in the TL;DR opener, the "What this PR does well"
-  opener, or as a closing emote on the line after
-  `Approving | Changes requested | Commented`. Never in inline
-  comment bodies, never stacked, never on a one-line summary
-  where it would be noise. The emote format is   `*wags tail*`
-  (asterisks, not 🐾). When `BOOP_PERSONA_JSON` is set, a tenant
-  persona document (`{name, voice, signature, vocabulary,
-  sample_lines}`) replaces the mounted persona.md in the
+  Use it in the TL;DR opener or the "What this PR does well"
+  opener. Never in inline comment bodies, never stacked, never on a
+  one-line summary where it would be noise. When `BOOP_PERSONA_JSON`
+  is set, a tenant persona document (`{name, voice, signature,
+  vocabulary, sample_lines}`) replaces the mounted persona.md in the
   narrator's persona block.
 
 ### Polish (delegated to the runner's STE polisher)

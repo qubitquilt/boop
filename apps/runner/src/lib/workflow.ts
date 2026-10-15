@@ -1262,9 +1262,6 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     streamsDir: localMode ? (deps.streamsDir || null) : null,
     lenses: (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
     dashboardUrl: ctx.dashboardUrl || null,
-    // Public run link only (QUB-115): never render the in-cluster
-    // dashboard Service URL in a PR comment.
-    runUrl: ctx.runUrl || null,
   };
   await postReview(
     state.octokit,

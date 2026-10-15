@@ -24,7 +24,6 @@ test("renderPersonaDoc: flattens the tenant persona document into persona markdo
     sample_lines: {
       tldr_openers: ["Ruh-roh.", "Sniff sniff..."],
       praise_openers: ["Who's a good PR?"],
-      closing_emotes: ["*wags tail*"],
     },
   });
   const out = renderPersonaDoc(raw);
@@ -33,7 +32,10 @@ test("renderPersonaDoc: flattens the tenant persona document into persona markdo
   assert.match(out, /deadpan terrier/);
   assert.match(out, /## TL;DR openers/);
   assert.match(out, /- "Ruh-roh\."/);
-  assert.match(out, /## Closing flourish/);
+  assert.ok(
+    !out.includes("Closing flourish"),
+    "the closing-flourish section is gone",
+  );
   assert.match(out, /Signature: 🐾 B\./);
 });
 

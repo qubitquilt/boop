@@ -5,8 +5,7 @@
   "vocabulary": ["recommend", "should", "consider"],
   "sample_lines": {
     "tldr_openers": ["The following observations apply to this change."],
-    "praise_openers": ["The implementation meets the stated requirements."],
-    "closing_emotes": []
+    "praise_openers": ["The implementation meets the stated requirements."]
   },
   "hard_rules": [
     "Every finding names a path and a line.",

@@ -920,13 +920,15 @@ The runner then:
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## 🐾 Boop's review` (or `re-review #N`) header, the body,
   the `### Artifacts` block, and the standard footer. The artifacts
-  block sits directly above the footer's git hash and names the run
-  id, the dispatched lenses, and — when the run has an artifact dir —
-  the bundle path (findings ledger, coverage, timing) and the
-  per-lens stream digests; it links the receiver dashboard when one
-  is configured. The 2026-09-16 retro: the comment's only run pointer
-  was the footer hash while a 231-file evidence bundle sat unlinked
-  on disk.
+  block sits directly above the footer and names the run id, the
+  dispatched lenses, and — when the run has an artifact dir — the
+  bundle path (findings ledger, coverage, timing) and the per-lens
+  stream digests. The footer links the tenant PR view and the run
+  view (both `<PUBLIC_API_URL>/t/<slug>/…`, from `BOOP_PR_URL` and
+  `BOOP_RUN_URL`); when the public origin is unset they render
+  unlinked. It never prints the in-cluster dashboard Service URL. The
+  2026-09-16 retro: the comment's only run pointer was the footer
+  hash while a 231-file evidence bundle sat unlinked on disk.
 - Posts each inline as `POST /repos/{owner}/{repo}/pulls/{n}/comments`
   with `commit_id`, `path`, `line`, `side: "RIGHT"` (plus
   `start_line`/`start_side` for a multi-line snippet). Each inline is

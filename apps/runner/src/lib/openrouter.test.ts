@@ -2204,7 +2204,6 @@ test("parseReviewOutput recovers a review that omits the SUMMARY opener (2026-08
     "",
     "Who's a good PR? The doc comment on `writeCredentialFile` documents the bug shape end-to-end.",
     "Commented",
-    "*nudges with a cold nose*",
     "",
     "=== INLINE COMMENTS ===",
     "apps/runner/src/lib/git.ts:59: The function renamed from `writeNetrc` to `writeCredentialFile`, but the parameter shape still uses `paths: { netrc: string }`.",

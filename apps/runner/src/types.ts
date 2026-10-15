@@ -85,6 +85,9 @@ export type Ctx = {
   // BOOP_RUN_URL; null renders no run link (never the
   // in-cluster dashboardUrl).
   runUrl: string | null;
+  // Public tenant PR-view URL the receiver stamps as
+  // BOOP_PR_URL; null renders the footer's PR label unlinked.
+  prUrl: string | null;
   jobName: string | null;
   parentRunId: string | null;
   openrouterModel: string | null;

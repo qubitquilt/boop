@@ -36,6 +36,8 @@ const ctx = {
   reviewNumber: 1,
   botLogin: "booppr[bot]",
   reviewId: "test-review-uuid",
+  runUrl: "https://app.booppr.com/t/qubitquilt/runs/boop-x",
+  prUrl: "https://app.booppr.com/t/qubitquilt/prs/qubitquilt/boop/42",
 };
 
 // --- helpers ------------------------------------------------------------
@@ -2038,7 +2040,6 @@ test("renderArtifactsBlock: renders the bundle pointers it knows", () => {
     streamsDir: "/home/op/.boop/reviews/qubitquilt-boop/233/00917bf/output/streams/62c5815c",
     lenses: ["api-surface", "scenario-walk"],
     dashboardUrl: "https://boop.example.com",
-    runUrl: "https://app.booppr.com/t/qubitquilt/runs/boop-x",
   });
   assert.match(block, /^### Artifacts/);
   assert.match(block, /run `62c5815c-003e-4074-bcb3-1b8a82f95f63`/);
@@ -2046,21 +2047,43 @@ test("renderArtifactsBlock: renders the bundle pointers it knows", () => {
   assert.match(block, /Bundle: `\/home\/op\/\.boop/);
   assert.match(block, /findings\.json/);
   assert.match(block, /Streams: `\/home\/op\/\.boop.*<stage>\/<stage>\.summary\.md`/);
-  assert.match(block, /Run: https:\/\/app\.booppr\.com\/t\/qubitquilt\/runs\/boop-x/);
+  // The run link lives in the footer now, not the artifacts block.
+  assert.ok(!block.includes("Run:"), "the artifacts block carries no Run line");
   // The in-cluster dashboard URL must never surface in a comment.
   assert.ok(!block.includes("boop.example.com"), "internal dashboard URL must not render");
 });
 
-test("renderArtifactsBlock: runUrl without https renders no link (protocol gate)", () => {
-  const block = renderArtifactsBlock({ runUrl: "http://insecure.example.com/x" });
-  assert.equal(block, "");
-  const partial = renderArtifactsBlock({ runUrl: "ftp://x" });
-  assert.equal(partial, "");
+test("postReview: footer links BoopPr, the PR, and the review run", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(octokit, "## TL;DR\nLooks good.", 3, "high", ctx);
+  const body = String(captured.body);
+  assert.match(body, /<sub>Posted by \[BoopPr\]\(https:\/\/booppr\.com\)/);
+  assert.match(
+    body,
+    /\[PR `0123456`\]\(https:\/\/app\.booppr\.com\/t\/qubitquilt\/prs\/qubitquilt\/boop\/42\)/,
+  );
+  assert.match(
+    body,
+    /\[review #3\]\(https:\/\/app\.booppr\.com\/t\/qubitquilt\/runs\/boop-x\)/,
+  );
 });
 
-test("renderArtifactsBlock: https-only runUrl renders the artifact block", () => {
-  const block = renderArtifactsBlock({ runUrl: "https://app.booppr.com/t/acme/runs/b-1" });
-  assert.equal(block, "### Artifacts\n\n- Run: https://app.booppr.com/t/acme/runs/b-1");
+test("postReview: footer falls back to plain labels when the tenant URLs are unset", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", {
+    ...ctx,
+    prUrl: null,
+    runUrl: null,
+  });
+  const body = String(captured.body);
+  assert.match(body, /· PR `0123456` · review #1 · good boy powered/);
+  assert.ok(!body.includes("app.booppr.com"), "no tenant URL renders when unset");
 });
 
 test("postReview: renders the artifacts block above the git-hash footer", async () => {
