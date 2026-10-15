@@ -1065,3 +1065,31 @@ test("reconcileSummary: a backfill-kept twin's same-id sibling still reaches the
     method: "narrator-fold",
   });
 });
+
+test("reconcileSummary: the positional fallback never overwrites a narrator tag (BOOP-346)", () => {
+  // Mixed output: one tagged inline and one untagged. The fallback used to
+  // map the untagged inline onto the tagged finding's label, moving that
+  // row to the wrong anchor — the misattribution shape this reconciler
+  // exists to prevent.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "tagged B1", narratorId: "B1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "untagged" },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/store\/installations\.go:191` \|/,
+  );
+  assert.match(
+    out,
+    /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:184` \|/,
+  );
+});
