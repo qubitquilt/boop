@@ -87,19 +87,9 @@ jobs:
 
       # setup-node's `cache: pnpm` shells out to `pnpm store path`,
       # which does not exist until corepack is enabled — the same
-      # chicken-and-egg e2e.yaml documents — so cache the store
-      # directly, keyed on the lockfile.
-      - name: Resolve the pnpm store path
-        id: pnpm-store
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+      # chicken-and-egg e2e.yaml documents — so setup-node's cache
+      # cannot be used here. The store is not cached at all since
+      # BOOP-351; see that comment in e2e.yaml for the arithmetic.
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -195,14 +185,19 @@ jobs:
           # and no 10 GB repo cap to collide with. The registry holds
           # one :main tag per image; every push-mode export re-points
           # it, so the mode=max layer graph stays intermediate-layer
-          # addressable by digest (which is also what kills the
-          # chain-ID duplication the prune job was fighting).
+          # addressable by digest (which is also what killed the
+          # chain-ID duplication the nightly prune job — deleted
+          # outright by BOOP-351 once the registry took the blobs —
+          # spent its life fighting).
           #
           # The GHA cache stays as a read-only fallback for a cold or
           # missing registry; nothing is exported to GHA anymore, so
-          # the ~7.9 GiB of buildkit blobs drains out of the repo
-          # cache cap. The small setup caches (pnpm, bun, setup-node,
-          # Playwright) are unrelated to this and stay on GHA.
+          # the ~7.9 GiB of buildkit blobs drained out of the repo
+          # cache cap. The small setup caches are unrelated to this:
+          # since BOOP-347 the runner hands them to the in-cluster
+          # cache server, and the explicit pnpm/Playwright steps were
+          # retired by BOOP-351 (setup-go and setup-bun keep caching
+          # internally, now served from the LAN).
           cache-from: |
             type=registry,ref=buildcache.buildx-builder.svc:5000/boop-cache/web-site:main
             type=gha,scope=${{ steps.scope.outputs.scope }}
