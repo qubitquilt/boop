@@ -157,14 +157,19 @@ jobs:
           # and no 10 GB repo cap to collide with. The registry holds
           # one :main tag per image; every push-mode export re-points
           # it, so the mode=max layer graph stays intermediate-layer
-          # addressable by digest (which is also what kills the
-          # chain-ID duplication the prune job was fighting).
+          # addressable by digest (which is also what killed the
+          # chain-ID duplication the nightly prune job — deleted
+          # outright by BOOP-351 once the registry took the blobs —
+          # spent its life fighting).
           #
           # The GHA cache stays as a read-only fallback for a cold or
           # missing registry; nothing is exported to GHA anymore, so
-          # the ~7.9 GiB of buildkit blobs drains out of the repo
-          # cache cap. The small setup caches (pnpm, bun, setup-node,
-          # Playwright) are unrelated to this and stay on GHA.
+          # the ~7.9 GiB of buildkit blobs drained out of the repo
+          # cache cap. The small setup caches are unrelated to this:
+          # since BOOP-347 the runner hands them to the in-cluster
+          # cache server, and the explicit pnpm/Playwright steps were
+          # retired by BOOP-351 (setup-go and setup-bun keep caching
+          # internally, now served from the LAN).
           cache-from: |
             type=registry,ref=buildcache.buildx-builder.svc:5000/boop-cache/receiver:main
             type=gha,scope=${{ steps.scope.outputs.scope }}

@@ -76,18 +76,11 @@ jobs:
       # setup-node's own `cache: pnpm` shells out to `pnpm store path`,
       # which does not exist until corepack is enabled — and corepack
       # needs the Node that setup-node installs. Chicken and egg, so
-      # cache the store here instead, keyed on the lockfile.
-      - name: Resolve the pnpm store path
-        id: pnpm-store
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+      # setup-node's cache cannot be used here. The store is not
+      # cached at all since BOOP-351: the cache server (BOOP-347)
+      # serves what setup-go and setup-bun cache internally, and a
+      # frozen-lockfile install from the registry CDN costs less than
+      # the 10 GiB-repo-cap churn the store used to cause.
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -117,15 +110,14 @@ jobs:
       - name: Install Chromium system dependencies
         run: pnpm exec playwright install-deps chromium
 
-      # ~90MB of browser. Without this cache every run re-downloads it
-      # on the pod, which dominates the job's wall clock.
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/ms-playwright
-          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ms-playwright-${{ runner.os }}-${{ runner.arch }}-
+      # The browser cache step went with BOOP-351: once the cache
+      # server (BOOP-347) took over, the ms-playwright entry was one
+      # of the largest residents of the 10 GiB repo cache cap, and
+      # the Playwright CDN download it now costs per run is the same
+      # order as the restore it replaced. If e2e wall time regresses
+      # measurably, the fix is the browsers in the runner image (same
+      # homelab-infra change as the system libraries above), not
+      # another actions/cache step.
 
       - name: Install Chromium
         run: pnpm exec playwright install chromium
