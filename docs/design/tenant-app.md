@@ -217,8 +217,13 @@ resets the whole table (confirm modal).
 The 28-skill catalog as toggle cards: skill name, one-line
 description, tier floor, enable switch. Rows come from `/api/skills`
 — the same source the runner's ConfigMap renders from — and toggling
-PATCHes `default_skill_set`. Custom skills are `{name, prompt}` pairs
-added into `custom_skills` behind a small name + prompt form.
+PATCHes `default_skill_set`. Custom lenses (BOOP-341) are
+`{name, prompt}` entries plus an optional per-lens `model` and
+`temperature`, added into `custom_skills` behind a name + prompt +
+model + temperature form, with inline editing of the per-lens
+overrides on each saved row. Blank model/temperature means "inherit".
+The form warns when the authored lenses meet the plan's dispatch
+ceiling, because lenses past it do not run.
 
 Note the naming: the screen and the API say **skills**. Earlier
 revisions of this spec said "lenses"; the rename is done in code and

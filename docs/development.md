@@ -645,6 +645,7 @@ the cluster does not match the GitHub App config. Compare
 | Task | Where |
 |---|---|
 | Add a new lens | [skills.md](./skills.md#editing-the-skill) |
+| Change a tenant-authored lens | The entry shape is enforced in four places that must agree. Shape rules live in the receiver's `validateCustomSkills` (`apps/receiver/internal/tenantconfig/fields.go`) — the source of truth — and are mirrored in `apps/web-tenant/src/lib/config-schemas.ts`, so change both or a doc that passes zod will 422. The runner parses the same shape in `parseCustomSkillsDoc` (`apps/runner/src/lib/experts.ts`), builds the expert in `makeCustomExpert` (per-lens `model` / `temperature` precedence over `agents.yaml` and the tenant `models` doc), and caps the merged panel at `dispatchCeiling()` in `dispatchSubStage` (`apps/runner/src/lib/workflow.ts`) — authored lenses share the tenant's tier quota with the catalog panel. Tightening the shape needs a forward migration in `apps/receiver/internal/store/migrations.go`: a PATCH replaces the whole array, so a stored entry the new validator rejects locks that tenant out of the field. |
 | Change the review header format | `apps/runner/src/review-header.ts` + `apps/receiver/internal/github/client.go` (mirror both) + their tests |
 | Change the dedup key | `apps/receiver/internal/webhook/handler.go` `buildJobName` |
 | Change the request grammar | `apps/receiver/internal/webhook/handler.go` `reviewRequestRegex` |

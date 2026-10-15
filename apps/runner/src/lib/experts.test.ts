@@ -13,6 +13,7 @@ import {
   placeholderNarrate,
   buildNarratorFailureReview,
   buildExpertBrief,
+  makeCustomExpert,
   selectSkills,
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
@@ -1680,4 +1681,170 @@ test("configureResolvedSkills: a corrupt document is ignored", () => {
   // Fallback still armed after the failed bind.
   const panel = selectSkills([...SKILL_NAMES]);
   assert.equal(panel.length, MAX_DISPATCH_SKILLS);
+});
+
+// --- BOOP-341: a custom lens's own model / temperature ----------------
+//
+// The headline behavior of the feature: a lens author can pin the
+// model and temperature that lens runs with. Nothing else asserts it
+// — deleting both branches in makeCustomExpert leaves the rest of the
+// suite green — so these tests exist to make that deletion fail.
+//
+// Precedence, most specific first:
+//   1. the lens's own entry      (makeCustomExpert)
+//   2. ctx.agentSettings         (agents.yaml / the tenant models doc)
+//   3. ctx.openrouterModel       (the run default)
+// Each falls back independently, so pinning only a model leaves the
+// inherited temperature in place.
+
+/** Deps whose callOpenRouter records the options it was handed. */
+function recordingCallDeps() {
+  const calls: Array<Record<string, unknown>> = [];
+  return {
+    calls,
+    deps: {
+      callOpenRouter: async (_prompt: string, opts: Record<string, unknown>) => {
+        calls.push(opts);
+        return {
+          text: '{"findings": []}',
+          model: (opts?.model as string) ?? "test-model",
+          usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+        };
+      },
+      fs: { readFile: async () => "contract body" },
+      postStatus: async () => {},
+      env: {},
+      log: () => {},
+      errlog: () => {},
+    },
+  };
+}
+
+test("makeCustomExpert: the lens's own model and temperature win", async () => {
+  const { calls, deps } = recordingCallDeps();
+  const baseCtx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "minimax/minimax-m3",
+    agentSettings: {
+      walkthrough: { model: null, temperature: null },
+      narrator: { model: null, temperature: null },
+      ste_polisher: { model: null, temperature: null },
+      experts: {
+        "perf-lens": { model: "agents/yaml-model", temperature: 0.9 },
+      },
+    },
+  };
+  const lens = {
+    name: "perf-lens",
+    prompt: "check allocation paths",
+    model: "anthropic/claude-sonnet-4",
+    temperature: 0.15,
+  };
+  await runExperts(["perf-lens"], baseCtx as never, {
+    ...deps,
+    expertOverrides: { "perf-lens": makeCustomExpert(lens) },
+  } as never);
+
+  assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0]?.model,
+    "anthropic/claude-sonnet-4",
+    "the lens model must beat the agents.yaml entry",
+  );
+  assert.equal(
+    calls[0]?.temperature,
+    0.15,
+    "the lens temperature must beat the agents.yaml entry",
+  );
+});
+
+test("makeCustomExpert: each override falls back independently", async () => {
+  const { calls, deps } = recordingCallDeps();
+  const baseCtx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "minimax/minimax-m3",
+    agentSettings: {
+      walkthrough: { model: null, temperature: null },
+      narrator: { model: null, temperature: null },
+      ste_polisher: { model: null, temperature: null },
+      experts: {
+        "model-only-lens": { model: "agents/yaml-model", temperature: 0.9 },
+      },
+    },
+  };
+  const overrides = {
+    // A model but no temperature: the model is the lens's, the
+    // temperature is the agents.yaml one.
+    "model-only-lens": makeCustomExpert({
+      name: "model-only-lens",
+      prompt: "p",
+      model: "lens/model",
+    }),
+    // Neither: both come from agents.yaml.
+    "bare-lens": makeCustomExpert({ name: "bare-lens", prompt: "p" }),
+  };
+  await runExperts(["model-only-lens", "bare-lens"], baseCtx as never, {
+    ...deps,
+    expertOverrides: overrides,
+  } as never);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]?.model, "lens/model", "the lens model applies");
+  assert.equal(
+    calls[0]?.temperature,
+    0.9,
+    "an absent lens temperature must fall back to the inherited one, not be pinned",
+  );
+  // The bare lens has no agents.yaml entry, so it inherits the run
+  // default model and no temperature at all.
+  assert.equal(calls[1]?.model, "minimax/minimax-m3");
+  assert.equal(
+    "temperature" in (calls[1] ?? {}),
+    false,
+    "with nothing set anywhere the temperature key must be omitted, not sent as null",
+  );
+});
+
+// BOOP-341: 0 is a real temperature, not "unset".
+//
+// The consumer derives the call temperature as
+// `lensTemperature ?? inheritedTemperature`. Every other precedence
+// case here uses a truthy lens temperature or none at all, so swapping
+// that `??` for `||` would keep the whole suite green while silently
+// turning a lens pinned to 0 into one running at the inherited
+// temperature. The falsy case has to be asserted explicitly.
+test("makeCustomExpert: a lens temperature of 0 is pinned, not treated as unset", async () => {
+  const { calls, deps } = recordingCallDeps();
+  const baseCtx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "minimax/minimax-m3",
+    agentSettings: {
+      walkthrough: { model: null, temperature: null },
+      narrator: { model: null, temperature: null },
+      ste_polisher: { model: null, temperature: null },
+      experts: {
+        // A non-zero inherited temperature is what a `||` regression
+        // would fall back to. Without it the bug would be invisible:
+        // both branches would yield 0.
+        "deterministic-lens": { model: null, temperature: 0.9 },
+      },
+    },
+  };
+  await runExperts(["deterministic-lens"], baseCtx as never, {
+    ...deps,
+    expertOverrides: {
+      "deterministic-lens": makeCustomExpert({
+        name: "deterministic-lens",
+        prompt: "p",
+        temperature: 0,
+      }),
+    },
+  } as never);
+
+  assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0]?.temperature,
+    0,
+    "a lens temperature of 0 must be dispatched as 0, not fall back to the inherited 0.9",
+  );
 });

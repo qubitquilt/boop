@@ -261,11 +261,28 @@ export type Ctx = {
   defaultSkillSetJson?: string | null;
   customSkillsJson?: string | null;
   // Parsed at boot (index.ts) from customSkillsJson: custom
-  // skill name → inline prompt body. The dispatch stage
-  // appends these names to the panel; defaultExpert builds
-  // the system prompt from the shared contract + the body
-  // (no file read). Null/empty when the tenant ships none.
-  customSkillBodies?: Record<string, string>;
+  // lens name → the authored entry. The dispatch stage appends
+  // these names to the panel, bounded by the tier quota
+  // (BOOP-341); makeCustomExpert builds the system prompt from
+  // the shared contract + the body (no file read) and honours
+  // the entry's own model/temperature. Null/empty when the
+  // tenant ships none.
+  customLenses?: Record<string, CustomLens>;
+};
+
+/**
+ * CustomLens is one tenant-authored review lens as it arrives
+ * in BOOP_CUSTOM_SKILLS_JSON (BOOP-341). `prompt` is required
+ * and the receiver's validator enforces it; `model` and
+ * `temperature` are the v2 first-class per-lens overrides and
+ * take precedence over the agents.yaml / models-doc settings of
+ * the same name (makeCustomExpert).
+ */
+export type CustomLens = {
+  name: string;
+  prompt: string;
+  model?: string;
+  temperature?: number;
 };
 
 // --- Deps ---------------------------------------------------------------

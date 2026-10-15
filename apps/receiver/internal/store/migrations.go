@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 33
+const currentSchemaVersion = 34
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -950,6 +950,20 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 33: %w", err)
 		}
 		v = 33
+	}
+	// v34 (BOOP-341) normalizes tenant_config.custom_skills to
+	// the v2 lens entry shape ({name, prompt} + optional
+	// model/temperature, unknown keys rejected, prompt required).
+	// The validator tightens with it, and a PATCH replaces the
+	// whole array (RFC 7396 on an array target), so a stored row
+	// holding an entry the new validator rejects would lock that
+	// tenant out of every later edit. Normalizing first means the
+	// stricter rules apply to writes only. See the v34 block below.
+	if v < 34 {
+		if err := applyBlock(ctx, db, 34, "migrateV34", migrateV34); err != nil {
+			return fmt.Errorf("migration 34: %w", err)
+		}
+		v = 34
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2502,5 +2516,54 @@ func migrateV33(ctx context.Context, tx *sql.Tx) error {
 		skill_names JSONB NOT NULL DEFAULT '[]'::jsonb,
 		updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 	)`)
+	return m.migrationError()
+}
+
+// migrateV34 (BOOP-341) normalizes `tenant_config.custom_skills`
+// to the v2 custom-lens entry shape before the validator starts
+// enforcing it.
+//
+// Three conversions, each chosen to preserve what the runner
+// actually dispatched rather than what the old validator let
+// through:
+//
+//  1. Entries with a missing/blank `prompt` are dropped. The old
+//     validateCustomSkills required only `name`, so such an entry
+//     saved with a 200 — and parseCustomSkillsDoc has always
+//     skipped it, so the lens never ran. Keeping it would only
+//     preserve a lens that never dispatched.
+//  2. Duplicate names collapse to the LAST occurrence, matching
+//     parseCustomSkillsDoc's last-wins map build. Grouping on the
+//     trimmed name (not the raw one) means "perf" and "perf " are
+//     one lens after this, which is what the runner's trim-then-
+//     key step already produced.
+//  3. Every surviving entry is rebuilt as exactly {name, prompt}.
+//     That drops `skill_set` (accepted and stored since BOOP-30,
+//     read by nothing on any surface) and any other key the old
+//     no-unknown-keys gate let through, so the rebuilt document
+//     passes the strict v2 validator.
+//
+// model/temperature are new in v2, so there is nothing to
+// preserve and nothing to decide about them here.
+func migrateV34(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v34")
+	m.exec(`UPDATE tenant_config tc
+		SET custom_skills = COALESCE((
+			SELECT jsonb_agg(
+				jsonb_build_object('name', g.name, 'prompt', g.v->>'prompt')
+				ORDER BY g.last_ord)
+			FROM (
+				SELECT btrim(e.v->>'name') AS name,
+				       MAX(e.ord) AS last_ord,
+				       (array_agg(e.v ORDER BY e.ord DESC))[1] AS v
+				FROM jsonb_array_elements(tc.custom_skills)
+				     WITH ORDINALITY AS e(v, ord)
+				WHERE jsonb_typeof(e.v) = 'object'
+				  AND btrim(COALESCE(e.v->>'name', '')) <> ''
+				  AND btrim(COALESCE(e.v->>'prompt', '')) <> ''
+				GROUP BY btrim(e.v->>'name')
+			) AS g
+		), '[]'::jsonb)
+		WHERE jsonb_typeof(tc.custom_skills) = 'array'`)
 	return m.migrationError()
 }

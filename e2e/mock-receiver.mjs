@@ -24,6 +24,7 @@ const PORT = Number(process.env.MOCK_RECEIVER_PORT ?? 8080);
 // follows the stream's end event returns the terminal row.
 let liveStreamServed = false;
 
+
 // The live run's detail rows: running before the stream ends,
 // succeeded after (heartbeat far in the past, which is the
 // stale-heartbeat badge fixture).
@@ -198,9 +199,26 @@ function adminRunsFixture() {
 const ROUTES = new Map([
   ["/api/me/tenants", { tenants: [{ id: "acme", slug: "acme", role: "admin" }] }],
   ["/api/skills", { skills: [] }],
+  // BOOP-341: the tenant skills screen. `quota` drives the lens
+  // ceiling warning; `skills` is empty so the catalog panel renders
+  // nothing and the spec's lens row is unambiguous.
+  [
+    "/api/tenants/acme/skills",
+    { skills: [], plan: "solo", quota: 3, eligible_count: 0 },
+  ],
 
   [`/api/tenants/acme`, tenant],
-  [`/api/tenants/acme/config`, { persona: { display_name: "Boop" } }],
+  [
+    `/api/tenants/acme/config`,
+    {
+      persona: { display_name: "Boop" },
+      // BOOP-341: one saved lens so the skills page renders a row
+      // with its model and temperature inputs. The temperature is
+      // fractional on purpose — the e2e spec retypes it keystroke
+      // by keystroke to pin the editor's raw-text buffer.
+      custom_skills: [{ name: "perf-lens", prompt: "check allocation paths", temperature: 0.25 }],
+    },
+  ],
   [
     `/api/tenants/acme/kpis`,
     {
@@ -820,6 +838,25 @@ const server = createServer((req, res) => {
     return;
   }
 
+  // BOOP-341: a load-failure switch for the tenant config. The lens
+  // editor is only safe to write from loaded state — a PATCH replaces
+  // the whole array, so a save issued against the empty default erases
+  // every stored lens — and the spec that pins that gate needs a way to
+  // make the fetch fail. Header-triggered rather than a sticky flag:
+  // Playwright runs two workers, and a global toggle would leak into
+  // whatever else was in flight.
+  if (
+    pathname === "/api/tenants/acme/config" &&
+    req.headers["x-boop-fail-config"] === "1"
+  ) {
+    res.writeHead(500, {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+    });
+    res.end(JSON.stringify({ error: "mock receiver: injected config failure" }));
+    return;
+  }
+
   // The tenant middleware's live-membership fallback hits this from
   // inside the server, so it has to answer too. Function-valued
   // routes render from the query string (the /api/admin/runs
@@ -838,6 +875,7 @@ const server = createServer((req, res) => {
   // Unmatched GETs get a clean 404 so the page takes its own
   // "no data" branch rather than a crash. Writes are refused: a
   // spec that needs one should stub it explicitly.
+  //
   const status = req.method === "GET" ? 404 : 501;
   res.writeHead(status, {
     "content-type": "application/json",

@@ -53,7 +53,7 @@ test("renderPersonaDoc: a voice-only document is usable content", () => {
 // --- parseCustomSkillsDoc + panel plumbing --------------------------------
 
 test("parseCustomSkillsDoc: decodes {name, prompt} entries and skips junk", () => {
-  const { skills, error } = parseCustomSkillsDoc(
+  const { lenses, error } = parseCustomSkillsDoc(
     JSON.stringify([
       { name: "perf-sniffer", prompt: "check allocation paths" },
       { name: "", prompt: "junk" },
@@ -62,12 +62,69 @@ test("parseCustomSkillsDoc: decodes {name, prompt} entries and skips junk", () =
     ]),
   );
   assert.equal(error, "");
-  assert.deepEqual(skills, { "perf-sniffer": "check allocation paths" });
+  assert.deepEqual(lenses, {
+    "perf-sniffer": { name: "perf-sniffer", prompt: "check allocation paths" },
+  });
 
   assert.equal(parseCustomSkillsDoc("{bad").error, "not valid JSON");
   assert.equal(parseCustomSkillsDoc("{}").error, "not a JSON array of {name, prompt}");
-  assert.deepEqual(parseCustomSkillsDoc(null).skills, {});
+  assert.deepEqual(parseCustomSkillsDoc(null).lenses, {});
   assert.equal(parseCustomSkillsDoc(null).error, "");
+});
+
+// BOOP-341: the v2 first-class per-lens model/temperature ride
+// the parsed entry, so makeCustomExpert can honor them without
+// re-reading the document.
+test("parseCustomSkillsDoc: carries the v2 per-lens model and temperature", () => {
+  const { lenses, error } = parseCustomSkillsDoc(
+    JSON.stringify([
+      { name: "pinned", prompt: "body", model: "anthropic/claude-sonnet-4", temperature: 0.7 },
+      { name: "model-only", prompt: "body", model: "  openai/gpt-5  " },
+      // Wrong-typed and out-of-band overrides fall through to the
+      // inherited setting rather than pinning a broken call. The
+      // receiver rejects both on write; this guards a hand-built
+      // BOOP_CUSTOM_SKILLS_JSON.
+      { name: "bad-model", prompt: "body", model: 42 },
+      { name: "blank-model", prompt: "body", model: "   " },
+      { name: "bad-temp", prompt: "body", temperature: "hot" },
+      { name: "hot-temp", prompt: "body", temperature: 2.5 },
+      // `null` is what a NaN actually serializes to — JSON has no NaN
+      // literal, so an inbound document can only carry null, a string,
+      // or a number here. This pins the null case the wire can really
+      // deliver; an earlier version of this fixture wrote
+      // `Number.NaN` and silently tested null while claiming to pin a
+      // NaN parse path that cannot exist.
+      { name: "null-temp", prompt: "body", temperature: null },
+    ]),
+  );
+  assert.equal(error, "");
+  assert.deepEqual(lenses["pinned"], {
+    name: "pinned",
+    prompt: "body",
+    model: "anthropic/claude-sonnet-4",
+    temperature: 0.7,
+  });
+  // Trimmed on the way in — the model id goes straight to the API.
+  assert.equal(lenses["model-only"].model, "openai/gpt-5");
+  for (const name of ["bad-model", "blank-model", "bad-temp", "hot-temp", "null-temp"]) {
+    assert.equal("model" in lenses[name], false, `${name} must not carry a model`);
+    assert.equal("temperature" in lenses[name], false, `${name} must not carry a temperature`);
+  }
+});
+
+// BOOP-341: duplicate names collapse last-wins, matching migrateV34
+// so a row normalized by the migration dispatches the same entry the
+// runner would have picked before it.
+test("parseCustomSkillsDoc: duplicate names keep the last entry", () => {
+  const { lenses } = parseCustomSkillsDoc(
+    JSON.stringify([
+      { name: "dup", prompt: "first" },
+      { name: "dup", prompt: "second" },
+      { name: " dup ", prompt: "third" },
+    ]),
+  );
+  assert.equal(Object.keys(lenses).length, 1);
+  assert.equal(lenses["dup"].prompt, "third");
 });
 
 test("runExperts dispatches a tenant custom skill through expertOverrides", async () => {

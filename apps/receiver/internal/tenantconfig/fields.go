@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // validateModels: the agents.yaml shape — one entry per
@@ -206,21 +207,124 @@ func validateAllowedRepos(value json.RawMessage) error {
 	return nil
 }
 
-// validateCustomSkills: array of {name, prompt, skill_set}.
-// Name required; prompt and skill_set optional.
+// MaxCustomLenses bounds how many lenses one tenant may
+// author. The per-review dispatch ceiling is enforced by the
+// runner (BOOP-341: authored lenses count against the tier
+// quota), so this cap is a storage bound, not a spend bound —
+// it stops one tenant's document from growing without limit
+// while staying well above any realistic panel (the Enterprise
+// quota is 12).
+//
+// Naming: the wire field and the DB column are `custom_skills`
+// (and `FieldCustomSkills`) and stay that way — renaming them
+// would break every stored tenant. Every identifier introduced
+// by BOOP-341 says "lens", because that is what the tenant is
+// authoring. So: `custom_skills` on the wire, "lens" in the
+// new code and in every message the tenant reads.
+const MaxCustomLenses = 25
+
+// MaxCustomLensNameChars bounds the lens name, counted in
+// Unicode code points so it means the same thing on the Go side
+// and in the zod mirror. Byte length would reject a name the
+// console accepts.
+const MaxCustomLensNameChars = 64
+
+// customLensKeys is the v2 entry shape. Unknown keys are
+// rejected, matching every other object field (budget,
+// runner_image, retention, persona) rather than custom_skills'
+// pre-BOOP-341 leniency.
+var customLensKeys = map[string]bool{
+	"name": true, "prompt": true, "model": true, "temperature": true,
+}
+
+// validateCustomSkills: array of tenant-authored review lenses.
+// BOOP-341 made `prompt` required — the runner has always
+// skipped a prompt-less entry, so accepting one produced a
+// lens the tenant could see saved and never dispatch, with no
+// error anywhere. It added first-class `model` and
+// `temperature`, dropped the dead `skill_set` key, and closed
+// the unknown-key, duplicate-name, and unbounded-count gaps.
+//
+// The model id is shape-checked only, never resolved against a
+// catalog: the receiver has no static allowlist (an id is
+// proven by the live `models/test` probe), which is the same
+// posture validateModels takes for a stage's model.
 func validateCustomSkills(value json.RawMessage) error {
 	var arr []map[string]json.RawMessage
 	if err := json.Unmarshal(value, &arr); err != nil {
 		return ValidationError{Field: FieldCustomSkills, Message: "not a JSON array of objects: " + err.Error()}
 	}
+	if len(arr) > MaxCustomLenses {
+		return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("%d lenses, max %d", len(arr), MaxCustomLenses)}
+	}
+	seen := make(map[string]int, len(arr))
 	for i, entry := range arr {
-		if _, ok := entry["name"]; !ok {
-			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d missing required key \"name\"", i)}
+		for k := range entry {
+			if !customLensKeys[k] {
+				return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: unexpected key %q", i, k)}
+			}
 		}
-		var s string
-		if err := json.Unmarshal(entry["name"], &s); err != nil || s == "" {
+		var name string
+		if raw, ok := entry["name"]; !ok {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d missing required key \"name\"", i)}
+		} else if err := json.Unmarshal(raw, &name); err != nil || strings.TrimSpace(name) == "" {
 			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: \"name\" must be a non-empty string", i)}
+		}
+		// The name is the dispatch key and the telemetry `lens`
+		// value, so a stored name that differs from its trimmed form
+		// would make the row the tenant sees disagree with the row
+		// the run reports. Reject rather than normalize: a padded
+		// name is a mistake worth surfacing, and migrateV34 already
+		// trimmed every stored row (so nothing legitimate is padded).
+		// The console trims before it sends, so only a direct API
+		// client can reach this.
+		if trimmed := strings.TrimSpace(name); trimmed != name {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: \"name\" %q has leading or trailing whitespace", i, name)}
+		}
+		if utf8.RuneCountInString(name) > MaxCustomLensNameChars {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: \"name\" is capped at %d chars", i, MaxCustomLensNameChars)}
+		}
+		if first, dup := seen[name]; dup {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: duplicate name %q (first seen at element %d)", i, name, first)}
+		}
+		seen[name] = i
+		// The prompt is the lens. Without one the runner skips
+		// the entry entirely (parseCustomSkillsDoc), so a
+		// prompt-less lens is a lens that silently never runs.
+		var prompt string
+		if raw, ok := entry["prompt"]; !ok {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s) missing required key \"prompt\"", i, name)}
+		} else if err := json.Unmarshal(raw, &prompt); err != nil || strings.TrimSpace(prompt) == "" {
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s): \"prompt\" must be a non-empty string", i, name)}
+		}
+		if raw, ok := entry["model"]; ok {
+			var model string
+			if err := json.Unmarshal(raw, &model); err != nil || strings.TrimSpace(model) == "" {
+				return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s): \"model\" must be a non-empty string", i, name)}
+			}
+		}
+		if raw, ok := entry["temperature"]; ok {
+			// `null` decodes into a float64 without error and leaves
+			// it zero, so it would slip through as a valid 0. The zod
+			// mirror rejects it; say no here too or the two disagree.
+			if isJSONNull(raw) {
+				return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s): \"temperature\" must be a number in [0, 2]", i, name)}
+			}
+			var t float64
+			if err := json.Unmarshal(raw, &t); err != nil || t < 0 || t > 2 {
+				// The same [0, 2] band the runner's agents.yaml
+				// loader enforces (loadAgentSettings).
+				return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d (%s): \"temperature\" must be a number in [0, 2]", i, name)}
+			}
 		}
 	}
 	return nil
+}
+
+// isJSONNull reports whether a raw JSON value is the `null`
+// literal. json.Unmarshal treats null as "leave the target
+// alone" for every type, so a null is otherwise indistinguishable
+// from an absent key.
+func isJSONNull(raw json.RawMessage) bool {
+	return strings.TrimSpace(string(raw)) == "null"
 }

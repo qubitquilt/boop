@@ -98,14 +98,89 @@ export const runnerResourcesSchema = z.strictObject({
 });
 export type RunnerResourcesDoc = z.infer<typeof runnerResourcesSchema>;
 
-export const customSkillsSchema = z.array(
-  z.object({
-    name: z.string().trim().min(1, "name is required"),
-    prompt: z.string().optional(),
-    skill_set: z.array(z.string().min(1)).optional(),
-  }),
-);
-export type CustomSkillsDoc = z.infer<typeof customSkillsSchema>;
+/**
+ * BOOP-341: the tenant-authored "custom lens" surface.
+ *
+ * Naming note — the two nouns are deliberate, not drift, and the type
+ * names are now consistent with each other: `CustomLens` is one entry
+ * and `CustomLensDoc` is the document (the array) the settings page
+ * PATCHes, the same `<Thing>` / `<Thing>Doc` pairing `PersonaDoc` and
+ * friends already use above.
+ *
+ * The only surviving `skills` spelling is the wire field and DB column
+ * `custom_skills`, which cannot be renamed without breaking every
+ * stored tenant. `customLensListSchema` validates that document, so
+ * the *validation* is named for what it validates (a list of lenses)
+ * while the *field* keeps its historical name. `docs/receiver.md`
+ * states the same mapping on the receiver side.
+ */
+
+/** Mirrors tenantconfig.MaxCustomLenses. */
+export const MAX_CUSTOM_LENSES = 25;
+/** Mirrors tenantconfig.MaxCustomLensNameChars. */
+export const MAX_CUSTOM_LENS_NAME_CHARS = 64;
+
+/**
+ * Counts Unicode code points. `.max()` on a zod string counts
+ * UTF-16 code units, and the receiver's cap uses
+ * utf8.RuneCountInString — for a name with any non-BMP or CJK
+ * character those disagree, so a name the console accepted would
+ * 422 at the receiver. Counting code points matches the Go side
+ * exactly.
+ */
+function codePoints(s: string): number {
+  return [...s].length;
+}
+
+/**
+ * BOOP-341: one tenant-authored review lens. Mirrors the
+ * receiver's validateCustomSkills entry-for-entry. `prompt` is
+ * required because the runner skips a prompt-less entry — a lens
+ * without one saved with a 200 and never dispatched. `strict()`
+ * is the posture every other object field takes in the receiver,
+ * and `skill_set` (accepted since BOOP-30, read by nothing) is
+ * gone with it.
+ *
+ * The name is trimmed here so the console never sends padding the
+ * receiver would reject: the receiver requires a stored name to
+ * equal its trimmed form, because the name is the dispatch key
+ * and the `lens` telemetry value.
+ *
+ * `model` / `temperature` are the v2 first-class per-lens
+ * overrides. They win over the tenant's `models` document for
+ * this lens, which stays the fallback.
+ */
+export const customLensSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "name is required")
+      .refine((s) => codePoints(s) <= MAX_CUSTOM_LENS_NAME_CHARS, {
+        message: `name is capped at ${MAX_CUSTOM_LENS_NAME_CHARS} chars`,
+      }),
+    prompt: z
+      .string()
+      .refine((s) => s.trim() !== "", {
+        message: "prompt is required — without one the lens never runs",
+      }),
+    model: z.string().trim().min(1, "model cannot be blank").optional(),
+    temperature: z
+      .number()
+      .min(0, "temperature cannot be below 0")
+      .max(2, "temperature cannot be above 2")
+      .optional(),
+  })
+  .strict();
+
+export const customLensListSchema = z
+  .array(customLensSchema)
+  .max(MAX_CUSTOM_LENSES, `at most ${MAX_CUSTOM_LENSES} lenses`)
+  .refine((rows) => new Set(rows.map((r) => r.name)).size === rows.length, {
+    message: "each lens name may appear at most once",
+  });
+export type CustomLens = z.infer<typeof customLensSchema>;
+export type CustomLensDoc = z.infer<typeof customLensListSchema>;
 
 /** The stage rows the models screen renders (BOOP-39 D6). */
 export const MODEL_STAGES = [
