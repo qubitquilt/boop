@@ -159,7 +159,7 @@ export function buildReflectionPrompt(input: ReflectionInput): string {
  * model to name a different file. That is the whole security
  * argument — there is nothing to guard because there is nothing to
  * choose. The reader is the SAME factory the experts get
- * (lib/learnings.ts); only the writer is new, and only this surface
+ * (lib/tools.ts); only the writer is new, and only this surface
  * has one.
  */
 export function buildReflectionTools(

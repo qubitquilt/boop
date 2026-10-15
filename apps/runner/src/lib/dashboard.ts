@@ -316,7 +316,13 @@ export async function fetchRunJson<T>(
     }
     const text = await res.text();
     if (!text) return fallback;
-    return JSON.parse(text) as T;
+    // A body of literal `null` (or any non-object) parses
+    // successfully and would hand the caller a value whose property
+    // access throws — breaking the never-throws contract every
+    // reader here documents. Fall back instead.
+    const parsed: unknown = JSON.parse(text);
+    if (parsed === null || typeof parsed !== "object") return fallback;
+    return parsed as T;
   } catch (err) {
     deps.errlog?.(label, "fetch error", {
       url,
@@ -350,8 +356,14 @@ export async function postRepoLearnings(
   baseRevision: number,
   ctx: Ctx,
   deps: DashboardDeps,
-): Promise<boolean> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken) return false;
+): Promise<boolean | undefined> {
+  // An unconfigured dashboard is a NO-OP, not a failed write — the
+  // same contract every other POST helper here has. Returning false
+  // made the reflection stage log that "the stored document is
+  // unchanged" on a deployment with no receiver at all, naming a
+  // document that does not exist. `undefined` lets the caller say
+  // something true instead.
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return undefined;
   if (typeof body !== "string") return false;
   const url = runUrl(ctx, "learnings");
   const payload = JSON.stringify({ body, base_revision: baseRevision });
@@ -361,14 +373,20 @@ export async function postRepoLearnings(
   // rejected there while this side reported success. Checked here so
   // the caller learns about it, and so the failure is named rather
   // than arriving as a 413.
-  if (payload.length > REPO_LEARNINGS_MAX_BYTES) {
+  // Buffer.byteLength, not .length: a string's length counts UTF-16
+  // code units, and a document full of multibyte characters can be
+  // under the cap in units while over it on the wire. The receiver's
+  // 413 would back that up today, but the constant and the log field
+  // below both promise bytes.
+  const payloadBytes = Buffer.byteLength(payload);
+  if (payloadBytes > REPO_LEARNINGS_MAX_BYTES) {
     deps.errlog("learnings", "document exceeds the receiver's byte cap; not sending", {
-      bytes: payload.length,
+      bytes: payloadBytes,
       cap: REPO_LEARNINGS_MAX_BYTES,
     });
     return false;
   }
-  return postWithRetry(url, payload, ctx.dashboardToken, deps);
+  return postWithRetry(url, payload, ctx.dashboardToken, deps, "learnings");
 }
 
 // fetchPriorSummary (BOOP-124) reads the PR's latest structured
@@ -414,6 +432,7 @@ async function postWithRetry(
   body: string,
   token: string,
   deps: DashboardDeps,
+  label: string = "dashboard",
 ): Promise<boolean> {
   let lastStatus = 0;
   for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
@@ -434,7 +453,7 @@ async function postWithRetry(
       lastStatus = res.status;
       if (res.status === 401) {
         const emit = deps.errlog || deps.log;
-        emit("dashboard", "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
+        emit(label, "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
           url,
           status: 401,
         });
@@ -445,19 +464,19 @@ async function postWithRetry(
       // while the caller reports success.
       if (res.status === 413) {
         (deps.errlog || deps.log)(
-          "dashboard",
+          label,
           "post rejected: payload exceeds the receiver's cap",
-          { url, bytes: body.length },
+          { url, bytes: Buffer.byteLength(body) },
         );
         return false;
       }
       if (res.status < 500 && res.status !== 202) {
-        deps.log("dashboard", "post rejected", { url, status: res.status });
+        deps.log(label, "post rejected", { url, status: res.status });
         return false;
       }
-      deps.log("dashboard", "post failed", { url, status: res.status, attempt });
+      deps.log(label, "post failed", { url, status: res.status, attempt });
     } catch (err) {
-      deps.log("dashboard", "post error", { url, err: String(err instanceof Error ? err.message : err), attempt });
+      deps.log(label, "post error", { url, err: String(err instanceof Error ? err.message : err), attempt });
     }
     if (attempt < POST_RETRIES) {
       await sleep(200 * (attempt + 1));
@@ -467,6 +486,6 @@ async function postWithRetry(
   // unconditionally turns every one of these into a silent no-op.
   // `errlog` is optional on the deps bag (tests pass only log +
   // fetchImpl), so fall back the same way the 401 branch does.
-  (deps.errlog || deps.log)("dashboard", "post exhausted retries", { url, status: lastStatus });
+  (deps.errlog || deps.log)(label, "post exhausted retries", { url, status: lastStatus });
   return false;
 }

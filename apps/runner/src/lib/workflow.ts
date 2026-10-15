@@ -3199,6 +3199,18 @@ async function reflectionSubStage(
     return;
   }
   const written = await postRepoLearnings(result.body, doc.revision, ctx, deps);
+  if (written === undefined) {
+    // No receiver configured. Not a failed write: there is nothing
+    // to write to, and the document still lives in the seeded
+    // workspace file for this run. An error here would fire on every
+    // edited document in a deployment running the flag without
+    // dashboard credentials.
+    deps.log("reflection", "no dashboard credentials; document not persisted", {
+      lines: result.lines,
+      bytes: result.body.length,
+    });
+    return;
+  }
   if (!written) {
     // The write failed, or was refused as oversize. Saying "written"
     // here is exactly the silent failure this log exists to prevent:

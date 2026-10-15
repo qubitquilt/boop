@@ -1050,7 +1050,7 @@ would be multiplied by the dispatch width exactly the way
 prompt cost would grow with it. Instead the model gets the TOC plus
 the file path and pulls a section out on demand with
 `read_learnings`, a range reader pinned to the one seeded file
-(`lib/learnings.ts`, registered by `buildAgentTools` only when
+(`lib/tools.ts`, registered by `buildAgentTools` only when
 `ctx.learningsAvailable` is set). When tools are off the block
 degrades to orientation rather than pointing at a tool the model
 does not have.

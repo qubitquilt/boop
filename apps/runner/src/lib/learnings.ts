@@ -68,10 +68,11 @@ export const LEARNINGS_READ_MAX_LINES = 300;
  * calls are idempotent and write the same bytes; having one
  * implementation is what keeps them from drifting apart.
  *
- * Returns the error rather than swallowing it: the two callers
- * decide differently. The sub-stage skips its block and its reader
- * together when the file cannot be written; the reflection turn
- * skips the whole turn.
+ * THROWS on failure rather than swallowing it (the signature is
+ * `Promise<void>`; there is no error return to await). The two
+ * callers catch and decide differently: the sub-stage skips its
+ * block and its reader together when the file cannot be written;
+ * the reflection turn skips the whole turn.
  */
 export async function seedLearningsFile(
   fs: FsLike,

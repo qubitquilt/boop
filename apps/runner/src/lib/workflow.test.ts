@@ -5539,3 +5539,59 @@ test("checklistUpdatesForStage: inlines row reads the stage-recorded unanchored 
     detail: "1 posted, 2 unanchored (in summary)",
   });
 });
+
+test("reflection without dashboard credentials is a no-op, not a failed write (BOOP-299)", async () => {
+  // F2: with the `learnings` flag on and no dashboard credentials,
+  // the old code logged an error naming "the stored document" —
+  // which does not exist — on every edited document. There is
+  // nothing to write to; that is not a failure.
+  const posts: unknown[] = [];
+  const errors: string[] = [];
+  const infos: string[] = [];
+  const deps = recordingDeps({
+    errlog: (_s: string, m: string) => errors.push(m),
+    log: (stage: string, msg: string) => infos.push(`${stage}: ${msg}`),
+    fetchImpl: async () => {
+      posts.push({});
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: null,
+    dashboardToken: null,
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 9,
+        body: "# Build & test\n\n- a new fact\n",
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  assert.equal(posts.length, 0, "nothing is sent when there is no receiver");
+  assert.equal(
+    errors.filter((m) => m.includes("did not land")).length,
+    0,
+    `an unconfigured dashboard must not read as a failed write; got ${JSON.stringify(errors)}`,
+  );
+  assert.ok(
+    infos.some((m) => m.includes("no dashboard credentials")),
+    `expected one info line; got ${JSON.stringify(infos)}`,
+  );
+  // parseFailed is untouched: the run is not failed by this.
+  assert.equal(state.parseFailed, undefined);
+});
