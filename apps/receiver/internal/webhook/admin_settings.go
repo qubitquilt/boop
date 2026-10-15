@@ -159,7 +159,8 @@ func (h *Handler) AdminFlagUpsert(w http.ResponseWriter, r *http.Request) {
 	// (BOOP-354 decision 6) — an orphan repo would write a row no
 	// run can resolve.
 	if repoFullName != "" {
-		if _, err := h.store.GetTenantRepo(ctx, tenantID, repoOwner, repoName); err != nil {
+		tr, err := h.store.GetTenantRepo(ctx, tenantID, repoOwner, repoName)
+		if err != nil {
 			if errors.Is(err, store.ErrUnknownTenantRepo) {
 				writeListParamError(w, "repo_full_name", "no such repo for this tenant")
 				return
@@ -168,6 +169,13 @@ func (h *Handler) AdminFlagUpsert(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "store error", http.StatusInternalServerError)
 			return
 		}
+		// Store the canonical spelling from tenant_repos, not the
+		// raw request. The resolver rebuilds owner+"/"+repo from
+		// the webhook payload and byte-matches this value, so it
+		// must be the spelling tenant_repos holds — otherwise a
+		// casing divergence makes the override silently never
+		// apply (BOOP-354).
+		repoFullName = tr.Owner + "/" + tr.Name
 	}
 	flag, err := h.store.UpsertFeatureFlag(ctx, store.FeatureFlag{
 		TenantID: tenantID, RepoFullName: repoFullName, FlagKey: flagKey,

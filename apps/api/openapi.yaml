@@ -1515,7 +1515,10 @@ paths:
       summary: >-
         Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`.
         The next Job the tenant submits resolves the new state — no
-        receiver restart.
+        receiver restart. A `repo_full_name` in the body writes a
+        repo-scoped override; the sibling DELETE reads the same value
+        from the `repo_full_name` query param (a slash cannot be a path
+        segment).
       security: [{ boopSession: [] }]
       parameters:
         - name: tenantId
@@ -3123,9 +3126,16 @@ components:
       required: [tenant_id, repo_full_name, flag_key, enabled, rollout_pct, updated_at]
       properties:
         tenant_id: { type: string }
-        # BOOP-354: empty for a tenant-wide row, owner/name for a
-        # repo override.
-        repo_full_name: { type: string }
+        # repo_full_name is the scope selector: empty = tenant-wide,
+        # owner/name = repo override. See the description field so
+        # the generated clients carry it.
+        repo_full_name:
+          type: string
+          description: >-
+            Scope selector. Empty means the row is tenant-wide; an
+            `owner/name` value means it is a repo override that replaces
+            the tenant-wide row for that repo (including an explicit
+            disabled override suppressing a tenant-wide on).
         flag_key: { type: string }
         enabled: { type: boolean }
         rollout_pct: { type: integer, minimum: 0, maximum: 100 }
@@ -3137,11 +3147,13 @@ components:
         flags:
           type: array
           items: { $ref: "#/components/schemas/FeatureFlag" }
-        # BOOP-354: the runner's flag keys (generated from
-        # src/lib/flags.ts) so the admin UI can mark a key the
-        # runner does not recognise.
         known_keys:
           type: array
+          description: >-
+            The flag keys the runner consumes, generated from
+            `apps/runner/src/lib/flags.ts`. The admin UI marks any
+            `flags[].flag_key` absent from this list; the write path
+            stays free-form.
           items: { type: string }
     AdminFlagDeleteResponse:
       type: object
@@ -3312,10 +3324,14 @@ components:
       properties:
         enabled: { type: boolean }
         rollout_pct: { type: integer, minimum: 0, maximum: 100 }
-        # BOOP-354: an owner/name repo writes a repo-scoped
-        # override instead of the tenant-wide row. Absent writes
-        # the tenant-wide row.
-        repo_full_name: { type: string }
+        # repo_full_name is the scope selector; description carries
+        # it into the generated clients.
+        repo_full_name:
+          type: string
+          description: >-
+            An `owner/name` repo writes a repo-scoped override instead
+            of the tenant-wide row; absent or empty writes the
+            tenant-wide row. The repo must belong to the tenant.
     PlatformAdmin:
       type: object
       required: [oidc_sub, email, display_name, added_at, added_by]

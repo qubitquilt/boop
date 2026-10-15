@@ -1116,7 +1116,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. */
+        /** Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. A `repo_full_name` in the body writes a repo-scoped override; the sibling DELETE reads the same value from the `repo_full_name` query param (a slash cannot be a path segment). */
         put: operations["upsertAdminFlag"];
         post?: never;
         /** Delete one feature flag (BOOP-354). Audited as `flag.delete`. A `repo_full_name` query selects a repo override; absent deletes the tenant-wide row and the tenant-wide decision applies again. The next Job the tenant submits resolves the new state. */
@@ -2212,6 +2212,7 @@ export interface components {
         };
         FeatureFlag: {
             tenant_id: string;
+            /** @description Scope selector. Empty means the row is tenant-wide; an `owner/name` value means it is a repo override that replaces the tenant-wide row for that repo (including an explicit disabled override suppressing a tenant-wide on). */
             repo_full_name: string;
             flag_key: string;
             enabled: boolean;
@@ -2221,6 +2222,7 @@ export interface components {
         };
         AdminFlagsResponse: {
             flags: components["schemas"]["FeatureFlag"][];
+            /** @description The flag keys the runner consumes, generated from `apps/runner/src/lib/flags.ts`. The admin UI marks any `flags[].flag_key` absent from this list; the write path stays free-form. */
             known_keys: string[];
         };
         AdminFlagDeleteResponse: {
@@ -2344,6 +2346,7 @@ export interface components {
         AdminFlagUpsertRequest: {
             enabled: boolean;
             rollout_pct?: number;
+            /** @description An `owner/name` repo writes a repo-scoped override instead of the tenant-wide row; absent or empty writes the tenant-wide row. The repo must belong to the tenant. */
             repo_full_name?: string;
         };
         PlatformAdmin: {

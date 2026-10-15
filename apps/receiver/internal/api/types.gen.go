@@ -351,15 +351,19 @@ type AdminFlagDeleteResponse struct {
 
 // AdminFlagUpsertRequest defines model for AdminFlagUpsertRequest.
 type AdminFlagUpsertRequest struct {
-	Enabled      bool    `json:"enabled"`
+	Enabled bool `json:"enabled"`
+
+	// RepoFullName An `owner/name` repo writes a repo-scoped override instead of the tenant-wide row; absent or empty writes the tenant-wide row. The repo must belong to the tenant.
 	RepoFullName *string `json:"repo_full_name,omitempty"`
 	RolloutPct   *int    `json:"rollout_pct,omitempty"`
 }
 
 // AdminFlagsResponse defines model for AdminFlagsResponse.
 type AdminFlagsResponse struct {
-	Flags     []FeatureFlag `json:"flags"`
-	KnownKeys []string      `json:"known_keys"`
+	Flags []FeatureFlag `json:"flags"`
+
+	// KnownKeys The flag keys the runner consumes, generated from `apps/runner/src/lib/flags.ts`. The admin UI marks any `flags[].flag_key` absent from this list; the write path stays free-form.
+	KnownKeys []string `json:"known_keys"`
 }
 
 // AdminModelMixResponse defines model for AdminModelMixResponse.
@@ -833,8 +837,10 @@ type CLICallbackResponseRole string
 
 // FeatureFlag defines model for FeatureFlag.
 type FeatureFlag struct {
-	Enabled      bool      `json:"enabled"`
-	FlagKey      string    `json:"flag_key"`
+	Enabled bool   `json:"enabled"`
+	FlagKey string `json:"flag_key"`
+
+	// RepoFullName Scope selector. Empty means the row is tenant-wide; an `owner/name` value means it is a repo override that replaces the tenant-wide row for that repo (including an explicit disabled override suppressing a tenant-wide on).
 	RepoFullName string    `json:"repo_full_name"`
 	RolloutPct   int       `json:"rollout_pct"`
 	TenantId     string    `json:"tenant_id"`

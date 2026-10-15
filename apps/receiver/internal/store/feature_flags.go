@@ -22,6 +22,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -55,6 +56,16 @@ func validateFeatureFlag(f FeatureFlag) error {
 	}
 	if f.RolloutPct < 0 || f.RolloutPct > 100 {
 		return fmt.Errorf("store: feature flag: rollout_pct %d out of range", f.RolloutPct)
+	}
+	// A repo scope is owner/name. Reject a slash-free value here,
+	// not only in the handler: an override keyed on a value the
+	// resolver's owner+"/"+repo join can never equal is a
+	// permanently dead row that silently gates nothing (BOOP-354).
+	if f.RepoFullName != "" {
+		owner, name, ok := strings.Cut(f.RepoFullName, "/")
+		if !ok || owner == "" || name == "" {
+			return fmt.Errorf("store: feature flag: repo_full_name %q must be owner/name", f.RepoFullName)
+		}
 	}
 	return nil
 }
@@ -148,9 +159,10 @@ func (s *Store) ListFeatureFlags(ctx context.Context, tenantID string) ([]Featur
 }
 
 // ListRepoFeatureFlagOverrides returns the repo-scoped rows.
-// An empty repoFullName returns every override for the
-// tenant (the admin list's read); a set repoFullName narrows
-// to that repo (the resolver's read).
+// Filters compose: an empty tenantID spans every tenant (the
+// admin list passes both empty and shows all), a set tenantID
+// narrows to that tenant, and a set repoFullName narrows to
+// that repo (the resolver's read).
 func (s *Store) ListRepoFeatureFlagOverrides(ctx context.Context, tenantID, repoFullName string) ([]FeatureFlag, error) {
 	query := `
 		SELECT tenant_id, repo_full_name, flag_key, enabled, rollout_pct, updated_at

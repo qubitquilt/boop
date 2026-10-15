@@ -38,6 +38,12 @@ function FlagsInner() {
   const [rollout, setRollout] = useState(100);
   const [busy, setBusy] = useState(false);
 
+  // Per-row rollout drafts. The input is controlled by the draft so
+  // the blur-save and the Enable/Disable button read the same value —
+  // otherwise a toggle right after an edit PUTs the stale server
+  // rollout_pct and undoes the edit (BOOP-354 review).
+  const [rolloutDrafts, setRolloutDrafts] = useState<Record<string, number>>({});
+
   const known = useMemo(
     () => new Set(flags.data?.known_keys ?? []),
     [flags.data?.known_keys],
@@ -52,6 +58,16 @@ function FlagsInner() {
 
   const flagPath = (f: FeatureFlag) =>
     `/api/admin/settings/flags/${encodeURIComponent(f.tenant_id)}/${encodeURIComponent(f.flag_key)}`;
+
+  const rowId = (f: FeatureFlag) => `${f.tenant_id}/${f.repo_full_name}/${f.flag_key}`;
+  const rolloutValue = (f: FeatureFlag) => rolloutDrafts[rowId(f)] ?? f.rollout_pct;
+  const clearDraft = (f: FeatureFlag) =>
+    setRolloutDrafts((d) => {
+      if (!(rowId(f) in d)) return d;
+      const next = { ...d };
+      delete next[rowId(f)];
+      return next;
+    });
 
   const errorText = (ex: unknown) => (ex instanceof Error ? ex.message : String(ex));
 
@@ -97,16 +113,21 @@ function FlagsInner() {
     try {
       await write(flagPath(f), {
         enabled: !f.enabled,
-        rollout_pct: f.rollout_pct,
+        rollout_pct: rolloutValue(f),
         ...(f.repo_full_name ? { repo_full_name: f.repo_full_name } : {}),
       });
     } catch (ex) {
       setErr(errorText(ex));
+    } finally {
+      clearDraft(f);
     }
   };
 
   const setRolloutPct = async (f: FeatureFlag, pct: number) => {
-    if (pct === f.rollout_pct || pct < 0 || pct > 100) return;
+    if (pct < 0 || pct > 100 || pct === f.rollout_pct) {
+      clearDraft(f);
+      return;
+    }
     try {
       await write(flagPath(f), {
         enabled: f.enabled,
@@ -115,6 +136,8 @@ function FlagsInner() {
       });
     } catch (ex) {
       setErr(errorText(ex));
+    } finally {
+      clearDraft(f);
     }
   };
 
@@ -264,7 +287,11 @@ function FlagsInner() {
                   type="number"
                   min={0}
                   max={100}
-                  defaultValue={f.rollout_pct}
+                  value={rolloutValue(f)}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setRolloutDrafts((d) => ({ ...d, [rowId(f)]: n }));
+                  }}
                   onBlur={(e) => setRolloutPct(f, Number(e.target.value))}
                   style={{ width: 70 }}
                 />

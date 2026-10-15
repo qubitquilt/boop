@@ -207,6 +207,119 @@ func TestFeatureFlagResolution_SubmitStamp(t *testing.T) {
 	}
 }
 
+// BOOP-354: the submit seam builds owner+"/"+repo and applies a repo
+// override in one call — the join and the override-aware resolution
+// together, which the store tests never cover (they pass a
+// pre-joined "acme/boop" straight to ResolveFeatureFlags).
+func TestFeatureFlagResolution_SubmitSeam_RepoOverride(t *testing.T) {
+	_, st, _ := newSettingsFixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "acme", Name: "boop"}); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+	// Tenant-wide on; a repo override that turns it off for acme/boop.
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err != nil {
+		t.Fatalf("tenant upsert: %v", err)
+	}
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", RepoFullName: "acme/boop", FlagKey: "sample", Enabled: false, RolloutPct: 100}); err != nil {
+		t.Fatalf("override upsert: %v", err)
+	}
+	h := &Handler{store: st, logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
+
+	// The join + override suppression: acme/boop resolves empty.
+	if got := h.resolveFeatureFlagsForSubmit(ctx, "acme", "acme", "boop", 0); got != "" {
+		t.Fatalf("repo-off override not suppressed through the seam: %q", got)
+	}
+	// A different repo still gets the tenant-wide on.
+	got := h.resolveFeatureFlagsForSubmit(ctx, "acme", "acme", "other", 0)
+	var parsed map[string]bool
+	if err := json.Unmarshal([]byte(got), &parsed); err != nil || !parsed["sample"] {
+		t.Fatalf("other repo resolve = %q (err %v)", got, err)
+	}
+	// A missing repo identity (empty owner or repo) falls back to
+	// tenant-wide rather than mis-joining.
+	got = h.resolveFeatureFlagsForSubmit(ctx, "acme", "", "", 0)
+	if err := json.Unmarshal([]byte(got), &parsed); err != nil || !parsed["sample"] {
+		t.Fatalf("empty-identity resolve = %q (err %v)", got, err)
+	}
+}
+
+// BOOP-354: the DELETE route's tenant-wide branch (no repo_full_name)
+// — the more common admin action — and its interaction with
+// resolution.
+func TestAdminFlagDelete_TenantWideBranch(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+	ctx := context.Background()
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if flags, err := st.ResolveFeatureFlags(ctx, "acme", "", 0); err != nil || !flags["sample"] {
+		t.Fatalf("pre-delete resolve = %+v (err %v)", flags, err)
+	}
+	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/flags/acme/sample", ""); code != http.StatusOK {
+		t.Fatalf("tenant-wide delete status = %d, want 200", code)
+	}
+	if flags, err := st.ResolveFeatureFlags(ctx, "acme", "", 0); err != nil || len(flags) != 0 {
+		t.Fatalf("post-delete resolve = %+v (err %v)", flags, err)
+	}
+	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/flags/acme/sample", ""); code != http.StatusNotFound {
+		t.Fatalf("double delete status = %d, want 404", code)
+	}
+	events, err := st.ListAuditEvents(ctx, 20)
+	if err != nil {
+		t.Fatalf("audit list: %v", err)
+	}
+	found := false
+	for _, ev := range events {
+		if ev.Action == "flag.delete" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no flag.delete audit row in %+v", events)
+	}
+}
+
+// BOOP-354 review: the store rejects a repo scope that is not
+// owner/name, so a slash-free value cannot become a dead override row
+// the resolver's join can never match.
+func TestUpsertFeatureFlag_RejectsSlashFreeRepo(t *testing.T) {
+	_, st, _ := newSettingsFixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", RepoFullName: "boop", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err == nil {
+		t.Fatal("UpsertFeatureFlag accepted a slash-free repo_full_name")
+	}
+}
+
+// BOOP-354 review: the ListRepoFeatureFlagOverrides filter
+// combinations. The admin list passes both empty; the resolver passes
+// both set; the tenant-scoped middle branch is covered here.
+func TestListRepoFeatureFlagOverrides_TenantFilter(t *testing.T) {
+	_, st, _ := newSettingsFixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "globex", DisplayName: "Globex", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	for _, f := range []store.FeatureFlag{
+		{TenantID: "acme", RepoFullName: "acme/boop", FlagKey: "sample", Enabled: true, RolloutPct: 100},
+		{TenantID: "globex", RepoFullName: "globex/app", FlagKey: "sample", Enabled: true, RolloutPct: 100},
+	} {
+		if _, err := st.UpsertFeatureFlag(ctx, f); err != nil {
+			t.Fatalf("seed override: %v", err)
+		}
+	}
+	if acme, err := st.ListRepoFeatureFlagOverrides(ctx, "acme", ""); err != nil || len(acme) != 1 || acme[0].RepoFullName != "acme/boop" {
+		t.Fatalf("tenant filter = %+v (err %v)", acme, err)
+	}
+	if one, err := st.ListRepoFeatureFlagOverrides(ctx, "acme", "acme/boop"); err != nil || len(one) != 1 {
+		t.Fatalf("repo filter = %+v (err %v)", one, err)
+	}
+	if all, err := st.ListRepoFeatureFlagOverrides(ctx, "", ""); err != nil || len(all) != 2 {
+		t.Fatalf("unfiltered = %+v (err %v)", all, err)
+	}
+}
+
 func settingsToken(t *testing.T, sessions *auth.SessionManager) (string, error) {
 	t.Helper()
 	return sessions.MintAdminSession("settings-admin")
