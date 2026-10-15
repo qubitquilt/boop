@@ -123,6 +123,7 @@ import {
   buildLearningsToc,
   fetchRepoLearnings,
   LEARNINGS_MAX_LINES,
+  seedLearningsFile,
   truncateAtLineBoundary,
 } from "./learnings.ts";
 import { runReflection as defaultRunReflection } from "./reflection.ts";
@@ -1758,8 +1759,7 @@ async function learningsSubStage(
   // pointed at a file nothing had written: ENOENT on a fresh
   // workspace, a stale copy on a reused one.
   try {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, body);
+    await seedLearningsFile(fs, file, body);
   } catch (err) {
     // Cannot promise a readable file we failed to write. Skip the
     // block and the reader together rather than pointing the model at
@@ -2184,7 +2184,7 @@ export async function priorFindingsSubStage(
     deps.log("prior-findings", "skipped (first review)");
     return;
   }
-  const prior = await fetchPriorFindings(ctx, deps, deps.fetchImpl);
+  const prior = await fetchPriorFindings(ctx, deps);
   if (prior.length === 0) {
     state.priorFindings = [];
     state.priorFindingsSummary = {
@@ -3198,7 +3198,19 @@ async function reflectionSubStage(
     });
     return;
   }
-  await postRepoLearnings(result.body, doc.revision, ctx, deps);
+  const written = await postRepoLearnings(result.body, doc.revision, ctx, deps);
+  if (!written) {
+    // The write failed, or was refused as oversize. Saying "written"
+    // here is exactly the silent failure this log exists to prevent:
+    // the run would read as successful while the document never
+    // moved.
+    deps.errlog("reflection", "document write did not land; the stored document is unchanged", {
+      lines: result.lines,
+      bytes: result.body.length,
+      baseRevision: doc.revision,
+    });
+    return;
+  }
   deps.log("reflection", "document written", {
     lines: result.lines,
     bytes: result.body.length,

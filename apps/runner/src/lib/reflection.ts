@@ -26,17 +26,17 @@
 //   reviewed repo" — and the cure is the same: do not construct
 //   those tools anywhere in this path.
 
-import path from "node:path";
 import { tool } from "@openrouter/agent";
 import { z } from "zod";
 
 import {
-  buildReadLearningsTool,
   LEARNINGS_MAX_LINES,
   LEARNINGS_READ_MAX_LINES,
+  seedLearningsFile,
   truncateAtLineBoundary,
   type RepoLearningsDoc,
 } from "./learnings.ts";
+import { buildReadLearningsTool } from "./tools.ts";
 import { buildTelemetry } from "./openrouter/telemetry.ts";
 import { callOpenRouter } from "./openrouter/sdk.ts";
 import type { Ctx, Deps, Finding, FsLike, Telemetry } from "../types.ts";
@@ -264,10 +264,9 @@ export async function runReflection(
 // already wrote for the experts, and it is here deliberately: the
 // turn must be correct when driven on its own, and a workspace
 // reused across runs may hold a stale copy.
-const seeded = truncateAtLineBoundary(doc.body, LEARNINGS_MAX_LINES);
+  const seeded = truncateAtLineBoundary(doc.body, LEARNINGS_MAX_LINES);
   try {
-    await fs.mkdir(path.dirname(input.filePath), { recursive: true });
-    await fs.writeFile(input.filePath, seeded);
+    await seedLearningsFile(fs, input.filePath, seeded);
   } catch (err) {
     deps.errlog?.("reflection", "could not seed the document; skipping", {
       err: String(err instanceof Error ? err.message : err),

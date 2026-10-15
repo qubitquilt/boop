@@ -262,6 +262,25 @@ test("fetchRepoLearnings resolves null instead of throwing on every failure", as
   }
 });
 
+test("a revision without a body is absent, not an empty document", async () => {
+  // F1: a payload carrying a revision but no body is not a
+  // document — it is a partial response or an error envelope. It
+  // must not degrade to an empty document wearing a VALID revision,
+  // because that document is eligible for a write and a later prune
+  // would legally overwrite the stored row with content derived
+  // from nothing.
+  const { fetchImpl } = fakeFetch({ status: 200, body: JSON.stringify({ revision: 12 }) });
+  assert.equal(await fetchRepoLearnings(makeCtx(), { ...noLog, fetchImpl }), null);
+  const { fetchImpl: f2 } = fakeFetch({ status: 200, body: JSON.stringify({ body: null, revision: 3 }) });
+  assert.equal(await fetchRepoLearnings(makeCtx(), { ...noLog, fetchImpl: f2 }), null);
+  // An EMPTY body is still a document — it is a legitimate state.
+  const { fetchImpl: f3 } = fakeFetch({ status: 200, body: JSON.stringify({ body: "", revision: 4 }) });
+  assert.deepEqual(await fetchRepoLearnings(makeCtx(), { ...noLog, fetchImpl: f3 }), {
+    body: "",
+    revision: 4,
+  });
+});
+
 test("fetchRepoLearnings needs dashboard credentials", async () => {
   const { fetchImpl, calls } = fakeFetch({ status: 200, body: "{}" });
   assert.equal(

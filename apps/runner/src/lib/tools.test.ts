@@ -1372,3 +1372,28 @@ test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)
     );
   }
 });
+
+test("read_learnings is review-surface only (BOOP-299)", () => {
+  // Availability is a side effect of sub-stage ordering, so it is
+  // still true when the `fix` macro stage builds its tools. The
+  // fixer's prompt carries no learnings block, so a reader there is
+  // a tool nothing asked for. Without this negative assertion the
+  // surface conjunct is only ever true by default and its removal
+  // would pass the suite.
+  const ctx = {
+    diffRange: "main...abc",
+    learningsFile: "/work/.boop/learnings.md",
+    learningsAvailable: true,
+  };
+  const deps = { ...makeRepoDirDeps(), execFile: makeExecFileFake().fn, fs: makeFsFake({}) };
+  const review = buildAgentTools(ctx, deps, { surface: "review" });
+  const fixer = buildAgentTools(ctx, deps, { surface: "fixer" });
+  assert.ok(hasTool(review, "read_learnings"), "the review surface keeps the reader");
+  assert.equal(
+    hasTool(fixer, "read_learnings"),
+    false,
+    "the fixer surface must not get a reader its prompt never mentions",
+  );
+  // The default surface is review, so an unqualified build keeps it.
+  assert.ok(hasTool(buildAgentTools(ctx, deps), "read_learnings"));
+});

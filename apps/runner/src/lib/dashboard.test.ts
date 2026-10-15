@@ -340,3 +340,57 @@ test("postPriorFindings echoes the pr_findings fingerprint (BOOP-123)", async ()
   assert.equal(body.findings[0].status, "fixed");
   assert.equal("fingerprint" in body.findings[1], false, "legacy row must not carry a fingerprint key");
 });
+
+// --- BOOP-299: the learnings write path reports its own failures ---
+
+test("postRepoLearnings reports a 5xx at error level and returns false", async () => {
+  // The write path used to reduce every failure to a low-level log
+  // line while the caller logged success. This pins that the caller
+  // has something to branch on AND that a failure is visible.
+  sent.length = 0;
+  const errs = [];
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  const ok = await postRepoLearnings("# Build\n", 3, makeCtx(), {
+    log: () => {},
+    errlog: (...args) => errs.push(args),
+    fetchImpl: async () => ({ status: 500, text: async () => "store error" }),
+  });
+  assert.equal(ok, false);
+  assert.ok(
+    errs.some((a) => String(a[1]).includes("exhausted retries")),
+    `expected an exhaustion line; got ${JSON.stringify(errs)}`,
+  );
+});
+
+test("postRepoLearnings names a 413 instead of retrying it", async () => {
+  // A byte-cap rejection is not transient: every retry fails the
+  // same way. One attempt, one named line.
+  sent.length = 0;
+  const errs = [];
+  let calls = 0;
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  const ok = await postRepoLearnings("# Build\n", 3, makeCtx(), {
+    log: () => {},
+    errlog: (...args) => errs.push(args),
+    fetchImpl: async () => {
+      calls++;
+      return { status: 413, text: async () => "learnings document too large" };
+    },
+  });
+  assert.equal(ok, false);
+  assert.equal(calls, 1, "413 must not be retried");
+  assert.ok(
+    errs.some((a) => String(a[1]).includes("receiver's cap")),
+    `expected a cap line; got ${JSON.stringify(errs)}`,
+  );
+});
+
+test("postRepoLearnings returns true on a 204", async () => {
+  sent.length = 0;
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  const ok = await postRepoLearnings("# Build\n", 3, makeCtx(), {
+    log: () => {},
+    fetchImpl: makeFetchOK(),
+  });
+  assert.equal(ok, true);
+});

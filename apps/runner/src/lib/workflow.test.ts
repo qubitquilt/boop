@@ -790,6 +790,114 @@ test("the reflection POST payload matches the receiver's request struct (BOOP-29
   assert.deepEqual(body, { body: "# Build\n", base_revision: 7 });
 });
 
+test("an empty document is written through, not swallowed (BOOP-299)", async () => {
+  // The fix this pins: an empty body is a legitimate write. A
+  // reflection turn that prunes every section leaves an empty
+  // document, and refusing to send it leaves the stale content in
+  // place forever while every future run keeps rendering its TOC.
+  // Every other write test posts a non-empty body, so re-adding the
+  // old length guard would pass the whole suite.
+  let body: unknown;
+  const deps = recordingDeps({
+    fetchImpl: async (_url: string, init: { body?: string }) => {
+      body = JSON.parse(init.body ?? "{}");
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const { postRepoLearnings } = await import("./dashboard.ts");
+  const sent = await postRepoLearnings(
+    "",
+    9,
+    {
+      dashboardUrl: "http://boop-receiver:8080",
+      dashboardToken: "secret",
+      jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    } as never,
+    deps as never,
+  );
+  assert.equal(sent, true);
+  assert.deepEqual(body, { body: "", base_revision: 9 });
+});
+
+test("an oversize document is refused before it reaches the receiver (BOOP-299)", async () => {
+  // LEARNINGS_MAX_LINES bounds lines, not bytes. The receiver caps
+  // the body at 1 MiB, so a document of long lines would be rejected
+  // there while this side reported success. Refused here so the
+  // failure is named instead of arriving as a bare 413.
+  const posts: unknown[] = [];
+  const errors: string[] = [];
+  const deps = recordingDeps({
+    errlog: (_s: string, m: string) => errors.push(m),
+    fetchImpl: async (_url: string, init: { body?: string }) => {
+      posts.push(init.body);
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const { postRepoLearnings, REPO_LEARNINGS_MAX_BYTES } = await import("./dashboard.ts");
+  const huge = "a".repeat(REPO_LEARNINGS_MAX_BYTES + 1);
+  const sent = await postRepoLearnings(
+    huge,
+    1,
+    {
+      dashboardUrl: "http://boop-receiver:8080",
+      dashboardToken: "secret",
+      jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    } as never,
+    deps as never,
+  );
+  assert.equal(sent, false);
+  assert.equal(posts.length, 0, "nothing may be sent when the payload is over the cap");
+  assert.ok(
+    errors.some((m) => m.includes("byte cap")),
+    `expected a byte-cap line; got ${JSON.stringify(errors)}`,
+  );
+});
+
+test("a failed write is reported, not logged as written (BOOP-299)", async () => {
+  // The silent-failure path: postWithRetry reduces every failure to a
+  // log line, so a stage that logs "written" unconditionally reports
+  // success while the document never moved.
+  const errors: string[] = [];
+  const deps = recordingDeps({
+    errlog: (_s: string, m: string) => errors.push(m),
+    fetchImpl: async () => ({ status: 500, text: async () => "store error" }),
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 9,
+        body: "# Build & test\n\n- a new fact\n",
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  assert.ok(
+    deps.calls.log.every((l: { msg: string }) => !l.msg.includes("document written")),
+    "a failed write must not log as written",
+  );
+  assert.ok(
+    errors.some((m) => m.includes("did not land")),
+    `expected a failure line; got ${JSON.stringify(errors)}`,
+  );
+});
+
 test("reflection writes the document back only when the turn changed it", async () => {
   const { posts } = await runReflectionStage(
     {},

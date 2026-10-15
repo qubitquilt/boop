@@ -233,7 +233,7 @@ apps/runner/
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
-│       ├── learnings.ts            # BOOP-299 the repo-learnings read adapter, heading-TOC renderer, line-boundary cap
+│       ├── learnings.ts            # BOOP-299 the repo-learnings read adapter, heading-TOC renderer, seed + line-boundary cap (pure — no agent SDK)
 │       ├── reflection.ts           # BOOP-299 the end-of-run curation turn (prompt, scoped tools, seed + read-back)
 │       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
 │       ├── decisions/              # BOOP-90 Decisions API (Jev) client
@@ -1056,7 +1056,9 @@ degrades to orientation rather than pointing at a tool the model
 does not have.
 
 `ctx.learningsAvailable` is the explicit switch, set by the
-`learnings` sub-stage in the same breath as a successful seed. It
+`learnings` sub-stage in the same breath as a successful seed.
+`seedLearningsFile` in `lib/learnings.ts` is the single seed site,
+called by both the sub-stage and the reflection turn. It
 is deliberately neither `ctx.learningsFile` (populated at boot
 whether or not the flag is on) nor `ctx.learningsBlock` (which
 would couple tool registration to how the prompt renders, so a
@@ -1105,6 +1107,26 @@ Three properties the exit criterion names:
 - **The body the model wrote is what ships, not the body it
   reported.** `runReflection` re-reads the file rather than
   trusting the model's account of its own edit.
+
+**The write path reports its own outcome.** `postWithRetry` and
+`postRepoLearnings` return whether the write landed, and the
+reflection stage logs "document written" only when it did — a
+failure gets its own error line naming the revision and the byte
+count. Without that, a stage that logs success unconditionally
+turns every dropped write into a silent no-op. A 413 (over the
+receiver's cap) is refused before the request leaves the runner
+rather than retried: it is not transient, and the byte cap
+(`REPO_LEARNINGS_MAX_BYTES`, mirroring the receiver's 1 MiB) exists
+because `LEARNINGS_MAX_LINES` bounds lines, not bytes — a document
+of long lines would otherwise be rejected by the receiver while
+this side reported success.
+
+An absent body and an empty one are different things. A payload
+carrying a revision but no body is a partial response or an error
+envelope, and it resolves to "no document" rather than to an empty
+document that happens to wear a **valid** revision — that document
+would be eligible for a write, and a later prune would legally
+overwrite the stored row with content derived from nothing.
 
 **One cap, not two.** The document cap is `LEARNINGS_MAX_LINES`
 (2000) and it is the only cap. The reflection turn seeds the whole

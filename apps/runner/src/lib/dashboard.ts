@@ -27,6 +27,11 @@ const POST_RETRIES = 1;
 // and an unbounded read is how a knowledge feature becomes the
 // reason a review times out.
 export const READ_TIMEOUT_MS = 5000;
+// BOOP-299: mirrors the receiver's repoLearningsMaxBytes (1 MiB).
+// The two are a contract — a runner-side bound stricter than the
+// receiver's rejects documents the receiver would have accepted, and
+// a looser one lets the receiver's 413 be the only feedback.
+export const REPO_LEARNINGS_MAX_BYTES = 1 << 20;
 
 type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 
@@ -110,7 +115,9 @@ export function postStage(
     ended: !!opts.ended,
     meta: opts.meta || undefined,
   });
-  return postWithRetry(url, body, ctx.dashboardToken, deps);
+  // postWithRetry reports whether the write landed (BOOP-299), but
+  // the stage rows are fire-and-forget; keep the void contract.
+  return postWithRetry(url, body, ctx.dashboardToken, deps).then(() => {});
 }
 
 export function startHeartbeat(
@@ -280,6 +287,7 @@ export async function fetchRunJson<T>(
   suffix: string,
   fallback: T,
   deps: DashboardDeps,
+  label: string = suffix,
 ): Promise<T> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return fallback;
   const url = runUrl(ctx, suffix);
@@ -303,14 +311,14 @@ export async function fetchRunJson<T>(
     // these endpoints, so it is the quiet path rather than a log.
     if (res.status === 404) return fallback;
     if (res.status < 200 || res.status >= 300) {
-      deps.errlog?.("dashboard", "fetch rejected", { url, status: res.status });
+      deps.errlog?.(label, "fetch rejected", { url, status: res.status });
       return fallback;
     }
     const text = await res.text();
     if (!text) return fallback;
     return JSON.parse(text) as T;
   } catch (err) {
-    deps.errlog?.("dashboard", "fetch error", {
+    deps.errlog?.(label, "fetch error", {
       url,
       err: String(err instanceof Error ? err.message : err),
     });
@@ -342,12 +350,25 @@ export async function postRepoLearnings(
   baseRevision: number,
   ctx: Ctx,
   deps: DashboardDeps,
-): Promise<void> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
-  if (typeof body !== "string") return;
+): Promise<boolean> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return false;
+  if (typeof body !== "string") return false;
   const url = runUrl(ctx, "learnings");
   const payload = JSON.stringify({ body, base_revision: baseRevision });
-  await postWithRetry(url, payload, ctx.dashboardToken, deps);
+  // Bytes, not lines. LEARNINGS_MAX_LINES bounds how much the TOC
+  // can advertise, not how large the payload is, and the receiver
+  // caps the body at 1 MiB — so a document of long lines would be
+  // rejected there while this side reported success. Checked here so
+  // the caller learns about it, and so the failure is named rather
+  // than arriving as a 413.
+  if (payload.length > REPO_LEARNINGS_MAX_BYTES) {
+    deps.errlog("learnings", "document exceeds the receiver's byte cap; not sending", {
+      bytes: payload.length,
+      cap: REPO_LEARNINGS_MAX_BYTES,
+    });
+    return false;
+  }
+  return postWithRetry(url, payload, ctx.dashboardToken, deps);
 }
 
 // fetchPriorSummary (BOOP-124) reads the PR's latest structured
@@ -362,7 +383,7 @@ export async function fetchPriorSummary(
 ): Promise<import("./summary_artifact.ts").SummaryArtifact | null> {
   const parsed = await fetchRunJson<{
     summary?: import("./summary_artifact.ts").SummaryArtifact | null;
-  }>(ctx, "prior_summary", {}, deps);
+  }>(ctx, "prior_summary", {}, deps, "prior-summary");
   return parsed.summary ?? null;
 }
 
@@ -393,7 +414,8 @@ async function postWithRetry(
   body: string,
   token: string,
   deps: DashboardDeps,
-): Promise<void> {
+): Promise<boolean> {
+  let lastStatus = 0;
   for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
     try {
       const ac = new AbortController();
@@ -408,18 +430,30 @@ async function postWithRetry(
         signal: ac.signal,
       });
       clearTimeout(timer);
-      if (res.status >= 200 && res.status < 300) return;
+      if (res.status >= 200 && res.status < 300) return true;
+      lastStatus = res.status;
       if (res.status === 401) {
         const emit = deps.errlog || deps.log;
         emit("dashboard", "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
           url,
           status: 401,
         });
-        return;
+        return false;
+      }
+      // 413 is not retryable and deserves its own line: the payload
+      // is over the receiver's cap, so every retry fails identically
+      // while the caller reports success.
+      if (res.status === 413) {
+        (deps.errlog || deps.log)(
+          "dashboard",
+          "post rejected: payload exceeds the receiver's cap",
+          { url, bytes: body.length },
+        );
+        return false;
       }
       if (res.status < 500 && res.status !== 202) {
         deps.log("dashboard", "post rejected", { url, status: res.status });
-        return;
+        return false;
       }
       deps.log("dashboard", "post failed", { url, status: res.status, attempt });
     } catch (err) {
@@ -429,4 +463,10 @@ async function postWithRetry(
       await sleep(200 * (attempt + 1));
     }
   }
+  // Out of retries: report it. A caller that logs its own success
+  // unconditionally turns every one of these into a silent no-op.
+  // `errlog` is optional on the deps bag (tests pass only log +
+  // fetchImpl), so fall back the same way the 401 branch does.
+  (deps.errlog || deps.log)("dashboard", "post exhausted retries", { url, status: lastStatus });
+  return false;
 }

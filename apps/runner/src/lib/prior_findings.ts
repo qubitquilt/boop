@@ -88,7 +88,6 @@ export type PriorFindingInput = {
 export async function fetchPriorFindings(
   ctx: Ctx,
   deps: Deps,
-  _fetchImpl: Deps["fetchImpl"],
 ): Promise<PriorFindingInput[]> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return [];
   if (ctx.reviewNumber <= 1) return [];
@@ -97,6 +96,7 @@ export async function fetchPriorFindings(
     "prior-findings",
     {},
     deps,
+    "prior-findings",
   );
   return Array.isArray(parsed.findings) ? parsed.findings : [];
 }
