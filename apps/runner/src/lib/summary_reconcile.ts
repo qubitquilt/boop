@@ -259,17 +259,17 @@ function lookupById(
   };
 }
 
-// buildInlineIndex groups the inline comments by narrator id
-// (`B1`, `F2`, `O3`) for direct lookup. Inlines without a
-// narratorId fall back to the position-based grouping so
-// older model output still maps correctly.
 // buildInlineIndex maps narrator id -> the inline that backs it. Pure
 // tagged input maps by the narrator's tag; inlines without a tag fall
 // back to position, oldest model output first.
 //
-// Returns the map directly; there is no second index. `byId` keys are
-// normalized to the uppercase form `lookupById` reads with, so a
-// lowercase tag like the legacy `b1:` form still resolves.
+// Returns the map directly; there is no second index. Keys are
+// normalized to the `<letters><digits>` space `lookupById` reads with
+// (`${prefix.toUpperCase()}${num}`), so a lowercase `b1` tag or the
+// canonical-shaped `B-1` both resolve and both guard the fallback. A tag
+// outside that shape is ignored rather than stored under a key nothing
+// reads.
+const NARRATOR_ID_TAG_RE = /^([A-Za-z]+)-?(\d+)$/;
 function buildInlineIndex(
   findings: Finding[],
   inlines: InlineProjection[] | undefined,
@@ -280,13 +280,12 @@ function buildInlineIndex(
   // First pass: id-based matching. An inline carrying
   // `narratorId: "B1"` maps to the canonical first blocking
   // finding. This is the contract the SKILL.md now mandates.
-  // `lookupById` reads this map with `${prefix.toUpperCase()}${num}`, so
-  // the key is normalized the same way here; otherwise a lowercase tag
-  // is stored verbatim and never matches (nor guards the fallback).
   for (const c of inlines) {
     if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     if (!c.narratorId) continue;
-    byId.set(c.narratorId.toUpperCase(), c);
+    const m = NARRATOR_ID_TAG_RE.exec(c.narratorId.trim());
+    if (!m?.[1] || !m[2]) continue;
+    byId.set(`${m[1].toUpperCase()}${m[2]}`, c);
   }
   // Second pass: position-based for inlines without a
   // narratorId. Walk the inlines in emitted order and map
@@ -429,6 +428,23 @@ function synthesizeRowsFromInlines(
     inlineKeyToId.set(`${c.path}:${c.line}:${c.body}`, id);
   }
 
+  // Comment identities the narrator tagged somewhere in the batch. When
+  // the same comment is emitted twice — once tagged, once not — the
+  // tagged twin carries the narrator's explicit label and the untagged
+  // twin a derived one, so the tag wins regardless of emission order.
+  const taggedKeys = new Set<string>();
+  for (const c of inlines || []) {
+    if (
+      c &&
+      typeof c.path === "string" &&
+      Number.isInteger(c.line) &&
+      c.line > 0 &&
+      c.narratorId
+    ) {
+      taggedKeys.add(`${c.path}:${c.line}:${c.body}`);
+    }
+  }
+
   const rows: string[] = [];
   const canonicalFindings: Finding[] = [];
   const keptRows: Array<{ narratorId: string; path: string }> = [];
@@ -441,6 +457,9 @@ function synthesizeRowsFromInlines(
   for (const c of inlines || []) {
     if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     const key = `${c.path}:${c.line}:${c.body}`;
+    // An untagged twin yields to the tagged one, so a first-seen
+    // untagged inline cannot take the narrator's explicit label's row.
+    if (!c.narratorId && taggedKeys.has(key)) continue;
     if (seenKeys.has(key)) continue;
     // `c.narratorId` is the narrator's row label; the local carries the
     // same name to the row cell and the ledger's `narratorId`.
