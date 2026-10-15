@@ -58,12 +58,20 @@ var ErrStaleLearnings = errors.New("store: repo learnings revision conflict")
 const repoLearningsColumns = `tenant_id, owner, repo, body, revision,
 	COALESCE(updated_run_id, ''), created_at, updated_at`
 
-// scanRepoLearningsRow scans one row and maps NOTHING. What an absent
-// row means is the caller's question: "no such document" on the read
-// path, "the revision guard rejected the write" on the upsert path.
-// One shared mapping for both put the upsert's conflict signal in a
-// comment instead of in the statement.
-func scanRepoLearningsRow(row interface{ Scan(...any) error }) (RepoLearnings, error) {
+// scanRepoLearnings scans one row and maps NOTHING.
+//
+// What an absent row means is the caller's question, not the
+// scanner's: "no such document" on the read path, "the revision guard
+// rejected the write" on the upsert path. There is deliberately no
+// second wrapper that pre-applies either meaning — one shared mapping
+// is what put the upsert's conflict signal in a comment, and a
+// same-shaped pair of names (row / non-row) would invite the next
+// statement to pick the read path's translation by accident. Each
+// caller states its own no-row policy at its own call site.
+//
+// Parse failures are labelled narrowly (created_at / updated_at) so
+// the callers' own single prefix is not doubled.
+func scanRepoLearnings(row interface{ Scan(...any) error }) (RepoLearnings, error) {
 	var (
 		l         RepoLearnings
 		createdAt string
@@ -75,27 +83,14 @@ func scanRepoLearningsRow(row interface{ Scan(...any) error }) (RepoLearnings, e
 	}
 	created, err := parseTimeCol(createdAt)
 	if err != nil {
-		return RepoLearnings{}, fmt.Errorf("store: scan repo_learnings created_at: %w", err)
+		return RepoLearnings{}, fmt.Errorf("created_at: %w", err)
 	}
 	updated, err := parseTimeCol(updatedAt)
 	if err != nil {
-		return RepoLearnings{}, fmt.Errorf("store: scan repo_learnings updated_at: %w", err)
+		return RepoLearnings{}, fmt.Errorf("updated_at: %w", err)
 	}
 	l.CreatedAt = created
 	l.UpdatedAt = updated
-	return l, nil
-}
-
-// scanRepoLearnings is the READ path's scanner: no row means the
-// document does not exist.
-func scanRepoLearnings(row interface{ Scan(...any) error }) (RepoLearnings, error) {
-	l, err := scanRepoLearningsRow(row)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return RepoLearnings{}, ErrUnknownRepoLearnings
-		}
-		return RepoLearnings{}, fmt.Errorf("store: scan repo_learnings: %w", err)
-	}
 	return l, nil
 }
 
@@ -110,7 +105,15 @@ func (s *Store) GetRepoLearnings(ctx context.Context, tenantID, owner, repo stri
 		FROM repo_learnings
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3
 	`, tenantID, owner, repo)
-	return scanRepoLearnings(row)
+	l, err := scanRepoLearnings(row)
+	if err != nil {
+		// READ path: no row means the document does not exist.
+		if errors.Is(err, sql.ErrNoRows) {
+			return RepoLearnings{}, ErrUnknownRepoLearnings
+		}
+		return RepoLearnings{}, fmt.Errorf("store: scan repo_learnings: %w", err)
+	}
+	return l, nil
 }
 
 // UpsertRepoLearnings writes a new body for a repo, creating the
@@ -146,14 +149,14 @@ func (s *Store) UpsertRepoLearnings(ctx context.Context, l RepoLearnings) (RepoL
 		WHERE repo_learnings.revision = $7
 		RETURNING `+repoLearningsColumns,
 		l.TenantID, l.Owner, l.Repo, l.Body, l.UpdatedRunID, now, l.Revision)
-	saved, err := scanRepoLearningsRow(row)
+	saved, err := scanRepoLearnings(row)
 	if err != nil {
 		// sql.ErrNoRows here has exactly one cause, and it belongs to
 		// THIS statement: the revision guard in the conflict clause's
-		// WHERE rejected the update. Matched directly rather than
-		// borrowed from the read path's "no such document" mapping,
-		// so a second no-row path in this statement cannot surface as
-		// a wrong conflict.
+		// WHERE rejected the update. Matched here, not borrowed from
+		// the read path's "no such document" policy, so a second
+		// no-row path in this statement cannot surface as a wrong
+		// conflict.
 		if errors.Is(err, sql.ErrNoRows) {
 			return RepoLearnings{}, ErrStaleLearnings
 		}

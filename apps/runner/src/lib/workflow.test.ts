@@ -450,7 +450,7 @@ async function promptAdvertises(toolName: string, deps: Record<string, unknown>)
 }
 
 /** Deps whose execFile/fs answer the briefing's calls. */
-function codeGraphDeps({ present = true, symbols = {} } = {}) {
+function codeGraphDeps({ present = true, symbols = {}, changed = "src/lib/git.ts\n" } = {}) {
   const deps = recordingDeps();
   deps.fs = {
     readFile: async () => "fake",
@@ -461,7 +461,7 @@ function codeGraphDeps({ present = true, symbols = {} } = {}) {
   };
   deps.execFile = async (cmd, args) => {
     if (cmd === "git") {
-      return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+      return { stdout: changed, exitCode: 0 };
     }
     const rest = args[0] === "-p" ? args.slice(2) : args;
     if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
@@ -490,8 +490,13 @@ const GIT_SYMBOLS = {
 };
 
 /** Run only the code-graph sub-stage. */
-async function runCodeGraph(ctxOverrides = {}, depsOverrides = {}, symbols = GIT_SYMBOLS) {
-  const deps = codeGraphDeps({ symbols });
+async function runCodeGraph(
+  ctxOverrides = {},
+  depsOverrides = {},
+  symbols = GIT_SYMBOLS,
+  changed = "src/lib/git.ts\n",
+) {
+  const deps = codeGraphDeps({ symbols, changed });
   Object.assign(deps, depsOverrides);
   const ctx = {
     ...fakeCtx,
@@ -5614,4 +5619,87 @@ test("the learnings seeding log reports bytes, not UTF-16 code units (BOOP-299)"
   const block = ctx.learningsBlock ?? "";
   assert.equal(extra.blockBytes, Buffer.byteLength(block), "blockBytes must be wire bytes");
   assert.notEqual(extra.blockBytes, block.length, "the block must distinguish units from bytes");
+});
+
+test("the code-graph briefing log's byte count is bytes, not UTF-16 units (BOOP-299)", async () => {
+  // F2: the code-graph briefing's `bytes` field had the same
+  // `.length` habit and no test, so reverting it stayed green. A
+  // multibyte changed file is what puts the distinction in the
+  // rendered block: a four-byte character is 2 UTF-16 code units.
+  const multibyte = "src/lib/見出し.ts\n";
+  const { deps, state } = await runCodeGraph(
+    { featureFlags: { code_graph: true } },
+    {},
+    {
+      "callers:見出し": {
+        symbol: "見出し",
+        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
+        callers: [{ name: "cloneRepo", filePath: "src/lib/workflow.ts", startLine: 10 }],
+      },
+      "callees:見出し": {
+        symbol: "見出し",
+        targets: [{ name: "見出し", kind: "function", filePath: "src/lib/見出し.ts", startLine: 1 }],
+        callees: [{ name: "execFile", filePath: "src/lib/git.ts", startLine: 130 }],
+      },
+    },
+    multibyte,
+  );
+  const text = state.codeGraphBriefing?.text ?? "";
+  assert.ok(text, "expected a rendered briefing");
+  assert.ok(text.includes("見出し"), "the fixture must put multibyte characters in the block");
+  const expected = Buffer.byteLength(text);
+  assert.notEqual(expected, text.length, "the fixture must distinguish units from bytes");
+  const line = deps.calls.log.find(
+    (l: { stage: string; msg: string }) => l.stage === "code-graph" && l.msg === "briefing rendered",
+  );
+  assert.ok(line, `expected the briefing-rendered log; got ${JSON.stringify(deps.calls.log)}`);
+  assert.equal(
+    (line as { extra?: { bytes?: number } }).extra?.bytes,
+    expected,
+    "the log must report wire bytes for the block it rendered",
+  );
+});
+
+test("the document-written log's byte count is bytes, not UTF-16 units (BOOP-299)", async () => {
+  // F2: the success line had the same gap as the failure and no-op
+  // lines. The write path now reports three outcomes and each logs
+  // the document's size; the one a maintainer sees most often is the
+  // success line, so it gets pinned too.
+  const multibyte = "# 見出し\n\n- 🐕 の学び\n";
+  const logged: Array<{ msg: string; extra?: Record<string, unknown> }> = [];
+  const deps = recordingDeps({
+    log: (_s: string, msg: string, extra?: Record<string, unknown>) => logged.push({ msg, extra }),
+    fetchImpl: async () => ({ status: 204, text: async () => "" }),
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: multibyte, revision: 4 },
+    review: fakeReview(),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(
+    ctx,
+    deps,
+    {
+      runReflection: async () => ({
+        ran: true,
+        changed: true,
+        lines: 4,
+        body: multibyte,
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  const line = logged.find((l) => l.msg === "document written");
+  assert.ok(line, `expected the written log; got ${JSON.stringify(logged)}`);
+  const expected = Buffer.byteLength(multibyte);
+  assert.notEqual(expected, multibyte.length, "the fixture must distinguish units from bytes");
+  assert.equal(line.extra?.bytes, expected, "the written log must report wire bytes");
 });
