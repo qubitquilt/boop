@@ -1116,10 +1116,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. */
+        /** Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. A `repo_full_name` in the body writes a repo-scoped override; the sibling DELETE reads the same value from the `repo_full_name` query param (a slash cannot be a path segment). */
         put: operations["upsertAdminFlag"];
         post?: never;
-        delete?: never;
+        /** Delete one feature flag (BOOP-354). Audited as `flag.delete`, recording the deleted row's scope, enabled, and rollout_pct so a mistaken delete is recoverable. A `repo_full_name` query deletes a repo override, after which the tenant-wide row governs that repo again; absent deletes the tenant-wide row itself. The next Job the tenant submits resolves the new state. */
+        delete: operations["deleteAdminFlag"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2211,6 +2212,8 @@ export interface components {
         };
         FeatureFlag: {
             tenant_id: string;
+            /** @description Scope selector. Empty means the row is tenant-wide; an `owner/name` value means it is a repo override that replaces the tenant-wide row for that repo (including an explicit disabled override suppressing a tenant-wide on). */
+            repo_full_name: string;
             flag_key: string;
             enabled: boolean;
             rollout_pct: number;
@@ -2219,6 +2222,14 @@ export interface components {
         };
         AdminFlagsResponse: {
             flags: components["schemas"]["FeatureFlag"][];
+            /** @description The flag keys the runner consumes, generated from `apps/runner/src/lib/flags.ts`. The admin UI marks any `flags[].flag_key` absent from this list; the write path stays free-form. */
+            known_keys: string[];
+        };
+        AdminFlagDeleteResponse: {
+            tenant_id: string;
+            flag_key: string;
+            repo_full_name: string;
+            deleted: boolean;
         };
         AdminRetrospective: {
             id: string;
@@ -2335,6 +2346,8 @@ export interface components {
         AdminFlagUpsertRequest: {
             enabled: boolean;
             rollout_pct?: number;
+            /** @description An `owner/name` repo writes a repo-scoped override instead of the tenant-wide row; absent or empty writes the tenant-wide row. The repo must belong to the tenant. */
+            repo_full_name?: string;
         };
         PlatformAdmin: {
             oidc_sub: string;
@@ -4885,6 +4898,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeatureFlag"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    deleteAdminFlag: {
+        parameters: {
+            query?: {
+                /** @description owner/name; selects a repo override. */
+                repo_full_name?: string;
+            };
+            header?: never;
+            path: {
+                tenantId: string;
+                flagKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deleted row's key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFlagDeleteResponse"];
                 };
             };
             400: components["responses"]["BadParam"];

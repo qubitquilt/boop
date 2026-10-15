@@ -65,8 +65,9 @@ is `@boop/*`.
 ## Always-On Constraints
 
 - **Never hand-edit a generated file** — `types.gen.ts`,
-  `types.gen.go`, `skill_index.gen.ts`, `skillvolumes_gen.go`.
-  Regenerate in the same commit as the source change.
+  `types.gen.go`, `skill_index.gen.ts`, `skillvolumes_gen.go`,
+  `flagkeys_gen.go`. Regenerate in the same commit as the source
+  change.
 - **Never edit a landed migration** in
   `apps/receiver/internal/store/migrations.go`. Migrations are ordered
   and additive.

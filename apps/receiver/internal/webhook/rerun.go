@@ -416,7 +416,16 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// tenant_id (a legacy run) skips the tenant-scoped resolvers.
 	inline := h.resolveTenantConfigInline(ctx, prior.TenantID)
 	prTypeExpertsJSON := h.resolvePRTypeExpertsJSON(ctx)
-	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, prior.TenantID, 0)
+	// Resolve flags in the ORIGINAL review's cohort, not bucket 0: the
+	// rerun re-runs the same review, so instead of placing it inside
+	// every rollout it uses the user who triggered the original run as
+	// recorded on the PR row (BOOP-31). A missing PR row or a zero id
+	// (legacy runs) falls back to bucket 0 — the pre-existing behavior.
+	triggeredBy := int64(0)
+	if pr, err := h.store.GetPR(ctx, prior.TenantID, prior.Owner, prior.Repo, prior.PRNumber); err == nil && pr.TriggeredByUserID != 0 {
+		triggeredBy = pr.TriggeredByUserID
+	}
+	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, prior.TenantID, prior.Owner, prior.Repo, triggeredBy)
 	// A stored BYOK key must reach the rerun Job too, and a key the
 	// KMS cannot decrypt must refuse the rerun rather than silently
 	// downgrade to the platform key (same contract as submitJobCore).

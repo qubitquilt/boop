@@ -463,7 +463,41 @@ const ROUTES = new Map([
   ["/api/admin/metrics/series", { bucket: "day", from: "2026-08-02T00:00:00Z", to: "2026-09-01T00:00:00Z", points: [] }],
   ["/api/admin/audit", { events: [], cursor: null }],
   ["/api/admin/billing", { tenants: [] }],
-  ["/api/admin/settings/flags", { flags: [] }],
+  // BOOP-354: the feature-flag admin page. Two rows for the same
+  // key (a tenant-wide row and a repo override) plus an unknown
+  // key, so a spec can assert every identity column renders.
+  [
+    "/api/admin/settings/flags",
+    {
+      known_keys: ["code_graph", "code_history", "auto_fix", "learnings"],
+      flags: [
+        {
+          tenant_id: "acme",
+          repo_full_name: "",
+          flag_key: "code_graph",
+          enabled: true,
+          rollout_pct: 100,
+          updated_at: "2026-09-01T12:00:00Z",
+        },
+        {
+          tenant_id: "acme",
+          repo_full_name: "acme/boop",
+          flag_key: "code_graph",
+          enabled: false,
+          rollout_pct: 100,
+          updated_at: "2026-09-01T12:00:00Z",
+        },
+        {
+          tenant_id: "acme",
+          repo_full_name: "",
+          flag_key: "not_a_runner_flag",
+          enabled: true,
+          rollout_pct: 50,
+          updated_at: "2026-09-01T12:00:00Z",
+        },
+      ],
+    },
+  ],
   ["/api/admin/settings/admins", { admins: [] }],
   ["/api/admin/settings/secret-rotation", { secrets: [] }],
   ["/api/admin/personas", { personas: [] }],

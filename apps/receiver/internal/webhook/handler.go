@@ -1954,7 +1954,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// bucketed user hash is the trigger's GitHub user id
 	// (0 when absent — a legacy-path run is bucket 0, so
 	// rollout_pct=100 still reaches it).
-	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, tenantID, args.triggeredByUserID)
+	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, tenantID, args.owner, args.repo, args.triggeredByUserID)
 
 	// BOOP-49: the pr_type_experts default pools. Global (not
 	// per-tenant); resolved at submit time so an admin edit takes
@@ -2473,21 +2473,26 @@ type templateVars struct {
 }
 
 // resolveFeatureFlagsForSubmit resolves the tenant's
-// feature_flags rows for one run (BOOP-44 D1). Fail-open
-// and silent: a store error or an empty resolution returns
-// "" (no env var — the runner's accessor defaults to no
-// flags), the same contract the config inline uses for a
-// missing row. A flagged run's spec carries
-// BOOP_FEATURE_FLAGS_JSON; `kubectl describe job` shows the
-// resolved set.
-func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID string, userID int64) string {
+// feature_flags rows for one run (BOOP-44 D1; repo scope
+// BOOP-354). Fail-open and silent: a store error or an empty
+// resolution returns "" (no env var — the runner's accessor
+// defaults to no flags), the same contract the config inline
+// uses for a missing row. A repo override for owner/repo
+// replaces the tenant-wide decision for that repo. A flagged
+// run's spec carries BOOP_FEATURE_FLAGS_JSON; `kubectl
+// describe job` shows the resolved set.
+func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID, owner, repo string, userID int64) string {
 	if h.store == nil || tenantID == "" {
 		return ""
 	}
 	bucket := int(userID % 100)
-	flags, err := h.store.ResolveFeatureFlags(ctx, tenantID, bucket)
+	repoFullName := ""
+	if owner != "" && repo != "" {
+		repoFullName = owner + "/" + repo
+	}
+	flags, err := h.store.ResolveFeatureFlags(ctx, tenantID, repoFullName, bucket)
 	if err != nil {
-		h.logger.Warn("resolve feature flags", "tenant", tenantID, "bucket", bucket, "err", err)
+		h.logger.Warn("resolve feature flags", "tenant", tenantID, "repo", repoFullName, "bucket", bucket, "err", err)
 		return ""
 	}
 	if len(flags) == 0 {

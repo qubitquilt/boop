@@ -1515,7 +1515,10 @@ paths:
       summary: >-
         Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`.
         The next Job the tenant submits resolves the new state — no
-        receiver restart.
+        receiver restart. A `repo_full_name` in the body writes a
+        repo-scoped override; the sibling DELETE reads the same value
+        from the `repo_full_name` query param (a slash cannot be a path
+        segment).
       security: [{ boopSession: [] }]
       parameters:
         - name: tenantId
@@ -1537,6 +1540,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/FeatureFlag" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    delete:
+      tags: [admin]
+      operationId: deleteAdminFlag
+      summary: >-
+        Delete one feature flag (BOOP-354). Audited as `flag.delete`,
+        recording the deleted row's scope, enabled, and rollout_pct so a
+        mistaken delete is recoverable. A `repo_full_name` query deletes
+        a repo override, after which the tenant-wide row governs that
+        repo again; absent deletes the tenant-wide row itself. The next
+        Job the tenant submits resolves the new state.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: flagKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: repo_full_name
+          in: query
+          required: false
+          schema: { type: string }
+          description: owner/name; selects a repo override.
+      responses:
+        "200":
+          description: The deleted row's key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminFlagDeleteResponse" }
         "400": { $ref: "#/components/responses/BadParam" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -3086,20 +3124,46 @@ components:
     # BOOP-44: the platform-settings surface.
     FeatureFlag:
       type: object
-      required: [tenant_id, flag_key, enabled, rollout_pct, updated_at]
+      required: [tenant_id, repo_full_name, flag_key, enabled, rollout_pct, updated_at]
       properties:
         tenant_id: { type: string }
+        # repo_full_name is the scope selector: empty = tenant-wide,
+        # owner/name = repo override. See the description field so
+        # the generated clients carry it.
+        repo_full_name:
+          type: string
+          description: >-
+            Scope selector. Empty means the row is tenant-wide; an
+            `owner/name` value means it is a repo override that replaces
+            the tenant-wide row for that repo (including an explicit
+            disabled override suppressing a tenant-wide on).
         flag_key: { type: string }
         enabled: { type: boolean }
         rollout_pct: { type: integer, minimum: 0, maximum: 100 }
         updated_at: { type: string, format: date-time }
     AdminFlagsResponse:
       type: object
-      required: [flags]
+      required: [flags, known_keys]
       properties:
         flags:
           type: array
           items: { $ref: "#/components/schemas/FeatureFlag" }
+        known_keys:
+          type: array
+          description: >-
+            The flag keys the runner consumes, generated from
+            `apps/runner/src/lib/flags.ts`. The admin UI marks any
+            `flags[].flag_key` absent from this list; the write path
+            stays free-form.
+          items: { type: string }
+    AdminFlagDeleteResponse:
+      type: object
+      required: [tenant_id, flag_key, repo_full_name, deleted]
+      properties:
+        tenant_id: { type: string }
+        flag_key: { type: string }
+        repo_full_name: { type: string }
+        deleted: { type: boolean }
     # --- BOOP-103: retrospective read surface ---------------------------
     AdminRetrospective:
       type: object
@@ -3261,6 +3325,14 @@ components:
       properties:
         enabled: { type: boolean }
         rollout_pct: { type: integer, minimum: 0, maximum: 100 }
+        # repo_full_name is the scope selector; description carries
+        # it into the generated clients.
+        repo_full_name:
+          type: string
+          description: >-
+            An `owner/name` repo writes a repo-scoped override instead
+            of the tenant-wide row; absent or empty writes the
+            tenant-wide row. The repo must belong to the tenant.
     PlatformAdmin:
       type: object
       required: [oidc_sub, email, display_name, added_at, added_by]

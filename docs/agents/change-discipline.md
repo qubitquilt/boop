@@ -167,17 +167,18 @@ per-Job HMAC the runner echoes back.
 
 ## Generated files
 
-Three generators run in CI and fail the build on drift. Regenerate in
+Four generators run in CI and fail the build on drift. Regenerate in
 the same commit as the source change.
 
 ```sh
 make -C apps/receiver api-gen      # openapi.yaml -> both types.gen files
 make -C apps/receiver api-drift   # the CI check (regen + git diff)
 cd apps/runner && bun scripts/gen-skill-index.ts   # skills dir -> index + volumes
+cd apps/runner && bun scripts/gen-flag-keys.ts     # flags.ts -> receiver flagkeys_gen.go
 ```
 
 Do not hand-edit `types.gen.ts`, `types.gen.go`,
-`skill_index.gen.ts`, or `skillvolumes_gen.go`.
+`skill_index.gen.ts`, `skillvolumes_gen.go`, or `flagkeys_gen.go`.
 
 ## Validation matrix
 
@@ -189,6 +190,7 @@ Do not hand-edit `types.gen.ts`, `types.gen.go`,
 | `packages/ui` or `packages/api-client` | Workspace-wide `pnpm typecheck` + `pnpm lint`, plus the affected app builds. |
 | OpenAPI or generated types | `make -C apps/receiver api-drift` |
 | Skill catalog files | `bun scripts/gen-skill-index.ts` in `apps/runner`; the drift test covers the rest |
+| Runner flag keys | `bun scripts/gen-flag-keys.ts` in `apps/runner`; the drift test covers the rest |
 | Postgres migration | Forward migration + a test against the migrated schema. `migrations.go` is ordered; never edit a landed one. |
 | Route shape or cookie contract | Touches the web proxy rewrite, the CLI, or `openapi.yaml`. Run e2e: `pnpm test:e2e`. |
 | Job env var | `jobbuilder.go` **and** runner `loadConfig` **and** its uses, per the change-impact map |

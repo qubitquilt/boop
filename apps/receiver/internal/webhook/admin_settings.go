@@ -2,8 +2,9 @@ package webhook
 
 // BOOP-44: the platform-settings surface.
 //
-//	GET    /api/admin/settings/flags                          (all flag rows)
-//	PUT    /api/admin/settings/flags/{tenantId}/{flagKey}     (upsert, audited)
+//	GET    /api/admin/settings/flags                          (all flag rows + known keys)
+//	PUT    /api/admin/settings/flags/{tenantId}/{flagKey}     (upsert, audited; repo_full_name via body)
+//	DELETE /api/admin/settings/flags/{tenantId}/{flagKey}     (delete, audited; repo_full_name via query)
 //	GET    /api/admin/settings/admins                         (platform_admins rows)
 //	POST   /api/admin/settings/admins                         (grant, audited)
 //	DELETE /api/admin/settings/admins/{sub}                   (revoke, audited)
@@ -21,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,9 +59,16 @@ func decodeJSONRequest(r *http.Request, into any) error {
 // AdminFlagsResponse is the body of GET /api/admin/settings/flags.
 type AdminFlagsResponse struct {
 	Flags []store.FeatureFlag `json:"flags"`
+	// KnownKeys is the runner's flag-key list, generated from
+	// src/lib/flags.ts (BOOP-354). The admin UI marks a row whose
+	// key is absent — the write stays free-form, this is a
+	// warning source only.
+	KnownKeys []string `json:"known_keys"`
 }
 
-// AdminFlagsList serves GET /api/admin/settings/flags (BOOP-44).
+// AdminFlagsList serves GET /api/admin/settings/flags (BOOP-44 +
+// BOOP-354). Returns every row — tenant-wide (RepoFullName
+// empty) plus repo overrides — with the runner's known keys.
 func (h *Handler) AdminFlagsList(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -67,25 +76,38 @@ func (h *Handler) AdminFlagsList(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	flags, err := h.store.ListFeatureFlags(ctx, "")
+	tenantRows, err := h.store.ListFeatureFlags(ctx, "")
 	if err != nil {
 		h.logger.Warn("admin flags list", "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, AdminFlagsResponse{Flags: flags})
+	overrides, err := h.store.ListRepoFeatureFlagOverrides(ctx, "", "")
+	if err != nil {
+		h.logger.Warn("admin flags list overrides", "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	flags := make([]store.FeatureFlag, 0, len(tenantRows)+len(overrides))
+	flags = append(flags, tenantRows...)
+	flags = append(flags, overrides...)
+	writeJSON(w, http.StatusOK, AdminFlagsResponse{Flags: flags, KnownKeys: runnerFeatureFlagKeys})
 }
 
-// AdminFlagUpsertRequest is the PUT body: {enabled, rollout_pct}.
+// AdminFlagUpsertRequest is the PUT body: {enabled, rollout_pct}
+// plus an optional repo_full_name (owner/name) to write a
+// repo-scoped override instead of the tenant-wide row.
 type AdminFlagUpsertRequest struct {
-	Enabled    bool `json:"enabled"`
-	RolloutPct *int `json:"rollout_pct,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	RolloutPct   *int   `json:"rollout_pct,omitempty"`
+	RepoFullName string `json:"repo_full_name,omitempty"`
 }
 
 // AdminFlagUpsert serves PUT /api/admin/settings/flags/{tenantId}/{flagKey}
-// (BOOP-44 D1). Upsert + `flag.update` audit row. The next
-// Job the tenant submits resolves the new state — no
-// receiver restart.
+// (BOOP-44 D1; repo scope BOOP-354). Upsert + `flag.update`
+// audit row. The next Job the tenant submits resolves the new
+// state — no receiver restart. A repo_full_name in the body
+// writes a repo override; the repo must belong to the tenant.
 func (h *Handler) AdminFlagUpsert(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -110,6 +132,16 @@ func (h *Handler) AdminFlagUpsert(w http.ResponseWriter, r *http.Request) {
 		writeListParamError(w, "rollout_pct", "must be between 0 and 100")
 		return
 	}
+	repoFullName := strings.TrimSpace(req.RepoFullName)
+	repoOwner, repoName := "", ""
+	if repoFullName != "" {
+		owner, name, ok := strings.Cut(repoFullName, "/")
+		if !ok || owner == "" || name == "" {
+			writeListParamError(w, "repo_full_name", "must be owner/name")
+			return
+		}
+		repoOwner, repoName = owner, name
+	}
 	// The flag must be FOR a real tenant — a typo would
 	// otherwise write a row nothing resolves.
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
@@ -123,11 +155,34 @@ func (h *Handler) AdminFlagUpsert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	// A repo override must name a repo the tenant actually has
+	// (BOOP-354 decision 6) — an orphan repo would write a row no
+	// run can resolve.
+	if repoFullName != "" {
+		tr, err := h.store.GetTenantRepo(ctx, tenantID, repoOwner, repoName)
+		if err != nil {
+			if errors.Is(err, store.ErrUnknownTenantRepo) {
+				writeListParamError(w, "repo_full_name", "no such repo for this tenant")
+				return
+			}
+			h.logger.Warn("admin flag upsert repo lookup", "tenant", tenantID, "repo", repoFullName, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		// Store the canonical spelling from tenant_repos, not the
+		// raw request. The resolver rebuilds owner+"/"+repo from
+		// the webhook payload and byte-matches this value, so it
+		// must be the spelling tenant_repos holds — otherwise a
+		// casing divergence makes the override silently never
+		// apply (BOOP-354).
+		repoFullName = tr.Owner + "/" + tr.Name
+	}
 	flag, err := h.store.UpsertFeatureFlag(ctx, store.FeatureFlag{
-		TenantID: tenantID, FlagKey: flagKey, Enabled: req.Enabled, RolloutPct: rollout,
+		TenantID: tenantID, RepoFullName: repoFullName, FlagKey: flagKey,
+		Enabled: req.Enabled, RolloutPct: rollout,
 	})
 	if err != nil {
-		h.logger.Warn("admin flag upsert", "tenant", tenantID, "flag", flagKey, "err", err)
+		h.logger.Warn("admin flag upsert", "tenant", tenantID, "repo", repoFullName, "flag", flagKey, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
@@ -136,12 +191,62 @@ func (h *Handler) AdminFlagUpsert(w http.ResponseWriter, r *http.Request) {
 		Actor:    sessionActor(r),
 		TargetID: tenantID,
 		Details: store.MarshalDetails(map[string]any{
-			"flag_key": flagKey, "enabled": flag.Enabled, "rollout_pct": flag.RolloutPct, "ip": clientIP(r),
+			"flag_key": flagKey, "repo_full_name": repoFullName,
+			"enabled": flag.Enabled, "rollout_pct": flag.RolloutPct, "ip": clientIP(r),
 		}),
 	}); err != nil {
 		h.logger.Warn("admin flag upsert audit", "tenant", tenantID, "err", err)
 	}
 	writeJSON(w, http.StatusOK, flag)
+}
+
+// AdminFlagDelete serves DELETE
+// /api/admin/settings/flags/{tenantId}/{flagKey} (BOOP-354).
+// The repo travel swap is the `repo_full_name` query param — a
+// repo's owner/name contains a slash, so it cannot be a path
+// segment. Audited `flag.delete`.
+func (h *Handler) AdminFlagDelete(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("tenantId")
+	flagKey := r.PathValue("flagKey")
+	if tenantID == "" || flagKey == "" {
+		http.Error(w, "missing tenant/flag", http.StatusBadRequest)
+		return
+	}
+	repoFullName := strings.TrimSpace(r.URL.Query().Get("repo_full_name"))
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	deleted, err := h.store.DeleteFeatureFlag(ctx, tenantID, repoFullName, flagKey)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownFeatureFlag) {
+			http.Error(w, "unknown flag", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("admin flag delete", "tenant", tenantID, "repo", repoFullName, "flag", flagKey, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	// Record the deleted row's shape (scope, enabled, rollout) so a
+	// mistaken delete on this destructive endpoint can be restored
+	// (BOOP-354 review).
+	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+		Action:   "flag.delete",
+		Actor:    sessionActor(r),
+		TargetID: tenantID,
+		Details: store.MarshalDetails(map[string]any{
+			"flag_key": deleted.FlagKey, "repo_full_name": deleted.RepoFullName,
+			"enabled": deleted.Enabled, "rollout_pct": deleted.RolloutPct, "ip": clientIP(r),
+		}),
+	}); err != nil {
+		h.logger.Warn("admin flag delete audit", "tenant", tenantID, "err", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tenant_id": tenantID, "flag_key": deleted.FlagKey,
+		"repo_full_name": deleted.RepoFullName, "deleted": true,
+	})
 }
 
 // --- admin management (D2) ----------------------------------

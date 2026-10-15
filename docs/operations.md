@@ -377,19 +377,22 @@ Ordering and refusals:
   offboarded); there is no un-offboard — re-onboard the
   tenant fresh if it comes back.
 
-### Feature-flag rollout semantics (BOOP-44)
+### Feature-flag rollout semantics (BOOP-44 / BOOP-354)
 
 The settings page's flags toggle rows in `feature_flags`
 (`(tenant_id, flag_key)` PK, `enabled`, `rollout_pct`,
-migration v18). At submit time — AFTER the cap gates and
-BEFORE the Job spec is built — the receiver resolves the
-tenant's enabled rows against the run's bucketed user hash
+migration v18) and, since BOOP-354, repo-scoped rows in
+`feature_flag_repo_overrides` (`(tenant_id, repo_full_name,
+flag_key)` PK, migration v36). At submit time — AFTER the cap
+gates and BEFORE the Job spec is built — the receiver resolves
+the tenant's enabled rows against the run's bucketed user hash
 (trigger GitHub user id % 100; 0 when absent, so a 100%
-rollout reaches legacy-path runs too) and stamps the
-resolved set into the Job's `BOOP_FEATURE_FLAGS_JSON`
-env var. The runner's `src/lib/flags.ts` zod-parses the
-map (absent/malformed = empty set; a broken stamp must
-never fail a review). Semantics:
+rollout reaches legacy-path runs too), applies any repo
+override for the run's `owner/name`, and stamps the resolved
+set into the Job's `BOOP_FEATURE_FLAGS_JSON` env var. The
+runner's `src/lib/flags.ts` zod-parses the map (absent/malformed
+= empty set; a broken stamp must never fail a review).
+Semantics:
 
 - `enabled=false` or a deleted row = the flag is invisible
   on the next Job — toggles apply without a receiver
@@ -398,6 +401,13 @@ never fail a review). Semantics:
   0 = nobody (even enabled). The bucket is stable per user,
   so a mid-rollout percentage change moves users between
   cohorts but never flickers within a run.
+- A repo override **replaces** the tenant-wide row for that
+  repo: a repo row that is disabled, or whose rollout misses
+  the bucket, suppresses a tenant-wide on for that repo alone;
+  deleting the override falls back to the tenant row. Removing
+  a repo (the `installation.repositories` path) leaves its
+  override rows dormant — resolution simply never matches the
+  repo again.
 - Flags affect runner behavior ONLY — never receiver
   routing (the resolution precedes the spec build by
   contract; the receiver's webhook path is flag-blind).
