@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Retry `gh api` (and other `gh` subcommands whose stdout is JSON)
-# on the transient "(HTTP 403)" that fires intermittently when the
-# trigger is `workflow_run` and the runner is on `boop-runner-set`.
+# Retry `gh` subcommands (e.g. `gh api`, `gh pr list`, `gh pr create`,
+# `gh pr merge`) whose stdout is JSON/structured data on the transient
+# "(HTTP 403)" that fires intermittently when the trigger is
+# `workflow_run` and the runner is on `boop-runner-set`.
 # Every data point in the Oct 12–16 sync-image-digests failure
 # history recovered by the second attempt within ~30s, with no
 # change to the job-scoped GITHUB_TOKEN — the recovery mechanism
@@ -26,17 +27,15 @@
 # accessible by integration" twice in the past three years,
 # but the status-tag suffix is invariant.
 #
-# Usage:
+# Usage (gh-only):
 #
-#   source .github/scripts/gh-api-with-retry.sh
-#   out=$(gh_api_with_retry gh api /repos/.../commits/$SHA \
+#   source .github/scripts/gh-with-retry.sh
+#   out=$(gh_with_retry gh api /repos/.../commits/$SHA \
 #       --jq '.files[]?.filename // empty')
 #
-# Add the `source` line at the top of any `run:` block that
-# uses `gh api` or `gh pr`. Wrapping a non-`gh` command is fine
-# too — the predicate is "any command whose stderr happens to
-# contain (HTTP 403) on exit".
-gh_api_with_retry() {
+# Only `gh` commands are in scope; the retry predicate matches gh's
+# "(HTTP 403)" stderr marker and will not fire for non-gh commands.
+gh_with_retry() {
   local attempts=0 max=3 backoff out rc stderr_path stderr_content
   while [ "$attempts" -lt "$max" ]; do
     attempts=$((attempts + 1))
@@ -70,7 +69,7 @@ gh_api_with_retry() {
     fi
     if [ "$attempts" -lt "$max" ]; then
       backoff=$((attempts * 5))
-      echo "::warning::gh_api_with_retry attempt ${attempts}/${max} returned 403; backing off ${backoff}s" >&2
+      echo "::warning::gh_with_retry attempt ${attempts}/${max} returned 403; backing off ${backoff}s" >&2
       sleep "$backoff"
     fi
   done
