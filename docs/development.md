@@ -123,20 +123,20 @@ payload at job setup, so it cannot be pointed at a self-hosted cache
 server; the fork skips that overwrite when
 `CUSTOM_ACTIONS_RESULTS_URL` is set. It points at
 `http://gha-cache-server.ci-cache.svc:3000/` — the in-cluster
-[falcondev cache server](./infrastructure.md) whose payloads live on
+[CI cache server](./infrastructure.md) whose payloads live on
 NFS (SQLite metadata stays on local-path; SQLite on NFS corrupts).
 
 Consequences worth knowing before you touch a workflow:
 
 - `setup-go` and `setup-bun` keep caching through `actions/cache`
-  internally — those hits come from the LAN server now, with no
+  internally — those hits come from the CI cache server now, with no
   workflow change. Do not "optimize" them away.
 - The explicit `actions/cache` steps for the pnpm store and the
   Playwright browsers were retired by BOOP-351 and restored by
   BOOP-355 (`e2e.yaml` and the three `build-web-*` checks jobs). The
   store keys on the lockfile; the browsers key on the resolved
   Playwright version, so an unrelated dependency bump keeps its
-  browser hit. Exact-key restores come from the LAN server. After a
+  browser hit. Exact-key restores come from the CI cache server. After a
   change to the key's input, the prefix restore serves the previous
   tree and the delta — the changed packages or the new browser —
   still comes from the registry or CDN on that run.
