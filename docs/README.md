@@ -25,7 +25,7 @@ GitHub App "BoopPr" (one per tenant)
 │  - pricing tier:   │   + status +   │  - validator loop (≤2 passes)    │
 │    cap + Priority- │   artifacts    │  - narrate (1 LLM)               │
 │    Class           │                │  - ste-lint (mech + polisher)    │
-│  - Postgres (v20)  │                │  - post summary + inlines        │
+│  - Postgres (v36)  │                │  - post summary + inlines        │
 └────────────────────┘                │  - 🎉 done / 👎 failed           │
         │                             └──────────────────────────────────┘
         │  K8s API: Jobs, Leases,                 │
@@ -60,6 +60,9 @@ reaction mode the 🐾 comment never appears and the 👀 becomes 🎉 or 👎.
 14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
 15. **[design/](./design/README.md)** — web design: styleguide, landing page, signup funnel, tenant app, super-admin app. The dark + lavender system in [design/styleguide.md](./design/styleguide.md) is the contract; `packages/ui/src/tokens.css` is the implementation.
 16. **[agents/change-discipline.md](./agents/change-discipline.md)** — how to change this repo: surfaces, cross-surface contracts, generated files, validation matrix. Read before an edit; the root [AGENTS.md](../AGENTS.md) points here.
+17. **[agents/ticket-discipline.md](./agents/ticket-discipline.md)** — when work becomes a Kaneo ticket, ticket anatomy, and how tickets link to commits, plans, and retros. The fill-in form is [agents/ticket-template.md](./agents/ticket-template.md).
+18. **[agents/pr-discipline.md](./agents/pr-discipline.md)** — commit and PR title conventions, the ticket join key, and the review loop. The PR body template is [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md).
+19. **[agents/](./agents/README.md)** — the agent docs index: change, ticket, PR, handoff, and release discipline, with read order.
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 `apps/k8s/base/runner-config/README.md`) are scoped to that component and stay
@@ -135,7 +138,7 @@ and any contract or process change implied.
   out to the `rtk` CLI for compression and falls back
   to raw `fs.readFile` when rtk is missing or
   `BOOP_RTK_DISABLED=1`.
-- **Data layer (QUB-101, BOOP-47).** Postgres (schema v20 —
+- **Data layer (QUB-101, BOOP-47).** Postgres (schema v36 —
   runs, telemetry, tenants, tenant_repos, tenant_config,
   review_feedback, prs, artifacts, and friends) backs the
   dashboard's `/api/reviews`, `/api/runs`,
@@ -161,7 +164,7 @@ and any contract or process change implied.
 │   │       ├── kms/           # per-tenant credential envelope (BOOP-12)
 │   │       ├── artifacts/     # RustFS presign (BOOP-18)
 │   │       ├── dashboard/     # per-Job token gate (BOOP-13)
-│   │       ├── store/         # Postgres data layer: migrations (v20),
+│   │       ├── store/         # Postgres data layer: migrations (v36),
 │   │       │   #   pricing.go (PlanSpec), tenants, tokens, feedback,
 │   │       │   #   reports, telemetry/stats aggregations
 │   │       └── github/        # GitHub App client (token mint, PR fetch)
@@ -202,15 +205,15 @@ and any contract or process change implied.
 
 ## Naming
 
-| Wire / product | Repo | Source of truth |
-|---|---|---|
-| GitHub App name | `BoopPr` | GitHub App settings |
-| Bot login | `BoopPr[bot]` | `BOT_LOGIN` env / `deployment.yaml` |
-| Internal project | `boop` | `apps/receiver`, `apps/runner` |
-| Go module | `github.com/michaelruelas/boop-receiver` | `apps/receiver/go.mod` |
-| Receiver image | `ghcr.io/qubitquilt/boop-receiver` | `apps/k8s/base/deployment.yaml` |
-| Runner image | `ghcr.io/qubitquilt/boop-runner` | `apps/k8s/base/config.yaml` (`JOB_IMAGE`, digest-pinned) |
-| CLI image | `ghcr.io/qubitquilt/boop-cli` | `.github/workflows/build-cli.yaml` |
+| Wire / product   | Repo                                     | Source of truth                                          |
+| ---------------- | ---------------------------------------- | -------------------------------------------------------- |
+| GitHub App name  | `BoopPr`                                 | GitHub App settings                                      |
+| Bot login        | `BoopPr[bot]`                            | `BOT_LOGIN` env / `deployment.yaml`                      |
+| Internal project | `boop`                                   | `apps/receiver`, `apps/runner`                           |
+| Go module        | `github.com/michaelruelas/boop-receiver` | `apps/receiver/go.mod`                                   |
+| Receiver image   | `ghcr.io/qubitquilt/boop-receiver`       | `apps/k8s/base/deployment.yaml`                          |
+| Runner image     | `ghcr.io/qubitquilt/boop-runner`         | `apps/k8s/base/config.yaml` (`JOB_IMAGE`, digest-pinned) |
+| CLI image        | `ghcr.io/qubitquilt/boop-cli`            | `.github/workflows/build-cli.yaml`                       |
 
 ## See also
 

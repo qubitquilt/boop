@@ -6,8 +6,9 @@ that covers the real risk.
 This is the BoopPr adaptation of a general change-discipline skill.
 The principles are unchanged; the surfaces, commands, and generated-file
 rules are this repo's. See also [architecture.md](../architecture.md),
-[development.md](../development.md), and
-[apps/cli/AGENTS.md](../../apps/cli/AGENTS.md).
+[development.md](../development.md),
+[ticket-discipline.md](./ticket-discipline.md) (the planned-work
+counterpart), and [apps/cli/AGENTS.md](../../apps/cli/AGENTS.md).
 
 ## Core principle
 
@@ -31,17 +32,17 @@ BoopPr is a pnpm/turbo monorepo with three runtimes and one shared
 package pair. A change usually lands on one surface but can break
 another through a contract.
 
-| Surface | Stack | Owns | Validate with |
-|---|---|---|---|
-| `apps/receiver` | Go 1.x, Postgres | Webhooks, tenant onboarding, session auth, `/api/*`, K8s Job creation | `make -C apps/receiver test` |
-| `apps/runner` | TypeScript, bun | The per-PR review pipeline inside a Job | `pnpm --filter boop-runner test` |
-| `apps/cli` | Go, stdlib only | The `boop` CLI binary | `make -C apps/cli test` |
-| `apps/web-admin` | Next.js | Platform admin console (`admin.booppr.com`) | `pnpm --filter @boop/web-admin lint` + `test`. This package alone has **no `typecheck` script** — `next build` is what typechecks it. |
-| `apps/web-tenant` | Next.js | Tenant console (`app.booppr.com`) | `pnpm --filter @boop/web-tenant lint` + `typecheck` + `test` |
-| `apps/web-site` | Next.js | Marketing site (`booppr.com`, `www`) | `pnpm --filter @boop/web-site typecheck` |
-| `packages/api-client` | TypeScript | Generated API types + typed fetchers | regenerate + typecheck |
-| `packages/ui` | TypeScript | Shared React primitives and `tokens.css` | workspace typecheck + affected builds |
-| `apps/k8s/**`, `chart/**` | Kustomize + Helm | Cluster manifests | `kubectl kustomize` / `helm template` + `docker build` for image-affecting changes |
+| Surface                   | Stack            | Owns                                                                  | Validate with                                                                                                                         |
+| ------------------------- | ---------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/receiver`           | Go 1.x, Postgres | Webhooks, tenant onboarding, session auth, `/api/*`, K8s Job creation | `make -C apps/receiver test`                                                                                                          |
+| `apps/runner`             | TypeScript, bun  | The per-PR review pipeline inside a Job                               | `pnpm --filter boop-runner test`                                                                                                      |
+| `apps/cli`                | Go, stdlib only  | The `boop` CLI binary                                                 | `make -C apps/cli test`                                                                                                               |
+| `apps/web-admin`          | Next.js          | Platform admin console (`admin.booppr.com`)                           | `pnpm --filter @boop/web-admin lint` + `test`. This package alone has **no `typecheck` script** — `next build` is what typechecks it. |
+| `apps/web-tenant`         | Next.js          | Tenant console (`app.booppr.com`)                                     | `pnpm --filter @boop/web-tenant lint` + `typecheck` + `test`                                                                          |
+| `apps/web-site`           | Next.js          | Marketing site (`booppr.com`, `www`)                                  | `pnpm --filter @boop/web-site typecheck`                                                                                              |
+| `packages/api-client`     | TypeScript       | Generated API types + typed fetchers                                  | regenerate + typecheck                                                                                                                |
+| `packages/ui`             | TypeScript       | Shared React primitives and `tokens.css`                              | workspace typecheck + affected builds                                                                                                 |
+| `apps/k8s/**`, `chart/**` | Kustomize + Helm | Cluster manifests                                                     | `kubectl kustomize` / `helm template` + `docker build` for image-affecting changes                                                    |
 
 Two more live outside this repo but are changed from here often:
 
@@ -57,15 +58,15 @@ Two more live outside this repo but are changed from here often:
 
 These break silently if you edit one side only.
 
-| Contract | Producer | Consumers | Guard |
-|---|---|---|---|
-| OpenAPI schema | `apps/api/openapi.yaml` | `packages/api-client/src/types.gen.ts`, `apps/receiver/internal/api/types.gen.go` | `make -C apps/receiver api-drift` |
-| Review skill catalog | `apps/k8s/base/runner-config/skills/boop/review/*.md` | `apps/runner/src/lib/experts/skill_index.gen.ts`, `skillvolumes_gen.go` | CI test fails on index drift |
-| Runner Job env | `apps/receiver/internal/webhook/jobbuilder.go` (`reviewJobEnvVars`) | `apps/runner/src/lib/config.ts` (`loadConfig`), `apps/runner/src/index.ts` | runner config tests |
-| Review header format | `apps/runner/src/review-header.ts` | `apps/receiver/internal/github/client.go` | mirrored unit tests |
-| Status emoji / label | receiver `STATUS` in `handler.go` | runner `STATUS` in `config.ts` | mirrored tests |
-| Session JWT secrets | receiver `SessionManager` | `apps/web-*/src/middleware.ts` (verifies) | see "Secrets are contracts" |
-| Web proxy rewrite | `apps/web-*/next.config.mjs` (`/api/*`, `/auth/*`) | receiver routes | e2e |
+| Contract               | Producer                                                                     | Consumers                                                                                    | Guard                                                                                     |
+| ---------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| OpenAPI schema         | `apps/api/openapi.yaml`                                                      | `packages/api-client/src/types.gen.ts`, `apps/receiver/internal/api/types.gen.go`            | `make -C apps/receiver api-drift`                                                         |
+| Review skill catalog   | `apps/k8s/base/runner-config/skills/boop/review/*.md`                        | `apps/runner/src/lib/experts/skill_index.gen.ts`, `skillvolumes_gen.go`                      | CI test fails on index drift                                                              |
+| Runner Job env         | `apps/receiver/internal/webhook/jobbuilder.go` (`reviewJobEnvVars`)          | `apps/runner/src/lib/config.ts` (`loadConfig`), `apps/runner/src/index.ts`                   | runner config tests                                                                       |
+| Review header format   | `apps/runner/src/review-header.ts`                                           | `apps/receiver/internal/github/client.go`                                                    | mirrored unit tests                                                                       |
+| Status emoji / label   | receiver `STATUS` in `handler.go`                                            | runner `STATUS` in `config.ts`                                                               | mirrored tests                                                                            |
+| Session JWT secrets    | receiver `SessionManager`                                                    | `apps/web-*/src/middleware.ts` (verifies)                                                    | see "Secrets are contracts"                                                               |
+| Web proxy rewrite      | `apps/web-*/next.config.mjs` (`/api/*`, `/auth/*`)                           | receiver routes                                                                              | e2e                                                                                       |
 | GitHub host resolution | `BOOP_GITHUB_BASE_URL` → `github.Endpoints` (`internal/github/endpoints.go`) | `Manager` (App + installation calls), `auth.Config.GitHubEndpoints` (OAuth + org membership) | `internal/github/endpoints_test.go`; build every URL through `Endpoints`, never a literal |
 
 `Endpoints` replaced four ad-hoc mechanisms — two mutable
@@ -85,7 +86,7 @@ grep -rnE 'ForTest|= "https://api\.github\.com|= "https://github\.com' \
 Only `endpoints.go`'s `DefaultBase` may match. Anything else means
 a URL literal crept back in.
 
-`Endpoints` says *where* traffic goes; it says nothing about
+`Endpoints` says _where_ traffic goes; it says nothing about
 whether the answer is correct. It is not a mock-GitHub switch —
 the `redirect_uri` match and the org-ownership admission rule
 stay receiver logic, so pointing at a stub can never make those
@@ -100,13 +101,13 @@ moves a boundary.
 
 ## Risk classification
 
-| Risk | BoopPr examples | Consequence |
-|---|---|---|
-| Local implementation | A private helper in one Go package, one runner step | Preserve observable behavior; validate the owning package |
-| Module contract | An exported Go symbol, a runner `config.ts` field, an exported type in `packages/ui` | Inspect consumers, update contract tests and `docs/runner.md` / `docs/receiver.md` |
-| Cross-workspace contract | `packages/api-client`, `packages/ui`, a Job env var, the review header | Trace every consumer; validate across surfaces |
-| Persisted or external behavior | A Postgres migration, a route shape, a GitHub App callback URL, webhook JSON, the OpenBao key set | Define compatibility, round-trip, failure, and conversion behavior |
-| Platform/runtime behavior | K8s manifests, Dockerfiles, the Cloudflare tunnel host map, ArgoCD sync | Render the manifests and build the image; static checks are not enough |
+| Risk                           | BoopPr examples                                                                                   | Consequence                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Local implementation           | A private helper in one Go package, one runner step                                               | Preserve observable behavior; validate the owning package                          |
+| Module contract                | An exported Go symbol, a runner `config.ts` field, an exported type in `packages/ui`              | Inspect consumers, update contract tests and `docs/runner.md` / `docs/receiver.md` |
+| Cross-workspace contract       | `packages/api-client`, `packages/ui`, a Job env var, the review header                            | Trace every consumer; validate across surfaces                                     |
+| Persisted or external behavior | A Postgres migration, a route shape, a GitHub App callback URL, webhook JSON, the OpenBao key set | Define compatibility, round-trip, failure, and conversion behavior                 |
+| Platform/runtime behavior      | K8s manifests, Dockerfiles, the Cloudflare tunnel host map, ArgoCD sync                           | Render the manifests and build the image; static checks are not enough             |
 
 Apply every category that matches. Do not escalate local work into
 repo-wide ritual.
@@ -139,7 +140,7 @@ Next.js middleware verifies (`apps/web-admin/src/middleware.ts`,
 `apps/web-tenant/src/middleware.ts`). `BOOP_JOB_TOKEN_SECRET` mints a
 per-Job HMAC the runner echoes back.
 
-- Never change a secret's *derivation* without changing every verifier.
+- Never change a secret's _derivation_ without changing every verifier.
 - Never unify the two session secrets. They are separate so rotating one
   does not log out the other surface (`docs/secrets.md`).
 - A new secret needs a Deployment entry, an ExternalSecret entry, an
@@ -152,8 +153,8 @@ per-Job HMAC the runner echoes back.
   without an explicit decision: a domain-wide cookie reaches `api.`,
   `hooks.`, and the marketing site, and one XSS on any subdomain
   exfiltrates every session.
-- `SameSite=Lax` on OAuth *flow* cookies (they must survive a top-level
-  redirect from GitHub). `SameSite=Strict` on *session* cookies.
+- `SameSite=Lax` on OAuth _flow_ cookies (they must survive a top-level
+  redirect from GitHub). `SameSite=Strict` on _session_ cookies.
   Flipping either breaks a real flow; the reason is in the code comment
   at `oauthStateCookieName`.
 - State and CSRF comparisons use `subtle.ConstantTimeCompare`.
@@ -182,22 +183,22 @@ Do not hand-edit `types.gen.ts`, `types.gen.go`,
 
 ## Validation matrix
 
-| Change | Minimum validation |
-|---|---|
-| Go receiver or CLI source | Targeted `go test -run` on the package touched while iterating — the receiver suite is ~10 min wall clock, so don't run it repeatedly (see [apps/receiver/README.md](../../apps/receiver/README.md) "Test"). Full `make -C apps/receiver test` (or `apps/cli`) before pushing. `make vet` is cheap; run it with the targeted tests. |
-| Runner TypeScript | `pnpm --filter boop-runner test`. A new pipeline step needs a test beside the module, not only in `src/index.test.ts`. |
-| Next.js app | `pnpm --filter @boop/web-<app> lint`, plus that package's own `typecheck` and `test` where they exist. `web-tenant` and `web-site` have `typecheck`; **`web-admin` does not**, and `next build` is what typechecks it. Check the package before assuming. |
-| `packages/ui` or `packages/api-client` | Workspace-wide `pnpm typecheck` + `pnpm lint`, plus the affected app builds. |
-| OpenAPI or generated types | `make -C apps/receiver api-drift` |
-| Skill catalog files | `bun scripts/gen-skill-index.ts` in `apps/runner`; the drift test covers the rest |
-| Runner flag keys | `bun scripts/gen-flag-keys.ts` in `apps/runner`; the drift test covers the rest |
-| Postgres migration | Forward migration + a test against the migrated schema. `migrations.go` is ordered; never edit a landed one. |
-| Route shape or cookie contract | Touches the web proxy rewrite, the CLI, or `openapi.yaml`. Run e2e: `pnpm test:e2e`. |
-| Job env var | `jobbuilder.go` **and** runner `loadConfig` **and** its uses, per the change-impact map |
-| K8s manifest | `kubectl kustomize apps/k8s/overlays/pugquilt` renders. Image-affecting changes need `docker build`. |
-| `packages/*` added, renamed, or removed | Mirror it in the Dockerfile `deps` stage, then `docker build .` — CI does not build the image. |
-| Docs-only or isolated config | Narrow link and schema validation. Run no suite. |
-| Third-party console (GitHub App, OAuth) | Record the value in `docs/secrets.md` or `docs/operations.md`; it is not recoverable from the repo. |
+| Change                                  | Minimum validation                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Go receiver or CLI source               | Targeted `go test -run` on the package touched while iterating — the receiver suite is ~10 min wall clock, so don't run it repeatedly (see [apps/receiver/README.md](../../apps/receiver/README.md) "Test"). Full `make -C apps/receiver test` (or `apps/cli`) before pushing. `make vet` is cheap; run it with the targeted tests. |
+| Runner TypeScript                       | `pnpm --filter boop-runner test`. A new pipeline step needs a test beside the module, not only in `src/index.test.ts`.                                                                                                                                                                                                              |
+| Next.js app                             | `pnpm --filter @boop/web-<app> lint`, plus that package's own `typecheck` and `test` where they exist. `web-tenant` and `web-site` have `typecheck`; **`web-admin` does not**, and `next build` is what typechecks it. Check the package before assuming.                                                                           |
+| `packages/ui` or `packages/api-client`  | Workspace-wide `pnpm typecheck` + `pnpm lint`, plus the affected app builds.                                                                                                                                                                                                                                                        |
+| OpenAPI or generated types              | `make -C apps/receiver api-drift`                                                                                                                                                                                                                                                                                                   |
+| Skill catalog files                     | `bun scripts/gen-skill-index.ts` in `apps/runner`; the drift test covers the rest                                                                                                                                                                                                                                                   |
+| Runner flag keys                        | `bun scripts/gen-flag-keys.ts` in `apps/runner`; the drift test covers the rest                                                                                                                                                                                                                                                     |
+| Postgres migration                      | Forward migration + a test against the migrated schema. `migrations.go` is ordered; never edit a landed one.                                                                                                                                                                                                                        |
+| Route shape or cookie contract          | Touches the web proxy rewrite, the CLI, or `openapi.yaml`. Run e2e: `pnpm test:e2e`.                                                                                                                                                                                                                                                |
+| Job env var                             | `jobbuilder.go` **and** runner `loadConfig` **and** its uses, per the change-impact map                                                                                                                                                                                                                                             |
+| K8s manifest                            | `kubectl kustomize apps/k8s/overlays/pugquilt` renders. Image-affecting changes need `docker build`.                                                                                                                                                                                                                                |
+| `packages/*` added, renamed, or removed | Mirror it in the Dockerfile `deps` stage, then `docker build .` — CI does not build the image.                                                                                                                                                                                                                                      |
+| Docs-only or isolated config            | `pnpm format:docs:check` (prettier on `**/*.md`; CI gate `docs-format.yaml`). Narrow link and schema validation. Run no suite.                                                                                                                                                                                                      |
+| Third-party console (GitHub App, OAuth) | Record the value in `docs/secrets.md` or `docs/operations.md`; it is not recoverable from the repo.                                                                                                                                                                                                                                 |
 
 Use a generous timeout for the broad ones — the receiver's full
 suite alone is ~10 minutes. Report exactly what ran and
@@ -231,7 +232,7 @@ manifest says.
 - Test private helpers through public behavior when that captures the
   risk.
 - For a behavior-preserving refactor, establish current behavior with a
-  test *before* changing structure.
+  test _before_ changing structure.
 - BoopPr's Go tests use a real Postgres (`internal/store` tests) and
   `httptest` for handlers, with recording fakes injected through the
   config interfaces. Follow that — do not introduce a mocking library.

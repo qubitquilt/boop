@@ -113,8 +113,8 @@ Full documentation lives in [`docs/`](./docs/README.md):
   against, plus the codegen targets.
 - `apps/k8s/base/` — Kustomize manifests (cluster-agnostic).
 - `apps/k8s/overlays/<cluster>/` — per-cluster namespace
-  + image tags. `pugquilt` is the home cluster. `chart/boop/` is
-  the (alpha) Helm surface for other clusters.
+  - image tags. `pugquilt` is the home cluster. `chart/boop/` is
+    the (alpha) Helm surface for other clusters.
 
 ## Image publishing
 
@@ -130,6 +130,7 @@ The default overlay pins `:latest`. Bump to `:stable` or a specific tag
 ## Local dev
 
 Receiver:
+
 ```sh
 cd apps/receiver
 make test    # go test ./...
@@ -137,6 +138,7 @@ make build   # go build -o bin/receiver ./cmd/receiver
 ```
 
 Runner:
+
 ```sh
 cd apps/runner
 make install # bun install
@@ -145,6 +147,7 @@ make test    # bun test + test-node
 ```
 
 CLI:
+
 ```sh
 cd apps/cli
 make build   # -> bin/boop
@@ -152,6 +155,7 @@ make test    # go test ./...
 ```
 
 Web apps (pnpm workspace — do NOT run `bun install` at the root):
+
 ```sh
 pnpm install
 pnpm dev     # web-site :3003, web-admin :3001, web-tenant :3002
@@ -171,6 +175,7 @@ source:
 ## Required secrets (via OpenBao ClusterSecretStore)
 
 Stored at `secret/dev-tools/boop` in OpenBao:
+
 - `webhook-secret` — legacy webhook secret (per-tenant Apps carry
   their own KMS-encrypted secret on the tenant row)
 - `app-id` — platform GitHub App ID
