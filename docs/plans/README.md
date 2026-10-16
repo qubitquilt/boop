@@ -52,9 +52,9 @@ commit-sized contract).
 | 2026-10-16 | — three threads, executive summary | BOOP-296, BOOP-367–375, BOOP-514–521           | [2026-10-16-executive-plan-three-threads.md](./2026-10-16-executive-plan-three-threads.md)                               |
 | 2026-10-16 | — three threads, execution plan    | BOOP-296, BOOP-331, BOOP-367–375, BOOP-514–521 | [2026-10-16-execution-plan-three-threads.md](./2026-10-16-execution-plan-three-threads.md)                               |
 
-Plans dated 2026-10-16 and later may omit the `phase-<N>` segment when
-the plan is not part of the numbered phase sequence — the competitive
-and thread plans are dated, not phased. The `boop-<ticket>` segment
+A plan may omit the `phase-<N>` segment when it is not part of the
+numbered phase sequence — the competitive and thread plans are dated,
+not phased, so they omit it. The `boop-<ticket>` segment
 stays when the plan serves one ticket or epic. A multi-epic plan (the
 three-threads pair spans BOOP-296, BOOP-331, BOOP-367–375, and
 BOOP-514–521) may instead carry a descriptive name, provided the

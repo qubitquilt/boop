@@ -22,6 +22,14 @@ Every change follows:
 4. Generated files (`types.gen.*`, `types.gen.go`, `skill_index.gen.ts`, etc.) regenerated in the same commit.
 5. Migrations (`migrations.go`) ordered and additive; never edit landed migrations.
 6. Product decisions settled before code (D1–D5 for C; Tier 3 gates for A).
+
+   The C-thread decision gates, settled on the board epic
+   BOOP-514–521 before any ticket builds (definitions live with
+   the epic, not in this file): **D1** refuse vs degrade on an
+   unscopable base, **D2** static-analysis stage adoption, **D3**
+   adjacent-observation handling, **D4** structured non-issue
+   emission, **D5** validatorVerdict semantics.
+
 7. Conventional Commits (`fix(web-tenant):`, `feat(runner):`, `docs:`) — matches recent history.
 
 ---
@@ -51,7 +59,7 @@ Source: `docs/plans/2026-10-14-boop-296-competitive-adoption-plan.md`
 
 ## 3. Thread B — Execution Sequence (Workflow Design → Implementation)
 
-Source: `docs/plans/workflow-plan.md`; session `ses_ebb06928`
+Source: Kaneo epic BOOP-367–375; session `ses_ebb06928` (the design spec that session drafted has not landed in `docs/plans/`)
 
 ### 3.1 Dependency chain (B-internal)
 
@@ -81,7 +89,7 @@ Source: `docs/plans/workflow-plan.md`; session `ses_ebb06928`
 
 ## 4. Thread C — Execution Sequence (Retro Pipeline Fix)
 
-Source: `docs/plans/booppr-retro-tickets.md`; session `ses_ebe58b63`; `docs/agents/change-discipline.md`
+Source: Kaneo epic BOOP-514–521; session `ses_ebe58b63`; `docs/agents/change-discipline.md`
 
 ### 4.1 Dependency chain (C-internal)
 
@@ -156,7 +164,11 @@ This sequence respects C's dependency chain, A's wave constraints (one safe para
 
 - A: Wave 0 (product decisions: D-equivalent gates for 304, 311, 312, 313, 324, 329, 330)
 - C: D1 (refuse vs degrade on unscopable base), D2 (static-analysis stage adoption), D3 (adjacent observations section), D4 (structured non-issue emission), D5 (validatorVerdict semantics — bug-fix confirmation)
-- **Output:** Decision log entries (recorded on epic BOOP-296; add to board comments).
+- **Output:** Decision log entries recorded to a dedicated
+  `2026-10-16-decisions.md` file (to be created in `docs/plans/`
+  when the decisions land — not on the BOOP-296 epic board, since
+  D1–D5 are retro decisions independent of the competitive epic).
+  Board comments will reference the file URL.
 
 ### Phase 1 — Prerequisite fixes + scope mechanism (C first; A starts after mechanism settled)
 
@@ -260,7 +272,7 @@ This sequence respects C's dependency chain, A's wave constraints (one safe para
 
 ## 8. Thread B — Detailed Per-Ticket Implementation (From Design Plan)
 
-Source: `docs/plans/workflow-plan.md`; session `ses_ebb06928`
+Source: Kaneo epic BOOP-367–375; session `ses_ebb06928` (the design spec that session drafted has not landed in `docs/plans/`)
 
 ### 367 — Durable workflow engine spec + cascade retrigger contract
 
@@ -318,7 +330,7 @@ Source: `docs/plans/workflow-plan.md`; session `ses_ebb06928`
 
 ## 9. Thread C — Detailed Per-Ticket Implementation (From Retro Plan)
 
-Source: `docs/plans/booppr-retro-tickets.md`; session `ses_ebe58b63`
+Source: Kaneo epic BOOP-514–521; session `ses_ebe58b63`
 
 ### T1 / 516 — Authoritative scope resolver (`diff_scope.ts`)
 
@@ -408,14 +420,14 @@ This plan does not replace per-ticket exit criteria (recorded on Kaneo board). T
 
 ## 12. File Index (Durable Planning Objects)
 
-| File                                                          | What it is                                                         | References                                           |
-| ------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
-| `docs/plans/README.md`                                        | Planning format and index reference                                | All plans                                            |
-| `docs/plans/2026-10-14-boop-296-competitive-adoption-plan.md` | A — competitive adoption epic execution plan                       | BOOP-296, BOOP-331                                   |
-| `docs/plans/2026-10-14-boop-298-wave-1-finding-fact-base.md`  | A — Wave 1 detailed plan                                           | BOOP-298, 316, 301, 317, 310                         |
-| `docs/plans/workflow-plan.md`                                 | B — workflow redesign design plan (source for this execution plan) | BOOP-367–375                                         |
-| `docs/plans/booppr-retro-tickets.md`                          | C — retro pipeline fix tickets + dependency map                    | BOOP-514–521                                         |
-| `docs/plans/2026-10-16-executive-plan-three-threads.md`       | Executive overview (this session's synthesis)                      | All three threads                                    |
-| `docs/plans/2026-10-16-execution-plan-three-threads.md`       | This file — full execution plan                                    | All tickets, all threads, all overlaps/misalignments |
+| File                                                          | What it is                                                                                               | References                                           |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `docs/plans/README.md`                                        | Planning format and index reference                                                                      | All plans                                            |
+| `docs/plans/2026-10-14-boop-296-competitive-adoption-plan.md` | A — competitive adoption epic execution plan                                                             | BOOP-296, BOOP-331                                   |
+| `docs/plans/2026-10-14-boop-298-wave-1-finding-fact-base.md`  | A — Wave 1 detailed plan                                                                                 | BOOP-298, 316, 301, 317, 310                         |
+| Kaneo epic BOOP-367–375 (board)                               | B — workflow redesign design plan (drafted in `ses_ebb06928`; not landed in `docs/plans/`)               | BOOP-367–375                                         |
+| Kaneo epic BOOP-514–521 (board)                               | C — retro pipeline fix tickets + dependency map (drafted in `ses_ebe58b63`; not landed in `docs/plans/`) | BOOP-514–521                                         |
+| `docs/plans/2026-10-16-executive-plan-three-threads.md`       | Executive overview (this session's synthesis)                                                            | All three threads                                    |
+| `docs/plans/2026-10-16-execution-plan-three-threads.md`       | This file — full execution plan                                                                          | All tickets, all threads, all overlaps/misalignments |
 
 All files are durable planning objects in the repo (`docs/plans/`). They reference but do not replace Kaneo board tickets (`BOOP-296`, `BOOP-331`, `BOOP-297–330`, `BOOP-367–375`, `BOOP-514–521`). Exit criteria remain on the board.

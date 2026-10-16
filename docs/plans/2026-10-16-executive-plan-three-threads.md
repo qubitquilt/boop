@@ -12,11 +12,11 @@
 
 ## 1. The Three Threads (Planned Independently)
 
-| Thread                       | Session            | Deliverable                                                                            | Scope                                                                                         | Kaneo tickets                                                                                                                                                          | Planning reference                                            |
-| ---------------------------- | ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| **A — Strategic adoption**   | `ses_ec8b0d2efffe` | Board reorder (183 cards → execution sequence); epic BOOP-296 build + BOOP-331 pricing | What to build and in what order; competitive-parity selection                                 | BOOP-296 (34: 297–330) + BOOP-331 pricing (19: 458–480)                                                                                                                | `docs/plans/2026-10-14-boop-296-competitive-adoption-plan.md` |
-| **B — Workflow redesign**    | `ses_ebb06928`     | Design spec + 9 tickets for durable engine, observable stages, Jev gates               | How the workflow should work architecturally                                                  | BOOP-367 (spec), 368 (macro cascade), 369 (sub cascade), 370 (durable state), 371 (Jev verdict), 372 (observable entity), 373 (retry), 374 (admin UI), 375 (tenant UI) | `docs/plans/workflow-plan.md`                                 |
-| **C — Retro / pipeline fix** | `ses_ebe58b63`     | 8 pipeline-fix tickets from `#25551` retro                                             | What's broken in the current pipeline that must work before the durable engine can rely on it | BOOP-514 (local artifacts T3), 515 (clone T4), 516 (scope T1), 517 (anchor T2), 518 (static stage T5), 519 (verdict T6), 520 (tiering T7), 521 (kill filter T8)        | `docs/plans/booppr-retro-tickets.md`                          |
+| Thread                       | Session            | Deliverable                                                                            | Scope                                                                                         | Kaneo tickets                                                                                                                                                          | Planning reference                                                             |
+| ---------------------------- | ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| **A — Strategic adoption**   | `ses_ec8b0d2efffe` | Board reorder (183 cards → execution sequence); epic BOOP-296 build + BOOP-331 pricing | What to build and in what order; competitive-parity selection                                 | BOOP-296 (34: 297–330) + BOOP-331 pricing (19: 458–480)                                                                                                                | `docs/plans/2026-10-14-boop-296-competitive-adoption-plan.md`                  |
+| **B — Workflow redesign**    | `ses_ebb06928`     | Design spec + 9 tickets for durable engine, observable stages, Jev gates               | How the workflow should work architecturally                                                  | BOOP-367 (spec), 368 (macro cascade), 369 (sub cascade), 370 (durable state), 371 (Jev verdict), 372 (observable entity), 373 (retry), 374 (admin UI), 375 (tenant UI) | Kaneo epic BOOP-367–375 (board; the drafted plan file is not in `docs/plans/`) |
+| **C — Retro / pipeline fix** | `ses_ebe58b63`     | 8 pipeline-fix tickets from `#25551` retro                                             | What's broken in the current pipeline that must work before the durable engine can rely on it | BOOP-514 (local artifacts T3), 515 (clone T4), 516 (scope T1), 517 (anchor T2), 518 (static stage T5), 519 (verdict T6), 520 (tiering T7), 521 (kill filter T8)        | Kaneo epic BOOP-514–521 (board; the drafted plan file is not in `docs/plans/`) |
 
 No thread references the others in its source planning. Each was authored by a different agent/session (`plan` for A, `plan` for B, `plan` for C) against different reference docs (`competitive-landscape.md`, intended-design notes, retro document).
 
@@ -96,7 +96,13 @@ Convergence is **sequential, not structural**: C fixes → A selects → B build
 
 ### 4.3 Constraint alignment (not conflicts, but shared rules)
 
-- **Wave 0 decisions (BOOP-296) and retro gates (D1–D5)** enforce the same "settle before code" discipline independently.
+- **Wave 0 decisions (BOOP-296) and retro gates (D1–D5)** enforce
+  the same "settle before code" discipline independently. D1–D5
+  are thread C's decision gates — refuse-vs-degrade on an
+  unscopable base, static-analysis adoption, adjacent-observation
+  handling, structured non-issue emission, validatorVerdict
+  semantics — defined in
+  [the execution plan](./2026-10-16-execution-plan-three-threads.md).
 - **"One checkout, live platform; one PR per batch; one parallel track" (A)** aligns with **change-discipline validation rules (C)** and **surface-boundary rules (B)** — all enforce small-batch landing independently.
 - **A's "finding identity is the spine" (Wave 1)** aligns with **B's observable-entity prerequisite (372)** — same direction, different planning sources.
 
