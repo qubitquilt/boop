@@ -136,15 +136,7 @@ test.describe("tenant pages render with fixture data", () => {
 
       await expect(p.locator("[data-boop-shell]")).toBeVisible();
       await expect(p.getByText(/Something went wrong/i)).toHaveCount(0);
-      // A page can make a request that 404s by design — an RSC
-      // prefetch or an image source — and the browser logs it as a
-      // console error, though the page rendered and there is no error
-      // boundary. Tolerate exactly that message; any other console
-      // error still fails the test.
-      const unexpected = errors.filter(
-        (e) => !/Failed to load resource.*404/.test(e),
-      );
-      expect(unexpected, unexpected.join("\n")).toHaveLength(0);
+      expect(errors, errors.join("\n")).toHaveLength(0);
     });
   }
 });

@@ -111,15 +111,7 @@ test.describe("admin pages render with fixture data", () => {
       // A page that mounts and bails into the error boundary still
       // has a body — check we did not land on the error state.
       await expect(page.getByText(/Something went wrong/i)).toHaveCount(0);
-      // A page can make a request that 404s by design — an RSC
-      // prefetch or an image source — and the browser logs it as a
-      // console error, though the page rendered and there is no error
-      // boundary. Tolerate exactly that message; any other console
-      // error still fails the test.
-      const unexpected = errors.filter(
-        (e) => !/Failed to load resource.*404/.test(e),
-      );
-      expect(unexpected, unexpected.join("\n")).toHaveLength(0);
+      expect(errors, errors.join("\n")).toHaveLength(0);
     });
   }
 });
