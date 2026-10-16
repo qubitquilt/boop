@@ -201,10 +201,14 @@ function adminRunsFixture() {
 // series (openapi ReportByModel/BySkill/ByUser/ByRepo). A singleton
 // combined /reports route matched no client call and 404'd every card
 // — the console error the page-renders loop was asserting against.
+//
+// An unknown dimension throws at module load: a typo in a route
+// entry below must fail the mock at startup, not serve empty cards
+// behind a green console assertion.
 function tenantReportFixture(dimension) {
   const from = "2026-09-01T00:00:00Z";
   const to = "2026-10-01T00:00:00Z";
-  const bucket = (extra) => ({
+  const bucketEntry = (extra) => ({
     bucket_start: "2026-09-15T00:00:00Z",
     runs: 12,
     cost_usd: 4.2,
@@ -212,15 +216,15 @@ function tenantReportFixture(dimension) {
   });
   switch (dimension) {
     case "by-model":
-      return { bucket: "day", from, to, buckets: [bucket({ model: "claude-3-opus" })] };
+      return { bucket: "day", from, to, buckets: [bucketEntry({ model: "claude-3-opus" })] };
     case "by-skill":
-      return { bucket: "day", from, to, buckets: [bucket({ skill: "deep" })] };
+      return { bucket: "day", from, to, buckets: [bucketEntry({ skill: "deep" })] };
     case "by-user":
-      return { bucket: "day", from, to, buckets: [bucket({ user_id: 4242, login: "michaelruelas" })] };
+      return { bucket: "day", from, to, buckets: [bucketEntry({ user_id: 4242, login: "michaelruelas" })] };
     case "by-repo":
-      return { bucket: "day", from, to, buckets: [bucket({ owner: "qubitquilt", repo: "boop" })] };
+      return { bucket: "day", from, to, buckets: [bucketEntry({ owner: "qubitquilt", repo: "boop" })] };
     default:
-      return { bucket: "day", from, to, buckets: [] };
+      throw new Error(`mock receiver: unknown report dimension "${dimension}"`);
   }
 }
 
