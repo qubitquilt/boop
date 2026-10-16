@@ -26,6 +26,7 @@ function installDomStub() {
   const created: string[] = [];
   const g = globalThis as Record<string, unknown>;
   g.URL = {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     createObjectURL: (_blob: Blob) => {
       const url = `blob:fake-${created.length}`;
       created.push(url);
@@ -36,6 +37,7 @@ function installDomStub() {
     },
   };
   g.document = {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     createElement: (_tag: string) => {
       const a = {
         href: "",

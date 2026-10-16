@@ -12,7 +12,6 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "jsx": "preserve",
-    "baseUrl": ".",
     "paths": {
       "@boop/ui": ["packages/ui/src/index.ts"],
       "@boop/ui/*": ["packages/ui/src/*"],

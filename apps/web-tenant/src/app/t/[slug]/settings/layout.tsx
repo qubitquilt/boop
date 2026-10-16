@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { notFound } from "next/navigation";
 import { serverGetTyped } from "@/lib/server-api";
 import type { MeTenantsResponse } from "@boop/api-client/tenant";

@@ -3,7 +3,6 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { tenantLoginURL, type MeTenantsResponse } from "@boop/api-client/tenant";
-import { BoopApiError } from "@boop/api-client";
 import { Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import Link from "next/link";
 

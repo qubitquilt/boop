@@ -1,7 +1,13 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "paths": {
+      "@boop/ui": ["./src/index.ts"],
+      "@boop/ui/*": ["./src/*"],
+      "@boop/api-client": ["./../../packages/api-client/src/client.ts"],
+      "@boop/api-client/*": ["./../../packages/api-client/src/*"]
+    }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

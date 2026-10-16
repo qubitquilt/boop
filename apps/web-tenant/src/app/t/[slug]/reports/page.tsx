@@ -9,7 +9,7 @@ import {
   TimeRangePicker,
   TimeSeriesChart,
 } from "@boop/ui";
-import type { components } from "@boop/api-client/types.gen";
+
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 
 /**

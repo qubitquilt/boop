@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { AppShell, type AppShellSection } from "@boop/ui";
+import { AppShell } from "@boop/ui";
 import type { MouseEvent, ReactNode } from "react";
 
 /**

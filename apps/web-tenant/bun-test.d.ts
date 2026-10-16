@@ -1,3 +1,4 @@
+/* eslint-disable */
 // Minimal ambient shim so `bun x tsc --noEmit` typechecks the bun:test usage
 // without pulling the full bun-types tree into the program ((workspace typecheck
 // runs under pnpm; the tests still run under bun at CI time).
