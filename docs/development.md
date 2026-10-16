@@ -92,13 +92,14 @@ and not in the browser, the fixture is missing a field, and the right
 fix is the fixture, not a looser assertion.
 
 CI runs it on `boop-runner-set` like every other workflow here. That
-runner is a k8s pod — arm64, ubuntu base with git and nothing else —
-so the job installs Chromium's system libraries via
-`pnpm exec playwright install-deps` (the same `sudo apt-get` shape
-`api-drift.yaml` uses for `make`). Browsers and the pnpm store are
-cached through `actions/cache` ([CI caching](#ci-caching) below):
-exact-key restores come from the CI cache server, and the apt step
-still dominates the job.
+runner is a k8s pod — arm64, ubuntu base — and its image bakes
+Chromium's system libraries in (BOOP-365, `homelab-infra`
+`apps/dev-tools/github-runner/Dockerfile`), so the job no longer runs
+`playwright install-deps` on every pass; that step cost ~26 s and
+~120 MB per run. Browsers and the pnpm store are cached through
+`actions/cache` ([CI caching](#ci-caching) below): exact-key restores
+come from the CI cache server, and the browser download still
+dominates a cold job.
 
 **Watch for port collisions on the first runs.** The suite binds
 :3001, :3002, :3003, and :8080. Each Actions runner runs one job at a
