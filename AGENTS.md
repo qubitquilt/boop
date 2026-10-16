@@ -36,18 +36,18 @@ required read is done.
 
 ## Runtime Boundaries
 
-| Boundary | Owns | Language |
-|---|---|---|
-| `apps/receiver` | Webhooks, tenant onboarding, session auth, `/api/*`, Job creation | Go |
-| `apps/runner` | The per-PR review pipeline, inside the Job | TypeScript |
-| `apps/cli` | The `boop` CLI binary | Go, stdlib only |
-| `apps/web-admin` | Platform admin console (`admin.booppr.com`) | Next.js |
-| `apps/web-tenant` | Tenant console (`app.booppr.com`) | Next.js |
-| `apps/web-site` | Marketing site (`booppr.com`) | Next.js |
-| `packages/api-client` | Generated API types and typed fetchers | TypeScript |
-| `packages/ui` | Shared React primitives and `tokens.css` | TypeScript |
-| `apps/k8s` | Kustomize base + the `pugquilt` overlay ArgoCD pulls | YAML |
-| `chart` | Helm charts | YAML |
+| Boundary              | Owns                                                              | Language        |
+| --------------------- | ----------------------------------------------------------------- | --------------- |
+| `apps/receiver`       | Webhooks, tenant onboarding, session auth, `/api/*`, Job creation | Go              |
+| `apps/runner`         | The per-PR review pipeline, inside the Job                        | TypeScript      |
+| `apps/cli`            | The `boop` CLI binary                                             | Go, stdlib only |
+| `apps/web-admin`      | Platform admin console (`admin.booppr.com`)                       | Next.js         |
+| `apps/web-tenant`     | Tenant console (`app.booppr.com`)                                 | Next.js         |
+| `apps/web-site`       | Marketing site (`booppr.com`)                                     | Next.js         |
+| `packages/api-client` | Generated API types and typed fetchers                            | TypeScript      |
+| `packages/ui`         | Shared React primitives and `tokens.css`                          | TypeScript      |
+| `apps/k8s`            | Kustomize base + the `pugquilt` overlay ArgoCD pulls              | YAML            |
+| `chart`               | Helm charts                                                       | YAML            |
 
 Two surfaces live outside this repository but change from here often:
 
@@ -122,6 +122,7 @@ Which checks a change needs is in
 pnpm typecheck && pnpm lint          # workspace TypeScript
 pnpm test                             # workspace tests
 pnpm test:e2e                         # playwright; needs a running receiver
+pnpm format:docs:check               # markdown formatting (CI: docs-format.yaml)
 make -C apps/receiver test            # Go receiver
 make -C apps/receiver vet
 make -C apps/receiver api-drift       # CI's generated-type drift check
@@ -140,6 +141,12 @@ suite covered it.
 
 - Commit messages follow Conventional Commits, matching recent
   history: `fix(web-tenant):`, `ci(e2e):`, `docs:`, `chore(deps):`.
+  Scope names every surface touched; the ticket id rides the subject
+  in parens — `feat(receiver,web-admin): … (BOOP-354)`. The full
+  conventions, with examples from landed history:
+  [docs/agents/pr-discipline.md](./docs/agents/pr-discipline.md).
+  The PR body template:
+  [.github/PULL_REQUEST_TEMPLATE.md](./.github/PULL_REQUEST_TEMPLATE.md).
 - A product decision is settled with the maintainer before the code,
   never inside the diff. A product decision is anything two reasonable
   people could disagree about: a new route, setting, or command; a
@@ -170,6 +177,7 @@ the conversation.
 
 - [docs/README.md](./docs/README.md) — system diagram and read order
 - [docs/agents/change-discipline.md](./docs/agents/change-discipline.md) — read before editing
+- [docs/agents/](./docs/agents/README.md) — the agent docs index: ticket, PR, handoff, and release discipline
 - [docs/development.md](./docs/development.md) — local setup, test commands, change-impact map
 - [Kaneo BOO board](https://kaneo.qubitquilt.dev) — planned and landed work
 - [docs/secrets.md](./docs/secrets.md) — credential inventory

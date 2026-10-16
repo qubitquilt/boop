@@ -6,7 +6,7 @@ process changes implied.
 
 A retro is not a ticket. Tickets on the Kaneo BOOP board
 describe work that is planned or in flight; retros describe a
-*past* BoopPr interaction whose outcome is now part of the
+_past_ BoopPr interaction whose outcome is now part of the
 project's record.
 
 ## File naming
@@ -23,9 +23,9 @@ file remains sortable.
 
 ## Index
 
-| Date | PR | SHA | Run duration | Confidence | Findings (B/F/O) | Notes |
-|---|---|---|---|---|---|---|
-| 2026-08-31 | [qubitquilt/boop#221](https://github.com/qubitquilt/boop/pull/221) | `7031b93` | 940 s | low (narrator failed) | 2 / 5 / 2 | LFS install guard + pullLfsAll guard, allSettled in pullLfsPaths, ENOENT-only setup fallback, intra-step retry, Dockerfile Ruby symlink, prompt-section ordering. See [2026-08-31-pr221-7031b93.md](./2026-08-31-pr221-7031b93.md). |
+| Date       | PR                                                                 | SHA       | Run duration | Confidence            | Findings (B/F/O) | Notes                                                                                                                                                                                                                               |
+| ---------- | ------------------------------------------------------------------ | --------- | ------------ | --------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-08-31 | [qubitquilt/boop#221](https://github.com/qubitquilt/boop/pull/221) | `7031b93` | 940 s        | low (narrator failed) | 2 / 5 / 2        | LFS install guard + pullLfsAll guard, allSettled in pullLfsPaths, ENOENT-only setup fallback, intra-step retry, Dockerfile Ruby symlink, prompt-section ordering. See [2026-08-31-pr221-7031b93.md](./2026-08-31-pr221-7031b93.md). |
 
 ## When to write a retro
 
@@ -40,3 +40,26 @@ file remains sortable.
 - A re-review on the same PR produces materially different
   output (signals drift in the lens file, prompt, or upstream
   model).
+
+## What a retro owes back to the board
+
+A retro is not the end of the loop. The board's landed tickets
+show the pattern (BOOP-346's Source cites the `2026-09-16 retro`):
+each retro's findings turn into work or turn into rules.
+
+- **A finding worth fixing gets a ticket**, with the retro as its
+  Source: `"2026-08-31 retro F1"`. A retro row full of findings
+  with no tickets is a backlog nobody will read again.
+- **A contract or process change lands in the owning doc**, in
+  the same commit that the retro lands: change-discipline for
+  surface or validation rules, ticket-discipline for process
+  rules, `docs/skills.md` or the lens files for review-quality
+  rules. The retro records what prompted the change; the doc
+  states the rule.
+- **A drift finding feeds the lens pool** — a lens-file or prompt
+  gap belongs in the lens file's own follow-up, not only in the
+  retro's prose.
+
+Rules and anatomy for the tickets themselves:
+[ticket-discipline](../agents/ticket-discipline.md) and
+[ticket-template](../agents/ticket-template.md).
