@@ -196,6 +196,34 @@ function adminRunsFixture() {
   ]
 }
 
+// The tenant reports page fetches one dimension per card:
+// /api/tenants/<id>/reports/<dimension>, each returning a bucketed
+// series (openapi ReportByModel/BySkill/ByUser/ByRepo). A singleton
+// combined /reports route matched no client call and 404'd every card
+// — the console error the page-renders loop was asserting against.
+function tenantReportFixture(dimension) {
+  const from = "2026-09-01T00:00:00Z";
+  const to = "2026-10-01T00:00:00Z";
+  const bucket = (extra) => ({
+    bucket_start: "2026-09-15T00:00:00Z",
+    runs: 12,
+    cost_usd: 4.2,
+    ...extra,
+  });
+  switch (dimension) {
+    case "by-model":
+      return { bucket: "day", from, to, buckets: [bucket({ model: "claude-3-opus" })] };
+    case "by-skill":
+      return { bucket: "day", from, to, buckets: [bucket({ skill: "deep" })] };
+    case "by-user":
+      return { bucket: "day", from, to, buckets: [bucket({ user_id: 4242, login: "michaelruelas" })] };
+    case "by-repo":
+      return { bucket: "day", from, to, buckets: [bucket({ owner: "qubitquilt", repo: "boop" })] };
+    default:
+      return { bucket: "day", from, to, buckets: [] };
+  }
+}
+
 const ROUTES = new Map([
   ["/api/me/tenants", { tenants: [{ id: "acme", slug: "acme", role: "admin" }] }],
   ["/api/skills", { skills: [] }],
@@ -430,7 +458,10 @@ const ROUTES = new Map([
   [`/api/tenants/acme/members`, { members: [] }],
   [`/api/tenants/acme/secrets`, { secrets: [] }],
   [`/api/tenants/acme/invoices`, { invoices: [] }],
-  [`/api/tenants/acme/reports`, { by_model: [], by_skill: [], by_user: [], by_repo: [] }],
+  [`/api/tenants/acme/reports/by-model`, tenantReportFixture("by-model")],
+  [`/api/tenants/acme/reports/by-skill`, tenantReportFixture("by-skill")],
+  [`/api/tenants/acme/reports/by-user`, tenantReportFixture("by-user")],
+  [`/api/tenants/acme/reports/by-repo`, tenantReportFixture("by-repo")],
 
   [
     "/api/admin/tenants",
