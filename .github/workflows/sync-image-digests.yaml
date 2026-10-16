@@ -169,6 +169,48 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Retry `gh api` on the transient "Resource not accessible
+          # by integration (HTTP 403)" that fires intermittently when
+          # the trigger is `workflow_run` and the runner is on
+          # `boop-runner-set`. The GitHub App installation token
+          # occasionally arrives without the `contents: read` scope
+          # the workflow's `permissions:` block already declares; a
+          # second attempt ~10s later gets a token with the right
+          # scopes and the call succeeds. Every data point in the
+          # 12-16 Oct failure history recovered by the second attempt
+          # within ~30s. We bound the retry at 3 attempts (5s/10s
+          # backoff) so a real 403 — beyond the issuance race —
+          # still fails loud rather than spinning forever.
+          gh_api_with_retry() {
+            local attempts=0 max=3 backoff output rc
+            while [ "$attempts" -lt "$max" ]; do
+              attempts=$((attempts + 1))
+              # `&&`/`||` keeps `set -e` from exiting on the captured
+              # failure, and lets us grab both stdout/stderr (merged)
+              # and the exit code in one step. Without the conjunction,
+              # `if output=$(): then ... fi` masks the assignment's
+              # exit code and `$?` afterwards is always 0.
+              output=$("$@" 2>&1) && rc=0 || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              # Match `gh`'s literal 403 string. Don't broaden to plain
+              # "403": that would mask real 401/404/5xx as flapping.
+              if ! printf '%s\n' "$output" \
+                  | grep -qF "Resource not accessible by integration (HTTP 403)"; then
+                printf '%s\n' "$output" >&2
+                return "$rc"
+              fi
+              if [ "$attempts" -lt "$max" ]; then
+                backoff=$((attempts * 5))
+                echo "::warning::gh_api_with_retry attempt ${attempts}/${max} returned 403; backing off ${backoff}s" >&2
+                sleep "$backoff"
+              fi
+            done
+            printf '%s\n' "$output" >&2
+            return "$rc"
+          }
           # build-web-site has no sibling pair — the wait exists to
           # pair receiver+runner on the same SHA. Skip it.
           if [ "${UPSTREAM}" = "build-web-site" ]; then
@@ -209,7 +251,7 @@ jobs:
           # ever committed (the repo's largest single-commit change
           # to date is well under that).
           TOUCHED="$(
-            gh api "/repos/${REPO}/commits/${HEAD_SHA}?per_page=100" \
+            gh_api_with_retry gh api "/repos/${REPO}/commits/${HEAD_SHA}?per_page=100" \
               --jq '.files[]?.filename // empty'
           )"
           if [ -z "${TOUCHED}" ]; then
@@ -247,7 +289,7 @@ jobs:
             # equals the upstream's created_at, and "<" would
             # exclude the upstream itself.
             SIBLING_OK="$(
-              gh api "/repos/${REPO}/actions/workflows/${SIBLING}.yaml/runs?per_page=20" \
+              gh_api_with_retry gh api "/repos/${REPO}/actions/workflows/${SIBLING}.yaml/runs?per_page=20" \
                 --jq ".workflow_runs[] | select(.head_sha == \"${HEAD_SHA}\" and .conclusion == \"success\") | .created_at" \
                 | head -1
             )"
