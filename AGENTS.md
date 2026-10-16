@@ -64,6 +64,11 @@ is `@boop/*`.
 
 ## Always-On Constraints
 
+- **Speed is foundational.** Tests, CI, builds, and deployments
+  are fast, and every piece that is not is flagged for review with
+  a ticket and a mitigation. Budgets and the flagging rule:
+  [docs/agents/speed-discipline.md](./docs/agents/speed-discipline.md).
+
 - **Never hand-edit a generated file** — `types.gen.ts`,
   `types.gen.go`, `skill_index.gen.ts`, `skillvolumes_gen.go`,
   `flagkeys_gen.go`. Regenerate in the same commit as the source

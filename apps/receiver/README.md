@@ -19,11 +19,13 @@ make build
 make test
 ```
 
-`make test` runs the full suite — about **10 minutes** wall clock
-(store ~4 min, webhook ~4–5 min, auth ~1.5 min, everything else
-seconds). The cost is structural: every store-backed test opens
-its own per-test Postgres schema and re-runs the whole migration
-chain (v1..`currentSchemaVersion`), so the suite gets slower with
+`make test` runs the full suite — **12–15 minutes** wall clock
+locally; the CI `build-receiver` test job measured **12 m17 s–14 m41 s**
+on 2026-10-16 (store ~4 min, webhook ~4–5 min, auth ~1.5 min,
+everything else seconds). The cost is structural: every store-backed
+test opens its own per-test Postgres schema and re-runs the whole
+migration chain (v1..`currentSchemaVersion`), so the suite gets
+slower with
 every landed migration and is the slowest check in the repo. It
 requires a Postgres at `BOOP_TEST_DATABASE_URL` — tests fail fast
 without it (CI provides a `postgres:16-alpine` service container;

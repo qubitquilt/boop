@@ -7,14 +7,15 @@ Read order for a new session: [change-discipline.md](./change-discipline.md)
 first — every source change starts there — then the one that matches
 what you are about to do.
 
-| Doc                                              | Read when                               | One line                                                                                                                                                       |
-| ------------------------------------------------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [change-discipline.md](./change-discipline.md)   | Before any source edit                  | Surfaces, cross-surface contracts, generated files, the validation matrix. Always-on; the root [AGENTS.md](../../AGENTS.md) points here.                       |
-| [ticket-discipline.md](./ticket-discipline.md)   | Before creating Kaneo work              | When work becomes a ticket, ticket anatomy, fields, linking.                                                                                                   |
-| [ticket-template.md](./ticket-template.md)       | At ticket-creation time                 | The fill-in form for the anatomy above.                                                                                                                        |
-| [pr-discipline.md](./pr-discipline.md)           | Before committing / opening a PR        | Commit and PR title conventions, the ticket join key, the review loop. Template: [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md). |
-| [handoff-discipline.md](./handoff-discipline.md) | Handing work to another session / agent | Worktrees, session linking, handoff docs vs plans.                                                                                                             |
-| [release-discipline.md](./release-discipline.md) | After merge, at ticket closeout         | The closeout ritual, post-merge verification, follow-up tickets.                                                                                               |
+| Doc                                              | Read when                                                   | One line                                                                                                                                                       |
+| ------------------------------------------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [change-discipline.md](./change-discipline.md)   | Before any source edit                                      | Surfaces, cross-surface contracts, generated files, the validation matrix. Always-on; the root [AGENTS.md](../../AGENTS.md) points here.                       |
+| [ticket-discipline.md](./ticket-discipline.md)   | Before creating Kaneo work                                  | When work becomes a ticket, ticket anatomy, fields, linking.                                                                                                   |
+| [ticket-template.md](./ticket-template.md)       | At ticket-creation time                                     | The fill-in form for the anatomy above.                                                                                                                        |
+| [pr-discipline.md](./pr-discipline.md)           | Before committing / opening a PR                            | Commit and PR title conventions, the ticket join key, the review loop. Template: [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md). |
+| [handoff-discipline.md](./handoff-discipline.md) | Handing work to another session / agent                     | Worktrees, session linking, handoff docs vs plans.                                                                                                             |
+| [release-discipline.md](./release-discipline.md) | After merge, at ticket closeout                             | The closeout ritual, post-merge verification, follow-up tickets.                                                                                               |
+| [speed-discipline.md](./speed-discipline.md)     | Before adding a test, workflow, build stage, or deploy step | Speed is foundational: budgets, the flagging rule, known violations.                                                                                           |
 
 ## How the docs relate
 

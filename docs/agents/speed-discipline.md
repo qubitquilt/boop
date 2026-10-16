@@ -1,0 +1,114 @@
+# BoopPr Speed Discipline
+
+Speed is foundational. Tests, CI, builds, and deployments are fast,
+and every piece that is not fast is flagged for review.
+
+This is a principle, not a suggestion: a slow check is a defect the
+same way a failing one is. It burns every future change's time —
+every agent run, every PR, every deploy — and slow checks get
+bypassed, which turns a speed problem into a coverage problem.
+
+## Budgets — measured 2026-10-16, main-branch CI
+
+Job times from `gh run list` / `gh run view` on recent successes
+(medians; ranges in parentheses). **Job time** is the runner
+executing; **run time** is created → updated and includes queueing
+on the shared `boop-runner-set`. Budgets are set from job time;
+queue is tracked separately below.
+
+| Check                                         | Measured job time        | Budget (flag past)                                                                                                                                                              |
+| --------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pinact` / `sync-image-digests`               | 28–70 s                  | 2 min                                                                                                                                                                           |
+| `api-drift` (spec drift + redocly lint)       | 49–91 s (1.8 min median) | 3 min                                                                                                                                                                           |
+| `build-cli` / `build-runner` test             | 48 s–1 m43 s             | 5 min                                                                                                                                                                           |
+| `build-web-*` checks + image                  | 33–58 s per job          | 5 min                                                                                                                                                                           |
+| `docs-format`                                 | seconds (new)            | 2 min                                                                                                                                                                           |
+| `e2e` playwright (92 tests)                   | 3 m12 s–4 m04 s          | 10 min                                                                                                                                                                          |
+| `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s        | 10 min                                                                                                                                                                          |
+| `make -C apps/receiver test` (the test job)   | **12 m17 s–14 m41 s**    | 10 min — violated, [BOOP-376](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/hgw3mqun3o0un6r62qihs510) |
+
+Run-level wall clock (what a pusher waits for): e2e run median
+**10 min** against a ~3–4 min job, worst **57 min**; api-drift
+worst 21 min against a ~1 min job. The gap is queue time —
+[BOOP-377](https://kaneo.qubitquilt.dev).
+
+Local checks, from the owning READMEs and docs (not CI-timed):
+targeted `go test -run` seconds; a runner bun package suite
+minutes; `pnpm typecheck` / `pnpm lint` tens of seconds; the
+receiver suite locally ~10–15 min against Postgres.
+
+Budgets are orders of magnitude with a recorded baseline. The rule
+is the trend: re-measure when adding work to a check, and flag
+growth, not absolute perfection.
+
+## The flagging rule
+
+When a check, build, or deploy crosses its budget:
+
+1. **File a ticket.** Priority `high` if it gates every PR (CI,
+   the receiver suite); `medium` otherwise. Label or title
+   starting `speed —`.
+2. **Record the number.** The ticket's Source cites where the
+   time goes, not a feeling: the workflow's timing view, the
+   suite's own output, the ArgoCD sync duration.
+3. **Add a mitigation note while it stands.** The owning doc
+   says what to do _instead_ while it is slow — the receiver
+   suite already carries its mitigation (run targeted
+   `go test -run` while iterating, the full suite before
+   pushing; see [apps/receiver/README.md](../../apps/receiver/README.md)).
+4. **Close it with a number.** The exit criterion names the new
+   wall clock, so the budget is honest again.
+
+A known violation with a ticket, a mitigation, and a baseline is
+in compliance. A silent slow spot is not.
+
+## Known violations, flagged
+
+These stand today, with their standing mitigations:
+
+- **The receiver suite is ~10 min wall clock** (full suite,
+  Postgres). CI-measured 2026-10-16: the `build-receiver` test job
+  runs **12 m17 s–14 m41 s** — the local README claim of ~10 min
+  is stale. Mitigation: targeted `go test -run <name>` while
+  iterating — [change-discipline](./change-discipline.md) and
+  [apps/receiver/README.md](../../apps/receiver/README.md) both
+  say so. Flagged:
+  [BOOP-376](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/hgw3mqun3o0un6r62qihs510).
+- **CI queue time dominates run wall clock.** A push to main fans
+  out 8+ workflows onto the shared `boop-runner-set`; e2e's
+  ~4-minute job posts a 10-minute median run and a 57-minute
+  worst case. Flagged:
+  [BOOP-377](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/m67g0x3qe1j5a9hchbxauvj0).
+  Distinct from BOOP-347 (cache bytes, not concurrency).
+- **The e2e apt-get step dominates its job**
+  ([development.md](../development.md)) — Chromium's system
+  libraries installed per run on the arm pod. The LAN cache
+  server (BOOP-347) was built for this class of problem and is
+  in progress.
+
+## Where speed is decided
+
+- **In the diff, not after it.** A change that adds a new suite
+  entry, a new workflow, a new build stage, or a new image layer
+  states its cost in the PR (the template's What changed / Notes
+  for review). A test that will take minutes on every future PR
+  is a review finding.
+- **Caching is a budget item, not a nicety.** The LAN cache
+  server, the pnpm-store and Playwright caches, and the
+  digest-pinned images exist because a cold path is the slow
+  path. A new dependency or tool that cannot use them carries
+  its cost explicitly.
+- **Nightly work pays the slow paths so PRs do not.** The
+  `rebuild-runner-nightly` rebuild and the digest sync exist so
+  PR-time builds reuse hot caches.
+- **Timeouts are the backstop, not the mechanism.** Every
+  workflow carries `timeout-minutes`; a timeout firing is a
+  failure of the budget, and the timeout hit is a flag, not a
+  pass.
+
+## Scope
+
+Everything a change touches, at every size: one test file, one
+suite, one workflow, one image, one rollout. There is no size
+below which slow is fine — "it's only the nightly" is a cost
+paid every night forever.
