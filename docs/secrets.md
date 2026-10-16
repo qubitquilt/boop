@@ -358,7 +358,7 @@ The cache server in `ci-cache` (homelab-infra) deliberately introduces
 - The ARC runners run the falcondev fork of the official Actions runner
   (`ghcr.io/falcondev-oss/actions-runner`) — a third-party-built
   binary that executes untrusted PR code. It is digest-pinned in the
-  three scale-set manifests, and homelab-infra's `bump-fork-runner`
+  three scale-set manifests (`homelab-infra`: `apps/dev-tools/github-runner/overlays/pugquilt/*-runner-scale-set.yaml` — replica/max-count knobs for the `boop-runner-set` that serializes CI), and homelab-infra's `bump-fork-runner`
   workflow greps `Runner.Worker.dll` for the
   `CUSTOM_ACTIONS_RESULTS_URL` patch marker before opening a bump PR
   (upstream #265 shipped releases where the patch was missing and

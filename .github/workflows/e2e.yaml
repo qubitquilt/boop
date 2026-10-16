@@ -41,6 +41,7 @@ on:
       - 'pnpm-lock.yaml'
       - '.github/workflows/e2e.yaml'
 
+# Queue-time (BOOP-377): see `docs/agents/speed-discipline.md` — the fix is the `homelab-infra` scale-set, not this file.
 # Never let a stuck browser or dev server hold a runner slot.
 concurrency:
   group: e2e-${{ github.ref }}
