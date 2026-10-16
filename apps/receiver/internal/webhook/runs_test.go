@@ -380,6 +380,12 @@ func TestRecordStatus_HappyPath(t *testing.T) {
 	if run.Status != store.StatusSucceeded {
 		t.Errorf("status = %q, want succeeded", run.Status)
 	}
+	// The runner posts the terminal stage without ended_at, so the
+	// receiver stamps it: without this a runner-finalised run kept
+	// ended_at NULL and every UI read "not ended / no duration".
+	if run.EndedAt == nil {
+		t.Error("ended_at not stamped on a terminal status")
+	}
 }
 
 func TestRecordStatus_UnknownRunReturns202(t *testing.T) {

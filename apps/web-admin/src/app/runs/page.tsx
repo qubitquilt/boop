@@ -50,7 +50,10 @@ export default async function RunsPage(
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1280,
+        // Full-bleed like the tenant runs view: the sidebar anchors the
+        // left edge, so a centered 1280px column left a dead gap and
+        // pinched the table at wide viewports.
+        margin: 0,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-xl)",

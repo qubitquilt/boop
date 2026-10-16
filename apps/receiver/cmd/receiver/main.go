@@ -762,6 +762,16 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunGet))))
 	mux.HandleFunc("GET /api/admin/runs/{id}/logs", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunLogs))))
+	// The same-origin byte reads: the persisted log and one
+	// artifact, streamed. Registered WITHOUT enforceJSONAccept —
+	// the responses are the raw bodies, not JSON — so the admin
+	// console's file viewer and terminal can read them in-browser
+	// without the cross-origin presigned URL the browser cannot
+	// fetch.
+	mux.HandleFunc("GET /api/admin/runs/{id}/logs/raw",
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunLogsRaw)))
+	mux.HandleFunc("GET /api/admin/runs/{id}/artifacts/{artifactId}/raw",
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunArtifactRaw)))
 	// BOOP-140: the system-health aggregation the /system page
 	// reads.
 	mux.HandleFunc("GET /api/admin/system/health", enforceJSONAccept(

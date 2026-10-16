@@ -2301,6 +2301,61 @@ paths:
                 properties:
                   reason: { type: string, enum: [run_already_terminal] }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/logs/raw:
+    get:
+      tags: [admin]
+      operationId: getAdminRunLogsRaw
+      summary: |
+        The persisted log artifact's bytes, streamed same-origin.
+        The presigned URL from /api/admin/runs/{id}/logs is
+        cross-origin (RustFS serves no CORS headers), so the
+        admin console's in-browser terminal cannot fetch it; this
+        route relays the bytes through the authenticated
+        /api/admin/* surface instead. Registered without the JSON
+        Accept gate — the response is the raw log body, not JSON.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      responses:
+        "200":
+          description: The raw JSONL log body.
+          content:
+            text/plain:
+              schema: { type: string, description: The log bytes. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The run is still pending/running — no persisted log yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRunLogsConflict" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/artifacts/{artifactId}/raw:
+    get:
+      tags: [admin]
+      operationId: getAdminRunArtifactRaw
+      summary: |
+        One artifact's bytes, streamed same-origin, so the admin
+        console's file viewer and downloads do not depend on a
+        cross-origin presigned URL (see the run listing at
+        /api/admin/runs/{id} for ids). Registered without the JSON
+        Accept gate — the response is the artifact body.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+        - { name: artifactId, in: path, required: true, schema: { type: integer, format: int64 }, description: The artifact row id from the run's artifacts list. }
+      responses:
+        "200":
+          description: The artifact bytes.
+          content:
+            application/octet-stream:
+              schema: { type: string, description: The artifact bytes. }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
 components:
   securitySchemes:
     boopSession:

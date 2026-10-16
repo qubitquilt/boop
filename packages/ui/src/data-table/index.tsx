@@ -40,6 +40,14 @@ export type DataTableProps<T> = {
   onExportCsv?: (rows: T[]) => void;
   /** Whole-row click (e.g. navigate to the detail page). */
   onRowClick?: (row: T) => void;
+  /**
+   * Column the table opens sorted by. Defaults to the first column.
+   * The runs list wants newest-first (`started_at` desc), which a
+   * keyset feed cannot express through column order alone.
+   */
+  defaultSortKey?: string;
+  /** Initial direction for `defaultSortKey`. Defaults to "asc". */
+  defaultSortDir?: "asc" | "desc";
 };
 
 function cellValue<T>(col: DataTableColumn<T>, row: T): string | number | null | undefined {
@@ -60,9 +68,11 @@ export function DataTable<T>({
   csvFilename = "export.csv",
   onExportCsv,
   onRowClick,
+  defaultSortKey,
+  defaultSortDir = "asc",
 }: DataTableProps<T>) {
-  const [sortKey, setSortKey] = useState<string>(columns[0]?.key ?? "");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [sortKey, setSortKey] = useState<string>(defaultSortKey ?? columns[0]?.key ?? "");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">(defaultSortDir);
   const [page, setPage] = useState(0);
   // BOOP-128: one selection set per filter dimension; a missing
   // or empty entry means "no filter on that dimension".
