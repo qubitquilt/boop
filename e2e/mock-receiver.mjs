@@ -211,18 +211,19 @@ function tenantReportFixture(dimension) {
   const bucketEntry = (extra) => ({
     bucket_start: "2026-09-15T00:00:00Z",
     runs: 12,
-    cost_usd: 4.2,
     ...extra,
   });
   switch (dimension) {
     case "by-model":
-      return { bucket: "day", from, to, buckets: [bucketEntry({ model: "claude-3-opus" })] };
+      return { bucket: "day", from, to, buckets: [bucketEntry({ model: "claude-3-opus", cost_usd: 4.2 })] };
     case "by-skill":
-      return { bucket: "day", from, to, buckets: [bucketEntry({ skill: "deep" })] };
+      return { bucket: "day", from, to, buckets: [bucketEntry({ skill: "deep", cost_usd: 4.2 })] };
+    // ReportByUser's buckets carry no cost_usd — the by-user card's
+    // cost line reads 0, as it does against the real receiver.
     case "by-user":
       return { bucket: "day", from, to, buckets: [bucketEntry({ user_id: 4242, login: "michaelruelas" })] };
     case "by-repo":
-      return { bucket: "day", from, to, buckets: [bucketEntry({ owner: "qubitquilt", repo: "boop" })] };
+      return { bucket: "day", from, to, buckets: [bucketEntry({ owner: "qubitquilt", repo: "boop", cost_usd: 4.2 })] };
     default:
       throw new Error(`mock receiver: unknown report dimension "${dimension}"`);
   }
