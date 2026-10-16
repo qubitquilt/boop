@@ -1,0 +1,20 @@
+name: script-check
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/scripts/**'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: |
+          sudo apt-get update && sudo apt-get install -y shellcheck
+          shellcheck .github/scripts/gh-with-retry.sh .github/scripts/test-gh-with-retry.sh
+      - name: contract test
+        run: bash .github/scripts/test-gh-with-retry.sh

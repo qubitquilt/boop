@@ -169,15 +169,42 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # The transient "(HTTP 403)" emitted by `gh` when the job-scoped
-          # GITHUB_TOKEN arrives without the `contents: read` scope the
-          # workflow declares. Most often on the FIRST `gh api` call in a
-          # workflow_run-triggered job on a self-hosted runner; the
-          # recovery is downstream of the token (eventual consistency or
-          # similar) and the second attempt usually succeeds within
-          # ~10s. The retry itself, the bounds, and the failure-mode
-          # rationale live in the helper itself.
-          source .github/scripts/gh-api-with-retry.sh
+          # This step may be the run's first `gh` call; the transient
+          # "(HTTP 403)" retry, bounds, and failure-mode rationale are
+          # documented in the helper header (see .github/scripts/gh-with-retry.sh).
+          # Inline definition: this step runs before checkout.
+          gh_with_retry() {
+            local attempts=0 max=3 backoff out rc stderr_path stderr_content
+            while [ "$attempts" -lt "$max" ]; do
+              attempts=$((attempts + 1))
+              stderr_path=$(mktemp)
+              if out=$("$@" 2> "$stderr_path"); then
+                rc=0
+              else
+                rc=$?
+              fi
+              stderr_content=$(< "$stderr_path")
+              rm -f -- "$stderr_path"
+              if [ "$rc" -eq 0 ]; then
+                if [ -n "$stderr_content" ]; then
+                  printf '%s\n' "$stderr_content" >&2
+                fi
+                printf '%s\n' "$out"
+                return 0
+              fi
+              if ! printf '%s\n' "$stderr_content" | grep -qF '(HTTP 403)'; then
+                printf '%s\n' "$stderr_content" >&2
+                return "$rc"
+              fi
+              if [ "$attempts" -lt "$max" ]; then
+                backoff=$((attempts * 5))
+                echo "::warning::gh_with_retry attempt ${attempts}/${max} returned 403; backing off ${backoff}s" >&2
+                sleep "$backoff"
+              fi
+            done
+            printf '%s\n' "$stderr_content" >&2
+            return "$rc"
+          }
           # build-web-site has no sibling pair — the wait exists to
           # pair receiver+runner on the same SHA. Skip it.
           if [ "${UPSTREAM}" = "build-web-site" ]; then
@@ -218,7 +245,7 @@ jobs:
           # ever committed (the repo's largest single-commit change
           # to date is well under that).
           TOUCHED="$(
-            gh_api_with_retry gh api "/repos/${REPO}/commits/${HEAD_SHA}?per_page=100" \
+            gh_with_retry gh api "/repos/${REPO}/commits/${HEAD_SHA}?per_page=100" \
               --jq '.files[]?.filename // empty'
           )"
           if [ -z "${TOUCHED}" ]; then
@@ -256,7 +283,7 @@ jobs:
             # equals the upstream's created_at, and "<" would
             # exclude the upstream itself.
             SIBLING_OK="$(
-              gh_api_with_retry gh api "/repos/${REPO}/actions/workflows/${SIBLING}.yaml/runs?per_page=20" \
+              gh_with_retry gh api "/repos/${REPO}/actions/workflows/${SIBLING}.yaml/runs?per_page=20" \
                 --jq ".workflow_runs[] | select(.head_sha == \"${HEAD_SHA}\" and .conclusion == \"success\") | .created_at" \
                 | head -1
             )"
@@ -278,7 +305,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          source .github/scripts/gh-api-with-retry.sh
+          source .github/scripts/gh-with-retry.sh
           # Resolve the digest via the GitHub packages API rather than
           # docker buildx imagetools — the runner may not be able to
           # authenticate against ghcr.io without an explicit login,
@@ -291,7 +318,7 @@ jobs:
           # helper applies to every gh call in this step.
           for IMAGE_NAME in boop-receiver boop-runner; do
             VERSION_ID="$(
-              gh_api_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions" \
+              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions" \
                 --jq '.[] | select(.metadata.container.tags[]? == "stable") | .id' \
                 | head -1
             )"
@@ -300,7 +327,7 @@ jobs:
               exit 1
             fi
             DIGEST="$(
-              gh_api_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
+              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
                 --jq '.name'
             )"
             if [ -z "${DIGEST}" ]; then
@@ -315,14 +342,14 @@ jobs:
           # build workflow first runs on main. A hard failure here
           # would also block receiver/runner syncs in that window.
           for IMAGE_NAME in boop-web-site boop-web-tenant boop-web-admin; do
-            VERSION_ID="$(
-              gh_api_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions" \
-                --jq '.[] | select(.metadata.container.tags[]? == "stable") | .id' \
-                | head -1 || true
-            )"
+            VERSION_RAW=$(
+              gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions" \
+                --jq '.[] | select(.metadata.container.tags[]? == "stable") | .id'
+            )
+            VERSION_ID=$(printf '%s\n' "$VERSION_RAW" | head -1)
             if [ -n "${VERSION_ID}" ]; then
               DIGEST="$(
-                gh_api_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
+                gh_with_retry gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
                   --jq '.name'
               )"
               echo "${IMAGE_NAME}=${DIGEST}" >> "${GITHUB_OUTPUT}"
@@ -343,9 +370,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          source .github/scripts/gh-api-with-retry.sh
+          source .github/scripts/gh-with-retry.sh
           EXISTING_JSON="$(
-            gh_api_with_retry gh pr list --state open --json number,headRefName \
+            gh_with_retry gh pr list --state open --json number,headRefName \
               --jq '[.[] | select(.headRefName | startswith("chore/sync-image-digests-"))] | .[0] // empty'
           )"
           if [ -n "${EXISTING_JSON}" ]; then
@@ -426,7 +453,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          source .github/scripts/gh-api-with-retry.sh
+          source .github/scripts/gh-with-retry.sh
           if git diff --quiet apps/k8s/overlays/pugquilt/kustomization.yaml apps/k8s/base/config.yaml; then
             echo "No digest changes since the last sync PR; nothing to push."
             exit 0
@@ -443,7 +470,7 @@ jobs:
           git push origin "${BRANCH}"
 
           if [ "${IS_UPDATE}" = "false" ]; then
-            gh_api_with_retry gh pr create \
+            gh_with_retry gh pr create \
               --title "chore(deps): update image digests" \
               --body "Auto-generated by the sync-image-digests workflow. Squash-merge to apply; the merge commit on main will be signed by the human merger." \
               --base main \
@@ -451,7 +478,7 @@ jobs:
               --label skip-review \
               --assignee qubit-quilt-agent
 
-            CREATED_PR="$(gh_api_with_retry gh pr list --head "${BRANCH}" --json number --jq '.[0].number')"
+            CREATED_PR="$(gh_with_retry gh pr list --head "${BRANCH}" --json number --jq '.[0].number')"
             if [ -z "${CREATED_PR}" ]; then
               echo "::error::PR was not created for branch ${BRANCH}"
               exit 1
@@ -466,7 +493,7 @@ jobs:
             # needs human attention. The standard recovery is to
             # enable `enable_pull_request_auto_merge` on the main
             # branch protection.
-            if gh_api_with_retry gh pr merge "${CREATED_PR}" --auto --squash; then
+            if gh_with_retry gh pr merge "${CREATED_PR}" --auto --squash; then
               echo "Auto-merge enabled for PR #${CREATED_PR}."
             else
               echo "::error::Auto-merge not available for PR #${CREATED_PR}; needs a manual merge. Enable 'Allow auto-merge' on the main branch protection."
@@ -480,7 +507,7 @@ jobs:
             # merges. Fail loudly so the operator gets a clear
             # signal instead of having to discover the stale PR
             # by comparing the registry digest to the ConfigMap.
-            if gh_api_with_retry gh pr merge "${PR_NUMBER}" --auto --squash; then
+            if gh_with_retry gh pr merge "${PR_NUMBER}" --auto --squash; then
               echo "Auto-merge re-enabled for existing PR #${PR_NUMBER}."
             else
               echo "::error::Auto-merge not re-enabled for existing PR #${PR_NUMBER}; needs a manual merge. Enable 'Allow auto-merge' on the main branch protection."
