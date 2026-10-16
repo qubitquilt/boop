@@ -51,6 +51,7 @@ commit-sized contract).
 | 2026-10-14 | — competitive adoption, wave 1     | BOOP-298                                       | [2026-10-14-boop-298-wave-1-finding-fact-base.md](./2026-10-14-boop-298-wave-1-finding-fact-base.md)                     |
 | 2026-10-16 | — three threads, executive summary | BOOP-296, BOOP-367–375, BOOP-514–521           | [2026-10-16-executive-plan-three-threads.md](./2026-10-16-executive-plan-three-threads.md)                               |
 | 2026-10-16 | — three threads, execution plan    | BOOP-296, BOOP-331, BOOP-367–375, BOOP-514–521 | [2026-10-16-execution-plan-three-threads.md](./2026-10-16-execution-plan-three-threads.md)                               |
+| 2026-10-16 | — three threads, decision log      | BOOP-296, BOOP-331, BOOP-514–521               | [2026-10-16-decisions.md](./2026-10-16-decisions.md)                                                                     |
 
 A plan may omit the `phase-<N>` segment when it is not part of the
 numbered phase sequence — the competitive and thread plans are dated,
