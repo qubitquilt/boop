@@ -146,9 +146,7 @@ suite covered it.
 
 - Commit messages follow Conventional Commits, matching recent
   history: `fix(web-tenant):`, `ci(e2e):`, `docs:`, `chore(deps):`.
-  Scope names every surface touched; the ticket id rides the subject
-  in parens — `feat(receiver,web-admin): … (BOOP-354)`. The full
-  conventions, with examples from landed history:
+  Conventions — scopes, ticket-id placement, the review loop:
   [docs/agents/pr-discipline.md](./docs/agents/pr-discipline.md).
   The PR body template:
   [.github/PULL_REQUEST_TEMPLATE.md](./.github/PULL_REQUEST_TEMPLATE.md).
@@ -184,7 +182,7 @@ the conversation.
 - [docs/agents/change-discipline.md](./docs/agents/change-discipline.md) — read before editing
 - [docs/agents/](./docs/agents/README.md) — the agent docs index: ticket, PR, handoff, and release discipline
 - [docs/development.md](./docs/development.md) — local setup, test commands, change-impact map
-- [Kaneo BOO board](https://kaneo.qubitquilt.dev) — planned and landed work
+- [Kaneo BOOP board](https://kaneo.qubitquilt.dev) — planned and landed work
 - [docs/secrets.md](./docs/secrets.md) — credential inventory
 - [docs/operations.md](./docs/operations.md) — operator runbooks
 - [apps/cli/AGENTS.md](./apps/cli/AGENTS.md) — CLI-specific guide

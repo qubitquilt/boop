@@ -97,7 +97,7 @@ so the job installs Chromium's system libraries via
 `pnpm exec playwright install-deps` (the same `sudo apt-get` shape
 `api-drift.yaml` uses for `make`). Browsers and the pnpm store are
 cached through `actions/cache` ([CI caching](#ci-caching) below):
-exact-key restores come from the LAN cache server, and the apt step
+exact-key restores come from the CI cache server, and the apt step
 still dominates the job.
 
 **Watch for port collisions on the first runs.** The suite binds

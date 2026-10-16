@@ -220,4 +220,4 @@ and any contract or process change implied.
 
 - [competitive-landscape.md](./competitive-landscape.md) — deep-dive
   comparison against PullFrog, Open Code Review, and PR-Agent, and the
-  adoption backlog tracked on the BOO Kaneo board (epic BOOP-296).
+  adoption backlog tracked on the BOOP Kaneo board (epic BOOP-296).

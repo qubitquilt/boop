@@ -6,7 +6,7 @@
 >
 > Threads covered:
 >
-> - A: BOO-296 (competitive adoption epic, 34 build + 19 pricing) + BOO-331 pricing
+> - A: BOOP-296 (competitive adoption epic, 34 build + 19 pricing) + BOOP-331 pricing
 > - B: BOOP-367–375 (workflow redesign — durable engine, observable stages, retrigger, Jev)
 > - C: BOOP-514–521 (retro pipeline fix — scope, anchors, artifacts, clone, static pass, verdict, tiering, kill filter)
 
@@ -156,7 +156,7 @@ This sequence respects C's dependency chain, A's wave constraints (one safe para
 
 - A: Wave 0 (product decisions: D-equivalent gates for 304, 311, 312, 313, 324, 329, 330)
 - C: D1 (refuse vs degrade on unscopable base), D2 (static-analysis stage adoption), D3 (adjacent observations section), D4 (structured non-issue emission), D5 (validatorVerdict semantics — bug-fix confirmation)
-- **Output:** Decision log entries (recorded on epic BOO-296; add to board comments).
+- **Output:** Decision log entries (recorded on epic BOOP-296; add to board comments).
 
 ### Phase 1 — Prerequisite fixes + scope mechanism (C first; A starts after mechanism settled)
 
@@ -207,7 +207,7 @@ This sequence respects C's dependency chain, A's wave constraints (one safe para
 
 ## 7. Per-Ticket Reference (Every Kaneo Ticket, Every Thread)
 
-### Thread A — BOO-296 (34 build) + BOO-331 (pricing, 19)
+### Thread A — BOOP-296 (34 build) + BOOP-331 (pricing, 19)
 
 | Ticket | Wave                   | What it builds                                                 | Overlap / dependency with B/C                                    | Validation (discipline matrix)                                            |
 | ------ | ---------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -246,7 +246,7 @@ This sequence respects C's dependency chain, A's wave constraints (one safe para
 | 329    | 5/6 (Tier 3, in scope) | Review-depth tiers (Base/Plus/Apex)                            | **Conflict with B 371** — no link to stage-completion criteria   | Confirm with maintainer; link to 371 contract required before build       |
 | 330    | 6 (Tier 3, parked)     | HITL review gate / re-review with instructions                 | Parked; requires 330 gate settled                                | Not started; depends on 330 decision                                      |
 
-### Pricing epic — BOO-331 (19 tickets: 458–480, plus linked pricing work)
+### Pricing epic — BOOP-331 (19 tickets: 458–480, plus linked pricing work)
 
 | Group                  | Tickets                                     | What                                                                                        | Overlap with B / C                                                              |
 | ---------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -254,7 +254,7 @@ This sequence respects C's dependency chain, A's wave constraints (one safe para
 | Ladder / pricing model | 461, 462, 463, 464, 465, 466, 467           | Flat no-seat tiers; free/OSS; BYOK; retention; auto-fix gate; depth mapping; unit economics | **Requires B 373 (retry resilience) cost/retry contract + A 329 (depth tiers)** |
 | Integration            | 469, 471, 472, 474, 476, 477, 478, 479, 480 | Billing page; Stripe; pricing docs; landing price cards; feature flags                      | Independent; uses receiver billing surfaces                                     |
 
-**Critical gap:** No contract links BOO-331 pricing (bundled allowance, overage, BYOK unlimited) to B 373 retry (bounded retry count, fail-soft behavior, retry-state persistence). Before either lands: define retry-cost contract.
+**Critical gap:** No contract links BOOP-331 pricing (bundled allowance, overage, BYOK unlimited) to B 373 retry (bounded retry count, fail-soft behavior, retry-state persistence). Before either lands: define retry-cost contract.
 
 ---
 
@@ -411,11 +411,11 @@ This plan does not replace per-ticket exit criteria (recorded on Kaneo board). T
 | File                                                          | What it is                                                         | References                                           |
 | ------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
 | `docs/plans/README.md`                                        | Planning format and index reference                                | All plans                                            |
-| `docs/plans/2026-10-14-boop-296-competitive-adoption-plan.md` | A — competitive adoption epic execution plan                       | BOO-296, BOO-331                                     |
+| `docs/plans/2026-10-14-boop-296-competitive-adoption-plan.md` | A — competitive adoption epic execution plan                       | BOOP-296, BOOP-331                                   |
 | `docs/plans/2026-10-14-boop-298-wave-1-finding-fact-base.md`  | A — Wave 1 detailed plan                                           | BOOP-298, 316, 301, 317, 310                         |
 | `docs/plans/workflow-plan.md`                                 | B — workflow redesign design plan (source for this execution plan) | BOOP-367–375                                         |
 | `docs/plans/booppr-retro-tickets.md`                          | C — retro pipeline fix tickets + dependency map                    | BOOP-514–521                                         |
 | `docs/plans/2026-10-16-executive-plan-three-threads.md`       | Executive overview (this session's synthesis)                      | All three threads                                    |
 | `docs/plans/2026-10-16-execution-plan-three-threads.md`       | This file — full execution plan                                    | All tickets, all threads, all overlaps/misalignments |
 
-All files are durable planning objects in the repo (`docs/plans/`). They reference but do not replace Kaneo board tickets (`BOO-296`, `BOO-331`, `BOOP-297–330`, `BOOP-367–375`, `BOOP-514–521`). Exit criteria remain on the board.
+All files are durable planning objects in the repo (`docs/plans/`). They reference but do not replace Kaneo board tickets (`BOOP-296`, `BOOP-331`, `BOOP-297–330`, `BOOP-367–375`, `BOOP-514–521`). Exit criteria remain on the board.

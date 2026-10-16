@@ -110,7 +110,7 @@ stage of the chain.
 | `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                 | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
-caches moved to the in-cluster cache server (BOOP-347, see
+caches moved to the CI cache server (BOOP-347, see
 [infrastructure.md](./infrastructure.md)) and the buildkit blobs to the
 in-cluster registry, so nothing needs pruning against the 10 GiB
 GitHub repo cap anymore.
