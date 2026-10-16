@@ -812,6 +812,40 @@ const server = createServer((req, res) => {
     return;
   }
 
+  // The admin console's same-origin byte reads: the log and one
+  // artifact. The console fetches these directly (the presigned URL
+  // is cross-origin in production), so the mock serves the bytes on
+  // the /api/admin/* paths the app actually calls.
+  const rawLog = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/logs\/raw$/);
+  if (rawLog) {
+    const id = rawLog[1];
+    if (id === "run-fallback-1") {
+      res.writeHead(409, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      res.end(JSON.stringify({ reason: "run_still_running" }));
+      return;
+    }
+    const text = RAW_LOGS.get(`/mock-logs/${id}.jsonl`);
+    if (text === undefined) {
+      res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      res.end(JSON.stringify({ error: "no logs artifact" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
+    res.end(text);
+    return;
+  }
+  const rawArtifact = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/artifacts\/(\d+)\/raw$/);
+  if (rawArtifact) {
+    if (rawArtifact[1] === "run-staged-1" && rawArtifact[2] === "1") {
+      res.writeHead(200, { "content-type": "application/octet-stream", "access-control-allow-origin": "*" });
+      res.end("--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new\n");
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify({ error: "artifact not found" }));
+    return;
+  }
+
   // BOOP-139: the live run flips to terminal once its stream
   // has been served — the causal order the log viewer depends
   // on (stream `end` -> detail fetch -> artifact). Sticky: a

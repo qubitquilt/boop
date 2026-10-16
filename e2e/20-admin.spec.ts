@@ -1,6 +1,18 @@
+import type { Page } from "@playwright/test";
 import { collectPageErrors } from "./lib/console";
 import { expect, test } from "./lib/auth";
 import { SURFACES } from "./lib/surfaces";
+
+// The run detail page is tabbed. `openTab` selects a tab and waits for
+// it to become the active one, retrying through the hydration race —
+// the SSR tab button is a no-op until React attaches its onClick.
+async function openTab(page: Page, key: string) {
+  const tab = page.getByTestId(`boop-tab-${key}`);
+  await expect(async () => {
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true", { timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+}
 
 /**
  * The authenticated admin console.
@@ -163,8 +175,13 @@ test.describe("admin runs surface (BOOP-133)", () => {
       }
       await expect(page).toHaveURL(detailURL, { timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
+    // The detail is tabbed; the waterfall lives behind the Stages tab
+    // and the per-skill table behind Telemetry. Re-click through the
+    // hydration race (the SSR tab is a no-op until React attaches).
+    await openTab(page, "stages");
     await expect(page.getByTestId("stage-bar-clone")).toBeVisible();
     await expect(page.getByTestId("stage-bar-deep")).toBeVisible();
+    await openTab(page, "telemetry");
     await expect(page.getByText("Per-skill spend")).toBeVisible();
   });
 
@@ -174,17 +191,19 @@ test.describe("admin runs surface (BOOP-133)", () => {
   }) => {
     const errors = collectPageErrors(page);
     await admin.open("/runs/run-legacy-1");
+    await openTab(page, "stages");
     await expect(
       page.getByText("No stage rows recorded for this run."),
     ).toBeVisible();
+    await openTab(page, "artifacts");
     await expect(
-      page.getByText("No artifacts recorded for this run."),
+      page.getByText("This run recorded no artifacts."),
     ).toBeVisible();
     await expect(page.getByTestId("stale-heartbeat")).toHaveCount(0);
-    // A legacy run has no persisted log artifact, so its logs presign
-    // 404s by design (BOOP-137) and Chrome logs that as a console
-    // error. The error arrives asynchronously, so tolerate exactly
-    // that message; any other console error still fails the test.
+    // The Log tab is not opened here, so the legacy run's missing log
+    // artifact is never requested. Tolerate a 404 anyway (defensive —
+    // any 404 a future edit provokes is exactly the by-design missing
+    // artifact), and fail on every other console error.
     const unexpected = errors.filter(
       (e) => !/Failed to load resource.*404/.test(e),
     );
@@ -201,6 +220,7 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
   }) => {
     const errors = collectPageErrors(page);
     await admin.open("/runs/run-staged-1");
+    await openTab(page, "log");
     const logBox = page.getByTestId("log-lines");
     await expect(logBox).toBeVisible();
     await expect(logBox).toContainText("minted installation token");
@@ -220,6 +240,7 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
   }) => {
     const errors = collectPageErrors(page);
     await admin.open("/runs/run-live-1");
+    await openTab(page, "log");
     // The stream's `end` event flips to the artifact path
     // without a manual reload; the poll-fallback mode would
     // mean the SSE path failed.
@@ -247,6 +268,7 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
     // as a console error (the browser logs the failed fetch);
     // the assert is the fallback UI, not console silence.
     await admin.open("/runs/run-fallback-1");
+    await openTab(page, "log");
     await expect(page.getByTestId("log-fallback")).toBeVisible({ timeout: 15_000 });
   });
 });
