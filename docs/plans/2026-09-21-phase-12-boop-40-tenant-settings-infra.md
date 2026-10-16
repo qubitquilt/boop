@@ -72,15 +72,16 @@ D4 — Secrets (receiver, load-bearing): store migration v16
 `tenant_secrets` (`tenant_id`, `kind` PK, `enc` BLOB —
 reusing `internal/kms` envelope, `fingerprint`,
 `rotated_at`, `updated_by`). New endpoints:
+
 - `GET /api/tenants/{id}/secrets` → fingerprints + stamps
   only (never bytes).
 - `PUT /api/tenants/{id}/secrets/{kind}` → encrypt + store,
   audit `secret.update`, return the new fingerprint.
-`kind: openrouter` first. `submitJob` decrypts the tenant's
-OpenRouter key when present and sets
-`BOOP_OPENROUTER_API_KEY` on the Job; the platform key
-stays the fallback. Rotation: the client generates a random
-suggestion locally (no endpoint).
+  `kind: openrouter` first. `submitJob` decrypts the tenant's
+  OpenRouter key when present and sets
+  `BOOP_OPENROUTER_API_KEY` on the Job; the platform key
+  stays the fallback. Rotation: the client generates a random
+  suggestion locally (no endpoint).
 
 D5 — Secrets screen: `<SecretInput>` (BOOP-35) with
 fingerprint + rotation stamp, replace flow → PUT, GitHub

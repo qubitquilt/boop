@@ -186,17 +186,17 @@ wordmark.
 
 ## Where each state ships
 
-| State | Landing | Tenant app | Admin app |
-|---|---|---|---|
-| hero | hero photo card | login card | login card |
-| wag | — | save success, first-run toast | — |
-| sniff | — | loading, in-flight run | provisioning |
-| ears-down | — | failed run, page error | failed provisioning, 403 |
-| peek | CTA band 🐾 chip | empty runs/PRs/invoices | empty tenants list |
-| paw-shake | — | onboarding done, invite sent | tenant created |
-| sleep | — | daily-cap notice | paused tenant |
-| point | — | "add a repo" checklist | — |
-| magnify | — | run detail (in-flight) | metrics empty range |
+| State     | Landing          | Tenant app                    | Admin app                |
+| --------- | ---------------- | ----------------------------- | ------------------------ |
+| hero      | hero photo card  | login card                    | login card               |
+| wag       | —                | save success, first-run toast | —                        |
+| sniff     | —                | loading, in-flight run        | provisioning             |
+| ears-down | —                | failed run, page error        | failed provisioning, 403 |
+| peek      | CTA band 🐾 chip | empty runs/PRs/invoices       | empty tenants list       |
+| paw-shake | —                | onboarding done, invite sent  | tenant created           |
+| sleep     | —                | daily-cap notice              | paused tenant            |
+| point     | —                | "add a repo" checklist        | —                        |
+| magnify   | —                | run detail (in-flight)        | metrics empty range      |
 
 The apps carry the square `boop-mark.png`, not these JPEGs — see
 [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug). The

@@ -64,7 +64,7 @@ Highlights:
 
 1. **Read the diff.** Identify every file changed and the lines added or
    modified. Note base + head SHAs; line numbers in the output refer to
-   the file *after* the diff is applied (right-hand side of GitHub's
+   the file _after_ the diff is applied (right-hand side of GitHub's
    diff view).
 2. **Walk the dispatched skills.** Each dispatched skill applies its
    checklist to the diff and captures findings with the tier
@@ -72,7 +72,7 @@ Highlights:
 3. **Synthesize.** Deduplicate across skills. Calibrate tier. Prune to
    3-8 inline comments. Number globally in tier order.
 4. **Output.** Emit the `=== SUMMARY === … === INLINE COMMENTS === …
-   === END ===` block.
+=== END ===` block.
 
 In the multi-skill pipeline the orchestrator runs as the
 **narrator** at the end (the SKILL.md you see is post-QUB-95).
@@ -129,7 +129,7 @@ human-in-the-loop edit. The voice contract enforces:
   opener. Never in inline comment bodies, never stacked, never on a
   one-line summary where it would be noise. When `BOOP_PERSONA_JSON`
   is set, a tenant persona document (`{name, voice, signature,
-  vocabulary, sample_lines}`) replaces the mounted persona.md in the
+vocabulary, sample_lines}`) replaces the mounted persona.md in the
   narrator's persona block.
 
 ### Polish (delegated to the runner's STE polisher)
@@ -146,12 +146,12 @@ via `BOOP_STE_MAX_DRIFT`).
 
 ### Tier definitions
 
-| Tier | Emoji | Criteria |
-|---|---|---|
-| 🔴 Blocking | Bug | Correctness bug, silent failure, security issue, missing test for a real failure mode, or a silent fallback that returns the same value as the pre-fix path. **Survives an honest "I disagree."** |
-| 🟡 Follow-up | Follow-up | Meaningful coupling, missing error path, mis-shaped test fixture, coupled invariant not asserted anywhere. Worth addressing soon. |
-| 🟢 Optional | Optional | Naming preference, minor cleanup, low-urgency improvement. The author may legitimately ignore these. |
-| 💬 Inquiry | Question | Genuine question about intent. No code change required to answer. The opener is "Curious if intentional:", "Quick question:", or "Was this deliberate?" |
+| Tier         | Emoji     | Criteria                                                                                                                                                                                          |
+| ------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🔴 Blocking  | Bug       | Correctness bug, silent failure, security issue, missing test for a real failure mode, or a silent fallback that returns the same value as the pre-fix path. **Survives an honest "I disagree."** |
+| 🟡 Follow-up | Follow-up | Meaningful coupling, missing error path, mis-shaped test fixture, coupled invariant not asserted anywhere. Worth addressing soon.                                                                 |
+| 🟢 Optional  | Optional  | Naming preference, minor cleanup, low-urgency improvement. The author may legitimately ignore these.                                                                                              |
+| 💬 Inquiry   | Question  | Genuine question about intent. No code change required to answer. The opener is "Curious if intentional:", "Quick question:", or "Was this deliberate?"                                           |
 
 > **Reserve Blocking for findings that would survive an honest "I
 > disagree."** Optional means "consider this"; Blocking means "I think
@@ -161,12 +161,12 @@ via `BOOP_STE_MAX_DRIFT`).
 
 ### ID scheme
 
-| Prefix | Tier | Example |
-|---|---|---|
-| `B-N` | 🔴 Blocking | `B1`, `B2` |
-| `F-N` | 🟡 Follow-up | `F1`, `F2` |
-| `O-N` | 🟢 Optional | `O1`, `O2` |
-| `Q-N` | 💬 Inquiry | `Q1`, `Q2` |
+| Prefix | Tier         | Example    |
+| ------ | ------------ | ---------- |
+| `B-N`  | 🔴 Blocking  | `B1`, `B2` |
+| `F-N`  | 🟡 Follow-up | `F1`, `F2` |
+| `O-N`  | 🟢 Optional  | `O1`, `O2` |
+| `Q-N`  | 💬 Inquiry   | `Q1`, `Q2` |
 
 Numbered **globally** across the whole audit, in tier order, regardless
 of which lens produced the finding. The author can write `fix B1` in a
@@ -182,12 +182,12 @@ the merge-readiness signal.]
 
 ## Findings
 
-| ID    | Tier          | File : Line     | Summary            |
-|-------|---------------|-----------------|--------------------|
-| B1    | 🔴 Blocking    | `src/foo.ts:42` | Off-by-one         |
-| F1    | 🟡 Follow-up   | `src/bar.ts:88` | Coupled invariant  |
-| O1    | 🟢 Optional    | `src/baz.ts:14` | `d` → `document`   |
-| Q1    | 💬 Inquiry     | `src/qux.ts:7`  | Intent check on the catch branch |
+| ID  | Tier         | File : Line     | Summary                          |
+| --- | ------------ | --------------- | -------------------------------- |
+| B1  | 🔴 Blocking  | `src/foo.ts:42` | Off-by-one                       |
+| F1  | 🟡 Follow-up | `src/bar.ts:88` | Coupled invariant                |
+| O1  | 🟢 Optional  | `src/baz.ts:14` | `d` → `document`                 |
+| Q1  | 💬 Inquiry   | `src/qux.ts:7`  | Intent check on the catch branch |
 
 ## Inline comments
 
@@ -225,7 +225,7 @@ One per line. `ID` is the finding's ID from the Findings table
 prefers it (`parser.ts` tries the id-prefixed shape first); the
 legacy `path/to/file.ext:LINE: <body>` form is still accepted for
 older models. `LINE` is a positive
-integer referring to the file *after* the diff is applied.
+integer referring to the file _after_ the diff is applied.
 
 ## The skill catalog
 
@@ -265,55 +265,56 @@ inherited temperature.
 **Correctness bucket** (drives the status-comment "Correctness /
 safety / surface area review" row):
 
-| Skill | Effort | Focus |
-|---|---|---|
-| `scenario-walk` | 3 | One realistic end-to-end trace: inputs → output → failure modes |
-| `threading-cancellation` | 3 | Unbounded waits, blocking shutdown, missing cancellation, races |
-| `coupled-invariants` | 2 | Invariants no single function verifies, no test asserts |
-| `coupled-constants` | 2 | Magic-number dependency graphs, unbound cross-module fields |
-| `silent-fallbacks` | 2 | Fallbacks that re-introduce the pre-fix bug shape (Blocking by default) |
-| `unhandled-failures` | 2 | Async without handling, swallowed errors, fire-and-forget |
-| `assertion-intent` | 2 | "Would this test still pass if the fix were reverted?" |
-| `test-gap-taxonomy` | 2 | Missing / Mis-shaped / Weak-boundary coverage gaps |
-| `composition-tests` | 2 | Pipeline + invariant tests the unit tests cannot cover |
-| `regex-literals` | 1 | Greedy/lazy mistakes, missing flags, unbalanced groups |
-| `error-categorization` | 1 | Wrong status codes for known conditions |
-| `error-info-hygiene` | 1 | Stack traces / internals leaked; actionable messages |
-| `recovery-resilience` | 1 | Retries, circuit breakers, SIGTERM handling |
-| `conditional-test-absence` | 1 | importorskip / skipif / todo gates hiding unverified paths |
+| Skill                      | Effort | Focus                                                                   |
+| -------------------------- | ------ | ----------------------------------------------------------------------- |
+| `scenario-walk`            | 3      | One realistic end-to-end trace: inputs → output → failure modes         |
+| `threading-cancellation`   | 3      | Unbounded waits, blocking shutdown, missing cancellation, races         |
+| `coupled-invariants`       | 2      | Invariants no single function verifies, no test asserts                 |
+| `coupled-constants`        | 2      | Magic-number dependency graphs, unbound cross-module fields             |
+| `silent-fallbacks`         | 2      | Fallbacks that re-introduce the pre-fix bug shape (Blocking by default) |
+| `unhandled-failures`       | 2      | Async without handling, swallowed errors, fire-and-forget               |
+| `assertion-intent`         | 2      | "Would this test still pass if the fix were reverted?"                  |
+| `test-gap-taxonomy`        | 2      | Missing / Mis-shaped / Weak-boundary coverage gaps                      |
+| `composition-tests`        | 2      | Pipeline + invariant tests the unit tests cannot cover                  |
+| `regex-literals`           | 1      | Greedy/lazy mistakes, missing flags, unbalanced groups                  |
+| `error-categorization`     | 1      | Wrong status codes for known conditions                                 |
+| `error-info-hygiene`       | 1      | Stack traces / internals leaked; actionable messages                    |
+| `recovery-resilience`      | 1      | Retries, circuit breakers, SIGTERM handling                             |
+| `conditional-test-absence` | 1      | importorskip / skipif / todo gates hiding unverified paths              |
 
 **Pattern bucket** (drives the "Pattern + hierarchy check" row):
 
-| Skill | Effort | Focus |
-|---|---|---|
-| `api-surface` | 2 | Naming, shape, and surface-area choices a consumer would trip on |
-| `dependency-testability` | 2 | `new` in business logic, concrete imports, DI consistency |
-| `infra-boundaries` | 2 | Vendor calls leaking into business logic |
-| `cross-module-coupling` | 2 | Internals reach-in, raw ORM models to the edge |
-| `factory-closure-capture` | 2 | Captured values silently shadowing forwarded arguments |
-| `mixed-responsibilities` | 2 | Modules doing "X and Y" |
-| `complexity-hotspots` | 2 | Complexity flagged only where it obscures intent or hides bugs |
-| `conditional-dispatch` | 1 | Switch-on-type dispatch whose growth costs multiple files |
-| `substitutability` | 1 | Behavior-changing overrides, instanceof workarounds |
-| `module-cohesion` | 1 | Grab-bag modules; cohesion of the changed file |
-| `naming-clarity` | 1 | Names that fail to communicate intent (misread-framed) |
-| `naming-consistency` | 1 | Case mixing, domain-term drift, abbreviation inconsistency |
-| `magic-values` | 1 | Unexplained literals where a named constant would carry intent |
-| `clarity-patterns` | 1 | Boolean tangles, nested ternaries, what-vs-why comments, signatures |
+| Skill                     | Effort | Focus                                                               |
+| ------------------------- | ------ | ------------------------------------------------------------------- |
+| `api-surface`             | 2      | Naming, shape, and surface-area choices a consumer would trip on    |
+| `dependency-testability`  | 2      | `new` in business logic, concrete imports, DI consistency           |
+| `infra-boundaries`        | 2      | Vendor calls leaking into business logic                            |
+| `cross-module-coupling`   | 2      | Internals reach-in, raw ORM models to the edge                      |
+| `factory-closure-capture` | 2      | Captured values silently shadowing forwarded arguments              |
+| `mixed-responsibilities`  | 2      | Modules doing "X and Y"                                             |
+| `complexity-hotspots`     | 2      | Complexity flagged only where it obscures intent or hides bugs      |
+| `conditional-dispatch`    | 1      | Switch-on-type dispatch whose growth costs multiple files           |
+| `substitutability`        | 1      | Behavior-changing overrides, instanceof workarounds                 |
+| `module-cohesion`         | 1      | Grab-bag modules; cohesion of the changed file                      |
+| `naming-clarity`          | 1      | Names that fail to communicate intent (misread-framed)              |
+| `naming-consistency`      | 1      | Case mixing, domain-term drift, abbreviation inconsistency          |
+| `magic-values`            | 1      | Unexplained literals where a named constant would carry intent      |
+| `clarity-patterns`        | 1      | Boolean tangles, nested ternaries, what-vs-why comments, signatures |
 
 The concerns of the retired broad lenses map onto the catalog:
 code-quality → `complexity-hotspots` + `module-cohesion`;
 design-pattern → `conditional-dispatch` + `cross-module-coupling` +
 `factory-closure-capture` + `infra-boundaries`; error-handling →
 `unhandled-failures` + `error-categorization` + `error-info-hygiene`
-+ `threading-cancellation` + `recovery-resilience`; readability →
-`naming-clarity` + `naming-consistency` + `magic-values` +
-`clarity-patterns`; SOLID → `mixed-responsibilities` +
-`substitutability` + `dependency-testability`; test-quality →
-`assertion-intent` + `test-gap-taxonomy` + `composition-tests` +
-`conditional-test-absence`; deep → `scenario-walk` +
-`coupled-invariants` + `coupled-constants` + `silent-fallbacks` +
-`regex-literals`.
+
+- `threading-cancellation` + `recovery-resilience`; readability →
+  `naming-clarity` + `naming-consistency` + `magic-values` +
+  `clarity-patterns`; SOLID → `mixed-responsibilities` +
+  `substitutability` + `dependency-testability`; test-quality →
+  `assertion-intent` + `test-gap-taxonomy` + `composition-tests` +
+  `conditional-test-absence`; deep → `scenario-walk` +
+  `coupled-invariants` + `coupled-constants` + `silent-fallbacks` +
+  `regex-literals`.
 
 ## Editing the skill
 

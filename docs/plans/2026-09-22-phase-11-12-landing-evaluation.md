@@ -16,17 +16,17 @@ re-verifies the code-level claims only.
 
 ## Verdict table
 
-| Ticket | Landed | Plan followed | Deviations |
-|---|---|---|---|
-| 279 admin SSO + tenants list | ✓ | D1–D8 all honored | none beyond the pre-flagged ones |
-| 286 admin tenant detail | ✓ | D1–D6 with rework on two | offboard: direct deletes + 409 drain, no cleanup Job; override badges audit-derived |
-| 287 platform views + flags | ✓ | D1–D9 all honored | none; 287f deferred as planned |
-| 280 tenant auth + home + runs | ✓ | D1–D7 all honored | none |
-| 281 run detail | ✓ | D1–D6 honored | +Boop-review fix (run response fields) |
-| 282 settings config | ✓ | D1–D7 honored | skills catalog from `skillvolumes_gen.go` |
-| 283 settings infra | ✓ | D1–D6 honored | tenant_secrets = v19 (renumbered, not v16) |
-| 284 settings mgmt + audit | ✓ | D1–D6 honored | invite lookup via the tenant's App installation |
-| 285 reports + PRs + billing | ✓ | D1–D5 honored | none |
+| Ticket                        | Landed | Plan followed            | Deviations                                                                          |
+| ----------------------------- | ------ | ------------------------ | ----------------------------------------------------------------------------------- |
+| 279 admin SSO + tenants list  | ✓      | D1–D8 all honored        | none beyond the pre-flagged ones                                                    |
+| 286 admin tenant detail       | ✓      | D1–D6 with rework on two | offboard: direct deletes + 409 drain, no cleanup Job; override badges audit-derived |
+| 287 platform views + flags    | ✓      | D1–D9 all honored        | none; 287f deferred as planned                                                      |
+| 280 tenant auth + home + runs | ✓      | D1–D7 all honored        | none                                                                                |
+| 281 run detail                | ✓      | D1–D6 honored            | +Boop-review fix (run response fields)                                              |
+| 282 settings config           | ✓      | D1–D7 honored            | skills catalog from `skillvolumes_gen.go`                                           |
+| 283 settings infra            | ✓      | D1–D6 honored            | tenant_secrets = v19 (renumbered, not v16)                                          |
+| 284 settings mgmt + audit     | ✓      | D1–D6 honored            | invite lookup via the tenant's App installation                                     |
+| 285 reports + PRs + billing   | ✓      | D1–D5 honored            | none                                                                                |
 
 ## Per-ticket detail
 
@@ -176,8 +176,7 @@ with the invoices empty-state and Stripe stub (D5).
 
 ## Wave-level findings
 
-1. **Landing order inverted.** The admin wave (279, 286,
-   287) merged before the tenant wave (280–285) — the
+1. **Landing order inverted.** The admin wave (279, 286, 287) merged before the tenant wave (280–285) — the
    stack's 279 → 280–285 → 286/287 order didn't hold. It
    cost nothing: 286/287's receiver work was
    self-contained, and the only casualty was 286's

@@ -1,4 +1,5 @@
 # PR Review: dependabot bumps #248 and #250
+
 **Date:** 2026-09-21
 **Files reviewed:** 4 files (+10 -8 across both PRs)
 
@@ -18,10 +19,10 @@ a types-only patch bump. **Verdict: both approved and merged (squash) on 2026-09
 
 ## Priority Issue Table
 
-| ID | Tier | File : Line | Summary | Decide |
-|----|------|-------------|---------|--------|
-| RD-001 | 🟢 Optional | `apps/runner/bun.lock:16` | bun.lock manifest block lagged package.json until this cycle's refresh | Fixed in bump PR |
-| OPS-001 | 🟡 Follow-up | `apps/runner/Dockerfile:105` | Runtime node is pinned 22.21.1 while `@types/node` is 26.x — types run ahead of the image runtime by design; bumping the ARG needs the bom.json/sha256 flow | Defer (ticket) |
+| ID      | Tier         | File : Line                  | Summary                                                                                                                                                     | Decide           |
+| ------- | ------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| RD-001  | 🟢 Optional  | `apps/runner/bun.lock:16`    | bun.lock manifest block lagged package.json until this cycle's refresh                                                                                      | Fixed in bump PR |
+| OPS-001 | 🟡 Follow-up | `apps/runner/Dockerfile:105` | Runtime node is pinned 22.21.1 while `@types/node` is 26.x — types run ahead of the image runtime by design; bumping the ARG needs the bom.json/sha256 flow | Defer (ticket)   |
 
 ---
 

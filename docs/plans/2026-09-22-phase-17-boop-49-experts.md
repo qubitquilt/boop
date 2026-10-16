@@ -59,7 +59,7 @@ authored new only if the catalog lacks one.
   `pickExperts` (two-source dispatch: env overrides then
   classification rank) — the functions 292f reworks.
 - Tier vocabulary: BOOP-26's `solo | power_solo | team |
-  enterprise` via `PlanSpec`.
+enterprise` via `PlanSpec`.
 
 ## Decisions
 

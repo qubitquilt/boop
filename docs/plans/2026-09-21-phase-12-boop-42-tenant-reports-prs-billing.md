@@ -34,7 +34,7 @@ page shows plan + usage.
   (`TrackedPRReviewStatus`: none, in_flight, reviewed,
   skipped, failed), mine, triggered_by, from, to, limit,
   cursor) and `triggerOnDemandReview` (`POST
-  .../prs/{owner}/{repo}/{number}/review` →
+.../prs/{owner}/{repo}/{number}/review` →
   `OnDemandReviewResponse {run_id, status}`) is landed
   with the rate-limit-after-validation ordering (BOOP-31).
 - Tenant billing: `getTenantSummary` (plan +

@@ -35,20 +35,20 @@ Body is read up to 1 MiB (`1<<20`); over that → 411.
 
 ## Accepted events
 
-| Event | Action filter | Effect |
-|---|---|---|
-| `pull_request` | `opened` | Submit a Job, post 🐾 |
-| `pull_request` | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-162) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
-| `pull_request` | any other (`reopened`, plain `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …) | Ack `ignored`, no Job (but the PR row is still upserted — see below) |
-| `issue_comment` | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar | Submit a Job, react 👀 (QUB-114 reaction mode); no status comment |
-| `issue_comment` | `created` on a plain issue | Ack `ignored` |
-| `issue_comment` | `created` from a sender matching `BOT_LOGIN` (when set) | Ack `ignored` (self-mention) |
-| `issue_comment` | `created` on a PR but body does not match the request grammar | Ack `ignored` |
-| `issue_comment` | any action other than `created` | Ack `ignored` |
-| `installation` | `created` / `updated` (BOOP-23) | Onboard/refresh the tenant: upsert tenant row (KMS-encrypted credentials), run `OnboardTenantRepo`, upsert the installer's admin membership; `created` only sets the 24h `X-Boop-Session-Setup` JWT (`installation.go:291`) |
-| `installation` | `deleted`/`suspend`/`unsuspend` | Ack `ignored` (not onboarding flows) |
-| `installation_repositories` | `added`/`removed` | Sync repos: `OnboardTenantRepo` per added repo (PVC + Lease + init Job), tenant-repo row removed for removed repos |
-| anything else | — | Ack `ignored` (logged at debug) |
+| Event                       | Action filter                                                                                                                                                                                                             | Effect                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pull_request`              | `opened`                                                                                                                                                                                                                  | Submit a Job, post 🐾                                                                                                                                                                                                                                                                                                                                                                        |
+| `pull_request`              | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-162) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
+| `pull_request`              | any other (`reopened`, plain `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …)                                                  | Ack `ignored`, no Job (but the PR row is still upserted — see below)                                                                                                                                                                                                                                                                                                                         |
+| `issue_comment`             | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar                                                                                                                                   | Submit a Job, react 👀 (QUB-114 reaction mode); no status comment                                                                                                                                                                                                                                                                                                                            |
+| `issue_comment`             | `created` on a plain issue                                                                                                                                                                                                | Ack `ignored`                                                                                                                                                                                                                                                                                                                                                                                |
+| `issue_comment`             | `created` from a sender matching `BOT_LOGIN` (when set)                                                                                                                                                                   | Ack `ignored` (self-mention)                                                                                                                                                                                                                                                                                                                                                                 |
+| `issue_comment`             | `created` on a PR but body does not match the request grammar                                                                                                                                                             | Ack `ignored`                                                                                                                                                                                                                                                                                                                                                                                |
+| `issue_comment`             | any action other than `created`                                                                                                                                                                                           | Ack `ignored`                                                                                                                                                                                                                                                                                                                                                                                |
+| `installation`              | `created` / `updated` (BOOP-23)                                                                                                                                                                                           | Onboard/refresh the tenant: upsert tenant row (KMS-encrypted credentials), run `OnboardTenantRepo`, upsert the installer's admin membership; `created` only sets the 24h `X-Boop-Session-Setup` JWT (`installation.go:291`)                                                                                                                                                                  |
+| `installation`              | `deleted`/`suspend`/`unsuspend`                                                                                                                                                                                           | Ack `ignored` (not onboarding flows)                                                                                                                                                                                                                                                                                                                                                         |
+| `installation_repositories` | `added`/`removed`                                                                                                                                                                                                         | Sync repos: `OnboardTenantRepo` per added repo (PVC + Lease + init Job), tenant-repo row removed for removed repos                                                                                                                                                                                                                                                                           |
+| anything else               | —                                                                                                                                                                                                                         | Ack `ignored` (logged at debug)                                                                                                                                                                                                                                                                                                                                                              |
 
 ## Receiver-side behavior notes
 
@@ -155,12 +155,12 @@ Sanitized to `[a-z0-9-]`; owner / repo lowercased. Examples:
 The K8s API is the source of truth for "is there already a run for this
 head":
 
-| Existing Job | Action |
-|---|---|
-| missing | Submit a new Job. |
-| active | Ack `duplicate`. No new Job, no new status comment, no reaction. |
-| succeeded | Ack `duplicate`. For `issue_comment` triggers, post a short "Already sniffed `<sha>`" reply. For `pull_request` triggers, no PR reply (the run already produced one). |
-| failed | Delete the failed Job (background propagation), submit a new one. |
+| Existing Job | Action                                                                                                                                                                |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| missing      | Submit a new Job.                                                                                                                                                     |
+| active       | Ack `duplicate`. No new Job, no new status comment, no reaction.                                                                                                      |
+| succeeded    | Ack `duplicate`. For `issue_comment` triggers, post a short "Already sniffed `<sha>`" reply. For `pull_request` triggers, no PR reply (the run already produced one). |
+| failed       | Delete the failed Job (background propagation), submit a new one.                                                                                                     |
 
 This runs **before** any external side effect (status comment,
 reaction, PR reply) so a duplicate delivery cannot leave stranded
@@ -189,14 +189,14 @@ modifies the header (label, trigger attribution, commit).
 
 Stages and emojis (must match across receiver and runner):
 
-| Stage | Emoji | Short label | Source of body |
-|---|---|---|---|
-| (header) | 🐾 | `🐾 Boop's on the case!` | receiver `renderStatusBody(StatusInitial, …)` — the initial header the runner appends the timeline below |
-| `auth` | 🤝 | `🤝 paw-shaken in` | receiver `renderStatusBody(StatusAuth, …)` (PATCH replaces header status line) |
-| `clone` | 🥎 | `🥎 fetched` | receiver `renderStatusBody(StatusClone, …)` |
-| `review` | 👃 | `👃 sniffing` | receiver `renderStatusBody(StatusReview, …)` |
-| `done` | 🦴 | `🦴 bone delivered` | runner `STATUS.done` (PATCH after summary posted) |
-| `failed` | ❌ | `❌ lost the bone` | runner `STATUS.failed` (with a `<details>` block carrying the error tail) |
+| Stage    | Emoji | Short label              | Source of body                                                                                           |
+| -------- | ----- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| (header) | 🐾    | `🐾 Boop's on the case!` | receiver `renderStatusBody(StatusInitial, …)` — the initial header the runner appends the timeline below |
+| `auth`   | 🤝    | `🤝 paw-shaken in`       | receiver `renderStatusBody(StatusAuth, …)` (PATCH replaces header status line)                           |
+| `clone`  | 🥎    | `🥎 fetched`             | receiver `renderStatusBody(StatusClone, …)`                                                              |
+| `review` | 👃    | `👃 sniffing`            | receiver `renderStatusBody(StatusReview, …)`                                                             |
+| `done`   | 🦴    | `🦴 bone delivered`      | runner `STATUS.done` (PATCH after summary posted)                                                        |
+| `failed` | ❌    | `❌ lost the bone`       | runner `STATUS.failed` (with a `<details>` block carrying the error tail)                                |
 
 The receiver's `StatusInitial` is the body the comment is created with
 (no timeline yet). The runner's first PATCH (`auth`) appends
@@ -218,9 +218,9 @@ adds a single terminal reaction on the trigger comment when the
 review finishes:
 
 | Run result | Final reaction | Resulting transition |
-|---|---|---|
-| succeeded | 🎉 | 👀 → 🎉 |
-| failed | 👎 | 👀 → 👎 |
+| ---------- | -------------- | -------------------- |
+| succeeded  | 🎉             | 👀 → 🎉              |
+| failed     | 👎             | 👀 → 👎              |
 
 The author's view is one reaction change, one notification. No
 PATCH loop on a status comment that never existed. Pull-request
@@ -240,12 +240,12 @@ above unchanged.
 The number is passed to the runner as `BOOP_REVIEW_NUMBER` and used for
 the summary comment's H2 header:
 
-| n | Header |
-|---|---|
-| 0, 1, undefined, null | `## 🐾 Boop's review` |
-| 2 | `## 🐾 Boop's re-review #2` |
-| 3 | `## 🐾 Boop's re-review #3` |
-| 10 | `## 🐾 Boop's re-review #10` |
+| n                     | Header                       |
+| --------------------- | ---------------------------- |
+| 0, 1, undefined, null | `## 🐾 Boop's review`        |
+| 2                     | `## 🐾 Boop's re-review #2`  |
+| 3                     | `## 🐾 Boop's re-review #3`  |
+| 10                    | `## 🐾 Boop's re-review #10` |
 
 Format is identical on both sides
 (`apps/receiver/internal/github/client.go` `ReviewSummaryHeader` and
@@ -289,7 +289,7 @@ single failure does not block the rest. Failures are logged per inline.
 
 The skill instructs the model to:
 
-- Use line numbers that refer to the file *after* the diff is applied.
+- Use line numbers that refer to the file _after_ the diff is applied.
 - Only comment on lines that were added or modified in the PR.
 - Output 3-8 inline comments; prune beyond that.
 
@@ -325,7 +325,7 @@ Rules:
   ignored.
 - If the structured block is missing, the runner falls back to the
   whole stdout as the summary (so a malformed output still produces
-  *something*).
+  _something_).
 - ANSI escape sequences are stripped before parsing.
 
 ## Self-mention handling

@@ -15,10 +15,10 @@
 
 ## Roles
 
-| Role | Can |
-|---|---|
-| `member` | read everything; submit feedback; trigger "Review now" |
-| `admin` | everything member can + settings write, members, repos, secrets, billing portal |
+| Role     | Can                                                                             |
+| -------- | ------------------------------------------------------------------------------- |
+| `member` | read everything; submit feedback; trigger "Review now"                          |
+| `admin`  | everything member can + settings write, members, repos, secrets, billing portal |
 
 `<RoleGate>` hides admin-only nav items from members entirely (no
 disabled-menu teasing).
@@ -107,7 +107,7 @@ The 30-second answer to "is Boop working, and what happened lately."
   complete (see [signup §step 6](./signup.md#step-6--landing-on-tslughome)).
 - **Empty state (no runs yet):** 🐾 "No reviews yet. Open a PR in an
   installed repo — Boop posts in one to three minutes." + `Open
-  GitHub` button.
+GitHub` button.
 
 ## `/t/<slug>/runs`
 
@@ -132,14 +132,14 @@ The deepest screen. Header + six tabs (BOOP-38).
 `code`, started→ended, and a `Rerun` ghost button (confirm modal;
 rate-limited reply explains the daily cap when hit).
 
-| Tab | Content |
-|---|---|
-| **Summary** | `<ReviewSummary>` rendering Boop's posted summary, + a `View on GitHub` link. Below: the `<Timeline>` of the run's stages with per-stage durations. |
-| **Findings** | Table of every finding: tier (`<FindingRow>`), lens, `path:line` (link to the inline comment on GitHub), rationale, status badge (`posted` / `rejected` / `filtered`). Rejected rows show the kill-filter reason on expand. |
-| **Telemetry** | Per-stage table: stage, model, prompt/completion tokens, cost, cache-hit %. STE polish panel: iterations + final drift count. |
-| **Artifacts** | Table: kind, size, sha256 (mono, truncated), `Download` — mints a 5-minute presigned URL on click. |
-| **Feedback** | Existing feedback list (rating, category, comment, finding chips, author, time) + `<FeedbackForm>`. Submit appends without reload. |
-| **History** | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs. |
+| Tab           | Content                                                                                                                                                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Summary**   | `<ReviewSummary>` rendering Boop's posted summary, + a `View on GitHub` link. Below: the `<Timeline>` of the run's stages with per-stage durations.                                                                         |
+| **Findings**  | Table of every finding: tier (`<FindingRow>`), lens, `path:line` (link to the inline comment on GitHub), rationale, status badge (`posted` / `rejected` / `filtered`). Rejected rows show the kill-filter reason on expand. |
+| **Telemetry** | Per-stage table: stage, model, prompt/completion tokens, cost, cache-hit %. STE polish panel: iterations + final drift count.                                                                                               |
+| **Artifacts** | Table: kind, size, sha256 (mono, truncated), `Download` — mints a 5-minute presigned URL on click.                                                                                                                          |
+| **Feedback**  | Existing feedback list (rating, category, comment, finding chips, author, time) + `<FeedbackForm>`. Submit appends without reload.                                                                                          |
+| **History**   | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs.                                                                                                                                        |
 
 - **Failed run:** the summary tab leads with the error tail in a
   sunken well (`--boop-bg` inside a bordered `--boop-surface`) +
@@ -271,14 +271,14 @@ organization keeps at least one admin."
 
 ## Cross-cutting states
 
-| State | Pattern |
-|---|---|
-| Loading (page) | skeleton of the page's own shape — never a bare spinner |
-| Loading (action) | button spinner + label stays; no double-submit |
-| Error (page) | `EmptyState` with what broke + `Retry`; 5xx includes the request ID |
-| Error (save) | inline field errors; the save bar stays dirty |
+| State                    | Pattern                                                                             |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| Loading (page)           | skeleton of the page's own shape — never a bare spinner                             |
+| Loading (action)         | button spinner + label stays; no double-submit                                      |
+| Error (page)             | `EmptyState` with what broke + `Retry`; 5xx includes the request ID                 |
+| Error (save)             | inline field errors; the save bar stays dirty                                       |
 | Rate limited (daily cap) | toast: "Daily review cap reached (5 for Solo). Resets 00:00 UTC." + link to billing |
-| Offline | top banner: "Connection lost. Reading cached data." |
+| Offline                  | top banner: "Connection lost. Reading cached data."                                 |
 
 ## Key flows
 

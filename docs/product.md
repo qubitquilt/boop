@@ -42,6 +42,7 @@ the runner at each stage. Looks like:
 > Last commit: `a1b2c3d`. Digging in now — updates will appear here.
 >
 > <!-- boop-timeline -->
+>
 > - 🤝 paw-shaken in
 > - 🥎 fetched
 > - 👃 sniffing
@@ -68,10 +69,10 @@ When a re-review is triggered by a PR comment
 (QUB-114). Instead, it reacts 👀 on the trigger comment. The runner
 reacts with a single terminal emoji when it finishes:
 
-| Event | Receiver | Runner terminal reaction |
-|---|---|---|
+| Event                                      | Receiver                         | Runner terminal reaction         |
+| ------------------------------------------ | -------------------------------- | -------------------------------- |
 | `@BoopPr review` accepted, review succeeds | reacts 👀 on the trigger comment | reacts 🎉 on the trigger comment |
-| `@BoopPr review` accepted, review fails | reacts 👀 on the trigger comment | reacts ❌ on the trigger comment |
+| `@BoopPr review` accepted, review fails    | reacts 👀 on the trigger comment | reacts ❌ on the trigger comment |
 
 The author sees a single reaction change (`👀` → `🎉`, or `👀` → `👎`)
 and one notification per re-review. No PATCH loop on a status
@@ -91,11 +92,11 @@ before merging.]
 
 ## Findings
 
-| ID    | Tier          | File : Line     | Summary                |
-|-------|---------------|-----------------|------------------------|
-| B1    | 🔴 Blocking    | `src/foo.ts:42` | Off-by-one in cursor   |
-| F1    | 🟡 Follow-up   | `src/bar.ts:88` | Coupled invariant…     |
-| O1    | 🟢 Optional    | `src/baz.ts:14` | `d` → `document`       |
+| ID  | Tier         | File : Line     | Summary              |
+| --- | ------------ | --------------- | -------------------- |
+| B1  | 🔴 Blocking  | `src/foo.ts:42` | Off-by-one in cursor |
+| F1  | 🟡 Follow-up | `src/bar.ts:88` | Coupled invariant…   |
+| O1  | 🟢 Optional  | `src/baz.ts:14` | `d` → `document`     |
 
 ## Inline comments
 
@@ -121,13 +122,14 @@ The PR label links the tenant PR view and the review label links the
 tenant run view; when the operator has not set `PUBLIC_API_URL` (or on
 a tenant-less legacy run) both render as plain, unlinked labels.
 
-### Coverage footer (what was *not* reviewed)
+### Coverage footer (what was _not_ reviewed)
 
 When a changed file is skipped before the model runs, the summary carries a
 deterministic coverage footer naming it and why:
 
 ```markdown
 ---
+
 > **Coverage:** 7 of 11 changed files reviewed before the model ran; 4 skipped by deterministic selection.
 >
 > - `dist/app.min.js` — default-excluded (generated, vendored, or build output) (dist/app.min.js)
@@ -164,11 +166,11 @@ comments on unchanged code.
 
 ## Tier system (what Blocking / Follow-up / Optional mean)
 
-| Tier | Emoji | What it signals | Author action |
-|------|-------|-----------------|---------------|
-| Blocking | 🔴 | Correctness bug, silent failure, security issue, missing test for a real failure mode, silent fallback that re-introduces a bug shape. | Address before merge. |
-| Follow-up | 🟡 | Missing error path, coupled invariant unverified, mis-shaped test fixture, suspicious fallback. | Worth addressing soon; fine to merge with a follow-up ticket. |
-| Optional | 🟢 | Naming preference, minor cleanup, low-urgency improvement. | Consider; the author may legitimately ignore these. |
+| Tier      | Emoji | What it signals                                                                                                                        | Author action                                                 |
+| --------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Blocking  | 🔴    | Correctness bug, silent failure, security issue, missing test for a real failure mode, silent fallback that re-introduces a bug shape. | Address before merge.                                         |
+| Follow-up | 🟡    | Missing error path, coupled invariant unverified, mis-shaped test fixture, suspicious fallback.                                        | Worth addressing soon; fine to merge with a follow-up ticket. |
+| Optional  | 🟢    | Naming preference, minor cleanup, low-urgency improvement.                                                                             | Consider; the author may legitimately ignore these.           |
 
 Every finding gets a stable, globally-numbered ID (`B1`, `F1`, `O1`…). The
 author can write `fix B1` in a commit message and trace it back to the review.
@@ -198,7 +200,7 @@ edit step. The voice contract enforces:
   [`resources/persona.md`](../apps/k8s/base/runner-config/skills/boop/resources/persona.md)
   per review. It lives in the TL;DR opener, "What this PR does
   well" opener, or the line after the closing `Approving | Changes
-  requested | Commented` token. Never in inline comment bodies, and
+requested | Commented` token. Never in inline comment bodies, and
   not stacked on a single-line review.
 
 The narrator writes good prose. The runner's dedicated STE polisher
@@ -284,7 +286,7 @@ status thread instead.
 - **Job TTL after finish: 1 hour.** The Job (and its pod) is GC'd an hour
   after completion so the namespace does not fill up.
 
-## What the author should *not* expect
+## What the author should _not_ expect
 
 - Boop does not look at the deployment target. It reviews the code on the
   PR head; production behavior is the author's responsibility.

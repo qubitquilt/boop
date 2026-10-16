@@ -27,16 +27,17 @@ ticket names do not exist yet — all three are plain store
 reads, since the receiver's SQLite already holds the data
 (v15: `runs`, `findings`, telemetry):
 
-| Ticket wants | Spec today | Gap |
-|---|---|---|
-| `GET .../runs/{runID}` (header bar) | only the runs list | add single-run GET |
-| findings table | none | add `.../runs/{runID}/findings` |
-| `GET .../runs/{runID}/telemetry` | none | add per-run telemetry GET |
+| Ticket wants                        | Spec today         | Gap                             |
+| ----------------------------------- | ------------------ | ------------------------------- |
+| `GET .../runs/{runID}` (header bar) | only the runs list | add single-run GET              |
+| findings table                      | none               | add `.../runs/{runID}/findings` |
+| `GET .../runs/{runID}/telemetry`    | none               | add per-run telemetry GET       |
 
 Existing and usable: `listTenantRunArtifacts` +
 `presignTenantArtifactDownload` (5-min TTL), `recordTenantFeedback`
-+ `listTenantRunFeedback`, `listTenantRuns` (history via
-filtering, below).
+
+- `listTenantRunFeedback`, `listTenantRuns` (history via
+  filtering, below).
 
 ## Decisions
 

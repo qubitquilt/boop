@@ -1,0 +1,73 @@
+name: docs-format
+
+# CI guard: every markdown file in the repo passes `prettier --check`.
+# Markdown is prettier's job now (decision: enforce, not preserve-as-is)
+# — the tree was reformatted once to prettier style, and this check
+# keeps the next hand-wrapped paragraph from drifting back.
+#
+# `pnpm format:docs:check` is the local command; `pnpm format:docs`
+# fixes. The .prettierrc.json is default config ({}) with
+# proseWrap: preserve, so hand-wrapped prose stays wrapped — the
+# check normalizes tables, list markers, emphasis, and whitespace,
+# it does not reflow prose. The one-time reformat commit is listed
+# in .git-blame-ignore-revs so blame keeps pointing at the
+# pre-reformat authors.
+#
+# Excluded by .prettierignore: apps/runner/ (own lockfile, not a
+# workspace package) and apps/k8s/base/runner-config/ (LLM prompt
+# contracts mounted into the runner pod; the ste-polisher and persona
+# agents own their formatting and the drift test pins them).
+#
+# Runs on every PR that touches a markdown file, and on pushes to
+# main that do. Fails in seconds — well before any image build.
+
+on:
+  pull_request:
+    paths:
+      - '**/*.md'
+      - '.prettierrc.json'
+      - '.prettierignore'
+      - 'package.json'
+  push:
+    branches: [main]
+    paths:
+      - '**/*.md'
+      - '.prettierrc.json'
+      - '.prettierignore'
+      - 'package.json'
+
+# BOOP-146: cancel superseded runs instead of queueing them — this
+# job owns no artifacts and pushes nothing, so a superseded run only
+# burns a runner slot.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  docs-format:
+    runs-on: boop-runner-set
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      # Same corepack story as build-web-site.yaml: pnpm/action-setup
+      # is not on the action allowlist, and corepack honours the
+      # packageManager field in package.json, so pnpm stays pinned.
+      - name: Enable pnpm via corepack
+        run: corepack enable
+
+      # Install only what the check needs: prettier is a root
+      # devDependency, so --prod is wrong; --ignore-scripts keeps
+      # postinstall hooks from running. No pnpm-store cache — the
+      # install is small and the job is seconds.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Check markdown formatting
+        run: pnpm format:docs:check

@@ -88,6 +88,7 @@ sitting on the right at ≥1024px, wash behind everything.
   size: 46px desktop, 34px below 768px. The lock is left-aligned
   within the centered column — a centered hero reads as a splash
   screen.
+
 - **Subline** (unchanged from rev 1): "Boop reads every PR, posts the
   findings as line comments, and sums up what matters in one review.
   Your human reviewers start where Boop leaves off."
@@ -132,7 +133,9 @@ Eyebrow `01 · HOW IT WORKS`, heading "Three steps. No manual.", lead
 across:
 
 > ### 1. Install the app — Your org gets its own BoopPr GitHub App.
+>
 > ### 2. Open a PR — Boop posts a 🐾 status comment and starts reading.
+>
 > ### 3. Read the findings — one summary, up to eight inline comments.
 
 Plus the re-review footnote: `Re-review on demand: comment
@@ -185,12 +188,12 @@ left, `© 2026 Qubitquilt · Terms · Privacy · Status` on the right.
 
 ## Responsive behavior
 
-| Breakpoint | Change |
-|---|---|
-| ≥1024px | hero two-column (60ch + mascot); pricing four-across |
+| Breakpoint | Change                                                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| ≥1024px    | hero two-column (60ch + mascot); pricing four-across                                                       |
 | 640–1023px | hero stacks, mascot column drops out, h1 drops to 34px; pricing two-across; how-it-works three-across kept |
-| <768px | nav drops the in-page links, keeps Sign in + Get Boop |
-| <640px | everything single column; tier table becomes stacked rows |
+| <768px     | nav drops the in-page links, keeps Sign in + Get Boop                                                      |
+| <640px     | everything single column; tier table becomes stacked rows                                                  |
 
 ## States and meta
 
@@ -200,7 +203,7 @@ left, `© 2026 Qubitquilt · Terms · Privacy · Status` on the right.
   `boop_session` cookie is present is specced but not built; the site
   does not read auth.
 - **SEO:** title `BoopPr — a loyal little pug who reviews your pull
-  requests`; description is the hero subline verbatim (the metadata
+requests`; description is the hero subline verbatim (the metadata
   block in `src/app/layout.tsx`); favicon points at
   `/assets/boop-default.jpeg`. No OG image is configured yet.
 - **Performance budget:** <100KB fonts (two variable fonts, subset),

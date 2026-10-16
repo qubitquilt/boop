@@ -7,10 +7,10 @@ Boop run `~/.boop/reviews/higharc-product/23898/8c9e57a.../output/`.
 
 ## 1. Baseline to beat (final validation, run 33797759998 + rescore 33923214716, 23-defect ledger, repeats=3)
 
-| arm | broken | all defects | FP/pass | precision | sev-weighted | cost/15 PRs | wall |
-|---|---|---|---|---|---|---|---|
-| `current` (sonnet-5, no pack) | 0.3/8 (4%) | 2/23 (9%) | 1.7 | 56% | 7% [4–10%] | $12.15 | 13 min |
-| `facts+smells` (merge shape) | 1.7/8 (21%) | 5/23 (22%) | 1.3 | 81% | 22% [20–24%] | $14.01 | 13 min |
+| arm                           | broken      | all defects | FP/pass | precision | sev-weighted | cost/15 PRs | wall   |
+| ----------------------------- | ----------- | ----------- | ------- | --------- | ------------ | ----------- | ------ |
+| `current` (sonnet-5, no pack) | 0.3/8 (4%)  | 2/23 (9%)   | 1.7     | 56%       | 7% [4–10%]   | $12.15      | 13 min |
+| `facts+smells` (merge shape)  | 1.7/8 (21%) | 5/23 (22%)  | 1.3     | 81%       | 22% [20–24%] | $14.01      | 13 min |
 
 Single-pass noise: ~±1 finding/tier (from 9 calibration passes of `current`). Two 3/3-stable
 catches for the winner: `pdf-hard-fail-flip`, `elevation-marker-no-baseline`.
@@ -23,7 +23,7 @@ catches for the winner: `pdf-hard-fail-flip`, `elevation-marker-no-baseline`.
   same-issue. Severity comes from the LEDGER, not the reviewer.
 - Input for offline rescoring: a `summary.json` with
   `{repeats, baselineLabel, results:[{cfg:{label}, model, passes:[{runCards:[{card:Scorecard,
-  timeSec?, usage?, costUsd?}]}]}]}`. The rescorer reconstructs findings from each card's
+timeSec?, usage?, costUsd?}]}]}]}`. The rescorer reconstructs findings from each card's
   `defectHits + trapHits + nearMiss + netNew`. To inject foreign findings (Boop's), put every
   finding in `netNew` of a per-PR card with `totalBySeverity/caughtBySeverity/...` zeroed —
   `scoreEntry` re-derives everything from the findings; only `pr` and the finding list matter.

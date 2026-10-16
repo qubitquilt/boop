@@ -24,15 +24,15 @@ something the code confirms, not just something the model asserted.
 
 - **Output parsing** — `openrouter/parser.ts` parses the
   `=== SUMMARY === … === INLINE COMMENTS === … === CONFIDENCE === …
-  === END ===` block. Each inline line is `<finding-id>: path:line:
-  body`, producing `{ path, line, body, findingId? }`. The line number
+=== END ===` block. Each inline line is `<finding-id>: path:line:
+body`, producing `{ path, line, body, findingId? }`. The line number
   comes from the model.
 - **Reconciliation** — `summary_reconcile.ts` matches the summary's
   Findings table against the canonical kill-filter findings by id, then
   patches severity and `path:line`, dropping rows that map to nothing.
 - **Validation** — `validate.ts` runs a mechanical pass then an LLM
   challenge with per-finding verdicts (`confirmed | rejected |
-  revised`), grounded in the experts' stream digests (up to 3 × 2 KB).
+revised`), grounded in the experts' stream digests (up to 3 × 2 KB).
   It is fail-forward and capped by `BOOP_META_REVIEW_PASSES` (default
   2).
 - **Finding identity** — the production prior-findings path reads the
@@ -56,7 +56,7 @@ something the code confirms, not just something the model asserted.
    matcher over the hunk's new-side lines, then over the file content.
    An unanchorable finding gets sentinel line `0` and posts as
    summary-only — never at a guessed line. The legacy `<path>:<line>`
-   form stays accepted for older models. *Rationale:* position drift is
+   form stays accepted for older models. _Rationale:_ position drift is
    the most-cited review failure; the snippet is also the substrate for
    the evidence pack and the finding key.
 
@@ -64,8 +64,8 @@ something the code confirms, not just something the model asserted.
    finding, extract: the code at the claimed line, the callers of
    mentioned identifiers via a bounded `grep`, import context, and
    blast-radius dependents. Hard char and result caps; a failed
-   extraction degrades to today's behaviour. *Rationale:* the validator
-   currently reasons over prose digests, not code. *Note:* keep the
+   extraction degrades to today's behaviour. _Rationale:_ the validator
+   currently reasons over prose digests, not code. _Note:_ keep the
    caller/import extraction language-agnostic where practical (grep and
    identifier mining, not a Python-only regex, which is pr-af's known
    weakness).
@@ -73,8 +73,8 @@ something the code confirms, not just something the model asserted.
 3. **Finding key is line-independent (BOOP-301).**
    `path | category | normalized_snippet`, shared by the `pr_findings`
    fingerprint and the re-review checkpoint. A finding that moves down a
-   file still matches. *Rationale:* the ledger's whole value is
-   fixed / still-open tracking across edits. *Migration:* additive —
+   file still matches. _Rationale:_ the ledger's whole value is
+   fixed / still-open tracking across edits. _Migration:_ additive —
    store the new key beside the old and backfill lazily; no destructive
    change to landed rows.
 
@@ -82,7 +82,7 @@ something the code confirms, not just something the model asserted.
    the delta only when every condition holds: the previous head is an
    ancestor of the new head, the base ref is unchanged, and a **config
    fingerprint** matches (model set, skill set and ceiling, prompt
-   version). Any doubt reviews full. *Rationale:* a stale checkpoint
+   version). Any doubt reviews full. _Rationale:_ a stale checkpoint
    that narrows wrongly silently skips review; review-more is the safe
    default.
 
@@ -91,7 +91,7 @@ something the code confirms, not just something the model asserted.
    it drops challenged findings with a recorded reason and can add
    "hidden trap" findings. Skepticism rises when the PR looks
    AI-generated (co-author markers). Fail-open, behind its own env
-   switch like `BOOP_VALIDATE_ENABLED`. *Rationale:* a second opinion
+   switch like `BOOP_VALIDATE_ENABLED`. _Rationale:_ a second opinion
    from a distinct prompt catches what the first pass rationalises away.
 
 6. **Conservative framing (BOOP-310).** Sharpen the challenge and
@@ -104,11 +104,11 @@ something the code confirms, not just something the model asserted.
 
 Three pull requests; each lands and validates before the next.
 
-| PR | Tickets | Order inside the PR |
-|---|---|---|
-| 1 | BOOP-298, BOOP-316 | `parser.ts` snippet capture → `resolveLine` matcher → `evidence.ts` → validator input wiring |
-| 2 | BOOP-301 | line-independent key → `pr_findings` migration → `markers.ts` config fingerprint → fail-closed gate in `prior_findings.ts` |
-| 3 | BOOP-317, BOOP-310 | `adversary.ts` → new `workflow.ts` sub-stage → prompt framing |
+| PR  | Tickets            | Order inside the PR                                                                                                        |
+| --- | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| 1   | BOOP-298, BOOP-316 | `parser.ts` snippet capture → `resolveLine` matcher → `evidence.ts` → validator input wiring                               |
+| 2   | BOOP-301           | line-independent key → `pr_findings` migration → `markers.ts` config fingerprint → fail-closed gate in `prior_findings.ts` |
+| 3   | BOOP-317, BOOP-310 | `adversary.ts` → new `workflow.ts` sub-stage → prompt framing                                                              |
 
 **Rationale.** 438 is the substrate every other ticket reads. 456 needs
 the snippet before it can extract code at the line. 441's key needs the

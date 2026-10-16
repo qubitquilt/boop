@@ -125,12 +125,12 @@ boop config set --api-url http://localhost:8080
 
 ## Global flags
 
-| Flag        | Purpose                              |
-|-------------|--------------------------------------|
-| `--json`    | Output raw JSON instead of tables    |
-| `--timeout` | Request timeout (default 30s)        |
-| `--version` | Print version and exit               |
-| `--short`   | With `--version`: print SHA only     |
+| Flag        | Purpose                           |
+| ----------- | --------------------------------- |
+| `--json`    | Output raw JSON instead of tables |
+| `--timeout` | Request timeout (default 30s)     |
+| `--version` | Print version and exit            |
+| `--short`   | With `--version`: print SHA only  |
 
 Flags work in any position. `boop runs --json list` and
 `boop --json runs list` both produce JSON output.
@@ -152,16 +152,16 @@ The active tenant's run history (proxy to
 `GET /api/tenants/<id>/runs`, the same surface the runs page
 uses):
 
-| Flag             | Purpose                                       |
-|------------------|-----------------------------------------------|
-| `--owner`        | Filter by owner (exact match)                 |
-| `--repo`         | Filter by repo (exact match)                  |
-| `--status`       | `pending|running|succeeded|failed`            |
-| `--mine`         | Only runs triggered by the logged-in user     |
-| `--triggered-by` | Alias of `--mine` (the spec's param name)     |
-| `--from` / `--to`| Inclusive RFC3339 bounds on `started_at`      |
-| `--cursor`       | Paginated cursor from a previous `next_cursor`|
-| `--limit`        | Page size (1..200, default 50)                |
+| Flag              | Purpose                                        |
+| ----------------- | ---------------------------------------------- |
+| `--owner`         | Filter by owner (exact match)                  |
+| `--repo`          | Filter by repo (exact match)                   |
+| `--status`        | `pending                                       | running | succeeded | failed` |
+| `--mine`          | Only runs triggered by the logged-in user      |
+| `--triggered-by`  | Alias of `--mine` (the spec's param name)      |
+| `--from` / `--to` | Inclusive RFC3339 bounds on `started_at`       |
+| `--cursor`        | Paginated cursor from a previous `next_cursor` |
+| `--limit`         | Page size (1..200, default 50)                 |
 
 ```sh
 boop runs list --status failed --mine --limit 20
@@ -203,12 +203,12 @@ boop prs review qubitquilt/boop#191
 
 Record review feedback (BOOP-31):
 
-| Flag         | Purpose                                        |
-|--------------|------------------------------------------------|
-| `--rating`   | Required, 1-5                                  |
-| `--category` | Required: `wrong|noisy|missed|outdated|other`  |
-| `--comment`  | Free-text context                              |
-| `--finding`  | Finding id the feedback targets (repeatable)   |
+| Flag         | Purpose                                      |
+| ------------ | -------------------------------------------- |
+| `--rating`   | Required, 1-5                                |
+| `--category` | Required: `wrong                             | noisy | missed | outdated | other` |
+| `--comment`  | Free-text context                            |
+| `--finding`  | Finding id the feedback targets (repeatable) |
 
 ```sh
 boop feedback post boop-acme-boop-42-a1b2c3d --rating 2 --category noisy --comment "style nit spam" --finding 3
@@ -252,16 +252,15 @@ CLI check is UX, so a member does not hit a confusing 403.
 GET requests are retried (up to 3 times) on transient 5xx or
 connection errors with a short backoff. The rerun POST endpoint
 is also retried because the receiver de-dupes on run ID.
-Session requests replay once after a successful refresh on a
-401. Retry attempts are logged to stderr.
+Session requests replay once after a successful refresh on a 401. Retry attempts are logged to stderr.
 
 ## Exit codes
 
-| Code | Meaning                                      |
-|------|----------------------------------------------|
-| 0    | Success                                      |
+| Code | Meaning                                                          |
+| ---- | ---------------------------------------------------------------- |
+| 0    | Success                                                          |
 | 1    | API error (non-2xx), auth failure, network error, or usage error |
-| 2    | (reserved; not currently emitted)            |
+| 2    | (reserved; not currently emitted)                                |
 
 ## Agent usage notes
 

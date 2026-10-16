@@ -110,7 +110,7 @@ BOOP-49 reuses for skills.
 3. jobbuilder: PersonaBundle env threading (291e) + spec
    additions for the new fields (D5 of 291e).
 4. Tenant PATCH config/persona + admin CRUD + preview (D6)
-   + spec + api-drift clean.
+   - spec + api-drift clean.
 5. Runner: config.ts + prompt_parts.ts + the log line
    (291f) + hard-rules block (291g).
 6. Screen rework (D7) + billing-page-adjacent nothing else.

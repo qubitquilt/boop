@@ -5,16 +5,16 @@ Credentials Boop needs and where they live. See also
 
 ## Inventory
 
-| Secret | Format | Where stored | Where consumed |
-|---|---|---|---|
-| `webhook-secret` | opaque string | OpenBao `secret/dev-tools/boop` | Receiver (legacy-path HMAC verify + migration-window fallback) + GitHub App config. Per-tenant Apps carry their own KMS-encrypted secret in the tenants row. |
-| `app-id` | integer | OpenBao `secret/dev-tools/boop` | Receiver + runner (env `GITHUB_APP_ID`) |
-| `installation-id` | integer | OpenBao `secret/dev-tools/boop` | Nothing consumes it from the Secret today. The receiver no longer reads `GITHUB_APP_INSTALLATION_ID`; the review Job's value comes from the webhook delivery (`X-GitHub-Installation-ID`/body) via `jobbuilder.go`. |
-| `private-key` | PEM (PKCS#1 RSA) | OpenBao `secret/dev-tools/boop` | Receiver + runner (env `GITHUB_APP_PRIVATE_KEY`) |
-| `openrouter-api-key` | opaque string | OpenBao `secret/dev-tools/boop` | Runner (mounted 0400 file, env `BOOP_OPENROUTER_API_KEY_PATH`) |
-| `runner-token` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` | **REMOVED (BOOP-144): the receiver no longer reads `RUNNER_TOKEN`** — rerun moved behind the platform-admin session middlewares, the env read is gone, and this row survives as a deprecation note until the ExternalSecret side (homelab-infra) stops exporting the key. Anything still setting it is ignored. The old `BOOP_DASHBOARD_TOKEN` receiver alias went away with the Go dashboard. |
-| `boop-db-url` | Postgres DSN (`postgres://user:pass@host:5432/db?sslmode=disable`) | OpenBao → `boop-secrets` key `boop-db-url` (BOOP-47) | The receiver's data layer. The init container probes it before boot; the in-cluster option is `chart/boop-db`. Rotate with a Postgres-side credential change + receiver restart. |
-| `job-token-secret` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` → `boop-secrets` key `BOOP_JOB_TOKEN_SECRET` (deployment.yaml:182-187) | Receiver mints per-Job HMAC tokens from it; those tokens gate every runner instrumentation POST. |
+| Secret               | Format                                                             | Where stored                                                                                           | Where consumed                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webhook-secret`     | opaque string                                                      | OpenBao `secret/dev-tools/boop`                                                                        | Receiver (legacy-path HMAC verify + migration-window fallback) + GitHub App config. Per-tenant Apps carry their own KMS-encrypted secret in the tenants row.                                                                                                                                                                                                                                   |
+| `app-id`             | integer                                                            | OpenBao `secret/dev-tools/boop`                                                                        | Receiver + runner (env `GITHUB_APP_ID`)                                                                                                                                                                                                                                                                                                                                                        |
+| `installation-id`    | integer                                                            | OpenBao `secret/dev-tools/boop`                                                                        | Nothing consumes it from the Secret today. The receiver no longer reads `GITHUB_APP_INSTALLATION_ID`; the review Job's value comes from the webhook delivery (`X-GitHub-Installation-ID`/body) via `jobbuilder.go`.                                                                                                                                                                            |
+| `private-key`        | PEM (PKCS#1 RSA)                                                   | OpenBao `secret/dev-tools/boop`                                                                        | Receiver + runner (env `GITHUB_APP_PRIVATE_KEY`)                                                                                                                                                                                                                                                                                                                                               |
+| `openrouter-api-key` | opaque string                                                      | OpenBao `secret/dev-tools/boop`                                                                        | Runner (mounted 0400 file, env `BOOP_OPENROUTER_API_KEY_PATH`)                                                                                                                                                                                                                                                                                                                                 |
+| `runner-token`       | opaque string (32-byte hex recommended)                            | OpenBao `secret/dev-tools/boop`                                                                        | **REMOVED (BOOP-144): the receiver no longer reads `RUNNER_TOKEN`** — rerun moved behind the platform-admin session middlewares, the env read is gone, and this row survives as a deprecation note until the ExternalSecret side (homelab-infra) stops exporting the key. Anything still setting it is ignored. The old `BOOP_DASHBOARD_TOKEN` receiver alias went away with the Go dashboard. |
+| `boop-db-url`        | Postgres DSN (`postgres://user:pass@host:5432/db?sslmode=disable`) | OpenBao → `boop-secrets` key `boop-db-url` (BOOP-47)                                                   | The receiver's data layer. The init container probes it before boot; the in-cluster option is `chart/boop-db`. Rotate with a Postgres-side credential change + receiver restart.                                                                                                                                                                                                               |
+| `job-token-secret`   | opaque string (32-byte hex recommended)                            | OpenBao `secret/dev-tools/boop` → `boop-secrets` key `BOOP_JOB_TOKEN_SECRET` (deployment.yaml:182-187) | Receiver mints per-Job HMAC tokens from it; those tokens gate every runner instrumentation POST.                                                                                                                                                                                                                                                                                               |
 
 The GitHub App login (`BoopPr[bot]`) is **not** a secret; it is
 hard-coded in the receiver Deployment as `BOT_LOGIN`.
@@ -82,8 +82,7 @@ ESO → `boop-secrets` path as the session secret:
   the admin flow onto GitHub OAuth, so these are what
   `/auth/admin/login` uses; there is no IdP and no
   OIDC IdP block any more. GitHub is not an OIDC
-  issuer (`github.com/.well-known/openid-configuration` is a
-  404) and its response carries no `id_token`, so the previous
+  issuer (`github.com/.well-known/openid-configuration` is a 404) and its response carries no `id_token`, so the previous
   go-oidc path could never have run against it.
 - `BOOP_ADMIN_UI_URL` — the admin console origin
   (`https://admin.booppr.com`). Plain env, not a secret. Two
@@ -95,12 +94,12 @@ ESO → `boop-secrets` path as the session secret:
   the request's own host, which is correct behind the
   same-origin proxy.
 
-| Var | Secret? | Unset behaviour |
-|---|---|---|
-| `BOOP_ADMIN_SESSION_JWT_SECRET` | yes (`boop-secrets`) | Admin SSO disabled entirely; `/api/admin/*` does not boot its gate. |
-| `BOOP_PLATFORM_OAUTH_CLIENT_ID` | no (public) | `/auth/admin/login` and `/auth/admin/callback` 503; the signup install path acks 503 and GitHub retries. |
-| `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` | yes (`boop-secrets`) | Same as above. |
-| `BOOP_ADMIN_UI_URL` | no | Landing and admin `redirect_uri` fall back to the request host. |
+| Var                                 | Secret?              | Unset behaviour                                                                                          |
+| ----------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `BOOP_ADMIN_SESSION_JWT_SECRET`     | yes (`boop-secrets`) | Admin SSO disabled entirely; `/api/admin/*` does not boot its gate.                                      |
+| `BOOP_PLATFORM_OAUTH_CLIENT_ID`     | no (public)          | `/auth/admin/login` and `/auth/admin/callback` 503; the signup install path acks 503 and GitHub retries. |
+| `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` | yes (`boop-secrets`) | Same as above.                                                                                           |
+| `BOOP_ADMIN_UI_URL`                 | no                   | Landing and admin `redirect_uri` fall back to the request host.                                          |
 
 **Registered GitHub App callback URLs (BOOP-85).** Two, and no
 others. Wildcard matching is **off** on both — GitHub's own warning
@@ -108,9 +107,9 @@ is that a wildcard "allows an attacker to send authorization codes to
 any subdomain or subdirectory", and an authorization code is a
 single-use credential the callback trades for an access token.
 
-| Surface | Callback URL |
-|---|---|
-| Tenant console (`app.booppr.com`) | `https://app.booppr.com/auth/callback` |
+| Surface                            | Callback URL                                   |
+| ---------------------------------- | ---------------------------------------------- |
+| Tenant console (`app.booppr.com`)  | `https://app.booppr.com/auth/callback`         |
 | Admin console (`admin.booppr.com`) | `https://admin.booppr.com/auth/admin/callback` |
 
 The tenant callback is **static** (BOOP-86): the slug rides the
@@ -149,16 +148,16 @@ operator record.
 
 ### Optional surface
 
-| Var | Source | Purpose |
-|---|---|---|
-| `BOOP_KMS_PROVIDER` | env | `noop` is the only supported value today: tenant webhook secrets are stored as **plaintext** in the tenants table. |
-| `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | `rustfs-admin` Secret (optional refs, deployment.yaml) | Presign refuses (503) until both are set. |
-| `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS` | `rustfs-config` ConfigMap / env | Artifact store coordinates. |
-| `PUBLIC_API_URL` | deployment.yaml | Tenant public origin (`https://app.booppr.com`); unset = in-cluster only. Also the source of the tenant OAuth `redirect_uri` (`<base>/auth/callback`). |
-| `BOOP_ADMIN_UI_URL` | deployment.yaml | Admin console origin (`https://admin.booppr.com`). The admin login landing and its `redirect_uri` derive from it — **not** from `PUBLIC_API_URL`. |
-| `BOOP_HOMELAB_TENANT_ID` (+ `_INSTALLATION_ID`, `_DISPLAY_NAME`, `_PLAN`, `_PRIORITY_CLASS`) | env | Homelab tenant seed on a fresh DB; skipped when unset. |
-| `BOOP_KEEP_LEGACY_WEBHOOK_SECRET` | env | `=1` keeps the `WEBHOOK_SECRET` fallback for unknown tenants during the migration window. |
-| `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` | `boop-config` ConfigMap | Forwarded to runner Jobs for OpenRouter attribution headers. |
+| Var                                                                                          | Source                                                 | Purpose                                                                                                                                                |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BOOP_KMS_PROVIDER`                                                                          | env                                                    | `noop` is the only supported value today: tenant webhook secrets are stored as **plaintext** in the tenants table.                                     |
+| `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY`                                                    | `rustfs-admin` Secret (optional refs, deployment.yaml) | Presign refuses (503) until both are set.                                                                                                              |
+| `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS`                         | `rustfs-config` ConfigMap / env                        | Artifact store coordinates.                                                                                                                            |
+| `PUBLIC_API_URL`                                                                             | deployment.yaml                                        | Tenant public origin (`https://app.booppr.com`); unset = in-cluster only. Also the source of the tenant OAuth `redirect_uri` (`<base>/auth/callback`). |
+| `BOOP_ADMIN_UI_URL`                                                                          | deployment.yaml                                        | Admin console origin (`https://admin.booppr.com`). The admin login landing and its `redirect_uri` derive from it — **not** from `PUBLIC_API_URL`.      |
+| `BOOP_HOMELAB_TENANT_ID` (+ `_INSTALLATION_ID`, `_DISPLAY_NAME`, `_PLAN`, `_PRIORITY_CLASS`) | env                                                    | Homelab tenant seed on a fresh DB; skipped when unset.                                                                                                 |
+| `BOOP_KEEP_LEGACY_WEBHOOK_SECRET`                                                            | env                                                    | `=1` keeps the `WEBHOOK_SECRET` fallback for unknown tenants during the migration window.                                                              |
+| `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES`             | `boop-config` ConfigMap                                | Forwarded to runner Jobs for OpenRouter attribution headers.                                                                                           |
 
 ### Updating a secret
 
@@ -204,16 +203,16 @@ If you are creating a new App (or rotating the existing one's key):
    **organization** permission, under Permissions →
    Organization permissions:
 
-   | Organization permission | Access | Why |
-   |---|---|---|
-   | `Members` | **Read-only** | `GET /orgs/{org}/memberships/{user}` reads one user's org role, and that read is the whole admin admission check. |
+   | Organization permission | Access        | Why                                                                                                               |
+   | ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------- |
+   | `Members`               | **Read-only** | `GET /orgs/{org}/memberships/{user}` reads one user's org role, and that read is the whole admin admission check. |
 
    `Metadata: read-only` is always granted and is the only
-   permission the OAuth *leg* relies on — `GET /user` needs
+   permission the OAuth _leg_ relies on — `GET /user` needs
    nothing else.
 
    Without `Members: read` the callback gets `403 Resource not
-   accessible by integration` from GitHub and the admin
+accessible by integration` from GitHub and the admin
    sign-in answers **502**. That is
    [issue #371](https://github.com/qubitquilt/boop/issues/371):
    an earlier revision of this guide claimed no grant was
@@ -228,6 +227,7 @@ If you are creating a new App (or rotating the existing one's key):
    Tenants see the `Members` prompt on their own install too.
    That is the cost of org-ownership admission, and BOOP-87
    takes it deliberately.
+
 4. **Subscribe to events:** `Pull request`, `Issue comment`,
    `Installation`, `Installation repositories`.
 5. **Setup URL** (post-install redirect). Under Settings → General →
@@ -266,6 +266,7 @@ If you are creating a new App (or rotating the existing one's key):
    `internal/webhook/signup_status.go` for why the endpoint
    must never become one that grants access on the strength of
    the query param.
+
 6. **Callback URLs** (BOOP-85). Under Settings → General → Callback
    URLs, register exactly these two, with wildcard matching **off**
    on both:
@@ -278,6 +279,7 @@ If you are creating a new App (or rotating the existing one's key):
    one URL serves every tenant. If the App predates 2026-08-03, its
    old single callback may still have wildcard matching enabled;
    turn it off.
+
 7. **Generate a client secret.** This is the `client_secret` for the
    OAuth flow. Store it on the OpenBao path as
    `PLATFORM_OAUTH_CLIENT_SECRET`, which the ExternalSecret maps to
@@ -321,12 +323,12 @@ receiver and point the GitHub App's webhook at the smee URL.
 
 ## Token lifetimes
 
-| Token | TTL | Where minted | Where used |
-|---|---|---|---|
-| GitHub App JWT | 10 min | Receiver (Go, `appJWT`), Runner (Node, `jwt.sign`) | App API (mint installation token) |
-| GitHub installation token | 1 h | GitHub `/app/installations/{id}/access_tokens` | All Octokit calls in receiver + runner |
-| Per-Job `BOOP_DASHBOARD_TOKEN` | `activeDeadlineSeconds` (30 min) + 5 min grace | Receiver (`mintJobToken`, HMAC over `jobName\|deadline`) | Runner instrumentation POSTs, presign trio |
-| Session JWT (`boop_session`) | 24 h | Receiver (`auth/session.go:54`), minted by the OAuth callback and the `installation created` flow | Web UI browser session; refresh-on-use <6h remaining |
+| Token                          | TTL                                            | Where minted                                                                                      | Where used                                           |
+| ------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| GitHub App JWT                 | 10 min                                         | Receiver (Go, `appJWT`), Runner (Node, `jwt.sign`)                                                | App API (mint installation token)                    |
+| GitHub installation token      | 1 h                                            | GitHub `/app/installations/{id}/access_tokens`                                                    | All Octokit calls in receiver + runner               |
+| Per-Job `BOOP_DASHBOARD_TOKEN` | `activeDeadlineSeconds` (30 min) + 5 min grace | Receiver (`mintJobToken`, HMAC over `jobName\|deadline`)                                          | Runner instrumentation POSTs, presign trio           |
+| Session JWT (`boop_session`)   | 24 h                                           | Receiver (`auth/session.go:54`), minted by the OAuth callback and the `installation created` flow | Web UI browser session; refresh-on-use <6h remaining |
 
 The receiver caches the installation token in-memory until (expiry − 5
 min). The runner re-mints per pod (one token per Job). No cross-pod
@@ -369,12 +371,12 @@ The cache server in `ci-cache` (homelab-infra) deliberately introduces
 
 ## Rotation
 
-| Secret | Rotation cadence | Procedure |
-|---|---|---|
-| `webhook-secret` | on suspicion of leak | OpenBao update + GitHub App webhook config update. Re-deliveries during the gap will fail HMAC verify and return 401. |
-| `app-id`, `installation-id` | on App migration | Generate new App; treat as a new install. There is no rotation in place — these are stable per App. |
-| `private-key` | on suspicion of leak (yearly recommended) | Generate new key in App settings; revoke old in App settings; update OpenBao. Old key stops working immediately on revoke. |
-| `openrouter-api-key` | on suspicion of leak; OpenBao key per environment | Generate in OpenRouter dashboard; update OpenBao. |
+| Secret                      | Rotation cadence                                  | Procedure                                                                                                                  |
+| --------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `webhook-secret`            | on suspicion of leak                              | OpenBao update + GitHub App webhook config update. Re-deliveries during the gap will fail HMAC verify and return 401.      |
+| `app-id`, `installation-id` | on App migration                                  | Generate new App; treat as a new install. There is no rotation in place — these are stable per App.                        |
+| `private-key`               | on suspicion of leak (yearly recommended)         | Generate new key in App settings; revoke old in App settings; update OpenBao. Old key stops working immediately on revoke. |
+| `openrouter-api-key`        | on suspicion of leak; OpenBao key per environment | Generate in OpenRouter dashboard; update OpenBao.                                                                          |
 
 ### Per-tenant secrets (BOOP-40)
 
@@ -400,7 +402,7 @@ posture as the platform key. A KMS decrypt failure at submit time
 on-demand POST answers 500) rather than silently downgrading the run
 to the platform key while the tenant believes BYOK is active.
 
-The Secret is created *after* the Job so it can carry an
+The Secret is created _after_ the Job so it can carry an
 `ownerReference`; the Job's `TTLSecondsAfterFinished` (3600s) means
 the garbage collector removes both together, and a review that is
 deleted early (the failed-Job replacement path) takes its Secret with

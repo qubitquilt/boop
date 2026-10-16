@@ -63,11 +63,12 @@ webhook rejection: D-verify or wire the webhook-path check
 
 D3 — Tenant-scope tabs read through the admin's eyes two
 ways:
+
 - Where a tenant-shape read exists admin-side (config,
   billing, repos via `onboardTenantRepo`'s listing gap,
   members) use `admin-tenant.ts` wrappers; add a `GET
-  /api/admin/tenants/{id}/repos` + `GET
-  /api/admin/tenants/{id}/members` admin mirror of
+/api/admin/tenants/{id}/repos` + `GET
+/api/admin/tenants/{id}/members` admin mirror of
   BOOP-41's tenant endpoints (same handlers, admin gate)
   rather than teaching the session middleware to impersonate
   tenants.
