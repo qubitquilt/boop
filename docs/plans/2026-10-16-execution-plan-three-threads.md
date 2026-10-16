@@ -164,11 +164,11 @@ This sequence respects C's dependency chain, A's wave constraints (one safe para
 
 - A: Wave 0 (product decisions: D-equivalent gates for 304, 311, 312, 313, 324, 329, 330)
 - C: D1 (refuse vs degrade on unscopable base), D2 (static-analysis stage adoption), D3 (adjacent observations section), D4 (structured non-issue emission), D5 (validatorVerdict semantics — bug-fix confirmation)
-- **Output:** Decision log entries recorded to a dedicated
-  `2026-10-16-decisions.md` file (to be created in `docs/plans/`
-  when the decisions land — not on the BOOP-296 epic board, since
-  D1–D5 are retro decisions independent of the competitive epic).
-  Board comments will reference the file URL.
+- **Output:** Decision log entries recorded to
+  [2026-10-16-decisions.md](./2026-10-16-decisions.md) (dedicated
+  file — not on the BOOP-296 epic board, since D1–D5 are retro
+  decisions independent of the competitive epic). Board comments
+  reference the file URL.
 
 ### Phase 1 — Prerequisite fixes + scope mechanism (C first; A starts after mechanism settled)
 
