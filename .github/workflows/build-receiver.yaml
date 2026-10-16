@@ -68,11 +68,29 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: apps/receiver/go.mod
+          cache: true
+          cache-dependency-path: apps/receiver/go.sum
       - name: go test (against the postgres service container)
         working-directory: apps/receiver
         env:
           BOOP_TEST_DATABASE_URL: postgres://boop:boop@localhost:5432/boop_test?sslmode=disable
-        run: go test -race ./...
+        run: go test -race -count=1 ./...
+
+  vet:
+    # BOOP-366: new `vet` check; branch-protection gap and fork-guard
+    # aligned with `test` — deliberate (docs/deployment.md). Required-
+    # checks update tracked separately; human merger is the gate.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/receiver/go.mod
+          cache: true
+          cache-dependency-path: apps/receiver/go.sum
       - name: go vet
         working-directory: apps/receiver
         run: go vet ./...
