@@ -98,7 +98,7 @@ function pageSubtitle(windowSeed?: string): string {
 }
 
 function RetroInner() {
-  const api = useAdminApi();
+  useAdminApi(); // throws by design when not wrapped; keep call, discard return
   const [tab, setTab] = useState<Tab>("runs");
   const [stratum, setStratum] = useState<string>("");
   const [signatureFilter, setSignatureFilter] = useState<string>("");
