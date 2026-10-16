@@ -82,7 +82,7 @@ export default async function RunDetailPage(
     .filter((r) => r.pr_number === run.pr_number)
     .sort((a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime());
 
-  const prURL = `https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`;
+  // prURL computed but unused
 
   return (
     <div

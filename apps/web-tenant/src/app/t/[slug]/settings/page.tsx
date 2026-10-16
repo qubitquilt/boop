@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { EmptyState, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 const sections = [
   { href: "persona", title: "Persona", detail: "Voice + forbidden terms + addendum." },

@@ -19,6 +19,7 @@ import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
  * and per-row resync/remove with confirm.
  */
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const selectStyle: React.CSSProperties = {
   background: "var(--boop-surface-3)",
   border: "1px solid var(--boop-border)",

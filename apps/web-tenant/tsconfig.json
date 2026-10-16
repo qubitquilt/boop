@@ -1,24 +1,21 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "allowArbitraryExtensions": true,
+    "paths": {
+      "@/*": ["./src/*"]
+    },
     "plugins": [
       {
         "name": "next"
       }
     ],
     "allowImportingTsExtensions": true,
-    "baseUrl": ".",
-    "paths": {
-      "@/*": ["./src/*"],
-      "@boop/ui": ["packages/ui/src/index.ts"],
-      "@boop/ui/*": ["packages/ui/src/*"],
-      "@boop/api-client": ["packages/api-client/src/client.ts"],
-      "@boop/api-client/*": ["packages/api-client/src/*"]
-    },
     "allowJs": true,
     "incremental": true
   },
   "include": [
+    "../../types.d.ts",
     "next-env.d.ts",
     "bun-test.d.ts",
     "src/**/*.ts",
