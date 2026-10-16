@@ -1,6 +1,6 @@
 # Execution plan — competitive adoption (BOOP-296)
 
-> How to work the competitive-adoption backlog on the BOO board:
+> How to work the competitive-adoption backlog on the BOOP board:
 > the selection of what to build (epic BOOP-296) is in
 > [../competitive-landscape.md](../competitive-landscape.md); this
 > page is the _order and grouping_ of the work.

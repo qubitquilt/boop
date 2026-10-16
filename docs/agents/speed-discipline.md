@@ -82,7 +82,7 @@ These stand today, with their standing mitigations:
   Distinct from BOOP-347 (cache bytes, not concurrency).
 - **The e2e apt-get step dominates its job**
   ([development.md](../development.md)) — Chromium's system
-  libraries installed per run on the arm pod. The LAN cache
+  libraries installed per run on the arm pod. The CI cache
   server (BOOP-347) was built for this class of problem and is
   in progress.
 
@@ -93,7 +93,7 @@ These stand today, with their standing mitigations:
   states its cost in the PR (the template's What changed / Notes
   for review). A test that will take minutes on every future PR
   is a review finding.
-- **Caching is a budget item, not a nicety.** The LAN cache
+- **Caching is a budget item, not a nicety.** The CI cache
   server, the pnpm-store and Playwright caches, and the
   digest-pinned images exist because a cold path is the slow
   path. A new dependency or tool that cannot use them carries
