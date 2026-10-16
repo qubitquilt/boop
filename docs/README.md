@@ -63,6 +63,7 @@ reaction mode the 🐾 comment never appears and the 👀 becomes 🎉 or 👎.
 17. **[agents/ticket-discipline.md](./agents/ticket-discipline.md)** — when work becomes a Kaneo ticket, ticket anatomy, and how tickets link to commits, plans, and retros. The fill-in form is [agents/ticket-template.md](./agents/ticket-template.md).
 18. **[agents/pr-discipline.md](./agents/pr-discipline.md)** — commit and PR title conventions, the ticket join key, and the review loop. The PR body template is [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md).
 19. **[agents/](./agents/README.md)** — the agent docs index: change, ticket, PR, handoff, and release discipline, with read order.
+20. **[agents/speed-discipline.md](./agents/speed-discipline.md)** — speed is foundational: budgets for tests, CI, builds, and deploys; the flagging rule for what crosses them.
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 `apps/k8s/base/runner-config/README.md`) are scoped to that component and stay

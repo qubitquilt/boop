@@ -14,6 +14,11 @@ counterpart), and [apps/cli/AGENTS.md](../../apps/cli/AGENTS.md).
 
 The smallest change that fully delivers the requested behavior, on the
 surfaces that own it, validated by the check that would actually catch
+the failure you are risking. And fast: speed is a budget the change
+pays into, not defers — [speed-discipline.md](./speed-discipline.md).
+
+The smallest change that fully delivers the requested behavior, on the
+surfaces that own it, validated by the check that would actually catch
 the failure you are risking.
 
 ## Before editing
