@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { TimeRangePicker, type TimeRangeValue } from "@boop/ui";
 import type { components } from "@boop/api-client";
-import { useAdminApi } from "../../lib/admin-api-client";
+
 import { useApiData, errorText } from "../../lib/use-api-data";
 import { SeriesChart } from "../../lib/charts";
 
