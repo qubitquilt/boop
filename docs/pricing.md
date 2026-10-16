@@ -16,13 +16,13 @@ these numbers publicly.
 
 ## Tiers
 
-|                        | Solo        | Power Solo    | Team            | Enterprise  |
-|------------------------|-------------|---------------|-----------------|-------------|
-| Price                  | $15/mo      | $100/mo       | $400/mo         | custom      |
-| Priority class         | `boop-low`  | `boop-medium` | `boop-medium`   | `boop-high` |
-| Storage (per-repo PVC) | 1 GB        | 30 GB         | 100 GB shared   | custom      |
-| Reviews per day        | 5           | 50            | 200             | custom      |
-| Multi-user dashboard   | —           | —             | yes             | yes         |
+|                        | Solo       | Power Solo    | Team          | Enterprise  |
+| ---------------------- | ---------- | ------------- | ------------- | ----------- |
+| Price                  | $15/mo     | $100/mo       | $400/mo       | custom      |
+| Priority class         | `boop-low` | `boop-medium` | `boop-medium` | `boop-high` |
+| Storage (per-repo PVC) | 1 GB       | 30 GB         | 100 GB shared | custom      |
+| Reviews per day        | 5          | 50            | 200           | custom      |
+| Multi-user dashboard   | —          | —             | yes           | yes         |
 
 - **Solo** — one developer, one seat. Reviews queue at
   `boop-low` and yield the cluster first under node
@@ -60,24 +60,24 @@ The planned volume is the 50%-margin volume: the sustained
 monthly load at which the tier funds its compute with the
 target margin.
 
-| Tier        | Planned volume | Revenue | Compute | Gross profit | Margin |
-|-------------|----------------|---------|---------|--------------|--------|
-| Solo        | 75/mo (2.5/day)   | $15.00 | $7.50  | $7.50  | 50% |
-| Power Solo  | 500/mo (~16.7/day) | $100.00 | $50.00 | $50.00 | 50% |
-| Team        | 2,000/mo (~66.7/day) | $400.00 | $200.00 | $200.00 | 50% |
-| Enterprise  | per contract   | per deal | —      | —      | per deal |
+| Tier       | Planned volume       | Revenue  | Compute | Gross profit | Margin   |
+| ---------- | -------------------- | -------- | ------- | ------------ | -------- |
+| Solo       | 75/mo (2.5/day)      | $15.00   | $7.50   | $7.50        | 50%      |
+| Power Solo | 500/mo (~16.7/day)   | $100.00  | $50.00  | $50.00       | 50%      |
+| Team       | 2,000/mo (~66.7/day) | $400.00  | $200.00 | $200.00      | 50%      |
+| Enterprise | per contract         | per deal | —       | —            | per deal |
 
 ## Break-even and the daily caps
 
 The daily cap is a **burst ceiling**, not an included
 allowance. The break-even table is what keeps that honest:
 
-| Tier       | Cap        | Cap-saturated volume (30d) | Break-even volume | Margin at saturation |
-|------------|------------|----------------------------|-------------------|----------------------|
-| Solo       | 5/day      | 150/mo                     | 150/mo (5/day)    | 0% (break-even)      |
-| Power Solo | 50/day     | 1,500/mo                   | 1,000/mo (~33/day) | −50% ($150 compute vs $100) |
-| Team       | 200/day    | 6,000/mo                   | 4,000/mo (~133/day) | −50% ($600 compute vs $400) |
-| Enterprise | negotiated | per contract               | priced into the deal | n/a                |
+| Tier       | Cap        | Cap-saturated volume (30d) | Break-even volume    | Margin at saturation        |
+| ---------- | ---------- | -------------------------- | -------------------- | --------------------------- |
+| Solo       | 5/day      | 150/mo                     | 150/mo (5/day)       | 0% (break-even)             |
+| Power Solo | 50/day     | 1,500/mo                   | 1,000/mo (~33/day)   | −50% ($150 compute vs $100) |
+| Team       | 200/day    | 6,000/mo                   | 4,000/mo (~133/day)  | −50% ($600 compute vs $400) |
+| Enterprise | negotiated | per contract               | priced into the deal | n/a                         |
 
 Reading of the table:
 
@@ -104,13 +104,13 @@ documented above.
 
 ## How the ladder maps onto the tenants table
 
-| `tenants` column        | Solo → Enterprise source                              |
-|-------------------------|--------------------------------------------------------|
-| `plan`                  | `PlanSpecFor(plan)` — onboarding stamps `solo` (BOOP-23), the homelab seed stamps `power_solo` (BOOP-26) |
-| `priority_class`        | Stamped from the spec; read per-webhook by the BOOP-21 resolver onto the Job's `priorityClassName` |
-| `daily_review_limit`    | Enforced by the BOOP-21 cap gate (`rate_limited` ack at 00:00 UTC reset) |
-| `monthly_review_limit`  | Surfaced on the billing page; enforcement is a future pass |
-| `storage_quota_gb`      | PVC size the BOOP-14 onboarding controller requests per repo |
+| `tenants` column       | Solo → Enterprise source                                                                                 |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `plan`                 | `PlanSpecFor(plan)` — onboarding stamps `solo` (BOOP-23), the homelab seed stamps `power_solo` (BOOP-26) |
+| `priority_class`       | Stamped from the spec; read per-webhook by the BOOP-21 resolver onto the Job's `priorityClassName`       |
+| `daily_review_limit`   | Enforced by the BOOP-21 cap gate (`rate_limited` ack at 00:00 UTC reset)                                 |
+| `monthly_review_limit` | Surfaced on the billing page; enforcement is a future pass                                               |
+| `storage_quota_gb`     | PVC size the BOOP-14 onboarding controller requests per repo                                             |
 
 The ladder source is
 `apps/receiver/internal/store/pricing.go`; the billing page

@@ -17,11 +17,11 @@ One source: [`packages/ui/src/tokens.css`](../../packages/ui/src/tokens.css).
 The apps and the marketing site both load it and nothing else.
 Anything new must fit the dark + lavender + dense system below.
 
-| Surface | Theme | Notes |
-|---|---|---|
-| `booppr.com` (marketing) | Dark + lavender | Same canvas as the apps. Mascots stay. |
-| `app.booppr.com` (tenant) | Dark + lavender | |
-| `admin.booppr.com` (platform) | Dark + lavender | |
+| Surface                       | Theme           | Notes                                  |
+| ----------------------------- | --------------- | -------------------------------------- |
+| `booppr.com` (marketing)      | Dark + lavender | Same canvas as the apps. Mascots stay. |
+| `app.booppr.com` (tenant)     | Dark + lavender |                                        |
+| `admin.booppr.com` (platform) | Dark + lavender |                                        |
 
 The apps are dense on purpose: developers live here, density beats
 decoration. The marketing site breathes, but on the same dark canvas.
@@ -31,13 +31,13 @@ visual language changed.
 
 ## 1. Brand
 
-| | |
-|---|---|
-| Product name | **BoopPr** (the GitHub App, the website, the wordmark) |
-| Internal name | `boop` (repo, packages, images) |
-| Tagline | A loyal little pug who reviews your pull requests. |
-| Mark | The Boop pug — a flat line-art face (see §1.1). 🐾 paw prints only as a fallback favicon. |
-| One-line pitch | Boop reads your PR and leaves the findings on the table. |
+|                |                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| Product name   | **BoopPr** (the GitHub App, the website, the wordmark)                                    |
+| Internal name  | `boop` (repo, packages, images)                                                           |
+| Tagline        | A loyal little pug who reviews your pull requests.                                        |
+| Mark           | The Boop pug — a flat line-art face (see §1.1). 🐾 paw prints only as a fallback favicon. |
+| One-line pitch | Boop reads your PR and leaves the findings on the table.                                  |
 
 ### 1.1 The mascot (Boop, the pug)
 
@@ -52,28 +52,29 @@ it, with rules.
 - **Asset registry** — canonical file per state (alternates live in
   [`assets/`](./assets/)):
 
-| State | Canonical file | Alternates | Ships in |
-|---|---|---|---|
-| `hero` — PR bubble + wordmark | `boop-default.jpeg` | — | landing hero photo card |
-| `wag` — success | `boop-happy-1.jpeg` | `happy-2` | save success, first-run toast |
-| `sniff` — in progress | `boop-search-1.jpeg` | `search-2/3` | loading, in-flight run, provisioning |
-| `ears-down` — failure | `boop-sad-1.jpeg` | `sad-2` | failed run, page error, 404 |
-| `ears-down` — apologetic | `boop-sad-3.jpeg` | — | admin 403, role-gated pages |
-| `peek` — empty states | `boop-popup-3.jpeg` | `popup-1/2/4` | empty runs/PRs/invoices, CTA peek |
-| `paw-shake` — welcome | `boop-handshake-1.jpeg` | `handshake-2/3` | onboarding done, invite sent, tenant created |
-| `sleep` — paused | `boop-sleep-1.jpeg` | — | paused tenant, daily-cap notice |
-| `point` — CTA | `boop-point-2.jpeg` | `point-3` | "add a repo" nudges |
-| `magnify` — reviewing | `boop-focus-1.jpeg` | `focus-2/3` | run detail in-flight, docs |
+| State                         | Canonical file          | Alternates      | Ships in                                     |
+| ----------------------------- | ----------------------- | --------------- | -------------------------------------------- |
+| `hero` — PR bubble + wordmark | `boop-default.jpeg`     | —               | landing hero photo card                      |
+| `wag` — success               | `boop-happy-1.jpeg`     | `happy-2`       | save success, first-run toast                |
+| `sniff` — in progress         | `boop-search-1.jpeg`    | `search-2/3`    | loading, in-flight run, provisioning         |
+| `ears-down` — failure         | `boop-sad-1.jpeg`       | `sad-2`         | failed run, page error, 404                  |
+| `ears-down` — apologetic      | `boop-sad-3.jpeg`       | —               | admin 403, role-gated pages                  |
+| `peek` — empty states         | `boop-popup-3.jpeg`     | `popup-1/2/4`   | empty runs/PRs/invoices, CTA peek            |
+| `paw-shake` — welcome         | `boop-handshake-1.jpeg` | `handshake-2/3` | onboarding done, invite sent, tenant created |
+| `sleep` — paused              | `boop-sleep-1.jpeg`     | —               | paused tenant, daily-cap notice              |
+| `point` — CTA                 | `boop-point-2.jpeg`     | `point-3`       | "add a repo" nudges                          |
+| `magnify` — reviewing         | `boop-focus-1.jpeg`     | `focus-2/3`     | run detail in-flight, docs                   |
 
-  Do not use `boop-point-1.jpeg` — its background is baked dark,
-  off-set from the rest. Generation prompts and the consistency
-  workflow live in [mascot-prompts.md](./mascot-prompts.md). New
-  states join this table explicitly — no ad-hoc art.
+Do not use `boop-point-1.jpeg` — its background is baked dark,
+off-set from the rest. Generation prompts and the consistency
+workflow live in [mascot-prompts.md](./mascot-prompts.md). New
+states join this table explicitly — no ad-hoc art.
 
-  What ships today: `boop-default.jpeg` and `boop-popup-3.jpeg` are
-  the only two copied into `apps/web-site/public/assets/`. The rest
-  are registered for future states. Both apps use `boop-mark.png`
-  instead (below).
+What ships today: `boop-default.jpeg` and `boop-popup-3.jpeg` are
+the only two copied into `apps/web-site/public/assets/`. The rest
+are registered for future states. Both apps use `boop-mark.png`
+instead (below).
+
 - **Backgrounds:** the set ships as JPEG with a baked white
   background. Blend modes do not fix a baked white plate on a dark
   canvas — `multiply` swallows the pug, `screen` keeps the plate — so
@@ -131,13 +132,13 @@ applies to all public copy. Site-specific rules:
 
 ### Copy patterns
 
-| Situation | Pattern | Example |
-|---|---|---|
-| Button | verb, 1–2 words | Get Boop · Install the app · Save |
-| Empty state | what is missing + what to do | "No runs yet. Open a PR in an installed repo." |
-| Error | what broke + who acts | "We could not reach GitHub. Try again in a minute." |
-| Confirm destructive | name the consequence | "Pausing stops all reviews for acme. Members keep read access." |
-| Success | past tense, one line | "Persona saved. The next run uses it." |
+| Situation           | Pattern                      | Example                                                         |
+| ------------------- | ---------------------------- | --------------------------------------------------------------- |
+| Button              | verb, 1–2 words              | Get Boop · Install the app · Save                               |
+| Empty state         | what is missing + what to do | "No runs yet. Open a PR in an installed repo."                  |
+| Error               | what broke + who acts        | "We could not reach GitHub. Try again in a minute."             |
+| Confirm destructive | name the consequence         | "Pausing stops all reviews for acme. Members keep read access." |
+| Success             | past tense, one line         | "Persona saved. The next run uses it."                          |
 
 ## 3. Color
 
@@ -148,34 +149,34 @@ own `:root` block (it imports the package tokens).
 
 ### Dark surface (every surface)
 
-| Token | Value | Use |
-|---|---|---|
-| `--boop-bg` | `#111113` | page background — near-black |
-| `--boop-surface` | `#161618` | cards, tables, modals |
-| `--boop-surface-2` | `#1b1b1e` | raised cards, usage card, banners |
-| `--boop-surface-3` | `#1e1e21` | inputs, hover, search trigger |
-| `--boop-surface-hover` | `#19191c` | table-row and list-row hover |
-| `--boop-border` | `#29292d` | default 1px border |
-| `--boop-border-strong` | `#303035` | inset border on active nav, icon buttons |
-| `--boop-border-soft` | `#252529` | row separators inside surfaces |
-| `--boop-fg` | `#f4f4f5` | primary text |
-| `--boop-fg-strong` | `#efeff1` | h1/h2 |
-| `--boop-fg-soft` | `#d7d7db` | secondary text |
-| `--boop-fg-muted` | `#93939b` | tertiary, breadcrumbs, nav labels |
-| `--boop-fg-faint` | `#6f6f76` | timestamps, placeholders |
-| `--boop-fg-disabled` | `#55555c` | disabled controls |
-| `--boop-accent` | `#8977df` | primary accent — lavender |
-| `--boop-accent-strong` | `#7869c2` | gradient stop for primary buttons |
-| `--boop-accent-softer` | `#6759ae` | gradient stop for primary buttons |
-| `--boop-accent-ink` | `#faf9ff` | text on accent |
-| `--boop-accent-soft` | `#211f2a` | selected row wash |
-| `--boop-accent-wash` | `#2d2c33` | banner/header gradient border |
-| `--boop-accent-on-soft` | `#a59beb` | accent text on accent-soft |
-| `--boop-brand-mark` | `#f2c27d` | fawn disc behind the transparent `boop-mark.png` |
-| `--boop-blocking` | `#c76f58` | 🔴 blocking finding / failed run |
-| `--boop-followup` | `#d0ae5c` | 🟡 follow-up / warning |
-| `--boop-optional` | `#6cc393` | 🟢 optional / succeeded |
-| `--boop-info` | `#6c98e0` | running, neutral notice |
+| Token                   | Value     | Use                                              |
+| ----------------------- | --------- | ------------------------------------------------ |
+| `--boop-bg`             | `#111113` | page background — near-black                     |
+| `--boop-surface`        | `#161618` | cards, tables, modals                            |
+| `--boop-surface-2`      | `#1b1b1e` | raised cards, usage card, banners                |
+| `--boop-surface-3`      | `#1e1e21` | inputs, hover, search trigger                    |
+| `--boop-surface-hover`  | `#19191c` | table-row and list-row hover                     |
+| `--boop-border`         | `#29292d` | default 1px border                               |
+| `--boop-border-strong`  | `#303035` | inset border on active nav, icon buttons         |
+| `--boop-border-soft`    | `#252529` | row separators inside surfaces                   |
+| `--boop-fg`             | `#f4f4f5` | primary text                                     |
+| `--boop-fg-strong`      | `#efeff1` | h1/h2                                            |
+| `--boop-fg-soft`        | `#d7d7db` | secondary text                                   |
+| `--boop-fg-muted`       | `#93939b` | tertiary, breadcrumbs, nav labels                |
+| `--boop-fg-faint`       | `#6f6f76` | timestamps, placeholders                         |
+| `--boop-fg-disabled`    | `#55555c` | disabled controls                                |
+| `--boop-accent`         | `#8977df` | primary accent — lavender                        |
+| `--boop-accent-strong`  | `#7869c2` | gradient stop for primary buttons                |
+| `--boop-accent-softer`  | `#6759ae` | gradient stop for primary buttons                |
+| `--boop-accent-ink`     | `#faf9ff` | text on accent                                   |
+| `--boop-accent-soft`    | `#211f2a` | selected row wash                                |
+| `--boop-accent-wash`    | `#2d2c33` | banner/header gradient border                    |
+| `--boop-accent-on-soft` | `#a59beb` | accent text on accent-soft                       |
+| `--boop-brand-mark`     | `#f2c27d` | fawn disc behind the transparent `boop-mark.png` |
+| `--boop-blocking`       | `#c76f58` | 🔴 blocking finding / failed run                 |
+| `--boop-followup`       | `#d0ae5c` | 🟡 follow-up / warning                           |
+| `--boop-optional`       | `#6cc393` | 🟢 optional / succeeded                          |
+| `--boop-info`           | `#6c98e0` | running, neutral notice                          |
 
 Status mapping (runs): `pending` → `--boop-fg-muted`, `running` →
 `--boop-info`, `succeeded` → `--boop-optional`, `failed` →
@@ -210,18 +211,18 @@ it.
 
 Two families, loaded as variable fonts with system fallbacks.
 
-| Role | Font | Fallback |
-|---|---|---|
-| UI + display | **Inter** | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` |
-| Code + data | **JetBrains Mono** | `ui-monospace, "SF Mono", Menlo, monospace` |
+| Role         | Font               | Fallback                                                            |
+| ------------ | ------------------ | ------------------------------------------------------------------- |
+| UI + display | **Inter**          | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` |
+| Code + data  | **JetBrains Mono** | `ui-monospace, "SF Mono", Menlo, monospace`                         |
 
 **All three surfaces load both families through `next/font/google`.**
 Each root layout declares `Inter` and `JetBrains_Mono` with a CSS
 variable and maps it onto the two token names:
 
-| Variable | Defined by | Value |
-|---|---|---|
-| `--boop-font-ui` | every root layout | Inter + the system stack |
+| Variable           | Defined by        | Value                                  |
+| ------------------ | ----------------- | -------------------------------------- |
+| `--boop-font-ui`   | every root layout | Inter + the system stack               |
 | `--boop-font-mono` | every root layout | JetBrains Mono + the system mono stack |
 
 `tokens.css` also declares both with the system stacks as the value,
@@ -243,18 +244,18 @@ loaded.
 
 Scale — dense, but nothing under 11px and 14px body:
 
-| Token | Size | Use |
-|---|---|---|
-| `2xs` | 11px | micro labels, table column headers — labels only, never prose |
-| `xs` | 12px | timestamps, captions |
-| `sm` | 13px | secondary text, table cells |
-| (no token) | 14px | default body — `--boop-font-size` |
-| `md` | 15px | emphasized body, nav labels |
-| `lg` | 16px | |
-| `xl` | 19px | h3 |
-| `2xl` | 22px | page titles |
-| `3xl` | 28px | kpi values |
-| (landing only) | 24 / 32 / 34 / 46px | h2, h1 mobile, h1 desktop |
+| Token          | Size                | Use                                                           |
+| -------------- | ------------------- | ------------------------------------------------------------- |
+| `2xs`          | 11px                | micro labels, table column headers — labels only, never prose |
+| `xs`           | 12px                | timestamps, captions                                          |
+| `sm`           | 13px                | secondary text, table cells                                   |
+| (no token)     | 14px                | default body — `--boop-font-size`                             |
+| `md`           | 15px                | emphasized body, nav labels                                   |
+| `lg`           | 16px                |                                                               |
+| `xl`           | 19px                | h3                                                            |
+| `2xl`          | 22px                | page titles                                                   |
+| `3xl`          | 28px                | kpi values                                                    |
+| (landing only) | 24 / 32 / 34 / 46px | h2, h1 mobile, h1 desktop                                     |
 
 The first redesign shipped 8/9/10/11px on the theory that dense apps
 want tiny type. It did not survive contact: 8px labels were hard to
@@ -304,11 +305,11 @@ The whole UI is inline styles, so a component cannot react to a
 breakpoint on its own. **The contract is: read the tokens. If a
 component needs to react to a width, add a token there first.**
 
-| Tier | Width | Sidebar | Gutter | Topbar |
-|---|---|---|---|---|
-| Desktop | >900px | 234px, labels | 24px | 59px |
-| Tablet | 641–900px | 60px icon rail, labels hidden | 20px | 59px |
-| Phone | ≤640px | 60px icon rail | 14px | 54px |
+| Tier    | Width     | Sidebar                       | Gutter | Topbar |
+| ------- | --------- | ----------------------------- | ------ | ------ |
+| Desktop | >900px    | 234px, labels                 | 24px   | 59px   |
+| Tablet  | 641–900px | 60px icon rail, labels hidden | 20px   | 59px   |
+| Phone   | ≤640px    | 60px icon rail                | 14px   | 54px   |
 
 Rules that hold at every width:
 
@@ -346,13 +347,13 @@ Rules that hold at every width:
   minimal set in its `globals.css`).
 - Emoji is brand chrome, not an icon system. Licensed uses:
 
-| Emoji | Where |
-|---|---|
-| 🐾 | wordmark, loading states, empty-state mascot, status-thread references |
-| 🦴 | success celebrations (run succeeded, setup done) |
-| 👀 | "watching / in progress" where it echoes the GitHub reaction mode |
-| 🔴 🟡 🟢 | finding tiers — always with the tier word next to it |
-| ❌ | failure states |
+| Emoji    | Where                                                                  |
+| -------- | ---------------------------------------------------------------------- |
+| 🐾       | wordmark, loading states, empty-state mascot, status-thread references |
+| 🦴       | success celebrations (run succeeded, setup done)                       |
+| 👀       | "watching / in progress" where it echoes the GitHub reaction mode      |
+| 🔴 🟡 🟢 | finding tiers — always with the tier word next to it                   |
+| ❌       | failure states                                                         |
 
 - Emoji never appears inside: finding bodies, table cells of data,
   form labels, error messages, buttons. This mirrors the product's own
@@ -370,36 +371,36 @@ predates the redesign and kept its public APIs when the visuals
 changed; the **new set** arrived with it. Every name here is exported
 from `packages/ui/src/index.ts`.
 
-| Component | Group | Notes |
-|---|---|---|
-| `AppShell` | new | 234px sidebar + main pane. The workspace switcher, primary nav, optional sections, usage card, and user row all live in this primitive. Both apps mount it at the root. |
-| `Topbar` | new | 59px-tall breadcrumbs + right-side actions. |
-| `Surface`, `SurfaceHeaderTitle` | new | the standard card. `tone="danger"` tints the title. |
-| `Button` | new | `primary` (gradient lavender) / `secondary` / `danger` / `ghost`, `sm` and `md`. |
-| `IconButton` | new | 25×25 / 28×28 quiet button. |
-| `Toggle` | new | 29×17 pill switch. |
-| `Tabs` | new | underline-style tabs with 1px accent indicator. |
-| `FilterPills` | new | the "All runs / Needs attention" pattern. |
-| `EmptyState` | new | title + description + action + optional image. |
-| `Toast` | new | bottom-right 310×62 dark surface. |
-| `StatusDot` | new | the standalone status glyph behind the badges. |
-| `KpiCard` | original | gradient card with optional icon, big mono value, trend chip. |
-| `RunStatusBadge` | original | dot+label, status-colored border. |
-| `PrStatusBadge` | original | same as `RunStatusBadge`; spec-keyed. |
-| `DataTable` | original | bordered surface, dark header, Export-CSV button. |
-| `CostTable` | original | the cost-shaped table. |
-| `ConfigForm` | original | zod-driven form, dark + gradient primary. |
-| `SecretInput` | original | write-only password field. |
-| `TimeRangePicker` | original | preset chips with dark + accent-soft active state. |
-| `RoleGate` | original | invisible server gate. |
-| `FeedbackForm` | original | rating dots in `--boop-accent`, generic payload shape. |
-| `charts` | original | `TimeSeriesChart` / `BarSeriesChart` / `DonutChart` with the new palette. |
-| `SpendingBar` | new | the spend/usage bar. Also the bar inside the `AppShell` usage card. |
-| `BarChart` / `DonutLarge` | new | the larger presentational charts. |
-| `Avatar`, `LangDot` | new | identity primitives. |
-| `FindingRow`, `ReviewRow`, `MemberRow`, `RepoCard`, `HealthRow` | new | the list primitives. |
-| `Input` | new | the dark text input. |
-| `csv` | original | `toCsvMatrix` + `downloadCsvFile` utilities. |
+| Component                                                       | Group    | Notes                                                                                                                                                                   |
+| --------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AppShell`                                                      | new      | 234px sidebar + main pane. The workspace switcher, primary nav, optional sections, usage card, and user row all live in this primitive. Both apps mount it at the root. |
+| `Topbar`                                                        | new      | 59px-tall breadcrumbs + right-side actions.                                                                                                                             |
+| `Surface`, `SurfaceHeaderTitle`                                 | new      | the standard card. `tone="danger"` tints the title.                                                                                                                     |
+| `Button`                                                        | new      | `primary` (gradient lavender) / `secondary` / `danger` / `ghost`, `sm` and `md`.                                                                                        |
+| `IconButton`                                                    | new      | 25×25 / 28×28 quiet button.                                                                                                                                             |
+| `Toggle`                                                        | new      | 29×17 pill switch.                                                                                                                                                      |
+| `Tabs`                                                          | new      | underline-style tabs with 1px accent indicator.                                                                                                                         |
+| `FilterPills`                                                   | new      | the "All runs / Needs attention" pattern.                                                                                                                               |
+| `EmptyState`                                                    | new      | title + description + action + optional image.                                                                                                                          |
+| `Toast`                                                         | new      | bottom-right 310×62 dark surface.                                                                                                                                       |
+| `StatusDot`                                                     | new      | the standalone status glyph behind the badges.                                                                                                                          |
+| `KpiCard`                                                       | original | gradient card with optional icon, big mono value, trend chip.                                                                                                           |
+| `RunStatusBadge`                                                | original | dot+label, status-colored border.                                                                                                                                       |
+| `PrStatusBadge`                                                 | original | same as `RunStatusBadge`; spec-keyed.                                                                                                                                   |
+| `DataTable`                                                     | original | bordered surface, dark header, Export-CSV button.                                                                                                                       |
+| `CostTable`                                                     | original | the cost-shaped table.                                                                                                                                                  |
+| `ConfigForm`                                                    | original | zod-driven form, dark + gradient primary.                                                                                                                               |
+| `SecretInput`                                                   | original | write-only password field.                                                                                                                                              |
+| `TimeRangePicker`                                               | original | preset chips with dark + accent-soft active state.                                                                                                                      |
+| `RoleGate`                                                      | original | invisible server gate.                                                                                                                                                  |
+| `FeedbackForm`                                                  | original | rating dots in `--boop-accent`, generic payload shape.                                                                                                                  |
+| `charts`                                                        | original | `TimeSeriesChart` / `BarSeriesChart` / `DonutChart` with the new palette.                                                                                               |
+| `SpendingBar`                                                   | new      | the spend/usage bar. Also the bar inside the `AppShell` usage card.                                                                                                     |
+| `BarChart` / `DonutLarge`                                       | new      | the larger presentational charts.                                                                                                                                       |
+| `Avatar`, `LangDot`                                             | new      | identity primitives.                                                                                                                                                    |
+| `FindingRow`, `ReviewRow`, `MemberRow`, `RepoCard`, `HealthRow` | new      | the list primitives.                                                                                                                                                    |
+| `Input`                                                         | new      | the dark text input.                                                                                                                                                    |
+| `csv`                                                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                            |
 
 `BarChart` / `DonutLarge` are a presentational pair, not a second
 generation of the `charts` trio. The `charts` exports take

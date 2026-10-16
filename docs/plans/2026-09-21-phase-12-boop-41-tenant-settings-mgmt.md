@@ -29,11 +29,11 @@ The audit half is API-complete: `listTenantAudit` exists
 (actor, action, target_id, from, to, cursor, limit).
 **Repos and members are the wave's biggest receiver gap**:
 
-| Ticket wants | Spec today |
-|---|---|
+| Ticket wants                                          | Spec today                                                |
+| ----------------------------------------------------- | --------------------------------------------------------- |
 | tenant repo list (status, last-synced sha, size, LFS) | only admin `POST /api/admin/tenants/{id}/repos` (onboard) |
-| per-repo re-sync + remove | none |
-| members list / invite / role / remove | none |
+| per-repo re-sync + remove                             | none                                                      |
+| members list / invite / role / remove                 | none                                                      |
 
 The store already holds everything these need:
 `tenant_repos` + onboarding state (BOOP-14's controller),
@@ -43,10 +43,11 @@ login→user lookup (BOOP-12's token mint path).
 ## Decisions
 
 D1 — Tenant-scoped repo endpoints (admin role):
+
 - `GET /api/tenants/{id}/repos` → rows from `tenant_repos`
-  + onboarding state (`provisioning|ready`), last-synced
-  SHA, size, LFS flag; `stale` derived from last-synced age
-  (threshold documented).
+  - onboarding state (`provisioning|ready`), last-synced
+    SHA, size, LFS flag; `stale` derived from last-synced age
+    (threshold documented).
 - `POST /api/tenants/{id}/repos` → same onboarding path the
   admin endpoint uses, tenant-scoped (reuse the handler
   core, don't fork it).
@@ -58,6 +59,7 @@ D1 — Tenant-scoped repo endpoints (admin role):
   k8s delete from the API path; the cleanup Job owns it).
 
 D2 — Member endpoints (admin role):
+
 - `GET /api/tenants/{id}/members` → membership rows +
   GitHub profile (avatar, login) joined from the cached
   profile the OAuth flow already fetches.
@@ -70,7 +72,7 @@ D2 — Member endpoints (admin role):
   `member.remove`, with the last-admin guard enforced in
   the store helper (count remaining admins before delete —
   fail closed).
-Spec additions for all of the above; api-drift clean.
+  Spec additions for all of the above; api-drift clean.
 
 D3 — The last-admin block is store-enforced (D2) and
 mirrored in the UI (disable + tooltip when exactly one
@@ -141,7 +143,7 @@ pnpm --filter @boop/web-tenant dev
 
 - Member profile join: if the store lacks a cached
   profile table, add `tenant_memberships.github_login /
-  avatar_url` columns in the same migration — decide at
+avatar_url` columns in the same migration — decide at
   implementation against the actual schema.
 - Invite-by-login for a user who has never signed in: the
   membership row exists without a session; their first

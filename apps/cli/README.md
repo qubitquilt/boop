@@ -127,15 +127,15 @@ boop installations --json
 
 Paginated, filterable run history. Query params match `/api/runs`:
 
-| Flag            | Purpose                                      |
-|-----------------|----------------------------------------------|
-| `--owner`       | Filter by owner (exact match)                |
-| `--repo`        | Filter by repo (exact match)                 |
-| `--status`      | `pending|running|succeeded|failed`           |
-| `--installation`| Filter by installation id                    |
-| `--from` / `--to`| Inclusive RFC3339 bounds on `started_at`   |
-| `--cursor`      | Paginated cursor from a previous `next_cursor`|
-| `--limit`       | Page size (1..200, default 50)               |
+| Flag              | Purpose                                        |
+| ----------------- | ---------------------------------------------- |
+| `--owner`         | Filter by owner (exact match)                  |
+| `--repo`          | Filter by repo (exact match)                   |
+| `--status`        | `pending                                       | running | succeeded | failed` |
+| `--installation`  | Filter by installation id                      |
+| `--from` / `--to` | Inclusive RFC3339 bounds on `started_at`       |
+| `--cursor`        | Paginated cursor from a previous `next_cursor` |
+| `--limit`         | Page size (1..200, default 50)                 |
 
 ```sh
 boop runs list --status failed --from 2026-08-01T00:00:00Z --limit 20
@@ -171,11 +171,11 @@ boop runs rerun boop-qubitquilt-boop-42-a1b2c3d --reason "retry after infra flap
 Dashboard aggregations over a time window (default: last 30 days).
 Query params match `/api/stats`:
 
-| Flag     | Purpose                        |
-|----------|--------------------------------|
-| `--from` | Inclusive RFC3339 lower bound  |
-| `--to`   | Inclusive RFC3339 upper bound  |
-| `--bucket`| `hour|day|week` (default day)|
+| Flag       | Purpose                       |
+| ---------- | ----------------------------- |
+| `--from`   | Inclusive RFC3339 lower bound |
+| `--to`     | Inclusive RFC3339 upper bound |
+| `--bucket` | `hour                         | day | week` (default day) |
 
 ```sh
 boop stats --from 2026-07-01T00:00:00Z
@@ -184,12 +184,12 @@ boop stats --bucket week --json
 
 ## Global flags
 
-| Flag        | Purpose                              |
-|-------------|--------------------------------------|
-| `--json`    | Output raw JSON (machine-readable)   |
-| `--timeout` | Request timeout (default 30s)        |
-| `--version` | Print version and exit               |
-| `--short`   | With `--version`: print SHA only     |
+| Flag        | Purpose                            |
+| ----------- | ---------------------------------- |
+| `--json`    | Output raw JSON (machine-readable) |
+| `--timeout` | Request timeout (default 30s)      |
+| `--version` | Print version and exit             |
+| `--short`   | With `--version`: print SHA only   |
 
 Flags work in any position. `boop runs --json list` and
 `boop --json runs list` both produce JSON output. Same for

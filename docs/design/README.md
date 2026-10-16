@@ -14,11 +14,11 @@ the apps win and the fix lands here.
 
 ## The three surfaces
 
-| Surface | URL (prod) | App | Audience | Auth |
-|---|---|---|---|---|
-| Public site | `booppr.com` | `apps/web-site` (:3003) | anyone | none |
-| Tenant app | `app.booppr.com` | `apps/web-tenant` (:3002) | tenant members | GitHub OAuth, `boop_session` |
-| Admin app | `admin.booppr.com` | `apps/web-admin` (:3001) | platform admins | SSO (OIDC), `boop_admin_session` |
+| Surface     | URL (prod)         | App                       | Audience        | Auth                             |
+| ----------- | ------------------ | ------------------------- | --------------- | -------------------------------- |
+| Public site | `booppr.com`       | `apps/web-site` (:3003)   | anyone          | none                             |
+| Tenant app  | `app.booppr.com`   | `apps/web-tenant` (:3002) | tenant members  | GitHub OAuth, `boop_session`     |
+| Admin app   | `admin.booppr.com` | `apps/web-admin` (:3001)  | platform admins | SSO (OIDC), `boop_admin_session` |
 
 One product, three front doors. The public site sells. The tenant
 app is where customers live. The admin app is where we run the

@@ -25,7 +25,7 @@ the next Job skip it.
 ## Current state
 
 - `GET /api/tenants/{id}/config` + `PATCH
-  /api/tenants/{id}/config/{field}` are landed (BOOP-30),
+/api/tenants/{id}/config/{field}` are landed (BOOP-30),
   behind `RequireTenantRole(admin)`, with per-field
   validators in `internal/tenantconfig` (`persona.go`,
   `fields.go`, `schema.go`) and 422 field+reason errors.
@@ -34,9 +34,9 @@ the next Job skip it.
   (BOOP-30) — the "next Job picks it up" half of the exit
   criterion is receiver-complete.
 - Spec field enum (TenantConfigField): `persona, models,
-  default_skill_set, budget, runner_image,
-  runner_resources, setup_manifest, retention,
-  allowed_repos, custom_skills`.
+default_skill_set, budget, runner_image,
+runner_resources, setup_manifest, retention,
+allowed_repos, custom_skills`.
 - No endpoint exists to probe a model's availability, and
   the skill catalog is not exposed over the API.
 

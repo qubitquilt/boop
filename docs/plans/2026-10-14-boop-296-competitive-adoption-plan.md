@@ -3,7 +3,7 @@
 > How to work the competitive-adoption backlog on the BOO board:
 > the selection of what to build (epic BOOP-296) is in
 > [../competitive-landscape.md](../competitive-landscape.md); this
-> page is the *order and grouping* of the work.
+> page is the _order and grouping_ of the work.
 
 Status: **draft plan.** Authored 2026-10-14 (UTC). It covers the
 initial nineteen tickets (BOOP-297..315) and the fifteen added in the
@@ -54,13 +54,13 @@ Recorded 2026-10-14 on epic BOOP-296 (decision-log comment). No code yet.
 The spine. Make findings evidence-backed and identity-persistent
 before anything builds on them.
 
-| Order | Ticket | Why now |
-|---|---|---|
-| 1 | BOOP-298 snippet-anchored inline comments | The snippet is the substrate for the finding key (441) and the evidence pack (456) |
-| 2 | BOOP-316 evidence-pack ground truth | Gives the validator real code, callers, and imports |
-| 3 | BOOP-301 fail-closed checkpoint + location-independent finding key | Formalizes finding identity and re-review scope |
-| 4 | BOOP-317 adversary stage | Consumes the evidence pack; complements the validator |
-| 5 | BOOP-310 conservative review-filter framing | Sharpens the same validator path |
+| Order | Ticket                                                             | Why now                                                                            |
+| ----- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| 1     | BOOP-298 snippet-anchored inline comments                          | The snippet is the substrate for the finding key (441) and the evidence pack (456) |
+| 2     | BOOP-316 evidence-pack ground truth                                | Gives the validator real code, callers, and imports                                |
+| 3     | BOOP-301 fail-closed checkpoint + location-independent finding key | Formalizes finding identity and re-review scope                                    |
+| 4     | BOOP-317 adversary stage                                           | Consumes the evidence pack; complements the validator                              |
+| 5     | BOOP-310 conservative review-filter framing                        | Sharpens the same validator path                                                   |
 
 **Surfaces:** `apps/runner/src/lib/openrouter/parser.ts`,
 `summary_reconcile.ts`, `github/markers.ts`, `prior_findings.ts`,
@@ -71,11 +71,11 @@ shape moves.
 
 ## Wave 2 — re-review integrity
 
-| Order | Ticket | Why now |
-|---|---|---|
-| 1 | BOOP-302 `range-diff` synthetic squash commits | Robust delta across rebases and squashes |
-| 2 | BOOP-303 coalesce commits that arrive mid-run | Closes the unreviewed-push gap |
-| 3 | BOOP-318 addressed-detection learning loop | Needs the ledger (441) and re-review (442/443) to score outcomes |
+| Order | Ticket                                         | Why now                                                          |
+| ----- | ---------------------------------------------- | ---------------------------------------------------------------- |
+| 1     | BOOP-302 `range-diff` synthetic squash commits | Robust delta across rebases and squashes                         |
+| 2     | BOOP-303 coalesce commits that arrive mid-run  | Closes the unreviewed-push gap                                   |
+| 3     | BOOP-318 addressed-detection learning loop     | Needs the ledger (441) and re-review (442/443) to score outcomes |
 
 **Surfaces:** `apps/runner/src/lib/git.ts`, the runner submit path,
 `apps/receiver` webhook/jobbuilder, the findings lifecycle.
@@ -86,14 +86,14 @@ mid-run-commit scenario; confirm delivery dedupe still holds.
 
 Independent of Waves 1–2; the safe second workstream.
 
-| Order | Ticket | Why now |
-|---|---|---|
-| 1 | BOOP-297 deterministic file selection + preview + coverage footer | Biggest signal-to-noise and cost win |
-| 2 | BOOP-308 reading-coverage pre-flight nudge | Builds on selection; catches unread hunks |
-| 3 | BOOP-306 repo-context injection (`AGENTS.md`) + skills loader | Per-repo tuning without a ConfigMap change |
-| 4 | BOOP-307 CI-artifact injection as untrusted data | Closes the "no CI results" gap; feeds auto-fix |
-| 5 | BOOP-323 codegraph co-change context | Cheap cross-file signal |
-| 6 | BOOP-327 verified context handoff | Validate walkthrough pointers (decision-gated) |
+| Order | Ticket                                                            | Why now                                        |
+| ----- | ----------------------------------------------------------------- | ---------------------------------------------- |
+| 1     | BOOP-297 deterministic file selection + preview + coverage footer | Biggest signal-to-noise and cost win           |
+| 2     | BOOP-308 reading-coverage pre-flight nudge                        | Builds on selection; catches unread hunks      |
+| 3     | BOOP-306 repo-context injection (`AGENTS.md`) + skills loader     | Per-repo tuning without a ConfigMap change     |
+| 4     | BOOP-307 CI-artifact injection as untrusted data                  | Closes the "no CI results" gap; feeds auto-fix |
+| 5     | BOOP-323 codegraph co-change context                              | Cheap cross-file signal                        |
+| 6     | BOOP-327 verified context handoff                                 | Validate walkthrough pointers (decision-gated) |
 
 **Surfaces:** selection pre-stage, prompt assembly, `walkthrough.ts`,
 receiver artifact config.
@@ -102,12 +102,12 @@ to confirm cost drops.
 
 ## Wave 4 — memory
 
-| Order | Ticket | Why now |
-|---|---|---|
-| 1 | BOOP-299 repo-level learnings document | The durable-knowledge layer; a new store table + stage |
-| 2 | BOOP-324 Rule Miner | Turns applied-fix history into rules (needs 458) |
-| 3 | BOOP-325 relevance provenance | "Team accepted/rejected before" (needs a PR-history index) |
-| 4 | BOOP-326 risk-area registry | Records patch-of-merged-bug locations |
+| Order | Ticket                                 | Why now                                                    |
+| ----- | -------------------------------------- | ---------------------------------------------------------- |
+| 1     | BOOP-299 repo-level learnings document | The durable-knowledge layer; a new store table + stage     |
+| 2     | BOOP-324 Rule Miner                    | Turns applied-fix history into rules (needs 458)           |
+| 3     | BOOP-325 relevance provenance          | "Team accepted/rejected before" (needs a PR-history index) |
+| 4     | BOOP-326 risk-area registry            | Records patch-of-merged-bug locations                      |
 
 **Surfaces:** receiver store (new tables), a new runner stage, tenant
 UI. **Validation:** receiver store tests; migration is additive; a
@@ -117,11 +117,11 @@ can start once Wave 1 lands.
 
 ## Wave 5 — scale and depth
 
-| Order | Ticket | Why now |
-|---|---|---|
-| 1 | BOOP-300 large-PR chunking + conservative merge | Handle PRs that currently overflow |
-| 2 | BOOP-309 diff-size model routing | Rides on chunking; cheap routing |
-| 3 | BOOP-329 review-depth tiers | Maps depth onto the pricing ladder (decision-gated) |
+| Order | Ticket                                          | Why now                                             |
+| ----- | ----------------------------------------------- | --------------------------------------------------- |
+| 1     | BOOP-300 large-PR chunking + conservative merge | Handle PRs that currently overflow                  |
+| 2     | BOOP-309 diff-size model routing                | Rides on chunking; cheap routing                    |
+| 3     | BOOP-329 review-depth tiers                     | Maps depth onto the pricing ladder (decision-gated) |
 
 **Surfaces:** dispatch, `classify.ts`, `agents_config.ts`, pricing.
 **Validation:** runner tests; a large-PR review end to end; confirm
@@ -129,13 +129,13 @@ per-run cost via `/api/stats`.
 
 ## Wave 6 — rules, verification, and fixes
 
-| Order | Ticket | Why now |
-|---|---|---|
-| 1 | BOOP-305 per-language rule layer + `boop rules check` | Deterministic language checklists |
-| 2 | BOOP-320 verification scripts (receipts) | Confirm findings against the repo |
-| 3 | BOOP-319 obligations pass | Mechanical cross-location bug finder |
-| 4 | BOOP-321 fix instruction blocks | Feeds the flagged auto-fixer |
-| 5 | BOOP-322 collision-safe untrusted delimiter | Prompt-injection hardening |
+| Order | Ticket                                                | Why now                              |
+| ----- | ----------------------------------------------------- | ------------------------------------ |
+| 1     | BOOP-305 per-language rule layer + `boop rules check` | Deterministic language checklists    |
+| 2     | BOOP-320 verification scripts (receipts)              | Confirm findings against the repo    |
+| 3     | BOOP-319 obligations pass                             | Mechanical cross-location bug finder |
+| 4     | BOOP-321 fix instruction blocks                       | Feeds the flagged auto-fixer         |
+| 5     | BOOP-322 collision-safe untrusted delimiter           | Prompt-injection hardening           |
 
 **Surfaces:** skill files, `validate.ts`, `tools.ts`, autofix stages,
 `prompt_parts.ts`.
@@ -193,13 +193,13 @@ touches the assembled system, say so rather than implying coverage.
 
 ## Sequencing summary
 
-| Wave | Tickets | Track | Gate |
-|---|---|---|---|
-| 0 | 444, 451–455, 464–470, pricing | — | none |
-| 1 | 438, 456, 441, 457, 450 | A | none |
-| 2 | 442, 443, 458 | A | Wave 1 (441) |
-| 3 | 437, 448, 446, 447, 463, 467 | B | 467 decision-gated |
-| 4 | 439, 464, 465, 466 | A | 439 after Wave 1; rest decision-gated |
-| 5 | 440, 449, 469 | either | 469 decision-gated |
-| 6 | 445, 460, 459, 461, 462 | A | 461 after the auto-fix decision |
-| 7 | 451, 452, 453, 454, 455, 468, 470 | — | per decision |
+| Wave | Tickets                           | Track  | Gate                                  |
+| ---- | --------------------------------- | ------ | ------------------------------------- |
+| 0    | 444, 451–455, 464–470, pricing    | —      | none                                  |
+| 1    | 438, 456, 441, 457, 450           | A      | none                                  |
+| 2    | 442, 443, 458                     | A      | Wave 1 (441)                          |
+| 3    | 437, 448, 446, 447, 463, 467      | B      | 467 decision-gated                    |
+| 4    | 439, 464, 465, 466                | A      | 439 after Wave 1; rest decision-gated |
+| 5    | 440, 449, 469                     | either | 469 decision-gated                    |
+| 6    | 445, 460, 459, 461, 462           | A      | 461 after the auto-fix decision       |
+| 7    | 451, 452, 453, 454, 455, 468, 470 | —      | per decision                          |

@@ -144,7 +144,7 @@ The runner's `lib/workflow.ts` walks six macro stages:
 9. **narrate** — one final LLM call synthesizes the walkthrough
    and surviving findings into the structured
    `=== SUMMARY === / === INLINE COMMENTS === / === CONFIDENCE ===
-   / === END ===` block the runner parses. On narrator failure the
+/ === END ===` block the runner parses. On narrator failure the
    runner synthesizes a partial-failure review from the experts'
    findings so the work still ships (confidence `low`).
 
@@ -198,12 +198,12 @@ See [runner.md](./runner.md#rtk-adapter-qub-85).
 `apps/k8s/base/runner-config/` packs into the `boop-runner-config`
 ConfigMap. Contents:
 
-| Key pattern | Path | Purpose |
-|---|---|---|
-| `skill-boop` | `…/skills/boop/SKILL.md` | orchestrator |
-| `skill-boop-agent-*` (28) | `…/skills/boop/agents/*.md` | the 28-skill review catalog |
+| Key pattern                     | Path                                   | Purpose                                                                     |
+| ------------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
+| `skill-boop`                    | `…/skills/boop/SKILL.md`               | orchestrator                                                                |
+| `skill-boop-agent-*` (28)       | `…/skills/boop/agents/*.md`            | the 28-skill review catalog                                                 |
 | `skill-boop-agent-ste-polisher` | `…/skills/boop/agents/ste-polisher.md` | dedicated STE polisher agent (system prompt for the runner's adaptive loop) |
-| `skill-boop-resource-*` | `…/skills/boop/resources/*.md` | persona pool (QUB-114) and other resources |
+| `skill-boop-resource-*`         | `…/skills/boop/resources/*.md`         | persona pool (QUB-114) and other resources                                  |
 
 The catalog is generated: edit a skill file, run
 `bun scripts/gen-skill-index.ts`, and commit the regenerated
@@ -303,6 +303,7 @@ no PATCH loop.
 ### Total wall-clock
 
 1-3 minutes for a typical PR. Dominated by the LLM calls.
+
 - One walkthrough + one classify + the top-3 expert calls
   (sequential, so their times add) + one narrate is the core LLM
   budget per review. The validator loop adds at most
@@ -345,21 +346,21 @@ spec the receiver submits; everything after that is a clean pod start.
 
 ## Failure modes
 
-| Failure | Effect | Recovery |
-|---|---|---|
-| Webhook signature invalid | 401, request dropped; pass/fail lands in the `audit_events` HMAC ledger | Re-deliver from GitHub; check the tenant's webhook secret |
-| Tenant over daily cap or paused | `rate_limited` ack; reason `daily_cap` / `tenant_paused`, reset next UTC midnight | Wait for the UTC reset or resume the tenant (`tenant_config`) |
-| Lease held for (tenant, repo) | Submit waits within the 8s webhook context, then 500; GitHub redelivers | The reconciler releases on terminal pass; a stale Lease needs the manual force-release (see [operations.md](./operations.md)) |
-| Job already `active` for head SHA | 202 `duplicate` ack; no new Job | Job will post when it finishes; re-reviews need a new SHA |
-| Job already `succeeded` for head SHA | 202 `duplicate` ack; for `@BoopPr review` triggers, a short "Already sniffed" PR reply is posted | Push a new commit to trigger a fresh review |
-| Job already `failed` for head SHA | Old Job is deleted, a new one is submitted | Re-delivery from GitHub will hit the same path; transient K8s issues clear on the next event |
-| Token mint fails | 502 from receiver (`/webhook/{slug}` for issue_comment) or 500 (Job fails) | Re-deliver; check the tenant row's KMS-encrypted App creds |
-| LLM times out | `postStatus("failed")` (or terminal ❌ reaction in reaction mode), Job exits non-zero | The 25-min hard ceiling means a hung call is killed; the failure is visible in the status thread / on the trigger comment |
-| Narrator fails / returns no text | The runner synthesizes a partial-failure review from the experts' findings (confidence `low`); findings still ship | Visible in the status thread; the run is not lost |
-| LLM returns empty / unparseable output | Status gate rejects with `summary parse failed: <reason>` | Same; the runner exits 1, the pod is GC'd by the TTL |
-| ConfigMap missing / unreadable | Status thread sees a `failed` with `lens … read attempt N failed` detail | The skill body is read with retry + 1s backoff to absorb transient `..data` symlink races right after pod start. Reads go through the rtk adapter, which falls back to `fs.readFile` if rtk is missing |
-| Orphan status comment between postStatus and createJob (QUB-99) | The receiver pre-creates the status comment only after Job submit succeeds. A failed Job submit on the FIRST event does not leave an orphan 🐾; a redelivery posts one. | Re-deliver the event; the receiver now reports `queued` in the ack on the path where the Job submit is still in flight |
-| Duplicate review from a sibling runner pod (QUB-125) | The second pod sees `state.passed` from the first pod via the workflow-state comment marker and aborts as `parseFailed` | No operator action; the abort path is the deduplication belt-and-suspenders for K8s scheduling races |
+| Failure                                                         | Effect                                                                                                                                                                  | Recovery                                                                                                                                                                                               |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Webhook signature invalid                                       | 401, request dropped; pass/fail lands in the `audit_events` HMAC ledger                                                                                                 | Re-deliver from GitHub; check the tenant's webhook secret                                                                                                                                              |
+| Tenant over daily cap or paused                                 | `rate_limited` ack; reason `daily_cap` / `tenant_paused`, reset next UTC midnight                                                                                       | Wait for the UTC reset or resume the tenant (`tenant_config`)                                                                                                                                          |
+| Lease held for (tenant, repo)                                   | Submit waits within the 8s webhook context, then 500; GitHub redelivers                                                                                                 | The reconciler releases on terminal pass; a stale Lease needs the manual force-release (see [operations.md](./operations.md))                                                                          |
+| Job already `active` for head SHA                               | 202 `duplicate` ack; no new Job                                                                                                                                         | Job will post when it finishes; re-reviews need a new SHA                                                                                                                                              |
+| Job already `succeeded` for head SHA                            | 202 `duplicate` ack; for `@BoopPr review` triggers, a short "Already sniffed" PR reply is posted                                                                        | Push a new commit to trigger a fresh review                                                                                                                                                            |
+| Job already `failed` for head SHA                               | Old Job is deleted, a new one is submitted                                                                                                                              | Re-delivery from GitHub will hit the same path; transient K8s issues clear on the next event                                                                                                           |
+| Token mint fails                                                | 502 from receiver (`/webhook/{slug}` for issue_comment) or 500 (Job fails)                                                                                              | Re-deliver; check the tenant row's KMS-encrypted App creds                                                                                                                                             |
+| LLM times out                                                   | `postStatus("failed")` (or terminal ❌ reaction in reaction mode), Job exits non-zero                                                                                   | The 25-min hard ceiling means a hung call is killed; the failure is visible in the status thread / on the trigger comment                                                                              |
+| Narrator fails / returns no text                                | The runner synthesizes a partial-failure review from the experts' findings (confidence `low`); findings still ship                                                      | Visible in the status thread; the run is not lost                                                                                                                                                      |
+| LLM returns empty / unparseable output                          | Status gate rejects with `summary parse failed: <reason>`                                                                                                               | Same; the runner exits 1, the pod is GC'd by the TTL                                                                                                                                                   |
+| ConfigMap missing / unreadable                                  | Status thread sees a `failed` with `lens … read attempt N failed` detail                                                                                                | The skill body is read with retry + 1s backoff to absorb transient `..data` symlink races right after pod start. Reads go through the rtk adapter, which falls back to `fs.readFile` if rtk is missing |
+| Orphan status comment between postStatus and createJob (QUB-99) | The receiver pre-creates the status comment only after Job submit succeeds. A failed Job submit on the FIRST event does not leave an orphan 🐾; a redelivery posts one. | Re-deliver the event; the receiver now reports `queued` in the ack on the path where the Job submit is still in flight                                                                                 |
+| Duplicate review from a sibling runner pod (QUB-125)            | The second pod sees `state.passed` from the first pod via the workflow-state comment marker and aborts as `parseFailed`                                                 | No operator action; the abort path is the deduplication belt-and-suspenders for K8s scheduling races                                                                                                   |
 
 ## Concurrency
 

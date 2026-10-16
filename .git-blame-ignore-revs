@@ -1,0 +1,7 @@
+# Reformat commits to skip in git blame.
+# Use: git blame --ignore-revs-file .git-blame-ignore-revs
+# Enable by default: git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# 2026-10: repo-wide prettier reformat of **/*.md (docs-format.yaml era).
+# Add the reformat commit's full SHA here in the same commit that lands it,
+# so the tree-wide style change does not bury the pre-reformat history.

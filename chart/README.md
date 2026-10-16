@@ -69,9 +69,9 @@ clusters if the operator doesn't run Traefik there.
 image:
   pullPolicy: Always
 ingress:
-  type: none              # port-forward only
+  type: none # port-forward only
 storage:
-  class: ""               # cluster default
+  class: "" # cluster default
   size: 1Gi
   backupSize: 1Gi
 networkPolicy:
@@ -83,15 +83,15 @@ networkPolicy:
 ```yaml
 image:
   pullPolicy: IfNotPresent
-  receiverDigest: sha256:00ce...   # pin to digest, not :latest
-  runnerDigest: sha256:00ce...     # same pin for the per-PR Job image
+  receiverDigest: sha256:00ce... # pin to digest, not :latest
+  runnerDigest: sha256:00ce... # same pin for the per-PR Job image
 ingress:
   type: traefik
   hosts:
     primary: boop.example.com
     api: api.boop.example.com
 storage:
-  class: gp3               # EKS GP3 example
+  class: gp3 # EKS GP3 example
   size: 5Gi
   backupSize: 10Gi
 networkPolicy:
@@ -182,9 +182,9 @@ workflow.
 
 ## Comparison to Kustomize
 
-| Path | Use this when |
-|------|---------------|
-| `kubectl apply -k apps/k8s/overlays/pugquilt/` | Home cluster with Traefik CRDs and OpenBao-secret wiring. Already-provisioned. |
+| Path                                               | Use this when                                                                             |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `kubectl apply -k apps/k8s/overlays/pugquilt/`     | Home cluster with Traefik CRDs and OpenBao-secret wiring. Already-provisioned.            |
 | `helm install boop chart/boop -f values-prod.yaml` | New cluster / non-pugquilt / generic infra. Pick ingress.mode + storage.class via values. |
 
 Both paths produce the same receiver behavior (verifiable via

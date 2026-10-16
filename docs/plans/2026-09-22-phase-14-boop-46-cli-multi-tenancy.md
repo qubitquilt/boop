@@ -65,7 +65,7 @@ chain:
    return to the terminal."
 3. The CLI listener catches the redirect, verifies
    `state`, and exchanges via `POST
-   /auth/tenant/<slug>/cli-callback {code, state}` →
+/auth/tenant/<slug>/cli-callback {code, state}` →
    `{session_jwt, tenant_id, role, expires_at}` (JWT in the
    body, per the ticket).
 4. Stores the session (D-289c), switches the active tenant

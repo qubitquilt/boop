@@ -190,15 +190,15 @@ onboarding checklist card pinned at the top:
 
 ## Edge cases and rules, collected
 
-| Case | Behavior |
-|---|---|
-| Signed-in user with tenants hits `/signup` | Redirect to tenant switcher; `New organization` row available |
-| OAuth callback error (user denied) | Back to step 1 with a one-line notice: "We need GitHub sign-in to work." |
-| Slug taken | Inline error + suggestion, no page reload |
-| Install abandoned | Tenant row in `awaiting_install`; login lands on resume screen |
-| Member of a tenant signs up again | Switcher shows their tenants; cannot create a duplicate tenant for an org that already has one (server check on GitHub org ID) |
-| Provisioning fails twice | `Contact support` with tenant ID + step prefilled |
-| Enterprise path | Exits at step 3 to mailto; admin provisions from the admin app |
+| Case                                       | Behavior                                                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Signed-in user with tenants hits `/signup` | Redirect to tenant switcher; `New organization` row available                                                                  |
+| OAuth callback error (user denied)         | Back to step 1 with a one-line notice: "We need GitHub sign-in to work."                                                       |
+| Slug taken                                 | Inline error + suggestion, no page reload                                                                                      |
+| Install abandoned                          | Tenant row in `awaiting_install`; login lands on resume screen                                                                 |
+| Member of a tenant signs up again          | Switcher shows their tenants; cannot create a duplicate tenant for an org that already has one (server check on GitHub org ID) |
+| Provisioning fails twice                   | `Contact support` with tenant ID + step prefilled                                                                              |
+| Enterprise path                            | Exits at step 3 to mailto; admin provisions from the admin app                                                                 |
 
 ## What the funnel never does
 

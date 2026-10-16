@@ -4,3 +4,9 @@ node_modules/
 dist/
 pnpm-lock.yaml
 apps/runner/
+
+# Skill catalog files are LLM prompt contracts mounted into the runner
+# pod (ConfigMap), not docs: the ste-polisher and persona agents lint
+# and rewrite prose, so a formatter normalizing their markdown would
+# churn the catalog the drift test pins. Formatting them buys nothing.
+apps/k8s/base/runner-config/

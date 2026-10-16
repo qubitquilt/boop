@@ -30,9 +30,9 @@ forbidden states.
     daily_review_limit, success_rate, cost_this_month,
     monthly_budget_usd, active_members).
   - `RunStatus` enum: `pending | running | succeeded |
-    failed` (no `canceled` — see OQ-1).
+failed` (no `canceled` — see OQ-1).
   - `FeedbackRequest`: rating 1..5, category enum `wrong |
-    noisy | missed | outdated | other`, optional comment,
+noisy | missed | outdated | other`, optional comment,
     optional `finding_pks: int[]`. POST path:
     `/api/tenants/{id}/runs/{runID}/feedback` (BOOP-31).
   - `TenantConfig` / `FieldDocument` /

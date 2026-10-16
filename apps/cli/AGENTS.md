@@ -57,13 +57,13 @@ internal/render/       — human tables + JSON serialization
 
 ## Global flags
 
-| Flag        | Scope      | Pre-scanned? |
-|-------------|------------|-------------|
-| `--json`    | Any position | yes        |
-| `--version` | Any position | yes        |
-| `--timeout` | Global only  | no         |
-| `--short`   | With `--version` | no (FlagSet handles it) |
-| `--help`    | Global + subcommand | no |
+| Flag        | Scope               | Pre-scanned?            |
+| ----------- | ------------------- | ----------------------- |
+| `--json`    | Any position        | yes                     |
+| `--version` | Any position        | yes                     |
+| `--timeout` | Global only         | no                      |
+| `--short`   | With `--version`    | no (FlagSet handles it) |
+| `--help`    | Global + subcommand | no                      |
 
 ## Tests
 

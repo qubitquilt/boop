@@ -33,10 +33,10 @@ Conventions encoded in the spec:
 
 Two targets, both pinned:
 
-| Target | Generator | Output |
-|---|---|---|
+| Target          | Generator                                                                 | Output                                    |
+| --------------- | ------------------------------------------------------------------------- | ----------------------------------------- |
 | Go server types | `oapi-codegen v2.4.1` (`apps/receiver/oapi-codegen.yaml`, `make api-gen`) | `apps/receiver/internal/api/types.gen.go` |
-| TS client types | `openapi-typescript` (pinned via `packages/api-client/bun.lock`) | `packages/api-client/src/types.gen.ts` |
+| TS client types | `openapi-typescript` (pinned via `packages/api-client/bun.lock`)          | `packages/api-client/src/types.gen.ts`    |
 
 Accepted risk (recorded in `oapi-codegen.yaml`): oapi-codegen
 v2 warns that 3.1 is unsupported and models it as 3.0; the spec

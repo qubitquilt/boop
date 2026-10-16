@@ -27,9 +27,9 @@ runner pod.
 **Symptoms.**
 
 - The status comment on a stuck review reads `waiting on
-  lease boop-<tenant>-<owner>-<name>-lock` for > 30 min.
+lease boop-<tenant>-<owner>-<name>-lock` for > 30 min.
 - `kubectl get lease boop-<tenant>-<owner>-<name>-lock -n
-  dev-tools -o yaml` shows a non-empty `holderIdentity`
+dev-tools -o yaml` shows a non-empty `holderIdentity`
   pointing at a Job whose K8s pod no longer exists.
 - A new review submitted against the same repo blocks at
   the receiver instead of scheduling.
@@ -52,10 +52,12 @@ runner pod is still alive.
    receiver's reconciler to observe a terminal state for a
    Job (it cannot here — the Job is gone, so this branch
    never fires) or force-release the Lease by hand:
+
    ```
    kubectl patch lease boop-<tenant>-<owner>-<name>-lock -n dev-tools --type=merge \
      -p '{"spec":{"holderIdentity":null,"acquireTime":null,"renewTime":null}}'
    ```
+
    Then resubmit the review. The compare-and-set on
    `holderIdentity` in `ReleaseLease` means a manual
    patch cannot collide with a healthy release from a
@@ -129,7 +131,7 @@ once a single repo needs more than one concurrent review.
 **Diagnosis.**
 
 - `kubectl get lease boop-<tenant>-<owner>-<name>-lock -n
-  dev-tools -o jsonpath='{.spec.holderIdentity}'` shows
+dev-tools -o jsonpath='{.spec.holderIdentity}'` shows
   the blocking holder.
 - `kubectl get job -l app=boop -n dev-tools` shows the
   blocking Job.
@@ -189,9 +191,9 @@ permission), and the lease-queueing effect on a second PR in the
 same repo. Fill in here as measured; the table starts empty on
 purpose.
 
-| Date | PR | Duration | Cost | Skip paths | Notes |
-|---|---|---|---|---|---|
-| — | — | — | — | — | not yet dogfooded |
+| Date | PR  | Duration | Cost | Skip paths | Notes             |
+| ---- | --- | -------- | ---- | ---------- | ----------------- |
+| —    | —   | —        | —    | —          | not yet dogfooded |
 
 **Rejected alternatives** (recorded so the next revisit starts from
 evidence; full rationale in the ticket): a dedicated sandbox pod +
@@ -227,7 +229,7 @@ on a heavy clone.
 **Recovery.**
 
 1. Re-check the init Job: `kubectl get job -l
-   boop.qubit/init=true -n dev-tools`.
+boop.qubit/init=true -n dev-tools`.
 2. If the init Job succeeded but the tenant_repo row
    is still `provisioning`, complete it manually via the
    receiver's admin API:
@@ -237,10 +239,10 @@ on a heavy clone.
    ```
    The init Job token lives in the init Job's env
    (`BOOP_DASHBOARD_TOKEN`); `kubectl get job -o
-   jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_DASHBOARD_TOKEN")].value}'`.
+jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_DASHBOARD_TOKEN")].value}'`.
 3. If the init Job failed, delete it + the PVC + Lease
    and re-onboard via `POST
-   /api/admin/tenants/<id>/repos`. OnboardTenantRepo is
+/api/admin/tenants/<id>/repos`. OnboardTenantRepo is
    idempotent on already-exists.
 
 **Related tickets.** BOOP-14, BOOP-16.
@@ -281,6 +283,7 @@ restart invalidates tokens held by in-flight runners —
 their final telemetry/status POSTs will 412 until a
 re-delivery or rerun. Rotate only when a token leak is
 suspected, and expect to requeue in-flight reviews.
+
 ### Granting platform admin (BOOP-87)
 
 Nothing to seed. Admin admission is GitHub **org ownership**:
@@ -417,13 +420,13 @@ Semantics:
 Two review paths exist; they are metered differently on
 purpose.
 
-| | `boop prs review` (online) | `bun run review` (offline) |
-|---|---|---|
-| Where it runs | Through the receiver, as a K8s Job | Locally, next to the runner code |
-| Auth | The user's session (loopback OAuth) | The operator's `gh auth` token + their OpenRouter key |
-| Metered | Yes — counts against the tenant's daily cap and budget | No — no tenant is involved |
-| Config used | The tenant's runner image, budget, persona, lenses | The operator's local checkout and keys |
-| Run history | Stored on the tenant (visible in the UI, billed) | Nowhere — the output is local only |
+|               | `boop prs review` (online)                             | `bun run review` (offline)                            |
+| ------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| Where it runs | Through the receiver, as a K8s Job                     | Locally, next to the runner code                      |
+| Auth          | The user's session (loopback OAuth)                    | The operator's `gh auth` token + their OpenRouter key |
+| Metered       | Yes — counts against the tenant's daily cap and budget | No — no tenant is involved                            |
+| Config used   | The tenant's runner image, budget, persona, lenses     | The operator's local checkout and keys                |
+| Run history   | Stored on the tenant (visible in the UI, billed)       | Nowhere — the output is local only                    |
 
 Use `boop prs review` for anything that should be tracked,
 billed, or visible to the tenant. Use `bun run review` for the
@@ -459,12 +462,12 @@ A background loop picks completed review runs and dispatches a Job that
 deep-dives each one for how effective the review was. **It ships disabled**
 and stays that way until an operator sets `RETRO_SAMPLER_INTERVAL`.
 
-| Env var | Default | Meaning |
-|---|---|---|
-| `RETRO_SAMPLER_INTERVAL` | `0` | Tick period. **`0` (or empty, or negative) disables the loop entirely** — the feature's default state is off. Floored at `1m`. |
-| `RETRO_REPO_ALLOWLIST` | `qubitquilt/boop` | Comma-separated `owner/name` entries the sampler may pick from. **The allowlist is the gate** — widening it is how you change the blast radius. |
-| `RETRO_MAX_PER_WINDOW` | `20` | Hard per-window candidate cap. Quotas are a 60/15/10/10/5 split of it across the five strata, floored at one each. |
-| `RETRO_MONTHLY_BUDGET_USD` | `5.00` | **The backstop.** At or over this, the tick logs and dispatches nothing. A parse error falls back to the default, never to 0 — silently disabling a money ceiling on a typo is the one failure this cannot afford. |
+| Env var                    | Default           | Meaning                                                                                                                                                                                                            |
+| -------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RETRO_SAMPLER_INTERVAL`   | `0`               | Tick period. **`0` (or empty, or negative) disables the loop entirely** — the feature's default state is off. Floored at `1m`.                                                                                     |
+| `RETRO_REPO_ALLOWLIST`     | `qubitquilt/boop` | Comma-separated `owner/name` entries the sampler may pick from. **The allowlist is the gate** — widening it is how you change the blast radius.                                                                    |
+| `RETRO_MAX_PER_WINDOW`     | `20`              | Hard per-window candidate cap. Quotas are a 60/15/10/10/5 split of it across the five strata, floored at one each.                                                                                                 |
+| `RETRO_MONTHLY_BUDGET_USD` | `5.00`            | **The backstop.** At or over this, the tick logs and dispatches nothing. A parse error falls back to the default, never to 0 — silently disabling a money ceiling on a typo is the one failure this cannot afford. |
 
 #### Kill switch
 

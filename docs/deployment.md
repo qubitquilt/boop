@@ -72,7 +72,7 @@ content, no env wiring, no K8s API access.
   ClusterIP Service :3003, probes on `/`, 25m/64Mi requests) and an
   `allow-web-site` NetworkPolicy (Traefik ingress only, no egress
   beyond DNS). The overlay routes `Host(booppr.com) ||
-  Host(www.booppr.com)` to it behind the `rate-limit-api`
+Host(www.booppr.com)` to it behind the `rate-limit-api`
   middleware.
 - **Digest pin**: the overlay seeds the entry as `newTag: latest`;
   `sync-image-digests` converts it to a digest pin on the first
@@ -92,22 +92,22 @@ stage of the chain.
 
 ### Workflow triggers
 
-| Workflow | Trigger | Pushes image? | Runs when |
-|---|---|---|---|
-| `build-receiver` | `push` to `main` (scoped to `apps/receiver`) | yes | every commit that touches receiver code |
-| `build-receiver` | `push` to `v*` tag | yes | each release tag |
-| `build-receiver` | `pull_request` to `main` (scoped to `apps/receiver`) | no | PR builds; fork PRs skipped |
-| `build-runner` | `push` to `main` (scoped to `apps/runner`) | yes | every commit that touches runner code |
-| `build-runner` | `push` to `v*` tag | yes | each release tag |
-| `build-runner` | `pull_request` to `main` (scoped to `apps/runner`) | no | PR builds; fork PRs skipped |
-| `build-runner` | `workflow_dispatch` | yes | manual re-run from the Actions tab; also fired by the nightly schedule |
-| `api-spec-drift` | `push`/`pull_request` scoped to `apps/api`, `apps/receiver/internal/api`, `packages/api-client` | n/a | regenerates the Go + TS types from `openapi.yaml` and fails on drift; also runs `redocly lint` |
-| `build-cli` | `push`/`pull_request` to `main` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
-| `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC) | no | calls `gh workflow run build-runner --ref main`, then `sync-image-digests` |
-| `rebuild-runner-nightly` | `workflow_dispatch` | no | manual run of the same chain |
-| `sync-image-digests` | `workflow_run` of either build, on `success` | n/a | runs after every successful build |
-| `sync-image-digests` | `workflow_dispatch` | n/a | manual re-run from the Actions tab |
-| `pinact` | `push`/`pull_request` scoped to `.github/workflows/**` | n/a | CI guard: fails when any `uses:` line is not pinned to a commit SHA |
+| Workflow                 | Trigger                                                                                                                                | Pushes image? | Runs when                                                                                                                                                          |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `build-receiver`         | `push` to `main` (scoped to `apps/receiver`)                                                                                           | yes           | every commit that touches receiver code                                                                                                                            |
+| `build-receiver`         | `push` to `v*` tag                                                                                                                     | yes           | each release tag                                                                                                                                                   |
+| `build-receiver`         | `pull_request` to `main` (scoped to `apps/receiver`)                                                                                   | no            | PR builds; fork PRs skipped                                                                                                                                        |
+| `build-runner`           | `push` to `main` (scoped to `apps/runner`)                                                                                             | yes           | every commit that touches runner code                                                                                                                              |
+| `build-runner`           | `push` to `v*` tag                                                                                                                     | yes           | each release tag                                                                                                                                                   |
+| `build-runner`           | `pull_request` to `main` (scoped to `apps/runner`)                                                                                     | no            | PR builds; fork PRs skipped                                                                                                                                        |
+| `build-runner`           | `workflow_dispatch`                                                                                                                    | yes           | manual re-run from the Actions tab; also fired by the nightly schedule                                                                                             |
+| `api-spec-drift`         | `push`/`pull_request` scoped to `apps/api`, `apps/receiver/internal/api`, `packages/api-client`                                        | n/a           | regenerates the Go + TS types from `openapi.yaml` and fails on drift; also runs `redocly lint`                                                                     |
+| `build-cli`              | `push`/`pull_request` to `main` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
+| `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                           | no            | calls `gh workflow run build-runner --ref main`, then `sync-image-digests`                                                                                         |
+| `rebuild-runner-nightly` | `workflow_dispatch`                                                                                                                    | no            | manual run of the same chain                                                                                                                                       |
+| `sync-image-digests`     | `workflow_run` of either build, on `success`                                                                                           | n/a           | runs after every successful build                                                                                                                                  |
+| `sync-image-digests`     | `workflow_dispatch`                                                                                                                    | n/a           | manual re-run from the Actions tab                                                                                                                                 |
+| `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                 | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
 caches moved to the in-cluster cache server (BOOP-347, see
@@ -243,6 +243,7 @@ opening a new one, so two simultaneous digest PRs cannot stack up.
    Lowering `:latest` to a non-head commit never happens; `:latest`
    is always the most recent semver tag if one exists, otherwise the
    most recent `main` build.
+
 3. The same `workflow_run` → `sync-image-digests` chain runs.
 4. The same human merge and ArgoCD rollout.
 
@@ -378,10 +379,10 @@ cache anymore.
 
 Tags produced (`boop-receiver` and `boop-runner`):
 
-| Trigger | Tags |
-|---|---|
-| push to `main` | `latest` |
-| tag `vX.Y.Z` | `stable`, `vX.Y.Z`, `X.Y`, `X` (plus `latest` if it's the highest semver) |
+| Trigger        | Tags                                                                      |
+| -------------- | ------------------------------------------------------------------------- |
+| push to `main` | `latest`                                                                  |
+| tag `vX.Y.Z`   | `stable`, `vX.Y.Z`, `X.Y`, `X` (plus `latest` if it's the highest semver) |
 
 Both `boop-receiver` and `boop-runner` share the same tag scheme so an
 operator can pin the runner image independently of the receiver by
@@ -499,14 +500,15 @@ To add a new cluster:
 has deployed on at least one non-pugquilt cluster) is the deployable
 surface for OTHER clusters. It wraps `apps/k8s/base` +
 `apps/k8s/overlays/pugquilt/`: receiver Deployment + Service + ConfigMap
-+ PVCs + SA/Role/RoleBinding + NetworkPolicy, ingress modes `none` /
-`traefik` (IngressRoute + the same middlewares) / `nginx`, and an
-optional long-lived runner Deployment (default off). The per-PR review
-Job is intentionally NOT in the chart — `jobbuilder.go` owns that
-shape, so a code change rolls Jobs automatically. Secrets are
-pre-created refs; the chart never generates secret values. The home
-cluster (`pugquilt`) stays on kustomize; see `chart/boop/Chart.yaml`
-and `chart/README.md`.
+
+- PVCs + SA/Role/RoleBinding + NetworkPolicy, ingress modes `none` /
+  `traefik` (IngressRoute + the same middlewares) / `nginx`, and an
+  optional long-lived runner Deployment (default off). The per-PR review
+  Job is intentionally NOT in the chart — `jobbuilder.go` owns that
+  shape, so a code change rolls Jobs automatically. Secrets are
+  pre-created refs; the chart never generates secret values. The home
+  cluster (`pugquilt`) stays on kustomize; see `chart/boop/Chart.yaml`
+  and `chart/README.md`.
 
 ## GitHub App setup
 
@@ -646,10 +648,10 @@ is consumed on the next Job submit. No coordination required.
 
 ## Image layout
 
-| Image | Base | Size | Why |
-|---|---|---|---|
-| `boop-receiver` | `gcr.io/distroless/static-debian12:nonroot` | small (~15 MB) | Static, no shell, no package manager, non-root. |
-| `boop-runner` | `ubuntu:24.04` + Node 22 + `@openrouter/agent` + `rtk` 0.44.2 | medium (~275 MB) | The Agent SDK + Client SDK transitively (TypeScript types, the Node 22 stdlib). Ubuntu 24.04's glibc 2.39 is the floor; Debian 12's glibc 2.36 is too old. rtk adds ~25 MB and runs from a per-arch prebuilt tarball pulled at build time with a pinned SHA-256. |
+| Image           | Base                                                          | Size             | Why                                                                                                                                                                                                                                                              |
+| --------------- | ------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `boop-receiver` | `gcr.io/distroless/static-debian12:nonroot`                   | small (~15 MB)   | Static, no shell, no package manager, non-root.                                                                                                                                                                                                                  |
+| `boop-runner`   | `ubuntu:24.04` + Node 22 + `@openrouter/agent` + `rtk` 0.44.2 | medium (~275 MB) | The Agent SDK + Client SDK transitively (TypeScript types, the Node 22 stdlib). Ubuntu 24.04's glibc 2.39 is the floor; Debian 12's glibc 2.36 is too old. rtk adds ~25 MB and runs from a per-arch prebuilt tarball pulled at build time with a pinned SHA-256. |
 
 Both are built `linux/arm64` only. The cluster nodes are arm64; the
 `boop-runner-set` Actions runners are arm64.
