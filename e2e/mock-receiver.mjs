@@ -91,7 +91,10 @@ function systemHealthFixture() {
 }
 // The raw artifact bytes the file viewer fetches, keyed by
 // `${runId}/${artifactId}`. One reader: the same-origin
-// /api/admin/runs/{id}/artifacts/{artifactId}/raw route.
+// /api/admin/runs/{id}/artifacts/{artifactId}/raw route. A null value
+// means the artifact is registered but was never stored, so the route
+// 404s. Adding an artifact touches this map and the run-detail fixture
+// above — two edits.
 const RAW_ARTIFACTS = new Map([
   ["run-staged-1/1", "--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new\n"],
   ["run-staged-1/2", '{"verdict":"approve","findings":0}\n'],
@@ -740,9 +743,9 @@ const ROUTES = new Map([
           created_at: "2026-09-01T12:04:00Z",
         },
         {
-          // Uploaded per the fixture but registered with null bytes in
-          // RAW_ARTIFACTS, so selecting it 404s. The artifacts tab has
-          // to surface that instead of a blank viewer.
+          // Uploaded per the fixture but registered as null (no bytes)
+          // in RAW_ARTIFACTS, so selecting it 404s. The artifacts tab
+          // has to surface that instead of a blank viewer.
           id: 3,
           run_id: "run-staged-1",
           kind: "log",
@@ -809,12 +812,13 @@ const server = createServer((req, res) => {
   // artifact. The console fetches these directly (a presigned URL is
   // cross-origin in production), so the mock serves the bytes on the
   // /api/admin/* paths the app actually calls.
-  const rawLog = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/logs\/raw$/);
-  if (rawLog) {
-    const text = RAW_LOGS.get(rawLog[1]);
-    if (text === undefined) {
-      res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
-      res.end(JSON.stringify({ error: "no logs artifact" }));
+  const logMatch = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/logs\/raw$/);
+  if (logMatch) {
+    const text = RAW_LOGS.get(logMatch[1]);
+    if (text == null) {
+      // Mirrors the receiver's http.Error: text/plain with a newline.
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
+      res.end(`no logs artifact for run ${logMatch[1]}\n`);
       return;
     }
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
@@ -826,8 +830,9 @@ const server = createServer((req, res) => {
     const [, runId, artifactId] = artifactMatch;
     const body = RAW_ARTIFACTS.get(`${runId}/${artifactId}`);
     if (body == null) {
-      res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
-      res.end(JSON.stringify({ error: "artifact not found" }));
+      // Mirrors the receiver's http.Error: text/plain with a newline.
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
+      res.end("artifact not found\n");
       return;
     }
     res.writeHead(200, { "content-type": "application/octet-stream", "access-control-allow-origin": "*" });

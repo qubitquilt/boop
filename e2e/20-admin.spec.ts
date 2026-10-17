@@ -248,7 +248,10 @@ test.describe("admin runs surface (BOOP-133)", () => {
       ),
       page.getByRole("button", { name: "runner.log" }).click(),
     ]);
-    expect(JSON.parse(await miss.text())).toEqual({ error: "artifact not found" });
+    // The receiver answers a miss with http.Error (text/plain), so
+    // assert that text — it still separates this branch from the
+    // JSON-speaking generic 404 tail.
+    expect((await miss.text()).trim()).toBe("artifact not found");
     await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
   });
 });
