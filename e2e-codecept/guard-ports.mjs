@@ -36,7 +36,16 @@ export function portsFromEnv(value) {
   if (!parts.length) {
     throw new Error("E2E_GUARD_PORTS is set but empty");
   }
-  return parts.map((part) => Number.parseInt(part, 10));
+  return parts.map((part) => {
+    const port = Number.parseInt(part, 10);
+    // Range-check here too: port 0 is the silent no-op the regex guard
+    // promises against, and >65535 would otherwise throw a raw
+    // ERR_SOCKET_BAD_PORT from net, outside main's catch.
+    if (port < 1 || port > 65535) {
+      throw new Error(`E2E_GUARD_PORTS entry out of range: "${part}"`);
+    }
+    return port;
+  });
 }
 
 function inUse(port) {

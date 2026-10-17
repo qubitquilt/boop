@@ -85,3 +85,17 @@ test("the preflight fails closed on an empty override", () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /empty/);
 });
+
+test("the preflight fails closed on an out-of-range port", () => {
+  // 0 would probe nothing and exit 0; 99999 would throw a raw
+  // ERR_SOCKET_BAD_PORT from net, outside main's catch. Both must route
+  // through the clean exit 1.
+  for (const value of ["0", "99999"]) {
+    const result = spawnSync(process.execPath, [SCRIPT], {
+      encoding: "utf8",
+      env: { ...process.env, E2E_GUARD_PORTS: value, CI: "" },
+    });
+    assert.equal(result.status, 1, `expected exit 1 for ${value}`);
+    assert.match(result.stderr, /out of range/, `expected a range message for ${value}`);
+  }
+});

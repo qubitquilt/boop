@@ -3,7 +3,12 @@ import { fileURLToPath } from "node:url";
 
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 
-import { mintAdminToken, mintTenantToken, NAVIGATION_TIMEOUT_MS } from "./support.js";
+import {
+  mintAdminToken,
+  mintTenantToken,
+  NAVIGATION_TIMEOUT_MS,
+  unauthenticatedWarmUpLanding,
+} from "./support.js";
 
 /**
  * CodeceptJS config — the single runner for the three web surfaces.
@@ -72,11 +77,8 @@ export const config = {
         // name or claims drift in the middleware would otherwise leave
         // these as silent misses while the suite stays green.
         if (cookie) {
-          const landed = new URL(res.url).pathname;
-          // endsWith, not ===: a middleware drift to a scoped login
-          // (/t/<slug>/login) must fail the warm-up too, not count as
-          // authenticated.
-          if (res.status === 401 || res.status === 403 || landed.endsWith("/login")) {
+          const landed = unauthenticatedWarmUpLanding(res.status, res.url);
+          if (landed !== null) {
             throw new Error(
               `warm-up ${url} was not authenticated (status ${res.status}, landed ${landed}); check the session secret and claims`,
             );
