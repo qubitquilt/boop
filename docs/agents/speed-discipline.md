@@ -16,20 +16,20 @@ executing; **run time** is created → updated and includes queueing
 on the shared `boop-runner-set`. Budgets are set from job time;
 queue is tracked separately below.
 
-| Check                                         | Measured job time                                                               | Budget (flag past) |
-| --------------------------------------------- | ------------------------------------------------------------------------------- | ------------------ |
-| `pinact` / `sync-image-digests`               | 28–70 s                                                                         | 2 min              |
-| `api-drift` (spec drift + redocly lint)       | 49–91 s (1.8 min median)                                                        | 3 min              |
-| `build-cli` / `build-runner` test             | 48 s–1 m43 s                                                                    | 5 min              |
-| `build-web-*` checks + image                  | 33–58 s per job                                                                 | 5 min              |
-| `docs-format`                                 | seconds (new)                                                                   | 2 min              |
-| `ci-runner-guard`                             | seconds (new, BOOP-378)                                                         | 2 min              |
-| `e2e` CodeceptJS (80 scenarios)               | re-measure after the CodeceptJS port (Playwright era: 3 m12 s–4 m04 s over 92 tests) | 10 min             |
-| `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s                                                               | 10 min             |
-| `make -C apps/receiver test` (the test job)   | 6 m55 s (2026-10-17, `boop-pg-runner-set`); 12 m17 s–14 m41 s on hosted runners | 10 min             |
+| Check                                         | Measured job time                                                               | Budget (flag past)                                                                                                                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pinact` / `sync-image-digests`               | 28–70 s                                                                         | 2 min                                                                                                                                                                           |
+| `api-drift` (spec drift + redocly lint)       | 49–91 s (1.8 min median)                                                        | 3 min                                                                                                                                                                           |
+| `build-cli` / `build-runner` test             | 48 s–1 m43 s                                                                    | 5 min                                                                                                                                                                           |
+| `build-web-*` checks + image                  | 33–58 s per job                                                                 | 5 min                                                                                                                                                                           |
+| `docs-format`                                 | seconds (new)                                                                   | 2 min                                                                                                                                                                           |
+| `ci-runner-guard`                             | seconds (new, BOOP-378)                                                         | 2 min                                                                                                                                                                           |
+| `e2e` CodeceptJS (79 scenarios)               | 2 m44 s (job, 2026-10-17)                                                       | 10 min                                                                                                                                                                          |
+| `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s                                                               | 10 min                                                                                                                                                                          |
+| `make -C apps/receiver test` (the test job)   | 6 m55 s (2026-10-17, `boop-pg-runner-set`); 12 m17 s–14 m41 s on hosted runners | 10 min                                                                                                                                                                          |
 
 Run-level wall clock (what a pusher waits for): e2e run median
-**10 min** against a ~3–4 min job, worst **57 min**; api-drift
+**10 min** against a ~3 min job, worst **57 min**; api-drift
 worst 21 min against a ~1 min job. The gap is queue time —
 [BOOP-377](https://kaneo.qubitquilt.dev).
 
