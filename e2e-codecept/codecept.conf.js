@@ -65,9 +65,14 @@ export const config = {
   },
 
   plugins: {
-    // Retry a step on transient failures (the cold-compile abort class
-    // the Playwright suite handled with its own navigate() retry).
-    retryFailedStep: { enabled: true, retries: 2 },
+    // No retryFailedStep, deliberately. A step-level retry re-runs
+    // navigation, and the mock receiver's live-tail fixture is sticky:
+    // once the SSE stream has been served, the run flips to terminal and
+    // a re-navigation renders a completed run with no log section, so the
+    // live-tail scenario can never recover. The cold-compile class this
+    // plugin would cover is handled by the bootstrap warm-up plus a 60s
+    // navigation timeout; the scenarios that need a click retry do it
+    // explicitly (see clickUntilUrl in support.js).
     screenshot: { enabled: true, on: "fail" },
     // Registered so `-p aiTrace` can capture model calls when a key is
     // present; off by default so a keyless run writes nothing.
