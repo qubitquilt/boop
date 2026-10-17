@@ -77,11 +77,9 @@ export const config = {
       show: false,
       waitForNavigation: "domcontentloaded",
       // getPageTimeout is navigation; timeout is every other action.
-      // 90s, not 60s: the admin root is an async server component that
-      // awaits receiver fetches during SSR, and under CI load its first
-      // render has taken ~60s. gotoTolerant only rescues a committed
-      // navigation; a real one should be allowed to finish.
-      getPageTimeout: 90000,
+      // 60s covers a cold compile; gotoTolerant handles a committed
+      // navigation whose domcontentloaded stalls.
+      getPageTimeout: 60000,
       timeout: 10000,
       windowSize: "1440x900",
       trace: true,

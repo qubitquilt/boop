@@ -258,9 +258,14 @@ Scenario("the home page shows real numbers instead of dashes", async ({ I }) => 
 Feature("Admin responsive");
 
 Scenario("the sidebar collapses to an icon rail on a phone", async ({ I }) => {
-  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  // Navigate first, then resize. The reverse (resize on the fresh
+  // about:blank page, then navigate) is what stalled in CI: the same
+  // admin root navigated in 4s in the test just above, while this one
+  // burned its whole navigation budget. The media query applies on
+  // resize either way.
   await openAdmin(I, "/");
-  I.waitForElement("[data-boop-shell] aside", 60);
+  I.waitForElement("[data-boop-shell] aside", 30);
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
   await I.usePlaywrightTo("read the rail width", async ({ page }) => {
     const width = await page
       .locator("[data-boop-shell] aside")

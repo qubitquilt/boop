@@ -170,8 +170,10 @@ Scenario("findings and telemetry tabs load without an error boundary", async ({ 
 Feature("Tenant responsive");
 
 Scenario("the rail collapses and the page stops scrolling sideways", async ({ I }) => {
-  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  // Navigate first, then resize (see the admin responsive scenario).
   await openTenant(I, { path: "/home" });
+  I.waitForElement("[data-boop-shell] aside", 30);
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
 
   await I.usePlaywrightTo("check rail width and overflow", async ({ page }) => {
     const width = await page
