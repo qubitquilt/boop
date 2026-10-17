@@ -218,7 +218,11 @@ test.describe("admin runs surface (BOOP-133)", () => {
     // The fixture's one `diff` artifact lists in the tree; the viewer
     // fetches its bytes from the same-origin /artifacts/{id}/raw route
     // (a presigned URL is cross-origin and never loads in the browser).
-    await expect(page.getByRole("button", { name: "diff.txt" })).toBeVisible();
+    const file = page.getByRole("button", { name: "diff.txt" });
+    await expect(file).toBeVisible();
+    // Click the file so the test proves selection drives the byte read,
+    // not only that the first artifact is selected by default.
+    await file.click();
     await expect(page.getByTestId("artifact-viewer")).toContainText("--- a/src/x.ts");
     expect(errors, errors.join("\n")).toHaveLength(0);
   });
@@ -290,6 +294,13 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
     admin,
   }) => {
     const errors = collectPageErrors(page);
+    // The console collector records message text only (no URL), so it
+    // cannot say WHICH request 404'd. Track responses too: the one
+    // by-design 404 must be this run's log fetch, not any other route.
+    const notFound = new Set<string>();
+    page.on("response", (res) => {
+      if (res.status() === 404) notFound.add(new URL(res.url()).pathname);
+    });
     await admin.open("/runs/run-legacy-1");
     await openTab(page, "log");
     // This run has no persisted log artifact, so the same-origin
@@ -297,9 +308,13 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
     // error + Retry rather than a silent blank.
     await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
-    // That 404 is the one expected console error; fail on any other.
-    const unexpected = errors.filter((e) => !/Failed to load resource.*404/.test(e));
-    expect(unexpected, unexpected.join("\n")).toHaveLength(0);
+    // React's dev double-mount can issue the fetch twice, so compare the
+    // set of 404 paths rather than a count.
+    expect([...notFound]).toEqual(["/api/admin/runs/run-legacy-1/logs/raw"]);
+    // Every console error is that 404; a failure from any other endpoint
+    // is a different path (caught above) or a different message (caught
+    // here).
+    expect(errors.filter((e) => !/Failed to load resource.*404/.test(e))).toHaveLength(0);
   });
 });
 

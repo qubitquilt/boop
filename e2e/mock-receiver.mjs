@@ -96,10 +96,9 @@ function systemHealthFixture() {
     generated_at: "2026-09-01T12:30:00Z",
   };
 }
-// The parsed run.jsonl bytes, keyed by run id. Two readers serve them:
-// the same-origin /api/admin/runs/{id}/logs/raw route (what the console
-// actually calls) and the legacy /mock-logs/{id}.jsonl presign target.
-// One key means adding a run is a single edit.
+// The parsed run.jsonl bytes, keyed by run id. The same-origin
+// /api/admin/runs/{id}/logs/raw route is the only reader, so adding a
+// run is a single edit.
 const RAW_LOGS = new Map([
   [
     "run-staged-1",
@@ -754,29 +753,6 @@ const ROUTES = new Map([
     },
   ],
   [
-    // BOOP-139: the persisted-log presigns. The logs_url is
-    // mock-served same-origin so the in-browser byte fetch
-    // succeeds without RustFS.
-    "/api/admin/runs/run-staged-1/logs",
-    {
-      run_id: "run-staged-1",
-      logs_url: "http://localhost:8080/mock-logs/run-staged-1.jsonl",
-      size_bytes: 2048,
-      sha256: "abc123def4567890",
-      recorded_at: "2026-09-01T12:05:00Z",
-    },
-  ],
-  [
-    "/api/admin/runs/run-live-1/logs",
-    {
-      run_id: "run-live-1",
-      logs_url: "http://localhost:8080/mock-logs/run-live-1.jsonl",
-      size_bytes: 1024,
-      sha256: "beefcafe00000000",
-      recorded_at: "2026-09-01T12:05:00Z",
-    },
-  ],
-  [
     "/api/admin/retro-themes",
     {
       themes: [
@@ -802,35 +778,13 @@ const ROUTES = new Map([
 const server = createServer((req, res) => {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
 
-  // BOOP-139: the legacy presign target, /mock-logs/{id}.jsonl. The
-  // console no longer fetches it (it reads the same-origin /logs/raw
-  // route below), but the /logs JSON still advertises it, so it keeps
-  // working. The run id is derived so RAW_LOGS stays keyed one way.
-  if (pathname.startsWith("/mock-logs/")) {
-    // CORS is required: the browser fetches this cross-origin
-    // (the app origin is :3001, the mock listens on :8080).
-    const id = pathname.slice("/mock-logs/".length).replace(/\.jsonl$/, "");
-    res.writeHead(200, {
-      "content-type": "text/plain",
-      "access-control-allow-origin": "*",
-    });
-    res.end(RAW_LOGS.get(id) ?? "");
-    return;
-  }
-
   // The admin console's same-origin byte reads: the log and one
-  // artifact. The console fetches these directly (the presigned URL
-  // is cross-origin in production), so the mock serves the bytes on
-  // the /api/admin/* paths the app actually calls.
+  // artifact. The console fetches these directly (a presigned URL is
+  // cross-origin in production), so the mock serves the bytes on the
+  // /api/admin/* paths the app actually calls.
   const rawLog = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/logs\/raw$/);
   if (rawLog) {
-    const id = rawLog[1];
-    if (id === "run-fallback-1") {
-      res.writeHead(409, { "content-type": "application/json", "access-control-allow-origin": "*" });
-      res.end(JSON.stringify({ reason: "run_still_running" }));
-      return;
-    }
-    const text = RAW_LOGS.get(id);
+    const text = RAW_LOGS.get(rawLog[1]);
     if (text === undefined) {
       res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
       res.end(JSON.stringify({ error: "no logs artifact" }));
@@ -897,12 +851,6 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify(liveRunDetail("running", "run-fallback-1")));
     return;
   }
-  if (pathname === "/api/admin/runs/run-fallback-1/logs") {
-    res.writeHead(409, { "content-type": "application/json", "access-control-allow-origin": "*" });
-    res.end(JSON.stringify({ reason: "run_still_running" }));
-    return;
-  }
-
   // BOOP-142 / BOOP-143: the operator controls. The rerun mints
   // a new run id; the cancel records the request (the page's
   // polling shows the transition). Both validate the
