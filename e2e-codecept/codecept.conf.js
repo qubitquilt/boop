@@ -33,6 +33,12 @@ export const config = {
   // Warm the dev server before any spec runs, the way e2e/global-setup.ts
   // did: the first request for a route compiles on demand and the
   // navigation is otherwise aborted or times out mid-flight.
+  //
+  // Every fetch is bounded. This hook runs before the first test, so
+  // CodeceptJS's per-test timeout does not cover it; an unbounded fetch
+  // against a dev server that accepts the connection but stalls on a
+  // compile hangs the whole run (observed as a 25-minute job timeout in
+  // CI). A timed-out warm-up is a miss, not a failure.
   async bootstrap() {
     for (const url of [
       "http://localhost:3003/",
@@ -40,7 +46,9 @@ export const config = {
       "http://localhost:3002/login",
     ]) {
       try {
-        await fetch(url);
+        const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+        // Consume/cancel the body: an unread body leaves the socket open.
+        await res.body?.cancel().catch(() => {});
       } catch {
         // A warm-up miss is not fatal on its own.
       }

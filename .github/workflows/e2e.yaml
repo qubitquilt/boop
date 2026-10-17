@@ -55,7 +55,11 @@ jobs:
   codecept:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
     runs-on: boop-runner-set
-    timeout-minutes: 25
+    # A hang should fail the job fast rather than burn the runner: the
+    # suite budget is 10 min and the measured job is ~3 min, so 15 is
+    # generous headroom. The pre-test bootstrap has its own bounded fetch;
+    # this is the backstop.
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
@@ -142,11 +146,33 @@ jobs:
           echo "browsers cache-hit: '${{ steps.browser-cache.outputs.cache-hit }}'"
           du -sh "$PLAYWRIGHT_BROWSERS_PATH"
 
+      # Runner pods can be reused, and CodeceptJS's webServer adopts any
+      # server that answers. Clear anything left behind before starting,
+      # so the run never inherits a stale checkout. CodeceptJS's bootstrap
+      # aborts on an occupied port right after this (guard-ports.mjs).
+      - name: Clear stale dev servers
+        run: |
+          pkill -f "turbo run dev" || true
+          pkill -f "next dev" || true
+          pkill -f "mock-receiver.mjs" || true
+
       # CodeceptJS boots the apps itself (webServer in the config), so
       # nothing is started here — starting them again would put two dev
       # servers on the same ports.
       - name: Run e2e suite
         run: pnpm test:e2e
+
+      # A runner pod can host the next job, and CodeceptJS's webServer
+      # reuses any URL that answers. A dev server left behind by this job
+      # would be adopted by the next one against a checkout that changed
+      # underneath it, and every navigation would time out. Kill the tree
+      # unconditionally; on a clean pod this is a no-op.
+      - name: Stop any surviving dev servers
+        if: ${{ always() }}
+        run: |
+          pkill -f "turbo run dev" || true
+          pkill -f "next dev" || true
+          pkill -f "mock-receiver.mjs" || true
 
       # The runner pods do not ship the GitHub CLI, so gh is not an
       # option for surfacing failures. CodeceptJS writes failure

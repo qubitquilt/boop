@@ -12,7 +12,7 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:e2e": "codeceptjs run --config e2e-codecept/codecept.conf.js",
+    "test:e2e": "node e2e-codecept/guard-ports.mjs && codeceptjs run --config e2e-codecept/codecept.conf.js",
     "format:docs": "prettier --write \"**/*.md\"",
     "format:docs:check": "prettier --check \"**/*.md\""
   },
