@@ -208,21 +208,24 @@ test.describe("admin runs surface (BOOP-133)", () => {
     expect(errors, errors.join("\n")).toHaveLength(0);
   });
 
-  test("the artifacts tab renders the selected file's bytes", async ({
+  test("the artifacts tab loads the selected file's bytes", async ({
     page,
     admin,
   }) => {
     const errors = collectPageErrors(page);
     await admin.open("/runs/run-staged-1");
     await openTab(page, "artifacts");
-    // The fixture's one `diff` artifact lists in the tree; the viewer
-    // fetches its bytes from the same-origin /artifacts/{id}/raw route
-    // (a presigned URL is cross-origin and never loads in the browser).
-    const file = page.getByRole("button", { name: "diff.txt" });
-    await expect(file).toBeVisible();
-    // Click the file so the test proves selection drives the byte read,
-    // not only that the first artifact is selected by default.
-    await file.click();
+    // The first artifact is selected by default, and its bytes come
+    // from the same-origin /artifacts/{id}/raw route (a presigned URL
+    // is cross-origin and never loads in the browser).
+    await expect(page.getByTestId("artifact-viewer")).toContainText("--- a/src/x.ts");
+    // Selecting the other file must change the bytes shown. This fails
+    // if the tree's click stops driving the fetch — the diff would stay
+    // on screen.
+    await page.getByRole("button", { name: "review.json" }).click();
+    await expect(page.getByTestId("artifact-viewer")).toContainText('"verdict": "approve"');
+    // Switching back proves the fetch follows selection both ways.
+    await page.getByRole("button", { name: "diff.txt" }).click();
     await expect(page.getByTestId("artifact-viewer")).toContainText("--- a/src/x.ts");
     expect(errors, errors.join("\n")).toHaveLength(0);
   });

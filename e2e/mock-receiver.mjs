@@ -52,13 +52,6 @@ function liveRunDetail(status, id = "run-live-1") {
   };
 }
 
-// The parsed run.jsonl bytes the /logs presign points at. The
-// presigned URL is absolute (the real one points at RustFS);
-// here it points at this same server, which serves the bytes
-// raw below — the browser fetches it cross-origin from the
-// app origin, which is why every mock response carries the
-// permissive CORS header.
-
 // BOOP-142/BOOP-143: drain a request body to a string.
 function chunks(req) {
   return new Promise((resolve) => {
@@ -96,6 +89,14 @@ function systemHealthFixture() {
     generated_at: "2026-09-01T12:30:00Z",
   };
 }
+// The artifact bytes the file viewer fetches, keyed by
+// `${runId}/${artifactId}`. One reader: the same-origin
+// /api/admin/runs/{id}/artifacts/{artifactId}/raw route.
+const ARTIFACTS = new Map([
+  ["run-staged-1/1", "--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new\n"],
+  ["run-staged-1/2", '{"verdict":"approve","findings":0}\n'],
+]);
+
 // The parsed run.jsonl bytes, keyed by run id. The same-origin
 // /api/admin/runs/{id}/logs/raw route is the only reader, so adding a
 // run is a single edit.
@@ -725,6 +726,16 @@ const ROUTES = new Map([
           uploaded: true,
           created_at: "2026-09-01T12:01:00Z",
         },
+        {
+          id: 2,
+          run_id: "run-staged-1",
+          kind: "response",
+          s3_key: "run-staged-1/review.json",
+          size_bytes: 38,
+          sha256: "0123456789abcdef",
+          uploaded: true,
+          created_at: "2026-09-01T12:04:00Z",
+        },
       ],
     },
   ],
@@ -796,13 +807,14 @@ const server = createServer((req, res) => {
   }
   const rawArtifact = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/artifacts\/(\d+)\/raw$/);
   if (rawArtifact) {
-    if (rawArtifact[1] === "run-staged-1" && rawArtifact[2] === "1") {
-      res.writeHead(200, { "content-type": "application/octet-stream", "access-control-allow-origin": "*" });
-      res.end("--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new\n");
+    const body = ARTIFACTS.get(`${rawArtifact[1]}/${rawArtifact[2]}`);
+    if (body === undefined) {
+      res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      res.end(JSON.stringify({ error: "artifact not found" }));
       return;
     }
-    res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
-    res.end(JSON.stringify({ error: "artifact not found" }));
+    res.writeHead(200, { "content-type": "application/octet-stream", "access-control-allow-origin": "*" });
+    res.end(body);
     return;
   }
 
