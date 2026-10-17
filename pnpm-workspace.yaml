@@ -8,6 +8,14 @@ allowBuilds:
   core-js: true
   esbuild: true
   unrs-resolver: true
+# Spike: codeceptjs 4.2.1 does `import yaml from 'js-yaml'` (the v4 shape)
+# but never declares the dependency, so pnpm hoisted apps/web-tenant's
+# js-yaml v5 — named exports only, no default — into its reach. Declare
+# the v4 it expects for codeceptjs alone; web-tenant keeps v5.
+packageExtensions:
+  codeceptjs:
+    dependencies:
+      js-yaml: 4.3.2
 # Source: pnpm age-policy exclusion (machine/local policy; no minimumReleaseAge in repo).
 # Must be regenerated (exact version pins) for every Next bump.
 minimumReleaseAgeExclude:

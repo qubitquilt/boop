@@ -159,7 +159,7 @@ Web apps (pnpm workspace — do NOT run `bun install` at the root):
 ```sh
 pnpm install
 pnpm dev     # web-site :3003, web-admin :3001, web-tenant :3002
-pnpm test:e2e   # Playwright across all three surfaces
+pnpm test:e2e   # CodeceptJS across all three surfaces
 ```
 
 ## Deploy

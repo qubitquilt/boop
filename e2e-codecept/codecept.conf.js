@@ -1,0 +1,98 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+
+/**
+ * CodeceptJS config — the single runner for the three web surfaces.
+ *
+ * Playwright is the engine; the Decision helper adds Jev-based intent
+ * assertions. `webServer[]` starts the mock receiver AND the dev
+ * workspace (the array the Playwright config used), and a `bootstrap`
+ * warms the routes so a cold Next compile cannot abort a navigation.
+ *
+ * Decision mode: `report` when OPENROUTER_API_KEY is present, `skip`
+ * otherwise, so the suite runs with no key and can flip to assert once
+ * thresholds are tuned. Override with E2E_DECISION_MODE.
+ */
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
+
+const openrouter = createOpenRouter({ apiKey: process.env.OPENROUTER_API_KEY });
+
+const decisionMode =
+  process.env.E2E_DECISION_MODE ??
+  (process.env.OPENROUTER_API_KEY ? "report" : "skip");
+
+export const config = {
+  tests: "./*_test.js",
+  output: path.join(configDir, "output"),
+  // CodeceptJS timeouts are in seconds.
+  timeout: 180,
+
+  // Warm the dev server before any spec runs, the way e2e/global-setup.ts
+  // did: the first request for a route compiles on demand and the
+  // navigation is otherwise aborted or times out mid-flight.
+  async bootstrap() {
+    for (const url of [
+      "http://localhost:3003/",
+      "http://localhost:3001/login",
+      "http://localhost:3002/login",
+    ]) {
+      try {
+        await fetch(url);
+      } catch {
+        // A warm-up miss is not fatal on its own.
+      }
+    }
+  },
+
+  helpers: {
+    Playwright: {
+      url: "http://localhost:3003",
+      browser: "chromium",
+      show: false,
+      waitForNavigation: "domcontentloaded",
+      // getPageTimeout is navigation; timeout is every other action.
+      getPageTimeout: 60000,
+      timeout: 10000,
+      windowSize: "1440x900",
+      trace: true,
+      video: false,
+    },
+    Decision: { mode: decisionMode },
+    ConsoleErrors: { require: "./console_errors.js" },
+  },
+
+  plugins: {
+    // Retry a step on transient failures (the cold-compile abort class
+    // the Playwright suite handled with its own navigate() retry).
+    retryFailedStep: { enabled: true, retries: 2 },
+    screenshot: { enabled: true, on: "fail" },
+    // Registered so `-p aiTrace` can capture model calls when a key is
+    // present; off by default so a keyless run writes nothing.
+    aiTrace: { enabled: false },
+  },
+
+  ai: {
+    decisionModel: {
+      model: openrouter.evaluationModel("typesafe/jev-1.13"),
+      confidence: 0.7,
+    },
+  },
+
+  webServer: [
+    {
+      command: "node e2e/mock-receiver.mjs",
+      url: "http://127.0.0.1:8080/api/me/tenants",
+      cwd: "..",
+      timeout: 20000,
+    },
+    {
+      command: "pnpm dev:e2e",
+      url: "http://localhost:3003",
+      cwd: "..",
+      timeout: 180000,
+    },
+  ],
+};

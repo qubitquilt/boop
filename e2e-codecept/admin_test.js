@@ -1,0 +1,271 @@
+import { clickUntilUrl, openAdmin, seeTextLoose, seeUrl, SURFACES, VIEWPORTS } from "./support.js";
+
+/**
+ * The authenticated admin console — a port of e2e/20-admin.spec.ts.
+ */
+
+Feature("Admin gate");
+
+Scenario("gated routes bounce to login without a session", async ({ I }) => {
+  for (const path of ["/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
+    I.amOnPage(`${SURFACES.admin}${path}`);
+    const current = new URL(await I.grabCurrentUrl());
+    if (current.pathname !== "/login") {
+      throw new Error(`${path} did not bounce to /login (got ${current.pathname})`);
+    }
+    const ret = decodeURIComponent(current.searchParams.get("return") ?? "");
+    if (ret !== path) throw new Error(`return param is "${ret}", expected "${path}"`);
+  }
+});
+
+Scenario("a minted session gets through the gate", async ({ I }) => {
+  await openAdmin(I, "/tenants");
+  seeUrl(I, /^\/tenants$/);
+  I.seeElement("[data-boop-shell]");
+});
+
+Scenario("the workspace chrome mounts", async ({ I }) => {
+  await openAdmin(I, "/tenants");
+  I.seeElement("[data-boop-shell]");
+  I.seeElement('[data-testid="boop-workspace-switcher"]');
+  I.seeElement('[data-testid="boop-user-row"]');
+});
+
+Feature("Admin navigation");
+
+const NAV = [
+  { key: "tenants", label: "Tenants", path: "/tenants" },
+  { key: "runs", label: "Runs", path: "/runs" },
+  { key: "metrics", label: "Metrics", path: "/metrics" },
+  { key: "audit", label: "Audit", path: "/audit" },
+  { key: "billing", label: "Billing", path: "/billing" },
+];
+
+for (const item of NAV) {
+  Scenario(`${item.label} nav item routes and marks itself active`, async ({ I }) => {
+    await openAdmin(I, "/");
+    const link = `[data-testid="boop-nav-${item.key}"]`;
+    I.seeElement(link);
+    await clickUntilUrl(I, link, new RegExp(`${item.path}$`));
+
+    // The active key is derived from the path; the sidebar stays in sync.
+    await I.usePlaywrightTo("read the active nav color", async ({ page }) => {
+      const color = await page
+        .locator(link)
+        .first()
+        .evaluate((el) => getComputedStyle(el).color);
+      if (color !== "rgb(239, 239, 241)") {
+        throw new Error(`${item.label} not active-colored: ${color}`);
+      }
+    });
+  });
+}
+
+Scenario("nav items are real anchors, so cmd-click opens a tab", async ({ I }) => {
+  await openAdmin(I, "/");
+  I.seeElement('[data-testid="boop-nav-metrics"]');
+  await I.usePlaywrightTo("inspect the nav anchor", async ({ page }) => {
+    const el = page.locator('[data-testid="boop-nav-metrics"]').first();
+    const tag = await el.evaluate((n) => n.tagName);
+    const href = await el.getAttribute("href");
+    if (tag !== "A") throw new Error(`nav item is a ${tag}, not an anchor`);
+    if (href !== "/metrics") throw new Error(`nav href is ${href}`);
+  });
+});
+
+Feature("Admin pages render with fixture data");
+
+for (const path of ["/", "/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
+  Scenario(`${path} renders without a console error`, async ({ I }) => {
+    await openAdmin(I, path);
+    I.seeElement("body");
+    I.dontSee("Something went wrong");
+    I.seeNoConsoleErrors();
+  });
+}
+
+Feature("Admin runs surface");
+
+Scenario("the global list renders rows from two tenants plus a legacy run", async ({ I }) => {
+  await openAdmin(I, "/runs");
+  I.seeElement('[data-testid="runs-filters"]');
+  I.waitForText("qubitquilt/boop#357", 15);
+  I.see("higharc/product#23929");
+  I.see("legacy");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the status filter narrows server-side through the URL", async ({ I }) => {
+  await openAdmin(I, "/runs?status=failed");
+  I.waitForText("higharc/product#23929", 15);
+  I.dontSee("qubitquilt/boop#357");
+});
+
+Scenario("row click opens run detail with the stage waterfall", async ({ I }) => {
+  await openAdmin(I, "/runs");
+  const detail = /\/runs\/run-staged-1$/;
+  await I.usePlaywrightTo("click the run row until detail opens", async ({ page }) => {
+    const deadline = Date.now() + 30000;
+    for (;;) {
+      if (detail.test(page.url())) break;
+      try {
+        await page.locator('tr:has-text("#357")').first().locator("td").nth(3).click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      try {
+        await page.waitForURL(detail, { timeout: 2000 });
+      } catch {
+        // not yet
+      }
+      if (Date.now() > deadline) throw new Error(`run detail did not open (at ${page.url()})`);
+    }
+  });
+  I.waitForElement('[data-testid="stage-bar-clone"]', 15);
+  I.seeElement('[data-testid="stage-bar-deep"]');
+  await seeTextLoose(I, "Per-skill spend");
+});
+
+Scenario("the legacy run detail degrades to empty sections", async ({ I }) => {
+  await openAdmin(I, "/runs/run-legacy-1");
+  I.waitForText("No stage rows recorded for this run.", 15);
+  I.see("No artifacts recorded for this run.");
+  I.dontSeeElement('[data-testid="stale-heartbeat"]');
+  // A legacy run's logs presign 404s by design; Chrome logs that.
+  I.seeNoConsoleErrors("Failed to load resource.*404");
+});
+
+Feature("Admin log viewer");
+
+Scenario("a terminal run renders parsed artifact lines with filters", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  I.waitForText("minted installation token", 15);
+  I.see("expert deep failed");
+  I.see("panic: goroutine stack overflow");
+
+  I.selectOption('[data-testid="log-stage-filter"]', "auth");
+  await I.usePlaywrightTo("wait for the filtered log", async ({ page }) => {
+    await page.locator('[data-testid="log-lines"]').getByText("minted installation token").first().waitFor();
+    const still = await page.locator('[data-testid="log-lines"]').getByText("expert deep failed").count();
+    if (still !== 0) throw new Error("stage filter did not narrow the log");
+  });
+  I.seeNoConsoleErrors();
+});
+
+Scenario("a running run streams live and flips to the artifact after end", async ({ I }) => {
+  await openAdmin(I, "/runs/run-live-1");
+  I.waitForText("artifact log line after end", 15);
+  I.dontSeeElement('[data-testid="log-fallback"]');
+  I.seeNoConsoleErrors();
+});
+
+Scenario("a stale heartbeat renders the stalled badge linking to /system", async ({ I }) => {
+  await openAdmin(I, "/runs/run-fallback-1");
+  I.waitForElement('[data-testid="stale-heartbeat"]', 15);
+  await I.usePlaywrightTo("read the badge href", async ({ page }) => {
+    const href = await page.locator('[data-testid="stale-heartbeat"]').first().getAttribute("href");
+    if (href !== "/system") throw new Error(`stale-heartbeat href is ${href}`);
+  });
+});
+
+Scenario("a broken SSE stream falls back to run-detail polling", async ({ I }) => {
+  await openAdmin(I, "/runs/run-fallback-1");
+  I.waitForElement('[data-testid="log-fallback"]', 15);
+});
+
+Feature("Admin operator controls and system pages");
+
+Scenario("a terminal run shows the rerun control with the confirm + reason flow", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  await I.usePlaywrightTo("open the rerun confirm", async ({ page }) => {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      if (await page.locator('[data-testid="rerun-confirm"]').count()) return;
+      try {
+        await page.getByRole("button", { name: "Re-run" }).click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      if (Date.now() > deadline) throw new Error("rerun confirm did not render");
+    }
+  });
+  await I.usePlaywrightTo("confirm is disabled until a reason", async ({ page }) => {
+    if (!(await page.locator('[data-testid="rerun-confirm"]').isDisabled())) {
+      throw new Error("rerun confirm is enabled with no reason");
+    }
+  });
+  I.fillField("#run-reason-input", "fixture requeue");
+  I.click('[data-testid="rerun-confirm"]');
+  I.waitForText("Re-run minted: run-staged-1", 15);
+  I.seeNoConsoleErrors();
+});
+
+Scenario("a running run shows the cancel control and records the cancel", async ({ I }) => {
+  await openAdmin(I, "/runs/run-fallback-1");
+  await I.usePlaywrightTo("open the cancel confirm", async ({ page }) => {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      if (await page.locator('[data-testid="cancel-confirm"]').count()) return;
+      try {
+        await page.getByRole("button", { name: "Cancel run" }).click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      if (Date.now() > deadline) throw new Error("cancel confirm did not render");
+    }
+  });
+  await I.usePlaywrightTo("cancel confirm is disabled until a reason", async ({ page }) => {
+    if (!(await page.locator('[data-testid="cancel-confirm"]').isDisabled())) {
+      throw new Error("cancel confirm is enabled with no reason");
+    }
+  });
+  I.fillField("#run-reason-input", "runaway repo");
+  I.click('[data-testid="cancel-confirm"]');
+  I.waitForText("Cancel recorded", 15);
+});
+
+Scenario("/system renders all five sections against the fixture", async ({ I }) => {
+  await openAdmin(I, "/system");
+  I.waitForText("Running with no heartbeat past the reconciler's 1h orphan grace", 15);
+  I.seeElement({ role: "link", name: "boop-acme-stuck-1-aaaaaaa" });
+  I.see("Performance");
+  I.see("Analysis conditions (30d)");
+  I.see("Fleet (24h)");
+  I.see("6.5s");
+  I.see("11.4s");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("/metrics/series renders the explorer's chart", async ({ I }) => {
+  await openAdmin(I, "/metrics/series");
+  I.waitForText("buckets", 15);
+  I.seeNoConsoleErrors();
+});
+
+Scenario("/metrics/errors renders the overlay + failure classes", async ({ I }) => {
+  await openAdmin(I, "/metrics/errors");
+  I.waitForText("json_parse_fail", 15);
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the home page shows real numbers instead of dashes", async ({ I }) => {
+  await openAdmin(I, "/");
+  I.waitForText("Runs today", 15);
+  I.dontSee("lands in");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Admin responsive");
+
+Scenario("the sidebar collapses to an icon rail on a phone", async ({ I }) => {
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  await openAdmin(I, "/");
+  await I.usePlaywrightTo("read the rail width", async ({ page }) => {
+    const width = await page
+      .locator("[data-boop-shell] aside")
+      .first()
+      .evaluate((el) => getComputedStyle(el).width);
+    if (width !== "60px") throw new Error(`rail width is ${width}`);
+  });
+  I.dontSeeElement("[data-boop-shell] [data-boop-rail-hide]");
+});

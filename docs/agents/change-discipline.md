@@ -241,8 +241,8 @@ manifest says.
 - BoopPr's Go tests use a real Postgres (`internal/store` tests) and
   `httptest` for handlers, with recording fakes injected through the
   config interfaces. Follow that — do not introduce a mocking library.
-- Playwright (`e2e/`) covers the three web surfaces end to end. Add
-  there when the risk is the assembled system, not a unit.
+- CodeceptJS (`e2e-codecept/`) covers the three web surfaces end to
+  end. Add there when the risk is the assembled system, not a unit.
 
 ## Review prompts
 

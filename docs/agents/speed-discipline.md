@@ -24,7 +24,7 @@ queue is tracked separately below.
 | `build-web-*` checks + image                  | 33–58 s per job                                                                 | 5 min              |
 | `docs-format`                                 | seconds (new)                                                                   | 2 min              |
 | `ci-runner-guard`                             | seconds (new, BOOP-378)                                                         | 2 min              |
-| `e2e` playwright (92 tests)                   | 3 m12 s–4 m04 s                                                                 | 10 min             |
+| `e2e` CodeceptJS (80 scenarios)               | re-measure after the CodeceptJS port (Playwright era: 3 m12 s–4 m04 s over 92 tests) | 10 min             |
 | `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s                                                               | 10 min             |
 | `make -C apps/receiver test` (the test job)   | 6 m55 s (2026-10-17, `boop-pg-runner-set`); 12 m17 s–14 m41 s on hosted runners | 10 min             |
 
