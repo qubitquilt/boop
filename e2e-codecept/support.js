@@ -75,16 +75,42 @@ export async function signInTenant(I, slug = "acme") {
   });
 }
 
+/**
+ * Navigate, tolerating a committed navigation whose `domcontentloaded`
+ * stalls under CI load.
+ *
+ * The admin root rendered correctly (screenshot: the 60px rail was
+ * already there) while `page.goto(..., 'domcontentloaded')` ran out its
+ * 60s budget. Re-navigating would fix nothing and would wedge the sticky
+ * live-tail fixture, so: if the URL committed to the intended origin and
+ * path, continue and let the caller's locator assertions prove
+ * readiness. A navigation that never committed still throws.
+ */
+export async function gotoTolerant(I, url) {
+  const want = new URL(url);
+  await I.usePlaywrightTo(`navigate to ${url}`, async ({ page }) => {
+    try {
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+    } catch (err) {
+      if (!/Timeout/i.test(String(err?.message ?? err))) throw err;
+      const got = new URL(page.url());
+      if (got.origin !== want.origin || !got.pathname.startsWith(want.pathname)) {
+        throw err;
+      }
+    }
+  });
+}
+
 /** Mint an admin session and land on `path` (default the app root). */
 export async function openAdmin(I, path = "/") {
   await signInAdmin(I);
-  I.amOnPage(`${SURFACES.admin}${path}`);
+  await gotoTolerant(I, `${SURFACES.admin}${path}`);
 }
 
 /** Mint a tenant session for `slug` and land under `/t/<slug>`. */
 export async function openTenant(I, { slug = "acme", path = "/home" } = {}) {
   await signInTenant(I, slug);
-  I.amOnPage(`${SURFACES.tenant}/t/${slug}${path}`);
+  await gotoTolerant(I, `${SURFACES.tenant}/t/${slug}${path}`);
 }
 
 /** Assert the current URL pathname matches a regex. */
