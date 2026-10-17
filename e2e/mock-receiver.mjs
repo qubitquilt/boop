@@ -89,10 +89,10 @@ function systemHealthFixture() {
     generated_at: "2026-09-01T12:30:00Z",
   };
 }
-// The artifact bytes the file viewer fetches, keyed by
+// The raw artifact bytes the file viewer fetches, keyed by
 // `${runId}/${artifactId}`. One reader: the same-origin
 // /api/admin/runs/{id}/artifacts/{artifactId}/raw route.
-const ARTIFACTS = new Map([
+const RAW_ARTIFACTS = new Map([
   ["run-staged-1/1", "--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new\n"],
   ["run-staged-1/2", '{"verdict":"approve","findings":0}\n'],
 ]);
@@ -731,10 +731,23 @@ const ROUTES = new Map([
           run_id: "run-staged-1",
           kind: "response",
           s3_key: "run-staged-1/review.json",
-          size_bytes: 38,
+          size_bytes: 35,
           sha256: "0123456789abcdef",
           uploaded: true,
           created_at: "2026-09-01T12:04:00Z",
+        },
+        {
+          // Uploaded per the fixture but absent from RAW_ARTIFACTS, so
+          // selecting it 404s. The artifacts tab has to surface that
+          // instead of a blank viewer.
+          id: 3,
+          run_id: "run-staged-1",
+          kind: "log",
+          s3_key: "run-staged-1/runner.log",
+          size_bytes: 4096,
+          sha256: "fedcba9876543210",
+          uploaded: true,
+          created_at: "2026-09-01T12:05:00Z",
         },
       ],
     },
@@ -807,7 +820,8 @@ const server = createServer((req, res) => {
   }
   const rawArtifact = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/artifacts\/(\d+)\/raw$/);
   if (rawArtifact) {
-    const body = ARTIFACTS.get(`${rawArtifact[1]}/${rawArtifact[2]}`);
+    const [, runId, artifactId] = rawArtifact;
+    const body = RAW_ARTIFACTS.get(`${runId}/${artifactId}`);
     if (body === undefined) {
       res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
       res.end(JSON.stringify({ error: "artifact not found" }));

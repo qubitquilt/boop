@@ -229,6 +229,20 @@ test.describe("admin runs surface (BOOP-133)", () => {
     await expect(page.getByTestId("artifact-viewer")).toContainText("--- a/src/x.ts");
     expect(errors, errors.join("\n")).toHaveLength(0);
   });
+
+  test("an uploaded artifact missing from storage shows the fetch error", async ({
+    page,
+    admin,
+  }) => {
+    await admin.open("/runs/run-staged-1");
+    await openTab(page, "artifacts");
+    // The fixture lists runner.log as uploaded but the mock holds no
+    // bytes for it, so the raw fetch 404s. This exercises the mock's
+    // miss branch and proves the tab surfaces the failure rather than a
+    // blank viewer.
+    await page.getByRole("button", { name: "runner.log" }).click();
+    await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
+  });
 });
 
 test.describe("admin log viewer + live tail (BOOP-139)", () => {
