@@ -236,11 +236,19 @@ test.describe("admin runs surface (BOOP-133)", () => {
   }) => {
     await admin.open("/runs/run-staged-1");
     await openTab(page, "artifacts");
-    // The fixture lists runner.log as uploaded but the mock holds no
-    // bytes for it, so the raw fetch 404s. This exercises the mock's
-    // miss branch and proves the tab surfaces the failure rather than a
-    // blank viewer.
-    await page.getByRole("button", { name: "runner.log" }).click();
+    // The fixture lists runner.log as uploaded but RAW_ARTIFACTS holds
+    // null for it. Wait on the exact request and assert the miss
+    // branch's body: the generic 404 tail serves the same status at the
+    // same path, so the status alone would not pin the branch.
+    const [miss] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.status() === 404 &&
+          new URL(res.url()).pathname === "/api/admin/runs/run-staged-1/artifacts/3/raw",
+      ),
+      page.getByRole("button", { name: "runner.log" }).click(),
+    ]);
+    expect(JSON.parse(await miss.text())).toEqual({ error: "artifact not found" });
     await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
   });
 });

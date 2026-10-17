@@ -95,6 +95,9 @@ function systemHealthFixture() {
 const RAW_ARTIFACTS = new Map([
   ["run-staged-1/1", "--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new\n"],
   ["run-staged-1/2", '{"verdict":"approve","findings":0}\n'],
+  // Listed as uploaded in the fixture but never stored: the miss case is
+  // an explicit null, not an absent key.
+  ["run-staged-1/3", null],
 ]);
 
 // The parsed run.jsonl bytes, keyed by run id. The same-origin
@@ -737,9 +740,9 @@ const ROUTES = new Map([
           created_at: "2026-09-01T12:04:00Z",
         },
         {
-          // Uploaded per the fixture but absent from RAW_ARTIFACTS, so
-          // selecting it 404s. The artifacts tab has to surface that
-          // instead of a blank viewer.
+          // Uploaded per the fixture but registered with null bytes in
+          // RAW_ARTIFACTS, so selecting it 404s. The artifacts tab has
+          // to surface that instead of a blank viewer.
           id: 3,
           run_id: "run-staged-1",
           kind: "log",
@@ -818,11 +821,11 @@ const server = createServer((req, res) => {
     res.end(text);
     return;
   }
-  const rawArtifact = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/artifacts\/(\d+)\/raw$/);
-  if (rawArtifact) {
-    const [, runId, artifactId] = rawArtifact;
+  const artifactMatch = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/artifacts\/(\d+)\/raw$/);
+  if (artifactMatch) {
+    const [, runId, artifactId] = artifactMatch;
     const body = RAW_ARTIFACTS.get(`${runId}/${artifactId}`);
-    if (body === undefined) {
+    if (body == null) {
       res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
       res.end(JSON.stringify({ error: "artifact not found" }));
       return;
