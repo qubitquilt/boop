@@ -1,4 +1,5 @@
 import net from "node:net";
+import { pathToFileURL } from "node:url";
 
 /**
  * Fail fast when the e2e ports are already taken.
@@ -8,15 +9,26 @@ import net from "node:net";
  * survivor from a previous CI job, is therefore adopted silently. It
  * either lacks this run's JWT secrets or points at a checkout that has
  * since been replaced, so the suite cannot pass and every navigation
- * burns its full 60s timeout — which once hit CI's job limit.
+ * burns its full timeout — which once hit CI's job limit.
  *
  * A clear one-second failure beats a 25-minute hang. Run
  * `pnpm dev:e2e` yourself? Stop it first; the suite starts its own.
+ *
+ * `E2E_GUARD_PORTS` overrides the list (used by guard-ports.test.mjs);
+ * production runs use the four fixed ports.
  */
 
-const PORTS = [3001, 3002, 3003, 8080];
+const DEFAULT_PORTS = [3001, 3002, 3003, 8080];
 
-function inUse(port) {
+export function portsFromEnv(value) {
+  if (!value) return DEFAULT_PORTS;
+  return value
+    .split(",")
+    .map((s) => Number.parseInt(s.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n > 0 && n < 65536);
+}
+
+export function inUse(port) {
   return new Promise((resolve) => {
     const socket = net.connect({ port, host: "127.0.0.1" });
     socket.setTimeout(500);
@@ -32,24 +44,33 @@ function inUse(port) {
   });
 }
 
-const busy = [];
-for (const port of PORTS) {
-  if (await inUse(port)) busy.push(port);
+export async function findBusyPorts(ports = DEFAULT_PORTS) {
+  const busy = [];
+  for (const port of ports) {
+    if (await inUse(port)) busy.push(port);
+  }
+  return busy;
 }
 
-if (!busy.length) process.exit(0);
+export async function main() {
+  const ports = portsFromEnv(process.env.E2E_GUARD_PORTS);
+  const busy = await findBusyPorts(ports);
+  if (!busy.length) return 0;
 
-console.error(`e2e ports already in use: ${busy.join(", ")}`);
-console.error(
-  "CodeceptJS would reuse that server instead of starting a fresh one, and it",
-);
-console.error(
-  "does not have this run's JWT secrets or a matching checkout.",
-);
-console.error("Stop the running dev server, then rerun `pnpm test:e2e`.");
-if (process.env.CI) {
+  console.error(`e2e ports already in use: ${busy.join(", ")}`);
   console.error(
-    "On CI this means a previous job left a process alive; the workflow's post-run cleanup should prevent it.",
+    "CodeceptJS would reuse that server instead of starting a fresh one, and it",
   );
+  console.error("does not have this run's JWT secrets or a matching checkout.");
+  console.error("Stop the running dev server, then rerun `pnpm test:e2e`.");
+  if (process.env.CI) {
+    console.error(
+      "On CI this means a previous job left a process alive; the workflow's cleanup should prevent it.",
+    );
+  }
+  return 1;
 }
-process.exit(1);
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  process.exit(await main());
+}

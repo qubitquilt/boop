@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import net from "node:net";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { findBusyPorts } from "./guard-ports.mjs";
+
+/**
+ * Pins the preflight's occupied-port branch. Without it, a probe that
+ * always reports "free" would silently re-admit the stale-server reuse
+ * the guard exists to stop.
+ */
+
+const SCRIPT = fileURLToPath(new URL("./guard-ports.mjs", import.meta.url));
+
+function listen() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+
+function close(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+function run(port) {
+  return spawnSync(process.execPath, [SCRIPT], {
+    encoding: "utf8",
+    // A custom port list keeps the test off the fixed e2e ports, so it is
+    // safe beside a running dev server.
+    env: { ...process.env, E2E_GUARD_PORTS: String(port), CI: "" },
+  });
+}
+
+test("findBusyPorts reports a bound port and clears once it closes", async () => {
+  const server = await listen();
+  const port = server.address().port;
+  try {
+    assert.deepEqual(await findBusyPorts([port]), [port]);
+  } finally {
+    await close(server);
+  }
+  assert.deepEqual(await findBusyPorts([port]), []);
+});
+
+test("the preflight exits 1 and names an occupied port", async () => {
+  const server = await listen();
+  const port = server.address().port;
+  try {
+    const result = run(port);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(String(port)));
+  } finally {
+    await close(server);
+  }
+});
+
+test("the preflight exits 0 when the port is free", async () => {
+  const server = await listen();
+  const port = server.address().port;
+  await close(server);
+
+  const result = run(port);
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr.trim(), "");
+});

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 
-import { mintAdminToken, mintTenantToken } from "./support.js";
+import { mintAdminToken, mintTenantToken, NAVIGATION_TIMEOUT_MS } from "./support.js";
 
 /**
  * CodeceptJS config — the single runner for the three web surfaces.
@@ -57,15 +57,31 @@ export const config = {
       ["http://localhost:3002/t/acme/settings/skills", `boop_session=${tenant}`],
     ];
     for (const [url, cookie] of targets) {
+      let res;
       try {
-        const res = await fetch(url, {
+        res = await fetch(url, {
           ...(cookie ? { headers: { cookie } } : {}),
           signal: AbortSignal.timeout(20000),
         });
+      } catch {
+        // A transport miss is not fatal on its own.
+        continue;
+      }
+      try {
+        // An authenticated warm-up must actually authenticate. A cookie
+        // name or claims drift in the middleware would otherwise leave
+        // these as silent misses while the suite stays green.
+        if (cookie) {
+          const landed = new URL(res.url).pathname;
+          if (res.status === 401 || res.status === 403 || landed === "/login") {
+            throw new Error(
+              `warm-up ${url} was not authenticated (status ${res.status}, landed ${landed}); check the session secret and claims`,
+            );
+          }
+        }
+      } finally {
         // Consume/cancel the body: an unread body leaves the socket open.
         await res.body?.cancel().catch(() => {});
-      } catch {
-        // A warm-up miss is not fatal on its own.
       }
     }
   },
@@ -77,9 +93,8 @@ export const config = {
       show: false,
       waitForNavigation: "domcontentloaded",
       // getPageTimeout is navigation; timeout is every other action.
-      // 60s covers a cold compile; gotoTolerant handles a committed
-      // navigation whose domcontentloaded stalls.
-      getPageTimeout: 60000,
+      // Shared with gotoTolerant so the two cannot drift.
+      getPageTimeout: NAVIGATION_TIMEOUT_MS,
       timeout: 10000,
       windowSize: "1440x900",
       trace: true,

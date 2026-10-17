@@ -76,25 +76,36 @@ export async function signInTenant(I, slug = "acme") {
 }
 
 /**
+ * Navigation budget, shared with the config's `getPageTimeout` so tuning
+ * one cannot drift from the other.
+ */
+export const NAVIGATION_TIMEOUT_MS = 60000;
+
+/**
  * Navigate, tolerating a committed navigation whose `domcontentloaded`
  * stalls under CI load.
  *
  * The admin root rendered correctly (screenshot: the 60px rail was
  * already there) while `page.goto(..., 'domcontentloaded')` ran out its
- * 60s budget. Re-navigating would fix nothing and would wedge the sticky
+ * budget. Re-navigating would fix nothing and would wedge the sticky
  * live-tail fixture, so: if the URL committed to the intended origin and
- * path, continue and let the caller's locator assertions prove
- * readiness. A navigation that never committed still throws.
+ * exact path, continue and let the caller's locator assertions prove
+ * readiness. A navigation that never committed still throws. The exact
+ * path matters: with `startsWith`, the root "/" would accept a redirect
+ * to /login and turn a fast failure into a long wait.
  */
 export async function gotoTolerant(I, url) {
   const want = new URL(url);
   await I.usePlaywrightTo(`navigate to ${url}`, async ({ page }) => {
     try {
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await page.goto(url, {
+        waitUntil: "domcontentloaded",
+        timeout: NAVIGATION_TIMEOUT_MS,
+      });
     } catch (err) {
       if (!/Timeout/i.test(String(err?.message ?? err))) throw err;
       const got = new URL(page.url());
-      if (got.origin !== want.origin || !got.pathname.startsWith(want.pathname)) {
+      if (got.origin !== want.origin || got.pathname !== want.pathname) {
         throw err;
       }
     }
