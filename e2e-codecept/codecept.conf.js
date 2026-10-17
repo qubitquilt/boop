@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 
+import { mintAdminToken, mintTenantToken } from "./support.js";
+
 /**
  * CodeceptJS config — the single runner for the three web surfaces.
  *
@@ -40,13 +42,26 @@ export const config = {
   // compile hangs the whole run (observed as a 25-minute job timeout in
   // CI). A timed-out warm-up is a miss, not a failure.
   async bootstrap() {
-    for (const url of [
-      "http://localhost:3003/",
-      "http://localhost:3001/login",
-      "http://localhost:3002/login",
-    ]) {
+    const admin = await mintAdminToken();
+    const tenant = await mintTenantToken({ slug: "acme" });
+    // Authenticated routes too: the admin root and the lens screen are
+    // async server components that await receiver fetches during SSR, so
+    // their first request is the expensive one. Warming them with a
+    // minted cookie compiles and populates them before any test.
+    const targets = [
+      ["http://localhost:3003/", null],
+      ["http://localhost:3001/login", null],
+      ["http://localhost:3002/login", null],
+      ["http://localhost:3001/", `boop_admin_session=${admin}`],
+      ["http://localhost:3002/t/acme/home", `boop_session=${tenant}`],
+      ["http://localhost:3002/t/acme/settings/skills", `boop_session=${tenant}`],
+    ];
+    for (const [url, cookie] of targets) {
       try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+        const res = await fetch(url, {
+          ...(cookie ? { headers: { cookie } } : {}),
+          signal: AbortSignal.timeout(20000),
+        });
         // Consume/cancel the body: an unread body leaves the socket open.
         await res.body?.cancel().catch(() => {});
       } catch {
@@ -62,7 +77,11 @@ export const config = {
       show: false,
       waitForNavigation: "domcontentloaded",
       // getPageTimeout is navigation; timeout is every other action.
-      getPageTimeout: 60000,
+      // 90s, not 60s: the admin root is an async server component that
+      // awaits receiver fetches during SSR, and under CI load its first
+      // render has taken ~60s. gotoTolerant only rescues a committed
+      // navigation; a real one should be allowed to finish.
+      getPageTimeout: 90000,
       timeout: 10000,
       windowSize: "1440x900",
       trace: true,

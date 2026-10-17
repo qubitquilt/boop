@@ -250,7 +250,7 @@ Scenario("/metrics/errors renders the overlay + failure classes", async ({ I }) 
 
 Scenario("the home page shows real numbers instead of dashes", async ({ I }) => {
   await openAdmin(I, "/");
-  I.waitForText("Runs today", 15);
+  I.waitForText("Runs today", 90);
   I.dontSee("lands in");
   I.seeNoConsoleErrors();
 });
@@ -260,6 +260,7 @@ Feature("Admin responsive");
 Scenario("the sidebar collapses to an icon rail on a phone", async ({ I }) => {
   I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
   await openAdmin(I, "/");
+  I.waitForElement("[data-boop-shell] aside", 60);
   await I.usePlaywrightTo("read the rail width", async ({ page }) => {
     const width = await page
       .locator("[data-boop-shell] aside")
