@@ -22,13 +22,24 @@ const DEFAULT_PORTS = [3001, 3002, 3003, 8080];
 
 export function portsFromEnv(value) {
   if (!value) return DEFAULT_PORTS;
-  return value
+  const parts = value
     .split(",")
-    .map((s) => Number.parseInt(s.trim(), 10))
-    .filter((n) => Number.isInteger(n) && n > 0 && n < 65536);
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // Fail closed: a typo must not turn the guard into a no-op that
+  // probes nothing and exits 0.
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) {
+      throw new Error(`E2E_GUARD_PORTS has a non-numeric entry: "${part}"`);
+    }
+  }
+  if (!parts.length) {
+    throw new Error("E2E_GUARD_PORTS is set but empty");
+  }
+  return parts.map((part) => Number.parseInt(part, 10));
 }
 
-export function inUse(port) {
+function inUse(port) {
   return new Promise((resolve) => {
     const socket = net.connect({ port, host: "127.0.0.1" });
     socket.setTimeout(500);
@@ -53,7 +64,13 @@ export async function findBusyPorts(ports = DEFAULT_PORTS) {
 }
 
 export async function main() {
-  const ports = portsFromEnv(process.env.E2E_GUARD_PORTS);
+  let ports;
+  try {
+    ports = portsFromEnv(process.env.E2E_GUARD_PORTS);
+  } catch (err) {
+    console.error(err.message);
+    return 1;
+  }
   const busy = await findBusyPorts(ports);
   if (!busy.length) return 0;
 

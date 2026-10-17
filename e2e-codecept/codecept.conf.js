@@ -73,7 +73,10 @@ export const config = {
         // these as silent misses while the suite stays green.
         if (cookie) {
           const landed = new URL(res.url).pathname;
-          if (res.status === 401 || res.status === 403 || landed === "/login") {
+          // endsWith, not ===: a middleware drift to a scoped login
+          // (/t/<slug>/login) must fail the warm-up too, not count as
+          // authenticated.
+          if (res.status === 401 || res.status === 403 || landed.endsWith("/login")) {
             throw new Error(
               `warm-up ${url} was not authenticated (status ${res.status}, landed ${landed}); check the session secret and claims`,
             );

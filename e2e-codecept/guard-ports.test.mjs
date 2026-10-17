@@ -67,3 +67,21 @@ test("the preflight exits 0 when the port is free", async () => {
   assert.equal(result.status, 0);
   assert.equal(result.stderr.trim(), "");
 });
+
+test("the preflight fails closed on a malformed override", () => {
+  const result = spawnSync(process.execPath, [SCRIPT], {
+    encoding: "utf8",
+    env: { ...process.env, E2E_GUARD_PORTS: "oops", CI: "" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /non-numeric/);
+});
+
+test("the preflight fails closed on an empty override", () => {
+  const result = spawnSync(process.execPath, [SCRIPT], {
+    encoding: "utf8",
+    env: { ...process.env, E2E_GUARD_PORTS: " , ", CI: "" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /empty/);
+});
