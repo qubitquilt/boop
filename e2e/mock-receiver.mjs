@@ -61,6 +61,16 @@ function chunks(req) {
   });
 }
 
+// Mirrors Go's http.Error: text/plain, a trailing newline, and the CORS
+// header every mock response carries. Both raw-route misses speak this.
+function httpError(res, status, text) {
+  res.writeHead(status, {
+    "content-type": "text/plain; charset=utf-8",
+    "access-control-allow-origin": "*",
+  });
+  res.end(`${text}\n`);
+}
+
 // BOOP-141: the system-health fixture — the Now row, the two
 // performance windows (12 completed runs, percentiles served),
 // a failure-class split, one fleet row, and two stuck runs.
@@ -814,11 +824,10 @@ const server = createServer((req, res) => {
   // /api/admin/* paths the app actually calls.
   const logMatch = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/logs\/raw$/);
   if (logMatch) {
-    const text = RAW_LOGS.get(logMatch[1]);
+    const [, runId] = logMatch;
+    const text = RAW_LOGS.get(runId);
     if (text == null) {
-      // Mirrors the receiver's http.Error: text/plain with a newline.
-      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
-      res.end(`no logs artifact for run ${logMatch[1]}\n`);
+      httpError(res, 404, `no logs artifact for run ${runId}`);
       return;
     }
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
@@ -830,9 +839,7 @@ const server = createServer((req, res) => {
     const [, runId, artifactId] = artifactMatch;
     const body = RAW_ARTIFACTS.get(`${runId}/${artifactId}`);
     if (body == null) {
-      // Mirrors the receiver's http.Error: text/plain with a newline.
-      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
-      res.end("artifact not found\n");
+      httpError(res, 404, "artifact not found");
       return;
     }
     res.writeHead(200, { "content-type": "application/octet-stream", "access-control-allow-origin": "*" });

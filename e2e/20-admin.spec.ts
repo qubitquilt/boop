@@ -249,8 +249,9 @@ test.describe("admin runs surface (BOOP-133)", () => {
       page.getByRole("button", { name: "runner.log" }).click(),
     ]);
     // The receiver answers a miss with http.Error (text/plain), so
-    // assert that text — it still separates this branch from the
-    // JSON-speaking generic 404 tail.
+    // assert the media type and text — they still separate this branch
+    // from the JSON-speaking generic 404 tail.
+    expect(miss.headers()["content-type"]).toMatch(/^text\/plain/);
     expect((await miss.text()).trim()).toBe("artifact not found");
     await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
   });
@@ -325,9 +326,11 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
     // The console collector records message text only (no URL), so it
     // cannot say WHICH request 404'd. Track responses too: the one
     // by-design 404 must be this run's log fetch, not any other route.
-    const notFound = new Set<string>();
-    page.on("response", (res) => {
-      if (res.status() === 404) notFound.add(new URL(res.url()).pathname);
+    const notFound = new Map<string, string>();
+    page.on("response", async (res) => {
+      if (res.status() !== 404) return;
+      const path = new URL(res.url()).pathname;
+      if (!notFound.has(path)) notFound.set(path, await res.text().catch(() => ""));
     });
     await admin.open("/runs/run-legacy-1");
     await openTab(page, "log");
@@ -337,8 +340,14 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
     await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
     // React's dev double-mount can issue the fetch twice, so compare the
-    // set of 404 paths rather than a count.
-    expect([...notFound]).toEqual(["/api/admin/runs/run-legacy-1/logs/raw"]);
+    // set of 404 paths rather than a count. The body pins the mirrored
+    // http.Error contract: the JSON-speaking generic tail would not
+    // match.
+    await expect.poll(() => notFound.size).toBeGreaterThan(0);
+    expect([...notFound.keys()]).toEqual(["/api/admin/runs/run-legacy-1/logs/raw"]);
+    expect(notFound.get("/api/admin/runs/run-legacy-1/logs/raw")?.trim()).toBe(
+      "no logs artifact for run run-legacy-1",
+    );
     // Every console error is that 404; a failure from any other endpoint
     // is a different path (caught above) or a different message (caught
     // here).
