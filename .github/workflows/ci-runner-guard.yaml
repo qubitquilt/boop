@@ -45,13 +45,6 @@ jobs:
           set -euo pipefail
           pattern="^[[:space:]]*runs-on:[[:space:]]*[\"']?(ubuntu|windows|macos)-(latest|[0-9])"
           hits="$(grep -rInE "${pattern}" .github/workflows || true)"
-
-          # BOOP-378 / HI-29: `build-receiver`'s test job is the one
-          # allowed exception while `boop-pg-runner-set` does not exist
-          # (GitHub `services:` cannot run on a pod runner). The marker
-          # lives on that job's `runs-on` line and is deleted with the
-          # move; the filter goes with it.
-          hits="$(printf '%s\n' "${hits}" | grep -v 'ci-runner-guard: allow' || true)"
           hits="$(printf '%s\n' "${hits}" | grep -v '^$' || true)"
 
           if [ -n "${hits}" ]; then

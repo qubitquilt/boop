@@ -26,50 +26,24 @@ env:
 jobs:
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
-    # ubuntu-latest, NOT boop-runner-set: the runner set is
-    # k8s-pod-based, where GitHub's `services:` containers
-    # cannot start (no docker-in-pod). The build job below
-    # stays on the runner set — it talks to the buildx
-    # k8s driver instead.
+    # BOOP-378: on `boop-pg-runner-set`, a second repo-scoped ARC set
+    # (homelab-infra `apps/dev-tools/github-runner/overlays/pugquilt/
+    # boop-pg-runner-scale-set.yaml`, HI-29) whose pod carries a
+    # postgres:16-alpine sidecar. GitHub `services:` cannot start on a
+    # pod runner; a sidecar shares the pod network, so localhost:5432
+    # is the same contract the service container had, with no
+    # privileged dind.
     #
-    # BOOP-378 / HI-29: this is the last hosted site in the repo. It
-    # moves to `boop-pg-runner-set` once homelab-infra adds that scale
-    # set with a postgres:16-alpine sidecar (same pod, so
-    # localhost:5432 keeps the contract). The trailing marker is what
-    # ci-runner-guard.yaml reads to allow the temporary exception; it
-    # is deleted with this comment when the move lands.
-    runs-on: ubuntu-latest # ci-runner-guard: allow (BOOP-378, blocked on HI-29)
+    # The sidecar image, credentials and Postgres major version live in
+    # that manifest: BOOP-47 (same major version production uses) and
+    # BOOP-89 (pull-through cache, not docker.io) moved there with it.
+    #
+    # This is the only job in the repo with a service dependency, which
+    # is why it has its own scale set — every other job stays on
+    # `boop-runner-set` without the sidecar's cost.
+    runs-on: boop-pg-runner-set
     permissions:
       contents: read
-    services:
-      # BOOP-47: the store suite runs against the same
-      # Postgres major version production uses. Each test
-      # gets its own schema (storetest package); the suite
-      # serializes schema creation and is -race clean.
-      #
-      # BOOP-89: served from Google's Docker Hub pull-through
-      # cache, not docker.io. Anonymous Docker Hub pulls are
-      # capped at 100 per 6h per IP, GitHub-hosted runners are
-      # NAT'd behind a shared egress, and this job died on
-      # `toomanyrequests` before running a single test. The tag
-      # tracks upstream exactly — verified digest-identical to
-      # the docker.io manifest — so this changes the host, not
-      # the image. GitHub does exempt Actions runners from the
-      # limit, but the exemption leaks (docker/hub-feedback#2414)
-      # and does not cover service-container pulls.
-      postgres:
-        image: mirror.gcr.io/library/postgres:16-alpine
-        env:
-          POSTGRES_USER: boop
-          POSTGRES_PASSWORD: boop
-          POSTGRES_DB: boop_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U boop -d boop_test"
-          --health-interval 2s
-          --health-timeout 2s
-          --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -77,7 +51,30 @@ jobs:
           go-version-file: apps/receiver/go.mod
           cache: true
           cache-dependency-path: apps/receiver/go.sum
-      - name: go test (against the postgres service container)
+      # BOOP-378: the runner image ships no C toolchain and the suite
+      # runs `go test -race`, which needs cgo. `postgresql-client`
+      # supplies `pg_isready` for the wait below — the sidecar only
+      # runs the server.
+      - name: Install C toolchain and postgres client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev postgresql-client
+      # A sidecar has no GitHub service health check, so wait for it
+      # explicitly. 30s covers pod start plus initdb on a cold emptyDir
+      # with a wide margin; a miss fails loudly instead of surfacing as
+      # a connection refused inside the suite.
+      - name: Wait for the postgres sidecar
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 30); do
+            if pg_isready -h 127.0.0.1 -p 5432 -U boop -d boop_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::postgres sidecar did not accept connections within 30s"
+          exit 1
+      - name: go test (against the postgres sidecar)
         working-directory: apps/receiver
         env:
           BOOP_TEST_DATABASE_URL: postgres://boop:boop@localhost:5432/boop_test?sslmode=disable

@@ -156,14 +156,15 @@ requests and limits but no ceiling of its own.
 
 GitHub bills hosted minutes and does not bill self-hosted minutes,
 so a job on `ubuntu-latest` is a cost regression, not a style
-choice. BOOP-378 moved every job onto the runner set except
-`build-receiver`'s `test` job, which needs a Postgres service
-container that cannot start on a pod runner (no docker-in-pod). It
-stays on `ubuntu-latest` behind the `ci-runner-guard: allow` marker
-until `boop-pg-runner-set` — a second ARC scale set carrying a
-`postgres:16-alpine` sidecar — exists in `homelab-infra` (HI-29).
-`ci-runner-guard` fails any workflow change that adds a hosted
-`runs-on`, so the bill cannot creep back in unnoticed.
+choice. BOOP-378 moved every job in this repo onto ARC. Two scale
+sets serve it: `boop-runner-set` for ordinary jobs, and
+`boop-pg-runner-set` for `build-receiver`'s `test` job, whose pod
+carries a `postgres:16-alpine` sidecar because GitHub `services:`
+containers cannot start on a pod runner. The sidecar shares the pod
+network, so the job keeps `localhost:5432` (HI-29 in
+`homelab-infra` owns the manifest). `ci-runner-guard` fails any
+workflow change that adds a hosted `runs-on`, so the bill cannot
+creep back in unnoticed.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits
