@@ -96,9 +96,13 @@ function systemHealthFixture() {
     generated_at: "2026-09-01T12:30:00Z",
   };
 }
+// The parsed run.jsonl bytes, keyed by run id. Two readers serve them:
+// the same-origin /api/admin/runs/{id}/logs/raw route (what the console
+// actually calls) and the legacy /mock-logs/{id}.jsonl presign target.
+// One key means adding a run is a single edit.
 const RAW_LOGS = new Map([
   [
-    "/mock-logs/run-staged-1.jsonl",
+    "run-staged-1",
     [
       JSON.stringify({ level: "INFO", stage: "auth", msg: "minted installation token" }),
       JSON.stringify({ level: "INFO", stage: "clone", msg: "repo cloned" }),
@@ -107,7 +111,7 @@ const RAW_LOGS = new Map([
     ].join("\n") + "\n",
   ],
   [
-    "/mock-logs/run-live-1.jsonl",
+    "run-live-1",
     [
       JSON.stringify({ level: "INFO", stage: "auth", msg: "artifact log line after end" }),
       JSON.stringify({ level: "INFO", stage: "clone", msg: "repo cloned" }),
@@ -798,17 +802,19 @@ const ROUTES = new Map([
 const server = createServer((req, res) => {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
 
-  // BOOP-139: the raw log artifact bytes (the presigned URL in
-  // the /logs response points here, same-origin so the browser
-  // fetch succeeds without RustFS).
+  // BOOP-139: the legacy presign target, /mock-logs/{id}.jsonl. The
+  // console no longer fetches it (it reads the same-origin /logs/raw
+  // route below), but the /logs JSON still advertises it, so it keeps
+  // working. The run id is derived so RAW_LOGS stays keyed one way.
   if (pathname.startsWith("/mock-logs/")) {
     // CORS is required: the browser fetches this cross-origin
     // (the app origin is :3001, the mock listens on :8080).
+    const id = pathname.slice("/mock-logs/".length).replace(/\.jsonl$/, "");
     res.writeHead(200, {
       "content-type": "text/plain",
       "access-control-allow-origin": "*",
     });
-    res.end(RAW_LOGS.get(pathname) ?? "");
+    res.end(RAW_LOGS.get(id) ?? "");
     return;
   }
 
@@ -824,7 +830,7 @@ const server = createServer((req, res) => {
       res.end(JSON.stringify({ reason: "run_still_running" }));
       return;
     }
-    const text = RAW_LOGS.get(`/mock-logs/${id}.jsonl`);
+    const text = RAW_LOGS.get(id);
     if (text === undefined) {
       res.writeHead(404, { "content-type": "application/json", "access-control-allow-origin": "*" });
       res.end(JSON.stringify({ error: "no logs artifact" }));

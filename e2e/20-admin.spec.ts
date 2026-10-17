@@ -200,14 +200,27 @@ test.describe("admin runs surface (BOOP-133)", () => {
       page.getByText("This run recorded no artifacts."),
     ).toBeVisible();
     await expect(page.getByTestId("stale-heartbeat")).toHaveCount(0);
-    // The Log tab is not opened here, so the legacy run's missing log
-    // artifact is never requested. Tolerate a 404 anyway (defensive —
-    // any 404 a future edit provokes is exactly the by-design missing
-    // artifact), and fail on every other console error.
-    const unexpected = errors.filter(
-      (e) => !/Failed to load resource.*404/.test(e),
-    );
-    expect(unexpected, unexpected.join("\n")).toHaveLength(0);
+    // The Log tab is not opened, so nothing fetches this run's missing
+    // log artifact and the page makes no request that 404s. Assert zero
+    // console errors like the sibling tests; the by-design missing-log
+    // 404 is exercised (and tolerated) by the log-tab test below, so a
+    // real regression cannot hide behind a blanket filter here.
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("the artifacts tab renders the selected file's bytes", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-staged-1");
+    await openTab(page, "artifacts");
+    // The fixture's one `diff` artifact lists in the tree; the viewer
+    // fetches its bytes from the same-origin /artifacts/{id}/raw route
+    // (a presigned URL is cross-origin and never loads in the browser).
+    await expect(page.getByRole("button", { name: "diff.txt" })).toBeVisible();
+    await expect(page.getByTestId("artifact-viewer")).toContainText("--- a/src/x.ts");
+    expect(errors, errors.join("\n")).toHaveLength(0);
   });
 });
 
@@ -270,6 +283,23 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
     await admin.open("/runs/run-fallback-1");
     await openTab(page, "log");
     await expect(page.getByTestId("log-fallback")).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("a run with no log artifact shows the error and Retry control", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-legacy-1");
+    await openTab(page, "log");
+    // This run has no persisted log artifact, so the same-origin
+    // /logs/raw route 404s by design (BOOP-137). The viewer surfaces an
+    // error + Retry rather than a silent blank.
+    await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    // That 404 is the one expected console error; fail on any other.
+    const unexpected = errors.filter((e) => !/Failed to load resource.*404/.test(e));
+    expect(unexpected, unexpected.join("\n")).toHaveLength(0);
   });
 });
 
