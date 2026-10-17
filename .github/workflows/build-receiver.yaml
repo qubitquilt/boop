@@ -31,7 +31,14 @@ jobs:
     # cannot start (no docker-in-pod). The build job below
     # stays on the runner set — it talks to the buildx
     # k8s driver instead.
-    runs-on: ubuntu-latest
+    #
+    # BOOP-378 / HI-29: this is the last hosted site in the repo. It
+    # moves to `boop-pg-runner-set` once homelab-infra adds that scale
+    # set with a postgres:16-alpine sidecar (same pod, so
+    # localhost:5432 keeps the contract). The trailing marker is what
+    # ci-runner-guard.yaml reads to allow the temporary exception; it
+    # is deleted with this comment when the move lands.
+    runs-on: ubuntu-latest # ci-runner-guard: allow (BOOP-378, blocked on HI-29)
     permissions:
       contents: read
     services:
@@ -80,8 +87,13 @@ jobs:
     # BOOP-366: new `vet` check; branch-protection gap and fork-guard
     # aligned with `test` — deliberate (docs/deployment.md). Required-
     # checks update tracked separately; human merger is the gate.
+    #
+    # BOOP-378: `go vet` is pure Go and needs no service container, so
+    # this job runs on the self-hosted set. GitHub does not bill
+    # self-hosted minutes; the hosted runner was the only reason this
+    # job cost anything.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
-    runs-on: ubuntu-latest
+    runs-on: boop-runner-set
     permissions:
       contents: read
     steps:

@@ -3,13 +3,22 @@ on:
   pull_request:
     paths:
       - '.github/scripts/**'
+      # BOOP-378: watch this workflow itself. Without it, a change to
+      # this file (a runner move, a shellcheck version bump) never ran
+      # the job it edits — every other workflow here watches its own
+      # file for the same reason.
+      - '.github/workflows/script-check.yaml'
   push:
     branches: [main]
     paths:
       - '.github/scripts/**'
+      - '.github/workflows/script-check.yaml'
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # BOOP-378: the pod runner ships no shellcheck, but it has
+    # passwordless sudo and apt — the same install api-drift.yaml and
+    # e2e.yaml rely on. Self-hosted minutes are free.
+    runs-on: boop-runner-set
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: shellcheck

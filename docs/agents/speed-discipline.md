@@ -23,6 +23,7 @@ queue is tracked separately below.
 | `build-cli` / `build-runner` test             | 48 s–1 m43 s             | 5 min                                                                                                                                                                           |
 | `build-web-*` checks + image                  | 33–58 s per job          | 5 min                                                                                                                                                                           |
 | `docs-format`                                 | seconds (new)            | 2 min                                                                                                                                                                           |
+| `ci-runner-guard`                             | seconds (new, BOOP-378)  | 2 min                                                                                                                                                                           |
 | `e2e` playwright (92 tests)                   | 3 m12 s–4 m04 s          | 10 min                                                                                                                                                                          |
 | `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s        | 10 min                                                                                                                                                                          |
 | `make -C apps/receiver test` (the test job)   | **12 m17 s–14 m41 s**    | 10 min — violated, [BOOP-376](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/hgw3mqun3o0un6r62qihs510) |
@@ -78,11 +79,6 @@ Flagged violations (ticket + mitigation):
 ### Accepted capacity (recorded numbers, no in-repo mitigation)
 
 - **CI queue time dominates run wall clock (BOOP-377).** Residual queue is accepted with recorded numbers — the fix (scale the `boop-runner-set` in `homelab-infra`) is not covered by this repo's workflows. Measured 2026-10-16: `e2e` job ~3–4 min, run median 10.0 min, worst 57.2 min; `api-drift` job ~1 min, worst 21 min; `build-receiver` test job 12 m17 s–14 m41 s. See [BOOP-377](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/m67g0x3qe1j5a9hchbxauvj0) and `docs/secrets.md` §CI cache server (`apps/dev-tools/github-runner/overlays/pugquilt/*-runner-scale-set.yaml`). Distinct from BOOP-347 (cache bytes, not concurrency).
-- **The e2e apt-get step dominates its job**
-  ([development.md](../development.md)) — Chromium's system
-  libraries installed per run on the arm pod. The CI cache
-  server (BOOP-347) was built for this class of problem and is
-  in progress.
 
 ## Where speed is decided
 
