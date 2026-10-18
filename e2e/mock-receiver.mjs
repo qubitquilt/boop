@@ -52,13 +52,6 @@ function liveRunDetail(status, id = "run-live-1") {
   };
 }
 
-// The parsed run.jsonl bytes the /logs presign points at. The
-// presigned URL is absolute (the real one points at RustFS);
-// here it points at this same server, which serves the bytes
-// raw below — the browser fetches it cross-origin from the
-// app origin, which is why every mock response carries the
-// permissive CORS header.
-
 // BOOP-142/BOOP-143: drain a request body to a string.
 function chunks(req) {
   return new Promise((resolve) => {
@@ -66,6 +59,16 @@ function chunks(req) {
     req.on("data", (c) => { raw += c; });
     req.on("end", () => resolve(raw));
   });
+}
+
+// Mirrors Go's http.Error: text/plain, a trailing newline, and the CORS
+// header every mock response carries. Both raw-route misses speak this.
+function httpError(res, status, text) {
+  res.writeHead(status, {
+    "content-type": "text/plain; charset=utf-8",
+    "access-control-allow-origin": "*",
+  });
+  res.end(`${text}\n`);
 }
 
 // BOOP-141: the system-health fixture — the Now row, the two
@@ -96,9 +99,26 @@ function systemHealthFixture() {
     generated_at: "2026-09-01T12:30:00Z",
   };
 }
+// The raw artifact bytes the file viewer fetches, keyed by
+// `${runId}/${artifactId}`. One reader: the same-origin
+// /api/admin/runs/{id}/artifacts/{artifactId}/raw route. A null value
+// means the artifact is registered but was never stored, so the route
+// 404s. Adding an artifact touches this map and the run-detail fixture
+// above — two edits.
+const RAW_ARTIFACTS = new Map([
+  ["run-staged-1/1", "--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new\n"],
+  ["run-staged-1/2", '{"verdict":"approve","findings":0}\n'],
+  // Listed as uploaded in the fixture but never stored: the miss case is
+  // an explicit null, not an absent key.
+  ["run-staged-1/3", null],
+]);
+
+// The parsed run.jsonl bytes, keyed by run id. The same-origin
+// /api/admin/runs/{id}/logs/raw route is the only reader, so adding a
+// run is a single edit.
 const RAW_LOGS = new Map([
   [
-    "/mock-logs/run-staged-1.jsonl",
+    "run-staged-1",
     [
       JSON.stringify({ level: "INFO", stage: "auth", msg: "minted installation token" }),
       JSON.stringify({ level: "INFO", stage: "clone", msg: "repo cloned" }),
@@ -107,7 +127,7 @@ const RAW_LOGS = new Map([
     ].join("\n") + "\n",
   ],
   [
-    "/mock-logs/run-live-1.jsonl",
+    "run-live-1",
     [
       JSON.stringify({ level: "INFO", stage: "auth", msg: "artifact log line after end" }),
       JSON.stringify({ level: "INFO", stage: "clone", msg: "repo cloned" }),
@@ -722,6 +742,29 @@ const ROUTES = new Map([
           uploaded: true,
           created_at: "2026-09-01T12:01:00Z",
         },
+        {
+          id: 2,
+          run_id: "run-staged-1",
+          kind: "response",
+          s3_key: "run-staged-1/review.json",
+          size_bytes: 35,
+          sha256: "0123456789abcdef",
+          uploaded: true,
+          created_at: "2026-09-01T12:04:00Z",
+        },
+        {
+          // Uploaded per the fixture but registered as null (no bytes)
+          // in RAW_ARTIFACTS, so selecting it 404s. The artifacts tab
+          // has to surface that instead of a blank viewer.
+          id: 3,
+          run_id: "run-staged-1",
+          kind: "log",
+          s3_key: "run-staged-1/runner.log",
+          size_bytes: 4096,
+          sha256: "fedcba9876543210",
+          uploaded: true,
+          created_at: "2026-09-01T12:05:00Z",
+        },
       ],
     },
   ],
@@ -750,29 +793,6 @@ const ROUTES = new Map([
     },
   ],
   [
-    // BOOP-139: the persisted-log presigns. The logs_url is
-    // mock-served same-origin so the in-browser byte fetch
-    // succeeds without RustFS.
-    "/api/admin/runs/run-staged-1/logs",
-    {
-      run_id: "run-staged-1",
-      logs_url: "http://localhost:8080/mock-logs/run-staged-1.jsonl",
-      size_bytes: 2048,
-      sha256: "abc123def4567890",
-      recorded_at: "2026-09-01T12:05:00Z",
-    },
-  ],
-  [
-    "/api/admin/runs/run-live-1/logs",
-    {
-      run_id: "run-live-1",
-      logs_url: "http://localhost:8080/mock-logs/run-live-1.jsonl",
-      size_bytes: 1024,
-      sha256: "beefcafe00000000",
-      recorded_at: "2026-09-01T12:05:00Z",
-    },
-  ],
-  [
     "/api/admin/retro-themes",
     {
       themes: [
@@ -798,17 +818,32 @@ const ROUTES = new Map([
 const server = createServer((req, res) => {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
 
-  // BOOP-139: the raw log artifact bytes (the presigned URL in
-  // the /logs response points here, same-origin so the browser
-  // fetch succeeds without RustFS).
-  if (pathname.startsWith("/mock-logs/")) {
-    // CORS is required: the browser fetches this cross-origin
-    // (the app origin is :3001, the mock listens on :8080).
-    res.writeHead(200, {
-      "content-type": "text/plain",
-      "access-control-allow-origin": "*",
-    });
-    res.end(RAW_LOGS.get(pathname) ?? "");
+  // The admin console's same-origin byte reads: the log and one
+  // artifact. The console fetches these directly (a presigned URL is
+  // cross-origin in production), so the mock serves the bytes on the
+  // /api/admin/* paths the app actually calls.
+  const logMatch = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/logs\/raw$/);
+  if (logMatch) {
+    const [, runId] = logMatch;
+    const text = RAW_LOGS.get(runId);
+    if (text == null) {
+      httpError(res, 404, `no logs artifact for run ${runId}`);
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*" });
+    res.end(text);
+    return;
+  }
+  const artifactMatch = pathname.match(/^\/api\/admin\/runs\/([^/]+)\/artifacts\/(\d+)\/raw$/);
+  if (artifactMatch) {
+    const [, runId, artifactId] = artifactMatch;
+    const body = RAW_ARTIFACTS.get(`${runId}/${artifactId}`);
+    if (body == null) {
+      httpError(res, 404, "artifact not found");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/octet-stream", "access-control-allow-origin": "*" });
+    res.end(body);
     return;
   }
 
@@ -857,12 +892,6 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify(liveRunDetail("running", "run-fallback-1")));
     return;
   }
-  if (pathname === "/api/admin/runs/run-fallback-1/logs") {
-    res.writeHead(409, { "content-type": "application/json", "access-control-allow-origin": "*" });
-    res.end(JSON.stringify({ reason: "run_still_running" }));
-    return;
-  }
-
   // BOOP-142 / BOOP-143: the operator controls. The rerun mints
   // a new run id; the cancel records the request (the page's
   // polling shows the transition). Both validate the

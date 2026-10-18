@@ -64,7 +64,6 @@ import {
   postStatus as postDashboardStatus,
   postTelemetry,
   postLensTelemetry,
-  postOrchestratorLensRows,
   postFindings,
   postPriorFindings,
   postRunStats,
@@ -649,36 +648,26 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
-  if (state.lensTelemetry && state.lensTelemetry.length > 0) {
-    await postLensTelemetry(state.lensTelemetry, ctx, {
-      log: deps.log,
-      errlog: deps.errlog,
-      fetchImpl: deps.fetchImpl,
-    });
-  }
-  // BOOP-90: `decisions:<name>` rows ride the same endpoint as
-  // the expert lens rows — one row per served decision, with the
-  // provider's `usage.cost` verbatim. This is the measurement
-  // surface for tuning the thresholds in decisions/policy.ts.
+  // One lens-telemetry POST for the whole run. Three sources feed
+  // the same endpoint — the expert lenses, the decision rows
+  // (BOOP-90: `decisions:<name>`, one row per served decision, with
+  // the provider's `usage.cost` verbatim), and a single synthetic
+  // "orchestrator" row that collapses walkthrough + classify +
+  // narrate (cost/tokens summed; model/provider taken from the
+  // narrate row, the longest-running call). The receiver REPLACES a
+  // run's rows on every delivery, so posting these as three separate
+  // batches left only the last one — the orchestrator — standing,
+  // and the per-skill spend table showed a single row. Concatenate
+  // and send once.
   const decisionRows = deps.decideLensTelemetry ?? [];
-  if (decisionRows.length > 0) {
-    await postLensTelemetry(decisionRows, ctx, {
-      log: deps.log,
-      errlog: deps.errlog,
-      fetchImpl: deps.fetchImpl,
-    });
-  }
-  // Orchestrator telemetry: walkthrough + classify + narrate
-  // collapse into a single synthetic "orchestrator" lens row
-  // so the dashboard's cost-by-stage view sees the orchestrator
-  // as one row alongside per-expert rows. Cost/tokens are
-  // summed; model/provider is taken from the narrate row
-  // (the longest-running call, so the most representative).
-  // A future change that wants per-stage rows splits this
-  // into three rows with different `lens` values.
   const orchestrator = buildOrchestratorLensRow(state);
-  if (orchestrator) {
-    await postOrchestratorLensRows([orchestrator], ctx, {
+  const lensRows = [
+    ...(state.lensTelemetry ?? []),
+    ...decisionRows,
+    ...(orchestrator ? [orchestrator] : []),
+  ];
+  if (lensRows.length > 0) {
+    await postLensTelemetry(lensRows, ctx, {
       log: deps.log,
       errlog: deps.errlog,
       fetchImpl: deps.fetchImpl,

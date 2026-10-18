@@ -1,7 +1,8 @@
 import Link from "next/link";
+import type { CSSProperties } from "react";
 import { KpiCard, Surface, SurfaceHeaderTitle } from "@boop/ui";
-import type { components } from "@boop/api-client/admin";
-import { adminSystemHealth } from "@boop/api-client/admin";
+import type { AdminRunsResponse, components } from "@boop/api-client/admin";
+import { adminRunsList, adminSystemHealth } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
 import { BudgetBar } from "../../lib/charts";
 import { FailureClassTable } from "./failure-class-table";
@@ -110,6 +111,71 @@ function percentile(v: number | null | undefined): string {
   return v != null ? `${(v / 1000).toFixed(1)}s` : "insufficient data";
 }
 
+// RecentFailuresTable lists the newest failed runs with their
+// failure class and error text, each linking into the run detail
+// where the stage waterfall and the run log carry the full stack.
+// The health endpoint only counts failure classes; the error detail
+// lives on the run, so this reads the runs feed.
+function RecentFailuresTable({ runs }: { runs: AdminRunsResponse["runs"] }) {
+  if (runs.length === 0) {
+    return (
+      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)", margin: 0 }}>
+        No failed runs in the window.
+      </p>
+    );
+  }
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--boop-font-size-sm)" }}>
+      <thead>
+        <tr style={thRow}>
+          <th style={th}>When</th>
+          <th style={th}>Run</th>
+          <th style={th}>Tenant</th>
+          <th style={th}>Class</th>
+          <th style={th}>Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {runs.map((r) => (
+          <tr key={r.id} style={{ borderTop: "1px solid var(--boop-border)" }}>
+            <td style={td}>{r.started_at.slice(0, 16).replace("T", " ")}</td>
+            <td style={td}>
+              <Link href={`/runs/${encodeURIComponent(r.id)}`} style={{ color: "var(--boop-accent)" }}>
+                {r.owner}/{r.repo}#{r.pr_number}
+              </Link>
+            </td>
+            <td style={td}>
+              {r.tenant_id ? (
+                <Link href={`/tenants/${r.tenant_id}`} style={{ color: "var(--boop-accent)" }}>
+                  {r.tenant_id}
+                </Link>
+              ) : (
+                <span style={{ color: "var(--boop-fg-muted)" }}>legacy</span>
+              )}
+            </td>
+            <td style={td}>{r.failure_class || "—"}</td>
+            <td style={{ ...td, fontFamily: "var(--boop-font-mono, monospace)", fontSize: "var(--boop-font-size-2xs)" }}>
+              <span title={r.error ?? ""}>
+                {r.error ? (r.error.length > 90 ? `${r.error.slice(0, 90)}…` : r.error) : "—"}
+              </span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const thRow: CSSProperties = {
+  textAlign: "left",
+  color: "var(--boop-fg-muted)",
+  fontSize: "var(--boop-font-size-2xs)",
+  textTransform: "uppercase",
+  letterSpacing: "0.06em",
+};
+const th: CSSProperties = { padding: "6px 8px" };
+const td: CSSProperties = { padding: "6px 8px" };
+
 export default async function SystemPage() {
   const api = await adminApi();
   let data: components["schemas"]["AdminSystemHealthResponse"] | null = null;
@@ -118,6 +184,15 @@ export default async function SystemPage() {
     data = await adminSystemHealth(api);
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
+  }
+  // Recent failures are a separate read — the health endpoint counts
+  // failure classes but does not carry the error text. Best-effort:
+  // the health panels are the page's job.
+  let failures: AdminRunsResponse["runs"] = [];
+  try {
+    failures = (await adminRunsList(api, "status=failed&limit=50")).runs;
+  } catch {
+    // panel degrades to empty
   }
   const now = data?.now;
   const analysis = data?.analysis_conditions;
@@ -181,11 +256,27 @@ export default async function SystemPage() {
               </div>
             </div>
           </div>
+          <p style={{ margin: 0, color: "var(--boop-fg-faint)", fontSize: "var(--boop-font-size-2xs)" }}>
+            {data?.performance.window_7d.completed_runs ?? 0} completed runs (7d) ·{" "}
+            {data?.performance.window_30d.completed_runs ?? 0} (30d) · percentiles need 10 completed runs and a
+            recorded end
+          </p>
           {data?.performance.window_30d.completed_runs ? (
             <BudgetBar pct={Math.round(((data.performance.window_30d.success_rate ?? 0)) * 100)} />
           ) : null}
           <FailureClassTable rows={data?.performance.failure_classes ?? []} />
         </div>
+      </Surface>
+
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Recent failures"
+            subtitle="Each links to the run; the stage waterfall and run log carry the full stack"
+          />
+        }
+      >
+        <RecentFailuresTable runs={failures} />
       </Surface>
 
       <Surface

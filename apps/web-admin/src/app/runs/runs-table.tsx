@@ -27,6 +27,17 @@ function runningAge(startedAt: string, now: number | null): string {
   return `running · ${fmtDuration(Math.max(0, now - started))}`;
 }
 
+// runDurationMs prefers the stamped duration_ms and falls back to
+// ended_at - started_at. The receiver deliberately never stamps
+// duration_ms on the runner path, so the fallback is the one that
+// actually renders — without it a completed run reads "—".
+function runDurationMs(run: Run): number | null {
+  if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;
+  if (!run.ended_at) return null;
+  const ms = new Date(run.ended_at).getTime() - new Date(run.started_at).getTime();
+  return Number.isFinite(ms) && ms >= 0 ? ms : null;
+}
+
 export function RunsTable({ runs }: { runs: Run[] }) {
   const router = useRouter();
   // The live age of running rows reads the wall clock — gated
@@ -80,15 +91,15 @@ export function RunsTable({ runs }: { runs: Run[] }) {
         {
           key: "duration",
           header: "Duration",
-          value: (r) => r.duration_ms ?? null,
-          render: (r) =>
-            r.duration_ms != null ? (
-              fmtDuration(r.duration_ms)
-            ) : r.status === "running" ? (
-              <span style={{ color: "var(--boop-fg-muted)" }}>{runningAge(r.started_at, now)}</span>
-            ) : (
-              "—"
-            ),
+          value: (r) => runDurationMs(r),
+          render: (r) => {
+            const ms = runDurationMs(r);
+            if (ms != null) return fmtDuration(ms);
+            if (r.status === "running") {
+              return <span style={{ color: "var(--boop-fg-muted)" }}>{runningAge(r.started_at, now)}</span>;
+            }
+            return "—";
+          },
         },
         {
           key: "cost",
@@ -133,6 +144,8 @@ export function RunsTable({ runs }: { runs: Run[] }) {
       onRowClick={(r) => router.push(`/runs/${encodeURIComponent(r.id)}`)}
       emptyLabel="No runs match the filters."
       csvFilename="runs.csv"
+      defaultSortKey="started_at"
+      defaultSortDir="desc"
     />
   );
 }

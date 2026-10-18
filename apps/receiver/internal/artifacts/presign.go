@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -182,6 +183,44 @@ func (c *Client) Stat(ctx context.Context, key string) (size int64, exists bool,
 		return 0, false, err
 	}
 	return int64(info.Size), true, nil
+}
+
+// DownloadObject opens the named object for a streaming read.
+//
+// The admin console reads artifact and log bytes through the
+// receiver's same-origin /api/admin/* surface rather than a
+// presigned RustFS URL: the browser cannot fetch RustFS directly
+// (cross-origin, and the bucket serves no CORS headers), and a
+// same-origin route rides the session cookie with no CORS in the
+// path. The caller closes the returned reader.
+//
+// The contract mirrors Stat: a missing object is (nil, 0, false,
+// nil) — "not there", not an error — so the handler can answer 404
+// without inspecting minio's error type.
+func (c *Client) DownloadObject(ctx context.Context, key string) (io.ReadCloser, int64, bool, error) {
+	if !c.Configured() {
+		return nil, 0, false, fmt.Errorf("artifacts: client not configured")
+	}
+	mc, err := c.lazyConnect(ctx)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	obj, err := mc.GetObject(ctx, c.Bucket(), key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, 0, false, err
+	}
+	// Stat before returning so a missing object surfaces here
+	// rather than as an empty 200 the caller already wrote
+	// headers for.
+	info, err := obj.Stat()
+	if err != nil {
+		_ = obj.Close()
+		if isNotFoundErr(err) {
+			return nil, 0, false, nil
+		}
+		return nil, 0, false, err
+	}
+	return obj, info.Size, true, nil
 }
 
 // isNotFoundErr recognises the minio-go "object

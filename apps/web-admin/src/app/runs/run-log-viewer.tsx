@@ -1,25 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { adminJson, type components } from "@boop/api-client/admin";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Button } from "@boop/ui";
 
-// BOOP-139: the run log viewer. Two sources:
+// The run-log viewer (BOOP-139, reshaped into a terminal).
 //
-//   - terminal run -> adminRunGetLogs, download the artifact
-//     bytes from the presigned URL in-browser, parse JSONL
+// Two sources:
+//
+//   - terminal run -> GET /api/admin/runs/{id}/logs/raw, the
+//     persisted run.jsonl streamed same-origin. The old path minted a
+//     presigned RustFS URL and fetched it from the browser; that fetch
+//     is cross-origin and the bucket serves no CORS headers, so it
+//     always failed and dropped to "opened in a new tab instead".
 //   - running run  -> EventSource on the BOOP-138 SSE stream;
-//     `event: end` flips the UI to the artifact path without a
-//     manual reload. If EventSource errors twice (a proxy in
-//     the path that breaks SSE), fall back to polling the run
-//     detail (stages + heartbeat still go live) and switch to
-//     the artifact the moment the run turns terminal — the
-//     receiver has no polling tail endpoint, so the detail
-//     feed is what polling can honestly serve.
+//     `event: end` flips to the artifact path without a manual
+//     reload. If EventSource fails, fall back to polling the run
+//     detail and switch to the artifact the moment the run turns
+//     terminal.
 //
-// Non-JSON lines (K8s probe noise, panic text) render verbatim
-// in a distinct style — never dropped silently.
-
-type AdminRunLogsResponse = components["schemas"]["AdminRunLogsResponse"];
+// Non-JSON lines (K8s probe noise, panic text) render verbatim in a
+// distinct style — never dropped silently.
 
 export type LogLine =
   | { kind: "json"; level: string; stage: string; msg: string; raw: string }
@@ -50,56 +50,24 @@ export function parseLogLines(text: string): LogLine[] {
   return out;
 }
 
-// RENDER_CAP bounds the DOM; "load earlier" walks backwards
-// through the log in RENDER_CAP steps.
+// RENDER_CAP bounds the DOM; "load earlier" walks backwards through
+// the log in RENDER_CAP steps.
 const RENDER_CAP = 2000;
 
 async function fetchArtifactLines(runId: string): Promise<LogLine[]> {
-  const logs = await adminJson<AdminRunLogsResponse>(
-    `/api/admin/runs/${encodeURIComponent(runId)}/logs`,
-  );
-  const url = logs.logs_url ?? "";
-  // The presigned URL points at RustFS (cross-origin). If the
-  // browser's fetch fails (CORS, offline), rewrite to the
-  // same-origin /api path as a fallback before giving up.
-  let text: string | null = null;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`log artifact fetch failed: ${res.status}`);
-    text = await res.text();
-  } catch {
-    try {
-      const res2 = await fetch(`/api/admin/runs/${encodeURIComponent(runId)}/logs`);
-      const raw = await res2.json();
-      const fallbackUrl = new URL(raw.logs_url ?? url);
-      if (fallbackUrl.host === window.location.host) throw new Error("same origin");
-      const res3 = await fetch(`${fallbackUrl.pathname}${fallbackUrl.search}`);
-      if (!res3.ok) throw new Error(`fallback fetch failed: ${res3.status}`);
-      text = await res3.text();
-    } catch {
-      // fall through to the raw-log message below
-    }
-  }
-  if (text == null) {
-    window.open(url, "_blank", "noopener");
-    throw new Error(
-      "Could not fetch the log bytes in-browser — the raw log opened in a new tab instead.",
-    );
-  }
-  return parseLogLines(text);
+  const res = await fetch(`/api/admin/runs/${encodeURIComponent(runId)}/logs/raw`, {
+    credentials: "include",
+  });
+  if (!res.ok) throw new Error(`boop api ${res.status}`);
+  return parseLogLines(await res.text());
 }
 
-export function RunLogViewer({
-  runId,
-  running,
-}: {
-  runId: string;
-  running: boolean;
-}) {
-  // mode: artifact = the parsed run.jsonl; stream = live SSE;
-  // poll-fallback = EventSource failed twice, show run-detail
-  // polling only.
-  const [mode, setMode] = useState<"artifact" | "stream" | "poll-fallback">(running ? "stream" : "artifact");
+type RunStatusBody = { status?: string };
+
+export function RunLogViewer({ runId, running }: { runId: string; running: boolean }) {
+  const [mode, setMode] = useState<"artifact" | "stream" | "poll-fallback">(
+    running ? "stream" : "artifact",
+  );
   const [lines, setLines] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(running);
@@ -107,12 +75,12 @@ export function RunLogViewer({
   const [stageFilter, setStageFilter] = useState("");
   const [levelFilter, setLevelFilter] = useState("");
   const [shown, setShown] = useState(RENDER_CAP);
-  // streamEpoch: bumped to recreate the EventSource when an
-  // `end` event arrives while the run is STILL in flight (a
-  // pod retry, not completion) — the source reconnects.
+  const [follow, setFollow] = useState(true);
+  // streamEpoch bumps to recreate the EventSource when an `end`
+  // event arrives while the run is STILL in flight (a pod retry).
   const [streamEpoch, setStreamEpoch] = useState(0);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
-  // Artifact path (terminal run, or the flip after end).
   const loadArtifact = useCallback(() => {
     setMode("artifact");
     setLive(false);
@@ -127,12 +95,9 @@ export function RunLogViewer({
   }, [runId]);
 
   useEffect(() => {
-    if (!running) {
-      loadArtifact();
-    }
+    if (!running) loadArtifact();
   }, [running, loadArtifact]);
 
-  // Live path: EventSource on the BOOP-138 stream.
   useEffect(() => {
     if (!running || mode !== "stream") return;
     let errors = 0;
@@ -150,10 +115,8 @@ export function RunLogViewer({
       if (closed) return;
       closed = true;
       es.close();
-      // An end event with the run already terminal is the
-      // artifact hand-off; an end event while still in flight
-      // is a pod retry — reconnect.
-      void adminJson<components["schemas"]["AdminRunWithDiagnostics"]>(`/api/admin/runs/${encodeURIComponent(runId)}`)
+      void fetch(`/api/admin/runs/${encodeURIComponent(runId)}`, { credentials: "include" })
+        .then((res) => res.json() as Promise<RunStatusBody>)
         .then((fresh) => {
           if (closed) return;
           if (fresh.status === "running" || fresh.status === "pending") {
@@ -169,12 +132,7 @@ export function RunLogViewer({
     es.onerror = () => {
       if (closed) return;
       errors += 1;
-      // A permanently-failed source reports CLOSED; a
-      // reconnecting one reports CONNECTING. Two strikes —
-      // or one permanent one — is the fallback threshold.
       if (errors >= 2 || es.readyState === EventSource.CLOSED) {
-        // SSE is broken in this environment; fall back to
-        // run-detail polling until the run ends.
         closed = true;
         es.close();
         setMode("poll-fallback");
@@ -209,11 +167,18 @@ export function RunLogViewer({
   const visibleStart = Math.max(0, filtered.length - shown);
   const visible = filtered.slice(visibleStart);
 
+  // Follow the tail: scroll to the bottom when new lines land.
+  useEffect(() => {
+    if (!follow) return;
+    const el = bodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [visible.length, follow]);
+
   if (mode === "poll-fallback") {
     return (
       <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }} data-testid="log-fallback">
-        Live log stream unavailable in this environment — run progress above keeps polling; the persisted log
-        appears here when the run ends.
+        Live log stream unavailable in this environment — run progress keeps polling; the persisted log appears here
+        when the run ends.
       </p>
     );
   }
@@ -222,42 +187,20 @@ export function RunLogViewer({
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>{error}</p>
-        <button
-          type="button"
-          onClick={loadArtifact}
-          style={{
-            alignSelf: "flex-start",
-            padding: "3px 10px",
-            borderRadius: "var(--boop-radius-sm)",
-            border: "1px solid var(--boop-border)",
-            background: "transparent",
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-xs)",
-            cursor: "pointer",
-          }}
-        >
+        <Button size="sm" onClick={loadArtifact}>
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
 
-  if (mode === "stream" && lines.length === 0 && !error) {
+  if (mode === "stream" && lines.length === 0) {
     return (
       <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }} data-testid="log-live">
         {streamWaiting ? "Waiting for the Job's pod to schedule…" : "Streaming live output…"}
       </p>
     );
   }
-
-  const selectStyle: CSSProperties = {
-    padding: "4px 8px",
-    borderRadius: "var(--boop-radius-sm)",
-    border: "1px solid var(--boop-border)",
-    background: "var(--boop-surface)",
-    color: "var(--boop-fg)",
-    fontSize: "var(--boop-font-size-xs)",
-  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
@@ -277,36 +220,29 @@ export function RunLogViewer({
         <span style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)" }}>
           {live ? "live" : `${filtered.length} lines`}
         </span>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)" }}>
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} style={{ accentColor: "var(--boop-accent)" }} />
+          Follow
+        </label>
+        {visibleStart > 0 && (
+          <Button size="sm" onClick={() => setShown((s) => s + RENDER_CAP)}>
+            Load earlier ({visibleStart} hidden)
+          </Button>
+        )}
       </div>
-      {visibleStart > 0 && (
-        <button
-          type="button"
-          onClick={() => setShown((s) => s + RENDER_CAP)}
-          style={{
-            alignSelf: "flex-start",
-            padding: "3px 10px",
-            borderRadius: "var(--boop-radius-sm)",
-            border: "1px solid var(--boop-border)",
-            background: "transparent",
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-xs)",
-            cursor: "pointer",
-          }}
-        >
-          Load earlier ({visibleStart} hidden)
-        </button>
-      )}
       <div
+        ref={bodyRef}
         data-testid="log-lines"
         style={{
-          maxHeight: 420,
+          maxHeight: 480,
           overflowY: "auto",
           border: "1px solid var(--boop-border)",
           borderRadius: "var(--boop-radius-sm)",
+          background: "var(--boop-bg)",
           padding: "var(--boop-spacing-sm)",
           fontFamily: "var(--boop-font-mono)",
           fontSize: "var(--boop-font-size-2xs)",
-          lineHeight: 1.5,
+          lineHeight: 1.6,
         }}
       >
         {visible.map((l, i) =>
@@ -337,3 +273,12 @@ export function RunLogViewer({
     </div>
   );
 }
+
+const selectStyle: CSSProperties = {
+  padding: "4px 8px",
+  borderRadius: "var(--boop-radius-sm)",
+  border: "1px solid var(--boop-border)",
+  background: "var(--boop-surface)",
+  color: "var(--boop-fg)",
+  fontSize: "var(--boop-font-size-xs)",
+};

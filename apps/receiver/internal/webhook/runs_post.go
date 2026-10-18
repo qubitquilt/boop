@@ -185,7 +185,19 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid stage", http.StatusBadRequest)
 		return
 	}
-	_, err := h.store.UpdateRunStatus(r.Context(), id, st, body.EndedAt, body.DurationMS, body.Error)
+	// The receiver's clock is authoritative for the run's end, the
+	// same rule the stage rows follow. The runner posts the terminal
+	// stage without ended_at, so without this stamp a runner-finalised
+	// run keeps ended_at NULL forever: the reconciler's backfill only
+	// runs while the row is still "running" and is a no-op once the
+	// runner has written the terminal status. The UI then reads a
+	// completed run as "not ended / no duration".
+	endedAt := body.EndedAt
+	if endedAt == nil && (st == store.StatusSucceeded || st == store.StatusFailed) {
+		now := time.Now().UTC()
+		endedAt = &now
+	}
+	_, err := h.store.UpdateRunStatus(r.Context(), id, st, endedAt, body.DurationMS, body.Error)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			// Runner started before the receiver committed

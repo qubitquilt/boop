@@ -1593,6 +1593,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/runs/{id}/logs/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The persisted log artifact's bytes, streamed same-origin.
+         *     The presigned URL from /api/admin/runs/{id}/logs is
+         *     cross-origin (RustFS serves no CORS headers), so the
+         *     admin console's in-browser terminal cannot fetch it; this
+         *     route relays the bytes through the authenticated
+         *     /api/admin/* surface instead. Registered without the JSON
+         *     Accept gate — the response is the raw log body, not JSON.
+         */
+        get: operations["getAdminRunLogsRaw"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/runs/{id}/artifacts/{artifactId}/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One artifact's bytes, streamed same-origin, so the admin
+         *     console's file viewer and downloads do not depend on a
+         *     cross-origin presigned URL (see the run listing at
+         *     /api/admin/runs/{id} for ids). Registered without the JSON
+         *     Accept gate — the response is the artifact body.
+         */
+        get: operations["getAdminRunArtifactRaw"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5761,6 +5809,72 @@ export interface operations {
                     };
                 };
             };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminRunLogsRaw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The raw JSONL log body. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The run is still pending/running — no persisted log yet. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRunLogsConflict"];
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminRunArtifactRaw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+                /** @description The artifact row id from the run's artifacts list. */
+                artifactId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artifact bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

@@ -186,16 +186,6 @@ export async function postLensTelemetry(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
-export async function postOrchestratorLensRows(
-  rows: import("../types.ts").LensTelemetry[],
-  ctx: Ctx,
-  deps: DashboardDeps,
-): Promise<void> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
-  if (!Array.isArray(rows) || rows.length === 0) return;
-  await postLensTelemetry(rows, ctx, deps);
-}
-
 // postFindings ships the per-finding batch at end-of-run.
 // Each finding carries posted=true (published) or
 // posted=false + rejected_reason (kill-filter rejected).

@@ -137,12 +137,18 @@ func (s *Store) healthWindow(ctx context.Context, from, to time.Time) (SystemHea
 		out      SystemHealthWindow
 		p50, p95 sql.NullFloat64
 	)
+	// Duration comes from the run's own clock, not duration_ms: the
+	// receiver deliberately never stamps duration_ms on the runner
+	// path (QUB-113 / EH-003), so a percentile over that column was
+	// always NULL — the page's "insufficient data" was really "the
+	// column is empty". ended_at - started_at is the duration the UI
+	// already renders.
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			COUNT(*),
 			COUNT(*) FILTER (WHERE status = 'succeeded'),
-			percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms),
-			percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)
+			percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (ended_at - started_at)) * 1000),
+			percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (ended_at - started_at)) * 1000)
 		FROM runs
 		WHERE started_at >= $1 AND started_at <= $2
 		  AND status IN ('succeeded', 'failed')

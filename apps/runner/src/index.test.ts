@@ -1438,20 +1438,26 @@ test("run: lens_telemetry is posted per expert (one row per expert)", async () =
     },
   });
   await run(dashboardEnv(), overrides);
-  const lensPost = fetch.calls.find((c) =>
+  const lensPosts = fetch.calls.filter((c) =>
     c.url.includes("/api/runs/boop-test-job-1/lens_telemetry"),
   );
-  assert.ok(lensPost, "expected a lens_telemetry POST in the happy path");
-  const body = JSON.parse(lensPost.opts.body);
-  assert.ok(Array.isArray(body.lenses), "lens_telemetry body must have a lenses array");
-  // The standard fixture dispatches the unknown-type default
-  // ranking's skills; verify the array has one row per skill.
-  const lensNames = body.lenses.map((l) => l.lens).sort();
-  // silent-fallbacks' stub returns telemetry: null, so only the
-  // two skills with real telemetry rows land in the batch.
-  assert.deepEqual(lensNames, ["mixed-responsibilities", "naming-clarity"]);
-  // Each row carries the per-expert cost + tokens.
-  for (const l of body.lenses) {
+  assert.ok(lensPosts.length >= 1, "expected a lens_telemetry POST in the happy path");
+  // Every delivery carries the WHOLE batch. The receiver replaces a
+  // run's lens rows on each POST, so the old three separate posts
+  // (experts, decisions, orchestrator) left only the last standing
+  // and the per-skill spend table showed a single row.
+  const bodies = lensPosts.map((c) => JSON.parse(c.opts.body));
+  for (const b of bodies) {
+    assert.ok(Array.isArray(b.lenses), "lens_telemetry body must have a lenses array");
+    // silent-fallbacks' stub returns telemetry: null, so only the
+    // two skills with real telemetry rows land, plus the orchestrator.
+    assert.deepEqual(
+      b.lenses.map((l) => l.lens).sort(),
+      ["mixed-responsibilities", "naming-clarity", "orchestrator"],
+    );
+  }
+  // Each expert row carries its own model + per-expert cost/tokens.
+  for (const l of bodies[0]!.lenses.filter((r) => r.lens !== "orchestrator")) {
     assert.equal(l.model, "test/expert-model");
     assert.equal(typeof l.input_tokens, "number");
     assert.equal(typeof l.cost_usd, "number");

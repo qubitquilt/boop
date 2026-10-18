@@ -34,17 +34,21 @@ func newSystemHealthFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}
 	now := time.Now().UTC()
 	// Twelve completed runs inside the last hour: i=1..12,
-	// duration i*1000 ms, failed when i%3==0.
+	// duration i*1000 ms, failed when i%3==0. The duration lives in
+	// the run clock (ended_at - started_at), not duration_ms — the
+	// receiver never stamps duration_ms on the runner path, which is
+	// why the percentile reads the clock.
 	for i := 1; i <= 12; i++ {
 		status := store.StatusSucceeded
 		if i%3 == 0 {
 			status = store.StatusFailed
 		}
+		start := now.Add(-30 * time.Minute)
+		end := start.Add(time.Duration(i*1000) * time.Millisecond)
 		if _, err := st.UpsertRun(ctx, store.Run{
 			ID:         fmt.Sprintf("boop-acme-done-%02d-aaaaaaaa", i),
 			Owner:      "acme", Repo: "boop", PRNumber: i, CommitSHA: "aaaaaaaa",
-			Status:     status, StartedAt: now.Add(-30 * time.Minute),
-			DurationMS: int64ptr(int64(i * 1000)),
+			Status:     status, StartedAt: start, EndedAt: &end,
 			TenantID:   "acme",
 		}); err != nil {
 			t.Fatalf("seed run %d: %v", i, err)

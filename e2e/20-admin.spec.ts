@@ -1,6 +1,18 @@
+import type { Page } from "@playwright/test";
 import { collectPageErrors } from "./lib/console";
 import { expect, test } from "./lib/auth";
 import { SURFACES } from "./lib/surfaces";
+
+// The run detail page is tabbed. `openTab` selects a tab and waits for
+// it to become the active one, retrying through the hydration race —
+// the SSR tab button is a no-op until React attaches its onClick.
+async function openTab(page: Page, key: string) {
+  const tab = page.getByTestId(`boop-tab-${key}`);
+  await expect(async () => {
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true", { timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+}
 
 /**
  * The authenticated admin console.
@@ -163,8 +175,13 @@ test.describe("admin runs surface (BOOP-133)", () => {
       }
       await expect(page).toHaveURL(detailURL, { timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
+    // The detail is tabbed; the waterfall lives behind the Stages tab
+    // and the per-skill table behind Telemetry. Re-click through the
+    // hydration race (the SSR tab is a no-op until React attaches).
+    await openTab(page, "stages");
     await expect(page.getByTestId("stage-bar-clone")).toBeVisible();
     await expect(page.getByTestId("stage-bar-deep")).toBeVisible();
+    await openTab(page, "telemetry");
     await expect(page.getByText("Per-skill spend")).toBeVisible();
   });
 
@@ -174,21 +191,69 @@ test.describe("admin runs surface (BOOP-133)", () => {
   }) => {
     const errors = collectPageErrors(page);
     await admin.open("/runs/run-legacy-1");
+    await openTab(page, "stages");
     await expect(
       page.getByText("No stage rows recorded for this run."),
     ).toBeVisible();
+    await openTab(page, "artifacts");
     await expect(
-      page.getByText("No artifacts recorded for this run."),
+      page.getByText("This run recorded no artifacts."),
     ).toBeVisible();
     await expect(page.getByTestId("stale-heartbeat")).toHaveCount(0);
-    // A legacy run has no persisted log artifact, so its logs presign
-    // 404s by design (BOOP-137) and Chrome logs that as a console
-    // error. The error arrives asynchronously, so tolerate exactly
-    // that message; any other console error still fails the test.
-    const unexpected = errors.filter(
-      (e) => !/Failed to load resource.*404/.test(e),
-    );
-    expect(unexpected, unexpected.join("\n")).toHaveLength(0);
+    // The Log tab is not opened, so nothing fetches this run's missing
+    // log artifact and the page makes no request that 404s. Assert zero
+    // console errors like the sibling tests; the by-design missing-log
+    // 404 is exercised (and tolerated) by the log-tab test below, so a
+    // real regression cannot hide behind a blanket filter here.
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("the artifacts tab loads the selected file's bytes", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-staged-1");
+    await openTab(page, "artifacts");
+    // The first artifact is selected by default, and its bytes come
+    // from the same-origin /artifacts/{id}/raw route (a presigned URL
+    // is cross-origin and never loads in the browser).
+    await expect(page.getByTestId("artifact-viewer")).toContainText("--- a/src/x.ts");
+    // Selecting the other file must change the bytes shown. This fails
+    // if the tree's click stops driving the fetch — the diff would stay
+    // on screen.
+    await page.getByRole("button", { name: "review.json" }).click();
+    await expect(page.getByTestId("artifact-viewer")).toContainText('"verdict": "approve"');
+    // Switching back proves the fetch follows selection both ways.
+    await page.getByRole("button", { name: "diff.txt" }).click();
+    await expect(page.getByTestId("artifact-viewer")).toContainText("--- a/src/x.ts");
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("an uploaded artifact missing from storage shows the fetch error", async ({
+    page,
+    admin,
+  }) => {
+    await admin.open("/runs/run-staged-1");
+    await openTab(page, "artifacts");
+    // The fixture lists runner.log as uploaded but RAW_ARTIFACTS holds
+    // null for it. Wait on the exact request and assert the miss
+    // branch's body: the generic 404 tail serves the same status at the
+    // same path, so the status alone would not pin the branch.
+    const [miss] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.status() === 404 &&
+          new URL(res.url()).pathname === "/api/admin/runs/run-staged-1/artifacts/3/raw",
+      ),
+      page.getByRole("button", { name: "runner.log" }).click(),
+    ]);
+    // The receiver answers a miss with http.Error (text/plain), so
+    // assert the media type and text — they still separate this branch
+    // from the JSON-speaking generic 404 tail.
+    expect(miss.headers()["content-type"]).toMatch(/^text\/plain/);
+    expect((await miss.text()).trim()).toBe("artifact not found");
+    await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
   });
 });
 
@@ -201,6 +266,7 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
   }) => {
     const errors = collectPageErrors(page);
     await admin.open("/runs/run-staged-1");
+    await openTab(page, "log");
     const logBox = page.getByTestId("log-lines");
     await expect(logBox).toBeVisible();
     await expect(logBox).toContainText("minted installation token");
@@ -220,6 +286,7 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
   }) => {
     const errors = collectPageErrors(page);
     await admin.open("/runs/run-live-1");
+    await openTab(page, "log");
     // The stream's `end` event flips to the artifact path
     // without a manual reload; the poll-fallback mode would
     // mean the SSE path failed.
@@ -247,7 +314,44 @@ test.describe("admin log viewer + live tail (BOOP-139)", () => {
     // as a console error (the browser logs the failed fetch);
     // the assert is the fallback UI, not console silence.
     await admin.open("/runs/run-fallback-1");
+    await openTab(page, "log");
     await expect(page.getByTestId("log-fallback")).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("a run with no log artifact shows the error and Retry control", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    // The console collector records message text only (no URL), so it
+    // cannot say WHICH request 404'd. Track responses too: the one
+    // by-design 404 must be this run's log fetch, not any other route.
+    const notFound = new Map<string, string>();
+    page.on("response", async (res) => {
+      if (res.status() !== 404) return;
+      const path = new URL(res.url()).pathname;
+      if (!notFound.has(path)) notFound.set(path, await res.text().catch(() => ""));
+    });
+    await admin.open("/runs/run-legacy-1");
+    await openTab(page, "log");
+    // This run has no persisted log artifact, so the same-origin
+    // /logs/raw route 404s by design (BOOP-137). The viewer surfaces an
+    // error + Retry rather than a silent blank.
+    await expect(page.getByText("boop api 404")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    // React's dev double-mount can issue the fetch twice, so compare the
+    // set of 404 paths rather than a count. The body pins the mirrored
+    // http.Error contract: the JSON-speaking generic tail would not
+    // match.
+    await expect.poll(() => notFound.size).toBeGreaterThan(0);
+    expect([...notFound.keys()]).toEqual(["/api/admin/runs/run-legacy-1/logs/raw"]);
+    expect(notFound.get("/api/admin/runs/run-legacy-1/logs/raw")?.trim()).toBe(
+      "no logs artifact for run run-legacy-1",
+    );
+    // Every console error is that 404; a failure from any other endpoint
+    // is a different path (caught above) or a different message (caught
+    // here).
+    expect(errors.filter((e) => !/Failed to load resource.*404/.test(e))).toHaveLength(0);
   });
 });
 
