@@ -159,14 +159,17 @@ async function evidenceForFinding(
     if (imports) sections.push(`imports in ${filePath}\n${imports}`);
   }
 
+  // Degrade markers are warnings, not body: they are composed FIRST so
+  // clamp truncates evidence before it truncates the honesty signal.
+  const warnings: string[] = [];
   const identifiers = extractIdentifiers(f.title, f.body);
   for (const ident of identifiers) {
     const mentions = await grepMentions(repoDir, ident, filePath, deps);
-    if (mentions.failed) {
+    if (mentions.incomplete) {
       // A timeout or maxBuffer overflow is not "this identifier has no
       // mentions". Mark it so the validator cannot read a degraded grep
       // as a proved absence.
-      sections.push(
+      warnings.push(
         `mentions of \`${ident}\`\n(grep failed; treat as unknown, not absent)`,
       );
     } else if (mentions.lines.length > 0) {
@@ -178,16 +181,17 @@ async function evidenceForFinding(
   if (dependents.files.length > 0) {
     sections.push(`dependents of ${filePath}\n${dependents.files.join("\n")}`);
   }
-  if (dependents.failed) {
-    // A partial hit list plus a failed candidate is still incomplete. The
-    // marker must survive the presence of some files, or a degraded
-    // search reads as a complete one.
-    sections.push(
-      `(dependent search incomplete; treat as unknown, not exhaustive)`,
+  if (dependents.incomplete) {
+    // A partial hit list is still incomplete, and a fully failed search
+    // keeps its owner header so the marker is not orphaned.
+    warnings.push(
+      dependents.files.length > 0
+        ? "(dependent search incomplete; treat as unknown, not exhaustive)"
+        : `dependents of ${filePath}\n(dependent search failed; treat as unknown, not absent)`,
     );
   }
 
-  return clamp(sections.join("\n\n"), maxChars);
+  return clamp([...warnings, ...sections].join("\n\n"), maxChars);
 }
 
 function codeWindow(source: string, filePath: string, line: number): string {
@@ -263,8 +267,10 @@ export function extractIdentifiers(
   return out;
 }
 
-type Mentions = { lines: string[]; failed: boolean };
-type Dependents = { files: string[]; failed: boolean };
+type Mentions = { lines: string[]; incomplete: boolean };
+type Dependents = { files: string[]; incomplete: boolean };
+type GrepRow = { file: string; line: string; text: string };
+type GrepResult = { rows: GrepRow[]; incomplete: boolean };
 
 // `git grep` exits 1 when it simply finds nothing. That is a real zero,
 // not a degraded extraction; anything else (timeout, maxBuffer, spawn
@@ -278,8 +284,40 @@ function isNoMatch(err: unknown): boolean {
 // the filter applies to every file the search returns, not only to the
 // finding's own path.
 function isDeniedFile(repoDir: string, file: string): boolean {
-  if (!file) return true;
+  if (!file) return false;
   return isSetupManifestPath(path.resolve(repoDir, file), repoDir);
+}
+
+// runGrep is the single grep call and visibility filter shared by the
+// mention and dependent sections. A future change to the git argv, the
+// line parser, or the deny filter lands once, not twice.
+async function runGrep(
+  repoDir: string,
+  needle: string,
+  deps: EvidenceDeps,
+): Promise<GrepResult> {
+  if (typeof deps.execFile !== "function") {
+    return { rows: [], incomplete: true };
+  }
+  try {
+    const { stdout } = await deps.execFile(
+      "git",
+      ["grep", "-n", "-F", "-e", needle],
+      { cwd: repoDir, maxBuffer: 256_000, timeout: 10_000 },
+    );
+    const rows: GrepRow[] = [];
+    for (const raw of String(stdout ?? "").split("\n")) {
+      if (!raw.trim()) continue;
+      const parsed = /^([^:]+):(\d+):(.*)$/.exec(raw);
+      if (!parsed) continue;
+      const file = parsed[1] ?? "";
+      if (!file || isDeniedFile(repoDir, file)) continue;
+      rows.push({ file, line: parsed[2] ?? "", text: parsed[3] ?? "" });
+    }
+    return { rows, incomplete: false };
+  } catch (err) {
+    return { rows: [], incomplete: !isNoMatch(err) };
+  }
 }
 
 // grepMentions finds the identifier's uses, skipping the finding's own
@@ -290,27 +328,14 @@ async function grepMentions(
   ownPath: string,
   deps: EvidenceDeps,
 ): Promise<Mentions> {
-  if (typeof deps.execFile !== "function") return { lines: [], failed: true };
-  try {
-    const { stdout } = await deps.execFile(
-      "git",
-      ["grep", "-n", "-F", "-e", ident],
-      { cwd: repoDir, maxBuffer: 256_000, timeout: 10_000 },
-    );
-    const lines: string[] = [];
-    for (const raw of String(stdout ?? "").split("\n")) {
-      if (!raw.trim()) continue;
-      const parsed = /^([^:]+):(\d+):(.*)$/.exec(raw);
-      if (!parsed) continue;
-      const file = parsed[1] ?? "";
-      if (!file || file === ownPath || isDeniedFile(repoDir, file)) continue;
-      lines.push(`${file}:${parsed[2]}: ${(parsed[3] ?? "").trim().slice(0, 200)}`);
-      if (lines.length >= EVIDENCE_MAX_MENTIONS) break;
-    }
-    return { lines, failed: false };
-  } catch (err) {
-    return { lines: [], failed: !isNoMatch(err) };
+  const result = await runGrep(repoDir, ident, deps);
+  const lines: string[] = [];
+  for (const row of result.rows) {
+    if (row.file === ownPath) continue;
+    lines.push(`${row.file}:${row.line}: ${row.text.trim().slice(0, 200)}`);
+    if (lines.length >= EVIDENCE_MAX_MENTIONS) break;
   }
+  return { lines, incomplete: result.incomplete };
 }
 
 // findDependents answers "what reaches this file?" without an AST: the
@@ -324,7 +349,6 @@ async function findDependents(
   filePath: string,
   deps: EvidenceDeps,
 ): Promise<Dependents> {
-  if (typeof deps.execFile !== "function") return { files: [], failed: true };
   const basename = path.basename(filePath);
   const withoutExt = filePath.replace(/\.[A-Za-z0-9]+$/, "");
   const candidates = [basename];
@@ -335,31 +359,21 @@ async function findDependents(
     candidates.push(withoutExt);
   }
   const ranked = new Map<string, boolean>();
-  let failed = false;
+  let incomplete = false;
   for (const needle of candidates) {
-    try {
-      const { stdout } = await deps.execFile(
-        "git",
-        ["grep", "-n", "-F", "-e", needle],
-        { cwd: repoDir, maxBuffer: 256_000, timeout: 10_000 },
-      );
-      for (const raw of String(stdout ?? "").split("\n")) {
-        const parsed = /^([^:]+):(\d+):(.*)$/.exec(raw);
-        if (!parsed) continue;
-        const file = parsed[1] ?? "";
-        if (!file || file === filePath || isDeniedFile(repoDir, file)) continue;
-        const importLike = IMPORT_LINE.test(parsed[3] ?? "");
-        ranked.set(file, (ranked.get(file) ?? false) || importLike);
-      }
-    } catch (err) {
-      if (!isNoMatch(err)) failed = true;
+    const result = await runGrep(repoDir, needle, deps);
+    if (result.incomplete) incomplete = true;
+    for (const row of result.rows) {
+      if (row.file === filePath) continue;
+      const importLike = IMPORT_LINE.test(row.text);
+      ranked.set(row.file, (ranked.get(row.file) ?? false) || importLike);
     }
   }
   const files = [...ranked.entries()]
     .sort((a, b) => Number(b[1]) - Number(a[1]))
     .slice(0, EVIDENCE_MAX_DEPENDENTS)
     .map(([file]) => file);
-  return { files, failed };
+  return { files, incomplete };
 }
 
 const IMPORT_LINE =

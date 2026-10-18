@@ -301,3 +301,66 @@ test("a root-level file does not search its bare stem", async () => {
   assert.equal(greps.some((a) => a.at(-1) === "handler"), false);
   assert.equal(greps.some((a) => a.at(-1) === "handler.ts"), true);
 });
+
+test("a denied grep hit is filtered for a normal finding path", async () => {
+  // The deny branch must run for the hit's file, not because the finding
+  // itself is denied. This is the path #566 review 3 called out.
+  const pack = await buildEvidencePack(
+    [finding()],
+    ctx,
+    deps({
+      files: { "src/handler.ts": "const x = 1;\n" },
+      grep: (args) => {
+        if (args[0] !== "grep") return null;
+        return [
+          ".boop/setup.yaml:1: secret: value",
+          "src/router.ts:9: parsePayload(body)",
+        ].join("\n");
+      },
+    }),
+  );
+  const text = pack.get("B-1") ?? "";
+  assert.doesNotMatch(text, /secret: value/);
+  assert.match(text, /src\/router\.ts:9:/);
+});
+
+test("a truncated pack keeps its degrade marker", async () => {
+  // The per-finding share is 400 at 40 findings; the marker must sit
+  // before the body so clamp cannot drop it.
+  const long = "x".repeat(190);
+  const findings = Array.from({ length: 40 }, (_, i) =>
+    finding({ id: `F-${i}`, body: "`parsePayload` `handleRequest`" }),
+  );
+  const pack = await buildEvidencePack(
+    findings,
+    ctx,
+    deps({
+      files: { "src/handler.ts": "const x = 1;\n" },
+      grep: () => {
+        throw Object.assign(new Error("timeout"), { code: 2 });
+      },
+    }),
+  );
+  for (const text of pack.values()) {
+    assert.match(text, /grep failed; treat as unknown/);
+    assert.ok(text.length <= 400, `pack ${text.length} chars`);
+  }
+});
+
+test("a fully failed dependents search keeps its owner header", async () => {
+  const pack = await buildEvidencePack(
+    [finding()],
+    ctx,
+    deps({
+      files: { "src/handler.ts": "const x = 1;\n" },
+      grep: (args) => {
+        if (args[0] !== "grep") return null;
+        throw Object.assign(new Error("timeout"), { code: 2 });
+      },
+    }),
+  );
+  assert.match(
+    pack.get("B-1") ?? "",
+    /dependents of src\/handler\.ts\n\(dependent search failed; treat as unknown, not absent\)/,
+  );
+});
