@@ -2,6 +2,7 @@ import {
   clickUntilText,
   clickUntilUrl,
   openAdmin,
+  seeKpi,
   seeTextLoose,
   seeUrl,
 } from "./support.js";
@@ -33,15 +34,13 @@ Scenario("the header renders the summary the row list promised", async ({ I }) =
 
 Scenario("the overview tab renders the KPI block and recent runs", async ({ I }) => {
   await openAdmin(I, "/tenants/acme");
-  await seeTextLoose(I, "Reviews today");
-  // The tab fetches its KPIs and runs on mount; 94% is a value only the
-  // resolved KPI block can render, so it proves both finished.
-  await seeTextLoose(I, "94%");
-  I.see("7");
-  await seeTextLoose(I, "Spend this month");
-  I.see("$41.20");
-  await seeTextLoose(I, "Active members");
-  I.see("4");
+  // The tab fetches its KPIs and runs on mount; the value anchored to
+  // each card proves the resolved KPI block, not just any digit on the
+  // page.
+  await seeKpi(I, "Reviews today", "7");
+  await seeKpi(I, "Success rate", "94%");
+  await seeKpi(I, "Spend this month", "$41.20");
+  await seeKpi(I, "Active members", "4");
   await seeTextLoose(I, "Recent runs");
   await seeTextLoose(I, "qubitquilt/boop#357");
   I.seeNoConsoleErrors();
@@ -140,7 +139,7 @@ Scenario("a tenant row opens its detail page", async ({ I }) => {
   await openAdmin(I, "/tenants");
   I.waitForText("Acme Corp", 15);
   await clickUntilUrl(I, 'a[href="/tenants/acme"]', /\/tenants\/acme$/);
-  seeUrl(I, /^\/tenants\/acme$/);
+  await seeUrl(I, /^\/tenants\/acme$/);
   await seeTextLoose(I, "Reviews today");
 });
 
@@ -270,13 +269,11 @@ Feature("Admin metrics, audit, and billing");
 
 Scenario("the metrics page renders every section from real fixtures", async ({ I }) => {
   await openAdmin(I, "/metrics");
-  await seeTextLoose(I, "Active tenants");
-  I.see("4");
-  await seeTextLoose(I, "Runs today");
-  I.see("12");
-  I.see("92%");
-  I.see("$3.40");
-  I.see("$400");
+  await seeKpi(I, "Active tenants", "4");
+  await seeKpi(I, "Runs today", "12");
+  await seeKpi(I, "Success rate", "92%");
+  await seeKpi(I, "Cost today", "$3.40");
+  await seeKpi(I, "MRR", "$400");
   await seeTextLoose(I, "Error budget");
   I.see("74%");
   await seeTextLoose(I, "Runs per day");

@@ -7,6 +7,7 @@ import {
   mintAdminToken,
   mintTenantToken,
   NAVIGATION_TIMEOUT_MS,
+  SURFACES,
   unauthenticatedWarmUpLanding,
 } from "./support.js";
 
@@ -45,7 +46,8 @@ export const config = {
   // CodeceptJS's per-test timeout does not cover it; an unbounded fetch
   // against a dev server that accepts the connection but stalls on a
   // compile hangs the whole run (observed as a 25-minute job timeout in
-  // CI). A timed-out warm-up is a miss, not a failure.
+  // CI). A timed-out warm-up is recorded; the hook throws after the loop
+  // so the miss is loud instead of silent.
   async bootstrap() {
     const admin = await mintAdminToken();
     const tenant = await mintTenantToken({ slug: "acme" });
@@ -54,13 +56,14 @@ export const config = {
     // their first request is the expensive one. Warming them with a
     // minted cookie compiles and populates them before any test.
     const targets = [
-      ["http://localhost:3003/", null],
-      ["http://localhost:3001/login", null],
-      ["http://localhost:3002/login", null],
-      ["http://localhost:3001/", `boop_admin_session=${admin}`],
-      ["http://localhost:3002/t/acme/home", `boop_session=${tenant}`],
-      ["http://localhost:3002/t/acme/settings/skills", `boop_session=${tenant}`],
+      [`${SURFACES.site}/`, null],
+      [`${SURFACES.admin}/login`, null],
+      [`${SURFACES.tenant}/login`, null],
+      [`${SURFACES.admin}/`, `boop_admin_session=${admin}`],
+      [`${SURFACES.tenant}/t/acme/home`, `boop_session=${tenant}`],
+      [`${SURFACES.tenant}/t/acme/settings/skills`, `boop_session=${tenant}`],
     ];
+    const misses = [];
     for (const [url, cookie] of targets) {
       let res;
       try {
@@ -68,8 +71,11 @@ export const config = {
           ...(cookie ? { headers: { cookie } } : {}),
           signal: AbortSignal.timeout(20000),
         });
-      } catch {
-        // A transport miss is not fatal on its own.
+      } catch (err) {
+        // A transport miss must not skip the authenticated-landing
+        // verdict silently: a port drift or a cold compile would look
+        // green. Record it and fail once after every target had a turn.
+        misses.push(`${url}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
       try {
@@ -88,6 +94,11 @@ export const config = {
         // Consume/cancel the body: an unread body leaves the socket open.
         await res.body?.cancel().catch(() => {});
       }
+    }
+    if (misses.length) {
+      throw new Error(
+        `warm-up missed ${misses.length} target(s):\n${misses.join("\n")}`,
+      );
     }
   },
 

@@ -19,7 +19,7 @@ Scenario("/t/* bounces to login without a session", async ({ I }) => {
 
 Scenario("a minted session gets through the gate", async ({ I }) => {
   await openTenant(I);
-  seeUrl(I, /^\/t\/acme/);
+  await seeUrl(I, /^\/t\/acme/);
   I.seeElement("[data-boop-shell]");
 });
 

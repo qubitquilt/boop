@@ -28,7 +28,7 @@ Scenario("gated routes bounce to login without a session", async ({ I }) => {
 
 Scenario("a minted session gets through the gate", async ({ I }) => {
   await openAdmin(I, "/tenants");
-  seeUrl(I, /^\/tenants$/);
+  await seeUrl(I, /^\/tenants$/);
   I.seeElement("[data-boop-shell]");
 });
 

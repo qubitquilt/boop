@@ -1,4 +1,4 @@
-import { openTenant, seeTextLoose } from "./support.js";
+import { openTenant, seeKpi, seeTextLoose } from "./support.js";
 
 /**
  * The tenant pages outside the settings tree: the dashboard, billing,
@@ -13,13 +13,10 @@ Feature("Tenant dashboard");
 
 Scenario("the KPI cards and the recent-runs table render fixture values", async ({ I }) => {
   await openTenant(I, { path: "/home" });
-  await seeTextLoose(I, "Reviews today");
-  I.see("7");
-  await seeTextLoose(I, "Cost this month");
-  I.see("$41.20");
+  await seeKpi(I, "Reviews today", "7");
+  await seeKpi(I, "Cost this month", "$41.20");
   I.see("$200.00 budget");
-  await seeTextLoose(I, "Active members");
-  I.see("4");
+  await seeKpi(I, "Active members", "4");
 
   await seeTextLoose(I, "Recent runs");
   I.seeElement('a[href="/t/acme/runs/run-99"]');

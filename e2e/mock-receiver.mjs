@@ -8,4 +8,11 @@
 
 import { startMockReceiver } from "./mock/server.mjs";
 
-startMockReceiver();
+try {
+  startMockReceiver();
+} catch (err) {
+  // One line, exit 1: an invalid MOCK_RECEIVER_PORT must not become a
+  // raw net error with a stack trace.
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+}

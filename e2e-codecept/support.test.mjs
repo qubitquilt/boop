@@ -39,6 +39,14 @@ test("rethrows when the timeout landed on a different path", async () => {
   await assert.rejects(() => gotoTolerant(I, "http://localhost:3001/"), /Timeout/);
 });
 
+test("rethrows when the timeout landed on the same path at another origin", async () => {
+  const I = fakeI(timeoutError(), "http://localhost:3002/tenants");
+  await assert.rejects(
+    () => gotoTolerant(I, "http://localhost:3001/tenants"),
+    /Timeout/,
+  );
+});
+
 test("rethrows when the timeout landed on a scoped login path", async () => {
   const I = fakeI(timeoutError(), "http://localhost:3002/t/acme/login");
   await assert.rejects(

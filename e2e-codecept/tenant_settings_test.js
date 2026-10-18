@@ -373,6 +373,7 @@ Scenario("onboarded repos render with their provisioning state", async ({ I }) =
 
 Scenario("adding a repo requires both path halves", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
+  await seeTextLoose(I, "2 onboarded");
   await seeTextLoose(I, "Add a repo");
   I.click({ role: "button", name: "Add repo", exact: true });
   await seeTextLoose(I, "owner and name are required");
@@ -380,6 +381,7 @@ Scenario("adding a repo requires both path halves", async ({ I }) => {
 
 Scenario("a complete add hands off to provisioning", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
+  await seeTextLoose(I, "2 onboarded");
   await seeTextLoose(I, "Add a repo");
   I.fillField('input[placeholder="owner"]', "pugquilt");
   I.fillField('input[placeholder="name"]', "toys");

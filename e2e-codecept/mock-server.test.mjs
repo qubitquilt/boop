@@ -11,7 +11,7 @@ import {
   tenantReportFixture,
 } from "../e2e/mock/fixtures/tenant.mjs";
 import { ROUTES } from "../e2e/mock/routes.mjs";
-import { createMockServer } from "../e2e/mock/server.mjs";
+import { createMockServer, parseMockPort } from "../e2e/mock/server.mjs";
 
 /**
  * Pins the mock receiver's split into route table / fixtures /
@@ -160,6 +160,23 @@ test("the artifact presign resolves to fetchable bytes", async () => {
   assert.equal(bytes.status, 200);
   assert.match(await bytes.text(), /^diff --git/);
   assert.equal(bytes.headers.get("access-control-allow-origin"), "*");
+});
+
+test("the mock port parser fails closed", () => {
+  assert.equal(parseMockPort(undefined), 8080);
+  assert.equal(parseMockPort("8080"), 8080);
+  for (const bad of ["", "0", "99999", "abc", " 8080 "]) {
+    assert.throws(() => parseMockPort(bad), /MOCK_RECEIVER_PORT/);
+  }
+});
+
+test("a write to a read path is refused, not served as a 200", async () => {
+  const res = await fetch(`${base}/api/tenants/acme/config`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(res.status, 501);
 });
 
 test("the identity switch answers member and receiver-outage states", async () => {

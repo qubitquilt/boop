@@ -260,3 +260,31 @@ export async function seeTextLoose(I, text, timeoutMs = 15000) {
     }
   });
 }
+
+/**
+ * Assert a KPI card's value by scoping to the card that owns the label.
+ * A bare `I.see("7")` is satisfied by any digit on the page (a PR
+ * number, a budget caption), so it cannot prove the card rendered the
+ * right number. The card's `<strong>` is the value node.
+ */
+export async function seeKpi(I, label, value) {
+  await I.usePlaywrightTo(`KPI "${label}" is "${value}"`, async ({ page }) => {
+    const card = page.getByTestId("kpi-card").filter({ hasText: label });
+    const want = String(value);
+    const deadline = Date.now() + 15000;
+    let last = "no matching card";
+    for (;;) {
+      const count = await card.count();
+      if (count === 1) {
+        last = (await card.locator("strong").innerText()).trim();
+        if (last === want) return;
+      } else {
+        last = `${count} matching cards`;
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`KPI "${label}" did not reach "${want}" (${last})`);
+      }
+      await page.waitForTimeout(150);
+    }
+  });
+}

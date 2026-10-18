@@ -56,8 +56,10 @@ export function createMockServer() {
     }
 
     // Function-valued routes render from the query string (the runs,
-    // audit, and retrospective filters).
-    const route = ROUTES.get(pathname);
+    // audit, and retrospective filters). Reads only: a write to a read
+    // path must fall through to the 501 refusal below, not be served as
+    // a 200 GET.
+    const route = req.method === "GET" ? ROUTES.get(pathname) : undefined;
     if (route !== undefined) {
       const body = typeof route === "function" ? route(searchParams) : route;
       sendJSON(res, 200, body);
@@ -74,14 +76,35 @@ export function createMockServer() {
 }
 
 /**
+ * Parse `MOCK_RECEIVER_PORT` fail-closed. Unset means the fixed :8080;
+ * a set-but-empty or non-numeric value, port 0, or an out-of-range
+ * value throws before `net` sees it. Mirrors the guard script's range
+ * check for the same reason: port 0 silently binds an ephemeral port
+ * while the log prints the requested one.
+ */
+export function parseMockPort(value) {
+  if (value === undefined) return 8080;
+  const raw = String(value);
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`MOCK_RECEIVER_PORT must be numeric: "${raw}"`);
+  }
+  const port = Number.parseInt(raw, 10);
+  if (port < 1 || port > 65535) {
+    throw new Error(`MOCK_RECEIVER_PORT out of range: "${raw}"`);
+  }
+  return port;
+}
+
+/**
  * Listen on the loopback interface. `MOCK_RECEIVER_PORT` overrides the
  * fixed :8080 the e2e workspace points at (used by the fixture probe in
  * development; CI always uses the default).
  */
-export function startMockReceiver(port = Number(process.env.MOCK_RECEIVER_PORT ?? 8080)) {
+export function startMockReceiver(port = parseMockPort(process.env.MOCK_RECEIVER_PORT)) {
+  const parsed = parseMockPort(port);
   const server = createMockServer();
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`mock receiver listening on http://127.0.0.1:${port}`);
+  server.listen(parsed, "127.0.0.1", () => {
+    console.log(`mock receiver listening on http://127.0.0.1:${parsed}`);
   });
   return server;
 }
