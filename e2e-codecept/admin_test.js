@@ -98,9 +98,9 @@ Feature("Admin runs surface");
 Scenario("the global list renders rows from two tenants plus a legacy run", async ({ I }) => {
   await openAdmin(I, "/runs");
   await seeElementLoose(I, '[data-testid="runs-filters"]');
-  I.waitForText("qubitquilt/boop#357", 15);
-  I.see("higharc/product#23929");
-  I.see("legacy");
+  await seeTextLoose(I, "qubitquilt/boop#357");
+  await seeTextLoose(I, "higharc/product#23929");
+  await seeTextLoose(I, "legacy");
   I.seeNoConsoleErrors();
 });
 

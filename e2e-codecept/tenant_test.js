@@ -87,11 +87,15 @@ Feature("Runs index");
 
 Scenario("a run row renders with its cost and duration, no model column", async ({ I }) => {
   await openTenant(I, { path: "/home" });
-  I.waitForElement('[data-boop-shell] a[href="/t/acme/runs/run-99"]', 15);
-  I.see("qubitquilt/boop#357");
-  I.see("$0.42");
-  I.dontSee("claude-3-opus");
-  I.see("5m 0s");
+  await seeElementLoose(I, '[data-boop-shell] a[href="/t/acme/runs/run-99"]');
+  await seeTextLoose(I, "qubitquilt/boop#357");
+  await seeTextLoose(I, "$0.42");
+  await I.usePlaywrightTo("the home recent-runs table has no model column", async ({ page }) => {
+    if ((await page.getByText("claude-3-opus").count()) > 0) {
+      throw new Error("model column rendered");
+    }
+  });
+  await seeTextLoose(I, "5m 0s");
 });
 
 Scenario("the runs list row carries the PR title and is clickable", async ({ I }) => {
