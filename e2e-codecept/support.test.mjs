@@ -4,8 +4,9 @@ import { test } from "node:test";
 import {
   dontSeeTextLoose,
   gotoTolerant,
-  seeElementWithin,
+  seeElementVisible,
   seeKpi,
+  seeTextLoose,
 } from "./support.js";
 
 /**
@@ -165,14 +166,104 @@ test("seeKpi accepts the card's value", async () => {
   await seeKpi(fakeIForPage(page), "Reviews today", "7", { timeoutMs: 30 });
 });
 
-function fakeElementPage({ fail } = {}) {
+function fakeElementPage({ fail, within = false } = {}) {
   const calls = [];
+  const leaf = {
+    waitFor: async (opts) => {
+      calls.push(opts);
+      if (fail === "timeout") {
+        throw new Error("locator.waitFor: Timeout 15000ms exceeded.");
+      }
+      if (fail === "invalid") {
+        throw new Error("Error: Invalid selector");
+      }
+    },
+  };
+  const scope = { locator: () => ({ first: () => leaf }) };
   return {
     calls,
-    locator: () => ({
+    locator: () => ({ first: () => (within ? scope : leaf) }),
+  };
+}
+
+test("seeElementVisible waits for visible with the 15s default", async () => {
+  const page = fakeElementPage();
+  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+  await seeElementVisible(I, "#thing");
+  assert.deepEqual(page.calls[0], { state: "visible", timeout: 15000 });
+});
+
+test("seeElementVisible scopes to within", async () => {
+  const page = fakeElementPage({ within: true });
+  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+  await seeElementVisible(I, "#thing", { within: "#scope" });
+  assert.deepEqual(page.calls[0], { state: "visible", timeout: 15000 });
+});
+
+test("seeElementVisible rethrows a non-timeout cause", async () => {
+  const page = fakeElementPage({ fail: "invalid" });
+  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+  await assert.rejects(() => seeElementVisible(I, "#thing"), /Invalid selector/);
+});
+
+test("seeElementVisible names the selector on a timeout", async () => {
+  const page = fakeElementPage({ fail: "timeout" });
+  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+  await assert.rejects(() => seeElementVisible(I, "#thing"), /#thing/);
+});
+
+test("dontSeeTextLoose fails when the text appears during the window", async () => {
+  let calls = 0;
+  const scope = {
+    waitFor: async () => {},
+    getByText: () => ({ count: async () => (++calls > 2 ? 1 : 0) }),
+  };
+  const page = {
+    locator: () => ({ first: () => scope }),
+    waitForTimeout: async () => {},
+  };
+  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+  await assert.rejects(
+    () => dontSeeTextLoose(I, "model", { timeoutMs: 100 }),
+    /unexpected text/,
+  );
+});
+
+test("dontSeeTextLoose resolves when the text stays absent", async () => {
+  const scope = {
+    waitFor: async () => {},
+    getByText: () => ({ count: async () => 0 }),
+  };
+  const page = {
+    locator: () => ({ first: () => scope }),
+    waitForTimeout: async () => {},
+  };
+  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+  await dontSeeTextLoose(I, "model", { timeoutMs: 0 });
+});
+
+test("dontSeeTextLoose fails when the scope is absent", async () => {
+  const scope = {
+    waitFor: async () => {
+      throw new Error("locator.waitFor: Timeout 100ms exceeded.");
+    },
+  };
+  const page = {
+    locator: () => ({ first: () => scope }),
+    waitForTimeout: async () => {},
+  };
+  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+  await assert.rejects(
+    () => dontSeeTextLoose(I, "model", { within: "#missing", timeoutMs: 100 }),
+    /absence scope not found/,
+  );
+});
+
+function fakeTextPage({ fail } = {}) {
+  return {
+    getByText: () => ({
       first: () => ({
-        waitFor: async (opts) => {
-          calls.push(opts);
+        waitFor: async () => {
           if (fail === "timeout") {
             throw new Error("locator.waitFor: Timeout 15000ms exceeded.");
           }
@@ -185,38 +276,14 @@ function fakeElementPage({ fail } = {}) {
   };
 }
 
-test("seeElementWithin waits for visible with the 15s default", async () => {
-  const page = fakeElementPage();
+test("seeTextLoose rethrows a non-timeout cause", async () => {
+  const page = fakeTextPage({ fail: "invalid" });
   const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
-  await seeElementWithin(I, "#thing");
-  assert.deepEqual(page.calls[0], { state: "visible", timeout: 15000 });
+  await assert.rejects(() => seeTextLoose(I, "x"), /Invalid selector/);
 });
 
-test("seeElementWithin rethrows a non-timeout cause", async () => {
-  const page = fakeElementPage({ fail: "invalid" });
+test("seeTextLoose names the missing text on a timeout", async () => {
+  const page = fakeTextPage({ fail: "timeout" });
   const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
-  await assert.rejects(() => seeElementWithin(I, "#thing"), /Invalid selector/);
-});
-
-test("seeElementWithin names the selector on a timeout", async () => {
-  const page = fakeElementPage({ fail: "timeout" });
-  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
-  await assert.rejects(() => seeElementWithin(I, "#thing"), /#thing/);
-});
-
-test("dontSeeTextLoose fails when the text appears during the window", async () => {
-  let calls = 0;
-  const page = {
-    locator: () => ({
-      first: () => ({
-        getByText: () => ({ count: async () => (++calls > 2 ? 1 : 0) }),
-      }),
-    }),
-    waitForTimeout: async () => {},
-  };
-  const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
-  await assert.rejects(
-    () => dontSeeTextLoose(I, "model", { timeoutMs: 100 }),
-    /unexpected text/,
-  );
+  await assert.rejects(() => seeTextLoose(I, "x"), /x/);
 });

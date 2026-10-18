@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "@boop/ui/tokens.css";
+import { HydrationSignal } from "@boop/ui";
 import "./globals.css";
 
 // next/font downloads at build time and self-hosts; no runtime
@@ -47,7 +48,7 @@ export default function RootLayout({
         } as React.CSSProperties
       }
     >
-      <body>{children}</body>
+      <body><HydrationSignal />{children}</body>
     </html>
   );
 }

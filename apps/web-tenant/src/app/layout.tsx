@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "@boop/ui/tokens.css";
+import { HydrationSignal } from "@boop/ui";
 
 // Root shell: html/body only. The /t/[slug] segment wraps
 // everything in the AppShell (234px sidebar + main pane);
@@ -47,6 +48,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           WebkitFontSmoothing: "antialiased",
         }}
       >
+        <HydrationSignal />
         {children}
       </body>
     </html>
