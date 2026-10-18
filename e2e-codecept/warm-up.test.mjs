@@ -1,12 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { warmUpTargets } from "./warm-up.mjs";
+import { unauthenticatedWarmUpLanding, warmUpTargets } from "./warm-up.mjs";
 
 const ok = (url, body = null) => ({
   status: 200,
   url,
   body: body ?? { cancel: async () => {} },
+});
+
+test("warm-up auth accepts a landing on the target", () => {
+  assert.equal(unauthenticatedWarmUpLanding(200, "http://localhost:3001/"), null);
+  assert.equal(unauthenticatedWarmUpLanding(200, "http://localhost:3002/t/acme/home"), null);
+});
+
+test("warm-up auth rejects 401 and 403", () => {
+  assert.equal(unauthenticatedWarmUpLanding(401, "http://localhost:3001/"), "/");
+  assert.equal(unauthenticatedWarmUpLanding(403, "http://localhost:3001/"), "/");
+});
+
+test("warm-up auth rejects /login and scoped login landings", () => {
+  assert.equal(unauthenticatedWarmUpLanding(200, "http://localhost:3001/login"), "/login");
+  assert.equal(
+    unauthenticatedWarmUpLanding(200, "http://localhost:3002/t/acme/login"),
+    "/t/acme/login",
+  );
 });
 
 test("collects transport misses and warms every remaining target", async () => {
@@ -53,4 +71,26 @@ test("collects an unauthenticated landing and warms every remaining target", asy
 test("resolves when every target answers", async () => {
   const fetchImpl = async (url) => ok(url);
   await warmUpTargets([["http://x/site", null]], { fetchImpl });
+});
+
+test("passes the cookie and abort budget, and survives a rejecting cancel", async () => {
+  let init;
+  const fetchImpl = async (url, options) => {
+    init = options;
+    return {
+      status: 200,
+      url,
+      body: {
+        cancel: async () => {
+          throw new Error("cancel failed");
+        },
+      },
+    };
+  };
+  await warmUpTargets([["http://x/admin", "boop_admin_session=t"]], {
+    fetchImpl,
+    timeoutMs: 1234,
+  });
+  assert.equal(init.headers.cookie, "boop_admin_session=t");
+  assert.ok(init.signal instanceof AbortSignal);
 });

@@ -1,4 +1,19 @@
-import { unauthenticatedWarmUpLanding } from "./support.js";
+/**
+ * Classify an authenticated warm-up response. Returns the landed path
+ * when the minted cookie did not authenticate, or null when it did.
+ *
+ * `endsWith("/login")`, not `=== "/login"`: a middleware drift to a
+ * scoped login (/t/<slug>/login) is still an unauthenticated landing.
+ * Lives here, not in support.js, so `warm-up.test.mjs` can load without
+ * the JWT helper graph.
+ */
+export function unauthenticatedWarmUpLanding(status, finalUrl) {
+  const landed = new URL(finalUrl).pathname;
+  if (status === 401 || status === 403 || landed.endsWith("/login")) {
+    return landed;
+  }
+  return null;
+}
 
 /**
  * Warm every target, then fail once with the complete miss list.

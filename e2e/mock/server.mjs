@@ -76,21 +76,21 @@ export function createMockServer() {
 }
 
 /**
- * Parse `MOCK_RECEIVER_PORT` fail-closed. Unset means the fixed :8080;
+ * Parse a mock receiver port fail-closed. Unset means the fixed :8080;
  * a set-but-empty or non-numeric value, port 0, or an out-of-range
- * value throws before `net` sees it. Mirrors the guard script's range
- * check for the same reason: port 0 silently binds an ephemeral port
- * while the log prints the requested one.
+ * value throws before `net` sees it. `source` names the caller-visible
+ * value in the error: the env var by default, or a caller label when
+ * the value came from argv or a fixture.
  */
-export function parseMockPort(value, label = "MOCK_RECEIVER_PORT") {
+export function parseMockPort(value, source = "MOCK_RECEIVER_PORT") {
   if (value === undefined) return 8080;
   const raw = String(value);
   if (!/^\d+$/.test(raw)) {
-    throw new Error(`${label} must be numeric: "${raw}"`);
+    throw new Error(`${source} must be numeric: "${raw}"`);
   }
   const port = Number.parseInt(raw, 10);
   if (port < 1 || port > 65535) {
-    throw new Error(`${label} out of range: "${raw}"`);
+    throw new Error(`${source} out of range: "${raw}"`);
   }
   return port;
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { gotoTolerant, seeKpi, unauthenticatedWarmUpLanding } from "./support.js";
+import { gotoTolerant, seeKpi } from "./support.js";
 
 /**
  * Pins gotoTolerant's tolerate/rethrow boundary. Without this, the
@@ -65,24 +65,6 @@ test("rethrows a non-timeout navigation error", async () => {
   );
 });
 
-test("warm-up auth accepts a landing on the target", () => {
-  assert.equal(unauthenticatedWarmUpLanding(200, "http://localhost:3001/"), null);
-  assert.equal(unauthenticatedWarmUpLanding(200, "http://localhost:3002/t/acme/home"), null);
-});
-
-test("warm-up auth rejects 401 and 403", () => {
-  assert.equal(unauthenticatedWarmUpLanding(401, "http://localhost:3001/"), "/");
-  assert.equal(unauthenticatedWarmUpLanding(403, "http://localhost:3001/"), "/");
-});
-
-test("warm-up auth rejects /login and scoped login landings", () => {
-  assert.equal(unauthenticatedWarmUpLanding(200, "http://localhost:3001/login"), "/login");
-  assert.equal(
-    unauthenticatedWarmUpLanding(200, "http://localhost:3002/t/acme/login"),
-    "/t/acme/login",
-  );
-});
-
 function fakeKpiPage(cards) {
   return {
     getByTestId: (id) => {
@@ -126,6 +108,14 @@ test("seeKpi rejects two cards matching one label", async () => {
   await assert.rejects(
     () => seeKpi(fakeIForPage(page), "Reviews today", "7", { timeoutMs: 30 }),
     /2 matching cards/,
+  );
+});
+
+test("seeKpi accepts a positional timeout", async () => {
+  const page = fakeKpiPage([{ label: "Reviews today", value: "—" }]);
+  await assert.rejects(
+    () => seeKpi(fakeIForPage(page), "Reviews today", "7", 30),
+    /did not reach/,
   );
 });
 

@@ -171,6 +171,7 @@ test("the mock port parser fails closed", () => {
     assert.throws(() => parseMockPort(bad), /MOCK_RECEIVER_PORT/);
   }
   assert.throws(() => parseMockPort(0, "mock receiver port"), /mock receiver port/);
+  assert.throws(() => parseMockPort(99999, "mock receiver port"), /mock receiver port/);
 });
 
 test("the entrypoint exits 1 on an invalid MOCK_RECEIVER_PORT", () => {
@@ -276,6 +277,27 @@ test("a write to a handler-served read path is refused and does not flip state",
   const live = await fetch(`${base}/api/admin/runs/run-live-1`);
   assert.equal(live.status, 200);
   assert.equal((await live.json()).status, "running");
+});
+
+test("every handler-served read path refuses a write", async () => {
+  const paths = [
+    ["/api/me/tenants", { cookie: "boop_test_role=member" }],
+    ["/api/admin/runs/run-staged-1/logs/raw", {}],
+    ["/api/admin/runs/run-staged-1/artifacts/1/raw", {}],
+    ["/api/admin/runs/run-live-1", {}],
+    ["/api/admin/runs/run-live-1/logs/stream", {}],
+    ["/api/admin/system/health", {}],
+    ["/api/admin/runs/run-fallback-1/logs/stream", {}],
+    ["/api/admin/runs/run-fallback-1", {}],
+    ["/api/tenants/acme/config", { "x-boop-fail-config": "1" }],
+    ["/api/tenants/acme/runs/run-99/artifacts/11/download", {}],
+    ["/mock-artifacts/run-99/diff.patch", {}],
+    ["/api/signup/status", {}],
+  ];
+  for (const [path, headers] of paths) {
+    const res = await fetch(`${base}${path}`, { method: "POST", headers });
+    assert.equal(res.status, 501, `${path} served a POST`);
+  }
 });
 
 test("the live run flips to terminal only after its stream is served", async () => {

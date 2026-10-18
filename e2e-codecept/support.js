@@ -82,22 +82,6 @@ export async function signInTenant(I, slug = "acme") {
 export const NAVIGATION_TIMEOUT_MS = 60000;
 
 /**
- * Classify an authenticated warm-up response. Returns the landed path
- * when the minted cookie did not authenticate, or null when it did.
- *
- * `endsWith("/login")`, not `=== "/login"`: a middleware drift to a
- * scoped login (/t/<slug>/login) is still an unauthenticated landing.
- * Extracted from the config hook so it can be pinned by a node:test.
- */
-export function unauthenticatedWarmUpLanding(status, finalUrl) {
-  const landed = new URL(finalUrl).pathname;
-  if (status === 401 || status === 403 || landed.endsWith("/login")) {
-    return landed;
-  }
-  return null;
-}
-
-/**
  * Navigate, tolerating a committed navigation whose `domcontentloaded`
  * stalls under CI load.
  *
@@ -267,7 +251,9 @@ export async function seeTextLoose(I, text, timeoutMs = 15000) {
  * number, a budget caption), so it cannot prove the card rendered the
  * right number. The card's `<strong>` is the value node.
  */
-export async function seeKpi(I, label, value, { timeoutMs = 15000 } = {}) {
+export async function seeKpi(I, label, value, timeout = {}) {
+  const { timeoutMs = 15000 } =
+    typeof timeout === "number" ? { timeoutMs: timeout } : timeout;
   await I.usePlaywrightTo(`KPI "${label}" is "${value}"`, async ({ page }) => {
     const card = page.getByTestId("kpi-card").filter({ hasText: label });
     const want = String(value);

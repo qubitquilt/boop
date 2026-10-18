@@ -70,6 +70,9 @@ export const config = {
     Playwright: {
       url: "http://localhost:3003",
       browser: "chromium",
+      chromium: {
+        args: ["--disable-dev-shm-usage"],
+      },
       show: false,
       waitForNavigation: "domcontentloaded",
       // getPageTimeout is navigation; timeout is every other action.

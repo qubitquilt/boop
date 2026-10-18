@@ -160,6 +160,7 @@ jobs:
       # nothing is started here — starting them again would put two dev
       # servers on the same ports.
       - name: Run e2e suite
+        timeout-minutes: 12
         run: pnpm test:e2e
 
       # A runner pod can host the next job, and CodeceptJS's webServer

@@ -119,7 +119,7 @@ export default async function MetricsPage() {
             />
           }
         >
-          <BudgetBar pct={kpis.error_budget_pct ?? 0} />
+          <BudgetBar pct={kpis.error_budget_pct ?? 0} testId="error-budget" />
         </Surface>
       ) : null}
       <Surface
