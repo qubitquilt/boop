@@ -60,12 +60,11 @@ function deps(over: {
     },
     execFile: async (_cmd: string, args: string[]) => {
       if (args[0] === "log") return { stdout: over.logOutput ?? "human commit\n" };
+      if (args[0] === "grep") throw Object.assign(new Error("exit 1"), { code: 1 });
       throw new Error("exit 1");
     },
     fs: {
-      readFile: async () => {
-        throw new Error("ENOENT");
-      },
+      readFile: async () => "const x = 1;\n",
       writeFile: async () => {},
       unlink: async () => {},
       rm: async () => {},
@@ -76,10 +75,16 @@ function deps(over: {
   } as unknown as Deps;
 }
 
-function dropAnswers(noul = 0.95): Record<string, unknown> {
+// The adversary speaks the validator's verdict vocabulary:
+// confirmed = keep, rejected = drop, revised = downgrade.
+function answers(
+  wrong = 0.95,
+  verdict: "confirmed" | "rejected" | "revised" = "rejected",
+  index = 0,
+): Record<string, unknown> {
   return {
-    w_0: { type: "noul", noul },
-    a_0: { type: "choice", choice: "drop", confidence: 0.9 },
+    [`wrong_${index}`]: { type: "noul", noul: wrong },
+    [`verdict_${index}`]: { type: "choice", choice: verdict, confidence: 0.9 },
   };
 }
 
@@ -96,13 +101,16 @@ test("detectAiGenerated reads co-author trailers and body markers", async () => 
 });
 
 test("a disabled pass keeps every finding and reports ran=false", async () => {
-  const result = await defaultAdversaryPass(
-    [finding()],
-    ctx(),
-    deps({ env: { BOOP_ADVERSARY_ENABLED: "0" }, answers: dropAnswers() }),
-  );
-  assert.equal(result.ran, false);
-  assert.equal(result.verdicts[0]?.action, "keep");
+  for (const value of ["0", "false"]) {
+    const result = await defaultAdversaryPass(
+      [finding()],
+      ctx(),
+      deps({ env: { BOOP_ADVERSARY_ENABLED: value }, answers: answers() }),
+    );
+    assert.equal(result.ran, false, `BOOP_ADVERSARY_ENABLED=${value}`);
+    assert.equal(result.verdicts[0]?.action, "keep");
+    assert.equal(result.dropThreshold, 0.7);
+  }
 });
 
 test("a failed decision call fails open", async () => {
@@ -111,8 +119,14 @@ test("a failed decision call fails open", async () => {
   assert.equal(result.verdicts[0]?.action, "keep");
 });
 
+test("a response with no usable challenge answers is not reported as a completed pass", async () => {
+  const result = await defaultAdversaryPass([finding()], ctx(), deps({ answers: {} }));
+  assert.equal(result.ran, false);
+  assert.equal(result.verdicts[0]?.action, "keep");
+});
+
 test("a challenged finding is dropped with a recorded reason", async () => {
-  const result = await defaultAdversaryPass([finding()], ctx(), deps({ answers: dropAnswers() }));
+  const result = await defaultAdversaryPass([finding()], ctx(), deps({ answers: answers() }));
   assert.equal(result.ran, true);
   assert.equal(result.verdicts[0]?.action, "drop");
   const applied = applyAdversary([finding()], result);
@@ -126,35 +140,46 @@ test("a finding the evidence does not prove wrong is kept", async () => {
   const result = await defaultAdversaryPass(
     [finding()],
     ctx(),
-    deps({ answers: dropAnswers(0.4) }),
+    deps({ answers: answers(0.4, "rejected") }),
   );
   assert.equal(result.verdicts[0]?.action, "keep");
   assert.equal(applyAdversary([finding()], result).kept.length, 1);
 });
 
-test("an AI-generated PR lowers the drop bar", async () => {
-  // 0.6 clears the AI threshold (0.55) but not the normal one (0.7).
-  const answers = dropAnswers(0.6);
-  const normal = await defaultAdversaryPass([finding()], ctx(), deps({ answers }));
+test("a finding with no evidence pack is never acted on", async () => {
+  // No path means no ground truth. The `wrong_` answer alone cannot
+  // delete a finding: B1's guard requires the pack.
+  const result = await defaultAdversaryPass(
+    [finding({ path: undefined, line: undefined })],
+    ctx(),
+    deps({ answers: answers(0.99, "rejected") }),
+  );
+  assert.equal(result.verdicts[0]?.action, "keep");
+  assert.match(result.verdicts[0]?.reason ?? "", /no ground truth/);
+});
+
+test("an AI-generated PR lowers the drop floor", async () => {
+  // 0.6 clears the AI floor (0.55) but not the normal one (0.7).
+  const payload = answers(0.6, "rejected");
+  const normal = await defaultAdversaryPass([finding()], ctx(), deps({ answers: payload }));
   assert.equal(normal.verdicts[0]?.action, "keep");
 
   const ai = await defaultAdversaryPass(
     [finding()],
     ctx(),
-    deps({ answers, logOutput: "Co-authored-by: Cursor <cursoragent@cursor.com>\n" }),
+    deps({ answers: payload, logOutput: "Co-authored-by: Cursor <cursoragent@cursor.com>\n" }),
   );
   assert.equal(ai.aiGenerated, true);
-  assert.ok(ai.skepticism < normal.skepticism);
+  assert.ok(ai.dropThreshold < normal.dropThreshold);
   assert.equal(ai.verdicts[0]?.action, "drop");
 });
 
-test("a downgrade drops exactly one severity step and never promotes", async () => {
-  const answers = {
-    w_0: { type: "noul", noul: 0.95 },
-    a_0: { type: "choice", choice: "downgrade" },
-    s_0: { type: "choice", choice: "blocking" }, // a promotion attempt is ignored
-  };
-  const result = await defaultAdversaryPass([finding()], ctx(), deps({ answers }));
+test("a revised verdict downgrades exactly one severity step", async () => {
+  const result = await defaultAdversaryPass(
+    [finding()],
+    ctx(),
+    deps({ answers: answers(0.95, "revised") }),
+  );
   assert.equal(result.verdicts[0]?.action, "downgrade");
   assert.equal(result.verdicts[0]?.severity, "follow-up");
   const applied = applyAdversary([finding()], result);
@@ -164,14 +189,23 @@ test("a downgrade drops exactly one severity step and never promotes", async () 
   assert.match(applied.kept[0]?.body ?? "", /blocking → follow-up/);
 });
 
-test("the pass asks all reasoning questions before any action", async () => {
+test("a confirmed verdict keeps the finding", async () => {
+  const result = await defaultAdversaryPass(
+    [finding()],
+    ctx(),
+    deps({ answers: answers(0.99, "confirmed") }),
+  );
+  assert.equal(result.verdicts[0]?.action, "keep");
+});
+
+test("the pass asks all reasoning questions before any verdict", async () => {
   let keys: string[] = [];
   const d = deps({ answers: {} });
   const original = d.decide!;
   (d as { decide: unknown }).decide = async (req: { questions: Record<string, unknown> }) => {
     keys = Object.keys(req.questions);
-    return original(req as never, { env: {} });
+    return (original as (...args: never[]) => Promise<unknown>)(req as never);
   };
   await defaultAdversaryPass([finding({ id: "A" }), finding({ id: "B" })], ctx(), d);
-  assert.deepEqual(keys, ["w_0", "w_1", "a_0", "a_1", "s_0", "s_1"]);
+  assert.deepEqual(keys, ["wrong_0", "wrong_1", "verdict_0", "verdict_1"]);
 });

@@ -672,3 +672,34 @@ func seedPRWithRunRun2(t *testing.T, s *Store, runID string) {
 		t.Fatalf("seed %s: %v", runID, err)
 	}
 }
+
+// BOOP-317: the adversary pass's verdict and reason survive the
+// findings round trip, so a retrospective can filter them.
+func TestFindings_AdversaryFieldsRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedPRWithRun(t, s, "acme", "acme", "boop", 7, "run-1")
+	path := "src/a.ts"
+	line := 10
+	if err := s.ReplaceFindings(ctx, "run-1", []Finding{{
+		ID: "f1", Lens: "correctness", Severity: "follow-up",
+		Path: &path, Line: &line, Headline: "nil return", Rationale: "r",
+		Posted: true, AdversaryVerdict: "downgraded",
+		AdversaryReason: "adversary: revised p(wrong)=0.91",
+	}}); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	rows, err := s.ListFindings(ctx, "run-1")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].AdversaryVerdict != "downgraded" {
+		t.Errorf("adversary verdict = %q, want downgraded", rows[0].AdversaryVerdict)
+	}
+	if rows[0].AdversaryReason == "" {
+		t.Error("adversary reason was not persisted")
+	}
+}

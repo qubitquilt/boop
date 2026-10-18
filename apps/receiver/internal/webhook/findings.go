@@ -60,6 +60,11 @@ type findingRequestItem struct {
 	// store.ValidValidatorVerdict.
 	ValidatorReason  *string `json:"validator_reason,omitempty"`
 	ValidatorVerdict string  `json:"validator_verdict,omitempty"`
+	// BOOP-317. Optional: a runner predating the adversary pass sends
+	// neither, and the row keeps NULL/''. A kept finding also sends no
+	// verdict — "no opinion" is not "agreed".
+	AdversaryVerdict string `json:"adversary_verdict,omitempty"`
+	AdversaryReason  string `json:"adversary_reason,omitempty"`
 }
 
 // RecordFindings handles POST /api/runs/:id/findings.
@@ -123,6 +128,8 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			RejectStage:      f.RejectStage,
 			ValidatorReason:  f.ValidatorReason,
 			ValidatorVerdict: verdict,
+			AdversaryVerdict: f.AdversaryVerdict,
+			AdversaryReason:  f.AdversaryReason,
 		})
 	}
 	if err := h.store.ReplaceFindings(r.Context(), id, rows); err != nil {

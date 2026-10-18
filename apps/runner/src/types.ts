@@ -631,7 +631,9 @@ export type State = {
   adversarySummary?: {
     ran: boolean;
     aiGenerated: boolean;
-    skepticism: number;
+    // The probability a challenged finding had to clear before action.
+    // Lower means more willing to drop; it is a floor, not a score.
+    dropThreshold: number;
     dropped: number;
     downgraded: number;
   };
@@ -909,10 +911,22 @@ export type RetroRejectStage =
   // BOOP-317: the independent adversary pass dropped a challenged finding.
   | "adversary.rejected";
 
+// The canonical severity ladder, most severe first. Every consumer that
+// compares or steps severities reads this tuple rather than restating
+// it — a fifth severity added here reaches the validator, the adversary,
+// and their tests instead of drifting quietly.
+export const SEVERITY_ORDER = [
+  "blocking",
+  "follow-up",
+  "optional",
+  "info",
+] as const;
+export type Severity = (typeof SEVERITY_ORDER)[number];
+
 export type Finding = {
   id: string;
   expert: string;
-  severity: "blocking" | "follow-up" | "optional" | "info";
+  severity: Severity;
   title: string;
   body: string;
   path?: string;

@@ -506,6 +506,10 @@ test("challenge questions put evidence before verdict before severity, for every
   );
   assert.match(String(criteria.rejected), /memory safety, concurrency/);
   assert.match(String(criteria.rejected), /pure style preference is not a finding/);
+  // The downgrade half of BOOP-310 has its own guard: a protected
+  // subject is not revised downward on style grounds.
+  assert.match(String(criteria.revised), /overstates the risk/);
+  assert.match(String(criteria.revised), /protected-subject/);
 });
 
 test("a protected-subject rejection still requires the evidence to prove it wrong", async () => {

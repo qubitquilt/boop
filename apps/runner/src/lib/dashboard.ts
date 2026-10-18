@@ -227,6 +227,11 @@ export async function postFindings(
       // (lens, path, normalized snippet) when it is present, so a
       // finding that moved down the file still matches its row.
       snippet: f.snippet,
+      // BOOP-317: the adversary pass's action and reason. Without
+      // these, a downgrade exists only as prose in `rationale` and a
+      // retrospective cannot filter on the second opinion.
+      adversary_verdict: f.adversaryVerdict,
+      adversary_reason: f.adversaryReason,
     })),
   });
   await postWithRetry(url, body, ctx.dashboardToken, deps);

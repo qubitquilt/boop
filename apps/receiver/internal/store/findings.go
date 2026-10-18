@@ -57,7 +57,12 @@ type Finding struct {
 	// retrospective filters on, so it need not parse prose to find the
 	// fail-forward cases. Empty when a runner predating the field sent
 	// neither column.
-	ValidatorVerdict string    `json:"validator_verdict,omitempty"`
+	ValidatorVerdict string `json:"validator_verdict,omitempty"`
+	// BOOP-317: the independent adversary pass's action and reason.
+	// Empty on a kept finding (the pass had no change to record) and on
+	// runs whose pass was disabled — "no opinion" is not "agreed".
+	AdversaryVerdict string    `json:"adversary_verdict,omitempty"`
+	AdversaryReason  string    `json:"adversary_reason,omitempty"`
 	RecordedAt       time.Time `json:"recorded_at"`
 }
 
@@ -141,8 +146,9 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			id, run_id, lens, severity,
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, reject_stage,
-			validator_reason, validator_verdict, recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			validator_reason, validator_verdict,
+			adversary_verdict, adversary_reason, recorded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT(run_id, id) DO UPDATE SET
 			lens = excluded.lens,
 			severity = excluded.severity,
@@ -156,6 +162,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			reject_stage = excluded.reject_stage,
 			validator_reason = excluded.validator_reason,
 			validator_verdict = excluded.validator_verdict,
+			adversary_verdict = excluded.adversary_verdict,
+			adversary_reason = excluded.adversary_reason,
 			recorded_at = excluded.recorded_at
 	`)
 	if err != nil {
@@ -191,7 +199,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			nullString(r.Headline), nullString(r.Rationale),
 			boolToInt(r.Posted), nullInt64Ptr(r.PostedCommentID),
 			nullStringPtr(r.RejectedReason), nullStringPtr(rejectStage),
-			nullStringPtr(r.ValidatorReason), nullString(verdict), now,
+			nullStringPtr(r.ValidatorReason), nullString(verdict),
+			nullString(r.AdversaryVerdict), nullString(r.AdversaryReason), now,
 		); err != nil {
 			return fmt.Errorf("store: insert finding %s/%s: %w", runID, r.ID, err)
 		}
@@ -211,7 +220,8 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 		SELECT pk, id, run_id, lens, severity,
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, reject_stage,
-			validator_reason, COALESCE(validator_verdict, ''), recorded_at
+			validator_reason, COALESCE(validator_verdict, ''),
+			COALESCE(adversary_verdict, ''), COALESCE(adversary_reason, ''), recorded_at
 		FROM findings
 		WHERE run_id = $1
 		ORDER BY posted DESC,
@@ -238,21 +248,25 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 			cmtID    sql.NullInt64
 			reason   sql.NullString
 			stage    sql.NullString
-			vReason  sql.NullString
-			vVerdict string
-			recAt    string
+			vReason    sql.NullString
+			vVerdict   string
+			advVerdict string
+			advReason  string
+			recAt      string
 		)
 		if err := rows.Scan(
 			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
 			&path, &line, &f.Headline, &f.Rationale,
 			&posted, &cmtID, &reason, &stage,
-			&vReason, &vVerdict, &recAt,
+			&vReason, &vVerdict, &advVerdict, &advReason, &recAt,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan finding: %w", err)
 		}
 		f.RejectStage = nullStringFrom(stage)
 		f.ValidatorReason = nullStringFrom(vReason)
 		f.ValidatorVerdict = vVerdict
+		f.AdversaryVerdict = advVerdict
+		f.AdversaryReason = advReason
 		if path.Valid {
 			f.Path = &path.String
 		}

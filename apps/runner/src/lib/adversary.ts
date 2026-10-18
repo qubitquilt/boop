@@ -6,7 +6,7 @@
 // rationalised away. This module is that second opinion: after
 // meta-review, one skeptical pass reads the finding, the claim, and
 // the deterministic ground truth, then either keeps it, drops it, or
-// downgrades its severity — with the reason recorded.
+// downgrades its severity one step — with the reason recorded.
 //
 // Skepticism rises when the PR looks AI-generated (co-author trailers
 // or a "generated with ..." body marker). The failure mode there is a
@@ -15,18 +15,19 @@
 // comment costs seconds; deleting a right one destroys a finding
 // silently. A protected subject (memory safety, concurrency,
 // data loss, cross-system linkage) is never dropped on style or on
-// uncertainty.
+// uncertainty, and a finding with no evidence pack is never acted on.
 //
 // Fail-open: any request failure, missing answer, or unexpected shape
 // keeps every finding. A review with a noisy second opinion is worse
 // than a review with one opinion, but both beat no review.
 //
-// The pass is switchable: `BOOP_ADVERSARY_ENABLED=0` or
-// `BOOP_DECISION_ADVERSARY=0` skips it, and the module-wide
+// The pass is switchable: `BOOP_ADVERSARY_ENABLED=0|false` or
+// `BOOP_DECISION_ADVERSARY=0|false` skips it, and the module-wide
 // `BOOP_DECISIONS_ENABLED=0` brake wins over both. Default-on, matching
 // `BOOP_VALIDATE_ENABLED`.
 
-import type { Ctx, Deps, Finding } from "../types.ts";
+import type { Ctx, Deps, Finding, Severity } from "../types.ts";
+import { SEVERITY_ORDER } from "../types.ts";
 import { buildEvidencePack } from "./evidence.ts";
 import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
 import {
@@ -44,9 +45,6 @@ import { reviewRange } from "./security.ts";
 const MAX_FINDINGS = 40;
 const MAX_BODY_CHARS = 500;
 
-const SEVERITIES = ["blocking", "follow-up", "optional", "info"] as const;
-type Severity = (typeof SEVERITIES)[number];
-
 export const ADVERSARY_FALLBACK_REASON = "adversary unavailable";
 
 export type AdversaryAction = "keep" | "drop" | "downgrade";
@@ -61,7 +59,9 @@ export type AdversaryVerdict = {
 export type AdversaryResult = {
   verdicts: AdversaryVerdict[];
   aiGenerated: boolean;
-  skepticism: number;
+  /** The probability a challenged finding must clear before action. */
+  dropThreshold: number;
+  /** True only when at least one challenge answer was usable. */
   ran: boolean;
 };
 
@@ -73,8 +73,14 @@ export type AdversaryApplied = {
 
 /** Is the pass armed? The direct switch and the decisions brake both win. */
 export function adversaryEnabled(env: Record<string, string | undefined>): boolean {
-  if (env.BOOP_ADVERSARY_ENABLED === "0") return false;
+  const direct = env.BOOP_ADVERSARY_ENABLED;
+  if (direct === "0" || direct === "false") return false;
   return isDecisionEnabled("adversary", env);
+}
+
+/** The configured floor, exposed so the disabled path reports the same value. */
+export function adversaryThreshold(env: Record<string, string | undefined>): number {
+  return minConfidenceFor("adversary", env);
 }
 
 /**
@@ -113,43 +119,44 @@ const AI_BODY_MARKER = new RegExp(
   "i",
 );
 
-const ACTION_CRITERIA: Record<string, string> = {
-  keep:
+// The canonical verdict vocabulary from the validator. The adversary is
+// a second opinion, not a second language: confirmed = keep, rejected =
+// drop, revised = downgrade one step.
+const VERDICT_CRITERIA: Record<string, string> = {
+  confirmed:
     "Keep it. Keeping a wrong comment costs seconds; deleting a right one destroys a finding silently. Keep unless the evidence PROVES the finding wrong.",
-  drop:
-    "The evidence proves the finding wrong, not actionable, or already addressed. Never drop a memory-safety, concurrency, data-loss, or cross-system linkage finding unless the code proves that subject correct. A pure style preference is not a finding and may be dropped.",
-  downgrade:
-    "The finding is real but its severity overstates the risk. Drop it one step, never promote it.",
+  rejected:
+    "The evidence proves the finding wrong, not actionable, or already addressed. Never drop a memory-safety, concurrency, data-loss, or cross-system linkage finding unless the code proves that subject correct. A pure style preference is not a finding and may be rejected.",
+  revised:
+    "The finding is real but its severity overstates the risk. Drop it exactly one step, never promote it.",
 };
 
-const SEVERITY_CRITERIA: Record<string, string> = {
-  blocking: "must be fixed before merge",
-  "follow-up": "real, fix soon",
-  optional: "nice to have",
-  info: "context, no action required",
-};
-
-function severity(answer: ChoiceAnswer | undefined): Severity | null {
-  const choice = answer?.choice;
-  return choice && (SEVERITIES as readonly string[]).includes(choice)
-    ? (choice as Severity)
-    : null;
+// Map the shared verdict vocabulary onto this pass's action. An
+// unrecognized choice is a parse failure (null), never a silent keep.
+function parseAction(answer: ChoiceAnswer | undefined): AdversaryAction | null {
+  switch (answer?.choice) {
+    case "confirmed":
+      return "keep";
+    case "rejected":
+      return "drop";
+    case "revised":
+      return "downgrade";
+    default:
+      return null;
+  }
 }
 
-function action(answer: ChoiceAnswer | undefined): AdversaryAction | null {
-  const choice = answer?.choice;
-  return choice === "keep" || choice === "drop" || choice === "downgrade"
-    ? choice
-    : null;
-}
-
-function nextLowerSeverity(current: Finding["severity"]): Severity {
-  const at = SEVERITIES.indexOf(current);
+function nextLowerSeverity(current: Severity): Severity {
+  const at = SEVERITY_ORDER.indexOf(current);
   if (at < 0) return "optional";
-  return SEVERITIES[Math.min(at + 1, SEVERITIES.length - 1)] ?? "info";
+  return SEVERITY_ORDER[Math.min(at + 1, SEVERITY_ORDER.length - 1)] ?? "info";
 }
 
-function keepAll(findings: Finding[], aiGenerated: boolean, skepticism: number): AdversaryResult {
+function keepAll(
+  findings: Finding[],
+  aiGenerated: boolean,
+  dropThreshold: number,
+): AdversaryResult {
   return {
     verdicts: findings.map((f) => ({
       id: f.id,
@@ -157,7 +164,7 @@ function keepAll(findings: Finding[], aiGenerated: boolean, skepticism: number):
       reason: ADVERSARY_FALLBACK_REASON,
     })),
     aiGenerated,
-    skepticism,
+    dropThreshold,
     ran: false,
   };
 }
@@ -173,7 +180,7 @@ export async function defaultAdversaryPass(
   deps: Deps,
 ): Promise<AdversaryResult> {
   const env = deps.env ?? {};
-  const baseThreshold = minConfidenceFor("adversary", env);
+  const baseThreshold = adversaryThreshold(env);
   if (!Array.isArray(findings) || findings.length === 0) {
     return keepAll([], false, baseThreshold);
   }
@@ -184,13 +191,14 @@ export async function defaultAdversaryPass(
 
   const aiGenerated = await detectAiGenerated(ctx, deps);
   // AI-authored PRs lower the bar for dropping: the likelier failure is
-  // a confident hallucination, not a missed nit.
-  const skepticism = aiGenerated
+  // a confident hallucination, not a missed nit. This is a DROP FLOOR,
+  // not a skepticism score — lower means more willing to drop.
+  const dropThreshold = aiGenerated
     ? Math.max(0.5, baseThreshold - 0.15)
     : baseThreshold;
 
-  const groundTruth = await buildEvidencePack(findings, ctx, deps);
   const batch = findings.slice(0, MAX_FINDINGS);
+  const groundTruth = await buildEvidencePack(batch, ctx, deps);
   const state = {
     aiGenerated,
     findings: batch.map((f) => ({
@@ -222,44 +230,50 @@ export async function defaultAdversaryPass(
     deps.log?.("adversary", "decision call failed; fail-open keep", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return keepAll(findings, aiGenerated, skepticism);
+    return keepAll(findings, aiGenerated, dropThreshold);
   }
 
   const verdicts: AdversaryVerdict[] = [];
+  let usable = 0;
   batch.forEach((f, index) => {
-    const wrong = response.answers[`w_${index}`];
-    const probability = answerProbability(
+    const wrong = response.answers[`wrong_${index}`];
+    const wrongProbability = answerProbability(
       wrong?.type === "noul" ? wrong : undefined,
     );
-    const chosen = action(
-      response.answers[`a_${index}`]?.type === "choice"
-        ? (response.answers[`a_${index}`] as ChoiceAnswer)
+    const chosen = parseAction(
+      response.answers[`verdict_${index}`]?.type === "choice"
+        ? (response.answers[`verdict_${index}`] as ChoiceAnswer)
         : undefined,
     );
-    if (probability === null || probability < skepticism || !chosen || chosen === "keep") {
+    if (wrongProbability === null || chosen === null) {
+      verdicts.push({ id: f.id, action: "keep", reason: "challenge unreadable; kept" });
+      return;
+    }
+    usable += 1;
+    if (chosen === "keep" || wrongProbability < dropThreshold) {
       verdicts.push({ id: f.id, action: "keep", reason: "challenged, evidence did not justify a change" });
       return;
     }
+    // B1: no deterministic ground truth means no action. The `wrong_`
+    // answer alone is not enough to delete a finding; the pack is the
+    // thing the ticket calls ground truth, and its absence degrades to
+    // "keep", not to "trust the prose."
+    if (!groundTruth.get(f.id)) {
+      verdicts.push({ id: f.id, action: "keep", reason: "no ground truth; kept" });
+      return;
+    }
     const label = aiGenerated ? " ai_generated" : "";
-    const reason = `adversary: ${chosen} p(wrong)=${probability.toFixed(2)}${label}`;
+    const reason = `adversary: ${chosen} p(wrong)=${wrongProbability.toFixed(2)}${label}`;
     if (chosen === "drop") {
       verdicts.push({ id: f.id, action: "drop", reason });
       return;
     }
-    const target = severity(
-      response.answers[`s_${index}`]?.type === "choice"
-        ? (response.answers[`s_${index}`] as ChoiceAnswer)
-        : undefined,
-    );
     const lower = nextLowerSeverity(f.severity);
-    const next = target && SEVERITIES.indexOf(target) > SEVERITIES.indexOf(f.severity)
-      ? target
-      : lower;
-    if (next === f.severity) {
+    if (lower === f.severity) {
       verdicts.push({ id: f.id, action: "keep", reason: "already at the lowest severity" });
       return;
     }
-    verdicts.push({ id: f.id, action: "downgrade", severity: next, reason });
+    verdicts.push({ id: f.id, action: "downgrade", severity: lower, reason });
   });
 
   // Findings past the cap were never asked about; keep them explicitly.
@@ -269,41 +283,43 @@ export async function defaultAdversaryPass(
     }
   }
   deps.decideLensTelemetry?.push(decisionLensRow("adversary", response));
+  if (usable === 0) {
+    // The provider answered nothing usable. `ran: false` says the pass
+    // did not complete; a retro can tell that apart from a completed
+    // pass that agreed with every finding.
+    deps.log?.("adversary", "no usable challenge answers; treating as not run", {
+      findings: findings.length,
+    });
+    return { verdicts, aiGenerated, dropThreshold, ran: false };
+  }
   deps.log?.("adversary", "pass complete", {
     findings: findings.length,
     dropped: verdicts.filter((v) => v.action === "drop").length,
     downgraded: verdicts.filter((v) => v.action === "downgrade").length,
     aiGenerated,
-    skepticism,
+    dropThreshold,
   });
-  return { verdicts, aiGenerated, skepticism, ran: true };
+  return { verdicts, aiGenerated, dropThreshold, ran: true };
 }
 
-// All reasoning questions lead, then all actions, then all severities.
-// The Decisions API evaluates each question independently, but the
-// request order is what the model reads: committing an action before
-// stating whether the evidence proves anything is the failure this
-// ordering removes. The same rule lands in validate.ts (BOOP-310).
+// All reasoning questions lead, then all verdicts. The Decisions API
+// evaluates each question independently, but the request order is what
+// the model reads: committing an action before stating whether the
+// evidence proves anything is the failure this ordering removes. The
+// same rule lands in validate.ts (BOOP-310).
 function buildQuestions(count: number): Record<string, DecisionQuestion> {
   const questions: Record<string, DecisionQuestion> = {};
   for (let i = 0; i < count; i++) {
-    questions[`w_${i}`] = {
+    questions[`wrong_${i}`] = {
       type: "noul",
       instructions: `Reason first: does the ground truth for \`findings[${i}]\` prove the finding wrong, not actionable, or already addressed? Answer yes only when the code proves it; uncertainty is no.`,
     };
   }
   for (let i = 0; i < count; i++) {
-    questions[`a_${i}`] = {
+    questions[`verdict_${i}`] = {
       type: "choice",
-      instructions: `For \`findings[${i}]\`, choose the action. Be conservative: only remove what the evidence proves wrong.`,
-      criteria: ACTION_CRITERIA,
-    };
-  }
-  for (let i = 0; i < count; i++) {
-    questions[`s_${i}`] = {
-      type: "choice",
-      instructions: `For \`findings[${i}]\`, if the action is downgrade, choose the severity one step lower. Ignored otherwise.`,
-      criteria: SEVERITY_CRITERIA,
+      instructions: `For \`findings[${i}]\`, choose the action. Be conservative: only remove what the evidence proves wrong. A finding with no groundTruth must be confirmed.`,
+      criteria: VERDICT_CRITERIA,
     };
   }
   return questions;

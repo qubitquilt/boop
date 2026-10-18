@@ -182,6 +182,7 @@ import {
 } from "./validate.ts";
 import {
   adversaryEnabled,
+  adversaryThreshold,
   applyAdversary,
   defaultAdversaryPass,
 } from "./adversary.ts";
@@ -476,7 +477,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "adversary",
     statusStage: null,
     description:
-      "BOOP-317: an independent skeptical pass after meta-review. Each finding is challenged against its deterministic ground truth; a challenged finding may be dropped or downgraded with a recorded reason. AI-generated PRs (co-author trailers / generated-with markers) raise skepticism. Fail-open: a failed request, missing answer, or disabled switch keeps every finding. Switchable via BOOP_ADVERSARY_ENABLED or BOOP_DECISION_ADVERSARY.",
+      "BOOP-317: an independent skeptical pass after meta-review. Each finding is challenged against its deterministic ground truth; a challenged finding may be dropped or downgraded with a recorded reason. AI-generated PRs (co-author trailers / generated-with markers) lower the drop threshold. Fail-open: a failed request, missing answer, or disabled switch keeps every finding. Switchable via BOOP_ADVERSARY_ENABLED or BOOP_DECISION_ADVERSARY.",
     input: "state.findings, ctx (title/body/range), /work/repo",
     output: "state.findings (drops moved to state.rejectedFindings), state.adversarySummary",
     idempotent: false,
@@ -2617,18 +2618,19 @@ async function adversaryGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Gat
 // never throws. Its drops join the same rejected ledger the validator
 // writes, with their own stage so a retrospective can tell the two
 // opinions apart.
-async function adversarySubStage(
+export async function adversarySubStage(
   ctx: Ctx,
   deps: Deps,
   overrides: Overrides,
   state: State,
 ): Promise<void> {
   const findings = state.findings || [];
+  const env = deps.env ?? {};
   if (findings.length === 0) {
     state.adversarySummary = {
       ran: false,
       aiGenerated: false,
-      skepticism: 0,
+      dropThreshold: adversaryThreshold(env),
       dropped: 0,
       downgraded: 0,
     };
@@ -2637,12 +2639,12 @@ async function adversarySubStage(
   // A test override replaces the pass wholesale, mirroring the
   // validateFindings seam.
   const runAdversary = overrides.adversaryPass || defaultAdversaryPass;
-  if (!overrides.adversaryPass && !adversaryEnabled(deps.env ?? {})) {
+  if (!overrides.adversaryPass && !adversaryEnabled(env)) {
     deps.log("adversary", "disabled; findings unchanged", { findings: findings.length });
     state.adversarySummary = {
       ran: false,
       aiGenerated: false,
-      skepticism: 0,
+      dropThreshold: adversaryThreshold(env),
       dropped: 0,
       downgraded: 0,
     };
@@ -2651,11 +2653,13 @@ async function adversarySubStage(
   const result = await runAdversary(findings, ctx, deps);
   const applied = applyAdversary(findings, result);
   state.findings = applied.kept;
+  let added = 0;
   if (applied.rejected.length > 0) {
     const priorIds = new Set(
       (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
     );
     const fresh = applied.rejected.filter((f) => !priorIds.has(f?.id));
+    added = fresh.length;
     if (fresh.length > 0) {
       state.rejectedFindings = [...(state.rejectedFindings || []), ...fresh];
     }
@@ -2663,8 +2667,11 @@ async function adversarySubStage(
   state.adversarySummary = {
     ran: result.ran,
     aiGenerated: result.aiGenerated,
-    skepticism: result.skepticism,
-    dropped: applied.rejected.length,
+    dropThreshold: result.dropThreshold,
+    // The count describes the ledger this stage actually changed. A
+    // drop whose id was already rejected adds no row, and reporting it
+    // as a fresh drop would make the summary disagree with the ledger.
+    dropped: added,
     downgraded: applied.downgraded,
   };
   deps.log("adversary", result.ran ? "pass applied" : "pass unavailable; findings unchanged", {
