@@ -49,6 +49,7 @@ import type {
   FindingVerdict,
 } from "../types.ts";
 import { reviewRange } from "./security.ts";
+import { buildEvidencePack } from "./evidence.ts";
 import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
 import { clearsThreshold, isDecisionEnabled } from "./decisions/policy.ts";
 import type {
@@ -233,6 +234,11 @@ type ValidateState = {
     location: string;
     title: string;
     body: string;
+    // BOOP-316: deterministic ground truth for this finding (code window,
+    // import context, identifier mentions, dependents). Absent when the
+    // extractor could not build a pack — the validator then judges from
+    // the finding text and expert digests, exactly as it did before.
+    groundTruth?: string;
   }>;
   evidence: Record<string, string>;
 };
@@ -240,18 +246,23 @@ type ValidateState = {
 function buildValidateState(
   findings: Finding[],
   evidence: Record<string, string>,
+  groundTruth: Map<string, string>,
 ): ValidateState {
   return {
-    findings: findings.slice(0, VALIDATE_MAX_FINDINGS).map((f) => ({
-      id: f.id,
-      expert: f.expert,
-      severity: f.severity,
-      location: f.path
-        ? `${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}`
-        : "(no location)",
-      title: f.title,
-      body: (f.body || "").slice(0, VALIDATE_MAX_BODY_CHARS),
-    })),
+    findings: findings.slice(0, VALIDATE_MAX_FINDINGS).map((f) => {
+      const extracted = groundTruth.get(f.id);
+      return {
+        id: f.id,
+        expert: f.expert,
+        severity: f.severity,
+        location: f.path
+          ? `${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}`
+          : "(no location)",
+        title: f.title,
+        body: (f.body || "").slice(0, VALIDATE_MAX_BODY_CHARS),
+        ...(extracted ? { groundTruth: extracted } : {}),
+      };
+    }),
     evidence,
   };
 }
@@ -282,7 +293,7 @@ function buildValidateQuestions(
     };
     questions[`e_${index}`] = {
       type: "noul",
-      instructions: `Is there enough evidence in \`evidence\` to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
+      instructions: `Is there enough evidence in \`evidence\` (the experts' tool results) or ${ref}.groundTruth (the code at the claimed line, its imports, identifier mentions, and dependents) to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
     };
   });
   return questions;
@@ -306,7 +317,11 @@ async function llmPass(
   // results when their stream digests are on disk.
   const experts = [...new Set(findings.map((f) => f.expert).filter(Boolean))];
   const evidence = await loadExpertEvidence(experts, deps);
-  const state = buildValidateState(findings, evidence);
+  // BOOP-316: hand the validator the code itself, not only the experts'
+  // prose. The extractor is bounded and best-effort; an empty map is the
+  // pre-ticket behaviour.
+  const groundTruth = await buildEvidencePack(findings, ctx, deps);
+  const state = buildValidateState(findings, evidence, groundTruth);
   if (state.findings.length === 0) return [];
 
   const decide = await resolveDecider(deps, {

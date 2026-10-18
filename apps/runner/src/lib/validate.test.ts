@@ -426,3 +426,60 @@ test("missing digests leave the evidence map empty without failing", async () =>
   assert.deepEqual(state.evidence, {});
   assert.equal(verdicts[0].verdict, "confirmed");
 });
+
+// --- BOOP-316: deterministic evidence pack ------------------------------
+
+test("the validator state carries the extracted ground truth for an anchored finding", async () => {
+  let state: {
+    findings?: Array<{ id: string; groundTruth?: string }>;
+  } = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    paths: { repoDir: "/work/repo" },
+    fs: {
+      readFile: async (p: string) => {
+        if (p.endsWith("src/handler.ts")) {
+          return "import { parsePayload } from './parse';\nexport function handleRequest(raw) {\n  return parsePayload(raw);\n}\n";
+        }
+        throw new Error("ENOENT");
+      },
+    },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args[0] === "diff" && args[1] === "--name-only") {
+        return { stdout: "src/handler.ts\n" };
+      }
+      if (args[0] === "grep" && args.includes("parsePayload")) {
+        return { stdout: "src/router.ts:9: parsePayload(body)\n" };
+      }
+      throw new Error("exit 1");
+    },
+    decide: async (req: { state: unknown }) => {
+      state = req.state as typeof state;
+      return answered([{}]);
+    },
+  };
+  await defaultValidateFindings(
+    [finding({ path: "src/handler.ts", line: 3, body: "`parsePayload` can throw." })],
+    baseCtx(),
+    deps,
+  );
+  const gt = state.findings?.[0]?.groundTruth ?? "";
+  assert.match(gt, /code at src\/handler\.ts:3/);
+  assert.match(gt, /mentions of `parsePayload`/);
+});
+
+test("a finding with no repo degrades to no groundTruth and still validates", async () => {
+  let state: { findings?: Array<{ id: string; groundTruth?: string }> } = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { state: unknown }) => {
+      state = req.state as typeof state;
+      return answered([{}]);
+    },
+  };
+  const verdicts = await defaultValidateFindings([finding()], baseCtx(), deps);
+  assert.equal(state.findings?.[0]?.groundTruth, undefined);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
