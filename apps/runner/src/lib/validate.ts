@@ -293,7 +293,7 @@ function buildValidateQuestions(
     };
     questions[`e_${index}`] = {
       type: "noul",
-      instructions: `Is there enough evidence in \`evidence\` (the experts' tool results) or ${ref}.groundTruth (the code at the claimed line, its imports, identifier mentions, and dependents) to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
+      instructions: `Is there enough evidence in \`evidence\` (the experts' tool results) or, when present, ${ref}.groundTruth (the code at the claimed line, its imports, identifier mentions, and dependents) to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
     };
   });
   return questions;
@@ -319,9 +319,13 @@ async function llmPass(
   const evidence = await loadExpertEvidence(experts, deps);
   // BOOP-316: hand the validator the code itself, not only the experts'
   // prose. The extractor is bounded and best-effort; an empty map is the
-  // pre-ticket behaviour.
-  const groundTruth = await buildEvidencePack(findings, ctx, deps);
-  const state = buildValidateState(findings, evidence, groundTruth);
+  // pre-ticket behaviour. Build only for the findings the request will
+  // carry — extracting packs for the findings past VALIDATE_MAX_FINDINGS
+  // is serial git work that is then discarded, and it divides the budget
+  // by a batch the validator never sees.
+  const batch = findings.slice(0, VALIDATE_MAX_FINDINGS);
+  const groundTruth = await buildEvidencePack(batch, ctx, deps);
+  const state = buildValidateState(batch, evidence, groundTruth);
   if (state.findings.length === 0) return [];
 
   const decide = await resolveDecider(deps, {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   EVIDENCE_MAX_CHARS,
+  EVIDENCE_TOTAL_CHARS,
   buildEvidencePack,
   extractIdentifiers,
 } from "./evidence.ts";
@@ -51,7 +52,11 @@ function deps(over: {
     },
     execFile: async (_cmd: string, args: string[]) => {
       const out = over.grep?.(args);
-      if (out == null) throw new Error("exit 1");
+      if (out == null) {
+        // `git grep` exits 1 on a genuine no-match. The extractor must
+        // read that as a real zero, not a degraded search.
+        throw Object.assign(new Error("exit 1"), { code: 1 });
+      }
       return { stdout: out };
     },
     paths: {
@@ -64,11 +69,14 @@ function deps(over: {
 }
 
 test("extractIdentifiers prefers backticked code and ignores prose words", () => {
+  // `payload` is only reachable through the backticked pass: the prose
+  // fallback deliberately ignores plain lowercase words. With the
+  // backticked loop deleted this list would be just handleRequest.
   const ids = extractIdentifiers(
-    "Unguarded `parsePayload` call",
-    "parsePayload is reached from handleRequest and returns a plain value.",
+    "Unguarded `payload` call",
+    "handleRequest is reached from a plain value.",
   );
-  assert.deepEqual(ids, ["parsePayload", "handleRequest"]);
+  assert.deepEqual(ids, ["payload", "handleRequest"]);
 });
 
 test("extractIdentifiers dedupes case-insensitively and caps the list", () => {
@@ -89,17 +97,25 @@ test("buildEvidencePack extracts the code window, imports, mentions and dependen
     "}",
     "",
   ].join("\n");
+  const greps: string[][] = [];
   const pack = await buildEvidencePack(
     [finding()],
     ctx,
     deps({
       files: { "src/handler.ts": source },
       grep: (args) => {
+        greps.push(args);
         if (args[0] === "grep" && args.includes("parsePayload")) {
-          return "src/router.ts:9:  parsePayload(body)\n";
+          return [
+            "src/handler.ts:4:   return parsePayload(raw);",
+            "src/router.ts:9:  parsePayload(body)",
+          ].join("\n");
         }
-        if (args[0] === "grep" && args.at(-1) === "src/handler") {
-          return "src/index.ts\n";
+        if (args[0] === "grep" && args.at(-1) === "handler.ts") {
+          return [
+            "docs/handler.md:1: handler notes",
+            'src/index.ts:2: import { h } from "./handler.ts"',
+          ].join("\n");
         }
         return null;
       },
@@ -110,9 +126,13 @@ test("buildEvidencePack extracts the code window, imports, mentions and dependen
   assert.match(text, /^\s+4 \|   return parsePayload\(raw\)/m);
   assert.match(text, /imports in src\/handler\.ts\nimport \{ parsePayload \}/);
   assert.match(text, /mentions of `parsePayload`\nsrc\/router\.ts:9:/);
-  assert.match(text, /dependents of src\/handler\.ts\nsrc\/index\.ts/);
-  // The finding's own file never appears as its own dependent/mention.
-  assert.doesNotMatch(text, /src\/handler\.ts:3:.*parsePayload\(raw\)/);
+  // The grep hit inside the finding's own file is dropped (the code
+  // window already carries it).
+  assert.doesNotMatch(text, /src\/handler\.ts:4:/);
+  // Dependents rank the import-looking hit first, and the bare stem is
+  // never a search candidate (it buries the real importer in noise).
+  assert.match(text, /dependents of src\/handler\.ts\nsrc\/index\.ts\ndocs\/handler\.md/);
+  assert.equal(greps.some((a) => a.at(-1) === "handler"), false);
 });
 
 test("buildEvidencePack skips findings without a usable anchor", async () => {
@@ -168,4 +188,53 @@ test("one unreadable finding does not erase another finding's pack", async () =>
   // not a silent absence; the other finding still gets its pack.
   assert.match(pack.get("broken") ?? "", /could not be read/);
   assert.match(pack.get("ok") ?? "", /code at src\/handler\.ts:3/);
+});
+
+test("the batch budget holds for a 40-finding run", async () => {
+  const long = "x".repeat(190);
+  const findings = Array.from({ length: 40 }, (_, i) =>
+    finding({ id: `F-${i}`, body: "`parsePayload` `handleRequest`" }),
+  );
+  const pack = await buildEvidencePack(
+    findings,
+    ctx,
+    deps({
+      files: { "src/handler.ts": "const x = 1;\n" },
+      grep: () =>
+        Array.from({ length: 4 }, (_, i) => `src/a${i}.ts:1: ${long}`).join("\n"),
+    }),
+  );
+  const total = [...pack.values()].reduce((n, text) => n + text.length, 0);
+  assert.ok(
+    total <= EVIDENCE_TOTAL_CHARS,
+    `batch packs = ${total} chars, want <= ${EVIDENCE_TOTAL_CHARS}`,
+  );
+});
+
+test("a failed grep is marked unknown, not reported as no mentions", async () => {
+  const pack = await buildEvidencePack(
+    [finding()],
+    ctx,
+    deps({
+      files: { "src/handler.ts": "const x = 1;\n" },
+      grep: () => {
+        throw Object.assign(new Error("timeout"), { code: 2 });
+      },
+    }),
+  );
+  assert.match(
+    pack.get("B-1") ?? "",
+    /mentions of `parsePayload`\n\(grep failed; treat as unknown, not absent\)/,
+  );
+});
+
+test("a denied path contributes no file content", async () => {
+  const pack = await buildEvidencePack(
+    [finding({ path: ".boop/setup.yaml", line: 1 })],
+    ctx,
+    deps({ files: { ".boop/setup.yaml": "secret: value\n" }, grep: () => null }),
+  );
+  const text = pack.get("B-1") ?? "";
+  assert.match(text, /read deny list; code window omitted/);
+  assert.doesNotMatch(text, /secret: value/);
 });

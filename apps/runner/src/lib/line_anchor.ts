@@ -445,9 +445,12 @@ function resolveInsideRepo(repoDir: string, p: string): string {
 
 // readRepoFileText reads a repo-relative path for the resolver,
 // returning null on any error (a missing file just means "no content
-// fallback"). The path is guarded before the read; the setup manifest
-// denylist is not re-applied here because the resolver never serves
-// file content to the model — it only compares it internally.
+// fallback"). The path is guarded before the read. This helper only
+// reads; it does not apply the setup-manifest denylist, so a caller
+// that puts the bytes in front of a model owns that check. The line
+// resolver does not serve content (§ only compares it), and BOOP-316's
+// evidence pack does serve it — so `evidence.ts` applies
+// `isSetupManifestPath` before calling this.
 export async function readRepoFileText(
   fs: FsLike,
   repoDir: string,

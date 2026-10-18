@@ -24,6 +24,7 @@
 import path from "node:path";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { readRepoFileText } from "./line_anchor.ts";
+import { isSetupManifestPath } from "./setup.ts";
 
 /** Hard cap on one finding's pack. */
 export const EVIDENCE_MAX_CHARS = 4_000;
@@ -76,24 +77,40 @@ export async function buildEvidencePack(
   const repoDir = deps.paths?.repoDir;
   if (!repoDir || typeof deps.fs?.readFile !== "function") return out;
 
-  // Equal share of the batch budget, with a floor so a many-finding
-  // run still gives each finding something. The per-finding cap wins
-  // when the share is larger.
-  const share = Math.max(
-    600,
-    Math.min(
-      EVIDENCE_MAX_CHARS,
-      Math.floor(EVIDENCE_TOTAL_CHARS / Math.max(1, findings.length)),
-    ),
+  // The batch budget is a hard cap. Each finding gets a share of what
+  // is left, so 40 findings cost at most EVIDENCE_TOTAL_CHARS total;
+  // an earlier short pack leaves more for the rest. The per-finding
+  // cap wins when the share is larger.
+  let remaining = EVIDENCE_TOTAL_CHARS;
+  const eligible = findings.filter(
+    (f) =>
+      f?.id &&
+      typeof f.path === "string" &&
+      f.path !== "" &&
+      Number.isInteger(f.line) &&
+      (f.line ?? 0) > 0,
   );
-
-  for (const f of findings) {
-    if (!f?.id) continue;
-    if (typeof f.path !== "string" || f.path === "") continue;
-    if (!Number.isInteger(f.line) || (f.line ?? 0) <= 0) continue;
+  for (let i = 0; i < eligible.length; i++) {
+    const f = eligible[i] as Finding;
+    const left = eligible.length - i;
+    const share = Math.min(
+      EVIDENCE_MAX_CHARS,
+      Math.max(0, Math.floor(remaining / Math.max(1, left))),
+    );
+    if (share === 0) {
+      // The budget is spent. Absence is the documented degrade path;
+      // emitting a zero-length pack would be worse than none.
+      deps.log?.("evidence", "batch budget exhausted; remaining findings have no pack", {
+        skipped: left,
+      });
+      break;
+    }
     try {
       const text = await evidenceForFinding(f, repoDir, deps, share);
-      if (text.trim()) out.set(f.id, text);
+      if (text.trim()) {
+        out.set(f.id, text);
+        remaining = Math.max(0, remaining - text.length);
+      }
     } catch (err) {
       // One unreadable finding must not erase the others' packs.
       deps.log?.("evidence", "extraction failed; validator runs without a pack", {
@@ -114,10 +131,19 @@ async function evidenceForFinding(
 ): Promise<string> {
   const filePath = f.path as string;
   const line = f.line as number;
-  const source = await readRepoFileText(deps.fs, repoDir, filePath);
+  // The evidence pack is served to the validator, so it must honour the
+  // same read denylist the LLM's read_file tool does (setup manifest,
+  // CodeGraph internals). The grep sections still run — a mention is a
+  // file name and a line, not the denied content.
+  const denied = isSetupManifestPath(path.resolve(repoDir, filePath), repoDir);
+  const source = denied ? null : await readRepoFileText(deps.fs, repoDir, filePath);
   const sections: string[] = [];
 
-  if (source == null) {
+  if (denied) {
+    sections.push(
+      `code at ${filePath}:${line}\n(file is on the read deny list; code window omitted)`,
+    );
+  } else if (source == null) {
     sections.push(`code at ${filePath}:${line}\n(file could not be read at HEAD)`);
   } else {
     if (source.length > EVIDENCE_MAX_FILE_BYTES) {
@@ -134,14 +160,25 @@ async function evidenceForFinding(
   const identifiers = extractIdentifiers(f.title, f.body);
   for (const ident of identifiers) {
     const mentions = await grepMentions(repoDir, ident, filePath, deps);
-    if (mentions.length > 0) {
-      sections.push(`mentions of \`${ident}\`\n${mentions.join("\n")}`);
+    if (mentions.failed) {
+      // A timeout or maxBuffer overflow is not "this identifier has no
+      // mentions". Mark it so the validator cannot read a degraded grep
+      // as a proved absence.
+      sections.push(
+        `mentions of \`${ident}\`\n(grep failed; treat as unknown, not absent)`,
+      );
+    } else if (mentions.lines.length > 0) {
+      sections.push(`mentions of \`${ident}\`\n${mentions.lines.join("\n")}`);
     }
   }
 
   const dependents = await findDependents(repoDir, filePath, deps);
-  if (dependents.length > 0) {
-    sections.push(`dependents of ${filePath}\n${dependents.join("\n")}`);
+  if (dependents.failed && dependents.files.length === 0) {
+    sections.push(
+      `dependents of ${filePath}\n(dependent search failed; treat as unknown, not absent)`,
+    );
+  } else if (dependents.files.length > 0) {
+    sections.push(`dependents of ${filePath}\n${dependents.files.join("\n")}`);
   }
 
   return clamp(sections.join("\n\n"), maxChars);
@@ -220,75 +257,94 @@ export function extractIdentifiers(
   return out;
 }
 
+type Mentions = { lines: string[]; failed: boolean };
+type Dependents = { files: string[]; failed: boolean };
+
+// `git grep` exits 1 when it simply finds nothing. That is a real zero,
+// not a degraded extraction; anything else (timeout, maxBuffer, spawn
+// failure) is unknown and must say so.
+function isNoMatch(err: unknown): boolean {
+  const code = (err as { code?: number | string } | null)?.code;
+  return code === 1 || code === "1";
+}
+
 // grepMentions finds the identifier's uses, skipping the finding's own
-// file (the code window already covers it). `git grep` exits 1 on no
-// match, which the exec wrapper surfaces as a rejection — a no-match
-// is not an error worth logging at warn level.
+// file (the code window already covers it).
 async function grepMentions(
   repoDir: string,
   ident: string,
   ownPath: string,
   deps: EvidenceDeps,
-): Promise<string[]> {
-  if (typeof deps.execFile !== "function") return [];
+): Promise<Mentions> {
+  if (typeof deps.execFile !== "function") return { lines: [], failed: true };
   try {
     const { stdout } = await deps.execFile(
       "git",
       ["grep", "-n", "-F", "-e", ident],
       { cwd: repoDir, maxBuffer: 256_000, timeout: 10_000 },
     );
-    const out: string[] = [];
+    const lines: string[] = [];
     for (const raw of String(stdout ?? "").split("\n")) {
       if (!raw.trim()) continue;
       const parsed = /^([^:]+):(\d+):(.*)$/.exec(raw);
       if (!parsed) continue;
       const file = parsed[1] ?? "";
       if (!file || file === ownPath) continue;
-      out.push(`${file}:${parsed[2]}: ${(parsed[3] ?? "").trim().slice(0, 200)}`);
-      if (out.length >= EVIDENCE_MAX_MENTIONS) break;
+      lines.push(`${file}:${parsed[2]}: ${(parsed[3] ?? "").trim().slice(0, 200)}`);
+      if (lines.length >= EVIDENCE_MAX_MENTIONS) break;
     }
-    return out;
-  } catch {
-    return [];
+    return { lines, failed: false };
+  } catch (err) {
+    return { lines: [], failed: !isNoMatch(err) };
   }
 }
 
 // findDependents answers "what reaches this file?" without an AST: the
-// import path (extension stripped) first, then the stem. Both are
-// capped and best-effort; a common stem produces noise, so the stem is
-// only tried when it is long enough to be discriminating.
+// basename with its extension is what a relative import names, and the
+// full path without its extension is what a package-style import names.
+// The bare stem is deliberately NOT a candidate: a common English word
+// (`evidence`, `handler`) matches half the repo and buries the real
+// importer. Hits are ranked so an import-looking line leads the list.
 async function findDependents(
   repoDir: string,
   filePath: string,
   deps: EvidenceDeps,
-): Promise<string[]> {
-  if (typeof deps.execFile !== "function") return [];
+): Promise<Dependents> {
+  if (typeof deps.execFile !== "function") return { files: [], failed: true };
+  const basename = path.basename(filePath);
   const withoutExt = filePath.replace(/\.[A-Za-z0-9]+$/, "");
-  const stem = path.basename(withoutExt);
-  const candidates = [withoutExt];
-  if (stem.length >= 4 && stem !== withoutExt) candidates.push(stem);
-  const seen = new Set<string>();
-  const out: string[] = [];
+  const candidates = [basename];
+  if (withoutExt !== basename) candidates.push(withoutExt);
+  const ranked = new Map<string, boolean>();
+  let failed = false;
   for (const needle of candidates) {
     try {
       const { stdout } = await deps.execFile(
         "git",
-        ["grep", "-l", "-F", "-e", needle],
+        ["grep", "-n", "-F", "-e", needle],
         { cwd: repoDir, maxBuffer: 256_000, timeout: 10_000 },
       );
       for (const raw of String(stdout ?? "").split("\n")) {
-        const file = raw.trim();
-        if (!file || file === filePath || seen.has(file)) continue;
-        seen.add(file);
-        out.push(file);
-        if (out.length >= EVIDENCE_MAX_DEPENDENTS) return out;
+        const parsed = /^([^:]+):(\d+):(.*)$/.exec(raw);
+        if (!parsed) continue;
+        const file = parsed[1] ?? "";
+        if (!file || file === filePath) continue;
+        const importLike = IMPORT_LINE.test(parsed[3] ?? "");
+        ranked.set(file, (ranked.get(file) ?? false) || importLike);
       }
-    } catch {
-      // no match for this candidate; try the next
+    } catch (err) {
+      if (!isNoMatch(err)) failed = true;
     }
   }
-  return out;
+  const files = [...ranked.entries()]
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, EVIDENCE_MAX_DEPENDENTS)
+    .map(([file]) => file);
+  return { files, failed };
 }
+
+const IMPORT_LINE =
+  /(^\s*(import|from|require|use|using|#include|package)\b)|(\bfrom\s+['"])|(require\s*\()/i;
 
 function clamp(text: string, max: number): string {
   if (text.length <= max) return text;
