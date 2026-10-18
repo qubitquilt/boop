@@ -164,7 +164,21 @@ Scenario("the artifacts tab lists the upload from the run", async ({ I }) => {
 Scenario("the feedback tab records a rating", async ({ I }) => {
   await openTenant(I, { path: "/runs/run-99?tab=feedback" });
   I.waitForElement('[data-testid="feedback-form"]', 20);
-  I.click({ role: "button", name: "Rate 4", exact: true });
+  await I.usePlaywrightTo("rate the review", async ({ page }) => {
+    const submit = page.getByRole("button", { name: "Submit feedback", exact: true });
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      await page
+        .getByRole("button", { name: "Rate 4", exact: true })
+        .click({ timeout: 3000 })
+        .catch(() => {});
+      if (!(await submit.isDisabled())) return;
+      if (Date.now() > deadline) {
+        throw new Error("feedback submit stayed disabled after rating");
+      }
+      await page.waitForTimeout(150);
+    }
+  });
   I.fillField('textarea[placeholder="What could be better?"]', "useful finding");
   I.click({ role: "button", name: "Submit feedback", exact: true });
   await seeTextLoose(I, "Feedback recorded — thank you.");

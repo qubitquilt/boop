@@ -54,6 +54,9 @@ Scenario("the tenant select narrows server-side", async ({ I }) => {
 Scenario("the owner and repo fields narrow to the legacy run", async ({ I }) => {
   await openAdmin(I, "/runs");
   I.waitForText("qubitquilt/boop#357", 20);
+  await I.usePlaywrightTo("let the runs filters hydrate", async ({ page }) => {
+    await page.waitForTimeout(1000);
+  });
 
   I.fillField('input[name="owner"]', "higharc");
   I.fillField('input[name="repo"]', "product");
@@ -240,7 +243,8 @@ Scenario("a missing tenant renders the load error, not a blank page", async ({ I
   await openAdmin(I, "/tenants/nope");
   await seeTextLoose(I, "Failed to load");
   I.see("nope");
-  I.seeNoConsoleErrors();
+  // The missing tenant's tab fetches 404 by design; the load error is the assertion.
+  I.seeNoConsoleErrors("Failed to load resource.*404");
 });
 
 Feature("Admin settings index");

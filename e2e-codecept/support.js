@@ -112,16 +112,25 @@ export async function gotoTolerant(I, url) {
   });
 }
 
+/** Give the client bundle a moment to hydrate after the navigation. */
+async function settleHydration(I, surface) {
+  await I.usePlaywrightTo(`let the ${surface} page hydrate`, async ({ page }) => {
+    await page.waitForTimeout(500);
+  });
+}
+
 /** Mint an admin session and land on `path` (default the app root). */
 export async function openAdmin(I, path = "/") {
   await signInAdmin(I);
   await gotoTolerant(I, `${SURFACES.admin}${path}`);
+  await settleHydration(I, "admin");
 }
 
 /** Mint a tenant session for `slug` and land under `/t/<slug>`. */
 export async function openTenant(I, { slug = "acme", path = "/home" } = {}) {
   await signInTenant(I, slug);
   await gotoTolerant(I, `${SURFACES.tenant}/t/${slug}${path}`);
+  await settleHydration(I, "tenant");
 }
 
 /** Assert the current URL pathname matches a regex. */
