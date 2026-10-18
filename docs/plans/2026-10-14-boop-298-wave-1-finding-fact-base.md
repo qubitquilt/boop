@@ -1,12 +1,16 @@
-# Wave 1 — finding fact-base (BOOP-298 · 456 · 441 · 457 · 450)
+# Wave 1 — finding fact-base (BOOP-298 · 316 · 301 · 317 · 310)
 
 > The first implementation wave of epic BOOP-296. It makes every
 > finding **evidence-backed** and **identity-persistent**, because the
 > memory and learning work in later waves keys off a stable finding.
 
-Status: **draft plan.** Authored 2026-10-14 (UTC). Covers BOOP-298,
-BOOP-316, BOOP-301, BOOP-317, and BOOP-310. The selection rationale is
-in [../competitive-landscape.md](../competitive-landscape.md); the wave
+Status: **in progress.** Authored 2026-10-14 (UTC). Covers BOOP-298,
+BOOP-316, BOOP-301, BOOP-317, and BOOP-310. BOOP-298 landed in #480.
+The remaining tickets are stacked in #564 (316) → #565 (301) → #566
+(317 + 310). Open before merge: the smoke matrix under Verification,
+the adversary cost check, and the hidden-trap split in BOOP-380. The
+selection rationale is in
+[../competitive-landscape.md](../competitive-landscape.md); the wave
 ordering is in
 [./2026-10-14-boop-296-competitive-adoption-plan.md](./2026-10-14-boop-296-competitive-adoption-plan.md).
 
@@ -88,11 +92,14 @@ revised`), grounded in the experts' stream digests (up to 3 × 2 KB).
 
 5. **Adversary is a separate, independent pass (BOOP-317).** A new
    sub-stage after meta-review issues a skeptical challenge per finding:
-   it drops challenged findings with a recorded reason and can add
-   "hidden trap" findings. Skepticism rises when the PR looks
-   AI-generated (co-author markers). Fail-open, behind its own env
-   switch like `BOOP_VALIDATE_ENABLED`. _Rationale:_ a second opinion
-   from a distinct prompt catches what the first pass rationalises away.
+   it drops or downgrades challenged findings with a recorded reason.
+   Skepticism rises when the PR looks AI-generated (co-author markers).
+   Fail-open, behind its own env switch like `BOOP_VALIDATE_ENABLED`.
+   _Rationale:_ a second opinion from a distinct prompt catches what the
+   first pass rationalises away. Hidden-trap generation is split to
+   BOOP-380: the Decisions API returns choice/noul/score only, so it
+   cannot emit a new free-text claim. BOOP-317's exit criterion is
+   drop/downgrade, AI skepticism, and fail-open.
 
 6. **Conservative framing (BOOP-310).** Sharpen the challenge and
    adversary prompts with the asymmetric cost ("keeping a wrong comment
@@ -106,23 +113,27 @@ Three pull requests; each lands and validates before the next.
 
 | PR  | Tickets            | Order inside the PR                                                                                                        |
 | --- | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| 1   | BOOP-298, BOOP-316 | `parser.ts` snippet capture → `resolveLine` matcher → `evidence.ts` → validator input wiring                               |
+| 1   | BOOP-316           | `evidence.ts` → validator input wiring. BOOP-298's parser capture and line matcher are already on `main` (#480).           |
 | 2   | BOOP-301           | line-independent key → `pr_findings` migration → `markers.ts` config fingerprint → fail-closed gate in `prior_findings.ts` |
 | 3   | BOOP-317, BOOP-310 | `adversary.ts` → new `workflow.ts` sub-stage → prompt framing                                                              |
 
-**Rationale.** 438 is the substrate every other ticket reads. 456 needs
-the snippet before it can extract code at the line. 441's key needs the
-snippet to normalise. 457 consumes the evidence pack. 450 sharpens the
-prompts 456 and 457 just added, so it goes last.
+Current stack: #564 (316) → #565 (301) → #566 (317 + 310). The base
+branches enforce the landing order.
+
+**Rationale.** 298 is the substrate every other ticket reads. 316 needs
+the snippet before it can extract code at the line. 301's key needs the
+snippet to normalise. 317 consumes the evidence pack. 310 sharpens the
+prompts 316 and 317 just added, so it goes last.
 
 ## Verification
 
 Run only what the change needs, and report exactly what ran.
 
 ```sh
-make -C apps/runner test              # unit + node parity
+make -C apps/runner test              # unit suite (bun; CI equivalent)
+make -C apps/runner test-node         # node parity (separate target)
 pnpm typecheck && pnpm lint           # workspace TS
-make -C apps/receiver test && make -C apps/receiver vet   # PR 2
+make -C apps/receiver test && make -C apps/receiver vet   # PR 2 and PR 3
 make -C apps/receiver api-drift       # if an endpoint or type moves
 ```
 
@@ -130,24 +141,52 @@ Required new tests: the line matcher (indentation, markers, a moved
 line, a snippet that is not in the diff); evidence extraction caps; key
 normalisation (a finding that moves still matches); the checkpoint gate
 (base-changed, not-ancestor, config-changed all review full); the
-adversary drop path.
+adversary drop path; and the adversary verdict/reason round-trip through
+migration v38.
 
-**Live smoke (do not skip):** a scratch PR with a finding whose anchor
-moved, confirming the inline posts at the resolved line and never at a
-fabricated one. Static checks do not prove webhook, auth, or Job
-behavior; say so rather than implying coverage.
+### Live smoke matrix (do not skip)
+
+Run the full stack (#564 → #565 → #566) on a scratch PR after deploying
+it to a review environment. Record the PR number, head SHA, and the
+result of each item.
+
+- [ ] **Moved anchor.** A finding whose snippet moved down the file
+      posts at the resolved line, never at the old line or a guessed one.
+- [ ] **Unanchorable snippet.** A snippet not present in the diff posts
+      summary-only with line `0`; no inline is invented.
+- [ ] **First review.** A first review runs full; the checkpoint gate
+      does not narrow.
+- [ ] **Safe re-review.** A new commit whose previous head is an
+      ancestor, with the same base and config, narrows to the delta.
+- [ ] **Unsafe re-review.** A force-push, a base-ref change, a
+      base-commit move, and a config change each review full.
+- [ ] **Adversary drop.** A challenged finding is dropped or downgraded
+      with the reason recorded; a kept finding is still posted.
+- [ ] **Adversary failure.** A failed adversary request keeps every
+      finding and records `ran: false`.
+- [ ] **Evidence pack.** A finding with a real repo path gets code,
+      imports, mentions, and dependents; a denied setup manifest is not
+      served to the model.
+- [ ] **Cost.** The adversary's per-run cost is visible on `/api/stats`
+      and stays within the intended envelope.
+
+Static checks do not prove webhook, auth, or Job behavior; say so rather
+than implying coverage.
 
 ## Risks and rollout
 
-- **Output-contract change (438).** Models vary in snippet fidelity.
+- **Output-contract change (298).** Models vary in snippet fidelity.
   Keep the legacy line-number path accepted; treat a missing snippet as
   the legacy case.
-- **Fingerprint migration (441).** Additive only; landed `pr_findings`
+- **Fingerprint migration (301).** Additive only; landed `pr_findings`
   rows keep their old key and are re-keyed lazily. Additive migration,
   never an edit to a landed migration.
-- **Adversary cost and latency (457).** Bounded passes, fail-open,
+- **Adversary cost and latency (317).** Bounded passes, fail-open,
   behind an env switch default-on like the validator; confirm per-run
   cost on `/api/stats` after it lands.
-- **Live platform.** Land PR 1 and PR 2 behind their switches, validate
-  on a scratch PR, and watch the dashboard's drift and cost panels
-  before enabling fleet-wide.
+- **Live platform.** PR 1 rides the existing validator switch
+  (`BOOP_VALIDATE_ENABLED` / the verdict decision switch). PR 2 has no
+  dedicated switch today; a bad checkpoint is rolled back by revert.
+  Decide whether to add `BOOP_CHECKPOINT_ENABLED` before landing.
+  Validate with the smoke matrix above, and watch the dashboard's drift
+  and cost panels before enabling fleet-wide.
