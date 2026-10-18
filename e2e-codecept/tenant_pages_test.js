@@ -164,24 +164,48 @@ Scenario("the artifacts tab lists the upload from the run", async ({ I }) => {
 Scenario("the feedback tab records a rating", async ({ I }) => {
   await openTenant(I, { path: "/runs/run-99?tab=feedback" });
   I.waitForElement('[data-testid="feedback-form"]', 20);
+
+  let lastErr = null;
   await I.usePlaywrightTo("rate the review", async ({ page }) => {
     const submit = page.getByRole("button", { name: "Submit feedback", exact: true });
     const deadline = Date.now() + 15000;
     for (;;) {
-      await page
-        .getByRole("button", { name: "Rate 4", exact: true })
-        .click({ timeout: 3000 })
-        .catch(() => {});
+      try {
+        await page.getByRole("button", { name: "Rate 4", exact: true }).click({ timeout: 3000 });
+      } catch (err) {
+        lastErr = err;
+      }
       if (!(await submit.isDisabled())) return;
       if (Date.now() > deadline) {
-        throw new Error("feedback submit stayed disabled after rating");
+        throw new Error(
+          `feedback submit stayed disabled after rating${lastErr ? `: ${lastErr.message}` : ""}`,
+        );
       }
       await page.waitForTimeout(150);
     }
   });
+
+  let posted = null;
+  I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
+    if (route.request().method() === "POST") {
+      posted = route.request().postDataJSON();
+    }
+    route.continue();
+  });
+
   I.fillField('textarea[placeholder="What could be better?"]', "useful finding");
   I.click({ role: "button", name: "Submit feedback", exact: true });
   await seeTextLoose(I, "Feedback recorded — thank you.");
+  await I.usePlaywrightTo("wait for the feedback POST", async () => {
+    const deadline = Date.now() + 10000;
+    while (!posted && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (!posted) throw new Error("feedback POST was not sent");
+  });
+  if (posted.rating !== 4) {
+    throw new Error(`feedback rating is ${posted.rating}, want 4`);
+  }
   I.seeNoConsoleErrors();
 });
 

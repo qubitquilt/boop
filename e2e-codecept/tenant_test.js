@@ -1,4 +1,4 @@
-import { clickUntilUrl, openTenant, seeElementLoose, seeTextLoose, seeUrl, SURFACES, VIEWPORTS } from "./support.js";
+import { clickUntilUrl, dontSeeTextLoose, openTenant, seeElementWithin, seeTextLoose, seeUrl, SURFACES, VIEWPORTS } from "./support.js";
 
 /**
  * The authenticated tenant console — a port of e2e/30-tenant.spec.ts.
@@ -20,7 +20,7 @@ Scenario("/t/* bounces to login without a session", async ({ I }) => {
 Scenario("a minted session gets through the gate", async ({ I }) => {
   await openTenant(I);
   await seeUrl(I, /^\/t\/acme\/home$/);
-  await seeElementLoose(I, "[data-boop-shell]");
+  await seeElementWithin(I, "[data-boop-shell]");
 });
 
 Feature("Tenant shell");
@@ -87,13 +87,11 @@ Feature("Runs index");
 
 Scenario("a run row renders with its cost and duration, no model column", async ({ I }) => {
   await openTenant(I, { path: "/home" });
-  await seeElementLoose(I, '[data-boop-shell] a[href="/t/acme/runs/run-99"]');
+  await seeElementWithin(I, '[data-boop-shell] a[href="/t/acme/runs/run-99"]');
   await seeTextLoose(I, "qubitquilt/boop#357");
   await seeTextLoose(I, "$0.42");
-  await I.usePlaywrightTo("the home recent-runs table has no model column", async ({ page }) => {
-    if ((await page.getByText("claude-3-opus").count()) > 0) {
-      throw new Error("model column rendered");
-    }
+  await dontSeeTextLoose(I, "claude-3-opus", {
+    within: '[data-testid="home-recent-runs"]',
   });
   await seeTextLoose(I, "5m 0s");
 });

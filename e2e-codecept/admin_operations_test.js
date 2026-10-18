@@ -1,4 +1,4 @@
-import { clickUntilUrl, openAdmin, seeElementLoose, seeTextLoose } from "./support.js";
+import { clickUntilUrl, openAdmin, pauseForHydration, seeElementWithin, seeTextLoose } from "./support.js";
 
 /**
  * Admin interactions the page-render sweep does not reach: the runs
@@ -41,6 +41,7 @@ Scenario("the status pill pushes the query and narrows the list", async ({ I }) 
 Scenario("the tenant select narrows server-side", async ({ I }) => {
   await openAdmin(I, "/runs");
   I.waitForText("qubitquilt/boop#357", 20);
+  await pauseForHydration(I, "runs filters", 500);
 
   I.selectOption('select[name="tenant"]', "acme");
   I.click({ role: "button", name: "Filter", exact: true });
@@ -54,9 +55,7 @@ Scenario("the tenant select narrows server-side", async ({ I }) => {
 Scenario("the owner and repo fields narrow to the legacy run", async ({ I }) => {
   await openAdmin(I, "/runs");
   I.waitForText("qubitquilt/boop#357", 20);
-  await I.usePlaywrightTo("let the runs filters hydrate", async ({ page }) => {
-    await page.waitForTimeout(1000);
-  });
+  await pauseForHydration(I, "runs filters", 500);
 
   I.fillField('input[name="owner"]', "higharc");
   I.fillField('input[name="repo"]', "product");
@@ -240,10 +239,23 @@ Scenario("the secrets, billing, runs, and reports tabs render their slices", asy
 });
 
 Scenario("a missing tenant renders the load error, not a blank page", async ({ I }) => {
+  const misses = new Set();
+  await I.usePlaywrightTo("watch the missing-tenant 404s", async ({ page }) => {
+    page.on("response", (res) => {
+      if (res.status() === 404) misses.add(new URL(res.url()).pathname);
+    });
+  });
   await openAdmin(I, "/tenants/nope");
   await seeTextLoose(I, "Failed to load");
   I.see("nope");
-  // The missing tenant's tab fetches 404 by design; the load error is the assertion.
+  await I.usePlaywrightTo("only the missing tenant endpoints 404", async () => {
+    for (const path of misses) {
+      if (!path.startsWith("/api/admin/tenants/nope")) {
+        throw new Error(`unexpected 404: ${path}`);
+      }
+    }
+  });
+  // The tab fetches 404 by design; the path assertion above scopes them.
   I.seeNoConsoleErrors("Failed to load resource.*404");
 });
 
@@ -259,7 +271,7 @@ Scenario("the settings index links to every platform surface", async ({ I }) => 
     "/settings/persona-preview",
     "/retrospectives",
   ]) {
-    await seeElementLoose(I, `a[href="${href}"]`);
+    await seeElementWithin(I, `a[href="${href}"]`);
   }
 
   await clickUntilUrl(

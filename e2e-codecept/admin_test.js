@@ -2,7 +2,7 @@ import {
   clickUntilSelected,
   clickUntilUrl,
   openAdmin,
-  seeElementLoose,
+  seeElementWithin,
   seeTextLoose,
   seeUrl,
   SURFACES,
@@ -97,10 +97,20 @@ Feature("Admin runs surface");
 
 Scenario("the global list renders rows from two tenants plus a legacy run", async ({ I }) => {
   await openAdmin(I, "/runs");
-  await seeElementLoose(I, '[data-testid="runs-filters"]');
+  await seeElementWithin(I, '[data-testid="runs-filters"]');
   await seeTextLoose(I, "qubitquilt/boop#357");
   await seeTextLoose(I, "higharc/product#23929");
-  await seeTextLoose(I, "legacy");
+  await I.usePlaywrightTo("the runs table shows both tenants", async ({ page }) => {
+    const rows = page.getByRole("row");
+    const acme = rows.filter({ hasText: "qubitquilt/boop#357" });
+    const legacy = rows.filter({ hasText: "higharc/product#23929" });
+    if ((await acme.getByText("acme", { exact: true }).count()) !== 1) {
+      throw new Error("acme tenant cell missing");
+    }
+    if ((await legacy.getByText("legacy", { exact: true }).count()) !== 1) {
+      throw new Error("legacy tenant cell missing");
+    }
+  });
   I.seeNoConsoleErrors();
 });
 

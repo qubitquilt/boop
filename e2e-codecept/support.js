@@ -112,25 +112,36 @@ export async function gotoTolerant(I, url) {
   });
 }
 
-/** Give the client bundle a moment to hydrate after the navigation. */
-async function settleHydration(I, surface) {
-  await I.usePlaywrightTo(`let the ${surface} page hydrate`, async ({ page }) => {
-    await page.waitForTimeout(500);
+/**
+ * Pause for a fixed budget after a navigation. This is not a
+ * condition: the dev server can stream SSR before the client bundle
+ * hydrates, and no stable public marker says when hydration finished.
+ * It cannot fail; a scenario that proves interactivity another way can
+ * pass `pauseMs: 0`, and one that needs longer can pass a larger
+ * budget.
+ */
+export async function pauseForHydration(I, surface, ms = 500) {
+  if (ms <= 0) return;
+  await I.usePlaywrightTo(`pause ${ms}ms for ${surface} hydration`, async ({ page }) => {
+    await page.waitForTimeout(ms);
   });
 }
 
 /** Mint an admin session and land on `path` (default the app root). */
-export async function openAdmin(I, path = "/") {
+export async function openAdmin(I, path = "/", { pauseMs = 500 } = {}) {
   await signInAdmin(I);
   await gotoTolerant(I, `${SURFACES.admin}${path}`);
-  await settleHydration(I, "admin");
+  await pauseForHydration(I, "admin", pauseMs);
 }
 
 /** Mint a tenant session for `slug` and land under `/t/<slug>`. */
-export async function openTenant(I, { slug = "acme", path = "/home" } = {}) {
+export async function openTenant(
+  I,
+  { slug = "acme", path = "/home", pauseMs = 500 } = {},
+) {
   await signInTenant(I, slug);
   await gotoTolerant(I, `${SURFACES.tenant}/t/${slug}${path}`);
-  await settleHydration(I, "tenant");
+  await pauseForHydration(I, "tenant", pauseMs);
 }
 
 /** Assert the current URL pathname matches a regex. */
@@ -248,25 +259,53 @@ export async function seeTextLoose(I, text, timeoutMs = 15000) {
   await I.usePlaywrightTo(`see text "${text}"`, async ({ page }) => {
     try {
       await page.getByText(text, { exact: false }).first().waitFor({ timeout: timeoutMs });
-    } catch {
-      throw new Error(`text not found: ${text}`);
+    } catch (err) {
+      if (!/Timeout/i.test(String(err?.message ?? err))) throw err;
+      throw new Error(`text not found within ${timeoutMs}ms: ${text}`);
     }
   });
 }
 
 /**
- * Wait for an element to be visible, up to 15s. CodeceptJS's
+ * Wait for an element to become visible, up to 15s. CodeceptJS's
  * `seeElement` uses a one-second check; Next's dev server can still be
  * streaming a cold route at that point even though the screenshot a
- * moment later shows the page. Use this for SSR elements asserted right
- * after a navigation.
+ * moment later shows the page.
+ *
+ * Use this for SSR content asserted immediately after navigation.
+ * `I.seeElement` stays correct for an element already proven on screen
+ * by a preceding wait, or one that only exists after a client action.
  */
-export async function seeElementLoose(I, selector, timeoutMs = 15000) {
-  await I.usePlaywrightTo(`see element ${selector}`, async ({ page }) => {
+export async function seeElementWithin(I, selector, { timeoutMs = 15000 } = {}) {
+  await I.usePlaywrightTo(`wait for element ${selector} to be visible (${timeoutMs}ms)`, async ({ page }) => {
     try {
       await page.locator(selector).first().waitFor({ state: "visible", timeout: timeoutMs });
-    } catch {
-      throw new Error(`element not visible: ${selector}`);
+    } catch (err) {
+      if (!/Timeout/i.test(String(err?.message ?? err))) throw err;
+      throw new Error(`element not visible or absent within ${timeoutMs}ms: ${selector}`);
+    }
+  });
+}
+
+/**
+ * Assert text is absent from a scope for a settle window. A one-shot
+ * `dontSee` can pass before a late client render; this polls the scope
+ * until the budget expires.
+ */
+export async function dontSeeTextLoose(
+  I,
+  text,
+  { within = "body", timeoutMs = 1000 } = {},
+) {
+  await I.usePlaywrightTo(`do not see "${text}" within ${within}`, async ({ page }) => {
+    const scope = page.locator(within).first();
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if ((await scope.getByText(text, { exact: false }).count()) > 0) {
+        throw new Error(`unexpected text "${text}" within ${within}`);
+      }
+      if (Date.now() >= deadline) return;
+      await page.waitForTimeout(100);
     }
   });
 }
@@ -278,8 +317,8 @@ export async function seeElementLoose(I, selector, timeoutMs = 15000) {
  * right number. The card's `<strong>` is the value node.
  */
 export async function seeKpi(I, label, value, timeout = {}) {
-  const { timeoutMs = 15000 } =
-    typeof timeout === "number" ? { timeoutMs: timeout } : timeout;
+  const opts = typeof timeout === "number" ? { timeoutMs: timeout } : timeout;
+  const timeoutMs = opts.timeoutMs ?? opts.timeout ?? 15000;
   await I.usePlaywrightTo(`KPI "${label}" is "${value}"`, async ({ page }) => {
     const card = page.getByTestId("kpi-card").filter({ hasText: label });
     const want = String(value);

@@ -1,4 +1,4 @@
-import { RAIL_WIDTH, seeElementLoose, SIDEBAR_WIDTH, SURFACES, TYPE_FLOOR_PX, VIEWPORTS } from "./support.js";
+import { RAIL_WIDTH, seeElementWithin, SIDEBAR_WIDTH, SURFACES, TYPE_FLOOR_PX, VIEWPORTS } from "./support.js";
 
 /**
  * Responsive layout invariants — a port of e2e/10-responsive.spec.ts.
@@ -82,7 +82,7 @@ Feature("Public site is centred");
 Scenario("the page container is centred in the viewport", async ({ I }) => {
   I.resizeWindow(VIEWPORTS.desktop.width, VIEWPORTS.desktop.height);
   I.amOnPage(`${SURFACES.site}/`);
-  await seeElementLoose(I, ".wrap");
+  await seeElementWithin(I, ".wrap");
 
   await I.usePlaywrightTo("measure the container", async ({ page }) => {
     const box = await page.locator(".wrap").first().boundingBox();
