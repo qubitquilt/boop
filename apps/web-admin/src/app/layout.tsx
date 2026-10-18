@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "@boop/ui/tokens.css";
+import { HydrationSignal } from "@boop/ui";
 
 import { AdminShell } from "./_components/admin-shell";
 import { AdminTopbar } from "./_components/admin-topbar";
@@ -51,6 +52,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           WebkitFontSmoothing: "antialiased",
         }}
       >
+        <HydrationSignal />
         <AdminShell>
           <AdminTopbar />
           <div

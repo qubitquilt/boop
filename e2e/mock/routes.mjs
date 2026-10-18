@@ -1,0 +1,149 @@
+/**
+ * The fixture route table.
+ *
+ * This is the one place to add a receiver fixture. Each value is either
+ * a response body or a function of the request's query string (for the
+ * routes the pages filter server-side).
+ *
+ * Path keys are compared exactly; query strings are parsed separately
+ * by the server and handed to function-valued routes.
+ */
+
+import {
+  ADMIN_ADMINS,
+  ADMIN_BILLING,
+  ADMIN_BY_TENANT,
+  ADMIN_FLAGS,
+  ADMIN_METRICS,
+  ADMIN_METRICS_KPIS,
+  ADMIN_MODEL_MIX,
+  ADMIN_PERSONAS,
+  ADMIN_RETRO_THEMES,
+  ADMIN_RUN_LEGACY,
+  ADMIN_RUN_STAGED,
+  ADMIN_SECRET_ROTATION,
+  ADMIN_SERIES,
+  ADMIN_TENANT_MEMBERS,
+  ADMIN_TENANT_REPOS,
+  ADMIN_TENANT_RUNS,
+  ADMIN_TENANTS,
+  adminAuditFixture,
+  adminRetrospectivesFixture,
+  adminRunsQuery,
+} from "./fixtures/admin.mjs";
+import {
+  ME_TENANTS,
+  RUN_99,
+  RUN_99_ARTIFACTS,
+  RUN_99_FEEDBACK,
+  RUN_99_FINDINGS,
+  RUN_99_TELEMETRY,
+  SKILLS,
+  TENANT_CONFIG,
+  TENANT_INVOICES,
+  TENANT_KPIS,
+  TENANT_MEMBERS,
+  TENANT_PERSONAS,
+  TENANT_PR_357,
+  TENANT_REPOS,
+  TENANT_RUNS,
+  TENANT_SECRETS,
+  TENANT_SKILLS,
+  TENANT_SUMMARY,
+  tenantAuditFixture,
+  tenantPrsFixture,
+  tenantReportFixture,
+} from "./fixtures/tenant.mjs";
+
+export const ROUTES = new Map([
+  // --- Identity and catalogs ---------------------------------------
+  ["/api/me/tenants", ME_TENANTS],
+  ["/api/skills", SKILLS],
+
+  // --- Tenant console ----------------------------------------------
+  // BOOP-341: the skills screen. `quota` drives the lens ceiling
+  // warning; `skills` is empty so the catalog panel renders nothing and
+  // the spec's lens row is unambiguous.
+  ["/api/tenants/acme/skills", TENANT_SKILLS],
+  ["/api/tenants/acme", TENANT_SUMMARY],
+  ["/api/tenants/acme/config", TENANT_CONFIG],
+  ["/api/tenants/acme/kpis", TENANT_KPIS],
+  ["/api/tenants/acme/runs", TENANT_RUNS],
+  ["/api/tenants/acme/runs/run-99", RUN_99],
+  ["/api/tenants/acme/runs/run-99/findings", RUN_99_FINDINGS],
+  ["/api/tenants/acme/runs/run-99/telemetry", RUN_99_TELEMETRY],
+  ["/api/tenants/acme/runs/run-99/artifacts", RUN_99_ARTIFACTS],
+  ["/api/tenants/acme/runs/run-99/feedback", RUN_99_FEEDBACK],
+  ["/api/tenants/acme/prs", tenantPrsFixture],
+  // BOOP-129: the one-fetch PR aggregate. The path segments are the
+  // PR's owner/repo, not the tenant slug.
+  ["/api/tenants/acme/prs/qubitquilt/boop/357", TENANT_PR_357],
+  ["/api/tenants/acme/audit", tenantAuditFixture],
+  ["/api/tenants/acme/repos", TENANT_REPOS],
+  ["/api/tenants/acme/members", TENANT_MEMBERS],
+  ["/api/tenants/acme/secrets", TENANT_SECRETS],
+  ["/api/tenants/acme/personas", TENANT_PERSONAS],
+  ["/api/tenants/acme/invoices", TENANT_INVOICES],
+  ["/api/tenants/acme/reports/by-model", tenantReportFixture("by-model")],
+  ["/api/tenants/acme/reports/by-skill", tenantReportFixture("by-skill")],
+  ["/api/tenants/acme/reports/by-user", tenantReportFixture("by-user")],
+  ["/api/tenants/acme/reports/by-repo", tenantReportFixture("by-repo")],
+
+  // --- Admin: tenants ----------------------------------------------
+  ["/api/admin/tenants", ADMIN_TENANTS],
+  // BOOP-43: the tenant-detail page's data. The server component fetches
+  // the summary; each tab fetches its own slice through the same-origin
+  // proxy. Every shape is the admin mirror of the tenant-side response.
+  ["/api/admin/tenants/acme", TENANT_SUMMARY],
+  ["/api/admin/tenants/acme/kpis", TENANT_KPIS],
+  ["/api/admin/tenants/acme/runs", ADMIN_TENANT_RUNS],
+  ["/api/admin/tenants/acme/audit", tenantAuditFixture],
+  ["/api/admin/tenants/acme/config", TENANT_CONFIG],
+  ["/api/admin/tenants/acme/repos", ADMIN_TENANT_REPOS],
+  ["/api/admin/tenants/acme/members", ADMIN_TENANT_MEMBERS],
+  ["/api/admin/tenants/acme/reports/by-model", tenantReportFixture("by-model")],
+  ["/api/admin/tenants/acme/reports/by-skill", tenantReportFixture("by-skill")],
+  ["/api/admin/tenants/acme/reports/by-user", tenantReportFixture("by-user")],
+  ["/api/admin/tenants/acme/reports/by-repo", tenantReportFixture("by-repo")],
+
+  // --- Admin: metrics ----------------------------------------------
+  // BOOP-141: the kpis alias predates the /api/admin/metrics block and
+  // stays for the older path.
+  ["/api/admin/metrics/kpis", ADMIN_METRICS_KPIS],
+  ["/api/admin/metrics", ADMIN_METRICS],
+  ["/api/admin/metrics/series", ADMIN_SERIES],
+  ["/api/admin/metrics/by-tenant", ADMIN_BY_TENANT],
+  ["/api/admin/metrics/models", ADMIN_MODEL_MIX],
+
+  // --- Admin: audit and billing ------------------------------------
+  // BOOP-44: function-valued so the page's actor / action / target
+  // filters narrow against the fixture the same way the receiver does.
+  ["/api/admin/audit", adminAuditFixture],
+  // One tenant with a spend over its budget, so the table's
+  // over-budget treatment is visible.
+  ["/api/admin/billing", ADMIN_BILLING],
+
+  // --- Admin: platform settings ------------------------------------
+  // BOOP-354: two rows for the same key (tenant-wide and a repo
+  // override) plus an unknown key, so every identity column renders.
+  ["/api/admin/settings/flags", ADMIN_FLAGS],
+  // BOOP-44 / BOOP-87: a row here is a list entry, not a sign-in grant.
+  ["/api/admin/settings/admins", ADMIN_ADMINS],
+  // BOOP-44 D8: one configured secret and one the receiver booted
+  // without.
+  ["/api/admin/settings/secret-rotation", ADMIN_SECRET_ROTATION],
+  // BOOP-44 / BOOP-48: the persona preview picker.
+  ["/api/admin/personas", ADMIN_PERSONAS],
+
+  // --- Admin: retrospectives and runs -------------------------------
+  // BOOP-103: carries both guard fields (sampled_runs_by_stratum and
+  // population_claim_supported) so the page renders the shape a live
+  // receiver produces.
+  ["/api/admin/retrospectives", adminRetrospectivesFixture],
+  // BOOP-133: the global runs surface, narrowed by the same query
+  // parameters the page forwards.
+  ["/api/admin/runs", adminRunsQuery],
+  ["/api/admin/runs/run-staged-1", ADMIN_RUN_STAGED],
+  ["/api/admin/runs/run-legacy-1", ADMIN_RUN_LEGACY],
+  ["/api/admin/retro-themes", ADMIN_RETRO_THEMES],
+]);

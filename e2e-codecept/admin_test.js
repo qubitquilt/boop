@@ -1,0 +1,375 @@
+import {
+  clickUntilSelected,
+  clickUntilUrl,
+  openAdmin,
+  seeElementVisible,
+  seeTextLoose,
+  seeUrl,
+  SURFACES,
+  VIEWPORTS,
+} from "./support.js";
+
+/**
+ * The authenticated admin console — a port of e2e/20-admin.spec.ts.
+ */
+
+Feature("Admin gate");
+
+Scenario("gated routes bounce to login without a session", async ({ I }) => {
+  for (const path of ["/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
+    I.amOnPage(`${SURFACES.admin}${path}`);
+    const current = new URL(await I.grabCurrentUrl());
+    if (current.pathname !== "/login") {
+      throw new Error(`${path} did not bounce to /login (got ${current.pathname})`);
+    }
+    const ret = decodeURIComponent(current.searchParams.get("return") ?? "");
+    if (ret !== path) throw new Error(`return param is "${ret}", expected "${path}"`);
+  }
+});
+
+Scenario("a minted session gets through the gate", async ({ I }) => {
+  await openAdmin(I, "/tenants");
+  await seeUrl(I, /^\/tenants$/);
+  I.seeElement("[data-boop-shell]");
+});
+
+Scenario("the workspace chrome mounts", async ({ I }) => {
+  await openAdmin(I, "/tenants");
+  I.seeElement("[data-boop-shell]");
+  I.seeElement('[data-testid="boop-workspace-switcher"]');
+  I.seeElement('[data-testid="boop-user-row"]');
+});
+
+Feature("Admin navigation");
+
+const NAV = [
+  { key: "tenants", label: "Tenants", path: "/tenants" },
+  { key: "runs", label: "Runs", path: "/runs" },
+  { key: "metrics", label: "Metrics", path: "/metrics" },
+  { key: "audit", label: "Audit", path: "/audit" },
+  { key: "billing", label: "Billing", path: "/billing" },
+];
+
+for (const item of NAV) {
+  Scenario(`${item.label} nav item routes and marks itself active`, async ({ I }) => {
+    await openAdmin(I, "/");
+    const link = `[data-testid="boop-nav-${item.key}"]`;
+    I.seeElement(link);
+    await clickUntilUrl(I, link, new RegExp(`${item.path}$`));
+
+    // The active key is derived from the path; the sidebar stays in sync.
+    await I.usePlaywrightTo("read the active nav color", async ({ page }) => {
+      const color = await page
+        .locator(link)
+        .first()
+        .evaluate((el) => getComputedStyle(el).color);
+      if (color !== "rgb(239, 239, 241)") {
+        throw new Error(`${item.label} not active-colored: ${color}`);
+      }
+    });
+  });
+}
+
+Scenario("nav items are real anchors, so cmd-click opens a tab", async ({ I }) => {
+  await openAdmin(I, "/");
+  I.seeElement('[data-testid="boop-nav-metrics"]');
+  await I.usePlaywrightTo("inspect the nav anchor", async ({ page }) => {
+    const el = page.locator('[data-testid="boop-nav-metrics"]').first();
+    const tag = await el.evaluate((n) => n.tagName);
+    const href = await el.getAttribute("href");
+    if (tag !== "A") throw new Error(`nav item is a ${tag}, not an anchor`);
+    if (href !== "/metrics") throw new Error(`nav href is ${href}`);
+  });
+});
+
+Feature("Admin pages render with fixture data");
+
+for (const path of ["/", "/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
+  Scenario(`${path} renders without a console error`, async ({ I }) => {
+    await openAdmin(I, path);
+    I.seeElement("body");
+    I.dontSee("Something went wrong");
+    I.seeNoConsoleErrors();
+  });
+}
+
+Feature("Admin runs surface");
+
+Scenario("the global list renders rows from two tenants plus a legacy run", async ({ I }) => {
+  await openAdmin(I, "/runs");
+  await seeElementVisible(I, '[data-testid="runs-filters"]');
+  await seeTextLoose(I, "qubitquilt/boop#357");
+  await seeTextLoose(I, "higharc/product#23929");
+  await I.usePlaywrightTo("the runs table shows both tenants", async ({ page }) => {
+    const rows = page.getByRole("row");
+    const acme = rows.filter({ hasText: "qubitquilt/boop#357" });
+    const legacy = rows.filter({ hasText: "higharc/product#23929" });
+    if ((await acme.getByText("acme", { exact: true }).count()) !== 1) {
+      throw new Error("acme tenant cell missing");
+    }
+    if ((await legacy.getByText("legacy", { exact: true }).count()) !== 1) {
+      throw new Error("legacy tenant cell missing");
+    }
+  });
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the status filter narrows server-side through the URL", async ({ I }) => {
+  await openAdmin(I, "/runs?status=failed");
+  I.waitForText("higharc/product#23929", 15);
+  I.dontSee("qubitquilt/boop#357");
+});
+
+Scenario("row click opens run detail with the stage waterfall", async ({ I }) => {
+  await openAdmin(I, "/runs");
+  const detail = /\/runs\/run-staged-1$/;
+  await I.usePlaywrightTo("click the run row until detail opens", async ({ page }) => {
+    const deadline = Date.now() + 30000;
+    for (;;) {
+      if (detail.test(page.url())) break;
+      try {
+        await page.locator('tr:has-text("#357")').first().locator("td").nth(3).click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      try {
+        await page.waitForURL(detail, { timeout: 2000 });
+      } catch {
+        // not yet
+      }
+      if (Date.now() > deadline) throw new Error(`run detail did not open (at ${page.url()})`);
+    }
+  });
+  await clickUntilSelected(I, '[data-testid="boop-tab-stages"]');
+  I.waitForElement('[data-testid="stage-bar-clone"]', 15);
+  I.seeElement('[data-testid="stage-bar-deep"]');
+  await clickUntilSelected(I, '[data-testid="boop-tab-telemetry"]');
+  await seeTextLoose(I, "Per-skill spend");
+});
+
+Scenario("the legacy run detail degrades to empty sections", async ({ I }) => {
+  await openAdmin(I, "/runs/run-legacy-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-stages"]');
+  I.waitForText("No stage rows recorded for this run.", 15);
+  await clickUntilSelected(I, '[data-testid="boop-tab-artifacts"]');
+  I.see("This run recorded no artifacts.");
+  I.dontSeeElement('[data-testid="stale-heartbeat"]');
+  // The Log tab is not opened, so nothing fetches this run's missing
+  // log artifact and the page makes no request that 404s.
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the artifacts tab loads the selected file's bytes", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-artifacts"]');
+  await seeTextLoose(I, "--- a/src/x.ts");
+  I.click({ role: "button", name: "review.json", exact: true });
+  await seeTextLoose(I, '"verdict": "approve"');
+  I.click({ role: "button", name: "diff.txt", exact: true });
+  await seeTextLoose(I, "--- a/src/x.ts");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("an uploaded artifact missing from storage shows the fetch error", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-artifacts"]');
+  let miss = null;
+  await I.usePlaywrightTo("click runner.log and capture the 404", async ({ page }) => {
+    const [res] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.status() === 404 &&
+          new URL(r.url()).pathname ===
+            "/api/admin/runs/run-staged-1/artifacts/3/raw",
+      ),
+      page.getByRole("button", { name: "runner.log", exact: true }).click(),
+    ]);
+    miss = {
+      type: res.headers()["content-type"],
+      text: await res.text(),
+    };
+  });
+  await seeTextLoose(I, "boop api 404");
+  if (!/^text\/plain/.test(miss.type ?? "")) {
+    throw new Error(`missing artifact content-type is ${miss.type}`);
+  }
+  if (miss.text.trim() !== "artifact not found") {
+    throw new Error(`missing artifact body is ${JSON.stringify(miss.text)}`);
+  }
+});
+
+Feature("Admin log viewer");
+
+Scenario("a terminal run renders parsed artifact lines with filters", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-log"]');
+  I.waitForText("minted installation token", 15);
+  I.see("expert deep failed");
+  I.see("panic: goroutine stack overflow");
+
+  I.selectOption('[data-testid="log-stage-filter"]', "auth");
+  await I.usePlaywrightTo("wait for the filtered log", async ({ page }) => {
+    await page.locator('[data-testid="log-lines"]').getByText("minted installation token").first().waitFor();
+    const still = await page.locator('[data-testid="log-lines"]').getByText("expert deep failed").count();
+    if (still !== 0) throw new Error("stage filter did not narrow the log");
+  });
+  I.seeNoConsoleErrors();
+});
+
+Scenario("a running run streams live and flips to the artifact after end", async ({ I }) => {
+  await openAdmin(I, "/runs/run-live-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-log"]');
+  I.waitForText("artifact log line after end", 15);
+  I.dontSeeElement('[data-testid="log-fallback"]');
+  I.seeNoConsoleErrors();
+});
+
+Scenario("a stale heartbeat renders the stalled badge linking to /system", async ({ I }) => {
+  await openAdmin(I, "/runs/run-fallback-1");
+  I.waitForElement('[data-testid="stale-heartbeat"]', 15);
+  await I.usePlaywrightTo("read the badge href", async ({ page }) => {
+    const href = await page.locator('[data-testid="stale-heartbeat"]').first().getAttribute("href");
+    if (href !== "/system") throw new Error(`stale-heartbeat href is ${href}`);
+  });
+});
+
+Scenario("a broken SSE stream falls back to run-detail polling", async ({ I }) => {
+  await openAdmin(I, "/runs/run-fallback-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-log"]');
+  I.waitForElement('[data-testid="log-fallback"]', 15);
+});
+
+Scenario("a run with no log artifact shows the error and Retry control", async ({ I }) => {
+  await openAdmin(I, "/runs/run-legacy-1");
+  let miss = null;
+  await I.usePlaywrightTo("open the log tab and capture the missing-log 404", async ({ page }) => {
+    const wait = page.waitForResponse(
+      (r) =>
+        r.status() === 404 &&
+        new URL(r.url()).pathname === "/api/admin/runs/run-legacy-1/logs/raw",
+      { timeout: 15000 },
+    );
+    const tab = page.getByTestId("boop-tab-log");
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      await tab.click({ timeout: 3000 }).catch(() => {});
+      if ((await tab.getAttribute("aria-selected")) === "true") break;
+      if (Date.now() > deadline) throw new Error("log tab did not activate");
+      await page.waitForTimeout(150);
+    }
+    const res = await wait;
+    miss = { type: res.headers()["content-type"], text: await res.text() };
+  });
+  await seeTextLoose(I, "boop api 404");
+  I.seeElement({ role: "button", name: "Retry", exact: true });
+  if (!/^text\/plain/.test(miss.type ?? "")) {
+    throw new Error(`missing log content-type is ${miss.type}`);
+  }
+  if (miss.text.trim() !== "no logs artifact for run run-legacy-1") {
+    throw new Error(`missing log body is ${JSON.stringify(miss.text)}`);
+  }
+  I.seeNoConsoleErrors("Failed to load resource.*404");
+});
+
+Feature("Admin operator controls and system pages");
+
+Scenario("a terminal run shows the rerun control with the confirm + reason flow", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  await I.usePlaywrightTo("open the rerun confirm", async ({ page }) => {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      if (await page.locator('[data-testid="rerun-confirm"]').count()) return;
+      try {
+        await page.getByRole("button", { name: "Re-run" }).click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      if (Date.now() > deadline) throw new Error("rerun confirm did not render");
+    }
+  });
+  await I.usePlaywrightTo("confirm is disabled until a reason", async ({ page }) => {
+    if (!(await page.locator('[data-testid="rerun-confirm"]').isDisabled())) {
+      throw new Error("rerun confirm is enabled with no reason");
+    }
+  });
+  I.fillField("#run-reason-input", "fixture requeue");
+  I.click('[data-testid="rerun-confirm"]');
+  I.waitForText("Re-run minted: run-staged-1", 15);
+  I.seeNoConsoleErrors();
+});
+
+Scenario("a running run shows the cancel control and records the cancel", async ({ I }) => {
+  await openAdmin(I, "/runs/run-fallback-1");
+  await I.usePlaywrightTo("open the cancel confirm", async ({ page }) => {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      if (await page.locator('[data-testid="cancel-confirm"]').count()) return;
+      try {
+        await page.getByRole("button", { name: "Cancel run" }).click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      if (Date.now() > deadline) throw new Error("cancel confirm did not render");
+    }
+  });
+  await I.usePlaywrightTo("cancel confirm is disabled until a reason", async ({ page }) => {
+    if (!(await page.locator('[data-testid="cancel-confirm"]').isDisabled())) {
+      throw new Error("cancel confirm is enabled with no reason");
+    }
+  });
+  I.fillField("#run-reason-input", "runaway repo");
+  I.click('[data-testid="cancel-confirm"]');
+  I.waitForText("Cancel recorded", 15);
+});
+
+Scenario("/system renders all five sections against the fixture", async ({ I }) => {
+  await openAdmin(I, "/system");
+  I.waitForText("Running with no heartbeat past the reconciler's 1h orphan grace", 15);
+  I.seeElement({ role: "link", name: "boop-acme-stuck-1-aaaaaaa" });
+  I.see("Performance");
+  I.see("Analysis conditions (30d)");
+  I.see("Fleet (24h)");
+  I.see("6.5s");
+  I.see("11.4s");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("/metrics/series renders the explorer's chart", async ({ I }) => {
+  await openAdmin(I, "/metrics/series");
+  I.waitForText("buckets", 15);
+  I.seeNoConsoleErrors();
+});
+
+Scenario("/metrics/errors renders the overlay + failure classes", async ({ I }) => {
+  await openAdmin(I, "/metrics/errors");
+  I.waitForText("json_parse_fail", 15);
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the home page shows real numbers instead of dashes", async ({ I }) => {
+  await openAdmin(I, "/");
+  I.waitForText("Runs today", 90);
+  I.dontSee("lands in");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Admin responsive");
+
+Scenario("the sidebar collapses to an icon rail on a phone", async ({ I }) => {
+  // Navigate first, then resize. The reverse (resize on the fresh
+  // about:blank page, then navigate) is what stalled in CI: the same
+  // admin root navigated in 4s in the test just above, while this one
+  // burned its whole navigation budget. The media query applies on
+  // resize either way.
+  await openAdmin(I, "/");
+  I.waitForElement("[data-boop-shell] aside", 30);
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+  await I.usePlaywrightTo("read the rail width", async ({ page }) => {
+    const width = await page
+      .locator("[data-boop-shell] aside")
+      .first()
+      .evaluate((el) => getComputedStyle(el).width);
+    if (width !== "60px") throw new Error(`rail width is ${width}`);
+  });
+  I.dontSeeElement("[data-boop-shell] [data-boop-rail-hide]");
+});

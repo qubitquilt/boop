@@ -1,0 +1,69 @@
+import { openTenant, typeSequentially } from "./support.js";
+
+/**
+ * BOOP-341 custom-lens editor — a port of e2e/40-tenant-lenses.spec.ts.
+ *
+ * The keystroke-by-keystroke typing is the point: the defect lived in
+ * the React binding, so `fillField` (one event) would pass even against
+ * the broken editor. `typeSequentially` reproduces the reported failure,
+ * because the bug shows up on the intermediate prefixes ("0." parses to 0).
+ */
+
+const LENS = "perf-lens";
+// CSS locators, not ARIA role: waitForValue/seeInField do not resolve
+// role locators, and the inputs carry an explicit aria-label.
+const perfLensTemperature = `input[aria-label="temperature for ${LENS}"]`;
+const newLensTemperature = 'input[aria-label="temperature for the new lens"]';
+
+async function openLoaded(I) {
+  await openTenant(I, { path: "/settings/skills" });
+  I.waitForElement("[data-boop-shell]", 30);
+  I.waitForValue(perfLensTemperature, "0.25", 20);
+}
+
+Feature("Custom lens editor");
+
+Scenario("a fractional temperature survives keystroke-by-keystroke typing", async ({ I }) => {
+  await openLoaded(I);
+  await typeSequentially(I, perfLensTemperature, "0.7");
+  I.seeInField(perfLensTemperature, "0.7");
+});
+
+Scenario("a non-numeric temperature is kept, then rejected on save", async ({ I }) => {
+  await openLoaded(I);
+  await typeSequentially(I, perfLensTemperature, "hot");
+  // Pre-fix this box emptied itself on the first non-numeric keystroke.
+  I.seeInField(perfLensTemperature, "hot");
+
+  I.seeElement({ role: "button", name: "Save" });
+  I.click({ role: "button", name: "Save" });
+  I.waitForText("temperature must be a number", 10);
+  I.dontSee("Saved");
+});
+
+Scenario("the add form's temperature box holds a decimal too", async ({ I }) => {
+  await openLoaded(I);
+  await typeSequentially(I, newLensTemperature, "0.7");
+  I.seeInField(newLensTemperature, "0.7");
+});
+
+Scenario("a failed load disables the editor", async ({ I }) => {
+  await I.mockRoute("**/api/tenants/acme/config", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "x-boop-fail-config": "1" },
+    }),
+  );
+  await openTenant(I, { path: "/settings/skills" });
+
+  I.waitForText("load failed (500)", 15);
+  I.see("Editing is disabled");
+
+  await I.usePlaywrightTo("the write controls are disabled", async ({ page }) => {
+    const add = page.getByRole("button", { name: "Add" });
+    if (!(await add.isDisabled())) throw new Error("Add is enabled after a failed load");
+    const temp = page.locator('input[aria-label="temperature for the new lens"]');
+    if (!(await temp.isDisabled())) throw new Error("new-lens temperature is enabled");
+    const name = page.getByRole("textbox", { name: "lens name" });
+    if (!(await name.isDisabled())) throw new Error("lens name is enabled");
+  });
+});

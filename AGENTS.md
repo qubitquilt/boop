@@ -126,7 +126,7 @@ Which checks a change needs is in
 ```sh
 pnpm typecheck && pnpm lint          # workspace TypeScript
 pnpm test                             # workspace tests
-pnpm test:e2e                         # playwright; needs a running receiver
+pnpm test:e2e                         # CodeceptJS; boots the workspace + mock receiver
 pnpm format:docs:check               # markdown formatting (CI: docs-format.yaml)
 make -C apps/receiver test            # Go receiver
 make -C apps/receiver vet

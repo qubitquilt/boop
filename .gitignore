@@ -47,11 +47,8 @@ apps/runner/diff/
 
 .turbo/cache/
 
-# Playwright e2e (see playwright.config.ts + e2e/)
-test-results/
-playwright-report/
-blob-report/
-playwright/.cache/
+# CodeceptJS e2e (see e2e-codecept/codecept.conf.js)
+e2e-codecept/output/
 
 
 
@@ -75,4 +72,3 @@ apps/cli/*.test
 *.dump
 .worktrees/
 .openchamber/
-test-results

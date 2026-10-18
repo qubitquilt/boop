@@ -1,0 +1,179 @@
+import { openTenant, seeTextLoose } from "./support.js";
+
+/**
+ * Tenant interactions beyond rendering: the audit event dialog, the
+ * write-only secret field, the destructive repo/member confirmations,
+ * the per-row member role change, and the setup editor's disabled
+ * sample-PR action.
+ *
+ * Destructive writes are observed through Playwright route interception
+ * where the mock does not persist, so the fixture keeps its shape for
+ * the rest of the suite.
+ */
+
+async function waitFor(I, predicate, label, timeoutMs = 10000) {
+  await I.usePlaywrightTo(`wait for ${label}`, async () => {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (!predicate()) throw new Error(`timed out waiting for ${label}`);
+  });
+}
+
+Feature("Tenant audit detail");
+
+Scenario("a row opens the event dialog and Close dismisses it", async ({ I }) => {
+  await openTenant(I, { path: "/audit" });
+  await seeTextLoose(I, "3 total");
+
+  I.click('button:has-text("repo.add")');
+  I.seeElement('[role="dialog"][aria-label="Audit event detail"]');
+  await seeTextLoose(I, "Actor:");
+  await seeTextLoose(I, "user:5151");
+  await seeTextLoose(I, "qubitquilt/boop");
+  await seeTextLoose(I, '"owner":"qubitquilt"');
+
+  I.click({ role: "button", name: "Close", exact: true });
+  await I.usePlaywrightTo("the dialog is gone", async ({ page }) => {
+    await page
+      .getByRole("dialog", { name: "Audit event detail" })
+      .waitFor({ state: "detached", timeout: 5000 });
+  });
+});
+
+Scenario("a filter with no matches renders the honest empty state", async ({ I }) => {
+  await openTenant(I, { path: "/audit" });
+  await seeTextLoose(I, "3 total");
+
+  I.fillField('input[placeholder="action (exact, e.g. repo.add)"]', "nope");
+  await seeTextLoose(I, "0 total");
+  await seeTextLoose(I, "No audit rows match the filters.");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant secrets write");
+
+Scenario("replacing the key reports the new fingerprint and clears the box", async ({ I }) => {
+  await openTenant(I, { path: "/settings/secrets" });
+  await seeTextLoose(I, "Current: 9f2c1a7b3d4e");
+
+  I.fillField('input[type="password"]', "sk-or-v1-test-value");
+  I.click({ role: "button", name: "Replace", exact: true });
+  await seeTextLoose(I, "Stored — fingerprint new1234567890.");
+
+  const left = await I.grabValueFrom('input[type="password"]');
+  if (left !== "") throw new Error(`secret box still holds "${left}"`);
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant repo writes");
+
+Scenario("resync posts for the selected row", async ({ I }) => {
+  await openTenant(I, { path: "/settings/repos" });
+  await seeTextLoose(I, "2 onboarded");
+
+  let resynced = null;
+  I.mockRoute("**/api/tenants/acme/repos/**/resync", (route) => {
+    resynced = route.request().url();
+    route.continue();
+  });
+
+  I.click({ role: "button", name: "Resync", exact: true });
+  await waitFor(I, () => resynced !== null, "the resync POST");
+  if (!resynced.includes("qubitquilt/boop")) {
+    throw new Error(`resync went to ${resynced}`);
+  }
+});
+
+Scenario("remove asks for confirmation and a dismissal keeps the row", async ({ I }) => {
+  await openTenant(I, { path: "/settings/repos" });
+  await seeTextLoose(I, "2 onboarded");
+
+  let message = null;
+  await I.usePlaywrightTo("dismiss the remove confirm", async ({ page }) => {
+    page.once("dialog", (dialog) => {
+      message = dialog.message();
+      void dialog.dismiss();
+    });
+  });
+
+  I.click({ role: "button", name: "Remove", exact: true });
+  await waitFor(I, () => message !== null, "the remove confirm");
+  if (!message.includes("Remove qubitquilt/boop from this tenant?")) {
+    throw new Error(`confirm said: ${message}`);
+  }
+  I.see("qubitquilt/boop");
+});
+
+Scenario("accepting the removal sends the DELETE", async ({ I }) => {
+  await openTenant(I, { path: "/settings/repos" });
+  await seeTextLoose(I, "2 onboarded");
+
+  let removed = null;
+  I.mockRoute("**/api/tenants/acme/repos/**", (route) => {
+    if (route.request().method() === "DELETE") {
+      removed = route.request().url();
+    }
+    route.continue();
+  });
+  await I.usePlaywrightTo("accept the remove confirm", async ({ page }) => {
+    page.once("dialog", (dialog) => {
+      void dialog.accept();
+    });
+  });
+
+  I.click({ role: "button", name: "Remove", exact: true });
+  await waitFor(I, () => removed !== null, "the repo DELETE");
+  if (!removed.includes("qubitquilt/boop")) {
+    throw new Error(`DELETE went to ${removed}`);
+  }
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant member writes");
+
+Scenario("changing a member's role PATCHes that member", async ({ I }) => {
+  await openTenant(I, { path: "/settings/members" });
+  await seeTextLoose(I, "2 on this workspace");
+
+  let patch = null;
+  I.mockRoute("**/api/tenants/acme/members/**", (route) => {
+    if (route.request().method() === "PATCH") {
+      patch = {
+        url: route.request().url(),
+        body: route.request().postDataJSON(),
+      };
+    }
+    route.continue();
+  });
+
+  await I.usePlaywrightTo("change the member row's role", async ({ page }) => {
+    await page
+      .locator("table tbody tr")
+      .nth(1)
+      .locator("select")
+      .selectOption("admin");
+  });
+  await waitFor(I, () => patch !== null, "the member PATCH");
+  if (!patch.url.endsWith("/members/5151")) {
+    throw new Error(`PATCH went to ${patch.url}`);
+  }
+  if (patch.body.role !== "admin") {
+    throw new Error(`PATCH body is ${JSON.stringify(patch.body)}`);
+  }
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant setup editor");
+
+Scenario("the sample-PR action stays disabled until an endpoint exists", async ({ I }) => {
+  await openTenant(I, { path: "/settings/setup" });
+  await seeTextLoose(I, ".boop/setup.yaml");
+  await I.usePlaywrightTo("the sample-PR button is disabled", async ({ page }) => {
+    const button = page.getByRole("button", { name: "Test on a sample PR" });
+    if (!(await button.isDisabled())) {
+      throw new Error("the sample-PR action is enabled without a supporting endpoint");
+    }
+  });
+});

@@ -96,7 +96,15 @@ export function MixBars({
 }
 
 /** The error-budget bar + caption (D4). */
-export function BudgetBar({ pct, caption }: { pct: number; caption?: string }) {
+export function BudgetBar({
+  pct,
+  caption,
+  testId = "budget",
+}: {
+  pct: number;
+  caption?: string;
+  testId?: string;
+}) {
   const clamped = Math.max(0, Math.min(100, pct));
   const color = clamped <= 25 ? "var(--boop-accent-bad)" : clamped <= 50 ? "var(--boop-accent-warn)" : "var(--boop-accent-good)";
   return (
@@ -104,7 +112,7 @@ export function BudgetBar({ pct, caption }: { pct: number; caption?: string }) {
       <div style={{ position: "relative", background: "var(--boop-color-border)", height: 12, borderRadius: 6, maxWidth: 420 }}>
         <div style={{ position: "absolute", inset: 0, width: `${clamped}%`, background: color, borderRadius: 6 }} />
       </div>
-      <p style={{ color: "var(--boop-color-muted)", fontSize: "var(--boop-font-size-sm)" }}>
+      <p data-testid={`${testId}-caption`} style={{ color: "var(--boop-color-muted)", fontSize: "var(--boop-font-size-sm)" }}>
         {caption ?? `${clamped.toFixed(0)}% of the 95%-success error budget remains`}
       </p>
     </div>

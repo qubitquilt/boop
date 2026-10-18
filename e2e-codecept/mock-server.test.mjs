@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  adminRetrospectivesFixture,
+  adminRunsQuery,
+} from "../e2e/mock/fixtures/admin.mjs";
+import {
+  tenantAuditFixture,
+  tenantPrsFixture,
+  tenantReportFixture,
+} from "../e2e/mock/fixtures/tenant.mjs";
+import { ROUTES } from "../e2e/mock/routes.mjs";
+import { createMockServer, parseMockPort } from "../e2e/mock/server.mjs";
+
+/**
+ * Pins the mock receiver's split into route table / fixtures /
+ * handlers.
+ *
+ * These run before CodeceptJS and bind an ephemeral port, so a broken
+ * import, a dropped route, or a handler that stops answering is a
+ * one-second failure instead of a browser suite timing out on the
+ * first navigation.
+ */
+
+let server;
+let base;
+
+before(async () => {
+  server = createMockServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  base = `http://127.0.0.1:${port}`;
+});
+
+after(async () => {
+  server.closeAllConnections?.();
+  await new Promise((resolve) => server.close(resolve));
+});
+
+test("every surface's read routes stay addressable", () => {
+  const required = [
+    "/api/me/tenants",
+    "/api/tenants/acme/config",
+    "/api/tenants/acme/runs/run-99",
+    "/api/tenants/acme/prs/qubitquilt/boop/357",
+    "/api/admin/tenants/acme",
+    "/api/admin/metrics",
+    "/api/admin/metrics/by-tenant",
+    "/api/admin/retrospectives",
+    "/api/admin/runs/run-staged-1",
+    "/api/admin/settings/secret-rotation",
+  ];
+  for (const path of required) {
+    assert.ok(ROUTES.has(path), `missing route ${path}`);
+  }
+});
+
+test("function-valued fixtures narrow on the query the pages send", () => {
+  assert.deepEqual(
+    adminRunsQuery(new URLSearchParams("status=failed")).runs.map((r) => r.id),
+    ["run-legacy-1"],
+  );
+  assert.deepEqual(
+    adminRunsQuery(new URLSearchParams("tenant=acme")).runs.map((r) => r.id),
+    ["run-staged-1"],
+  );
+  assert.deepEqual(
+    adminRetrospectivesFixture(new URLSearchParams("stratum=baseline")).retrospectives.map(
+      (r) => r.id,
+    ),
+    ["retro-run-1"],
+  );
+  assert.deepEqual(
+    tenantAuditFixture(new URLSearchParams("action=secret.update")).events.map(
+      (e) => e.ID,
+    ),
+    [2],
+  );
+  assert.equal(
+    tenantPrsFixture(new URLSearchParams("status=reviewed")).prs.length,
+    1,
+  );
+  assert.equal(
+    tenantPrsFixture(new URLSearchParams("status=failed")).prs.length,
+    0,
+  );
+  assert.equal(
+    tenantPrsFixture(new URLSearchParams("repo=qubitquilt/boop")).prs.length,
+    1,
+  );
+  assert.throws(() => tenantReportFixture("by-nope"), /unknown report dimension/);
+});
+
+test("the server serves reads with the CORS header the browser needs", async () => {
+  const res = await fetch(`${base}/api/admin/runs?status=failed`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  const body = await res.json();
+  assert.deepEqual(body.runs.map((r) => r.id), ["run-legacy-1"]);
+});
+
+test("an unknown read is a 404 and an unknown write is a 501", async () => {
+  assert.equal((await fetch(`${base}/api/no-such-route`)).status, 404);
+  assert.equal(
+    (await fetch(`${base}/api/no-such-route`, { method: "POST" })).status,
+    501,
+  );
+});
+
+test("a config PATCH echoes the merged document", async () => {
+  const res = await fetch(`${base}/api/tenants/acme/config/budget`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ monthly_usd_cap: 55 }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.budget.monthly_usd_cap, 55);
+  // The other fields survive the merge.
+  assert.equal(body.runner_image.digest, "sha256:abc123def4567890");
+});
+
+test("the config failure switch still fails the load", async () => {
+  const res = await fetch(`${base}/api/tenants/acme/config`, {
+    headers: { "x-boop-fail-config": "1" },
+  });
+  assert.equal(res.status, 500);
+});
+
+test("the admin raw reads serve log and artifact bytes on the same origin", async () => {
+  const logs = await fetch(`${base}/api/admin/runs/run-staged-1/logs/raw`);
+  assert.equal(logs.status, 200);
+  assert.match(await logs.text(), /minted installation token/);
+  assert.equal(logs.headers.get("access-control-allow-origin"), "*");
+
+  const diff = await fetch(`${base}/api/admin/runs/run-staged-1/artifacts/1/raw`);
+  assert.equal(diff.status, 200);
+  assert.match(await diff.text(), /^--- a\/src\/x\.ts/);
+
+  const response = await fetch(`${base}/api/admin/runs/run-staged-1/artifacts/2/raw`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { verdict: "approve", findings: 0 });
+
+  const missing = await fetch(`${base}/api/admin/runs/run-staged-1/artifacts/3/raw`);
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /artifact not found/);
+
+  const noLogs = await fetch(`${base}/api/admin/runs/run-unknown/logs/raw`);
+  assert.equal(noLogs.status, 404);
+});
+
+test("the artifact presign resolves to fetchable bytes", async () => {
+  const presign = await fetch(
+    `${base}/api/tenants/acme/runs/run-99/artifacts/11/download`,
+  );
+  assert.equal(presign.status, 200);
+  const { url } = await presign.json();
+  const bytes = await fetch(url.replace("http://localhost:8080", base));
+  assert.equal(bytes.status, 200);
+  assert.match(await bytes.text(), /^diff --git/);
+  assert.equal(bytes.headers.get("access-control-allow-origin"), "*");
+});
+
+test("the mock port parser fails closed", () => {
+  assert.equal(parseMockPort(undefined), 8080);
+  assert.equal(parseMockPort("8080"), 8080);
+  for (const bad of ["", "0", "99999", "abc", " 8080 "]) {
+    assert.throws(() => parseMockPort(bad), /MOCK_RECEIVER_PORT/);
+  }
+  assert.throws(() => parseMockPort(0, "mock receiver port"), /mock receiver port/);
+  assert.throws(() => parseMockPort(99999, "mock receiver port"), /mock receiver port/);
+});
+
+test("the entrypoint exits 1 on an invalid MOCK_RECEIVER_PORT", () => {
+  const entry = fileURLToPath(new URL("../e2e/mock-receiver.mjs", import.meta.url));
+  const res = spawnSync(process.execPath, [entry], {
+    env: { ...process.env, MOCK_RECEIVER_PORT: "abc" },
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /MOCK_RECEIVER_PORT must be numeric/);
+});
+
+test("a write to a read path is refused, not served as a 200", async () => {
+  const res = await fetch(`${base}/api/tenants/acme/config`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(res.status, 501);
+});
+
+test("the identity switch answers member and receiver-outage states", async () => {
+  const member = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_role=member" },
+  });
+  assert.equal(member.status, 200);
+  assert.equal((await member.json()).tenants[0].role, "member");
+
+  const down = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_receiver=down" },
+  });
+  assert.equal(down.status, 500);
+
+  const unauthorized = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_receiver=unauthorized" },
+  });
+  assert.equal(unauthorized.status, 401);
+});
+
+test("the settings and settings-adjacent writes acknowledge their contracts", async () => {
+  const flag = await fetch(`${base}/api/admin/settings/flags/acme/code_graph`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled: false, rollout_pct: 25 }),
+  });
+  assert.equal(flag.status, 200);
+
+  const flagDelete = await fetch(`${base}/api/admin/settings/flags/acme/code_graph`, {
+    method: "DELETE",
+  });
+  assert.equal(flagDelete.status, 204);
+
+  const secret = await fetch(`${base}/api/tenants/acme/secrets/openrouter`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ value: "sk-or-v1-test" }),
+  });
+  assert.equal((await secret.json()).fingerprint, "new1234567890");
+
+  const resync = await fetch(
+    `${base}/api/tenants/acme/repos/qubitquilt/boop/resync`,
+    { method: "POST" },
+  );
+  assert.equal((await resync.json()).onboarding_state, "ready");
+
+  const repoDelete = await fetch(`${base}/api/tenants/acme/repos/qubitquilt/boop`, {
+    method: "DELETE",
+  });
+  assert.equal(repoDelete.status, 204);
+
+  const role = await fetch(`${base}/api/tenants/acme/members/5151`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ role: "admin" }),
+  });
+  assert.equal((await role.json()).role, "admin");
+
+  const memberDelete = await fetch(`${base}/api/tenants/acme/members/5151`, {
+    method: "DELETE",
+  });
+  assert.equal(memberDelete.status, 204);
+});
+
+test("a rejected write keeps its field-level error", async () => {
+  const res = await fetch(`${base}/api/admin/settings/admins`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ display_name: "no email" }),
+  });
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), {
+    field: "email",
+    message: "email is required",
+  });
+});
+
+test("a write to a handler-served read path is refused and does not flip state", async () => {
+  const post = await fetch(`${base}/api/admin/runs/run-live-1/logs/stream`, {
+    method: "POST",
+  });
+  assert.equal(post.status, 501);
+  const live = await fetch(`${base}/api/admin/runs/run-live-1`);
+  assert.equal(live.status, 200);
+  assert.equal((await live.json()).status, "running");
+});
+
+test("every handler-served read path refuses a write", async () => {
+  const paths = [
+    ["/api/me/tenants", { cookie: "boop_test_role=member" }],
+    ["/api/admin/runs/run-staged-1/logs/raw", {}],
+    ["/api/admin/runs/run-staged-1/artifacts/1/raw", {}],
+    ["/api/admin/runs/run-live-1", {}],
+    ["/api/admin/runs/run-live-1/logs/stream", {}],
+    ["/api/admin/system/health", {}],
+    ["/api/admin/runs/run-fallback-1/logs/stream", {}],
+    ["/api/admin/runs/run-fallback-1", {}],
+    ["/api/tenants/acme/config", { "x-boop-fail-config": "1" }],
+    ["/api/tenants/acme/runs/run-99/artifacts/11/download", {}],
+    ["/mock-artifacts/run-99/diff.patch", {}],
+    ["/api/signup/status", {}],
+  ];
+  for (const [path, headers] of paths) {
+    const res = await fetch(`${base}${path}`, { method: "POST", headers });
+    assert.equal(res.status, 501, `${path} served a POST`);
+  }
+});
+
+test("the live run flips to terminal only after its stream is served", async () => {
+  const before = await (await fetch(`${base}/api/admin/runs/run-live-1`)).json();
+  assert.equal(before.status, "running");
+
+  const stream = await fetch(`${base}/api/admin/runs/run-live-1/logs/stream`);
+  assert.equal(stream.status, 200);
+  assert.match(await stream.text(), /event: end/);
+
+  const after = await (await fetch(`${base}/api/admin/runs/run-live-1`)).json();
+  assert.equal(after.status, "succeeded");
+});
+
+test("the non-POST rerun still answers 405 without CORS", async () => {
+  const res = await fetch(`${base}/api/admin/runs/run-staged-1/rerun`);
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.get("access-control-allow-origin"), null);
+});

@@ -13,7 +13,14 @@ const sections = [
   { href: "members", title: "Members", detail: "Tenant members + role + last seen." },
 ];
 
-export default function SettingsIndexPage() {
+export default async function SettingsIndexPage(props: {
+  params: Promise<{ slug: string }>;
+}) {
+  // The cards must be slug-scoped and rooted at /settings/. A bare
+  // relative href ("models") resolves against /t/<slug>/ and lands on
+  // /t/<slug>/models, a 404.
+  const { slug } = await props.params;
+  const base = `/t/${encodeURIComponent(slug)}/settings`;
   return (
     <div
       style={{
@@ -39,7 +46,7 @@ export default function SettingsIndexPage() {
           {sections.map((s) => (
             <Link
               key={s.href}
-              href={s.href}
+              href={`${base}/${s.href}`}
               style={{
                 textDecoration: "none",
                 color: "inherit",

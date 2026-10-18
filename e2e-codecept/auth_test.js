@@ -1,0 +1,197 @@
+import { SignJWT } from "jose";
+
+import {
+  ADMIN_SECRET,
+  TENANT_SECRET,
+  NAVIGATION_TIMEOUT_MS,
+  SURFACES,
+  seeTextLoose,
+} from "./support.js";
+
+/**
+ * The session gates, exercised with crafted tokens rather than only the
+ * happy-path mints.
+ *
+ * Three properties matter and none of them are visible from a valid
+ * cookie: the signature, the claim the middleware requires, and the
+ * tenant scope. A token that verifies but lacks the claim is not an
+ * admin; a valid tenant token for one workspace is not a key to
+ * another; and a receiver outage during the live membership check is a
+ * 503, never a quiet login redirect.
+ */
+
+const enc = (s) => new TextEncoder().encode(s);
+
+async function mintToken(secret, claims, { sub = "9999", expired = false } = {}) {
+  const jwt = new SignJWT(claims)
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(sub)
+    .setIssuedAt();
+  jwt.setExpirationTime(
+    expired ? Math.floor(Date.now() / 1000) - 3600 : "1h",
+  );
+  return jwt.sign(enc(secret));
+}
+
+async function setSession(I, name, token) {
+  await I.clearCookie();
+  await I.setCookie({ name, value: token, domain: "localhost", path: "/" });
+}
+
+function currentURL(I) {
+  return I.grabCurrentUrl().then((url) => new URL(url));
+}
+
+function assertLoginRedirect(current, { returnTo, slug } = {}) {
+  if (current.pathname !== "/login") {
+    throw new Error(`expected /login, landed on ${current.pathname}`);
+  }
+  if (returnTo !== undefined && current.searchParams.get("return") !== returnTo) {
+    throw new Error(
+      `return param is ${current.searchParams.get("return")}, want ${returnTo}`,
+    );
+  }
+  if (slug !== undefined && current.searchParams.get("slug") !== slug) {
+    throw new Error(`slug param is ${current.searchParams.get("slug")}, want ${slug}`);
+  }
+}
+
+Feature("Admin session claims");
+
+Scenario("a token must be signed with the admin secret and carry the claim", async ({ I }) => {
+  const cases = [
+    {
+      label: "no platform_admin claim",
+      token: await mintToken(ADMIN_SECRET, { tenants: [{ id: "acme", role: "admin" }] }),
+    },
+    {
+      label: "expired",
+      token: await mintToken(ADMIN_SECRET, { platform_admin: true }, { expired: true }),
+    },
+    {
+      label: "wrong secret",
+      token: await mintToken(TENANT_SECRET, { platform_admin: true }),
+    },
+  ];
+
+  for (const c of cases) {
+    await setSession(I, "boop_admin_session", c.token);
+    I.amOnPage(`${SURFACES.admin}/tenants`);
+    const current = await currentURL(I);
+    try {
+      assertLoginRedirect(current, { returnTo: "/tenants" });
+    } catch (err) {
+      throw new Error(`${c.label}: ${err.message}`);
+    }
+  }
+});
+
+Scenario("a tenant session is not an admin session", async ({ I }) => {
+  const tenant = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await setSession(I, "boop_session", tenant);
+  I.amOnPage(`${SURFACES.admin}/tenants`);
+
+  const current = await currentURL(I);
+  assertLoginRedirect(current, { returnTo: "/tenants" });
+});
+
+Feature("Tenant session scope");
+
+Scenario("a session for one tenant cannot open another", async ({ I }) => {
+  const acme = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await setSession(I, "boop_session", acme);
+  I.amOnPage(`${SURFACES.tenant}/t/other/home`);
+
+  // The claim misses "other", so the middleware consults the live
+  // membership list; it answers acme only.
+  const current = await currentURL(I);
+  assertLoginRedirect(current, {
+    returnTo: "/t/other/home",
+    slug: "other",
+  });
+});
+
+Scenario("an expired tenant session is refused", async ({ I }) => {
+  const expired = await mintToken(
+    TENANT_SECRET,
+    { tenants: [{ id: "acme", role: "admin" }] },
+    { expired: true },
+  );
+  // setSession clears the jar, so set the receiver switch after it.
+  await setSession(I, "boop_session", expired);
+  await I.setCookie({
+    name: "boop_test_receiver",
+    value: "unauthorized",
+    domain: "localhost",
+    path: "/",
+  });
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+
+  // The claim fails verification, so the middleware asks the receiver:
+  // a 401 there is an auth answer, not a membership miss.
+  const current = await currentURL(I);
+  assertLoginRedirect(current, { returnTo: "/t/acme/home", slug: "acme" });
+});
+
+Scenario("an admin session alone cannot open the tenant console", async ({ I }) => {
+  const admin = await mintToken(ADMIN_SECRET, { platform_admin: true });
+  await setSession(I, "boop_admin_session", admin);
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+
+  const current = await currentURL(I);
+  assertLoginRedirect(current, { returnTo: "/t/acme/home", slug: "acme" });
+});
+
+Scenario("a member role reaches the console but not settings", async ({ I }) => {
+  // The role comes from the live membership answer, not the mint-time
+  // claim — the mock switch models a member-granted session.
+  I.setCookie({ name: "boop_test_role", value: "member", domain: "localhost", path: "/" });
+  const member = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "member" }],
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: member,
+    domain: "localhost",
+    path: "/",
+  });
+
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+  await seeTextLoose(I, "Acme Corp");
+  await seeTextLoose(I, "Member");
+
+  I.amOnPage(`${SURFACES.tenant}/t/acme/settings`);
+  await seeTextLoose(I, "Admins only — your membership in acme is a member role.");
+  I.dontSeeElement('nav[aria-label="Settings sections"]');
+});
+
+Scenario("a receiver outage during the live check fails closed with 503", async ({ I }) => {
+  const acme = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await I.setCookie({ name: "boop_test_receiver", value: "down", domain: "localhost", path: "/" });
+  await I.setCookie({
+    name: "boop_session",
+    value: acme,
+    domain: "localhost",
+    path: "/",
+  });
+
+  // The claim misses "other" and the live lookup answers 500; the
+  // middleware must not fold that into an authenticated member's login
+  // redirect.
+  await I.usePlaywrightTo("the gate answers 503", async ({ page }) => {
+    const res = await page.goto(`${SURFACES.tenant}/t/other/home`, {
+      waitUntil: "domcontentloaded",
+      timeout: NAVIGATION_TIMEOUT_MS,
+    });
+    if (res?.status() !== 503) {
+      throw new Error(`expected 503, got ${res?.status()}`);
+    }
+  });
+  await seeTextLoose(I, "session check unavailable");
+});

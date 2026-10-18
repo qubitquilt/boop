@@ -1,0 +1,232 @@
+/**
+ * Write and switch handlers for the tenant surface: the config load
+ * failure switch, field PATCHes, the model probe, on-demand review,
+ * run feedback, artifact presigns, and the repos / members writes.
+ */
+
+import { sendJSON, sendText, readJSON } from "../http.mjs";
+import { TENANT_CONFIG } from "../fixtures/tenant.mjs";
+
+const CONFIG_FIELD = /^\/api\/(?:admin\/)?tenants\/acme\/config\/([a-z_]+)$/;
+
+export const tenantHandlers = [
+  {
+    // BOOP-341: a load-failure switch for the tenant config. The lens
+    // editor is only safe to write from loaded state — a PATCH replaces
+    // the whole array, so a save issued against the empty default
+    // erases every stored lens — and the spec that pins that gate needs
+    // a way to make the fetch fail. Header-triggered rather than a
+    // sticky flag: a global toggle would leak into whatever else was in
+    // flight.
+    match: ({ pathname, req }) =>
+      req.method === "GET" &&
+      pathname === "/api/tenants/acme/config" &&
+      req.headers["x-boop-fail-config"] === "1",
+    handle: ({ res }) => {
+      sendJSON(res, 500, { error: "mock receiver: injected config failure" });
+    },
+  },
+  {
+    // BOOP-40: the settings screens PATCH one config field at a time.
+    // Echo the merged document back; the page's local state already
+    // holds the new value, so persisting here would only leak state
+    // between scenarios.
+    match: ({ pathname, req }) => req.method === "PATCH" && CONFIG_FIELD.test(pathname),
+    handle: ({ req, res, pathname }) => {
+      const field = CONFIG_FIELD.exec(pathname)[1];
+      readJSON(req).then((doc) => {
+        if (doc === null) {
+          sendJSON(res, 400, { field, message: "invalid JSON" });
+          return;
+        }
+        sendJSON(res, 200, { ...TENANT_CONFIG, [field]: doc });
+      });
+    },
+  },
+  {
+    // BOOP-39: the models screen's per-row probe.
+    match: ({ pathname, req }) =>
+      req.method === "POST" && pathname === "/api/tenants/acme/models/test",
+    handle: ({ req, res }) => {
+      readJSON(req).then((body) => {
+        if (!String(body?.model ?? "").trim()) {
+          sendJSON(res, 400, { field: "model", message: "model is required" });
+          return;
+        }
+        sendJSON(res, 200, {
+          id: String(body.model),
+          name: "Anthropic: Claude 3.5 Sonnet",
+          context_length: 200000,
+          prompt_cost_usd_per_mtok: 3,
+          completion_cost_usd_per_mtok: 15,
+        });
+      });
+    },
+  },
+  {
+    // BOOP-128: "Review now" on the PRs feed.
+    match: ({ pathname, req }) =>
+      req.method === "POST" &&
+      /^\/api\/tenants\/acme\/prs\/[^/]+\/[^/]+\/\d+\/review$/.test(pathname),
+    handle: ({ res }) => {
+      sendJSON(res, 202, { run_id: "run-pr-review-1", status: "queued" });
+    },
+  },
+  {
+    // BOOP-38: the feedback tab's submit.
+    match: ({ pathname, req }) =>
+      req.method === "POST" && pathname === "/api/tenants/acme/runs/run-99/feedback",
+    handle: ({ req, res }) => {
+      readJSON(req).then((body) => {
+        if (typeof body?.rating !== "number") {
+          sendJSON(res, 400, { field: "rating", message: "rating is required" });
+          return;
+        }
+        sendJSON(res, 201, {
+          id: "fb-1",
+          run_id: "run-99",
+          tenant_id: "acme",
+          submitted_by_user_id: 4242,
+          rating: body.rating,
+          category: body.category ?? "other",
+          comment: body.comment,
+          finding_pks: body.finding_pks ?? [],
+          created_at: "2026-09-02T11:00:00Z",
+        });
+      });
+    },
+  },
+  {
+    // BOOP-164: the artifact download presign the artifacts tab mints
+    // per click. The URL is served by this same mock, so the browser's
+    // blob fetch resolves.
+    match: ({ pathname, req }) =>
+      req.method === "GET" &&
+      /^\/api\/tenants\/acme\/runs\/run-99\/artifacts\/\d+\/download$/.test(pathname),
+    handle: ({ res }) => {
+      sendJSON(res, 200, {
+        url: "http://localhost:8080/mock-artifacts/run-99/diff.patch",
+      });
+    },
+  },
+  {
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/mock-artifacts/run-99/diff.patch",
+    handle: ({ res }) => {
+      sendText(res, 200, "diff --git a/src/example.ts b/src/example.ts\n");
+    },
+  },
+  {
+    // BOOP-41: the repos screen's add.
+    match: ({ pathname, req }) =>
+      req.method === "POST" && pathname === "/api/tenants/acme/repos",
+    handle: ({ req, res }) => {
+      readJSON(req).then((body) => {
+        if (!String(body?.owner ?? "").trim() || !String(body?.name ?? "").trim()) {
+          sendJSON(res, 400, { field: "owner", message: "owner and name are required" });
+          return;
+        }
+        sendJSON(res, 202, {
+          owner: body.owner,
+          name: body.name,
+          default_branch: "main",
+          lfs_enabled: false,
+          onboarding_state: "provisioning",
+        });
+      });
+    },
+  },
+  {
+    // BOOP-41: the members screen's invite.
+    match: ({ pathname, req }) =>
+      req.method === "POST" && pathname === "/api/tenants/acme/members",
+    handle: ({ req, res }) => {
+      readJSON(req).then((body) => {
+        if (!String(body?.login ?? "").trim()) {
+          sendJSON(res, 400, { field: "login", message: "login is required" });
+          return;
+        }
+        sendJSON(res, 201, {
+          user_id: 6161,
+          login: body.login,
+          role: "member",
+          created_at: "2026-09-02T11:00:00Z",
+        });
+      });
+    },
+  },
+  {
+    // BOOP-40 D4-D5: replacing the tenant's OpenRouter key. The page
+    // renders the returned fingerprint/stamp only; the value is never
+    // echoed.
+    match: ({ pathname, req }) =>
+      req.method === "PUT" && pathname === "/api/tenants/acme/secrets/openrouter",
+    handle: ({ req, res }) => {
+      readJSON(req).then((body) => {
+        if (!String(body?.value ?? "").trim()) {
+          sendJSON(res, 400, { field: "value", message: "value is required" });
+          return;
+        }
+        sendJSON(res, 200, {
+          kind: "openrouter",
+          fingerprint: "new1234567890",
+          rotated_at: "2026-09-02T12:00:00Z",
+          updated_by: "user:4242",
+        });
+      });
+    },
+  },
+  {
+    // BOOP-41: the repos screen's per-row resync.
+    match: ({ pathname, req }) =>
+      req.method === "POST" &&
+      /^\/api\/tenants\/acme\/repos\/[^/]+\/[^/]+\/resync$/.test(pathname),
+    handle: ({ res }) => {
+      sendJSON(res, 200, {
+        owner: "qubitquilt",
+        name: "boop",
+        default_branch: "main",
+        lfs_enabled: false,
+        onboarding_state: "ready",
+      });
+    },
+  },
+  {
+    // BOOP-41: the repos screen's remove (the confirmation is the
+    // page's job; the receiver just drops the allowlist row).
+    match: ({ pathname, req }) =>
+      req.method === "DELETE" &&
+      /^\/api\/tenants\/acme\/repos\/[^/]+\/[^/]+$/.test(pathname),
+    handle: ({ res }) => {
+      res.writeHead(204, { "access-control-allow-origin": "*" });
+      res.end();
+    },
+  },
+  {
+    // BOOP-41: the members screen's role change.
+    match: ({ pathname, req }) =>
+      req.method === "PATCH" &&
+      /^\/api\/tenants\/acme\/members\/\d+$/.test(pathname),
+    handle: ({ req, res, pathname }) => {
+      readJSON(req).then((body) => {
+        sendJSON(res, 200, {
+          user_id: Number(pathname.split("/").pop()),
+          login: "pug-friend",
+          role: body?.role ?? "member",
+          created_at: "2026-02-11T14:00:00Z",
+        });
+      });
+    },
+  },
+  {
+    // BOOP-41: the members screen's remove (the last-admin guard lives
+    // on the receiver; the UI disables the control).
+    match: ({ pathname, req }) =>
+      req.method === "DELETE" &&
+      /^\/api\/tenants\/acme\/members\/\d+$/.test(pathname),
+    handle: ({ res }) => {
+      res.writeHead(204, { "access-control-allow-origin": "*" });
+      res.end();
+    },
+  },
+];

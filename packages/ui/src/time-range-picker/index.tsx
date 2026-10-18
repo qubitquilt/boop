@@ -27,7 +27,12 @@ function isoDaysAgo(days: number): string {
 const chip: CSSProperties = {
   padding: "4px 10px",
   borderRadius: "var(--boop-radius-pill)",
-  border: "1px solid var(--boop-border)",
+  // Longhand border properties: chipActive overrides borderColor, and
+  // mixing the `border` shorthand with `borderColor` on rerender makes
+  // React warn (and can leave a stale color).
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: "var(--boop-border)",
   cursor: "pointer",
   background: "var(--boop-surface)",
   color: "var(--boop-fg-muted)",

@@ -1,0 +1,192 @@
+import { clickUntilUrl, dontSeeTextLoose, openTenant, seeElementVisible, seeTextLoose, seeUrl, SURFACES, VIEWPORTS } from "./support.js";
+
+/**
+ * The authenticated tenant console — a port of e2e/30-tenant.spec.ts.
+ */
+
+Feature("Tenant gate");
+
+Scenario("/t/* bounces to login without a session", async ({ I }) => {
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+  const current = new URL(await I.grabCurrentUrl());
+  if (current.pathname !== "/login") {
+    throw new Error(`did not bounce to /login (got ${current.pathname})`);
+  }
+  if (current.searchParams.get("slug") !== "acme") {
+    throw new Error(`slug param is ${current.searchParams.get("slug")}`);
+  }
+});
+
+Scenario("a minted session gets through the gate", async ({ I }) => {
+  await openTenant(I);
+  await seeUrl(I, /^\/t\/acme\/home$/);
+  await seeElementVisible(I, "[data-boop-shell]");
+});
+
+Feature("Tenant shell");
+
+Scenario("the workspace switcher shows the tenant name", async ({ I }) => {
+  await openTenant(I);
+  I.see("Acme Corp");
+  I.seeElement('[data-testid="boop-workspace-switcher"]');
+});
+
+Scenario("the sidebar carries the primary nav and the workspace section", async ({ I }) => {
+  await openTenant(I);
+  for (const key of ["home", "runs", "prs", "reports", "billing"]) {
+    I.seeElement(`[data-testid="boop-nav-${key}"]`);
+  }
+  for (const key of ["persona", "members", "audit"]) {
+    I.seeElement(`[data-testid="boop-nav-${key}"]`);
+  }
+});
+
+Scenario("nav items are real anchors with slug-scoped hrefs", async ({ I }) => {
+  await openTenant(I);
+  await I.usePlaywrightTo("inspect the runs nav anchor", async ({ page }) => {
+    const el = page.locator('[data-testid="boop-nav-runs"]').first();
+    const tag = await el.evaluate((n) => n.tagName);
+    const href = await el.getAttribute("href");
+    if (tag !== "A") throw new Error(`nav item is a ${tag}, not an anchor`);
+    if (href !== "/t/acme/runs") throw new Error(`nav href is ${href}`);
+  });
+});
+
+Scenario("clicking a nav item routes without a full document load", async ({ I }) => {
+  await openTenant(I);
+  await I.usePlaywrightTo("stamp the document", async ({ page }) => {
+    // Wait for hydration: a click on an un-hydrated <a> does a real nav.
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => {
+      window.__spa = true;
+    });
+  });
+
+  await clickUntilUrl(I, '[data-testid="boop-nav-runs"]', /\/t\/acme\/runs$/);
+
+  await I.usePlaywrightTo("the stamp survived", async ({ page }) => {
+    const kept = await page.evaluate(() => window.__spa === true);
+    if (!kept) throw new Error("nav click did a full document load");
+  });
+});
+
+Feature("Tenant pages render with fixture data");
+
+const PAGES = ["/home", "/runs", "/prs", "/reports", "/billing", "/audit"];
+
+for (const path of PAGES) {
+  Scenario(`${path} renders without a console error`, async ({ I }) => {
+    await openTenant(I, { path });
+    I.seeElement("[data-boop-shell]");
+    I.dontSee("Something went wrong");
+    I.seeNoConsoleErrors();
+  });
+}
+
+Feature("Runs index");
+
+Scenario("a run row renders with its cost and duration, no model column", async ({ I }) => {
+  await openTenant(I, { path: "/home" });
+  await seeElementVisible(I, '[data-boop-shell] a[href="/t/acme/runs/run-99"]');
+  await seeTextLoose(I, "qubitquilt/boop#357");
+  await seeTextLoose(I, "$0.42");
+  await dontSeeTextLoose(I, "claude-3-opus", {
+    within: '[data-testid="home-recent-runs"]',
+  });
+  await seeTextLoose(I, "5m 0s");
+});
+
+Scenario("the runs list row carries the PR title and is clickable", async ({ I }) => {
+  await openTenant(I, { path: "/runs" });
+  I.waitForText("Add the PR entity wave", 15);
+  I.see("qubitquilt/boop#357");
+  await I.usePlaywrightTo("click the run row until detail opens", async ({ page }) => {
+    const re = /\/t\/acme\/runs\/run-99/;
+    const deadline = Date.now() + 20000;
+    for (;;) {
+      if (re.test(page.url())) return;
+      try {
+        await page.getByText("Add the PR entity wave").first().click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      try {
+        await page.waitForURL(re, { timeout: 2000 });
+      } catch {
+        // not yet
+      }
+      if (Date.now() > deadline) throw new Error(`run detail did not open (at ${page.url()})`);
+    }
+  });
+});
+
+Feature("PR detail");
+
+Scenario("the header renders the PR facts and the runs table links out", async ({ I }) => {
+  await openTenant(I, { path: "/prs/qubitquilt/boop/357" });
+  I.see("Add the PR entity wave");
+  I.see("+120");
+  I.see("cached facts");
+  await I.usePlaywrightTo("settle the PR page", async ({ page }) => {
+    await page.waitForLoadState("networkidle");
+  });
+  await seeTextLoose(I, "Every review");
+  await I.usePlaywrightTo("click the first run row", async ({ page }) => {
+    await page.locator("[data-boop-shell] table tbody tr").first().click({ timeout: 10000 });
+    await page.waitForURL(/\/t\/acme\/runs\/run-99/, { timeout: 10000 });
+  });
+});
+
+Scenario("a severity tag filters the findings table", async ({ I }) => {
+  await openTenant(I, { path: "/prs/qubitquilt/boop/357" });
+  await I.usePlaywrightTo("settle the PR page", async ({ page }) => {
+    await page.waitForLoadState("networkidle");
+  });
+  await I.usePlaywrightTo("check the findings filter", async ({ page }) => {
+    const table = page.locator("[data-boop-shell] table").nth(1);
+    const before = await table.locator("tbody tr").count();
+    if (before !== 2) throw new Error(`expected 2 findings rows, got ${before}`);
+    await page.locator('[data-testid="boop-tag-high"]').click();
+    await page.getByText("Blocking: the loop skips the last element").first().waitFor();
+    const after = await table.locator("tbody tr").count();
+    if (after !== 1) throw new Error(`expected 1 findings row after filter, got ${after}`);
+    const dup = await page.getByText("Wasteful duplicate call").count();
+    if (dup !== 0) throw new Error("resolved finding still visible after high filter");
+  });
+});
+
+Feature("Run detail tabs");
+
+Scenario("findings and telemetry tabs load without an error boundary", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=findings" });
+  I.dontSeeElement("[data-boop-shell] [role='alert']");
+  I.waitForText("clarity-patterns", 15);
+
+  await openTenant(I, { path: "/runs/run-99?tab=telemetry" });
+  I.dontSeeElement("[data-boop-shell] [role='alert']");
+  I.waitForText("Total tokens", 15);
+  I.see("6,000");
+  I.see("$0.4200");
+});
+
+Feature("Tenant responsive");
+
+Scenario("the rail collapses and the page stops scrolling sideways", async ({ I }) => {
+  // Navigate first, then resize (see the admin responsive scenario).
+  await openTenant(I, { path: "/home" });
+  I.waitForElement("[data-boop-shell] aside", 30);
+  I.resizeWindow(VIEWPORTS.phone.width, VIEWPORTS.phone.height);
+
+  await I.usePlaywrightTo("check rail width and overflow", async ({ page }) => {
+    const width = await page
+      .locator("[data-boop-shell] aside")
+      .first()
+      .evaluate((el) => getComputedStyle(el).width);
+    if (width !== "60px") throw new Error(`rail width is ${width}`);
+    const overflow = await page.evaluate(() => {
+      const de = document.documentElement;
+      return de.scrollWidth - de.clientWidth;
+    });
+    if (overflow > 1) throw new Error(`page scrolls ${overflow}px sideways`);
+  });
+});

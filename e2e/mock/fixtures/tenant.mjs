@@ -1,0 +1,503 @@
+/**
+ * Tenant-surface fixtures: the tenant console's summary, config,
+ * settings documents, runs, PRs, audit trail, and report series.
+ *
+ * Shapes are transcribed from packages/api-client/src/types.gen.ts,
+ * generated from apps/api/openapi.yaml. When a generated type changes,
+ * these change with it — do not paper over drift by loosening a page
+ * assertion.
+ */
+
+export const ME_TENANTS = {
+  tenants: [{ id: "acme", slug: "acme", role: "admin" }],
+};
+
+export const SKILLS = { skills: [] };
+
+// BOOP-341: the tenant skills screen. `quota` drives the lens ceiling
+// warning; `skills` is empty so the catalog panel renders nothing and
+// the spec's lens row is unambiguous.
+export const TENANT_SKILLS = {
+  skills: [],
+  plan: "solo",
+  quota: 3,
+  eligible_count: 0,
+};
+
+export const TENANT_SUMMARY = {
+  id: "acme",
+  display_name: "Acme Corp",
+  plan: "team",
+  // Required by the billing page (summary.plan_limits.priority_class).
+  plan_limits: {
+    priority_class: "boop-medium",
+    storage_quota_gb: 20,
+    daily_review_limit: 25,
+    monthly_review_limit: 500,
+  },
+  paused: false,
+  repo_count: 3,
+  created_at: "2026-01-04T09:12:00Z",
+};
+
+export const TENANT_KPIS = {
+  reviews_today: 7,
+  daily_review_limit: 25,
+  cost_this_month: 41.2,
+  monthly_budget_usd: 200,
+  success_rate: 0.94,
+  active_members: 4,
+};
+
+export const TENANT_CONFIG = {
+  tenant_id: "acme",
+  persona: { display_name: "Boop" },
+  // BOOP-48: the persona screen reads persona_id + the structured
+  // addendum. Every slot is populated so the editor's rendering of vocab
+  // pairs, forbidden-term chips, tone labels and the notes counter is
+  // observable instead of hidden behind defaults.
+  persona_id: "plain-spoken",
+  persona_addendum: {
+    vocabulary_overrides: [{ from: "utilize", to: "use" }],
+    forbidden_terms: ["synergy"],
+    tone_sliders: { humor: 1, formality: 0, verbosity: -1 },
+    naming_conventions: "use camelCase for helpers",
+    notes: "Lead with the finding.",
+  },
+  // BOOP-39: two stage overrides. The models screen renders every
+  // MODEL_STAGES row regardless, so the fixture only needs enough to
+  // prove the saved values carry through to the inputs.
+  models: [
+    { stage: "walkthrough", model: "anthropic/claude-3.5-sonnet", temperature: 0.2 },
+    { stage: "experts:deep", model: "anthropic/claude-3-opus", max_tokens: 8000 },
+  ],
+  // BOOP-40: the budget screen's three fields.
+  budget: { monthly_usd_cap: 200, alert_threshold_pct: 80, on_cap_behavior: "pause" },
+  // A pinned digest makes the runner screen's mode line deterministic
+  // ("pinned digest", not "tag" or "receiver default").
+  runner_image: {
+    repository: "ghcr.io/qubitquilt/boop-runner",
+    tag: "stable",
+    digest: "sha256:abc123def4567890",
+  },
+  runner_resources: {
+    cpu_request: "500m",
+    cpu_limit: "1000m",
+    memory_request: "512Mi",
+    memory_limit: "2Gi",
+    active_deadline_seconds: 3600,
+  },
+  // The setup screen stringifies the stored object into its editor; a
+  // valid manifest lets the Validate path prove "Manifest is valid."
+  setup_manifest: {
+    version: 1,
+    env: { NODE_OPTIONS: "--max-old-space-size=4096" },
+    setup: [
+      {
+        name: "deps",
+        run: "npm ci",
+        cache_key_files: ["package-lock.json"],
+        timeout: 300000,
+      },
+    ],
+    test: [{ name: "unit", run: "npm test", depends_on: ["deps"] }],
+  },
+  // BOOP-341: one saved lens so the skills page renders a row with its
+  // model and temperature inputs. The temperature is fractional on
+  // purpose — the e2e spec retypes it keystroke by keystroke to pin the
+  // editor's raw-text buffer.
+  custom_skills: [{ name: "perf-lens", prompt: "check allocation paths", temperature: 0.25 }],
+  updated_at: "2026-09-02T10:00:00Z",
+  updated_by: "user:4242",
+};
+
+// BOOP-41: one ready repo and one still provisioning — the table's
+// badge mapping differs for the two.
+export const TENANT_REPOS = {
+  repos: [
+    {
+      owner: "qubitquilt",
+      name: "boop",
+      default_branch: "main",
+      lfs_enabled: false,
+      onboarding_state: "ready",
+      last_synced_at: "2026-09-02T09:30:00Z",
+      last_synced_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+    },
+    {
+      owner: "higharc",
+      name: "product",
+      default_branch: "main",
+      lfs_enabled: true,
+      onboarding_state: "provisioning",
+    },
+  ],
+};
+
+// Exactly one admin on purpose: the members screen's last-admin guard
+// disables that row's role select and Remove button, and a fixture with
+// two admins would leave the guard untestable.
+export const TENANT_MEMBERS = {
+  members: [
+    {
+      user_id: 4242,
+      login: "michaelruelas",
+      role: "admin",
+      created_at: "2026-01-04T09:12:00Z",
+      last_seen_at: "2026-09-02T10:00:00Z",
+    },
+    {
+      user_id: 5151,
+      login: "pug-friend",
+      role: "member",
+      created_at: "2026-02-11T14:00:00Z",
+    },
+  ],
+};
+
+export const TENANT_SECRETS = {
+  secrets: [
+    {
+      kind: "openrouter",
+      fingerprint: "9f2c1a7b3d4e",
+      rotated_at: "2026-09-02T10:00:00Z",
+      updated_by: "user:4242",
+    },
+  ],
+};
+
+export const TENANT_PERSONAS = {
+  plan: "team",
+  personas: [
+    {
+      id: "plain-spoken",
+      display_name: "Plain spoken",
+      description: "Short sentences. No jargon. The finding first.",
+      tier_min: "solo",
+    },
+    {
+      id: "warm-mentor",
+      display_name: "Warm mentor",
+      description: "Encouraging, but never soft on a real defect.",
+      tier_min: "team",
+    },
+  ],
+};
+
+export const TENANT_INVOICES = { invoices: [] };
+
+/**
+ * The tenant's own audit trail. Function-valued so the page's filters
+ * (actor contains, exact action, target contains) narrow the same way
+ * the receiver does — a static list would let a broken filter stay
+ * green. The secrets screen reads this with action=secret.update.
+ */
+export function tenantAuditFixture(searchParams) {
+  const events = [
+    {
+      ID: 1,
+      Action: "config.budget.update",
+      Actor: "user:4242",
+      TargetID: "acme",
+      OccurredAt: "2026-09-02T09:00:00Z",
+      Details: '{"field":"budget","monthly_usd_cap":200}',
+    },
+    {
+      ID: 2,
+      Action: "secret.update",
+      Actor: "user:4242",
+      TargetID: "openrouter",
+      OccurredAt: "2026-09-02T10:00:00Z",
+      Details: '{"kind":"openrouter","fingerprint":"9f2c1a7b3d4e"}',
+    },
+    {
+      ID: 3,
+      Action: "repo.add",
+      Actor: "user:5151",
+      TargetID: "qubitquilt/boop",
+      OccurredAt: "2026-09-01T08:00:00Z",
+      Details: '{"owner":"qubitquilt","name":"boop"}',
+    },
+  ];
+  const actor = searchParams.get("actor");
+  const action = searchParams.get("action");
+  const targetID = searchParams.get("target_id");
+  return {
+    events: events.filter(
+      (e) =>
+        (!actor || e.Actor.includes(actor)) &&
+        (!action || e.Action === action) &&
+        (!targetID || e.TargetID.includes(targetID)),
+    ),
+    next_cursor: undefined,
+  };
+}
+
+/**
+ * The tenant run row. `status` sits in its wire position so a raw-body
+ * fixture comparison stays stable. The receiver's run store uses the
+ * RunStatus enum here (succeeded, not "completed"); the UI maps it to
+ * the word "Completed".
+ */
+function tenantRunRow(status, { reason } = {}) {
+  return {
+    id: "run-99",
+    owner: "qubitquilt",
+    repo: "boop",
+    pr_number: 357,
+    commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+    review_number: 27,
+    status,
+    started_at: "2026-09-01T12:00:00Z",
+    ended_at: "2026-09-01T12:05:00Z",
+    duration_ms: 300000,
+    model: "claude-3-opus",
+    input_tokens: 4000,
+    output_tokens: 2000,
+    total_tokens: 6000,
+    cost_usd: 0.42,
+    step_count: 12,
+    ...(reason !== undefined ? { reason } : {}),
+  };
+}
+
+export const TENANT_RUNS = {
+  runs: [tenantRunRow("succeeded", { reason: null })],
+  cursor: null,
+};
+
+export const RUN_99 = tenantRunRow("succeeded", { reason: null });
+
+export const RUN_99_FINDINGS = {
+  run_id: "run-99",
+  findings: [
+    {
+      pk: 1,
+      id: "f-1",
+      run_id: "run-99",
+      lens: "clarity-patterns",
+      severity: "info",
+      path: "src/example.ts",
+      line: 9,
+      headline: "Vague phrasing",
+      rationale: "Reword for clarity.",
+      posted: false,
+      recorded_at: "2026-09-01T12:01:00Z",
+    },
+  ],
+};
+
+export const RUN_99_TELEMETRY = {
+  run_id: "run-99",
+  model: "claude-3-opus",
+  provider: "anthropic",
+  input_tokens: 4000,
+  output_tokens: 2000,
+  total_tokens: 6000,
+  reasoning_tokens: 120,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  cost_usd: 0.42,
+  cost_prompt_usd: 0.2,
+  cost_completion_usd: 0.22,
+  cost_upstream_usd: 0.0,
+  is_byok: false,
+  step_count: 12,
+  duration_ms: 300000,
+  lenses: [],
+};
+
+export const RUN_99_ARTIFACTS = {
+  run_id: "run-99",
+  // BOOP-164: one uploaded artifact so the artifacts tab renders a row
+  // and its download path can be exercised.
+  artifacts: [
+    {
+      id: 11,
+      run_id: "run-99",
+      kind: "diff",
+      s3_key: "run-99/diff.patch",
+      size_bytes: 2048,
+      sha256: "abc123def4567890",
+      uploaded: true,
+      created_at: "2026-09-01T12:01:00Z",
+    },
+  ],
+};
+
+export const RUN_99_FEEDBACK = { run_id: "run-99", feedback: [] };
+
+/**
+ * The PR feed. Function-valued so the page's repo / status / mine /
+ * triggered-by filters narrow the same way the receiver narrows a real
+ * query — a static list would let a filter that never reaches the
+ * receiver pass.
+ */
+export function tenantPrsFixture(searchParams) {
+  const prs = [
+    {
+      owner: "qubitquilt",
+      repo: "boop",
+      pr_number: 357,
+      head_sha: "27a1e98",
+      author_login: "michaelruelas",
+      author_user_id: 4242,
+      title: "Add the PR entity wave",
+      state: "open",
+      last_seen_at: "2026-10-11T12:00:00Z",
+      last_review_run_id: "run-99",
+      review_status: "reviewed",
+      triggered_by_user_id: 4242,
+      triggered_by_login: "michaelruelas",
+    },
+  ];
+  const repo = searchParams.get("repo");
+  const status = searchParams.get("status");
+  const mine = searchParams.get("mine");
+  const triggeredBy = searchParams.get("triggered_by");
+  return {
+    prs: prs.filter(
+      (pr) =>
+        (!repo || `${pr.owner}/${pr.repo}` === repo) &&
+        (!status || pr.review_status === status) &&
+        (mine !== "true" || pr.author_user_id === 4242) &&
+        (triggeredBy !== "true" || pr.triggered_by_user_id === 4242),
+    ),
+    cursor: null,
+  };
+}
+
+/**
+ * BOOP-129: the one-fetch PR detail aggregate. The PR is
+ * qubitquilt/boop#357 — the path segments are the PR's owner/repo,
+ * not the tenant slug.
+ */
+export const TENANT_PR_357 = {
+  pr: {
+    owner: "qubitquilt",
+    repo: "boop",
+    pr_number: 357,
+    head_sha: "27a1e98ecbdef56",
+    author_login: "michaelruelas",
+    author_user_id: 4242,
+    title: "Add the PR entity wave",
+    state: "open",
+    last_seen_at: "2026-10-11T12:00:00Z",
+    last_review_run_id: "run-99",
+    review_status: "reviewed",
+    triggered_by_user_id: 4242,
+    triggered_by_login: "michaelruelas",
+    draft: false,
+    mergeable: true,
+    mergeable_state: "clean",
+    additions: 120,
+    deletions: 40,
+    changed_files: 6,
+    commits: 3,
+    review_comments: 2,
+    labels: ["wave"],
+    requested_reviewers: [],
+    author_association: "MEMBER",
+  },
+  github_fresh: false,
+  runs: [tenantRunRow("succeeded")],
+  findings_rollup: { by_state: { open: 1, resolved: 1 }, by_severity: { high: 1, info: 1 } },
+  telemetry_rollup: {
+    run_count: 1,
+    success_count: 1,
+    cost_usd: 0.42,
+    input_tokens: 4000,
+    output_tokens: 2000,
+    total_tokens: 6000,
+    wall_clock_ms: 300000,
+    first_started_at: "2026-09-01T12:00:00Z",
+    last_ended_at: "2026-09-01T12:05:00Z",
+  },
+  findings: [
+    {
+      fingerprint: "fp-open",
+      lens: "clarity-patterns",
+      severity: "high",
+      path: "src/example.ts",
+      line: 9,
+      headline: "Blocking: the loop skips the last element",
+      rationale: "The window ends one short.",
+      state: "open",
+      first_seen_at: "2026-09-01T12:05:00Z",
+      first_seen_run_id: "run-99",
+      last_seen_at: "2026-09-01T12:05:00Z",
+      last_seen_run_id: "run-99",
+      posted_comment_id: 424242,
+    },
+    {
+      fingerprint: "fp-resolved",
+      lens: "economy",
+      severity: "info",
+      path: "src/other.ts",
+      line: 3,
+      headline: "Wasteful duplicate call",
+      rationale: "Cached the last time.",
+      state: "resolved",
+      first_seen_at: "2026-09-01T12:05:00Z",
+      first_seen_run_id: "run-99",
+      last_seen_at: "2026-09-01T12:05:00Z",
+      last_seen_run_id: "run-99",
+      resolved_run_id: "run-99",
+    },
+  ],
+};
+
+/**
+ * The tenant reports page fetches one dimension per card:
+ * /api/tenants/<id>/reports/<dimension>, each returning a bucketed
+ * series (openapi ReportByModel/BySkill/ByUser/ByRepo). A singleton
+ * combined /reports route matched no client call and 404'd every card
+ * — the console error the page-renders loop was asserting against.
+ *
+ * An unknown dimension throws at module load: a typo in a route entry
+ * must fail the mock at startup, not serve empty cards behind a green
+ * console assertion.
+ */
+export function tenantReportFixture(dimension) {
+  const from = "2026-09-01T00:00:00Z";
+  const to = "2026-10-01T00:00:00Z";
+  const bucketEntry = (extra) => ({
+    bucket_start: "2026-09-15T00:00:00Z",
+    runs: 12,
+    ...extra,
+  });
+  switch (dimension) {
+    case "by-model":
+      return {
+        bucket: "day",
+        from,
+        to,
+        buckets: [bucketEntry({ model: "claude-3-opus", cost_usd: 4.2 })],
+      };
+    case "by-skill":
+      return {
+        bucket: "day",
+        from,
+        to,
+        buckets: [bucketEntry({ skill: "deep", cost_usd: 4.2 })],
+      };
+    // ReportByUser's buckets carry no cost_usd — the by-user card's cost
+    // line reads 0, as it does against the real receiver.
+    case "by-user":
+      return {
+        bucket: "day",
+        from,
+        to,
+        buckets: [bucketEntry({ user_id: 4242, login: "michaelruelas" })],
+      };
+    case "by-repo":
+      return {
+        bucket: "day",
+        from,
+        to,
+        buckets: [bucketEntry({ owner: "qubitquilt", repo: "boop", cost_usd: 4.2 })],
+      };
+    default:
+      throw new Error(`mock receiver: unknown report dimension "${dimension}"`);
+  }
+}

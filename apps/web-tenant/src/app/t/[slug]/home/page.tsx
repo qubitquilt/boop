@@ -131,6 +131,7 @@ export default async function TenantHome(props: {
           />
         }
       >
+        <div data-testid="home-recent-runs">
         <div
           style={{
             display: "grid",
@@ -205,6 +206,7 @@ export default async function TenantHome(props: {
               .
             </div>
           ) : null}
+        </div>
         </div>
       </Surface>
     </div>

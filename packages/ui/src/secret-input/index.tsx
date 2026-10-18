@@ -76,6 +76,10 @@ export function SecretInput({
         <button
           type="button"
           disabled={!canReplace}
+          // Keep focus in the field: without this, mousedown blurs the
+          // input first, onBlur clears the value, and the click handler
+          // sees an empty string — the Replace button can never fire.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={handleReplace}
           style={{
             background: "transparent",
