@@ -246,6 +246,23 @@ export async function seeTextLoose(I, text, timeoutMs = 15000) {
 }
 
 /**
+ * Wait for an element to be visible, up to 15s. CodeceptJS's
+ * `seeElement` uses a one-second check; Next's dev server can still be
+ * streaming a cold route at that point even though the screenshot a
+ * moment later shows the page. Use this for SSR elements asserted right
+ * after a navigation.
+ */
+export async function seeElementLoose(I, selector, timeoutMs = 15000) {
+  await I.usePlaywrightTo(`see element ${selector}`, async ({ page }) => {
+    try {
+      await page.locator(selector).first().waitFor({ state: "visible", timeout: timeoutMs });
+    } catch {
+      throw new Error(`element not visible: ${selector}`);
+    }
+  });
+}
+
+/**
  * Assert a KPI card's value by scoping to the card that owns the label.
  * A bare `I.see("7")` is satisfied by any digit on the page (a PR
  * number, a budget caption), so it cannot prove the card rendered the

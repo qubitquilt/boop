@@ -1,4 +1,4 @@
-import { clickUntilUrl, openTenant, seeTextLoose, seeUrl, SURFACES, VIEWPORTS } from "./support.js";
+import { clickUntilUrl, openTenant, seeElementLoose, seeTextLoose, seeUrl, SURFACES, VIEWPORTS } from "./support.js";
 
 /**
  * The authenticated tenant console — a port of e2e/30-tenant.spec.ts.
@@ -20,7 +20,7 @@ Scenario("/t/* bounces to login without a session", async ({ I }) => {
 Scenario("a minted session gets through the gate", async ({ I }) => {
   await openTenant(I);
   await seeUrl(I, /^\/t\/acme\/home$/);
-  I.seeElement("[data-boop-shell]");
+  await seeElementLoose(I, "[data-boop-shell]");
 });
 
 Feature("Tenant shell");

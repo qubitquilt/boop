@@ -2,6 +2,7 @@ import {
   clickUntilSelected,
   clickUntilUrl,
   openAdmin,
+  seeElementLoose,
   seeTextLoose,
   seeUrl,
   SURFACES,
@@ -96,7 +97,7 @@ Feature("Admin runs surface");
 
 Scenario("the global list renders rows from two tenants plus a legacy run", async ({ I }) => {
   await openAdmin(I, "/runs");
-  I.seeElement('[data-testid="runs-filters"]');
+  await seeElementLoose(I, '[data-testid="runs-filters"]');
   I.waitForText("qubitquilt/boop#357", 15);
   I.see("higharc/product#23929");
   I.see("legacy");

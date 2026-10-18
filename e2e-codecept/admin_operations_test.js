@@ -1,4 +1,4 @@
-import { clickUntilUrl, openAdmin, seeTextLoose } from "./support.js";
+import { clickUntilUrl, openAdmin, seeElementLoose, seeTextLoose } from "./support.js";
 
 /**
  * Admin interactions the page-render sweep does not reach: the runs
@@ -255,7 +255,7 @@ Scenario("the settings index links to every platform surface", async ({ I }) => 
     "/settings/persona-preview",
     "/retrospectives",
   ]) {
-    I.seeElement(`a[href="${href}"]`);
+    await seeElementLoose(I, `a[href="${href}"]`);
   }
 
   await clickUntilUrl(
