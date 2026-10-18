@@ -71,7 +71,10 @@ export type PriorFindingInput = {
   lens: string;
   // BOOP-123: present when the input row came from the receiver's
   // open pr_findings set; the classification POST echoes it so
-  // the receiver can address pr_findings.state by fingerprint.
+  // the receiver can address pr_findings.state. BOOP-301's `identity`
+  // is the accurate name (the value may be a `k2:` key); `fingerprint`
+  // stays for an older receiver.
+  identity?: string;
   fingerprint?: string;
   postedCommentId?: number;
 };
@@ -308,9 +311,12 @@ export async function classifyPriorFindings(
       line: p.line,
       status,
       rationale,
-      // BOOP-123: thread the pr_findings fingerprint through so
-      // the classification POST can address the state machine.
-      ...(p.fingerprint ? { fingerprint: p.fingerprint } : {}),
+      // BOOP-123/301: thread the row identity through so the
+      // classification POST can address the state machine. The new
+      // `identity` field wins; `fingerprint` is the old wire name.
+      ...((p.identity ?? p.fingerprint)
+        ? { fingerprint: p.identity ?? p.fingerprint }
+        : {}),
     });
     if (status === "fixed") summary.fixed += 1;
     else if (status === "still-open") summary.stillOpen += 1;

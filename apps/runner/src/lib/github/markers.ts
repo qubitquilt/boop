@@ -206,7 +206,8 @@ export async function listAllIssueComments(
 
 // isSummaryCommentBody is the shared shape check: a summary carries the
 // head-SHA marker (all versions) and, since BOOP-301, the checkpoint
-// marker beside it.
+// marker beside it. The checkpoint reader accepts any summary; the dedup
+// reader narrows with its exact review-id / head-SHA marker on top.
 export function isSummaryCommentBody(body: string): boolean {
   return (
     body.includes(HEAD_SHA_MARKER_PREFIX) ||
@@ -228,6 +229,7 @@ export async function findExistingSummaryCommentID(
   const comments = await listAllIssueComments(octokit, ctx);
   let latest: number | null = null;
   for (const c of comments) {
+    if (!isSummaryCommentBody(c.body)) continue;
     const matches =
       (expectedReviewIdMarker && c.body.includes(expectedReviewIdMarker)) ||
       (expectedHeadShaMarker && c.body.includes(expectedHeadShaMarker));

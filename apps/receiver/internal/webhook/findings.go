@@ -36,11 +36,11 @@ type findingsRequest struct {
 }
 
 type findingRequestItem struct {
-	ID              string  `json:"id"`
-	Lens            string  `json:"lens"`
-	Severity        string  `json:"severity"`
-	Path            *string `json:"path,omitempty"`
-	Line            *int    `json:"line,omitempty"`
+	ID       string  `json:"id"`
+	Lens     string  `json:"lens"`
+	Severity string  `json:"severity"`
+	Path     *string `json:"path,omitempty"`
+	Line     *int    `json:"line,omitempty"`
 	// BOOP-301: the verbatim anchored snippet, used to derive the
 	// line-independent pr_findings key. Optional on the wire — a runner
 	// predating the field sends none and the row keeps its v1 key.
@@ -414,13 +414,16 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 			// moved. Legacy rows keep their v1 fingerprint.
 			identity := store.PRFindingIdentity(f.Fingerprint, f.FindingKey)
 			out = append(out, priorFindingsWire{
-				ID:          identity,
-				Path:        f.Path,
-				Line:        int(f.Line),
-				Headline:    f.Headline,
-				Rationale:   f.Rationale,
-				Severity:    f.Severity,
-				Lens:        f.Lens,
+				ID:        identity,
+				Path:      f.Path,
+				Line:      int(f.Line),
+				Headline:  f.Headline,
+				Rationale: f.Rationale,
+				Severity:  f.Severity,
+				Lens:      f.Lens,
+				// Identity is the accurate name (a k2: key is not a
+				// fingerprint). Fingerprint stays for older runners.
+				Identity:    identity,
 				Fingerprint: identity,
 			})
 		}
@@ -465,13 +468,17 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 // only on pr_findings-sourced rows and is what lets the
 // classification POST drive pr_findings.state.
 type priorFindingsWire struct {
-	ID          string `json:"id"`
-	Path        string `json:"path,omitempty"`
-	Line        int    `json:"line,omitempty"`
-	Headline    string `json:"headline"`
-	Rationale   string `json:"rationale"`
-	Severity    string `json:"severity"`
-	Lens        string `json:"lens"`
+	ID        string `json:"id"`
+	Path      string `json:"path,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	Headline  string `json:"headline"`
+	Rationale string `json:"rationale"`
+	Severity  string `json:"severity"`
+	Lens      string `json:"lens"`
+	// Identity is the effective pr_findings identity: the BOOP-301 key
+	// when the row has one, the v1 fingerprint otherwise. Fingerprint is
+	// the pre-BOOP-301 name, kept so an older runner still reads the row.
+	Identity    string `json:"identity,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 

@@ -37,12 +37,14 @@ function deps(over: {
   ancestorExitCode?: number;
   ancestorProof?: string;
   base?: string;
+  onExec?: (args: string[]) => void;
 } = {}): Deps {
   return {
     log: () => {},
     errlog: () => {},
     env: {},
     execFile: async (_cmd: string, args: string[]) => {
+      over.onExec?.(args);
       if (args[0] === "merge-base" && args[1] === "--is-ancestor") {
         if (over.ancestor === false) throw new Error("exit 1");
         if (over.ancestorExitCode !== undefined) {
@@ -122,8 +124,17 @@ test("a non-ancestor previous head reviews full", async () => {
 
 test("an explicit exit code settles ancestry without the proof call", async () => {
   const body = await validMarker(ctx());
-  const zero = await evaluateCheckpoint(ctx(), deps({ markerBody: body, ancestorExitCode: 0 }));
+  const seen: string[][] = [];
+  const zero = await evaluateCheckpoint(
+    ctx(),
+    deps({ markerBody: body, ancestorExitCode: 0, onExec: (a) => seen.push(a) }),
+  );
   assert.equal(zero.narrow, true, zero.reason);
+  assert.equal(
+    seen.some((a) => a[0] === "merge-base" && a[1] === PREV),
+    false,
+    "the proof call must be skipped when an exit code is present",
+  );
   const one = await evaluateCheckpoint(ctx(), deps({ markerBody: body, ancestorExitCode: 1 }));
   assert.equal(one.narrow, false);
   assert.match(one.reason, /ancestor/);
@@ -145,7 +156,9 @@ test("a result with no exit code is proved by the merge-base, not assumed", asyn
 });
 
 test("a missing marker or a missing octokit reviews full", async () => {
-  const noMarker = await evaluateCheckpoint(ctx(), deps({ markerBody: null }));
+  // Two distinct failure modes: an octokit that answers with a summary
+  // that has no checkpoint marker, and no octokit at all.
+  const noMarker = await evaluateCheckpoint(ctx(), deps({ markerBody: "" }));
   assert.equal(noMarker.narrow, false);
   const noOctokit = await evaluateCheckpoint(ctx(), deps({ markerBody: null }));
   assert.equal(noOctokit.narrow, false);

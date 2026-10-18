@@ -71,6 +71,14 @@ func PRFindingIdentity(fingerprint, findingKey string) string {
 	return fingerprint
 }
 
+// prFindingIdentityMatch is the one SQL spelling of "address this row by
+// either identity". Every read/write site concatenates it with its own
+// placeholder number, so a future statement cannot accidentally match
+// only one column and still compile.
+func prFindingIdentityMatch(arg int) string {
+	return fmt.Sprintf("(fingerprint = $%d OR finding_key = $%d)", arg, arg)
+}
+
 // runPRCoordinate is the run → (tenant, owner, repo, PR) lookup shared
 // by the PR-scoped readers and the findings seed. One query, one error
 // shape; the callers wrap the sentinel with their own context.
@@ -107,10 +115,10 @@ func (s *Store) runPRCoordinate(ctx context.Context, runID string) (runPRCoordin
 // GitHubResolvedAt are the GraphQL thread-resolution
 // bookkeeping consumed by BOOP-125.
 type PRFinding struct {
-	TenantID    string         `json:"tenant_id"`
-	Owner       string         `json:"owner"`
-	Repo        string         `json:"repo"`
-	PRNumber    int            `json:"pr_number"`
+	TenantID string `json:"tenant_id"`
+	Owner    string `json:"owner"`
+	Repo     string `json:"repo"`
+	PRNumber int    `json:"pr_number"`
 	// Fingerprint is the v1 identity: lens | path | line | headline.
 	// It stays the primary key so landed rows keep working.
 	Fingerprint string `json:"fingerprint"`
@@ -118,14 +126,14 @@ type PRFinding struct {
 	// snippet, prefixed `k2:`. Empty on rows that predate the runner
 	// sending a snippet; a live report that matches the row's v1
 	// fingerprint backfills it in place.
-	FindingKey string `json:"finding_key,omitempty"`
-	Lens       string `json:"lens"`
-	Severity    string         `json:"severity"`
-	Path        string         `json:"path"`
-	Line        int64          `json:"line"`
-	Headline    string         `json:"headline"`
-	Rationale   string         `json:"rationale"`
-	State       PRFindingState `json:"state"`
+	FindingKey string         `json:"finding_key,omitempty"`
+	Lens       string         `json:"lens"`
+	Severity   string         `json:"severity"`
+	Path       string         `json:"path"`
+	Line       int64          `json:"line"`
+	Headline   string         `json:"headline"`
+	Rationale  string         `json:"rationale"`
+	State      PRFindingState `json:"state"`
 
 	FirstSeenRunID string    `json:"first_seen_run_id,omitempty"`
 	FirstSeenAt    time.Time `json:"first_seen_at"`
@@ -317,11 +325,8 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 	if err != nil {
 		return PRFinding{}, fmt.Errorf("store: upsert pr_finding: %w", err)
 	}
-	identity := f.FindingKey
-	if identity == "" {
-		identity = f.Fingerprint
-	}
-	return s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber, identity)
+	return s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber,
+		PRFindingIdentity(f.Fingerprint, f.FindingKey))
 }
 
 // SeedPRFindingsForRun writes the live half of BOOP-301: every posted
@@ -407,7 +412,7 @@ func (s *Store) GetPRFinding(ctx context.Context, tenantID, owner, repo string, 
 	}
 	row := s.db.QueryRowContext(ctx, prFindingSelect+`
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
-		  AND (fingerprint = $5 OR finding_key = $5)
+		  AND `+prFindingIdentityMatch(5)+`
 	`, tenantID, owner, repo, prNumber, identity)
 	return scanPRFinding(row)
 }
@@ -525,7 +530,7 @@ func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo
 		UPDATE pr_findings
 		SET state = $1, resolved_run_id = $2, resolved_at = $3
 		WHERE tenant_id = $4 AND owner = $5 AND repo = $6 AND pr_number = $7
-		  AND (fingerprint = $8 OR finding_key = $8)
+		  AND `+prFindingIdentityMatch(8)+`
 	`, string(PRFindingResolved), nullString(runID), time.Now().UTC().Format(time.RFC3339Nano),
 		tenantID, owner, repo, prNumber, identity)
 	if err != nil {
@@ -552,7 +557,7 @@ func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, rep
 		UPDATE pr_findings
 		SET github_thread_node_id = $1, posted_comment_id = $2
 		WHERE tenant_id = $3 AND owner = $4 AND repo = $5 AND pr_number = $6
-		  AND (fingerprint = $7 OR finding_key = $7)
+		  AND `+prFindingIdentityMatch(7)+`
 	`, nullString(threadNodeID), nullInt64Ptr(zeroToNilInt64(postedCommentID)),
 		tenantID, owner, repo, prNumber, identity)
 	if err != nil {
@@ -580,7 +585,7 @@ func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner
 		SET github_resolved_at = CASE WHEN github_resolved_at IS NULL
 			THEN now() ELSE github_resolved_at END
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
-		  AND (fingerprint = $5 OR finding_key = $5)
+		  AND `+prFindingIdentityMatch(5)+`
 	`, tenantID, owner, repo, prNumber, identity)
 	if err != nil {
 		return fmt.Errorf("store: mark pr_finding github resolved: %w", err)
