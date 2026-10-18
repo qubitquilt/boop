@@ -176,6 +176,44 @@ export function parseInlineKey(body: string | null | undefined): string | null {
   return body.slice(openEnd, closeStart).trim();
 }
 
+export type IssueCommentRow = { id: number; body: string };
+
+// listAllIssueComments is the single paginated walk over the PR's issue
+// comments. Both readers — the dedup lookup here and the checkpoint
+// marker reader in checkpoint.ts — use it, so their page behavior and
+// "what counts as a summary comment" cannot drift.
+export async function listAllIssueComments(
+  octokit: OctokitLike,
+  ctx: Pick<Ctx, "prOwner" | "prRepo" | "prNumber">,
+): Promise<IssueCommentRow[]> {
+  const out: IssueCommentRow[] = [];
+  let page = 1;
+  while (true) {
+    const { data: arr } = await octokit.rest.issues.listComments({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      issue_number: Number(ctx.prNumber),
+      per_page: 100,
+      page,
+    });
+    if (!Array.isArray(arr) || arr.length === 0) break;
+    for (const c of arr) out.push({ id: c.id, body: c.body || "" });
+    if (arr.length < 100) break;
+    page++;
+  }
+  return out;
+}
+
+// isSummaryCommentBody is the shared shape check: a summary carries the
+// head-SHA marker (all versions) and, since BOOP-301, the checkpoint
+// marker beside it.
+export function isSummaryCommentBody(body: string): boolean {
+  return (
+    body.includes(HEAD_SHA_MARKER_PREFIX) ||
+    body.includes(CHECKPOINT_MARKER_PREFIX)
+  );
+}
+
 export async function findExistingSummaryCommentID(
   octokit: OctokitLike,
   ctx: Ctx,
@@ -187,35 +225,15 @@ export async function findExistingSummaryCommentID(
     ? `${HEAD_SHA_MARKER_PREFIX} ${ctx.prHeadSha} ${HTML_COMMENT_CLOSE}`
     : null;
   if (!expectedReviewIdMarker && !expectedHeadShaMarker) return null;
-  let page = 1;
-  let latest: { id: number; _index: number } | null = null;
-  let absoluteIndex = 0;
-  while (true) {
-    const { data: arr } = await octokit.rest.issues.listComments({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      issue_number: Number(ctx.prNumber),
-      per_page: 100,
-      page,
-    });
-    if (!Array.isArray(arr) || arr.length === 0) break;
-    for (const c of arr) {
-      const body = c.body || "";
-      const matches =
-        (expectedReviewIdMarker && body.includes(expectedReviewIdMarker)) ||
-        (expectedHeadShaMarker && body.includes(expectedHeadShaMarker));
-      if (matches) {
-        const candidate = { id: c.id, _index: absoluteIndex };
-        if (!latest || candidate._index > latest._index) {
-          latest = candidate;
-        }
-      }
-      absoluteIndex++;
-    }
-    if (arr.length < 100) break;
-    page++;
+  const comments = await listAllIssueComments(octokit, ctx);
+  let latest: number | null = null;
+  for (const c of comments) {
+    const matches =
+      (expectedReviewIdMarker && c.body.includes(expectedReviewIdMarker)) ||
+      (expectedHeadShaMarker && c.body.includes(expectedHeadShaMarker));
+    if (matches) latest = c.id;
   }
-  return latest ? latest.id : null;
+  return latest;
 }
 
 export async function listExistingInlineKeys(

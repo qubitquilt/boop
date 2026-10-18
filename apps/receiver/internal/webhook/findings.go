@@ -226,16 +226,16 @@ func (h *Handler) maybeMapReviewThreads(ctx context.Context, runID string, rows 
 		// BOOP-301: address the row by its line-independent key when
 		// the runner sent a snippet, else by the v1 fingerprint.
 		fingerprint := store.PRFindingFingerprint(f.Lens, *f.Path, int64(*f.Line), f.Headline)
+		key := ""
 		if f.Snippet != nil {
-			if key := store.PRFindingKey(f.Lens, *f.Path, *f.Snippet); key != "" {
-				fingerprint = key
-			}
+			key = store.PRFindingKey(f.Lens, *f.Path, *f.Snippet)
 		}
+		identity := store.PRFindingIdentity(fingerprint, key)
 		t, ok := byComment[*f.PostedCommentID]
 		if !ok {
 			continue
 		}
-		if err := h.store.SetPRFindingThreadNode(ctx, run.TenantID, run.Owner, run.Repo, run.PRNumber, fingerprint, t.NodeID, *f.PostedCommentID); err != nil {
+		if err := h.store.SetPRFindingThreadNode(ctx, run.TenantID, run.Owner, run.Repo, run.PRNumber, identity, t.NodeID, *f.PostedCommentID); err != nil {
 			// A missing pr_findings row (the fingerprint never
 			// seeded) is the expected shape for a PR before the
 			// upgrade; log at debug-adjacent warn and continue.
@@ -412,10 +412,7 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 			// when the row has one, so the runner echoes it back and
 			// the transition updates the same row after the finding
 			// moved. Legacy rows keep their v1 fingerprint.
-			identity := f.FindingKey
-			if identity == "" {
-				identity = f.Fingerprint
-			}
+			identity := store.PRFindingIdentity(f.Fingerprint, f.FindingKey)
 			out = append(out, priorFindingsWire{
 				ID:          identity,
 				Path:        f.Path,

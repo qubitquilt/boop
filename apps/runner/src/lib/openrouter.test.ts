@@ -2487,7 +2487,7 @@ test("buildBoopPrompt uses PR_PREVIOUS_HEAD_SHA on re-reviews (reviewNumber > 1)
     [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
   });
   const prompt = await buildBoopPrompt(
-    { ...baseCtx, reviewNumber: 3, previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    { ...baseCtx, reviewNumber: 3, previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", checkpointAllowsNarrowing: true },
     { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
   );
   assert.match(prompt, /re-review #3/i);

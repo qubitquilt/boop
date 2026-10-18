@@ -8,8 +8,8 @@ import {
   evaluateCheckpoint,
   type CheckpointMarker,
 } from "./checkpoint.ts";
-import { attachFindingSnippets } from "./workflow.ts";
-import type { Ctx, Deps, Finding } from "../types.ts";
+import { attachFindingSnippets, checkpointSubStage } from "./workflow.ts";
+import type { Ctx, Deps, Finding, Overrides, State } from "../types.ts";
 
 const PREV = "1111111111111111111111111111111111111111";
 const HEAD = "2222222222222222222222222222222222222222";
@@ -34,6 +34,8 @@ function ctx(over: Partial<Ctx> = {}): Ctx {
 function deps(over: {
   markerBody?: string | null;
   ancestor?: boolean;
+  ancestorExitCode?: number;
+  ancestorProof?: string;
   base?: string;
 } = {}): Deps {
   return {
@@ -43,10 +45,15 @@ function deps(over: {
     execFile: async (_cmd: string, args: string[]) => {
       if (args[0] === "merge-base" && args[1] === "--is-ancestor") {
         if (over.ancestor === false) throw new Error("exit 1");
+        if (over.ancestorExitCode !== undefined) {
+          return { stdout: "", exitCode: over.ancestorExitCode };
+        }
+        // No exitCode: the promisified wrapper's success shape.
         return { stdout: "" };
       }
       if (args[0] === "merge-base") {
-        return { stdout: `${over.base ?? BASE}\n` };
+        if (args[1] === "main") return { stdout: `${over.base ?? BASE}\n` };
+        return { stdout: `${over.ancestorProof ?? PREV}\n` };
       }
       throw new Error(`unexpected git ${args.join(" ")}`);
     },
@@ -113,6 +120,30 @@ test("a non-ancestor previous head reviews full", async () => {
   assert.match(decision.reason, /ancestor/);
 });
 
+test("an explicit exit code settles ancestry without the proof call", async () => {
+  const body = await validMarker(ctx());
+  const zero = await evaluateCheckpoint(ctx(), deps({ markerBody: body, ancestorExitCode: 0 }));
+  assert.equal(zero.narrow, true, zero.reason);
+  const one = await evaluateCheckpoint(ctx(), deps({ markerBody: body, ancestorExitCode: 1 }));
+  assert.equal(one.narrow, false);
+  assert.match(one.reason, /ancestor/);
+});
+
+test("a result with no exit code is proved by the merge-base, not assumed", async () => {
+  const body = await validMarker(ctx());
+  const proved = await evaluateCheckpoint(
+    ctx(),
+    deps({ markerBody: body, ancestorProof: PREV }),
+  );
+  assert.equal(proved.narrow, true, proved.reason);
+  const different = await evaluateCheckpoint(
+    ctx(),
+    deps({ markerBody: body, ancestorProof: "9999999999999999999999999999999999999999" }),
+  );
+  assert.equal(different.narrow, false);
+  assert.match(different.reason, /ancestor/);
+});
+
 test("a missing marker or a missing octokit reviews full", async () => {
   const noMarker = await evaluateCheckpoint(ctx(), deps({ markerBody: null }));
   assert.equal(noMarker.narrow, false);
@@ -151,6 +182,29 @@ test("a matching marker narrows to the delta", async () => {
   const body = await validMarker(ctx());
   const decision = await evaluateCheckpoint(ctx(), deps({ markerBody: body }));
   assert.equal(decision.narrow, true, decision.reason);
+});
+
+test("the checkpoint sub-stage publishes the gate verdict on ctx", async () => {
+  // This is the seam between the gate and every range consumer. If the
+  // assignment disappears, reviewRange falls back to full (safe), but
+  // a test that only exercises the pure gate would not notice.
+  const valid = ctx();
+  await checkpointSubStage(
+    valid,
+    deps({ markerBody: await validMarker(valid) }),
+    {} as Overrides,
+    {} as State,
+  );
+  assert.equal(valid.checkpointAllowsNarrowing, true);
+
+  const invalid = ctx();
+  await checkpointSubStage(
+    invalid,
+    deps({ markerBody: null }),
+    {} as Overrides,
+    {} as State,
+  );
+  assert.equal(invalid.checkpointAllowsNarrowing, false);
 });
 
 // --- BOOP-301: finding snippets ----------------------------------------

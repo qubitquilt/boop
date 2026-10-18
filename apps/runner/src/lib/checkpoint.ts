@@ -28,7 +28,12 @@
 
 import { createHash } from "node:crypto";
 import type { Ctx, Deps, OctokitLike } from "../types.ts";
-import { HEAD_SHA_MARKER_PREFIX, CHECKPOINT_MARKER_PREFIX, HTML_COMMENT_CLOSE } from "./github/markers.ts";
+import {
+  CHECKPOINT_MARKER_PREFIX,
+  HTML_COMMENT_CLOSE,
+  isSummaryCommentBody,
+  listAllIssueComments,
+} from "./github/markers.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { dispatchCeiling, SKILL_NAMES } from "./experts/registry.ts";
 
@@ -160,7 +165,18 @@ async function isAncestor(
       { cwd: ctx.repoDir, timeout: 10_000 },
     );
     if (typeof result?.exitCode === "number") return result.exitCode === 0;
-    return true;
+    // The production wrapper (promisified execFile) resolves only on
+    // exit 0, but an injected dep need not. Prove ancestry independently
+    // rather than reading "no exit code" as success: if `previous` is an
+    // ancestor, the merge-base of the two is `previous`.
+    const proof = await deps.execFile(
+      "git",
+      ["merge-base", previous, head],
+      { cwd: ctx.repoDir, timeout: 10_000 },
+    );
+    const base = String(proof?.stdout ?? "").trim();
+    if (!base) return false;
+    return base === previous || base.startsWith(previous) || previous.startsWith(base);
   } catch (err) {
     deps.log?.("checkpoint", "ancestor check failed; reviewing full", {
       err: String(err instanceof Error ? err.message : err),
@@ -212,36 +228,21 @@ async function latestSummaryBody(
   ctx: Pick<Ctx, "prOwner" | "prRepo" | "prNumber">,
   log?: Deps["log"],
 ): Promise<string | null> {
-  let latest: { index: number; body: string } | null = null;
-  let index = 0;
   try {
-    for (let page = 1; page <= 10; page++) {
-      const { data } = await octokit.rest.issues.listComments({
-        owner: ctx.prOwner,
-        repo: ctx.prRepo,
-        issue_number: Number(ctx.prNumber),
-        per_page: 100,
-        page,
-      });
-      if (!Array.isArray(data) || data.length === 0) break;
-      for (const comment of data) {
-        const body = comment.body || "";
-        // A summary carries both markers; accepting either makes the
-        // reader robust to a comment truncated between them.
-        if (body.includes(HEAD_SHA_MARKER_PREFIX) || body.includes(CHECKPOINT_MARKER_PREFIX)) {
-          latest = { index, body };
-        }
-        index++;
-      }
-      if (data.length < 100) break;
+    // Same walk and same shape predicate as the dedup reader; a summary
+    // past page 10 is no longer invisible to the gate.
+    const comments = await listAllIssueComments(octokit, ctx);
+    let latest: string | null = null;
+    for (const comment of comments) {
+      if (isSummaryCommentBody(comment.body)) latest = comment.body;
     }
+    return latest;
   } catch (err) {
     log?.("checkpoint", "prior summary read failed; reviewing full", {
       err: String(err instanceof Error ? err.message : err),
     });
     return null;
   }
-  return latest?.body ?? null;
 }
 
 function parseMarker(body: string): CheckpointMarker | null {

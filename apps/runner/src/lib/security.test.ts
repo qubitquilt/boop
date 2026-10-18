@@ -117,7 +117,13 @@ test("reviewRange returns base...head on first reviews", () => {
 
 test("reviewRange returns previousHead...head on re-reviews", () => {
   assert.equal(
-    reviewRange({ reviewNumber: 2, previousHeadSha: VALID_PREV, prBaseRef: "main", prHeadSha: VALID_HEAD }),
+    reviewRange({
+      reviewNumber: 2,
+      previousHeadSha: VALID_PREV,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+      checkpointAllowsNarrowing: true,
+    }),
     `${VALID_PREV}...${VALID_HEAD}`,
   );
 });
@@ -136,7 +142,7 @@ test("reviewRange reviews full when the BOOP-301 checkpoint gate refused to narr
       previousHeadSha: VALID_PREV,
       prBaseRef: "main",
       prHeadSha: VALID_HEAD,
-      checkpointNarrowed: false,
+      checkpointAllowsNarrowing: false,
     }),
     `main...${VALID_HEAD}`,
   );
@@ -148,10 +154,26 @@ test("reviewRange reviews full when the BOOP-301 checkpoint gate refused to narr
       previousHeadSha: VALID_PREV,
       prBaseRef: "main",
       prHeadSha: VALID_HEAD,
-      checkpointNarrowed: false,
+      checkpointAllowsNarrowing: false,
     }),
     [`main...${VALID_HEAD}`, `main..${VALID_HEAD}`],
   );
+});
+
+test("an absent checkpoint verdict narrows nothing (resume path)", () => {
+  // A resumed pod restores state.sub, not ctx, so the checkpoint stage
+  // is skipped and the field stays unset. That must review full.
+  const resumed = {
+    reviewNumber: 2,
+    previousHeadSha: VALID_PREV,
+    prBaseRef: "main",
+    prHeadSha: VALID_HEAD,
+  };
+  assert.equal(reviewRange(resumed), `main...${VALID_HEAD}`);
+  assert.deepEqual(reviewRangeCandidates(resumed), [
+    `main...${VALID_HEAD}`,
+    `main..${VALID_HEAD}`,
+  ]);
 });
 
 test("reviewRange returns undefined without baseRef or prHeadSha", () => {
@@ -234,6 +256,7 @@ test("reviewRangeCandidates: previous-head-first on a re-review", () => {
       previousHeadSha: VALID_PREV,
       prBaseRef: "main",
       prHeadSha: VALID_HEAD,
+      checkpointAllowsNarrowing: true,
     }),
     [`${VALID_PREV}...${VALID_HEAD}`, `${VALID_PREV}..${VALID_HEAD}`],
   );

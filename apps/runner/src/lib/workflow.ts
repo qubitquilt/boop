@@ -322,9 +322,9 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "checkpoint",
     statusStage: null,
     description:
-      "BOOP-301: decide whether this re-review may narrow to previousHead...head. Fail-closed: the previous head must be an ancestor of the new head, differ from it, the base ref and its merge-base must be unchanged, and the config fingerprint (model set, resolved skills + ceiling, prompt version) must match the prior summary's checkpoint marker. Any doubt sets ctx.checkpointNarrowed=false, and every range consumer reviews full.",
+      "BOOP-301: decide whether this re-review may narrow to previousHead...head. Fail-closed: the previous head must be an ancestor of the new head, differ from it, the base ref and its merge-base must be unchanged, and the config fingerprint (model set, resolved skills + ceiling, prompt version) must match the prior summary's checkpoint marker. Any doubt sets ctx.checkpointAllowsNarrowing=false, and every range consumer reviews full.",
     input: "ctx.reviewNumber, ctx.previousHeadSha, ctx.prBaseRef, /work/repo, prior summary comment",
-    output: "ctx.checkpointNarrowed",
+    output: "ctx.checkpointAllowsNarrowing",
     idempotent: true,
     retryable: false,
     gate: checkpointGate,
@@ -1388,7 +1388,7 @@ async function checkpointGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 // never throws: a gate failure widens the review, it does not fail the
 // run. A caller-pinned diffRange wins outright — the gate decides
 // between previousHead and base, not against an explicit pin.
-async function checkpointSubStage(
+export async function checkpointSubStage(
   ctx: Ctx,
   deps: Deps,
   _overrides: Overrides,
@@ -1407,7 +1407,7 @@ async function checkpointSubStage(
     return;
   }
   const decision = await evaluateCheckpoint(ctx, deps);
-  ctx.checkpointNarrowed = decision.narrow;
+  ctx.checkpointAllowsNarrowing = decision.narrow;
   deps.log("checkpoint", decision.narrow ? "narrowing to the delta" : "reviewing full", {
     reason: decision.reason,
     previousHead: ctx.previousHeadSha,

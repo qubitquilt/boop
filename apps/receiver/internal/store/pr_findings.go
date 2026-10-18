@@ -60,6 +60,44 @@ func validPRFindingState(s PRFindingState) bool {
 	return false
 }
 
+// PRFindingIdentity chooses the stable identity for a row: the
+// line-independent BOOP-301 key when the runner supplied one, the v1
+// fingerprint otherwise. The open-set wire and the thread mapping both
+// read this one decision instead of restating it.
+func PRFindingIdentity(fingerprint, findingKey string) string {
+	if findingKey != "" {
+		return findingKey
+	}
+	return fingerprint
+}
+
+// runPRCoordinate is the run → (tenant, owner, repo, PR) lookup shared
+// by the PR-scoped readers and the findings seed. One query, one error
+// shape; the callers wrap the sentinel with their own context.
+type runPRCoordinate struct {
+	TenantID string
+	Owner    string
+	Repo     string
+	PRNumber int64
+}
+
+func (s *Store) runPRCoordinate(ctx context.Context, runID string) (runPRCoordinate, error) {
+	if runID == "" {
+		return runPRCoordinate{}, ErrUnknownRun
+	}
+	var c runPRCoordinate
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
+		runID,
+	).Scan(&c.TenantID, &c.Owner, &c.Repo, &c.PRNumber); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return runPRCoordinate{}, ErrUnknownRun
+		}
+		return runPRCoordinate{}, err
+	}
+	return c, nil
+}
+
 // PRFinding is one row of pr_findings. The finding facts
 // (lens/severity/path/line/headline/rationale) are what the
 // most recent run to report this fingerprint said; first_seen
@@ -300,18 +338,14 @@ func (s *Store) SeedPRFindingsForRun(ctx context.Context, runID string, rows []F
 	if runID == "" || len(rows) == 0 {
 		return 0, nil
 	}
-	var tenantID, owner, repo string
-	var prNumber int64
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
-		runID,
-	).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	coord, err := s.runPRCoordinate(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownRun) {
 			return 0, fmt.Errorf("store: seed pr_findings: %w", ErrUnknownRun)
 		}
 		return 0, fmt.Errorf("store: seed pr_findings run lookup: %w", err)
 	}
-	if tenantID == "" {
+	if coord.TenantID == "" {
 		// Legacy runs predate tenants; there is no install-scoped PR row
 		// to key against. The backfill skips these for the same reason.
 		return 0, nil
@@ -331,10 +365,10 @@ func (s *Store) SeedPRFindingsForRun(ctx context.Context, runID string, rows []F
 			key = PRFindingKey(f.Lens, *f.Path, *f.Snippet)
 		}
 		if _, err := s.UpsertPRFinding(ctx, PRFinding{
-			TenantID:       tenantID,
-			Owner:          owner,
-			Repo:           repo,
-			PRNumber:       int(prNumber),
+			TenantID:       coord.TenantID,
+			Owner:          coord.Owner,
+			Repo:           coord.Repo,
+			PRNumber:       int(coord.PRNumber),
 			Fingerprint:    PRFindingFingerprint(f.Lens, *f.Path, line, f.Headline),
 			FindingKey:     key,
 			Lens:           f.Lens,
@@ -367,14 +401,14 @@ func zeroToNilInt64(n int64) *int64 {
 }
 
 // GetPRFinding returns the row, or ErrUnknownPRFinding.
-func (s *Store) GetPRFinding(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint string) (PRFinding, error) {
-	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 || fingerprint == "" {
+func (s *Store) GetPRFinding(ctx context.Context, tenantID, owner, repo string, prNumber int, identity string) (PRFinding, error) {
+	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 || identity == "" {
 		return PRFinding{}, ErrUnknownPRFinding
 	}
 	row := s.db.QueryRowContext(ctx, prFindingSelect+`
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 		  AND (fingerprint = $5 OR finding_key = $5)
-	`, tenantID, owner, repo, prNumber, fingerprint)
+	`, tenantID, owner, repo, prNumber, identity)
 	return scanPRFinding(row)
 }
 
@@ -486,14 +520,14 @@ func (s *Store) ListOpenPRFindings(ctx context.Context, tenantID, owner, repo st
 // stamps the run that resolved it. A later run re-resolving
 // the same fingerprint overwrites the anchors with the newest
 // resolution. A missing row is ErrUnknownPRFinding.
-func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint, runID string) error {
+func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, identity, runID string) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE pr_findings
 		SET state = $1, resolved_run_id = $2, resolved_at = $3
 		WHERE tenant_id = $4 AND owner = $5 AND repo = $6 AND pr_number = $7
 		  AND (fingerprint = $8 OR finding_key = $8)
 	`, string(PRFindingResolved), nullString(runID), time.Now().UTC().Format(time.RFC3339Nano),
-		tenantID, owner, repo, prNumber, fingerprint)
+		tenantID, owner, repo, prNumber, identity)
 	if err != nil {
 		return fmt.Errorf("store: mark pr_finding resolved: %w", err)
 	}
@@ -513,14 +547,14 @@ func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo
 // resolve the thread without re-listing the PR's comments. An
 // empty nodeID clears the column. A missing row is
 // ErrUnknownPRFinding.
-func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint, threadNodeID string, postedCommentID int64) error {
+func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, repo string, prNumber int, identity, threadNodeID string, postedCommentID int64) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE pr_findings
 		SET github_thread_node_id = $1, posted_comment_id = $2
 		WHERE tenant_id = $3 AND owner = $4 AND repo = $5 AND pr_number = $6
 		  AND (fingerprint = $7 OR finding_key = $7)
 	`, nullString(threadNodeID), nullInt64Ptr(zeroToNilInt64(postedCommentID)),
-		tenantID, owner, repo, prNumber, fingerprint)
+		tenantID, owner, repo, prNumber, identity)
 	if err != nil {
 		return fmt.Errorf("store: set pr_finding thread node: %w", err)
 	}
@@ -540,14 +574,14 @@ func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, rep
 // resolved re-stamps nothing — and it deliberately does not touch
 // resolve_attempts, which the state transition already bumped.
 // A missing row is ErrUnknownPRFinding.
-func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint string) error {
+func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, identity string) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE pr_findings
 		SET github_resolved_at = CASE WHEN github_resolved_at IS NULL
 			THEN now() ELSE github_resolved_at END
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 		  AND (fingerprint = $5 OR finding_key = $5)
-	`, tenantID, owner, repo, prNumber, fingerprint)
+	`, tenantID, owner, repo, prNumber, identity)
 	if err != nil {
 		return fmt.Errorf("store: mark pr_finding github resolved: %w", err)
 	}
@@ -710,20 +744,16 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 	if runID == "" {
 		return PRSummary{}, ErrUnknownPRSummary
 	}
-	var tenantID, owner, repo string
-	var prNumber int64
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
-		runID,
-	).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	coord, err := s.runPRCoordinate(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownRun) {
 			return PRSummary{}, fmt.Errorf("store: prior summary for run %q: %w", runID, ErrUnknownRun)
 		}
 		return PRSummary{}, fmt.Errorf("store: prior summary run lookup: %w", err)
 	}
 	var su PRSummary
 	var created string
-	err := s.db.QueryRowContext(ctx, `
+	err = s.db.QueryRowContext(ctx, `
 		SELECT run_id, tenant_id, owner, repo, pr_number,
 			COALESCE(head_sha, ''), COALESCE(verdict, ''), COALESCE(classification, ''), COALESCE(narrative, ''),
 			COALESCE(lenses::text, ''), COALESCE(findings_by_severity::text, ''),
@@ -733,7 +763,7 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4 AND run_id <> $5
 		ORDER BY created_at DESC, run_id DESC
 		LIMIT 1
-	`, tenantID, owner, repo, prNumber, runID).Scan(
+	`, coord.TenantID, coord.Owner, coord.Repo, coord.PRNumber, runID).Scan(
 		&su.RunID, &su.TenantID, &su.Owner, &su.Repo, &su.PRNumber,
 		&su.HeadSHA, &su.Verdict, &su.Classification, &su.Narrative,
 		&su.Lenses, &su.FindingsBySeverity, &su.FilesTouched,
@@ -766,13 +796,9 @@ func (s *Store) OpenPRFindingsForRun(ctx context.Context, runID string) ([]PRFin
 	if runID == "" {
 		return nil, false, fmt.Errorf("store: OpenPRFindingsForRun: empty run id")
 	}
-	var tenantID, owner, repo string
-	var prNumber int64
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
-		runID,
-	).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	coord, err := s.runPRCoordinate(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownRun) {
 			return nil, false, fmt.Errorf("store: prior findings for run %q: %w", runID, ErrUnknownRun)
 		}
 		return nil, false, fmt.Errorf("store: open pr findings run lookup: %w", err)
@@ -781,13 +807,13 @@ func (s *Store) OpenPRFindingsForRun(ctx context.Context, runID string) ([]PRFin
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM pr_findings
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
-	`, tenantID, owner, repo, prNumber).Scan(&seeded); err != nil {
+	`, coord.TenantID, coord.Owner, coord.Repo, coord.PRNumber).Scan(&seeded); err != nil {
 		return nil, false, fmt.Errorf("store: open pr findings count: %w", err)
 	}
 	if seeded == 0 {
 		return nil, false, nil
 	}
-	rows, err := s.ListOpenPRFindings(ctx, tenantID, owner, repo, int(prNumber), 200)
+	rows, err := s.ListOpenPRFindings(ctx, coord.TenantID, coord.Owner, coord.Repo, int(coord.PRNumber), 200)
 	if err != nil {
 		return nil, true, err
 	}

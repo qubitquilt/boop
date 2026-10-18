@@ -220,7 +220,7 @@ test("select sub-stage derives the re-review range from previousHeadSha (BOOP-29
       },
     },
   });
-  const ctx: any = { ...fakeCtx, reviewNumber: 2, previousHeadSha: prev };
+  const ctx: any = { ...fakeCtx, reviewNumber: 2, previousHeadSha: prev, checkpointAllowsNarrowing: true };
   const state: any = { passed: [], sub: {} };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);

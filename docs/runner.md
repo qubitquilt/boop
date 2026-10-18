@@ -38,8 +38,11 @@ head is an ancestor of the new head and differs from it, the base
 ref and its merge-base are unchanged, and the prior summary's
 checkpoint marker carries the same config fingerprint (model set,
 resolved skills + ceiling, prompt version). Any doubt sets
-`ctx.checkpointNarrowed = false`; every range consumer then walks
-`base...head`. The marker is written beside `boop-head-sha` at
+`ctx.checkpointAllowsNarrowing = false`; every range consumer then
+walks `base...head`. Only an explicit `true` narrows: a resumed pod
+restores `state.sub` but not `ctx`, so the skipped stage leaves the
+field absent and the review widens. The marker is written beside
+`boop-head-sha` at
 summary-post time, so a re-review reads the facts the prior run
 actually used. A same-SHA rerun reviews full rather than an empty
 delta.

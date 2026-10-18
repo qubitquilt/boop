@@ -223,12 +223,12 @@ export type Ctx = {
   testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
-  // BOOP-301: the checkpoint gate's answer. `false` means the delta is
-  // not a safe base, so reviewRange/ reviewRangeCandidates use the
-  // base...head coordinates instead of previousHead...head. Absent
-  // keeps the pre-ticket behaviour for callers that never ran the
-  // gate (tests, older entry points).
-  checkpointNarrowed?: boolean;
+  // BOOP-301: the checkpoint gate's answer. Only `true` permits the
+  // previousHead...head range. `false` and absent both review full:
+  // absent is the resume path (the sub-stage was already recorded, so
+  // it is skipped) and the old-caller path, and neither may inherit a
+  // delta whose gate did not run in this process.
+  checkpointAllowsNarrowing?: boolean;
   // Optional: PR title forwarded by the receiver (jobbuilder
   // // pulls it from the webhook payload). The classifier
   // // prompt uses it as the primary signal; when absent the
