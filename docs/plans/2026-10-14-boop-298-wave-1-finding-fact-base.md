@@ -7,9 +7,10 @@
 Status: **in progress.** Authored 2026-10-14 (UTC). Covers BOOP-298,
 BOOP-316, BOOP-301, BOOP-317, and BOOP-310. BOOP-298 landed in #480.
 The remaining tickets are stacked in #564 (316) → #565 (301) → #566
-(317 + 310). Open before merge: the smoke matrix under Verification,
-the adversary cost check, and the hidden-trap split in BOOP-380. The
-selection rationale is in
+(317 + 310). Open before merge: the smoke matrix under Verification
+and the adversary cost check. Hidden-trap generation is split to
+BOOP-380 and is not a merge gate for this wave. The selection rationale
+is in
 [../competitive-landscape.md](../competitive-landscape.md); the wave
 ordering is in
 [./2026-10-14-boop-296-competitive-adoption-plan.md](./2026-10-14-boop-296-competitive-adoption-plan.md).
