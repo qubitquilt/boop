@@ -44,11 +44,15 @@ workspace, with Playwright as its browser engine, so a failure is a real
 rendering failure rather than a fixture artifact. Two things make it
 self-contained:
 
-1. **`e2e/mock-receiver.mjs`** stands in for the Go receiver on :8080.
-   Both consoles read it two ways — the browser through the same-origin
-   `/api/*` rewrite, and the RSC layer directly during SSR — so it has
-   to be a real listener. (A browser-level route mock only covers the
-   browser side and silently 404s everything else.)
+1. **`e2e/mock-receiver.mjs`** starts a real listener that stands in for
+   the Go receiver on :8080. Both consoles read it two ways — the
+   browser through the same-origin `/api/*` rewrite, and the RSC layer
+   directly during SSR — so it has to be a real listener. (A
+   browser-level route mock only covers the browser side and silently
+   404s everything else.) The entrypoint is thin: the route table lives
+   in `e2e/mock/routes.mjs`, the response bodies in
+   `e2e/mock/fixtures/{system,tenant,admin}.mjs`, and the stateful
+   reads/writes in `e2e/mock/handlers/`.
 2. **Minted session JWTs.** `e2e-codecept/support.js` signs cookies with
    the same HS256 secrets the middleware verifies, carrying the claims it
    checks (`platform_admin` for the admin app, `tenants[]` for the
@@ -90,17 +94,33 @@ Suites:
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `styling_test.js`             | Every surface is actually styled: the stylesheet resolves, tokens resolve, Inter is applied, the dark canvas is painted, no console errors. This suite exists because of the stale-build incident above.                 |
 | `responsive_test.js`          | No page scrolls sideways at 390 / 768 / 1440; the sidebar collapses to the 60px rail below 900px; the marketing site is centered and the console panes favor the left; nothing renders under the 11px type floor.        |
+| `site_test.js`                | The marketing site's content and nav targets, the signup funnel's install handoff and all four of its states, and both sign-in entries' branching states.                                                                |
 | `admin_test.js`               | The admin gate, nav routing + active state, every gated page, the runs surface, the log viewer, the operator controls, and the system/metrics pages. (BOOP-133/139/141/142/143)                                          |
+| `admin_pages_test.js`         | The tenant-detail header, every tab, the config override flow, the danger zone, retrospectives, the platform settings trio, and the Metrics / Audit / Billing content.                                                   |
+| `admin_operations_test.js`    | The runs filter controls, the metrics range explorer and failure classes, feature-flag filtering / creation / toggle / delete, the tenant-detail mirror tabs, a missing tenant's load error, and the settings index.     |
 | `admin_feature_flags_test.js` | The admin feature-flag views: the assignments table identifies every row, filters, and the unknown-key marker. (BOOP-354)                                                                                                |
+| `auth_test.js`                | Crafted sessions against both gates: missing, expired, and wrong-secret claims; tenant scope; a member role blocked from settings; and a receiver outage failing closed with 503.                                        |
 | `tenant_test.js`              | The tenant gate, the shell, every tenant page, the runs index, PR detail, run-detail tabs, and the rail collapse.                                                                                                        |
+| `tenant_pages_test.js`        | The dashboard KPIs, billing, all four report dimensions, the audit filter, the PR feed and its status filter, and every run-detail tab.                                                                                  |
+| `tenant_settings_test.js`     | The settings index and every section: budget, models, persona, runner, setup, secrets, repos, and members — including each save and validation path.                                                                     |
+| `tenant_flows_test.js`        | The audit event dialog and empty filter, the secret replace write, repo resync / removal confirmations, a member role change, and the disabled sample-PR action.                                                         |
 | `tenant_lenses_test.js`       | The custom lens editor: fractional temperatures survive keystroke-by-keystroke typing, a non-numeric value is kept then rejected on save, a failed load disables the editor instead of allowing an overwrite. (BOOP-341) |
 
 Adding a page to cover: add a `Scenario` (or extend a `for (const path
-of [...])` list) in the matching file. Adding a receiver fixture: add it
-to `ROUTES` in `e2e/mock-receiver.mjs`, shaped from the generated types
-in `packages/api-client/src/types.gen.ts` — if a page 500s in tests
+of [...])` list) in the matching file. Adding a receiver fixture: put the
+response body in the matching `e2e/mock/fixtures/{system,tenant,admin}.mjs`
+module and add its path to `ROUTES` in `e2e/mock/routes.mjs`; a write or a
+stateful read goes in `e2e/mock/handlers/`. Shapes come from the generated
+types in `packages/api-client/src/types.gen.ts` — if a page 500s in tests
 and not in the browser, the fixture is missing a field, and the right
 fix is the fixture, not a looser assertion.
+
+`node --test` runs `guard-ports.test.mjs`, `support.test.mjs`, and
+`mock-server.test.mjs` before CodeceptJS. The last one boots the mock on an
+ephemeral port and pins the route table, the filtered fixtures, the write
+handlers, and the live-stream state transition, so a split that drops or
+misroutes a fixture fails in under a second instead of timing out on the
+first browser navigation.
 
 CI runs it on `boop-runner-set` like every other workflow here. That
 runner is a k8s pod — arm64, ubuntu base — and its image bakes
@@ -119,10 +139,14 @@ namespace (`hostNetwork: true`). If you see a `webServer` timeout on
 concurrent PRs, that is the cause — the fix is the pod spec, not the
 config.
 
-Failure screenshots and traces land under `e2e-codecept/output/` and are
-uploaded as a workflow artifact; the runner pods do not ship the GitHub
-CLI, so `gh` is not an option for surfacing failures (same constraint
-`api-drift.yaml` documents).
+Failure screenshots land under `e2e-codecept/output/` and are uploaded as
+a workflow artifact. Playwright traces are off: CodeceptJS 4.2.1 starts
+tracing on the first context only and calls `tracing.stop()` on every
+later per-test context, which Playwright 1.63 answers with a late
+"handle was not bound in the connection" error. Re-enable `trace` in
+`codecept.conf.js` with a CodeceptJS upgrade. The runner pods do not
+ship the GitHub CLI, so `gh` is not an option for surfacing failures
+(same constraint `api-drift.yaml` documents).
 
 #### CI caching
 
