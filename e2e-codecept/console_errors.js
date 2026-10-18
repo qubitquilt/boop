@@ -37,7 +37,23 @@ export default class ConsoleErrors extends Helper {
       if (msg.type() !== "error") return;
       const text = msg.text();
       if (DEFAULT_NOISE.some((r) => r.test(text))) return;
-      this._errors.push(text);
+      // Push the error at once so a later `seeNoConsoleErrors` cannot
+      // miss it; enrich with React's extra diff arguments when they
+      // resolve.
+      const entry = { text, extra: "" };
+      this._errors.push(entry);
+      void (async () => {
+        try {
+          const values = await Promise.all(
+            msg.args().map((a) => a.jsonValue().catch(() => null)),
+          );
+          entry.extra = values
+            .filter((v) => typeof v === "string" && v !== text)
+            .join("\n");
+        } catch {
+          // serialization is best-effort
+        }
+      })();
     };
     this._onPageError = (err) => {
       this._errors.push(String(err));
@@ -56,9 +72,10 @@ export default class ConsoleErrors extends Helper {
   seeNoConsoleErrors(...extra) {
     this._attach();
     const noise = [...DEFAULT_NOISE, ...extra.map((p) => new RegExp(p))];
-    const unexpected = (this._errors ?? []).filter(
-      (e) => !noise.some((r) => r.test(e)),
-    );
+    const unexpected = (this._errors ?? [])
+      .map((e) => (typeof e === "string" ? { text: e, extra: "" } : e))
+      .filter((e) => !noise.some((r) => r.test(e.text)))
+      .map((e) => (e.extra ? `${e.text}\n${e.extra}` : e.text));
     if (unexpected.length) {
       throw new Error(`Unexpected console errors:\n${unexpected.join("\n")}`);
     }

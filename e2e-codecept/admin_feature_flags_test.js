@@ -17,8 +17,23 @@ Scenario("the assignments table identifies every row", async ({ I }) => {
   I.seeElement({ role: "columnheader", name: "Scope" });
   I.seeElement({ role: "columnheader", name: "Flag" });
 
-  I.seeNumberOfElements({ role: "cell", name: "tenant-wide" }, 2);
-  I.seeElement({ role: "cell", name: "acme/boop" });
+  // Headers render from the column definitions; rows arrive with the
+  // fetch, and the page re-renders once more after its load. Wait for
+  // the stable three-row state before counting scopes.
+  await I.usePlaywrightTo("the three assignment rows load", async ({ page }) => {
+    await page.waitForFunction(
+      () => document.querySelectorAll("table tbody tr").length === 3,
+      { timeout: 15000 },
+    );
+    const scopes = await page
+      .locator("tbody td")
+      .filter({ hasText: "tenant-wide" })
+      .count();
+    if (scopes !== 2) {
+      throw new Error(`expected 2 tenant-wide scopes, found ${scopes}`);
+    }
+  });
+  I.see("acme/boop");
   I.see("code_graph");
   I.see("not_a_runner_flag");
   I.see("unknown");

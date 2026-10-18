@@ -179,6 +179,34 @@ export async function clickUntilUrl(I, selector, pattern, { timeoutMs = 30000 } 
 }
 
 /**
+ * Click a control (usually a client-rendered tab) until its content is
+ * on screen. The button is in the SSR markup before hydration, so a
+ * click after `domcontentloaded` can be dropped silently. Re-click until
+ * the text the control owns appears.
+ */
+export async function clickUntilText(I, selector, text, { timeoutMs = 15000 } = {}) {
+  await I.usePlaywrightTo(`click ${selector} until "${text}"`, async ({ page }) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      try {
+        await page.locator(selector).first().click({ timeout: 5000 });
+      } catch {
+        // hydration or compile race; retry
+      }
+      try {
+        await page.getByText(text, { exact: false }).first().waitFor({ timeout: 1500 });
+        return;
+      } catch {
+        // content not mounted yet; loop
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`"${text}" did not appear after clicking ${selector}`);
+      }
+    }
+  });
+}
+
+/**
  * Type text one character at a time — the CodeceptJS form of Playwright's
  * `pressSequentially`. `fillField` sets the value in one event and would
  * pass against an editor that re-parses on every keystroke; this

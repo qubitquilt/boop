@@ -1,0 +1,182 @@
+import { openTenant, seeTextLoose } from "./support.js";
+
+/**
+ * The tenant pages outside the settings tree: the dashboard, billing,
+ * reports, audit, the PR feed, and every run-detail tab.
+ *
+ * The PR and audit filters are exercised because the mock narrows on
+ * the same query the page sends — a filter that never reaches the
+ * receiver would otherwise pass against a static list.
+ */
+
+Feature("Tenant dashboard");
+
+Scenario("the KPI cards and the recent-runs table render fixture values", async ({ I }) => {
+  await openTenant(I, { path: "/home" });
+  await seeTextLoose(I, "Reviews today");
+  I.see("7");
+  await seeTextLoose(I, "Cost this month");
+  I.see("$41.20");
+  I.see("$200.00 budget");
+  await seeTextLoose(I, "Active members");
+  I.see("4");
+
+  await seeTextLoose(I, "Recent runs");
+  I.seeElement('a[href="/t/acme/runs/run-99"]');
+  I.see("qubitquilt/boop#357");
+  I.see("$0.42");
+  I.see("5m 0s");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant billing");
+
+Scenario("the plan, limits, usage meters, and the invoice stub render", async ({ I }) => {
+  await openTenant(I, { path: "/billing" });
+  await seeTextLoose(I, "Plan: team");
+  I.see("boop-medium");
+  I.see("20 GB");
+  I.see("25");
+  I.see("500");
+
+  await seeTextLoose(I, "Usage this month");
+  I.see("4 active members");
+  I.see("$41.20 / $200.00");
+  I.see("7 / 25");
+
+  await seeTextLoose(I, "Invoices");
+  await seeTextLoose(I, "No invoices yet");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant reports");
+
+Scenario("each dimension fetches its own series", async ({ I }) => {
+  await openTenant(I, { path: "/reports" });
+  await seeTextLoose(I, "By model");
+  await seeTextLoose(I, "1 buckets in range");
+  I.see("claude-3-opus");
+  await seeTextLoose(I, "cost across range: $4.20");
+
+  I.click({ role: "button", name: "By skill", exact: true });
+  await seeTextLoose(I, "deep");
+  await I.usePlaywrightTo("wait for the skill series", async ({ page }) => {
+    await page.getByText("deep", { exact: true }).first().waitFor({ timeout: 15000 });
+  });
+
+  I.click({ role: "button", name: "By user", exact: true });
+  await I.usePlaywrightTo("wait for the user series", async ({ page }) => {
+    await page
+      .getByText("michaelruelas", { exact: true })
+      .first()
+      .waitFor({ timeout: 15000 });
+  });
+
+  I.click({ role: "button", name: "By repo", exact: true });
+  await I.usePlaywrightTo("wait for the repo series", async ({ page }) => {
+    await page
+      .getByText("qubitquilt/boop", { exact: true })
+      .first()
+      .waitFor({ timeout: 15000 });
+  });
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant audit");
+
+Scenario("the trail renders and the action filter narrows it", async ({ I }) => {
+  await openTenant(I, { path: "/audit" });
+  await seeTextLoose(I, "3 total");
+  I.see("config.budget.update");
+  I.see("secret.update");
+  I.see("repo.add");
+  I.see("user:4242");
+  I.see("qubitquilt/boop");
+
+  I.fillField('input[placeholder="action (exact, e.g. repo.add)"]', "repo.add");
+  await seeTextLoose(I, "1 total");
+  await I.usePlaywrightTo("the other actions are gone", async ({ page }) => {
+    await page
+      .getByText("config.budget.update")
+      .waitFor({ state: "detached", timeout: 10000 });
+  });
+  I.see("repo.add");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant PR feed");
+
+Scenario("a tracked PR renders with its review state and trigger", async ({ I }) => {
+  await openTenant(I, { path: "/prs" });
+  await seeTextLoose(I, "1 total");
+  I.see("qubitquilt/boop#357");
+  I.see("michaelruelas");
+  I.see("reviewed");
+  I.seeElement({ role: "button", name: "Review now", exact: true });
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the status filter narrows the feed", async ({ I }) => {
+  await openTenant(I, { path: "/prs" });
+  await seeTextLoose(I, "1 total");
+
+  I.selectOption('select[aria-label="Filter by review status"]', "failed");
+  await seeTextLoose(I, "0 total");
+  I.dontSee("qubitquilt/boop#357");
+
+  I.selectOption('select[aria-label="Filter by review status"]', "reviewed");
+  await seeTextLoose(I, "1 total");
+  I.see("qubitquilt/boop#357");
+});
+
+Scenario("Review now queues a run and links to it", async ({ I }) => {
+  await openTenant(I, { path: "/prs" });
+  I.waitForText("qubitquilt/boop#357", 20);
+  I.click({ role: "button", name: "Review now", exact: true });
+  await seeTextLoose(I, "Review queued (queued)");
+  I.seeElement('a[href="/t/acme/runs/run-pr-review-1"]');
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant run detail");
+
+Scenario("the summary tab names the PR and links to the GitHub thread", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99" });
+  await seeTextLoose(I, "Review summary");
+  await seeTextLoose(I, "Derived from this run's findings");
+  I.seeElement(
+    'a[href="https://github.com/qubitquilt/boop/pull/357"]',
+  );
+  I.see("qubitquilt/boop#357");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the artifacts tab lists the upload from the run", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=artifacts" });
+  await seeTextLoose(I, "Downloads mint a presigned URL at click time");
+  I.waitForText("diff.patch", 20);
+  I.see("2.0 KiB");
+  I.seeElement({ role: "button", name: "Download", exact: true });
+  // The click path mints a presign, fetches the bytes, and saves a blob.
+  // Its mechanics are pinned by presign-download.test.ts and the mock's
+  // presign route is pinned by mock-server.test.mjs; triggering a real
+  // download here leaves a pending download artifact across test files.
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the feedback tab records a rating", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=feedback" });
+  I.waitForElement('[data-testid="feedback-form"]', 20);
+  I.click({ role: "button", name: "Rate 4", exact: true });
+  I.fillField('textarea[placeholder="What could be better?"]', "useful finding");
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+  await seeTextLoose(I, "Feedback recorded — thank you.");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the history tab shows this run on its own PR lineage", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=history" });
+  await seeTextLoose(I, "Lineage");
+  await seeTextLoose(I, "→ this run");
+  I.seeNoConsoleErrors();
+});

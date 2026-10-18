@@ -102,8 +102,18 @@ export const config = {
       getPageTimeout: NAVIGATION_TIMEOUT_MS,
       timeout: 10000,
       windowSize: "1440x900",
-      trace: true,
+      // Off deliberately. CodeceptJS 4.2.1 starts tracing on the first
+      // context only, then calls tracing.stop() on every later per-test
+      // context; Playwright 1.63 answers that with a late "handle was
+      // not bound in the connection" message and fails the test in its
+      // after hook. Failure screenshots (the plugin below) still land in
+      // output/; a trace needs `trace: true` plus a CodeceptJS upgrade.
+      trace: false,
       video: false,
+      // Close each test's browser context instead of accumulating them
+      // until the suite stops the browser. This is what keeps a suite
+      // this size from handing the next file a stale element handle.
+      restart: "context",
     },
     Decision: { mode: decisionMode },
     ConsoleErrors: { require: "./console_errors.js" },
