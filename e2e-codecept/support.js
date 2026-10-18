@@ -179,6 +179,31 @@ export async function clickUntilUrl(I, selector, pattern, { timeoutMs = 30000 } 
 }
 
 /**
+ * Click a tab until it reports `aria-selected="true"`. The shared Tabs
+ * component renders the button in SSR; its handler mounts with
+ * hydration, so the first click can be a no-op. Mirrors the main
+ * suite's `openTab`.
+ */
+export async function clickUntilSelected(I, selector, { timeoutMs = 15000 } = {}) {
+  await I.usePlaywrightTo(`activate ${selector}`, async ({ page }) => {
+    const tab = page.locator(selector).first();
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      try {
+        await tab.click({ timeout: 3000 });
+      } catch {
+        // hydration or compile race; retry
+      }
+      if ((await tab.getAttribute("aria-selected")) === "true") return;
+      if (Date.now() > deadline) {
+        throw new Error(`${selector} did not become selected`);
+      }
+      await page.waitForTimeout(150);
+    }
+  });
+}
+
+/**
  * Click a control (usually a client-rendered tab) until its content is
  * on screen. The button is in the SSR markup before hydration, so a
  * click after `domcontentloaded` can be dropped silently. Re-click until

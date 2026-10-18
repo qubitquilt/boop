@@ -1,4 +1,12 @@
-import { clickUntilUrl, openAdmin, seeTextLoose, seeUrl, SURFACES, VIEWPORTS } from "./support.js";
+import {
+  clickUntilSelected,
+  clickUntilUrl,
+  openAdmin,
+  seeTextLoose,
+  seeUrl,
+  SURFACES,
+  VIEWPORTS,
+} from "./support.js";
 
 /**
  * The authenticated admin console — a port of e2e/20-admin.spec.ts.
@@ -121,24 +129,69 @@ Scenario("row click opens run detail with the stage waterfall", async ({ I }) =>
       if (Date.now() > deadline) throw new Error(`run detail did not open (at ${page.url()})`);
     }
   });
+  await clickUntilSelected(I, '[data-testid="boop-tab-stages"]');
   I.waitForElement('[data-testid="stage-bar-clone"]', 15);
   I.seeElement('[data-testid="stage-bar-deep"]');
+  await clickUntilSelected(I, '[data-testid="boop-tab-telemetry"]');
   await seeTextLoose(I, "Per-skill spend");
 });
 
 Scenario("the legacy run detail degrades to empty sections", async ({ I }) => {
   await openAdmin(I, "/runs/run-legacy-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-stages"]');
   I.waitForText("No stage rows recorded for this run.", 15);
-  I.see("No artifacts recorded for this run.");
+  await clickUntilSelected(I, '[data-testid="boop-tab-artifacts"]');
+  I.see("This run recorded no artifacts.");
   I.dontSeeElement('[data-testid="stale-heartbeat"]');
-  // A legacy run's logs presign 404s by design; Chrome logs that.
-  I.seeNoConsoleErrors("Failed to load resource.*404");
+  // The Log tab is not opened, so nothing fetches this run's missing
+  // log artifact and the page makes no request that 404s.
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the artifacts tab loads the selected file's bytes", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-artifacts"]');
+  await seeTextLoose(I, "--- a/src/x.ts");
+  I.click({ role: "button", name: "review.json", exact: true });
+  await seeTextLoose(I, '"verdict": "approve"');
+  I.click({ role: "button", name: "diff.txt", exact: true });
+  await seeTextLoose(I, "--- a/src/x.ts");
+  I.seeNoConsoleErrors();
+});
+
+Scenario("an uploaded artifact missing from storage shows the fetch error", async ({ I }) => {
+  await openAdmin(I, "/runs/run-staged-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-artifacts"]');
+  let miss = null;
+  await I.usePlaywrightTo("click runner.log and capture the 404", async ({ page }) => {
+    const [res] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.status() === 404 &&
+          new URL(r.url()).pathname ===
+            "/api/admin/runs/run-staged-1/artifacts/3/raw",
+      ),
+      page.getByRole("button", { name: "runner.log", exact: true }).click(),
+    ]);
+    miss = {
+      type: res.headers()["content-type"],
+      text: await res.text(),
+    };
+  });
+  await seeTextLoose(I, "boop api 404");
+  if (!/^text\/plain/.test(miss.type ?? "")) {
+    throw new Error(`missing artifact content-type is ${miss.type}`);
+  }
+  if (miss.text.trim() !== "artifact not found") {
+    throw new Error(`missing artifact body is ${JSON.stringify(miss.text)}`);
+  }
 });
 
 Feature("Admin log viewer");
 
 Scenario("a terminal run renders parsed artifact lines with filters", async ({ I }) => {
   await openAdmin(I, "/runs/run-staged-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-log"]');
   I.waitForText("minted installation token", 15);
   I.see("expert deep failed");
   I.see("panic: goroutine stack overflow");
@@ -154,6 +207,7 @@ Scenario("a terminal run renders parsed artifact lines with filters", async ({ I
 
 Scenario("a running run streams live and flips to the artifact after end", async ({ I }) => {
   await openAdmin(I, "/runs/run-live-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-log"]');
   I.waitForText("artifact log line after end", 15);
   I.dontSeeElement('[data-testid="log-fallback"]');
   I.seeNoConsoleErrors();
@@ -170,7 +224,40 @@ Scenario("a stale heartbeat renders the stalled badge linking to /system", async
 
 Scenario("a broken SSE stream falls back to run-detail polling", async ({ I }) => {
   await openAdmin(I, "/runs/run-fallback-1");
+  await clickUntilSelected(I, '[data-testid="boop-tab-log"]');
   I.waitForElement('[data-testid="log-fallback"]', 15);
+});
+
+Scenario("a run with no log artifact shows the error and Retry control", async ({ I }) => {
+  await openAdmin(I, "/runs/run-legacy-1");
+  let miss = null;
+  await I.usePlaywrightTo("open the log tab and capture the missing-log 404", async ({ page }) => {
+    const wait = page.waitForResponse(
+      (r) =>
+        r.status() === 404 &&
+        new URL(r.url()).pathname === "/api/admin/runs/run-legacy-1/logs/raw",
+      { timeout: 15000 },
+    );
+    const tab = page.getByTestId("boop-tab-log");
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      await tab.click({ timeout: 3000 }).catch(() => {});
+      if ((await tab.getAttribute("aria-selected")) === "true") break;
+      if (Date.now() > deadline) throw new Error("log tab did not activate");
+      await page.waitForTimeout(150);
+    }
+    const res = await wait;
+    miss = { type: res.headers()["content-type"], text: await res.text() };
+  });
+  await seeTextLoose(I, "boop api 404");
+  I.seeElement({ role: "button", name: "Retry", exact: true });
+  if (!/^text\/plain/.test(miss.type ?? "")) {
+    throw new Error(`missing log content-type is ${miss.type}`);
+  }
+  if (miss.text.trim() !== "no logs artifact for run run-legacy-1") {
+    throw new Error(`missing log body is ${JSON.stringify(miss.text)}`);
+  }
+  I.seeNoConsoleErrors("Failed to load resource.*404");
 });
 
 Feature("Admin operator controls and system pages");
