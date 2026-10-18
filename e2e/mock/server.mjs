@@ -82,15 +82,15 @@ export function createMockServer() {
  * check for the same reason: port 0 silently binds an ephemeral port
  * while the log prints the requested one.
  */
-export function parseMockPort(value) {
+export function parseMockPort(value, label = "MOCK_RECEIVER_PORT") {
   if (value === undefined) return 8080;
   const raw = String(value);
   if (!/^\d+$/.test(raw)) {
-    throw new Error(`MOCK_RECEIVER_PORT must be numeric: "${raw}"`);
+    throw new Error(`${label} must be numeric: "${raw}"`);
   }
   const port = Number.parseInt(raw, 10);
   if (port < 1 || port > 65535) {
-    throw new Error(`MOCK_RECEIVER_PORT out of range: "${raw}"`);
+    throw new Error(`${label} out of range: "${raw}"`);
   }
   return port;
 }
@@ -101,7 +101,7 @@ export function parseMockPort(value) {
  * development; CI always uses the default).
  */
 export function startMockReceiver(port = parseMockPort(process.env.MOCK_RECEIVER_PORT)) {
-  const parsed = parseMockPort(port);
+  const parsed = parseMockPort(port, "mock receiver port");
   const server = createMockServer();
   server.listen(parsed, "127.0.0.1", () => {
     console.log(`mock receiver listening on http://127.0.0.1:${parsed}`);

@@ -8,8 +8,8 @@ import {
   mintTenantToken,
   NAVIGATION_TIMEOUT_MS,
   SURFACES,
-  unauthenticatedWarmUpLanding,
 } from "./support.js";
+import { warmUpTargets } from "./warm-up.mjs";
 
 /**
  * CodeceptJS config — the single runner for the three web surfaces.
@@ -63,43 +63,7 @@ export const config = {
       [`${SURFACES.tenant}/t/acme/home`, `boop_session=${tenant}`],
       [`${SURFACES.tenant}/t/acme/settings/skills`, `boop_session=${tenant}`],
     ];
-    const misses = [];
-    for (const [url, cookie] of targets) {
-      let res;
-      try {
-        res = await fetch(url, {
-          ...(cookie ? { headers: { cookie } } : {}),
-          signal: AbortSignal.timeout(20000),
-        });
-      } catch (err) {
-        // A transport miss must not skip the authenticated-landing
-        // verdict silently: a port drift or a cold compile would look
-        // green. Record it and fail once after every target had a turn.
-        misses.push(`${url}: ${err instanceof Error ? err.message : String(err)}`);
-        continue;
-      }
-      try {
-        // An authenticated warm-up must actually authenticate. A cookie
-        // name or claims drift in the middleware would otherwise leave
-        // these as silent misses while the suite stays green.
-        if (cookie) {
-          const landed = unauthenticatedWarmUpLanding(res.status, res.url);
-          if (landed !== null) {
-            throw new Error(
-              `warm-up ${url} was not authenticated (status ${res.status}, landed ${landed}); check the session secret and claims`,
-            );
-          }
-        }
-      } finally {
-        // Consume/cancel the body: an unread body leaves the socket open.
-        await res.body?.cancel().catch(() => {});
-      }
-    }
-    if (misses.length) {
-      throw new Error(
-        `warm-up missed ${misses.length} target(s):\n${misses.join("\n")}`,
-      );
-    }
+    await warmUpTargets(targets);
   },
 
   helpers: {
@@ -154,7 +118,11 @@ export const config = {
 
   webServer: [
     {
-      command: "node e2e/mock-receiver.mjs",
+      // Pin the mock to 8080: the dev proxy and this health url are
+      // fixed there, so a shell-level MOCK_RECEIVER_PORT must not move
+      // the mock out from under them. The parser still serves the
+      // standalone fixture probe.
+      command: "MOCK_RECEIVER_PORT=8080 node e2e/mock-receiver.mjs",
       url: "http://127.0.0.1:8080/api/me/tenants",
       cwd: "..",
       timeout: 20000,

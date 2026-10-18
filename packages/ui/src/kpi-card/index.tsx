@@ -104,7 +104,7 @@ export function KpiCard({
         <span>{label}</span>
         {icon ? <span style={{ color: "var(--boop-fg-disabled)" }}>{icon}</span> : null}
       </span>
-      <strong style={val}>{value}</strong>
+      <strong style={val} data-testid="kpi-value">{value}</strong>
       <div
         style={{
           display: "flex",

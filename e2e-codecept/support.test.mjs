@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { gotoTolerant, unauthenticatedWarmUpLanding } from "./support.js";
+import { gotoTolerant, seeKpi, unauthenticatedWarmUpLanding } from "./support.js";
 
 /**
  * Pins gotoTolerant's tolerate/rethrow boundary. Without this, the
@@ -81,4 +81,55 @@ test("warm-up auth rejects /login and scoped login landings", () => {
     unauthenticatedWarmUpLanding(200, "http://localhost:3002/t/acme/login"),
     "/t/acme/login",
   );
+});
+
+function fakeKpiPage(cards) {
+  return {
+    getByTestId: (id) => {
+      if (id !== "kpi-card") throw new Error(`unexpected test id ${id}`);
+      return {
+        filter: ({ hasText }) => {
+          const matches = cards.filter((card) => card.label === hasText);
+          return {
+            count: async () => matches.length,
+            getByTestId: (valueId) => {
+              if (valueId !== "kpi-value") {
+                throw new Error(`unexpected value test id ${valueId}`);
+              }
+              return { innerText: async () => matches[0]?.value ?? "" };
+            },
+          };
+        },
+      };
+    },
+    waitForTimeout: async () => {},
+  };
+}
+
+function fakeIForPage(page) {
+  return { usePlaywrightTo: async (_description, fn) => fn({ page }) };
+}
+
+test("seeKpi rejects a card that never reaches the value", async () => {
+  const page = fakeKpiPage([{ label: "Reviews today", value: "—" }]);
+  await assert.rejects(
+    () => seeKpi(fakeIForPage(page), "Reviews today", "7", { timeoutMs: 30 }),
+    /did not reach/,
+  );
+});
+
+test("seeKpi rejects two cards matching one label", async () => {
+  const page = fakeKpiPage([
+    { label: "Reviews today", value: "7" },
+    { label: "Reviews today", value: "7" },
+  ]);
+  await assert.rejects(
+    () => seeKpi(fakeIForPage(page), "Reviews today", "7", { timeoutMs: 30 }),
+    /2 matching cards/,
+  );
+});
+
+test("seeKpi accepts the card's value", async () => {
+  const page = fakeKpiPage([{ label: "Reviews today", value: "7" }]);
+  await seeKpi(fakeIForPage(page), "Reviews today", "7", { timeoutMs: 30 });
 });

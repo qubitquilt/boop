@@ -21,7 +21,8 @@ export const systemHandlers = [
   {
     // The admin console reads the parsed run.jsonl bytes on the same
     // origin. A missing log is a 404, never an empty 200.
-    match: ({ pathname }) => /^\/api\/admin\/runs\/[^/]+\/logs\/raw$/.test(pathname),
+    match: ({ pathname, req }) =>
+      req.method === "GET" && /^\/api\/admin\/runs\/[^/]+\/logs\/raw$/.test(pathname),
     handle: ({ pathname, res }) => {
       const runId = pathname.split("/")[4];
       const text = RAW_LOGS.get(runId);
@@ -38,7 +39,8 @@ export const systemHandlers = [
     // The file viewer's raw artifact bytes. The fixture registers
     // artifact 3 as uploaded but never stored: the explicit null is the
     // miss case the tab has to surface.
-    match: ({ pathname }) =>
+    match: ({ pathname, req }) =>
+      req.method === "GET" &&
       /^\/api\/admin\/runs\/[^/]+\/artifacts\/\d+\/raw$/.test(pathname),
     handle: ({ pathname, res }) => {
       const [, runId, artifactId] = pathname.match(
@@ -58,7 +60,8 @@ export const systemHandlers = [
     // The live run flips to terminal once its stream has been served —
     // the causal order the log viewer depends on (stream `end` ->
     // detail fetch -> artifact). Sticky: a finished run stays finished.
-    match: ({ pathname }) => pathname === "/api/admin/runs/run-live-1",
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/api/admin/runs/run-live-1",
     handle: ({ res }) => {
       sendJSON(res, 200, liveRunDetail(liveStreamServed ? "succeeded" : "running"));
     },
@@ -66,7 +69,8 @@ export const systemHandlers = [
   {
     // BOOP-139: two lines, then the end event that flips the UI to
     // artifact mode.
-    match: ({ pathname }) => pathname === "/api/admin/runs/run-live-1/logs/stream",
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/api/admin/runs/run-live-1/logs/stream",
     handle: ({ res }) => {
       res.writeHead(200, {
         "content-type": "text/event-stream",
@@ -85,7 +89,8 @@ export const systemHandlers = [
     },
   },
   {
-    match: ({ pathname }) => pathname === "/api/admin/system/health",
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/api/admin/system/health",
     handle: ({ res }) => {
       sendJSON(res, 200, systemHealthFixture());
     },
@@ -95,14 +100,16 @@ export const systemHandlers = [
     // viewer falls back to run-detail polling after two EventSource
     // errors. The real stream endpoint answers 500 with no CORS header,
     // which the browser reports as an EventSource error — keep that.
-    match: ({ pathname }) => pathname === "/api/admin/runs/run-fallback-1/logs/stream",
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/api/admin/runs/run-fallback-1/logs/stream",
     handle: ({ res }) => {
       res.writeHead(500, { "content-type": "text/plain" });
       res.end("stream unavailable");
     },
   },
   {
-    match: ({ pathname }) => pathname === "/api/admin/runs/run-fallback-1",
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/api/admin/runs/run-fallback-1",
     handle: ({ res }) => {
       sendJSON(res, 200, liveRunDetail("running", "run-fallback-1"));
     },

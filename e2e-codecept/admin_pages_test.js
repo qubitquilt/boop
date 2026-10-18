@@ -275,7 +275,12 @@ Scenario("the metrics page renders every section from real fixtures", async ({ I
   await seeKpi(I, "Cost today", "$3.40");
   await seeKpi(I, "MRR", "$400");
   await seeTextLoose(I, "Error budget");
-  I.see("74%");
+  await I.usePlaywrightTo("the error budget caption is 74%", async ({ page }) => {
+    const text = (await page.getByTestId("budget-caption").innerText()).trim();
+    if (!text.startsWith("74%")) {
+      throw new Error(`error budget caption is "${text}"`);
+    }
+  });
   await seeTextLoose(I, "Runs per day");
   await seeTextLoose(I, "Model mix (30d)");
   I.see("claude-3-opus");

@@ -19,7 +19,9 @@ export const tenantHandlers = [
     // sticky flag: a global toggle would leak into whatever else was in
     // flight.
     match: ({ pathname, req }) =>
-      pathname === "/api/tenants/acme/config" && req.headers["x-boop-fail-config"] === "1",
+      req.method === "GET" &&
+      pathname === "/api/tenants/acme/config" &&
+      req.headers["x-boop-fail-config"] === "1",
     handle: ({ res }) => {
       sendJSON(res, 500, { error: "mock receiver: injected config failure" });
     },
@@ -98,7 +100,8 @@ export const tenantHandlers = [
     // BOOP-164: the artifact download presign the artifacts tab mints
     // per click. The URL is served by this same mock, so the browser's
     // blob fetch resolves.
-    match: ({ pathname }) =>
+    match: ({ pathname, req }) =>
+      req.method === "GET" &&
       /^\/api\/tenants\/acme\/runs\/run-99\/artifacts\/\d+\/download$/.test(pathname),
     handle: ({ res }) => {
       sendJSON(res, 200, {
@@ -107,7 +110,8 @@ export const tenantHandlers = [
     },
   },
   {
-    match: ({ pathname }) => pathname === "/mock-artifacts/run-99/diff.patch",
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/mock-artifacts/run-99/diff.patch",
     handle: ({ res }) => {
       sendText(res, 200, "diff --git a/src/example.ts b/src/example.ts\n");
     },

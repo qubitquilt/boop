@@ -267,16 +267,16 @@ export async function seeTextLoose(I, text, timeoutMs = 15000) {
  * number, a budget caption), so it cannot prove the card rendered the
  * right number. The card's `<strong>` is the value node.
  */
-export async function seeKpi(I, label, value) {
+export async function seeKpi(I, label, value, { timeoutMs = 15000 } = {}) {
   await I.usePlaywrightTo(`KPI "${label}" is "${value}"`, async ({ page }) => {
     const card = page.getByTestId("kpi-card").filter({ hasText: label });
     const want = String(value);
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + timeoutMs;
     let last = "no matching card";
     for (;;) {
       const count = await card.count();
       if (count === 1) {
-        last = (await card.locator("strong").innerText()).trim();
+        last = (await card.getByTestId("kpi-value").innerText()).trim();
         if (last === want) return;
       } else {
         last = `${count} matching cards`;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   adminRetrospectivesFixture,
@@ -168,6 +170,18 @@ test("the mock port parser fails closed", () => {
   for (const bad of ["", "0", "99999", "abc", " 8080 "]) {
     assert.throws(() => parseMockPort(bad), /MOCK_RECEIVER_PORT/);
   }
+  assert.throws(() => parseMockPort(0, "mock receiver port"), /mock receiver port/);
+});
+
+test("the entrypoint exits 1 on an invalid MOCK_RECEIVER_PORT", () => {
+  const entry = fileURLToPath(new URL("../e2e/mock-receiver.mjs", import.meta.url));
+  const res = spawnSync(process.execPath, [entry], {
+    env: { ...process.env, MOCK_RECEIVER_PORT: "abc" },
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /MOCK_RECEIVER_PORT must be numeric/);
 });
 
 test("a write to a read path is refused, not served as a 200", async () => {
@@ -252,6 +266,16 @@ test("a rejected write keeps its field-level error", async () => {
     field: "email",
     message: "email is required",
   });
+});
+
+test("a write to a handler-served read path is refused and does not flip state", async () => {
+  const post = await fetch(`${base}/api/admin/runs/run-live-1/logs/stream`, {
+    method: "POST",
+  });
+  assert.equal(post.status, 501);
+  const live = await fetch(`${base}/api/admin/runs/run-live-1`);
+  assert.equal(live.status, 200);
+  assert.equal((await live.json()).status, "running");
 });
 
 test("the live run flips to terminal only after its stream is served", async () => {

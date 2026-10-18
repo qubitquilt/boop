@@ -104,7 +104,7 @@ export function BudgetBar({ pct, caption }: { pct: number; caption?: string }) {
       <div style={{ position: "relative", background: "var(--boop-color-border)", height: 12, borderRadius: 6, maxWidth: 420 }}>
         <div style={{ position: "absolute", inset: 0, width: `${clamped}%`, background: color, borderRadius: 6 }} />
       </div>
-      <p style={{ color: "var(--boop-color-muted)", fontSize: "var(--boop-font-size-sm)" }}>
+      <p data-testid="budget-caption" style={{ color: "var(--boop-color-muted)", fontSize: "var(--boop-font-size-sm)" }}>
         {caption ?? `${clamped.toFixed(0)}% of the 95%-success error budget remains`}
       </p>
     </div>

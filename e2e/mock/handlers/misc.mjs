@@ -22,6 +22,7 @@ export const miscHandlers = [
     // lookup both forward it. Without either cookie the route table's
     // default (admin) answers.
     match: ({ pathname, req }) =>
+      req.method === "GET" &&
       pathname === "/api/me/tenants" &&
       /boop_test_(role|receiver)=/.test(req.headers.cookie ?? ""),
     handle: ({ req, res }) => {
@@ -64,7 +65,8 @@ export const miscHandlers = [
     // BOOP-114: any installation id is already provisioned in this
     // fixture, which is the ready branch the signup page hands off to
     // OAuth from.
-    match: ({ pathname }) => pathname === "/api/signup/status",
+    match: ({ pathname, req }) =>
+      req.method === "GET" && pathname === "/api/signup/status",
     handle: ({ res }) => {
       sendJSON(res, 200, {
         ready: true,
