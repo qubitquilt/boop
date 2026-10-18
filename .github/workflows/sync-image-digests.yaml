@@ -60,13 +60,18 @@ name: sync-image-digests
 # same paths apply to `pull_request`, so PR builds take the same
 # path.
 #
-# A pull_request build of either upstream (which does not push to
-# :stable — the build-push-action gates on push) intentionally
-# fires this workflow; the digest resolution still queries the
-# current :stable (the latest main build), so a PR with a stale
-# pair is harmless — the sync PR is opened on a fresh branch and
-# no operator will merge a PR-derived sync PR while the underlying
-# main is the same.
+# BOOP-378: a pull_request build of either upstream used to fire this
+# workflow on purpose, on the reasoning that the digest query still
+# resolves the current :stable (the latest main build), so a PR run
+# would open a harmless no-op sync PR. Two costs made that not worth
+# it: 115 of the 2,030 runs in the 2026-10-01..17 window were PR
+# triggered, and each one took a slot on the shared runner set
+# (BOOP-377 queue time). A PR build never pushes :stable — the
+# build-push-action gates on push — so it cannot change the pair this
+# workflow pins. The job now runs only for a non-PR workflow_run or an
+# explicit dispatch. `!= 'pull_request'` rather than `== 'push'` keeps
+# the nightly chain alive: rebuild-runner-nightly dispatches
+# build-runner, whose workflow_run event is `workflow_dispatch`.
 
 on:
   workflow_run:
@@ -85,7 +90,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
     runs-on: boop-runner-set
     steps:
       # The boop-runner-set pods do not ship the GitHub CLI

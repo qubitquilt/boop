@@ -37,12 +37,13 @@ env:
 
 jobs:
   test:
-    # ubuntu-latest, NOT boop-runner-set: the smoke build uses
-    # docker/build-push-action with `load: true`, which needs a
-    # docker daemon on the runner itself (not available in the
-    # k8s-pod runner set; the real build job below uses the
-    # buildx kubernetes driver instead).
-    runs-on: ubuntu-latest
+    # BOOP-378: self-hosted like every other job here. The old reason
+    # for ubuntu-latest was the smoke build's `docker/build-push-action`
+    # with `load: true`, which needs a docker daemon on the runner
+    # (the pod runner has none; the real build below uses a remote
+    # buildkitd instead). That step is replaced by a cross-compile —
+    # see the step comment — so nothing here needs Docker.
+    runs-on: boop-runner-set
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -51,15 +52,31 @@ jobs:
           cache-dependency-path: apps/cli/go.sum
       - name: Vet + test
         working-directory: apps/cli
+        # BOOP-378: the pod runner has no gcc. apps/cli imports no C,
+        # and the Dockerfile builds with CGO_ENABLED=0, so pin cgo off
+        # rather than inherit whatever the toolchain happens to detect.
+        env:
+          CGO_ENABLED: '0'
         run: go vet ./... && go test ./...
-      - name: Build image (smoke test)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/cli
-          platforms: linux/amd64
-          load: true
-          build-args: VERSION=test
-          tags: boop-cli:ci
+      # BOOP-378: the Docker smoke build compiled the image for
+      # linux/amd64, which the old hosted runner could do because it
+      # had a Docker daemon. It is replaced by the narrow part that
+      # mattered — that the Go code still compiles for amd64 — because
+      # the buildx driver runs on arm64 nodes and QEMU cannot run Go's
+      # toolchain (see the build job). Accepted loss: Dockerfile-level
+      # amd64 verification. Reopen only if amd64 images are published,
+      # which needs amd64 hardware the cluster does not have.
+      #
+      # Flags mirror the Dockerfile: CGO_ENABLED=0 and ./cmd/boop. The
+      # explicit -o keeps the output out of the worktree — apps/cli/boop
+      # is a tracked binary.
+      - name: Cross-compile amd64
+        working-directory: apps/cli
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: go build -o /tmp/boop-linux-amd64 ./cmd/boop
 
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
@@ -114,7 +131,9 @@ jobs:
           # arm64 only — the buildx Kubernetes driver runs on arm64
           # nodes and QEMU user-mode emulation cannot run Go's
           # build toolchain (goroutine + GC operations segfault).
-          # The test job covers amd64 via ubuntu-latest.
+          # BOOP-378: the test job cross-compiles the CLI for amd64
+          # instead of building the Dockerfile for it, so amd64
+          # coverage is at the Go level only.
           platforms: linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}

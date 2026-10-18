@@ -105,9 +105,10 @@ stage of the chain.
 | `build-cli`              | `push`/`pull_request` to `main` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
 | `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                           | no            | calls `gh workflow run build-runner --ref main`, then `sync-image-digests`                                                                                         |
 | `rebuild-runner-nightly` | `workflow_dispatch`                                                                                                                    | no            | manual run of the same chain                                                                                                                                       |
-| `sync-image-digests`     | `workflow_run` of either build, on `success`                                                                                           | n/a           | runs after every successful build                                                                                                                                  |
+| `sync-image-digests`     | `workflow_run` of either build, on `success`, not from a `pull_request`                                                                | n/a           | runs after a successful non-PR build; a PR build cannot move `:stable`, so it had nothing to sync (BOOP-378)                                                       |
 | `sync-image-digests`     | `workflow_dispatch`                                                                                                                    | n/a           | manual re-run from the Actions tab                                                                                                                                 |
 | `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                 | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
+| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                 | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378)                                                                                    |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
 caches moved to the CI cache server (BOOP-347, see
@@ -152,6 +153,18 @@ and each runner pod requests 1 CPU / 2 Gi with a 4 Gi memory cap
 and no CPU limit, so a parallel build step can burst. The
 family-picnic scale set in the same overlay carries the same
 requests and limits but no ceiling of its own.
+
+GitHub bills hosted minutes and does not bill self-hosted minutes,
+so a job on `ubuntu-latest` is a cost regression, not a style
+choice. BOOP-378 moved every job in this repo onto ARC. Two scale
+sets serve it: `boop-runner-set` for ordinary jobs, and
+`boop-pg-runner-set` for `build-receiver`'s `test` job, whose pod
+carries a `postgres:16-alpine` sidecar because GitHub `services:`
+containers cannot start on a pod runner. The sidecar shares the pod
+network, so the job keeps `localhost:5432` (HI-29 in
+`homelab-infra` owns the manifest). `ci-runner-guard` fails any
+workflow change that adds a hosted `runs-on`, so the bill cannot
+creep back in unnoticed.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits

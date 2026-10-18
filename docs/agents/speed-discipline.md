@@ -16,16 +16,17 @@ executing; **run time** is created → updated and includes queueing
 on the shared `boop-runner-set`. Budgets are set from job time;
 queue is tracked separately below.
 
-| Check                                         | Measured job time        | Budget (flag past)                                                                                                                                                              |
-| --------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pinact` / `sync-image-digests`               | 28–70 s                  | 2 min                                                                                                                                                                           |
-| `api-drift` (spec drift + redocly lint)       | 49–91 s (1.8 min median) | 3 min                                                                                                                                                                           |
-| `build-cli` / `build-runner` test             | 48 s–1 m43 s             | 5 min                                                                                                                                                                           |
-| `build-web-*` checks + image                  | 33–58 s per job          | 5 min                                                                                                                                                                           |
-| `docs-format`                                 | seconds (new)            | 2 min                                                                                                                                                                           |
-| `e2e` playwright (92 tests)                   | 3 m12 s–4 m04 s          | 10 min                                                                                                                                                                          |
-| `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s        | 10 min                                                                                                                                                                          |
-| `make -C apps/receiver test` (the test job)   | **12 m17 s–14 m41 s**    | 10 min — violated, [BOOP-376](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/hgw3mqun3o0un6r62qihs510) |
+| Check                                         | Measured job time                                                               | Budget (flag past) |
+| --------------------------------------------- | ------------------------------------------------------------------------------- | ------------------ |
+| `pinact` / `sync-image-digests`               | 28–70 s                                                                         | 2 min              |
+| `api-drift` (spec drift + redocly lint)       | 49–91 s (1.8 min median)                                                        | 3 min              |
+| `build-cli` / `build-runner` test             | 48 s–1 m43 s                                                                    | 5 min              |
+| `build-web-*` checks + image                  | 33–58 s per job                                                                 | 5 min              |
+| `docs-format`                                 | seconds (new)                                                                   | 2 min              |
+| `ci-runner-guard`                             | seconds (new, BOOP-378)                                                         | 2 min              |
+| `e2e` playwright (92 tests)                   | 3 m12 s–4 m04 s                                                                 | 10 min             |
+| `build-receiver` / `build-runner` image build | 1 m02 s / 2 m53 s                                                               | 10 min             |
+| `make -C apps/receiver test` (the test job)   | 6 m55 s (2026-10-17, `boop-pg-runner-set`); 12 m17 s–14 m41 s on hosted runners | 10 min             |
 
 Run-level wall clock (what a pusher waits for): e2e run median
 **10 min** against a ~3–4 min job, worst **57 min**; api-drift
@@ -64,25 +65,17 @@ in compliance. A silent slow spot is not.
 
 ## Known violations (flagged) and accepted capacity
 
-Flagged violations (ticket + mitigation):
+Flagged violations (ticket + mitigation): none open.
 
-- **The receiver suite is ~10 min wall clock** (full suite,
-  Postgres). CI-measured 2026-10-16: the `build-receiver` test job
-  runs **12 m17 s–14 m41 s** — the local README claim of ~10 min
-  is stale. Mitigation: targeted `go test -run <name>` while
-  iterating — [change-discipline](./change-discipline.md) and
-  [apps/receiver/README.md](../../apps/receiver/README.md) both
-  say so. Flagged:
-  [BOOP-376](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/hgw3mqun3o0un6r62qihs510).
+- **The receiver suite cleared its budget on 2026-10-17 (BOOP-376).**
+  `build-receiver`'s test job moved off GitHub-hosted runners onto
+  `boop-pg-runner-set` and measured 6 m55 s on PR #551, against
+  12 m17 s–14 m41 s hosted. The number stays in the table above so a
+  future regression has a baseline to beat.
 
 ### Accepted capacity (recorded numbers, no in-repo mitigation)
 
 - **CI queue time dominates run wall clock (BOOP-377).** Residual queue is accepted with recorded numbers — the fix (scale the `boop-runner-set` in `homelab-infra`) is not covered by this repo's workflows. Measured 2026-10-16: `e2e` job ~3–4 min, run median 10.0 min, worst 57.2 min; `api-drift` job ~1 min, worst 21 min; `build-receiver` test job 12 m17 s–14 m41 s. See [BOOP-377](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/m67g0x3qe1j5a9hchbxauvj0) and `docs/secrets.md` §CI cache server (`apps/dev-tools/github-runner/overlays/pugquilt/*-runner-scale-set.yaml`). Distinct from BOOP-347 (cache bytes, not concurrency).
-- **The e2e apt-get step dominates its job**
-  ([development.md](../development.md)) — Chromium's system
-  libraries installed per run on the arm pod. The CI cache
-  server (BOOP-347) was built for this class of problem and is
-  in progress.
 
 ## Where speed is decided
 
