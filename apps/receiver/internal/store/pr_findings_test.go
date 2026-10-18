@@ -490,7 +490,7 @@ func TestPRFinding_FingerprintStable(t *testing.T) {
 
 func TestPRFindingKey_LineIndependentAndNormalized(t *testing.T) {
 	snippet := "  if (x) {\n    return nil;\n  }"
-	same := "if (x) {\n  return nil;\n}" // indentation drift
+	same := "if (x) {\n  return nil;\n}"       // indentation drift
 	moved := "+ if (x) {\n+\treturn nil;\n+ }" // copied diff markers
 	base := PRFindingKey("correctness", "src/a.ts", snippet)
 	if base == "" || base[:3] != "k2:" {
@@ -639,7 +639,7 @@ func TestRecordPriorFindings_TransitionMatchesFindingKey(t *testing.T) {
 	if _, err := s.UpsertPRFinding(ctx, PRFinding{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
 		Fingerprint: PRFindingFingerprint("correctness", "src/a.ts", 10, "nil return"),
-		FindingKey: key, Lens: "correctness", Severity: "high",
+		FindingKey:  key, Lens: "correctness", Severity: "high",
 		Path: "src/a.ts", Line: 10, Headline: "nil return",
 		State: PRFindingOpen, FirstSeenRunID: "run-1", LastSeenRunID: "run-1",
 	}); err != nil {
@@ -684,7 +684,7 @@ func TestFindings_AdversaryFieldsRoundTrip(t *testing.T) {
 	if err := s.ReplaceFindings(ctx, "run-1", []Finding{{
 		ID: "f1", Lens: "correctness", Severity: "follow-up",
 		Path: &path, Line: &line, Headline: "nil return", Rationale: "r",
-		Posted: true, AdversaryVerdict: "downgraded",
+		Posted: true, AdversaryVerdict: AdversaryVerdictDowngrade,
 		AdversaryReason: "adversary: revised p(wrong)=0.91",
 	}}); err != nil {
 		t.Fatalf("replace: %v", err)
@@ -696,10 +696,26 @@ func TestFindings_AdversaryFieldsRoundTrip(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d, want 1", len(rows))
 	}
-	if rows[0].AdversaryVerdict != "downgraded" {
-		t.Errorf("adversary verdict = %q, want downgraded", rows[0].AdversaryVerdict)
+	if rows[0].AdversaryVerdict != AdversaryVerdictDowngrade {
+		t.Errorf("adversary verdict = %q, want downgrade", rows[0].AdversaryVerdict)
 	}
 	if rows[0].AdversaryReason == "" {
 		t.Error("adversary reason was not persisted")
+	}
+}
+
+func TestValidAdversaryVerdict(t *testing.T) {
+	for _, ok := range []string{"", AdversaryVerdictDrop, AdversaryVerdictDowngrade} {
+		if !ValidAdversaryVerdict(ok) {
+			t.Errorf("ValidAdversaryVerdict(%q) = false, want true", ok)
+		}
+	}
+	for _, bad := range []string{"dropped", "downgraded", "keep"} {
+		if ValidAdversaryVerdict(bad) {
+			t.Errorf("ValidAdversaryVerdict(%q) = true, want false", bad)
+		}
+		if got := NormalizeAdversaryVerdict(bad); got != "" {
+			t.Errorf("NormalizeAdversaryVerdict(%q) = %q, want empty", bad, got)
+		}
 	}
 }

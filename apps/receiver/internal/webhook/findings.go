@@ -113,6 +113,14 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 				"id", f.ID, "verdict", verdict)
 			verdict = ""
 		}
+		// BOOP-317: the adversary column is a filter key too; an unknown
+		// value is dropped with a warning, not trusted.
+		adversaryVerdict := f.AdversaryVerdict
+		if adversaryVerdict != "" && !store.ValidAdversaryVerdict(adversaryVerdict) {
+			h.logger.Warn("record findings: dropping unknown adversary_verdict",
+				"id", f.ID, "verdict", adversaryVerdict)
+			adversaryVerdict = ""
+		}
 		rows = append(rows, store.Finding{
 			ID:               f.ID,
 			Lens:             f.Lens,
@@ -128,7 +136,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			RejectStage:      f.RejectStage,
 			ValidatorReason:  f.ValidatorReason,
 			ValidatorVerdict: verdict,
-			AdversaryVerdict: f.AdversaryVerdict,
+			AdversaryVerdict: adversaryVerdict,
 			AdversaryReason:  f.AdversaryReason,
 		})
 	}

@@ -26,13 +26,13 @@ import (
 // The natural (run_id, id) UNIQUE key is what the runner
 // uses for replace-at-end-of-run semantics.
 type Finding struct {
-	PK              int64   `json:"pk"`
-	ID              string  `json:"id"`
-	RunID           string  `json:"run_id"`
-	Lens            string  `json:"lens"`
-	Severity        string  `json:"severity"`
-	Path            *string `json:"path,omitempty"`
-	Line            *int    `json:"line,omitempty"`
+	PK       int64   `json:"pk"`
+	ID       string  `json:"id"`
+	RunID    string  `json:"run_id"`
+	Lens     string  `json:"lens"`
+	Severity string  `json:"severity"`
+	Path     *string `json:"path,omitempty"`
+	Line     *int    `json:"line,omitempty"`
 	// BOOP-301: the verbatim anchored snippet the runner copied from the
 	// narrator's inline. It is not persisted on `findings` (per-run rows
 	// are pruned); it is used at write time to derive the PR-scoped
@@ -76,6 +76,34 @@ const (
 	ValidatorVerdictRevised     = "revised"
 	ValidatorVerdictUnavailable = "unavailable"
 )
+
+// The adversary pass actions (BOOP-317). The column is the action, not a
+// past-tense variant: "drop" / "downgrade" match the runner's
+// AdversaryAction and the reject stage it stamps.
+const (
+	AdversaryVerdictDrop      = "drop"
+	AdversaryVerdictDowngrade = "downgrade"
+)
+
+// ValidAdversaryVerdict reports whether s is one of the two actions.
+// Empty is valid and means "no opinion" (a kept finding or a disabled
+// pass); an unrecognized string is dropped rather than trusted.
+func ValidAdversaryVerdict(s string) bool {
+	switch s {
+	case "", AdversaryVerdictDrop, AdversaryVerdictDowngrade:
+		return true
+	}
+	return false
+}
+
+// NormalizeAdversaryVerdict is the store-boundary last word: an unknown
+// value becomes empty, never a label a retrospective would filter on.
+func NormalizeAdversaryVerdict(s string) string {
+	if ValidAdversaryVerdict(s) {
+		return s
+	}
+	return ""
+}
 
 // ValidatorFallbackReason must stay byte-identical to
 // VALIDATOR_FALLBACK_REASON in apps/runner/src/lib/validate.ts.
@@ -200,7 +228,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			boolToInt(r.Posted), nullInt64Ptr(r.PostedCommentID),
 			nullStringPtr(r.RejectedReason), nullStringPtr(rejectStage),
 			nullStringPtr(r.ValidatorReason), nullString(verdict),
-			nullString(r.AdversaryVerdict), nullString(r.AdversaryReason), now,
+			nullString(NormalizeAdversaryVerdict(r.AdversaryVerdict)),
+			nullString(r.AdversaryReason), now,
 		); err != nil {
 			return fmt.Errorf("store: insert finding %s/%s: %w", runID, r.ID, err)
 		}
@@ -241,13 +270,13 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 	var out []Finding
 	for rows.Next() {
 		var (
-			f        Finding
-			path     sql.NullString
-			line     sql.NullInt64
-			posted   int
-			cmtID    sql.NullInt64
-			reason   sql.NullString
-			stage    sql.NullString
+			f          Finding
+			path       sql.NullString
+			line       sql.NullInt64
+			posted     int
+			cmtID      sql.NullInt64
+			reason     sql.NullString
+			stage      sql.NullString
 			vReason    sql.NullString
 			vVerdict   string
 			advVerdict string

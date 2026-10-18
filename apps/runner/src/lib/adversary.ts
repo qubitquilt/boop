@@ -185,7 +185,24 @@ export async function defaultAdversaryPass(
     return keepAll(findings, false, baseThreshold);
   }
 
-  const aiGenerated = await detectAiGenerated(ctx, deps);
+  // Every call before the decision request is fail-open too: the stage
+  // header promises the pass never throws, and a thrown prep call would
+  // break that promise before the try around the request is reached.
+  let aiGenerated = false;
+  let groundTruth = new Map<string, string>();
+  try {
+    aiGenerated = await detectAiGenerated(ctx, deps);
+    groundTruth = await buildEvidencePack(
+      findings.slice(0, VALIDATE_MAX_FINDINGS),
+      ctx,
+      deps,
+    );
+  } catch (err) {
+    deps.log?.("adversary", "preparation failed; fail-open keep", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return keepAll(findings, false, baseThreshold);
+  }
   // AI-authored PRs lower the bar for dropping: the likelier failure is
   // a confident hallucination, not a missed nit. This is a DROP FLOOR,
   // not a skepticism score — lower means more willing to drop.
@@ -194,7 +211,6 @@ export async function defaultAdversaryPass(
     : baseThreshold;
 
   const batch = findings.slice(0, VALIDATE_MAX_FINDINGS);
-  const groundTruth = await buildEvidencePack(batch, ctx, deps);
   const state = {
     aiGenerated,
     findings: batch.map((f) => ({
@@ -210,11 +226,19 @@ export async function defaultAdversaryPass(
     })),
   };
 
-  const decide = await resolveDecider(
-    deps,
-    { model: ctx.decisionModel ?? null, sessionId: ctx.jobName ?? null },
-    deps.fetch,
-  );
+  let decide: Awaited<ReturnType<typeof resolveDecider>>;
+  try {
+    decide = await resolveDecider(
+      deps,
+      { model: ctx.decisionModel ?? null, sessionId: ctx.jobName ?? null },
+      deps.fetch,
+    );
+  } catch (err) {
+    deps.log?.("adversary", "decider unavailable; fail-open keep", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return keepAll(findings, aiGenerated, dropThreshold);
+  }
 
   let response: DecisionsResponse;
   try {
@@ -346,7 +370,7 @@ export function applyAdversary(
         ...f,
         rejected_reason: verdict.reason || "adversary: dropped",
         reject_stage: "adversary.rejected",
-        adversaryVerdict: "dropped",
+        adversaryVerdict: "drop",
         adversaryReason: verdict.reason,
       });
       continue;
@@ -361,7 +385,7 @@ export function applyAdversary(
       ...f,
       severity: next,
       body: `${f.body}\n\n(severity downgraded by adversary pass: ${f.severity} → ${next}${verdict.reason ? ` — ${verdict.reason}` : ""})`,
-      adversaryVerdict: "downgraded",
+      adversaryVerdict: "downgrade",
       adversaryReason: verdict.reason,
     });
   }

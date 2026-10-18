@@ -960,9 +960,11 @@ export type Finding = {
   // find the fail-forward cases.
   validatorVerdict?: RetroValidatorVerdict;
   // BOOP-317: the adversary pass's action, stamped only when it did
-  // something (dropped or downgraded). A kept finding is untouched —
-  // "the second opinion agreed" needs no annotation.
-  adversaryVerdict?: "dropped" | "downgraded";
+  // something. The vocabulary is the action, not a past-tense variant:
+  // "drop" / "downgrade" match AdversaryAction and the receiver column.
+  // A kept finding is untouched — "the second opinion agreed" needs no
+  // annotation.
+  adversaryVerdict?: "drop" | "downgrade";
   adversaryReason?: string;
 };
 

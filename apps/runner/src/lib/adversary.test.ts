@@ -185,7 +185,7 @@ test("a revised verdict downgrades exactly one severity step", async () => {
   const applied = applyAdversary([finding()], result);
   assert.equal(applied.downgraded, 1);
   assert.equal(applied.kept[0]?.severity, "follow-up");
-  assert.equal(applied.kept[0]?.adversaryVerdict, "downgraded");
+  assert.equal(applied.kept[0]?.adversaryVerdict, "downgrade");
   assert.match(applied.kept[0]?.body ?? "", /blocking → follow-up/);
 });
 
