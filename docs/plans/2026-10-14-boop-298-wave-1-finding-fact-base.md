@@ -132,11 +132,14 @@ Run only what the change needs, and report exactly what ran.
 
 ```sh
 make -C apps/runner test              # unit suite (bun; CI equivalent)
-make -C apps/runner test-node         # node parity (separate target)
 pnpm typecheck && pnpm lint           # workspace TS
 make -C apps/receiver test && make -C apps/receiver vet   # PR 2 and PR 3
 make -C apps/receiver api-drift       # if an endpoint or type moves
 ```
+
+Node parity is not a Wave 1 gate: `make -C apps/runner test-node` fails on
+`bun:test` imports in six pre-existing test files. The bun suite is the
+CI gate.
 
 Required new tests: the line matcher (indentation, markers, a moved
 line, a snippet that is not in the diff); evidence extraction caps; key
