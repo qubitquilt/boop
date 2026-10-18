@@ -223,6 +223,12 @@ export type Ctx = {
   testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
+  // BOOP-301: the checkpoint gate's answer. `false` means the delta is
+  // not a safe base, so reviewRange/ reviewRangeCandidates use the
+  // base...head coordinates instead of previousHead...head. Absent
+  // keeps the pre-ticket behaviour for callers that never ran the
+  // gate (tests, older entry points).
+  checkpointNarrowed?: boolean;
   // Optional: PR title forwarded by the receiver (jobbuilder
   // // pulls it from the webhook payload). The classifier
   // // prompt uses it as the primary signal; when absent the
@@ -892,6 +898,13 @@ export type Finding = {
   body: string;
   path?: string;
   line?: number;
+  // BOOP-301: the verbatim post-diff code the finding's inline anchored
+  // to, copied from the narrator's `existing_code` snippet. This is the
+  // line-independent half of the pr_findings key: a finding that moves
+  // down a file still normalises to this text. Absent on legacy output
+  // and on findings the narrator did not inline; those keep the
+  // line-based v1 fingerprint.
+  snippet?: string;
   // Set by the kill filter on rejected candidates.
   // Posted findings never carry a rejected_reason.
   rejected_reason?: string;

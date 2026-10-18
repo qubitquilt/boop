@@ -129,6 +129,31 @@ test("reviewRange ignores previousHeadSha below reviewNumber 2", () => {
   );
 });
 
+test("reviewRange reviews full when the BOOP-301 checkpoint gate refused to narrow", () => {
+  assert.equal(
+    reviewRange({
+      reviewNumber: 2,
+      previousHeadSha: VALID_PREV,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+      checkpointNarrowed: false,
+    }),
+    `main...${VALID_HEAD}`,
+  );
+  // Both candidates widen, so a shallow-clone fallback cannot quietly
+  // re-narrow the scope the gate rejected.
+  assert.deepEqual(
+    reviewRangeCandidates({
+      reviewNumber: 2,
+      previousHeadSha: VALID_PREV,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+      checkpointNarrowed: false,
+    }),
+    [`main...${VALID_HEAD}`, `main..${VALID_HEAD}`],
+  );
+});
+
 test("reviewRange returns undefined without baseRef or prHeadSha", () => {
   assert.equal(reviewRange({}), undefined);
   assert.equal(reviewRange({ prBaseRef: "main" }), undefined);

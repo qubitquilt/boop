@@ -192,7 +192,7 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 						state = 'resolved', resolved_run_id = $5, resolved_at = $6,
 						resolve_attempts = resolve_attempts + 1
 					WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
-					  AND fingerprint = $7
+					  AND (fingerprint = $7 OR finding_key = $7)
 					  AND NOT (state = 'resolved' AND resolved_run_id = $5)
 				`, tenantID, owner, repo, prNumber,
 					runID, time.Now().UTC().Format(time.RFC3339Nano), tr.Fingerprint,
@@ -205,7 +205,7 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 						state = 'open', resolved_run_id = NULL, resolved_at = NULL,
 						resolve_attempts = resolve_attempts + 1
 					WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
-					  AND fingerprint = $5
+					  AND (fingerprint = $5 OR finding_key = $5)
 					  AND state <> 'open'
 				`, tenantID, owner, repo, prNumber, tr.Fingerprint,
 				); err != nil {

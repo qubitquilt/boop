@@ -287,7 +287,12 @@ const NARRATOR_ID_TAG_RE = /^([A-Za-z]+)-?(\d+)$/;
 // parseNarratorTag normalizes a raw narrator tag to that key space, or
 // null when the tag fits no narrator-id shape. A tag outside the shape
 // is ignored rather than stored under a key nothing reads.
-function parseNarratorTag(tag: string | null | undefined): string | null {
+// BOOP-301: exported because the narrate stage stamps each canonical
+// finding with the verbatim snippet its inline anchored to, and the
+// snippet is the line-independent half of the finding key. The
+// normalizer is the same one the reconciler uses, so `B1`, `b1`, and
+// `B-1` all name the same finding.
+export function parseNarratorTag(tag: string | null | undefined): string | null {
   if (!tag) return null;
   const m = NARRATOR_ID_TAG_RE.exec(tag.trim());
   if (!m?.[1] || !m[2]) return null;

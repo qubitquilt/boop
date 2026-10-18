@@ -12,10 +12,12 @@
 //
 //   - REVIEW_ID_MARKER_PREFIX   <!-- boop-review-id: <uuid> -->
 //     HEAD_SHA_MARKER_PREFIX    <!-- boop-head-sha: <sha> -->
-//       Track the per-run summary comment and the head
-//       SHA the summary was generated against (QUB-103).
-//       The head-SHA fallback keeps older summaries
-//       (pre-QUB-103) covered.
+//     CHECKPOINT_MARKER_PREFIX  <!-- boop-checkpoint: <json> -->
+//       Track the per-run summary comment, the head
+//       SHA the summary was generated against (QUB-103),
+//       and the facts a re-review may narrow from
+//       (BOOP-301). The head-SHA fallback keeps older
+//       summaries (pre-QUB-103) covered.
 //
 //   - INLINE_KEY_MARKER_PREFIX  <!-- boop-inline: <path>:<line>:<hash> -->
 //       Per-inline dedup (also QUB-103). The body hash
@@ -44,6 +46,11 @@ export const WORKFLOW_STATE_MARKER = "<!-- boop-state:";
 export const REVIEW_ID_MARKER_PREFIX = "<!-- boop-review-id:";
 export const INLINE_KEY_MARKER_PREFIX = "<!-- boop-inline:";
 export const HEAD_SHA_MARKER_PREFIX = "<!-- boop-head-sha:";
+// BOOP-301: the facts the next re-review's fail-closed gate reads —
+// head SHA, base ref + base commit, and the config fingerprint. It
+// rides beside the head-SHA marker, never replaces it (older readers
+// still dedupe on the head marker).
+export const CHECKPOINT_MARKER_PREFIX = "<!-- boop-checkpoint:";
 
 export const HTML_COMMENT_CLOSE = "-->";
 

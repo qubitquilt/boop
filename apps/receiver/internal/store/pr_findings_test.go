@@ -485,3 +485,190 @@ func TestPRFinding_FingerprintStable(t *testing.T) {
 		t.Error("empty path/line collides with populated ones")
 	}
 }
+
+// --- BOOP-301: line-independent finding key -----------------------------
+
+func TestPRFindingKey_LineIndependentAndNormalized(t *testing.T) {
+	snippet := "  if (x) {\n    return nil;\n  }"
+	same := "if (x) {\n  return nil;\n}" // indentation drift
+	moved := "+ if (x) {\n+\treturn nil;\n+ }" // copied diff markers
+	base := PRFindingKey("correctness", "src/a.ts", snippet)
+	if base == "" || base[:3] != "k2:" {
+		t.Fatalf("key = %q, want k2: prefix", base)
+	}
+	if PRFindingKey("correctness", "src/a.ts", same) != base {
+		t.Error("indentation drift changed the key")
+	}
+	if PRFindingKey("correctness", "src/a.ts", moved) != base {
+		t.Error("diff markers changed the key")
+	}
+	if PRFindingKey("correctness", "src/a.ts", "return err") == base {
+		t.Error("different code produced the same key")
+	}
+	if PRFindingKey("other-lens", "src/a.ts", snippet) == base {
+		t.Error("a different lens produced the same key")
+	}
+	if PRFindingKey("correctness", "src/b.ts", snippet) == base {
+		t.Error("a different path produced the same key")
+	}
+	if PRFindingKey("correctness", "src/a.ts", "   \n\t") != "" {
+		t.Error("an empty normalized snippet must produce no key")
+	}
+}
+
+func TestUpsertPRFinding_KeyedRowSurvivesLineMove(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedPRWithRun(t, s, "acme", "acme", "boop", 7, "run-1")
+	seedPRWithRunRun2(t, s, "run-2")
+
+	key := PRFindingKey("correctness", "src/a.ts", "return nil")
+	firstFP := PRFindingFingerprint("correctness", "src/a.ts", 10, "nil return")
+	if _, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: firstFP, FindingKey: key,
+		Lens: "correctness", Severity: "high", Path: "src/a.ts", Line: 10,
+		Headline: "nil return", Rationale: "moved", State: PRFindingOpen,
+		FirstSeenRunID: "run-1", LastSeenRunID: "run-1",
+	}); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	// The finding moved down the file: new line, new v1 fingerprint, same
+	// line-independent key.
+	secondFP := PRFindingFingerprint("correctness", "src/a.ts", 40, "nil return")
+	got, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: secondFP, FindingKey: key,
+		Lens: "correctness", Severity: "high", Path: "src/a.ts", Line: 40,
+		Headline: "nil return", Rationale: "moved again", State: PRFindingOpen,
+		FirstSeenRunID: "run-1", LastSeenRunID: "run-2",
+	})
+	if err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+	if got.Line != 40 || got.LastSeenRunID != "run-2" {
+		t.Errorf("row did not take the newest anchor: %+v", got)
+	}
+	if got.FirstSeenRunID != "run-1" {
+		t.Errorf("first_seen moved to %q, want run-1", got.FirstSeenRunID)
+	}
+	rows, err := s.ListPRFindings(ctx, "acme", "acme", "boop", 7, "", 200)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1 (the key must keep a moved finding on one row)", len(rows))
+	}
+	// Both identities address the same row.
+	if _, err := s.GetPRFinding(ctx, "acme", "acme", "boop", 7, firstFP); err != nil {
+		t.Errorf("v1 fingerprint lookup: %v", err)
+	}
+	if _, err := s.GetPRFinding(ctx, "acme", "acme", "boop", 7, key); err != nil {
+		t.Errorf("key lookup: %v", err)
+	}
+}
+
+func TestUpsertPRFinding_BackfillsKeyOnV1Conflict(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedPRWithRun(t, s, "acme", "acme", "boop", 7, "run-1")
+
+	fp := PRFindingFingerprint("correctness", "src/a.ts", 10, "nil return")
+	if _, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: fp, Lens: "correctness", Severity: "high",
+		Path: "src/a.ts", Line: 10, Headline: "nil return",
+		State: PRFindingOpen, FirstSeenRunID: "run-1", LastSeenRunID: "run-1",
+	}); err != nil {
+		t.Fatalf("legacy upsert: %v", err)
+	}
+	key := PRFindingKey("correctness", "src/a.ts", "return nil")
+	got, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: fp, FindingKey: key, Lens: "correctness", Severity: "high",
+		Path: "src/a.ts", Line: 10, Headline: "nil return",
+		State: PRFindingOpen, LastSeenRunID: "run-2",
+	})
+	if err != nil {
+		t.Fatalf("backfill upsert: %v", err)
+	}
+	if got.FindingKey != key {
+		t.Errorf("finding_key = %q, want %q (lazy backfill)", got.FindingKey, key)
+	}
+}
+
+func TestSeedPRFindingsForRun_SeedsPostedRowsOnly(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedPRWithRun(t, s, "acme", "acme", "boop", 7, "run-1")
+	snippet := "const x = 1"
+	path := "src/a.ts"
+	line := 3
+	rejectedPath := "src/b.ts"
+	if _, err := s.SeedPRFindingsForRun(ctx, "run-1", []Finding{
+		{ID: "f1", Lens: "correctness", Severity: "high", Path: &path, Line: &line,
+			Snippet: &snippet, Headline: "atomic", Posted: true},
+		{ID: "f2", Lens: "style", Severity: "info", Path: &rejectedPath,
+			Headline: "rejected", Posted: false},
+		{ID: "f3", Lens: "style", Severity: "info", Headline: "no path", Posted: true},
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	rows, err := s.ListOpenPRFindings(ctx, "acme", "acme", "boop", 7, 200)
+	if err != nil {
+		t.Fatalf("list open: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("open rows = %d, want 1 posted anchored finding", len(rows))
+	}
+	if rows[0].FindingKey == "" {
+		t.Error("seeded row has no line-independent key")
+	}
+	if rows[0].FirstSeenRunID != "run-1" {
+		t.Errorf("first_seen_run_id = %q, want run-1", rows[0].FirstSeenRunID)
+	}
+}
+
+func TestRecordPriorFindings_TransitionMatchesFindingKey(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedPRWithRun(t, s, "acme", "acme", "boop", 7, "run-1")
+	seedPRWithRunRun2(t, s, "run-2")
+
+	key := PRFindingKey("correctness", "src/a.ts", "return nil")
+	if _, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: PRFindingFingerprint("correctness", "src/a.ts", 10, "nil return"),
+		FindingKey: key, Lens: "correctness", Severity: "high",
+		Path: "src/a.ts", Line: 10, Headline: "nil return",
+		State: PRFindingOpen, FirstSeenRunID: "run-1", LastSeenRunID: "run-1",
+	}); err != nil {
+		t.Fatalf("seed finding: %v", err)
+	}
+	if err := s.RecordPriorFindingsWithTransitions(ctx, "run-2",
+		[]PriorFinding{{RunID: "run-2", FindingID: "prior-1", Status: PriorStatusFixed}},
+		[]PriorFindingTransition{{FindingID: "prior-1", Fingerprint: key, Status: PriorStatusFixed}},
+	); err != nil {
+		t.Fatalf("record transition: %v", err)
+	}
+	got, err := s.GetPRFinding(ctx, "acme", "acme", "boop", 7, key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.State != PRFindingResolved {
+		t.Errorf("state = %q, want resolved (transition keyed on finding_key)", got.State)
+	}
+}
+
+func seedPRWithRunRun2(t *testing.T, s *Store, runID string) {
+	t.Helper()
+	now := time.Now().UTC()
+	if _, err := s.UpsertRun(context.Background(), Run{
+		ID: runID, Owner: "acme", Repo: "boop", PRNumber: 7,
+		CommitSHA: "def5678", Status: StatusSucceeded,
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed %s: %v", runID, err)
+	}
+}

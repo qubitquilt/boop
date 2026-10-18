@@ -102,12 +102,16 @@ export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | unde
 export function reviewRangeCandidates(
   ctx: Partial<Ctx> | undefined | null,
 ): string[] {
-  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
+  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha, checkpointNarrowed } = ctx ?? {};
+  // BOOP-301: the checkpoint stage sets this false when the delta is not
+  // a safe base. Absent keeps the pre-ticket behaviour for callers that
+  // never ran the gate (tests, older entry points).
+  const narrowed = checkpointNarrowed !== false;
   const fromCoords: string[] = [];
   if (prBaseRef && prHeadSha) {
     const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
     assertSafeSha("PR_HEAD_SHA", prHeadSha);
-    if (typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
+    if (narrowed && typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
       assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);
       fromCoords.push(`${previousHeadSha}...${prHeadSha}`, `${previousHeadSha}..${prHeadSha}`);
     } else {

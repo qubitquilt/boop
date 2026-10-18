@@ -41,6 +41,10 @@ type findingRequestItem struct {
 	Severity        string  `json:"severity"`
 	Path            *string `json:"path,omitempty"`
 	Line            *int    `json:"line,omitempty"`
+	// BOOP-301: the verbatim anchored snippet, used to derive the
+	// line-independent pr_findings key. Optional on the wire — a runner
+	// predating the field sends none and the row keeps its v1 key.
+	Snippet         *string `json:"snippet,omitempty"`
 	Headline        string  `json:"headline"`
 	Rationale       string  `json:"rationale"`
 	Posted          bool    `json:"posted"`
@@ -110,6 +114,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			Severity:         f.Severity,
 			Path:             f.Path,
 			Line:             f.Line,
+			Snippet:          f.Snippet,
 			Headline:         f.Headline,
 			Rationale:        f.Rationale,
 			Posted:           f.Posted,
@@ -142,6 +147,16 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 		} else if f.RejectedReason != nil {
 			h.CounterAccess().IncFindingRejected(f.Lens, *f.RejectedReason)
 		}
+	}
+	// BOOP-301: seed the PR-scoped rows from this batch. Without this,
+	// pr_findings only exists after an operator backfill and the open
+	// set (the re-review classification input) is empty in live
+	// operation. Best-effort: a seed failure must not fail the findings
+	// POST the runner already relies on.
+	if seeded, err := h.store.SeedPRFindingsForRun(r.Context(), id, rows); err != nil {
+		h.logger.Warn("record findings: pr_findings seed failed", "run", id, "err", err)
+	} else if seeded > 0 {
+		h.logger.Info("record findings: pr_findings seeded", "run", id, "rows", seeded)
 	}
 	// BOOP-125: map the run's posted inline comments to their
 	// review-thread node ids. One paginated GraphQL query per
@@ -208,7 +223,14 @@ func (h *Handler) maybeMapReviewThreads(ctx context.Context, runID string, rows 
 	}
 	mapped := 0
 	for _, f := range posted {
+		// BOOP-301: address the row by its line-independent key when
+		// the runner sent a snippet, else by the v1 fingerprint.
 		fingerprint := store.PRFindingFingerprint(f.Lens, *f.Path, int64(*f.Line), f.Headline)
+		if f.Snippet != nil {
+			if key := store.PRFindingKey(f.Lens, *f.Path, *f.Snippet); key != "" {
+				fingerprint = key
+			}
+		}
 		t, ok := byComment[*f.PostedCommentID]
 		if !ok {
 			continue
@@ -386,15 +408,23 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 	out := make([]priorFindingsWire, 0, len(open))
 	if seeded {
 		for _, f := range open {
+			// BOOP-301: the wire identity is the line-independent key
+			// when the row has one, so the runner echoes it back and
+			// the transition updates the same row after the finding
+			// moved. Legacy rows keep their v1 fingerprint.
+			identity := f.FindingKey
+			if identity == "" {
+				identity = f.Fingerprint
+			}
 			out = append(out, priorFindingsWire{
-				ID:          f.Fingerprint, // the fingerprint IS the stable identity of the open set row
+				ID:          identity,
 				Path:        f.Path,
 				Line:        int(f.Line),
 				Headline:    f.Headline,
 				Rationale:   f.Rationale,
 				Severity:    f.Severity,
 				Lens:        f.Lens,
-				Fingerprint: f.Fingerprint,
+				Fingerprint: identity,
 			})
 		}
 		writeJSON(w, http.StatusOK, struct {

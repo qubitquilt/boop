@@ -24,13 +24,25 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 15-sub-stage workflow
+The `sniff` macro-stage walks this 16-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-select → pr-narrative → walkthrough → code-graph → learnings →
-classify → dispatch → gather → kill-filter → prior-findings →
-meta-review → narrate → ste-lint-mechanical → ste-lint-polisher →
-reflection.
+checkpoint → select → pr-narrative → walkthrough → code-graph →
+learnings → classify → dispatch → gather → kill-filter →
+prior-findings → meta-review → narrate → ste-lint-mechanical →
+ste-lint-polisher → reflection.
+
+`checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
+It narrows the diff to `previousHead...head` only when the prior
+head is an ancestor of the new head and differs from it, the base
+ref and its merge-base are unchanged, and the prior summary's
+checkpoint marker carries the same config fingerprint (model set,
+resolved skills + ceiling, prompt version). Any doubt sets
+`ctx.checkpointNarrowed = false`; every range consumer then walks
+`base...head`. The marker is written beside `boop-head-sha` at
+summary-post time, so a re-review reads the facts the prior run
+actually used. A same-SHA rerun reviews full rather than an empty
+delta.
 
 `select` (BOOP-297) is the deterministic file-selection gate; it
 runs before any LLM call, so a vendored bundle or a lockfile never
@@ -129,7 +141,8 @@ Three pieces shape the multi-expert dispatch:
   endpoint, which since BOOP-123 serves the PR's **open**
   `pr_findings` set — the input shrinks as findings resolve, so
   classification gets cheaper over a PR's life. Each row carries
-  its `fingerprint`; the runner echoes it on the
+  its stable identity (the BOOP-301 line-independent key when it
+  has one, else the v1 `fingerprint`); the runner echoes it on the
   `/api/runs/{job}/prior_findings` POST, and the receiver drives
   the finding's lifecycle with it in the same transaction as the
   classification row: a `fixed` verdict resolves the finding
@@ -263,6 +276,7 @@ apps/runner/
 │       ├── kill_filter.ts          # mechanical pre-narrate gate (orphan / underweight / duplicate findings)
 │       ├── rule_escalate.ts        # project-rule severity escalator
 │       ├── prior_findings.ts       # prior-run triage: fixed / still-open / not-verifiable
+│       ├── checkpoint.ts           # BOOP-301 fail-closed re-review scope gate + config fingerprint
 │       ├── evidence.ts             # BOOP-316 bounded deterministic evidence pack for the validator
 │       ├── validate.ts             # findings validator: mechanical + LLM challenge, per-finding verdicts
 │       ├── summary_reconcile.ts    # summary Findings-table reconciler
@@ -302,7 +316,7 @@ apps/runner/
 │       ├── github/
 │       │   ├── auth.ts             # mintInstallationToken, makeOctokit, cleanupPriorReview
 │       │   ├── comments.ts         # postStatus, postReview, postInlineComments, renderInitialStatusBody
-│       │   └── markers.ts          # boop-state / boop-review-id / boop-head-sha / boop-inline markers
+│       │   └── markers.ts          # boop-state / boop-review-id / boop-head-sha / boop-checkpoint / boop-inline markers
 │       ├── ste-lint.ts             # mechanical STE linter (drift detection)
 │       ├── ste-lint-agent.ts       # dedicated polisher prompt builder
 │       ├── ste-lint-runner.ts      # adaptive loop driver for the polisher
