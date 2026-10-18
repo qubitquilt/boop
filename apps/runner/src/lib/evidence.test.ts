@@ -204,7 +204,9 @@ test("the batch budget holds for a 40-finding run", async () => {
         Array.from({ length: 4 }, (_, i) => `src/a${i}.ts:1: ${long}`).join("\n"),
     }),
   );
+  assert.equal(pack.size, 40, "every finding in the batch should get a pack");
   const total = [...pack.values()].reduce((n, text) => n + text.length, 0);
+  assert.ok(total > 0, "an empty map would pass an upper bound vacuously");
   assert.ok(
     total <= EVIDENCE_TOTAL_CHARS,
     `batch packs = ${total} chars, want <= ${EVIDENCE_TOTAL_CHARS}`,
@@ -228,13 +230,74 @@ test("a failed grep is marked unknown, not reported as no mentions", async () =>
   );
 });
 
-test("a denied path contributes no file content", async () => {
+test("a denied path contributes no file content, including grep hit text", async () => {
   const pack = await buildEvidencePack(
     [finding({ path: ".boop/setup.yaml", line: 1 })],
     ctx,
-    deps({ files: { ".boop/setup.yaml": "secret: value\n" }, grep: () => null }),
+    deps({
+      files: { ".boop/setup.yaml": "secret: value\n" },
+      grep: (args) => {
+        if (args[0] !== "grep") return null;
+        return [
+          ".boop/setup.yaml:1: secret: value",
+          "src/router.ts:9: parsePayload(body)",
+        ].join("\n");
+      },
+    }),
   );
   const text = pack.get("B-1") ?? "";
   assert.match(text, /read deny list; code window omitted/);
   assert.doesNotMatch(text, /secret: value/);
+  // A normal file's mention still lands; the filter is per file.
+  assert.match(text, /src\/router\.ts:9:/);
+});
+
+test("a genuine no-match grep is not marked as a failed search", async () => {
+  const pack = await buildEvidencePack(
+    [finding()],
+    ctx,
+    deps({
+      files: { "src/handler.ts": "const x = 1;\n" },
+      grep: () => null, // helper throws code 1
+    }),
+  );
+  assert.doesNotMatch(pack.get("B-1") ?? "", /grep failed/);
+});
+
+test("a failed dependent search is marked even when a partial list survives", async () => {
+  const pack = await buildEvidencePack(
+    [finding()],
+    ctx,
+    deps({
+      files: { "src/handler.ts": "const x = 1;\n" },
+      grep: (args) => {
+        if (args[0] !== "grep") return null;
+        if (args.at(-1) === "handler.ts") {
+          return "src/index.ts:2: import { h } from \"./handler.ts\"";
+        }
+        // The full-path candidate fails; the basename candidate found one.
+        throw Object.assign(new Error("timeout"), { code: 2 });
+      },
+    }),
+  );
+  const text = pack.get("B-1") ?? "";
+  assert.match(text, /dependents of src\/handler\.ts\nsrc\/index\.ts/);
+  assert.match(text, /dependent search incomplete; treat as unknown/);
+});
+
+test("a root-level file does not search its bare stem", async () => {
+  const greps: string[][] = [];
+  await buildEvidencePack(
+    [finding({ path: "handler.ts" })],
+    ctx,
+    deps({
+      files: { "handler.ts": "const x = 1;\n" },
+      grep: (args) => {
+        greps.push(args);
+        return null;
+      },
+    }),
+  );
+  assert.equal(greps.some((a) => a.at(-1) === "handler"), false);
+  assert.equal(greps.some((a) => a.at(-1) === "handler.ts"), true);
 });

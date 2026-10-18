@@ -92,16 +92,17 @@ export async function buildEvidencePack(
   );
   for (let i = 0; i < eligible.length; i++) {
     const f = eligible[i] as Finding;
-    const left = eligible.length - i;
+    const remainingFindings = eligible.length - i;
+    // `remaining` is a character budget; the divisor is a finding count.
     const share = Math.min(
       EVIDENCE_MAX_CHARS,
-      Math.max(0, Math.floor(remaining / Math.max(1, left))),
+      Math.max(0, Math.floor(remaining / Math.max(1, remainingFindings))),
     );
     if (share === 0) {
       // The budget is spent. Absence is the documented degrade path;
       // emitting a zero-length pack would be worse than none.
       deps.log?.("evidence", "batch budget exhausted; remaining findings have no pack", {
-        skipped: left,
+        skipped: remainingFindings,
       });
       break;
     }
@@ -133,8 +134,9 @@ async function evidenceForFinding(
   const line = f.line as number;
   // The evidence pack is served to the validator, so it must honour the
   // same read denylist the LLM's read_file tool does (setup manifest,
-  // CodeGraph internals). The grep sections still run — a mention is a
-  // file name and a line, not the denied content.
+  // CodeGraph internals). A denied finding gets no code window, and the
+  // grep sections filter denied files out too: a hit prints the matched
+  // line's text, which would otherwise carry the denied content.
   const denied = isSetupManifestPath(path.resolve(repoDir, filePath), repoDir);
   const source = denied ? null : await readRepoFileText(deps.fs, repoDir, filePath);
   const sections: string[] = [];
@@ -173,12 +175,16 @@ async function evidenceForFinding(
   }
 
   const dependents = await findDependents(repoDir, filePath, deps);
-  if (dependents.failed && dependents.files.length === 0) {
-    sections.push(
-      `dependents of ${filePath}\n(dependent search failed; treat as unknown, not absent)`,
-    );
-  } else if (dependents.files.length > 0) {
+  if (dependents.files.length > 0) {
     sections.push(`dependents of ${filePath}\n${dependents.files.join("\n")}`);
+  }
+  if (dependents.failed) {
+    // A partial hit list plus a failed candidate is still incomplete. The
+    // marker must survive the presence of some files, or a degraded
+    // search reads as a complete one.
+    sections.push(
+      `(dependent search incomplete; treat as unknown, not exhaustive)`,
+    );
   }
 
   return clamp(sections.join("\n\n"), maxChars);
@@ -268,6 +274,14 @@ function isNoMatch(err: unknown): boolean {
   return code === 1 || code === "1";
 }
 
+// A grep hit in a denied file would print that file's matched line, so
+// the filter applies to every file the search returns, not only to the
+// finding's own path.
+function isDeniedFile(repoDir: string, file: string): boolean {
+  if (!file) return true;
+  return isSetupManifestPath(path.resolve(repoDir, file), repoDir);
+}
+
 // grepMentions finds the identifier's uses, skipping the finding's own
 // file (the code window already covers it).
 async function grepMentions(
@@ -289,7 +303,7 @@ async function grepMentions(
       const parsed = /^([^:]+):(\d+):(.*)$/.exec(raw);
       if (!parsed) continue;
       const file = parsed[1] ?? "";
-      if (!file || file === ownPath) continue;
+      if (!file || file === ownPath || isDeniedFile(repoDir, file)) continue;
       lines.push(`${file}:${parsed[2]}: ${(parsed[3] ?? "").trim().slice(0, 200)}`);
       if (lines.length >= EVIDENCE_MAX_MENTIONS) break;
     }
@@ -314,7 +328,12 @@ async function findDependents(
   const basename = path.basename(filePath);
   const withoutExt = filePath.replace(/\.[A-Za-z0-9]+$/, "");
   const candidates = [basename];
-  if (withoutExt !== basename) candidates.push(withoutExt);
+  // A root-level file's withoutExt is its bare stem (`foo` for `foo.ts`),
+  // which is exactly the noise candidate this function avoids. Only a
+  // path-shaped withoutExt (`src/foo`) is worth searching.
+  if (withoutExt !== basename && withoutExt.includes("/")) {
+    candidates.push(withoutExt);
+  }
   const ranked = new Map<string, boolean>();
   let failed = false;
   for (const needle of candidates) {
@@ -328,7 +347,7 @@ async function findDependents(
         const parsed = /^([^:]+):(\d+):(.*)$/.exec(raw);
         if (!parsed) continue;
         const file = parsed[1] ?? "";
-        if (!file || file === filePath) continue;
+        if (!file || file === filePath || isDeniedFile(repoDir, file)) continue;
         const importLike = IMPORT_LINE.test(parsed[3] ?? "");
         ranked.set(file, (ranked.get(file) ?? false) || importLike);
       }
