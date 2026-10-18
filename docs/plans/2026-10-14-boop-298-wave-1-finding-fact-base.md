@@ -161,6 +161,7 @@ result of each item.
       ancestor, with the same base and config, narrows to the delta.
 - [ ] **Unsafe re-review.** A force-push, a base-ref change, a
       base-commit move, and a config change each review full.
+- [ ] **Kill switch.** `BOOP_CHECKPOINT_ENABLED=0` forces a full review.
 - [ ] **Adversary drop.** A challenged finding is dropped or downgraded
       with the reason recorded; a kept finding is still posted.
 - [ ] **Adversary failure.** A failed adversary request keeps every
@@ -182,12 +183,16 @@ than implying coverage.
 - **Fingerprint migration (301).** Additive only; landed `pr_findings`
   rows keep their old key and are re-keyed lazily. Additive migration,
   never an edit to a landed migration.
+- **Prior-finding classifier (301 follow-up).** The ledger key is
+  line-independent, but `classifyPriorFindings` still compares path and
+  line. A moved finding can be recorded `not-verifiable` even though it
+  keeps one row. Tracked in BOOP-381; not a blocker for the ledger
+  identity or the re-review gate.
 - **Adversary cost and latency (317).** Bounded passes, fail-open,
   behind an env switch default-on like the validator; confirm per-run
   cost on `/api/stats` after it lands.
 - **Live platform.** PR 1 rides the existing validator switch
-  (`BOOP_VALIDATE_ENABLED` / the verdict decision switch). PR 2 has no
-  dedicated switch today; a bad checkpoint is rolled back by revert.
-  Decide whether to add `BOOP_CHECKPOINT_ENABLED` before landing.
-  Validate with the smoke matrix above, and watch the dashboard's drift
-  and cost panels before enabling fleet-wide.
+  (`BOOP_VALIDATE_ENABLED` / the verdict decision switch). PR 2 ships
+  `BOOP_CHECKPOINT_ENABLED` (default on; `0` or `false` forces a full
+  review). Validate with the smoke matrix above, and watch the
+  dashboard's drift and cost panels before enabling fleet-wide.
