@@ -49,6 +49,19 @@ test("a drop reaches the rejected ledger and the summary count", async () => {
   assert.equal(state.rejectedFindings?.[0]?.reject_stage, "adversary.rejected");
   assert.equal(state.adversarySummary?.dropped, 1);
   assert.equal(state.adversarySummary?.ran, true);
+  assert.equal(state.adversarySummary?.dropThreshold, 0.7);
+});
+
+test("the empty-findings branch records a not-run summary", async () => {
+  const state = { findings: [], rejectedFindings: [] } as unknown as State;
+  await adversarySubStage(ctx, deps(), {
+    adversaryPass: async () => {
+      throw new Error("the pass must not run on an empty list");
+    },
+  }, state);
+  assert.equal(state.adversarySummary?.ran, false);
+  assert.equal(state.adversarySummary?.dropThreshold, 0.7);
+  assert.equal(state.adversarySummary?.dropped, 0);
 });
 
 test("a drop already in the rejected ledger adds no duplicate and is not counted", async () => {

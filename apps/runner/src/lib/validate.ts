@@ -68,7 +68,7 @@ function stripRevisionAnnotation(body: string): string {
   return body.replace(REVISION_ANNOTATION, "");
 }
 
-const VALIDATE_MAX_FINDINGS = 40;
+export const VALIDATE_MAX_FINDINGS = 40;
 const VALIDATE_MAX_BODY_CHARS = 500;
 
 // BOOP-66: per-expert stream-digest evidence caps. The digests
@@ -186,7 +186,7 @@ async function loadExpertEvidence(
 // The verdict vocabulary, as the choice criteria the provider
 // reads. The wording is the old prompt's rubric, so the bar for a
 // rejection does not move with the transport.
-const VERDICT_CRITERIA: Record<string, string> = {
+export const VERDICT_CRITERIA: Record<string, string> = {
   confirmed:
     "It stands as reported. It would survive an honest 'I disagree' from the PR author.",
   // BOOP-310: conservative review-filter framing. The asymmetry is the

@@ -2675,10 +2675,13 @@ export async function adversarySubStage(
     downgraded: applied.downgraded,
   };
   deps.log("adversary", result.ran ? "pass applied" : "pass unavailable; findings unchanged", {
-    dropped: applied.rejected.length,
+    // Same counts the summary records, and a label that says the total
+    // is post-fold. Two different `dropped` numbers in one stage made a
+    // log unable to reconcile with adversarySummary.
+    dropped: added,
     downgraded: applied.downgraded,
     aiGenerated: result.aiGenerated,
-    total: state.findings.length,
+    remaining: state.findings.length,
   });
 }
 

@@ -41,8 +41,8 @@ import type {
   DecisionsResponse,
 } from "./decisions/types.ts";
 import { reviewRange } from "./security.ts";
+import { VALIDATE_MAX_FINDINGS, VERDICT_CRITERIA } from "./validate.ts";
 
-const MAX_FINDINGS = 40;
 const MAX_BODY_CHARS = 500;
 
 export const ADVERSARY_FALLBACK_REASON = "adversary unavailable";
@@ -119,17 +119,10 @@ const AI_BODY_MARKER = new RegExp(
   "i",
 );
 
-// The canonical verdict vocabulary from the validator. The adversary is
-// a second opinion, not a second language: confirmed = keep, rejected =
-// drop, revised = downgrade one step.
-const VERDICT_CRITERIA: Record<string, string> = {
-  confirmed:
-    "Keep it. Keeping a wrong comment costs seconds; deleting a right one destroys a finding silently. Keep unless the evidence PROVES the finding wrong.",
-  rejected:
-    "The evidence proves the finding wrong, not actionable, or already addressed. Never drop a memory-safety, concurrency, data-loss, or cross-system linkage finding unless the code proves that subject correct. A pure style preference is not a finding and may be rejected.",
-  revised:
-    "The finding is real but its severity overstates the risk. Drop it exactly one step, never promote it.",
-};
+// The canonical verdict vocabulary is shared with validate.ts, so the
+// validator and the adversary cannot drift. The adversary maps it to its
+// actions: confirmed = keep, rejected = drop, revised = downgrade one
+// step.
 
 // Map the shared verdict vocabulary onto this pass's action. An
 // unrecognized choice is a parse failure (null), never a silent keep.
@@ -148,8 +141,11 @@ function parseAction(answer: ChoiceAnswer | undefined): AdversaryAction | null {
 
 function nextLowerSeverity(current: Severity): Severity {
   const at = SEVERITY_ORDER.indexOf(current);
-  if (at < 0) return "optional";
-  return SEVERITY_ORDER[Math.min(at + 1, SEVERITY_ORDER.length - 1)] ?? "info";
+  // The type makes this unreachable today. If a future severity is added
+  // without a ladder entry, keep the finding where it is rather than
+  // guessing a rung (the old `optional` fallback could skip three).
+  if (at < 0) return current;
+  return SEVERITY_ORDER[Math.min(at + 1, SEVERITY_ORDER.length - 1)] ?? current;
 }
 
 function keepAll(
@@ -197,7 +193,7 @@ export async function defaultAdversaryPass(
     ? Math.max(0.5, baseThreshold - 0.15)
     : baseThreshold;
 
-  const batch = findings.slice(0, MAX_FINDINGS);
+  const batch = findings.slice(0, VALIDATE_MAX_FINDINGS);
   const groundTruth = await buildEvidencePack(batch, ctx, deps);
   const state = {
     aiGenerated,
