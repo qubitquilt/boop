@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   CHECKPOINT_PROMPT_VERSION,
   buildCheckpointMarker,
+  checkpointEnabled,
   configFingerprint,
   evaluateCheckpoint,
   type CheckpointMarker,
@@ -37,12 +38,13 @@ function deps(over: {
   ancestorExitCode?: number;
   ancestorProof?: string;
   base?: string;
+  env?: Record<string, string>;
   onExec?: (args: string[]) => void;
 } = {}): Deps {
   return {
     log: () => {},
     errlog: () => {},
-    env: {},
+    env: over.env ?? {},
     execFile: async (_cmd: string, args: string[]) => {
       over.onExec?.(args);
       if (args[0] === "merge-base" && args[1] === "--is-ancestor") {
@@ -218,6 +220,27 @@ test("the checkpoint sub-stage publishes the gate verdict on ctx", async () => {
     {} as State,
   );
   assert.equal(invalid.checkpointAllowsNarrowing, false);
+});
+
+test("checkpointEnabled is default-on and accepts the explicit off values", () => {
+  assert.equal(checkpointEnabled({}), true);
+  assert.equal(checkpointEnabled({ BOOP_CHECKPOINT_ENABLED: "1" }), true);
+  assert.equal(checkpointEnabled({ BOOP_CHECKPOINT_ENABLED: "0" }), false);
+  assert.equal(checkpointEnabled({ BOOP_CHECKPOINT_ENABLED: "false" }), false);
+});
+
+test("BOOP_CHECKPOINT_ENABLED=0 forces a full review", async () => {
+  const c = ctx();
+  await checkpointSubStage(
+    c,
+    deps({
+      markerBody: await validMarker(c),
+      env: { BOOP_CHECKPOINT_ENABLED: "0" },
+    }),
+    {} as Overrides,
+    {} as State,
+  );
+  assert.equal(c.checkpointAllowsNarrowing, false);
 });
 
 // --- BOOP-301: finding snippets ----------------------------------------

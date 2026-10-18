@@ -58,6 +58,16 @@ export type CheckpointDecision = {
 };
 
 /**
+ * Is the checkpoint gate armed? Default-on, matching the other runner
+ * switches. `BOOP_CHECKPOINT_ENABLED=0|false` forces every review to
+ * walk the full range; it is the kill switch for a bad gate.
+ */
+export function checkpointEnabled(env: Record<string, string | undefined>): boolean {
+  const direct = env.BOOP_CHECKPOINT_ENABLED;
+  return direct !== "0" && direct !== "false";
+}
+
+/**
  * The config facts a review's scope depends on. Any change here means
  * the previous review's findings came from a different panel and a
  * delta-only re-review could silently skip what the new panel would

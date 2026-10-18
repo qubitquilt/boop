@@ -167,7 +167,11 @@ import {
 } from "./checklist.ts";
 import { inlineLocationKey } from "./github/markers.ts";
 import { readSecretFile } from "./security.ts";
-import { buildCheckpointMarker, evaluateCheckpoint } from "./checkpoint.ts";
+import {
+  buildCheckpointMarker,
+  checkpointEnabled,
+  evaluateCheckpoint,
+} from "./checkpoint.ts";
 import {
   generateWalkthrough as defaultGenerateWalkthrough,
 } from "./walkthrough.ts";
@@ -1394,6 +1398,11 @@ export async function checkpointSubStage(
   _overrides: Overrides,
   _state: State,
 ): Promise<void> {
+  if (!checkpointEnabled(deps.env ?? {})) {
+    ctx.checkpointAllowsNarrowing = false;
+    deps.log("checkpoint", "disabled by BOOP_CHECKPOINT_ENABLED; full range");
+    return;
+  }
   if (ctx.reviewNumber <= 1 || !ctx.previousHeadSha) {
     deps.log("checkpoint", "first review or no previous head; full range", {
       reviewNumber: ctx.reviewNumber,
