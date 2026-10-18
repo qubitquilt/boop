@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { components } from "@boop/api-client";
 import { Button, Input, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { useAdminApi } from "../../../lib/admin-api-client";
@@ -35,7 +35,12 @@ type FieldName = (typeof FIELDS)[number];
 const pillBase: React.CSSProperties = {
   padding: "4px 10px",
   borderRadius: "var(--boop-radius-sm)",
-  border: "1px solid var(--boop-border)",
+  // Longhand border properties: pillActive overrides borderColor, and
+  // mixing the `border` shorthand with `borderColor` on rerender makes
+  // React warn (and can leave a stale color).
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: "var(--boop-border)",
   background: "transparent",
   color: "var(--boop-fg-soft)",
   fontSize: "var(--boop-font-size-2xs)",
@@ -195,9 +200,9 @@ function FieldEditor({
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    setSaved(false);
-  }, [text, reason]);
+  // Clear the confirmation from the edit handlers, not an effect keyed on
+  // [text, reason]: the save itself clears the reason, and an effect would
+  // immediately erase the "Saved" line it had just set.
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -264,7 +269,10 @@ function FieldEditor({
         <textarea
           value={text}
           rows={12}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setSaved(false);
+          }}
           spellCheck={false}
           style={{
             background: "var(--boop-surface-3)",
@@ -301,7 +309,10 @@ function FieldEditor({
         <Input
           type="text"
           value={reason}
-          onChange={(e) => setReason(e.target.value)}
+          onChange={(e) => {
+            setReason(e.target.value);
+            setSaved(false);
+          }}
         />
       </label>
       {err ? (

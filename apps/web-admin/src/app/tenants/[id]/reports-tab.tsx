@@ -28,7 +28,12 @@ type Dimension = (typeof DIMENSIONS)[number];
 const pillBase: React.CSSProperties = {
   padding: "4px 10px",
   borderRadius: "var(--boop-radius-sm)",
-  border: "1px solid var(--boop-border)",
+  // Longhand border properties: pillActive overrides borderColor, and
+  // mixing the `border` shorthand with `borderColor` on rerender makes
+  // React warn (and can leave a stale color).
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: "var(--boop-border)",
   background: "transparent",
   color: "var(--boop-fg-soft)",
   fontSize: "var(--boop-font-size-2xs)",
@@ -109,8 +114,17 @@ export function ReportsTab({ tenantId }: { tenantId: string }) {
         >
           {report.error}
         </p>
-      ) : (
+      ) : report.data ? (
         table()
+      ) : (
+        <p
+          style={{
+            color: "var(--boop-fg-faint)",
+            fontSize: "var(--boop-font-size-sm)",
+          }}
+        >
+          Loading report…
+        </p>
       )}
     </Surface>
   );
