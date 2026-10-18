@@ -24,13 +24,13 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 16-sub-stage workflow
+The `sniff` macro-stage walks this 17-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → select → pr-narrative → walkthrough → code-graph →
 learnings → classify → dispatch → gather → kill-filter →
-prior-findings → meta-review → narrate → ste-lint-mechanical →
-ste-lint-polisher → reflection.
+prior-findings → meta-review → adversary → narrate →
+ste-lint-mechanical → ste-lint-polisher → reflection.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
@@ -136,6 +136,26 @@ Three pieces shape the multi-expert dispatch:
   The pack is evidence, never a verdict: the validator still
   decides, and a finding whose evidence does not clear the
   threshold stays confirmed (fail-forward).
+
+- **Adversary pass (BOOP-317)** — after meta-review, one
+  independent skeptical pass (`apps/runner/src/lib/adversary.ts`)
+  challenges each surviving finding against the same evidence
+  pack. A challenged finding may be dropped (moved to
+  `state.rejectedFindings` with stage `adversary.rejected`) or
+  downgraded one severity step, with the probability and reason
+  recorded on the finding. An
+  AI-generated PR — a co-author trailer or a "generated with"
+  body marker — lowers the drop threshold, because the likelier
+  failure there is a confident hallucination. The pass is
+  **fail-open**: a failed request, missing answer, or disabled
+  switch keeps every finding. `BOOP_ADVERSARY_ENABLED=0`,
+  `BOOP_DECISION_ADVERSARY=0`, and the module-wide
+  `BOOP_DECISIONS_ENABLED=0` each skip it. Its prompt and the
+  validator's use the same conservative framing (BOOP-310):
+  only remove what the evidence proves wrong, protected
+  subjects outrank a style objection, a pure style preference
+  is not a finding, and the evidence questions are ordered
+  before the verdict questions.
 
 - **Prior-findings deltas, local mode** — on a re-review the
   `prior-findings` stage classifies each prior finding as
@@ -283,6 +303,7 @@ apps/runner/
 │       ├── checkpoint.ts           # BOOP-301 fail-closed re-review scope gate + config fingerprint
 │       ├── evidence.ts             # BOOP-316 bounded deterministic evidence pack for the validator
 │       ├── validate.ts             # findings validator: mechanical + LLM challenge, per-finding verdicts
+│       ├── adversary.ts            # BOOP-317 independent skeptical pass (drop/downgrade, fail-open)
 │       ├── summary_reconcile.ts    # summary Findings-table reconciler
 │       ├── agents_config.ts        # per-stage model/temperature (agents.yaml + BOOP_AGENT_* + BOOP_MODELS_JSON)
 │       ├── persona_inline.ts       # persona rendering for the narrator prompt
@@ -403,6 +424,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_NO_STATUS_COMMENT`                                                                                                                  | Job template                                     | `1` to skip the status comment surface and use reactions on the trigger comment instead (QUB-114). The receiver sets this on issue_comment triggers; the runner does NOT post or PATCH a status comment, and adds a single terminal reaction (🎉 on done, 👎 on failed) on the trigger comment.                                                                                                                                    |
 | `BOOP_VALIDATE_ENABLED`                                                                                                                   | Job template                                     | `1` (default) to run the findings validator (challenge pass) before narration. `0` skips the validator LLM call; the meta-review collapses to the pre-loop single re-pass.                                                                                                                                                                                                                                                         |
 | `BOOP_CHECKPOINT_ENABLED`                                                                                                                 | Job template                                     | `1` (default) to run the fail-closed re-review checkpoint gate. `0` or `false` forces a full review and leaves `ctx.checkpointAllowsNarrowing` false. The kill switch for a bad gate.                                                                                                                                                                                                                                              |
+| `BOOP_ADVERSARY_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to run the independent adversary pass after meta-review. `0` skips it and every finding stands. `BOOP_DECISION_ADVERSARY=0` and `BOOP_DECISIONS_ENABLED=0` also skip it. Fail-open either way.                                                                                                                                                                                                                       |
 | `BOOP_DECISIONS_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to use the OpenRouter Decisions API (Jev) for the narrow, closed questions in the pipeline; `0` disables the module. With `0` the classifier returns its `unknown` fallback and the validator fail-forwards to `confirmed` — a loud routing fallback, not a silent one. The backstops in `lib/decisions/backstops.ts` keep today's exact behaviour. See [Decisions API](#decisions-api-jev).                         |
 | `BOOP_DECISION_MODEL`                                                                                                                     | Job template                                     | Model id for the Decisions API. Default `typesafe/jev-1.13`; a response records the dated snapshot it actually served (`typesafe/jev-1.13-20260917`) on the `decisions:<name>` lens row.                                                                                                                                                                                                                                           |
 | `BOOP_DECISION_MIN_CONFIDENCE`                                                                                                            | Job template                                     | Global threshold override (0–1) applied to every decision. Individual decisions default to their own value in `lib/decisions/policy.ts`. An answer below its threshold means "no usable signal" and the caller takes its fallback — for `noul`, the threshold is compared against the noul value itself (a noul answer carries no separate confidence field).                                                                      |
@@ -460,10 +482,10 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — select → pr-narrative → walkthrough → code-graph →
-    learnings → classify → dispatch → gather → kill-filter →
-    prior-findings → meta-review → narrate → ste-lint-mechanical
-    → ste-lint-polisher → reflection
+4.  sniff — checkpoint → select → pr-narrative → walkthrough →
+    code-graph → learnings → classify → dispatch → gather →
+    kill-filter → prior-findings → meta-review → adversary →
+    narrate → ste-lint-mechanical → ste-lint-polisher → reflection
                                                      ← status: review
 5.  summary — post the summary comment (confidence badge,
     boop-head-sha / boop-review-id dedup markers, artifacts block)

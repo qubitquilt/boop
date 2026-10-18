@@ -625,6 +625,16 @@ export type State = {
     rejected: number;
     revised: number;
   };
+  // BOOP-317: the independent adversary pass's audit trail. `ran` is
+  // false on the fail-open / disabled paths, so a retrospective can
+  // tell "the skeptic agreed" from "the skeptic never ran".
+  adversarySummary?: {
+    ran: boolean;
+    aiGenerated: boolean;
+    skepticism: number;
+    dropped: number;
+    downgraded: number;
+  };
   // True when the classifier fell back (LLM failure, empty
   // reply, unknown type). Set by the classify sub-stage; the
   // narrate sub-stage reads it to add a coverage gap and cap
@@ -794,6 +804,13 @@ export type Overrides = {
   // Tests inject a canned verdict list; production wires
   // defaultValidateFindings (lib/validate.ts).
   validateFindings?: ValidateFindingsFn;
+  // BOOP-317: the independent adversary pass. Tests inject a canned
+  // result; production wires defaultAdversaryPass (lib/adversary.ts).
+  adversaryPass?: (
+    findings: Finding[],
+    ctx: Ctx,
+    deps: Deps,
+  ) => Promise<import("./lib/adversary.ts").AdversaryResult>;
   pickExperts?: (classification: Classification) => string[];
   runExperts?: (
     names: string[],
@@ -888,7 +905,9 @@ export type RetroRejectStage =
   | "kill_filter.too_short"
   | "validator.rejected"
   | "validator.not_in_diff"
-  | "repag.re_gate";
+  | "repag.re_gate"
+  // BOOP-317: the independent adversary pass dropped a challenged finding.
+  | "adversary.rejected";
 
 export type Finding = {
   id: string;
@@ -926,6 +945,11 @@ export type Finding = {
   // is the enum a retrospective filters on so it need not parse prose to
   // find the fail-forward cases.
   validatorVerdict?: RetroValidatorVerdict;
+  // BOOP-317: the adversary pass's action, stamped only when it did
+  // something (dropped or downgraded). A kept finding is untouched —
+  // "the second opinion agreed" needs no annotation.
+  adversaryVerdict?: "dropped" | "downgraded";
+  adversaryReason?: string;
 };
 
 export type RetroValidatorVerdict =

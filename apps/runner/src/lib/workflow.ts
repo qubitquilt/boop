@@ -180,6 +180,11 @@ import {
   applyVerdicts,
   defaultValidateFindings,
 } from "./validate.ts";
+import {
+  adversaryEnabled,
+  applyAdversary,
+  defaultAdversaryPass,
+} from "./adversary.ts";
 import { withStreamSink } from "./streams.ts";
 import type {
   Ctx,
@@ -220,6 +225,7 @@ type SubStageId =
   | "kill-filter"
   | "prior-findings"
   | "meta-review"
+  | "adversary"
   | "narrate"
   | "ste-lint-mechanical"
   | "ste-lint-polisher"
@@ -465,6 +471,18 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: true,
     gate: metaReviewGate,
     run: metaReviewSubStage,
+  },
+  {
+    id: "adversary",
+    statusStage: null,
+    description:
+      "BOOP-317: an independent skeptical pass after meta-review. Each finding is challenged against its deterministic ground truth; a challenged finding may be dropped or downgraded with a recorded reason. AI-generated PRs (co-author trailers / generated-with markers) raise skepticism. Fail-open: a failed request, missing answer, or disabled switch keeps every finding. Switchable via BOOP_ADVERSARY_ENABLED or BOOP_DECISION_ADVERSARY.",
+    input: "state.findings, ctx (title/body/range), /work/repo",
+    output: "state.findings (drops moved to state.rejectedFindings), state.adversarySummary",
+    idempotent: false,
+    retryable: true,
+    gate: adversaryGate,
+    run: adversarySubStage,
   },
   {
     id: "narrate",
@@ -2587,6 +2605,73 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
     rejected: totalRejected,
     revised: totalRevised,
     total: (state.findings || []).length,
+  });
+}
+
+async function adversaryGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+// BOOP-317: the second opinion. Fail-open by contract — the pass
+// itself returns "keep everything" on any failure, and this stage
+// never throws. Its drops join the same rejected ledger the validator
+// writes, with their own stage so a retrospective can tell the two
+// opinions apart.
+async function adversarySubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const findings = state.findings || [];
+  if (findings.length === 0) {
+    state.adversarySummary = {
+      ran: false,
+      aiGenerated: false,
+      skepticism: 0,
+      dropped: 0,
+      downgraded: 0,
+    };
+    return;
+  }
+  // A test override replaces the pass wholesale, mirroring the
+  // validateFindings seam.
+  const runAdversary = overrides.adversaryPass || defaultAdversaryPass;
+  if (!overrides.adversaryPass && !adversaryEnabled(deps.env ?? {})) {
+    deps.log("adversary", "disabled; findings unchanged", { findings: findings.length });
+    state.adversarySummary = {
+      ran: false,
+      aiGenerated: false,
+      skepticism: 0,
+      dropped: 0,
+      downgraded: 0,
+    };
+    return;
+  }
+  const result = await runAdversary(findings, ctx, deps);
+  const applied = applyAdversary(findings, result);
+  state.findings = applied.kept;
+  if (applied.rejected.length > 0) {
+    const priorIds = new Set(
+      (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
+    );
+    const fresh = applied.rejected.filter((f) => !priorIds.has(f?.id));
+    if (fresh.length > 0) {
+      state.rejectedFindings = [...(state.rejectedFindings || []), ...fresh];
+    }
+  }
+  state.adversarySummary = {
+    ran: result.ran,
+    aiGenerated: result.aiGenerated,
+    skepticism: result.skepticism,
+    dropped: applied.rejected.length,
+    downgraded: applied.downgraded,
+  };
+  deps.log("adversary", result.ran ? "pass applied" : "pass unavailable; findings unchanged", {
+    dropped: applied.rejected.length,
+    downgraded: applied.downgraded,
+    aiGenerated: result.aiGenerated,
+    total: state.findings.length,
   });
 }
 
