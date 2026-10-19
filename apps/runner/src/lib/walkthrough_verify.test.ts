@@ -111,3 +111,15 @@ test("one invalid bare name does not drop a line citing a valid path", async () 
   assert.doesNotMatch(out.walkthrough, /- `README\.md`/);
   assert.deepEqual(out.invalid, ["README.md"]);
 });
+
+test("a relative repo root still resolves real files", async () => {
+  const out = await verifyWalkthroughReferences(
+    "- `src/a.ts` changed.",
+    "repo",
+    {
+      stat: async () => ({ mtimeMs: 0, size: 1 }),
+    },
+  );
+  assert.equal(out.walkthrough, "- `src/a.ts` changed.");
+  assert.deepEqual(out.invalid, []);
+});

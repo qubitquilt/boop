@@ -87,10 +87,14 @@ async function pathState(
   rel: string,
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
 ): Promise<PathState> {
-  const abs = path.resolve(repoDir, rel);
-  const root = repoDir.endsWith(path.sep) ? repoDir : repoDir + path.sep;
+  // Resolve the root first: a relative BOOP_REPO_DIR would otherwise
+  // compare a relative prefix with an absolute target and reject every
+  // real file.
+  const rootDir = path.resolve(repoDir);
+  const abs = path.resolve(rootDir, rel);
+  const root = rootDir.endsWith(path.sep) ? rootDir : rootDir + path.sep;
   // A traversal-shaped reference is definitively not a repo file.
-  if (abs !== repoDir && !abs.startsWith(root)) return "missing";
+  if (abs !== rootDir && !abs.startsWith(root)) return "missing";
   try {
     if (typeof fs.stat === "function") {
       await fs.stat(abs);
