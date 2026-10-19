@@ -102,7 +102,12 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { escalateFindings } from "./rule_escalate.ts";
-import { reconcileSummary, extractSummaryRows, dropFindingsRows } from "./summary_reconcile.ts";
+import {
+  reconcileSummary,
+  extractSummaryRows,
+  dropFindingsRows,
+  parseNarratorTag,
+} from "./summary_reconcile.ts";
 import {
   fetchDiffForAnchoring,
   readRepoFileText,
@@ -163,6 +168,11 @@ import {
 import { inlineLocationKey } from "./github/markers.ts";
 import { readSecretFile } from "./security.ts";
 import {
+  buildCheckpointMarker,
+  checkpointEnabled,
+  evaluateCheckpoint,
+} from "./checkpoint.ts";
+import {
   generateWalkthrough as defaultGenerateWalkthrough,
 } from "./walkthrough.ts";
 import { postStage as defaultPostStage, postRepoLearnings } from "./dashboard.ts";
@@ -198,6 +208,7 @@ type MacroStageId =
   | "cleanup";
 
 type SubStageId =
+  | "checkpoint"
   | "select"
   | "pr-narrative"
   | "walkthrough"
@@ -311,6 +322,18 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
 ] as const satisfies readonly Stage[];
 
 export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
+  {
+    id: "checkpoint",
+    statusStage: null,
+    description:
+      "BOOP-301: decide whether this re-review may narrow to previousHead...head. Fail-closed: the previous head must be an ancestor of the new head, differ from it, the base ref and its merge-base must be unchanged, and the config fingerprint (model set, resolved skills + ceiling, prompt version) must match the prior summary's checkpoint marker. Any doubt sets ctx.checkpointAllowsNarrowing=false, and every range consumer reviews full.",
+    input: "ctx.reviewNumber, ctx.previousHeadSha, ctx.prBaseRef, /work/repo, prior summary comment",
+    output: "ctx.checkpointAllowsNarrowing",
+    idempotent: true,
+    retryable: false,
+    gate: checkpointGate,
+    run: checkpointSubStage,
+  },
   {
     id: "select",
     statusStage: null,
@@ -1263,6 +1286,10 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     lenses: (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
     dashboardUrl: ctx.dashboardUrl || null,
   };
+  // BOOP-301: stamp the facts the next re-review's gate reads. Best-
+  // effort by construction: a repo/ref failure yields null, the comment
+  // still posts, and the next re-review reviews full.
+  const checkpointMarker = await buildCheckpointMarker(ctx, deps);
   await postReview(
     state.octokit,
     state.review.summary,
@@ -1272,6 +1299,7 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     { log: deps.log, errlog: deps.errlog } as { log: Deps["log"]; errlog: Deps["errlog"] },
     inlineKeys,
     artifacts,
+    checkpointMarker,
   );
   deps.log("done", localMode
     ? "summary comment recorded (local mode; not posted to GitHub)"
@@ -1356,6 +1384,46 @@ async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: S
 // not a correctness gate — "nothing selected" and "collector failed"
 // are both normal outcomes that must leave the run intact. Routing
 // either through a gate failure would mark the whole run parseFailed.
+async function checkpointGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+// BOOP-301: set the one field every range consumer reads. This stage
+// never throws: a gate failure widens the review, it does not fail the
+// run. A caller-pinned diffRange wins outright — the gate decides
+// between previousHead and base, not against an explicit pin.
+export async function checkpointSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  _state: State,
+): Promise<void> {
+  if (!checkpointEnabled(deps.env ?? {})) {
+    ctx.checkpointAllowsNarrowing = false;
+    deps.log("checkpoint", "disabled by BOOP_CHECKPOINT_ENABLED; full range");
+    return;
+  }
+  if (ctx.reviewNumber <= 1 || !ctx.previousHeadSha) {
+    deps.log("checkpoint", "first review or no previous head; full range", {
+      reviewNumber: ctx.reviewNumber,
+    });
+    return;
+  }
+  if (typeof ctx.diffRange === "string" && ctx.diffRange) {
+    deps.log("checkpoint", "caller-pinned diff range wins; gate skipped", {
+      diffRange: ctx.diffRange,
+    });
+    return;
+  }
+  const decision = await evaluateCheckpoint(ctx, deps);
+  ctx.checkpointAllowsNarrowing = decision.narrow;
+  deps.log("checkpoint", decision.narrow ? "narrowing to the delta" : "reviewing full", {
+    reason: decision.reason,
+    previousHead: ctx.previousHeadSha,
+    head: ctx.prHeadSha,
+  });
+}
+
 async function selectGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
@@ -2826,6 +2894,14 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const anchoredReview = await anchorReviewInlines(preAnchorReview, ctx, deps);
   state.review = anchoredReview.review;
   state.unanchoredInlineCount = anchoredReview.unanchored.length;
+  // BOOP-301: the anchored snippet is the finding's line-independent
+  // identity. Copy it onto the canonical finding now, while the inline
+  // and the finding are in the same place; the end-of-run findings POST
+  // ships it to the receiver, which keys pr_findings on it.
+  state.findings = attachFindingSnippets(
+    state.findings || [],
+    state.review.inlineComments,
+  );
   const review = state.review;
   const reconciliation = reconcileSummary(
     review.summary || "",
@@ -2934,6 +3010,29 @@ function computeInlineKeySet(
     set.add(inlineLocationKey(c));
   }
   return set;
+}
+
+// attachFindingSnippets copies each anchored inline's `existingCode`
+// onto the canonical finding it names. The match uses the same
+// `B1` / `B-1` normalizer the reconciler uses. A finding with no
+// inline keeps no snippet and falls back to the v1 fingerprint; the
+// function never invents an anchor.
+export function attachFindingSnippets(
+  findings: Finding[],
+  inlines: Review["inlineComments"],
+): Finding[] {
+  const snippetById = new Map<string, string>();
+  for (const inline of inlines || []) {
+    if (!inline?.existingCode) continue;
+    const id = parseNarratorTag(inline.narratorId);
+    if (id) snippetById.set(id, inline.existingCode);
+  }
+  if (snippetById.size === 0) return findings;
+  return findings.map((f) => {
+    const id = parseNarratorTag(f.id) ?? f.id;
+    const snippet = snippetById.get(id);
+    return snippet ? { ...f, snippet } : f;
+  });
 }
 
 // anchorReviewInlines resolves the BOOP-438 snippet anchors for every

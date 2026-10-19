@@ -372,6 +372,10 @@ export async function postReview(
   deps: { log?: Deps["log"] } = {},
   inlineKeys?: ReadonlySet<string>,
   artifacts?: ReviewArtifacts | null,
+  // BOOP-301: the checkpoint marker the next re-review's gate reads.
+  // Null (or absent) means this run could not establish the facts;
+  // the next re-review then reviews full rather than trusting a gap.
+  checkpointMarker?: string | null,
 ): Promise<void> {
   const max = 65000;
   // QUB-146: enforce the inline-only rule mechanically.
@@ -405,6 +409,7 @@ export async function postReview(
     (artifactsBlock ? `\n\n${artifactsBlock}` : "") +
     `\n\n${renderSummaryFooter(ctx, reviewNumber)}` +
     `\n${headMarker}` +
+    (checkpointMarker ? `\n${checkpointMarker}` : "") +
     reviewIdMarker;
 
   let existingId: number | null = null;

@@ -102,14 +102,29 @@ export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | unde
 export function reviewRangeCandidates(
   ctx: Partial<Ctx> | undefined | null,
 ): string[] {
-  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
+  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha, checkpointAllowsNarrowing } = ctx ?? {};
+  // BOOP-301: only an explicit `true` from the checkpoint gate permits
+  // narrowing. Absent is the fail-closed answer: a resumed pod whose
+  // `checkpoint` sub-stage was already recorded skips the stage and
+  // never sets the field, and an old caller that never ran the gate must
+  // not inherit the pre-ticket delta either. Both review full.
+  const narrowed = checkpointAllowsNarrowing === true;
   const fromCoords: string[] = [];
   if (prBaseRef && prHeadSha) {
     const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
     assertSafeSha("PR_HEAD_SHA", prHeadSha);
     if (typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
+      // Validate even when the gate refused to narrow: a PR-controlled
+      // SHA must never reach git argv on any path, used or not.
       assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);
-      fromCoords.push(`${previousHeadSha}...${prHeadSha}`, `${previousHeadSha}..${prHeadSha}`);
+      if (narrowed) {
+        fromCoords.push(
+          `${previousHeadSha}...${prHeadSha}`,
+          `${previousHeadSha}..${prHeadSha}`,
+        );
+      } else {
+        fromCoords.push(`${baseRef}...${prHeadSha}`, `${baseRef}..${prHeadSha}`);
+      }
     } else {
       fromCoords.push(`${baseRef}...${prHeadSha}`, `${baseRef}..${prHeadSha}`);
     }

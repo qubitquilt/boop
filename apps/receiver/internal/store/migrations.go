@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 36
+const currentSchemaVersion = 37
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1002,6 +1002,17 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 36: %w", err)
 		}
 		v = 36
+	}
+	// v37 (BOOP-301) adds pr_findings.finding_key: the line-independent
+	// identity (lens | path | normalized snippet). Additive by design —
+	// landed rows keep their v1 fingerprint, the new column is nullable,
+	// and a live report that matches a legacy row backfills it lazily.
+	// See the v37 block below.
+	if v < 37 {
+		if err := applyBlock(ctx, db, 37, "migrateV37", migrateV37); err != nil {
+			return fmt.Errorf("migration 37: %w", err)
+		}
+		v = 37
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2650,5 +2661,18 @@ func migrateV36(ctx context.Context, tx *sql.Tx) error {
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flag_repo_overrides_tenant ON feature_flag_repo_overrides(tenant_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flag_repo_overrides_repo ON feature_flag_repo_overrides(tenant_id, repo_full_name)`)
+	return m.migrationError()
+}
+
+// migrateV37 (BOOP-301) adds pr_findings.finding_key, the
+// line-independent identity: sha256 over
+// (lens | path | normalized snippet), prefixed `k2:`. Nullable because
+// every landed row predates the runner sending a snippet; a live
+// report that matches a legacy row's v1 fingerprint backfills it in
+// place. The partial index keeps the key lookup off the v1 PK.
+func migrateV37(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v37")
+	m.addColumn("pr_findings", "finding_key", "TEXT")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_key ON pr_findings(tenant_id, owner, repo, pr_number, finding_key) WHERE finding_key IS NOT NULL`)
 	return m.migrationError()
 }

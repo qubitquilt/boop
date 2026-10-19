@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -59,6 +60,52 @@ func validPRFindingState(s PRFindingState) bool {
 	return false
 }
 
+// PRFindingIdentity chooses the stable identity for a row: the
+// line-independent BOOP-301 key when the runner supplied one, the v1
+// fingerprint otherwise. The open-set wire and the thread mapping both
+// read this one decision instead of restating it.
+func PRFindingIdentity(fingerprint, findingKey string) string {
+	if findingKey != "" {
+		return findingKey
+	}
+	return fingerprint
+}
+
+// prFindingIdentityMatch is the one SQL spelling of "address this row by
+// either identity". Every read/write site concatenates it with its own
+// placeholder number, so a future statement cannot accidentally match
+// only one column and still compile.
+func prFindingIdentityMatch(arg int) string {
+	return fmt.Sprintf("(fingerprint = $%d OR finding_key = $%d)", arg, arg)
+}
+
+// runPRCoordinate is the run → (tenant, owner, repo, PR) lookup shared
+// by the PR-scoped readers and the findings seed. One query, one error
+// shape; the callers wrap the sentinel with their own context.
+type runPRCoordinate struct {
+	TenantID string
+	Owner    string
+	Repo     string
+	PRNumber int64
+}
+
+func (s *Store) runPRCoordinate(ctx context.Context, runID string) (runPRCoordinate, error) {
+	if runID == "" {
+		return runPRCoordinate{}, ErrUnknownRun
+	}
+	var c runPRCoordinate
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
+		runID,
+	).Scan(&c.TenantID, &c.Owner, &c.Repo, &c.PRNumber); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return runPRCoordinate{}, ErrUnknownRun
+		}
+		return runPRCoordinate{}, err
+	}
+	return c, nil
+}
+
 // PRFinding is one row of pr_findings. The finding facts
 // (lens/severity/path/line/headline/rationale) are what the
 // most recent run to report this fingerprint said; first_seen
@@ -68,18 +115,25 @@ func validPRFindingState(s PRFindingState) bool {
 // GitHubResolvedAt are the GraphQL thread-resolution
 // bookkeeping consumed by BOOP-125.
 type PRFinding struct {
-	TenantID    string         `json:"tenant_id"`
-	Owner       string         `json:"owner"`
-	Repo        string         `json:"repo"`
-	PRNumber    int            `json:"pr_number"`
-	Fingerprint string         `json:"fingerprint"`
-	Lens        string         `json:"lens"`
-	Severity    string         `json:"severity"`
-	Path        string         `json:"path"`
-	Line        int64          `json:"line"`
-	Headline    string         `json:"headline"`
-	Rationale   string         `json:"rationale"`
-	State       PRFindingState `json:"state"`
+	TenantID string `json:"tenant_id"`
+	Owner    string `json:"owner"`
+	Repo     string `json:"repo"`
+	PRNumber int    `json:"pr_number"`
+	// Fingerprint is the v1 identity: lens | path | line | headline.
+	// It stays the primary key so landed rows keep working.
+	Fingerprint string `json:"fingerprint"`
+	// FindingKey is the BOOP-301 identity: lens | path | normalized
+	// snippet, prefixed `k2:`. Empty on rows that predate the runner
+	// sending a snippet; a live report that matches the row's v1
+	// fingerprint backfills it in place.
+	FindingKey string         `json:"finding_key,omitempty"`
+	Lens       string         `json:"lens"`
+	Severity   string         `json:"severity"`
+	Path       string         `json:"path"`
+	Line       int64          `json:"line"`
+	Headline   string         `json:"headline"`
+	Rationale  string         `json:"rationale"`
+	State      PRFindingState `json:"state"`
 
 	FirstSeenRunID string    `json:"first_seen_run_id,omitempty"`
 	FirstSeenAt    time.Time `json:"first_seen_at"`
@@ -101,6 +155,7 @@ type PRFinding struct {
 // "never".
 const prFindingSelect = `
 		SELECT tenant_id, owner, repo, pr_number, fingerprint,
+			COALESCE(finding_key, ''),
 			lens, severity, COALESCE(path, ''), COALESCE(line, 0),
 			headline, rationale, state,
 			COALESCE(first_seen_run_id, ''), first_seen_at,
@@ -131,18 +186,63 @@ func PRFindingFingerprint(lens, path string, line int64, headline string) string
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
-// UpsertPRFinding writes the row keyed by
-// (tenant, owner, repo, pr_number, fingerprint). On conflict
-// the finding facts and the last_seen anchors are overwritten
-// (the newest report wins); first_seen, state, and the
-// resolution/thread bookkeeping are deliberately NOT touched —
-// a re-seen finding must not reopen itself or lose its
-// resolution.
+// NormalizeFindingSnippet is the snippet half of the BOOP-301 key.
+// Whitespace-insensitive on purpose: indentation drift and a copied
+// diff marker do not change identity, but the code itself does.
+// Blank lines are dropped, one leading `+` / `-` marker is stripped,
+// internal whitespace runs collapse, and CRLF is normalised.
+func NormalizeFindingSnippet(snippet string) string {
+	var out []string
+	for _, raw := range strings.Split(strings.ReplaceAll(snippet, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-") {
+			line = strings.TrimSpace(line[1:])
+		}
+		if line == "" {
+			continue
+		}
+		out = append(out, strings.Join(strings.Fields(line), " "))
+	}
+	return strings.Join(out, "\n")
+}
+
+// PRFindingKey is the BOOP-301 line-independent identity:
+// sha256 over (lens | path | normalized snippet), prefixed `k2:` so a
+// v1 fingerprint can never collide with it. An empty snippet returns
+// "" — the caller then keeps the v1 fingerprint. The prefix is not
+// cosmetic: it makes "this row carries the new key" readable in the
+// database and in a log line.
+func PRFindingKey(lens, path, snippet string) string {
+	normalized := NormalizeFindingSnippet(snippet)
+	if normalized == "" || path == "" {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte(lens))
+	h.Write([]byte{0x1f})
+	h.Write([]byte(path))
+	h.Write([]byte{0x1f})
+	h.Write([]byte(normalized))
+	return "k2:" + hex.EncodeToString(h.Sum(nil))[:32]
+}
+
+// UpsertPRFinding writes the row keyed by (tenant, owner, repo,
+// pr_number, fingerprint). When FindingKey is set it is the identity
+// the upsert matches FIRST: a finding that moved down the file has a
+// new line (and therefore a new v1 fingerprint) but the same
+// line-independent key, and matching on the key keeps it on one row.
 //
-// An empty State inserts as `open` (the schema default's
-// shape); an empty FirstSeenAt/LastSeenAt stamps now. The
-// backfill (BackfillPRFindings) passes explicit values so the
-// seeded rows carry their real history.
+// The finding facts and last_seen anchors are overwritten (the newest
+// report wins); first_seen, state, and the resolution/thread
+// bookkeeping are deliberately NOT touched — a re-seen finding must
+// not reopen itself or lose its resolution. A conflict on the v1
+// fingerprint backfills finding_key when the landed row has none,
+// which is the lazy half of the additive migration.
+//
+// An empty State inserts as `open` (the schema default's shape); an
+// empty FirstSeenAt/LastSeenAt stamps now. The backfill
+// (BackfillPRFindings) passes explicit values so the seeded rows carry
+// their real history.
 func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, error) {
 	if f.TenantID == "" || f.Owner == "" || f.Repo == "" {
 		return PRFinding{}, errors.New("store: UpsertPRFinding: empty key")
@@ -168,13 +268,45 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 	if lastSeen.IsZero() {
 		lastSeen = firstSeen
 	}
+	lastSeenText := lastSeen.UTC().Format(time.RFC3339Nano)
+
+	// BOOP-301 fast path: match the line-independent key before the v1
+	// fingerprint. A keyed row keeps its original fingerprint (the PK)
+	// and takes the newest facts + anchor.
+	if f.FindingKey != "" {
+		res, err := s.db.ExecContext(ctx, `
+			UPDATE pr_findings SET
+				lens             = $6,
+				severity         = $7,
+				path             = $8,
+				line             = $9,
+				headline         = $10,
+				rationale        = $11,
+				last_seen_run_id = $12,
+				last_seen_at     = $13
+			WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
+			  AND finding_key = $5
+		`,
+			f.TenantID, f.Owner, f.Repo, f.PRNumber, f.FindingKey,
+			f.Lens, f.Severity, nullString(f.Path), nullInt64Ptr(zeroToNilInt64(f.Line)),
+			f.Headline, f.Rationale, nullString(f.LastSeenRunID), lastSeenText,
+		)
+		if err != nil {
+			return PRFinding{}, fmt.Errorf("store: upsert pr_finding by key: %w", err)
+		}
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			return s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber, f.FindingKey)
+		}
+	}
+
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO pr_findings (
-			tenant_id, owner, repo, pr_number, fingerprint,
+			tenant_id, owner, repo, pr_number, fingerprint, finding_key,
 			lens, severity, path, line, headline, rationale, state,
 			first_seen_run_id, first_seen_at, last_seen_run_id, last_seen_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT (tenant_id, owner, repo, pr_number, fingerprint) DO UPDATE SET
+			finding_key      = COALESCE(pr_findings.finding_key, excluded.finding_key),
 			lens             = excluded.lens,
 			severity         = excluded.severity,
 			path             = excluded.path,
@@ -184,16 +316,83 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 			last_seen_run_id = excluded.last_seen_run_id,
 			last_seen_at     = excluded.last_seen_at
 	`,
-		f.TenantID, f.Owner, f.Repo, f.PRNumber, f.Fingerprint,
+		f.TenantID, f.Owner, f.Repo, f.PRNumber, f.Fingerprint, nullString(f.FindingKey),
 		f.Lens, f.Severity, nullString(f.Path), nullInt64Ptr(zeroToNilInt64(f.Line)),
 		f.Headline, f.Rationale, string(f.State),
 		nullString(f.FirstSeenRunID), firstSeen.UTC().Format(time.RFC3339Nano),
-		nullString(f.LastSeenRunID), lastSeen.UTC().Format(time.RFC3339Nano),
+		nullString(f.LastSeenRunID), lastSeenText,
 	)
 	if err != nil {
 		return PRFinding{}, fmt.Errorf("store: upsert pr_finding: %w", err)
 	}
-	return s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber, f.Fingerprint)
+	return s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber,
+		PRFindingIdentity(f.Fingerprint, f.FindingKey))
+}
+
+// SeedPRFindingsForRun writes the live half of BOOP-301: every posted
+// finding with a path becomes a pr_findings row, keyed by the
+// line-independent key when the runner sent a snippet and by the v1
+// fingerprint otherwise. This is what makes the open set (and therefore
+// the re-review classification) exist without an operator backfill.
+//
+// Best-effort by caller contract: a missing tenant (legacy run) is a
+// no-op, and an individual upsert error is returned so the handler can
+// log it without failing the findings POST the runner already relies
+// on. Rejected findings never seed — they were never posted.
+func (s *Store) SeedPRFindingsForRun(ctx context.Context, runID string, rows []Finding) (int, error) {
+	if runID == "" || len(rows) == 0 {
+		return 0, nil
+	}
+	coord, err := s.runPRCoordinate(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownRun) {
+			return 0, fmt.Errorf("store: seed pr_findings: %w", ErrUnknownRun)
+		}
+		return 0, fmt.Errorf("store: seed pr_findings run lookup: %w", err)
+	}
+	if coord.TenantID == "" {
+		// Legacy runs predate tenants; there is no install-scoped PR row
+		// to key against. The backfill skips these for the same reason.
+		return 0, nil
+	}
+	now := time.Now().UTC()
+	seeded := 0
+	for _, f := range rows {
+		if !f.Posted || f.Path == nil || *f.Path == "" {
+			continue
+		}
+		line := int64(0)
+		if f.Line != nil {
+			line = int64(*f.Line)
+		}
+		key := ""
+		if f.Snippet != nil {
+			key = PRFindingKey(f.Lens, *f.Path, *f.Snippet)
+		}
+		if _, err := s.UpsertPRFinding(ctx, PRFinding{
+			TenantID:       coord.TenantID,
+			Owner:          coord.Owner,
+			Repo:           coord.Repo,
+			PRNumber:       int(coord.PRNumber),
+			Fingerprint:    PRFindingFingerprint(f.Lens, *f.Path, line, f.Headline),
+			FindingKey:     key,
+			Lens:           f.Lens,
+			Severity:       f.Severity,
+			Path:           *f.Path,
+			Line:           line,
+			Headline:       f.Headline,
+			Rationale:      f.Rationale,
+			State:          PRFindingOpen,
+			FirstSeenRunID: runID,
+			FirstSeenAt:    now,
+			LastSeenRunID:  runID,
+			LastSeenAt:     now,
+		}); err != nil {
+			return seeded, err
+		}
+		seeded++
+	}
+	return seeded, nil
 }
 
 // zeroToNilInt64 maps a no-line finding (0) to a nil pointer
@@ -207,13 +406,14 @@ func zeroToNilInt64(n int64) *int64 {
 }
 
 // GetPRFinding returns the row, or ErrUnknownPRFinding.
-func (s *Store) GetPRFinding(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint string) (PRFinding, error) {
-	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 || fingerprint == "" {
+func (s *Store) GetPRFinding(ctx context.Context, tenantID, owner, repo string, prNumber int, identity string) (PRFinding, error) {
+	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 || identity == "" {
 		return PRFinding{}, ErrUnknownPRFinding
 	}
 	row := s.db.QueryRowContext(ctx, prFindingSelect+`
-		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4 AND fingerprint = $5
-	`, tenantID, owner, repo, prNumber, fingerprint)
+		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
+		  AND `+prFindingIdentityMatch(5)+`
+	`, tenantID, owner, repo, prNumber, identity)
 	return scanPRFinding(row)
 }
 
@@ -230,6 +430,7 @@ func scanPRFinding(row rowScanner) (PRFinding, error) {
 	)
 	if err := row.Scan(
 		&f.TenantID, &f.Owner, &f.Repo, &f.PRNumber, &f.Fingerprint,
+		&f.FindingKey,
 		&f.Lens, &f.Severity, &f.Path, &f.Line,
 		&f.Headline, &f.Rationale, &f.State,
 		&f.FirstSeenRunID, &firstAt,
@@ -324,13 +525,14 @@ func (s *Store) ListOpenPRFindings(ctx context.Context, tenantID, owner, repo st
 // stamps the run that resolved it. A later run re-resolving
 // the same fingerprint overwrites the anchors with the newest
 // resolution. A missing row is ErrUnknownPRFinding.
-func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint, runID string) error {
+func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, identity, runID string) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE pr_findings
 		SET state = $1, resolved_run_id = $2, resolved_at = $3
-		WHERE tenant_id = $4 AND owner = $5 AND repo = $6 AND pr_number = $7 AND fingerprint = $8
+		WHERE tenant_id = $4 AND owner = $5 AND repo = $6 AND pr_number = $7
+		  AND `+prFindingIdentityMatch(8)+`
 	`, string(PRFindingResolved), nullString(runID), time.Now().UTC().Format(time.RFC3339Nano),
-		tenantID, owner, repo, prNumber, fingerprint)
+		tenantID, owner, repo, prNumber, identity)
 	if err != nil {
 		return fmt.Errorf("store: mark pr_finding resolved: %w", err)
 	}
@@ -350,13 +552,14 @@ func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo
 // resolve the thread without re-listing the PR's comments. An
 // empty nodeID clears the column. A missing row is
 // ErrUnknownPRFinding.
-func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint, threadNodeID string, postedCommentID int64) error {
+func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, repo string, prNumber int, identity, threadNodeID string, postedCommentID int64) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE pr_findings
 		SET github_thread_node_id = $1, posted_comment_id = $2
-		WHERE tenant_id = $3 AND owner = $4 AND repo = $5 AND pr_number = $6 AND fingerprint = $7
+		WHERE tenant_id = $3 AND owner = $4 AND repo = $5 AND pr_number = $6
+		  AND `+prFindingIdentityMatch(7)+`
 	`, nullString(threadNodeID), nullInt64Ptr(zeroToNilInt64(postedCommentID)),
-		tenantID, owner, repo, prNumber, fingerprint)
+		tenantID, owner, repo, prNumber, identity)
 	if err != nil {
 		return fmt.Errorf("store: set pr_finding thread node: %w", err)
 	}
@@ -376,13 +579,14 @@ func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, rep
 // resolved re-stamps nothing — and it deliberately does not touch
 // resolve_attempts, which the state transition already bumped.
 // A missing row is ErrUnknownPRFinding.
-func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint string) error {
+func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, identity string) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE pr_findings
 		SET github_resolved_at = CASE WHEN github_resolved_at IS NULL
 			THEN now() ELSE github_resolved_at END
-		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4 AND fingerprint = $5
-	`, tenantID, owner, repo, prNumber, fingerprint)
+		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
+		  AND `+prFindingIdentityMatch(5)+`
+	`, tenantID, owner, repo, prNumber, identity)
 	if err != nil {
 		return fmt.Errorf("store: mark pr_finding github resolved: %w", err)
 	}
@@ -545,20 +749,16 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 	if runID == "" {
 		return PRSummary{}, ErrUnknownPRSummary
 	}
-	var tenantID, owner, repo string
-	var prNumber int64
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
-		runID,
-	).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	coord, err := s.runPRCoordinate(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownRun) {
 			return PRSummary{}, fmt.Errorf("store: prior summary for run %q: %w", runID, ErrUnknownRun)
 		}
 		return PRSummary{}, fmt.Errorf("store: prior summary run lookup: %w", err)
 	}
 	var su PRSummary
 	var created string
-	err := s.db.QueryRowContext(ctx, `
+	err = s.db.QueryRowContext(ctx, `
 		SELECT run_id, tenant_id, owner, repo, pr_number,
 			COALESCE(head_sha, ''), COALESCE(verdict, ''), COALESCE(classification, ''), COALESCE(narrative, ''),
 			COALESCE(lenses::text, ''), COALESCE(findings_by_severity::text, ''),
@@ -568,7 +768,7 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4 AND run_id <> $5
 		ORDER BY created_at DESC, run_id DESC
 		LIMIT 1
-	`, tenantID, owner, repo, prNumber, runID).Scan(
+	`, coord.TenantID, coord.Owner, coord.Repo, coord.PRNumber, runID).Scan(
 		&su.RunID, &su.TenantID, &su.Owner, &su.Repo, &su.PRNumber,
 		&su.HeadSHA, &su.Verdict, &su.Classification, &su.Narrative,
 		&su.Lenses, &su.FindingsBySeverity, &su.FilesTouched,
@@ -601,13 +801,9 @@ func (s *Store) OpenPRFindingsForRun(ctx context.Context, runID string) ([]PRFin
 	if runID == "" {
 		return nil, false, fmt.Errorf("store: OpenPRFindingsForRun: empty run id")
 	}
-	var tenantID, owner, repo string
-	var prNumber int64
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
-		runID,
-	).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	coord, err := s.runPRCoordinate(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownRun) {
 			return nil, false, fmt.Errorf("store: prior findings for run %q: %w", runID, ErrUnknownRun)
 		}
 		return nil, false, fmt.Errorf("store: open pr findings run lookup: %w", err)
@@ -616,13 +812,13 @@ func (s *Store) OpenPRFindingsForRun(ctx context.Context, runID string) ([]PRFin
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM pr_findings
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
-	`, tenantID, owner, repo, prNumber).Scan(&seeded); err != nil {
+	`, coord.TenantID, coord.Owner, coord.Repo, coord.PRNumber).Scan(&seeded); err != nil {
 		return nil, false, fmt.Errorf("store: open pr findings count: %w", err)
 	}
 	if seeded == 0 {
 		return nil, false, nil
 	}
-	rows, err := s.ListOpenPRFindings(ctx, tenantID, owner, repo, int(prNumber), 200)
+	rows, err := s.ListOpenPRFindings(ctx, coord.TenantID, coord.Owner, coord.Repo, int(coord.PRNumber), 200)
 	if err != nil {
 		return nil, true, err
 	}

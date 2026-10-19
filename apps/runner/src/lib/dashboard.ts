@@ -222,6 +222,11 @@ export async function postFindings(
       // reads as "the runner did not say", which is what it means.
       validator_reason: f.validatorReason,
       validator_verdict: f.validatorVerdict,
+      // BOOP-301: the verbatim anchored snippet, when the narrator
+      // inlined this finding. The receiver keys pr_findings on
+      // (lens, path, normalized snippet) when it is present, so a
+      // finding that moved down the file still matches its row.
+      snippet: f.snippet,
     })),
   });
   await postWithRetry(url, body, ctx.dashboardToken, deps);

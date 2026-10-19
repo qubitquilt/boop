@@ -81,7 +81,8 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
   // Pinned by QUB-96 + multi-expert + STE polish. The
   // sub-workflow is structurally present. Today the list has
-  // twelve sub-stages:
+  // sixteen sub-stages:
+  //   - checkpoint (BOOP-301): fail-closed re-review scope gate.
   //   - select (BOOP-297): deterministic file selection before any
   //     LLM call; records per-file decisions and renders the scope
   //     block. Fail-soft — an empty selection leaves the diff whole.
@@ -120,6 +121,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
+      "checkpoint",
       "select",
       "pr-narrative",
       "walkthrough",
@@ -218,7 +220,7 @@ test("select sub-stage derives the re-review range from previousHeadSha (BOOP-29
       },
     },
   });
-  const ctx: any = { ...fakeCtx, reviewNumber: 2, previousHeadSha: prev };
+  const ctx: any = { ...fakeCtx, reviewNumber: 2, previousHeadSha: prev, checkpointAllowsNarrowing: true };
   const state: any = { passed: [], sub: {} };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);
@@ -3050,16 +3052,18 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-// QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
-  // BOOP-299: the sub-workflow now has fifteen sub-stages (select,
-  // pr-narrative, walkthrough, code-graph, learnings, classify,
-  // dispatch, gather, kill-filter, prior-findings, meta-review,
-  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection).
-  // All fifteen are recorded in state.sub.sniff on a clean run —
+  // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
+  // BOOP-299 + BOOP-301: the sub-workflow now has sixteen sub-stages
+  // (checkpoint, select, pr-narrative, walkthrough, code-graph,
+  // learnings, classify, dispatch, gather, kill-filter,
+  // prior-findings, meta-review, narrate, ste-lint-mechanical,
+  // ste-lint-polisher, reflection). All sixteen are recorded in
+  // state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
     sniff: [
+      "checkpoint",
       "select",
       "pr-narrative",
       "walkthrough",

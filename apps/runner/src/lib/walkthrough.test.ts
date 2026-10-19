@@ -112,6 +112,7 @@ test("buildWalkthroughPrompt uses previousHeadSha on re-reviews", () => {
     reviewNumber: 2,
     diffRange: null,
     previousHeadSha: "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
+    checkpointAllowsNarrowing: true,
   };
   const prompt = buildWalkthroughPrompt(ctx, makeDeps(() => {}));
   // The re-review diff range is
