@@ -104,7 +104,6 @@ import {
   availableTestsMessage,
   loadSetupManifest,
   runSetup,
-  type SetupManifest,
 } from "./setup.ts";
 import { fetchPriorSummary } from "./dashboard.ts";
 import { stat as fsStat } from "node:fs/promises";
@@ -121,7 +120,8 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
-import { decideStageVerdict, type StageVerdict } from "./decisions/new.ts";
+import { stageKey } from "./workflow_state.ts";
+import { decideStageVerdict } from "./decisions/new.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -730,7 +730,7 @@ async function recordStageVerdict(
 ): Promise<void> {
   const verdict = await decideStageVerdict(
     {
-      stage: stage.id,
+      stageId: stage.id,
       intent: stage.description,
       outcome: stageOutcome(stage, state),
     },
@@ -738,8 +738,12 @@ async function recordStageVerdict(
     deps,
   );
   if (!verdict) return;
+  // The key convention is the one the attempt map uses: a macro stage
+  // by its id, a sub-stage by the macro stage it lives in. Two maps on
+  // the same state must not use two conventions.
+  const key = stageKey(state._subWorkflowOf ?? "", stage.id);
   state.stageVerdicts = state.stageVerdicts || {};
-  state.stageVerdicts[stage.id] = verdict;
+  state.stageVerdicts[key] = verdict;
 }
 
 /**
@@ -749,15 +753,25 @@ async function recordStageVerdict(
  * judge.
  */
 function stageOutcome(stage: Stage, state: State): string {
+  // The line states what the stage produced, never the answer: a
+  // decision that is told the answer is not judging the stage.
+  const failedExperts = state.failedExperts?.length ?? 0;
   if (stage.id === "narrate" && state.review) {
     const summary = state.review.summary ?? "";
     const inlines = state.review.inlineComments?.length ?? 0;
     return `a review of ${summary.length} characters with ${inlines} inline comments`;
   }
   if (stage.id === "dispatch" && state.findings) {
-    return `${state.findings.length} findings`;
+    return failedExperts > 0
+      ? `${state.findings.length} findings from ${failedExperts} failed experts`
+      : `${state.findings.length} findings`;
   }
-  return "the stage completed and its gate accepted the result";
+  if (failedExperts > 0) {
+    // The stage ran with a degraded input: the experts that failed
+    // upstream are part of what the stage actually saw.
+    return `the stage ran to completion with ${failedExperts} failed experts upstream`;
+  }
+  return "the stage ran to completion";
 }
 
 export function statusStageFor(id: string): string | null {

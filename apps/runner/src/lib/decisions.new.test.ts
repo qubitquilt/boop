@@ -401,13 +401,17 @@ test("a null ceiling restores the static default", async () => {
 
 // --- the switch contract -------------------------------------------------
 
-test("every BOOP-94 decision defaults off in the policy table", () => {
+test("every decision that adds behavior defaults off in the policy table", () => {
   for (const name of [
-    "complexity",    "bot_bump",
+    "complexity",
+    "bot_bump",
     "secret_guardrail",
     "ste_meaning",
     "prior_findings_credit",
     "summary_attribution",
+    // BOOP-371: the stage-completion verdict adds behavior, so it
+    // ships dark like the others.
+    "stage_verdict",
   ] as const) {
     assert.equal(DECISION_POLICY[name].enabled, false, `${name} must ship dark`);
   }
@@ -465,7 +469,7 @@ test("the stage verdict is off by default and issues no request", async () => {
   });
 
   const verdict = await decideStageVerdict(
-    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    { stageId: "narrate", intent: "produce a review", outcome: "a review" },
     ctx(),
     deps,
   );
@@ -486,7 +490,7 @@ test("the stage verdict reads an incomplete stage when the switch is on", async 
   });
 
   const verdict = await decideStageVerdict(
-    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    { stageId: "narrate", intent: "produce a review", outcome: "a review" },
     ctx(),
     deps,
   );
@@ -506,7 +510,7 @@ test("the stage verdict reads a complete stage when the switch is on", async () 
   });
 
   const verdict = await decideStageVerdict(
-    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    { stageId: "narrate", intent: "produce a review", outcome: "a review" },
     ctx(),
     deps,
   );
@@ -514,10 +518,10 @@ test("the stage verdict reads a complete stage when the switch is on", async () 
   assert.equal(verdict, "complete");
 });
 
-test("a stage verdict below the threshold keeps the gate's answer", async () => {
-  // A `choice` has a conservative direction: below the threshold is
-  // a real answer in the conservative direction, so it reads as
-  // "complete" — the same as the gate's answer.
+test("a stage verdict below the threshold is the no-answer arm", async () => {
+  // A `choice` below the threshold carries no usable signal. The
+  // answer is null, so the caller keeps the gate's answer and the
+  // recorded verdict is always one the decision was confident about.
   const deps = depsWith({
     env: { BOOP_DECISION_STAGE_VERDICT: "1" } as never,
     decide: async () => ({
@@ -529,12 +533,12 @@ test("a stage verdict below the threshold keeps the gate's answer", async () => 
   });
 
   const verdict = await decideStageVerdict(
-    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    { stageId: "narrate", intent: "produce a review", outcome: "a review" },
     ctx(),
     deps,
   );
 
-  assert.equal(verdict, "complete");
+  assert.equal(verdict, null);
 });
 
 test("a failed stage verdict request keeps the gate's answer", async () => {
@@ -546,7 +550,7 @@ test("a failed stage verdict request keeps the gate's answer", async () => {
   });
 
   const verdict = await decideStageVerdict(
-    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    { stageId: "narrate", intent: "produce a review", outcome: "a review" },
     ctx(),
     deps,
   );

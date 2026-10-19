@@ -6226,8 +6226,11 @@ test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
     },
     state,
   );
-  assert.ok(asked.length > 0, "the stage verdict must reach the decisions API");
-  assert.equal(state.stageVerdicts?.narrate, "incomplete");
+  assert.ok(
+    asked.includes("stage_verdict"),
+    `the stage verdict must reach the decisions API: ${JSON.stringify(asked)}`,
+  );
+  assert.equal(state.stageVerdicts?.["sniff/narrate"], "incomplete");
 });
 
 test("the stage verdict issues no request when its switch is off (BOOP-371)", async () => {

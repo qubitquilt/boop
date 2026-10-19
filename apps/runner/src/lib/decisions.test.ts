@@ -482,9 +482,11 @@ test("every decision name has an env key and a policy row", () => {
   }
 });
 
-test("BOOP-94's new decisions are all default-off", () => {
+test("the decisions that add behavior are all default-off", () => {
   const newOnes: DecisionName[] = [
     "complexity", "bot_bump", "secret_guardrail", "ste_meaning", "prior_findings_credit", "summary_attribution",
+    // BOOP-371: the stage-completion verdict.
+    "stage_verdict",
   ];
   for (const name of newOnes) {
     assert.equal(DECISION_POLICY[name].enabled, false, `${name} must ship dark`);

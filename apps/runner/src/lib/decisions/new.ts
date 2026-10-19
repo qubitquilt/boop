@@ -462,7 +462,7 @@ export type StageVerdict = "complete" | "incomplete";
  */
 export type StageVerdictFacts = {
   /** The stage id, e.g. "narrate". */
-  stage: string;
+  stageId: string;
   /** What the stage was asked to do, in one line. */
   intent: string;
   /** What the stage produced, in one line. */
@@ -480,11 +480,10 @@ export type StageVerdictFacts = {
  * keeps the verdict the gate gave it.
  *
  * The question is a `choice` between "complete" and "incomplete".
- * A `choice` has a conservative direction: below the threshold is a
- * real answer in the conservative direction, so a low-confidence
- * answer reads as "complete" — the same as the gate's answer — and
- * the verdict only changes when the decision is confident that the
- * stage did not finish.
+ * A `choice` below the threshold carries no usable signal: the
+ * answer is the no-answer arm, the caller keeps the gate's answer,
+ * and the recorded verdict is always one the decision was confident
+ * about.
  */
 export async function decideStageVerdict(
   facts: StageVerdictFacts,
@@ -496,14 +495,14 @@ export async function decideStageVerdict(
   const response = await ask(
     {
       state: {
-        stage: facts.stage,
+        stage: facts.stageId,
         intent: facts.intent,
         outcome: facts.outcome,
       },
       questions: {
         stage_verdict: {
           type: "choice",
-          instructions: `The workflow stage "${facts.stage}" was asked to ${facts.intent}. It produced: ${facts.outcome}. Did the stage finish its work?`,
+          instructions: `The workflow stage "${facts.stageId}" was asked to ${facts.intent}. It produced: ${facts.outcome}. Did the stage finish its work?`,
           criteria: {
             complete: "The stage did what it was asked to do.",
             incomplete: "The stage did not do what it was asked to do.",
@@ -518,10 +517,13 @@ export async function decideStageVerdict(
   if (!response) return null;
   const answer = response.answers["stage_verdict"];
   if (!answer || answer.type !== "choice") return null;
-  if (!clearsThreshold(answer, "stage_verdict", env)) return "complete";
+  // A `choice` below the threshold carries no usable signal: the
+  // caller keeps the gate's answer and the map never records a
+  // verdict the decision was not confident about.
+  if (!clearsThreshold(answer, "stage_verdict", env)) return null;
   if (answer.choice === "incomplete") {
     deps.log?.("decisions", "stage verdict says the stage did not finish", {
-      stage: facts.stage,
+      stage: facts.stageId,
     });
     return "incomplete";
   }

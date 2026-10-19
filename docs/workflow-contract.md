@@ -152,13 +152,21 @@ to that stage instead of being only an aggregate for the run.
 
 ### C7 — Verdict evaluation
 
-A stage's completion is evaluable as a verdict. The local gate answer
-is the default verdict. The decisions API (jev) can override that
-answer when the switch is on.
+A stage's completion is a verdict. The local gate answer is the
+default verdict: the stage ran and its gate accepted the result, so
+the verdict is "complete". The decisions API (jev) can record a
+different one when the switch is on.
 
 The switch is **off by default**. With the switch off, no request is
-issued and the local verdict is used unchanged — the same convention
-the other decisions in `apps/runner/src/lib/decisions/` follow.
+issued and every stage keeps the verdict the gate gave it — the same
+convention the other decisions in `apps/runner/src/lib/decisions/`
+follow.
+
+A verdict below the threshold carries no usable signal: the answer is
+the no-answer arm, the stage keeps the gate's verdict, and the
+recorded verdict is always one the decision was confident about. The
+verdict only changes when the decision is confident that the stage did
+not finish.
 
 ### C8 — The failure budget
 
