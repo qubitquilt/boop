@@ -91,18 +91,21 @@ func (h *Handler) handleSynchronize(
 	// fresh head is what keeps pr_pending_reviews monotonic: the
 	// upsert is newest-write-wins, so the contract depends on the
 	// caller passing the newest head. A failed read falls back to the
-	// event SHA rather than dropping the push.
+	// event SHA only when there is no newer pending head to preserve.
 	var client *boopgithub.Client
+	headResolved := false
 	if h.ghClient != nil {
 		client = h.ghClient.ClientFor(installationID)
 		if current, err := client.FetchPullRequest(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && current != nil && current.HeadSHA != "" {
+			headResolved = true
+			if current.BaseRef != "" {
+				// The base ref can move even when the head did not.
+				pr.BaseRef = current.BaseRef
+			}
 			if current.HeadSHA != pr.HeadSHA {
 				h.logger.Info("coalesce: delivery head superseded; using current PR head",
 					"delivery", delivery, "event_sha", pr.HeadSHA, "current_sha", current.HeadSHA)
 				pr.HeadSHA = current.HeadSHA
-				if current.BaseRef != "" {
-					pr.BaseRef = current.BaseRef
-				}
 			}
 		} else if err != nil {
 			h.logger.Warn("coalesce: current-head read failed; using event head",
@@ -123,6 +126,18 @@ func (h *Handler) handleSynchronize(
 			// Without it, retrying the delivery is the only safe answer.
 			http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 			return
+		}
+		if !headResolved {
+			// The read failed and the event SHA may be stale. If a
+			// pending row already exists, keep it: writing the event SHA
+			// here is exactly how an older redelivery moves the row
+			// backwards.
+			if existing, err := h.store.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && existing.HeadSHA != "" {
+				h.logger.Warn("coalesce: head read failed; keeping the existing pending head",
+					"delivery", delivery, "pending_sha", existing.HeadSHA, "event_sha", pr.HeadSHA)
+				writeAck(w, "accepted", "coalesced; keeping the newer pending head", delivery)
+				return
+			}
 		}
 		if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
 			TenantID:       tenantID,

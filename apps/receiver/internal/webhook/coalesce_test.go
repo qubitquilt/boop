@@ -45,18 +45,24 @@ func coalesceHandler(t *testing.T, jobs ...*batchv1.Job) *Handler {
 
 func coalesceHandlerWithHead(t *testing.T, currentHead string, jobs ...*batchv1.Job) *Handler {
 	t.Helper()
+	h, _ := coalesceHandlerWithRecorder(t, currentHead, false, jobs...)
+	return h
+}
+
+func coalesceHandlerWithRecorder(t *testing.T, currentHead string, pullsErr bool, jobs ...*batchv1.Job) (*Handler, *recordingRoundTripper) {
+	t.Helper()
 	h := newTestHandlerWithStoreAndKube(t)
 	for _, j := range jobs {
 		if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(context.Background(), j, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed job: %v", err)
 		}
 	}
-	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+	rt, mgr := newRecordingHandlerForTest(t, recordingOpts{
 		prOwner: "acme", prRepo: "boop", prNumber: 7,
-		prHeadSHA: currentHead, prBaseRef: "main",
+		prHeadSHA: currentHead, prBaseRef: "main", pullsErr: pullsErr,
 	})
 	h.ghClient = mgr
-	return h
+	return h, rt
 }
 
 func succeededReviewJob(owner, repo string, number int, sha string) *batchv1.Job {
@@ -254,6 +260,15 @@ func TestBOOP303_RunnerLatestHeadSignalDispatchesAFollowup(t *testing.T) {
 	}
 }
 
+func assertNoPullRead(t *testing.T, rt *recordingRoundTripper) {
+	t.Helper()
+	for _, c := range rt.snapshot() {
+		if strings.HasSuffix(c.Path, "/pulls/7") {
+			t.Errorf("gated push read the PR head: %s %s", c.Method, c.Path)
+		}
+	}
+}
+
 func synchronizeBodyWithSkipLabel(t *testing.T, sender string) string {
 	t.Helper()
 	body := synchronizeBody(t, sender)
@@ -262,7 +277,7 @@ func synchronizeBodyWithSkipLabel(t *testing.T, sender string) string {
 
 func TestBOOP303_SynchronizeHonorsSkipLabelAndPause(t *testing.T) {
 	t.Run("skip-review label", func(t *testing.T) {
-		h := coalesceHandler(t)
+		h, rt := coalesceHandlerWithRecorder(t, coalesceNewSHA, false)
 		seedCoalesceTenant(t, h)
 		w := httptest.NewRecorder()
 		h.handlePullRequest(context.Background(), w, "delivery-303-skip", 12345, "acme",
@@ -270,12 +285,13 @@ func TestBOOP303_SynchronizeHonorsSkipLabelAndPause(t *testing.T) {
 		if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
 			t.Fatalf("ack = %s, want ignored", w.Body.String())
 		}
+		assertNoPullRead(t, rt)
 		if n := jobsCreated(t, h); n != 0 {
 			t.Fatalf("skip-labeled push started %d Jobs", n)
 		}
 	})
 	t.Run("paused tenant", func(t *testing.T) {
-		h := coalesceHandler(t)
+		h, rt := coalesceHandlerWithRecorder(t, coalesceNewSHA, false)
 		seedCoalesceTenant(t, h)
 		if err := h.store.PauseTenant(context.Background(), "acme", true); err != nil {
 			t.Fatalf("pause tenant: %v", err)
@@ -286,6 +302,10 @@ func TestBOOP303_SynchronizeHonorsSkipLabelAndPause(t *testing.T) {
 		if !strings.Contains(w.Body.String(), "paused") {
 			t.Fatalf("ack = %s, want the paused drop", w.Body.String())
 		}
+		// The handler gate runs before handleSynchronize; the inner
+		// submit gate would also drop a paused tenant, so the absence
+		// of the head read is what proves the outer gate fired.
+		assertNoPullRead(t, rt)
 		if n := jobsCreated(t, h); n != 0 {
 			t.Fatalf("paused-tenant push started %d Jobs", n)
 		}
@@ -371,5 +391,33 @@ func TestBOOP303_RateLimitedSubmitKeepsThePendingHead(t *testing.T) {
 	}
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err != nil {
 		t.Errorf("rate-limited dispatch must keep the pending head: %v", err)
+	}
+}
+
+func TestBOOP303_FailedHeadReadDoesNotMoveThePendingRowBackwards(t *testing.T) {
+	// The delivery is for the OLD head and the current-head read fails.
+	// A pending row for a newer push must survive untouched; writing
+	// the delivery SHA here would lose the newer push.
+	h, _ := coalesceHandlerWithRecorder(t, coalesceOldSHA, true,
+		activeReviewJob("acme", "boop", 7, coalesceOldSHA))
+	ctx := context.Background()
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		HeadSHA: coalesceNewSHA, BaseRef: "main", InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	body := strings.Replace(synchronizeBody(t, "alice"), coalesceNewSHA, coalesceOldSHA, 1)
+	w := httptest.NewRecorder()
+	h.handlePullRequest(ctx, w, "delivery-303-stale-fallback", 12345, "", []byte(body))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if pending.HeadSHA != coalesceNewSHA {
+		t.Errorf("pending head = %q, want the newer %q", pending.HeadSHA, coalesceNewSHA)
 	}
 }
