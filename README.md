@@ -143,7 +143,7 @@ Runner:
 cd apps/runner
 make install # bun install
 make build   # bun x tsc -> dist/index.js
-make test    # bun test + test-node
+make test    # node --test (all tests)
 ```
 
 CLI:

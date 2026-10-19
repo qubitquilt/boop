@@ -316,9 +316,9 @@ mutation.
   tests need `BOOP_TEST_DATABASE_URL` and local runs need
   `make dev-db`.
 - Node 26 (`node --version`).
-- Bun (for the runner's local test loop — `bun --version`). The
-  production runner image still runs Node; the local test loop runs
-  under Bun for fast iteration. See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun).
+- Bun (for the runner's install/typecheck/build loop — `bun --version`).
+  The runner tests run under Node 26, the production runtime. See
+  [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun).
 - [`rtk`](https://github.com/rtk-ai/rtk) on `PATH` (QUB-85). The
   runner's file reads go through the [rtk adapter](./runner.md#rtk-adapter-qub-85)
   when the binary is present; a missing binary falls back to raw
@@ -408,22 +408,18 @@ cd apps/runner
 make install        # bun install
 make typecheck      # bun x tsc --noEmit
 make build          # bun x tsc (compiles to dist/index.js)
-make test           # bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts
-make test-node      # node --test --experimental-strip-types --no-warnings (same globs)
+make test           # node --test --experimental-strip-types --no-warnings (all tests)
 ```
 
 QUB-136: the runner is TypeScript. `make build` compiles `src/`
 into `dist/index.js` (via `bun x tsc`) — it is the real compile, not
 a syntax check; the runtime image runs `node dist/index.js`, no
-`tsx` in production. `make test` runs under Bun (the hot path),
-covering `src/*.test.ts`, `src/lib/*.test.ts`, and
-`src/lib/**/*.test.ts`. `make test-node` runs the same suite under
-`node --test --experimental-strip-types --no-warnings` (parity
-check — node strips the type annotations and runs the same
-source). Both must pass before the build-runner GitHub Action
-will land a new :stable digest.
+`tsx` in production. `make test` runs the suite under Node 26, the
+production runtime; every test uses `node:test`. Bun remains the
+install/typecheck/build tool. The suite must pass before the
+build-runner GitHub Action will land a new :stable digest.
 See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun)
-for the rationale.
+for the Bun rationale.
 
 ### Run locally (no cluster, no LLM)
 
@@ -431,10 +427,10 @@ For the header format and other pure helpers, the test suite is the only check:
 
 ```
 cd apps/runner
-make test                                              # all tests, under Bun
-bun test src/review-header.test.ts                      # just the header fixtures
-bun test src/lib/github.test.ts                         # GitHub API surface
-node --test --experimental-strip-types src/lib/openrouter.test.ts  # SDK call, prompt builder, parser
+make test                                              # all tests, under Node
+node --test --experimental-strip-types src/review-header.test.ts  # just the header fixtures
+node --test --experimental-strip-types src/lib/github.test.ts     # GitHub API surface
+node --test --experimental-strip-types src/lib/openrouter.test.ts # SDK call, prompt builder, parser
 ```
 
 ### Run locally (against a real PR, outside a Job)
@@ -471,9 +467,9 @@ QUB-136: the wrapper runs via `bun scripts/local-run.ts` so the
 local dev loop does not need a `tsc` build first. Production
 goes through `tsc → dist/index.js`; the dev loop bypasses the
 build for iteration speed. The local dev loop runs under
-`bun` end-to-end (`bun install`, `bun x tsc`, `bun test`); the
-only `node` invocation is `make test-node` for the production-
-runtime parity check.
+`bun` end-to-end for install/typecheck/build (`bun install`,
+`bun x tsc`); the test suite runs under Node 26, the production
+runtime.
 
 The runner will:
 
@@ -685,7 +681,7 @@ make vet            # go vet ./...
 # Runner
 cd apps/runner
 make build          # bun x tsc → dist/index.js
-make test           # all unit + integration tests (Bun)
+make test           # all unit + integration tests (Node)
 
 # End-to-end (smoke)
 kubectl logs -n dev-tools -l app=boop-receiver --tail=200

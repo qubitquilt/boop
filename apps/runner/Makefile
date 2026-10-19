@@ -1,17 +1,12 @@
 IMAGE ?= ghcr.io/michaelruelas/boop-runner:latest
 
-# QUB-136: the local dev loop runs under bun. The QUB-87 staged-workflow
-# stack landed on bun because the test runner is materially faster
-# than node --test on this suite; the migration to TypeScript kept
-# bun for the test + dev + local-run path, and tsc (the only CPU-bound
-# tool we ship) runs through `bun x tsc` for the same reason
-# (~2x faster cold start than `npx tsc`). Production goes through
+# QUB-136: Bun owns install, typecheck, and build. `bun x tsc` is
+# materially faster cold than `npx tsc`, and the local dev loop runs
+# `.ts` directly. The test suite is the exception: every test uses
+# `node:test`, and Node 26 is the production runtime, so the suite
+# runs under Node. CI runs the same command. Production goes through
 # `tsc → dist/index.js`; the local loop bypasses the build for
-# iteration speed. The CI image and the production pod still run on
-# node 26; the runner code itself is node-compatible, and `make
-# test-node` runs the same suite under `node --test
-# --experimental-strip-types` so a divergence between the two
-# runtimes surfaces in CI before it surfaces in production.
+# iteration speed.
 .PHONY: install typecheck build local-run docker-build docker-push clean test test-node
 
 install:
@@ -34,10 +29,10 @@ local-run:
 	bun run local-run
 
 test:
-	bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts
+	node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts
 
 test-node:
-	node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts
+	npm test
 
 docker-build:
 	docker buildx build --platform linux/arm64 -t $(IMAGE) .

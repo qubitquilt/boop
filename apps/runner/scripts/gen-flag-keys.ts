@@ -18,7 +18,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNNER_FEATURE_FLAG_KEYS } from "../src/lib/flags.ts";
 
-const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
+const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 const GO_OUT = join(
   REPO_ROOT,
   "apps",

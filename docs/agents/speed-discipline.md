@@ -34,7 +34,7 @@ worst 21 min against a ~1 min job. The gap is queue time —
 [BOOP-377](https://kaneo.qubitquilt.dev).
 
 Local checks, from the owning READMEs and docs (not CI-timed):
-targeted `go test -run` seconds; a runner bun package suite
+targeted `go test -run` seconds; a runner Node package suite
 minutes; `pnpm typecheck` / `pnpm lint` tens of seconds; the
 receiver suite locally ~10–15 min against Postgres.
 

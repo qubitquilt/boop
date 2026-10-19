@@ -15,7 +15,7 @@ import { RUNNER_FEATURE_FLAG_KEYS } from "../src/lib/flags.ts";
 import { renderFlagKeysGo } from "./gen-flag-keys.ts";
 
 const GO_OUT = join(
-  import.meta.dir,
+  import.meta.dirname,
   "..",
   "..",
   "receiver",

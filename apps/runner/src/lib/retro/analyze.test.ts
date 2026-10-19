@@ -4,7 +4,7 @@
 // mocks the one seam it has — `callOpenRouter` — and asserts on the shape of
 // what comes back. No network, no fs, no database.
 
-import { describe, test } from "bun:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
