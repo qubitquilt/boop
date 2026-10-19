@@ -6392,8 +6392,8 @@ test("a failed chunk caps the review's confidence (BOOP-300)", async () => {
 // --- BOOP-309: diff-size model routing --------------------------------
 
 const ROUTING_BANDS = JSON.stringify([
-  { tier: "small", max_files: 2, max_hunks: 10, max_changed_lines: 50, model: "cheap/model" },
-  { tier: "large", max_files: 100, max_hunks: 500, max_changed_lines: 5000, model: "strong/model" },
+  { band: "small", max_files: 2, max_hunks: 10, max_changed_lines: 50, model: "cheap/model" },
+  { band: "large", max_files: 100, max_hunks: 500, max_changed_lines: 5000, model: "strong/model" },
 ]);
 
 test("the fetch stage routes the model by the diff size (BOOP-309)", async () => {

@@ -20,15 +20,16 @@
 // `routingBandsFromEnv` in `agents_config.ts`.
 
 import type { LensTelemetry } from "../types.ts";
+import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
 
 /** The provider-reported size of a change set. */
 export type DiffSize = {
   /** Changed files in the diff. */
-  files: number;
+  files: number | null | undefined;
   /** Hunks in the diff — the regions git reports as separate edits. */
-  hunks: number;
+  hunks: number | null | undefined;
   /** Added + deleted lines. */
-  changedLines: number;
+  changedLines: number | null | undefined;
 };
 
 /**
@@ -61,8 +62,6 @@ export type RoutingDecision = {
   band: string;
   /** A one-line explanation, for the log and the lens row. */
   reason: string;
-  /** The band that matched. */
-  rule: RoutingBand;
 };
 
 function nonNegative(value: unknown): number | null {
@@ -127,16 +126,25 @@ export function parseRoutingBands(raw: string | undefined | null): RoutingTable 
       dropped.push({ index, reason: "an unusable limit" });
       continue;
     }
-    const name =
-      typeof row.band === "string" && row.band.trim() !== ""
-        ? row.band.trim()
-        : typeof row.tier === "string" && row.tier.trim() !== ""
-          ? row.tier.trim()
-          : model;
+    const name = typeof row.band === "string" && row.band.trim() !== "" ? row.band.trim() : model;
     bands.push({ name, maxFiles, maxHunks, maxChangedLines, model });
   }
   if (bands.length === 0) return null;
+  // The bands are sorted smallest-first, so the table's order in
+  // the JSON does not decide which model serves which diff. An
+  // operator who writes the table largest-first would otherwise
+  // send a one-file diff to the strongest model.
+  bands.sort((a, b) => bandSize(a) - bandSize(b));
   return { bands, dropped };
+}
+
+/**
+ * bandSize is the band's position on the ladder: the largest
+ * limit it serves. The bands are ordered by it, so the smallest
+ * band (the one a tiny diff lands in) comes first.
+ */
+function bandSize(band: RoutingBand): number {
+  return Math.max(band.maxFiles, band.maxHunks, band.maxChangedLines);
 }
 
 /**
@@ -155,11 +163,15 @@ export function routeByDiffSize(
   bands: readonly RoutingBand[] | null | undefined,
 ): RoutingDecision | null {
   if (!Array.isArray(bands) || bands.length === 0) return null;
-  const measured: DiffSize = {
-    files: nonNegative(size?.files) ?? 0,
-    hunks: nonNegative(size?.hunks) ?? 0,
-    changedLines: nonNegative(size?.changedLines) ?? 0,
-  };
+  // A size nobody measured is not a size of zero. Zero satisfies
+  // every band's limits, so an unmeasured diff would land in the
+  // cheapest band — the opposite of what a failure should do. The
+  // guard lives here so every caller gets it.
+  const files = nonNegative(size?.files);
+  const hunks = nonNegative(size?.hunks);
+  const changedLines = nonNegative(size?.changedLines);
+  if (files === null || hunks === null || changedLines === null) return null;
+  const measured = { files, hunks, changedLines };
   for (const band of bands) {
     if (
       measured.files <= band.maxFiles &&
@@ -172,7 +184,6 @@ export function routeByDiffSize(
         reason:
           `${measured.files} files, ${measured.hunks} hunks, ${measured.changedLines} changed lines` +
           ` fit the ${band.name} band`,
-        rule: band,
       };
     }
   }
@@ -183,8 +194,33 @@ export function routeByDiffSize(
     reason:
       `${measured.files} files, ${measured.hunks} hunks, ${measured.changedLines} changed lines` +
       ` exceed every band; the ${ceiling.name} band is the ceiling`,
-    rule: ceiling,
   };
+}
+
+/**
+ * RoutingRecord is the routing decision as the run carries it: the
+ * decision plus the size it was made from. The run's state holds
+ * this type, so there is one definition of the shape.
+ */
+export type RoutingRecord = RoutingDecision & {
+  files: number;
+  hunks: number;
+  changedLines: number;
+};
+
+/**
+ * providerOf is the provider a model id names. OpenRouter model
+ * ids carry the "openrouter/" prefix, and the other lens rows
+ * record the model without it — so the row beside them reads the
+ * same. A model id with no OpenRouter prefix names its provider
+ * in its first segment ("vendor/cheap-model" → "vendor").
+ */
+function providerOf(model: string): string {
+  const trimmed = (model || "").trim();
+  if (trimmed.startsWith("openrouter/")) return "openrouter";
+  const slash = trimmed.indexOf("/");
+  if (slash <= 0) return "";
+  return trimmed.slice(0, slash);
 }
 
 /**
@@ -199,8 +235,13 @@ export function routeByDiffSize(
 export function routingLensRow(decision: RoutingDecision): LensTelemetry {
   return {
     lens: "decisions:model_routing",
-    model: decision.model,
-    provider: "openrouter",
+    // The other lens rows record the model without the OpenRouter
+    // prefix (stripOpenRouterPrefix), so a row here spelled
+    // "openrouter/vendor/cheap-model" would not sit beside them
+    // in the same table. The provider is named separately, and a
+    // band naming a direct-provider model is labelled with it.
+    model: stripOpenRouterPrefix(decision.model),
+    provider: providerOf(decision.model),
     inputTokens: 0,
     outputTokens: 0,
     reasoningTokens: 0,

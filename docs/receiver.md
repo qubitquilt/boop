@@ -425,7 +425,11 @@ carries:
   `BOOP_DASHBOARD_TOKEN`, `BOOP_JOB_NAME`; `OPENROUTER_MODEL`,
   `OPENROUTER_HTTP_REFERER`/`_APP_TITLE`/`_APP_CATEGORIES`;
   `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`;
-  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-21); `BOOP_CONFIG_SRC`;
+  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-21);
+  `BOOP_MODEL_ROUTING_JSON` (BOOP-309 — the diff-size routing table
+  the runner picks the run's model from, forwarded from the
+  receiver's own optional env var of the same name);
+  `BOOP_CONFIG_SRC`;
   plus the BOOP-30 inline config JSONs and BOOP-15 PVC vars.
 - **Secrets are file mounts, not env:** `GITHUB_APP_PRIVATE_KEY` and
   `OPENROUTER_API_KEY` mount from `boop-secrets` at `defaultMode 0400`;

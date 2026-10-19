@@ -2054,3 +2054,40 @@ func TestBuildJobForwardsCIArtifactPath(t *testing.T) {
 		t.Fatalf("BOOP_CI_ARTIFACT_PATH not present in container env")
 	}
 }
+
+func TestBuildJobForwardsModelRoutingJSON(t *testing.T) {
+	// BOOP-309: the receiver's optional BOOP_MODEL_ROUTING_JSON
+	// reaches the runner as the same env var. Without it on the
+	// Job, turning the `diff_size_routing` flag on would route
+	// nothing — the runner has no table to match the diff
+	// against, and the failure is silent.
+	const table = `[{"band":"small","max_files":5,"max_hunks":20,"max_changed_lines":200,"model":"vendor/cheap"}]`
+	job, err := buildJob(templateVars{
+		Owner:            "o",
+		Repo:             "r",
+		Number:           "1",
+		SHA:              "0123456789abcdef",
+		SHA7:             "0123456",
+		BaseRef:          "main",
+		Image:            "img",
+		InstallationID:   "1",
+		ModelRoutingJSON: table,
+		JobTokenSecret:   "test-job-token-secret",
+	})
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	env := job.Spec.Template.Spec.Containers[0].Env
+	var found bool
+	for _, e := range env {
+		if e.Name == "BOOP_MODEL_ROUTING_JSON" {
+			found = true
+			if e.Value != table {
+				t.Errorf("BOOP_MODEL_ROUTING_JSON = %q, want %q", e.Value, table)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("BOOP_MODEL_ROUTING_JSON not present in container env")
+	}
+}

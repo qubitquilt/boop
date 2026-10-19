@@ -104,12 +104,69 @@ test("a band without a name is named after its model", () => {
   assert.equal(parsed?.bands[0]?.name, "m");
 });
 
+test("the bands are sorted smallest-first, whatever order the table is in", () => {
+  // The table's order must not decide which model serves which
+  // diff: an operator who writes the table largest-first would
+  // otherwise send a one-file diff to the strongest model.
+  const parsed = parseRoutingBands(
+    JSON.stringify([
+      { band: "large", max_files: 200, max_hunks: 800, max_changed_lines: 8000, model: "strong/model" },
+      { band: "small", max_files: 5, max_hunks: 20, max_changed_lines: 200, model: "cheap/model" },
+    ]),
+  );
+  assert.deepEqual(parsed?.bands.map((b) => b.name), ["small", "large"]);
+  const decision = routeByDiffSize({ files: 1, hunks: 1, changedLines: 1 }, parsed?.bands);
+  assert.equal(decision?.band, "small");
+  assert.equal(decision?.model, "cheap/model");
+});
+
+test("an unmeasurable size routes nowhere", () => {
+  // Zero satisfies every band's limits, so a size nobody measured
+  // must not land in the cheapest band.
+  assert.equal(routeByDiffSize({ files: null, hunks: 0, changedLines: 0 }, bands), null);
+  assert.equal(routeByDiffSize({ files: 1, hunks: undefined, changedLines: 1 }, bands), null);
+  assert.equal(routeByDiffSize({ files: 1, hunks: 1, changedLines: -5 }, bands), null);
+});
+
+test("the survivor of a dropped band is the ceiling (BOOP-309)", () => {
+  // The comment says the survivor becomes the ceiling for every
+  // oversized diff. A change that used the first band as the
+  // ceiling would stay green without this.
+  const parsed = parseRoutingBands(
+    JSON.stringify([
+      { band: "small", max_files: 5, max_hunks: 20, max_changed_lines: 200, model: "cheap/model" },
+      { band: "broken", max_files: 5, max_hunks: 20, max_changed_lines: 200 },
+    ]),
+  );
+  assert.equal(parsed?.dropped.length, 1);
+  assert.match(parsed?.dropped[0]?.reason ?? "", /model|limit/);
+  const decision = routeByDiffSize(
+    { files: 900, hunks: 9000, changedLines: 90000 },
+    parsed?.bands,
+  );
+  assert.equal(decision?.band, "small", "the only survivor is the ceiling");
+  assert.match(decision?.reason ?? "", /exceed every band/);
+});
+
 test("the routing row rides the decisions channel and costs nothing", () => {
   const decision = routeByDiffSize({ files: 2, hunks: 5, changedLines: 40 }, bands)!;
   const row = routingLensRow(decision);
   assert.equal(row.lens, "decisions:model_routing");
   assert.equal(row.model, "cheap/model");
+  assert.equal(row.provider, "cheap");
   assert.equal(row.costUsd, 0);
   assert.equal(row.inputTokens, 0);
   assert.equal(row.stepCount, 0);
+});
+
+test("the routing row records the model the way the other rows do", () => {
+  // The other lens rows strip the OpenRouter prefix, so a row
+  // spelled "openrouter/vendor/cheap-model" must not sit beside
+  // them with the prefix still on.
+  const decision = routeByDiffSize({ files: 2, hunks: 5, changedLines: 40 }, [
+    { name: "small", maxFiles: 5, maxHunks: 20, maxChangedLines: 200, model: "openrouter/vendor/cheap-model" },
+  ])!;
+  const row = routingLensRow(decision);
+  assert.equal(row.model, "vendor/cheap-model");
+  assert.equal(row.provider, "openrouter");
 });
