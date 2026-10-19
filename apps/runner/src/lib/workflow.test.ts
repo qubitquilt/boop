@@ -6009,7 +6009,7 @@ test("summary stage discloses a configured-but-broken CI artifact (BOOP-307)", a
 
 test("code-graph mines co-change before the flag and index guards (BOOP-323)", async () => {
   const execFile = async (_bin: string, args: string[]) => {
-    if (args[0] === "diff") {
+    if (args.includes("diff")) {
       return { stdout: "src/a.ts\nsrc/b.ts\n", stderr: "", exitCode: 0 };
     }
     if (args.includes("log")) {
