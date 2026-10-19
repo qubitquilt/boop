@@ -2361,10 +2361,27 @@ async function learningsSubStage(
 function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
   if (!isEnabled(ctx.featureFlags ?? {}, FLAG_REVIEW_DEPTH)) return;
   const draft = state.runStatsDraft ?? {};
-  const reviewed = state.selection?.reviewedPaths ?? [];
-  const files = draft.diffFiles ?? reviewed.length;
+  // The risk floor reads every changed file, not only the ones the
+  // selector kept: a migration or a key file is often excluded
+  // from the review, and it is exactly the file that must raise
+  // the floor.
+  const changedPaths = (state.selection?.decisions ?? []).map((d) => d.path);
+  const files = draft.diffFiles ?? 0;
   const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
-  const riskyPath = reviewed.find((p) => isRiskyPath(p));
+  // A tier is a decision about a change set somebody measured. A
+  // run with no diff shape (the range was unknown) or no changed
+  // paths (the selector soft-failed) has no measurement to act on,
+  // and an unmeasured diff is not a small diff: it would be pinned
+  // at the shallowest tier and its panel cut to two lenses.
+  if ((files === 0 && changedLines === 0) || changedPaths.length === 0) {
+    deps.log("classify", "review depth not selected: the change set was not measured", {
+      files,
+      changed_lines: changedLines,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  const riskyPath = changedPaths.find((p) => isRiskyPath(p));
   const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
   const depth = capDepth(choice.depth, ctx.reviewMaxDepth ?? null);
   const reason =

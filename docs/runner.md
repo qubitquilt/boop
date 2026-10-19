@@ -499,13 +499,24 @@ depth budget narrows it further.
 - **Size decides first.** A change set past the large band (30
   files or 1200 changed lines) earns `apex`; one past the small
   band (5 files or 200 lines) earns `plus`; a small one earns
-  `base`. The bands are the same ones the diff-size model routing
-  uses (BOOP-309), so "small" means the same to both.
+  `base`. These bands are the depth's own — the diff-size model
+  routing (BOOP-309) has its own, configured by the deployment, and
+  the two tables are independent. They carry the same numbers
+  today, and a deployment that retunes the routing table has to
+  retune these too if it wants the two to agree.
+- **A change set nobody measured gets no tier.** The tier needs
+  the diff shape and the changed paths. A run with neither — the
+  range was unknown, or the selector soft-failed — carries no tier,
+  so its panel is not cut on the strength of a measurement nobody
+  took.
 - **Risk raises the floor.** A change set that touches
   authentication, credentials, a schema migration, a CI workflow
   or a key file is never reviewed at `base`, however small it is.
   The risk list is short and legible on purpose: a reader of the
-  summary can see why the run went deep.
+  summary can see why the run went deep. The floor reads every
+  changed file, not only the ones the selector kept: a migration
+  or a key file is often excluded from the review, and it is
+  exactly the file that must raise the floor.
 - **The plan caps the tier.** The receiver forwards the deepest
   depth the tenant's plan buys as `BOOP_REVIEW_MAX_DEPTH`, and the
   runner holds its choice at that depth. A plan that buys Base

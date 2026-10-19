@@ -30,9 +30,11 @@ export const DEPTH_EXPERT_BUDGET: Record<ReviewDepth, number> = {
 };
 
 /**
- * The size thresholds. They are the same bands the diff-size
- * model routing uses (BOOP-309), so "small" and "medium" mean the
- * same thing to both features.
+ * The size thresholds. They are the depth's own: the diff-size
+ * model routing (BOOP-309) has its own bands, configured by the
+ * deployment, and the two tables are independent. They carry the
+ * same numbers today, and a deployment that retunes the routing
+ * table has to retune these too if it wants the two to agree.
  */
 export const SMALL_DIFF_FILES = 5;
 export const SMALL_DIFF_LINES = 200;

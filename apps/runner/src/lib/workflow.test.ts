@@ -6979,7 +6979,13 @@ test("the classify stage picks the review depth (BOOP-329)", async () => {
   const deps = recordingDeps();
   const state: any = {
     runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
-    selection: { range: "main...x", rangeResolved: true, decisions: [], reviewedPaths: ["src/app.ts"], excludedDecisions: [] },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/app.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [],
+    },
   };
   await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
     ctx,
@@ -6989,6 +6995,63 @@ test("the classify stage picks the review depth (BOOP-329)", async () => {
   );
   assert.equal(state.reviewDepth?.depth, "base");
   assert.equal(state.runStatsDraft.reviewDepth, "base");
+});
+
+test("an unmeasured change set gets no review depth (BOOP-329)", async () => {
+  // A tier is a decision about a change set somebody measured. A
+  // run with no diff shape and no changed paths has no
+  // measurement, and an unmeasured diff is not a small diff: it
+  // would be pinned at base and its panel cut to two lenses.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+  };
+  const deps = recordingDeps();
+  const state: any = { runStatsDraft: {} };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth, undefined);
+  assert.equal(state.runStatsDraft.reviewDepth, undefined);
+});
+
+test("an excluded risky path still raises the review depth (BOOP-329)", async () => {
+  // The risk floor reads every changed file, not only the ones the
+  // selector kept: a migration is often excluded from the review,
+  // and it is exactly the file that must raise the floor.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [
+        { path: "src/app.ts", willReview: true, reason: "review" },
+        { path: "db/migrations/0042.sql", willReview: false, reason: "unsupported_ext" },
+      ],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [{ path: "db/migrations/0042.sql", willReview: false, reason: "unsupported_ext" }],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "plus");
+  assert.match(state.reviewDepth?.reason ?? "", /risky path/);
 });
 
 test("a risky path raises the review depth (BOOP-329)", async () => {
@@ -7001,7 +7064,13 @@ test("a risky path raises the review depth (BOOP-329)", async () => {
   const deps = recordingDeps();
   const state: any = {
     runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
-    selection: { range: "main...x", rangeResolved: true, decisions: [], reviewedPaths: ["src/auth/session.ts"], excludedDecisions: [] },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/auth/session.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/auth/session.ts"],
+      excludedDecisions: [],
+    },
   };
   await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
     ctx,
@@ -7024,7 +7093,13 @@ test("the tenant's plan caps the review depth (BOOP-329)", async () => {
   const deps = recordingDeps();
   const state: any = {
     runStatsDraft: { diffFiles: 100, diffInsertions: 5000, diffDeletions: 100 },
-    selection: { range: "main...x", rangeResolved: true, decisions: [], reviewedPaths: ["src/app.ts"], excludedDecisions: [] },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/app.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [],
+    },
   };
   await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
     ctx,
