@@ -47,7 +47,6 @@ import {
   areasTouchingPath,
   postRiskArea,
   recordRunRiskAreas,
-  changedLineRanges,
 } from "./risk_areas.ts";
 
 const sent: Array<{ url: string; init: any }> = [];
