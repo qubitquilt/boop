@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, after as t_after } from "node:test";
 import assert from "node:assert/strict";
 
 import {
@@ -17,7 +17,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
-import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
+import { SKILL_NAMES, configureDispatchCeiling, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { renderChunkCoverage } from "./chunking.ts";
 import { pickModel } from "./agents_config.ts";
@@ -7112,6 +7112,12 @@ test("the tenant's plan caps the review depth (BOOP-329)", async () => {
 });
 
 test("the depth budget caps the dispatch panel (BOOP-329)", async () => {
+  // The complexity ceiling is module-level state: a ceiling left
+  // behind by another test would narrow the panel to the same two
+  // lenses, and the test would pass with the depth block deleted.
+  // Reset it, and assert the names that survive, not the count.
+  configureDispatchCeiling(null);
+  t_after(() => configureDispatchCeiling(null));
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -7133,5 +7139,38 @@ test("the depth budget caps the dispatch panel (BOOP-329)", async () => {
     } as never,
     state,
   );
-  assert.equal(dispatched.length, 2, "the base budget allows two lenses");
+  assert.deepEqual(dispatched, ["correctness", "api-design"], "the base budget keeps the first two lenses");
+});
+
+test("the depth budget never widens the panel past the quota (BOOP-329)", async () => {
+  configureDispatchCeiling(null);
+  t_after(() => configureDispatchCeiling(null));
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: {},
+  };
+  const deps = recordingDeps();
+  // The apex budget is six lenses, the tenant quota is three: the
+  // effective panel is the smaller of the two.
+  const state: any = { reviewDepth: { depth: "apex", reason: "test" } };
+  let dispatched: string[] = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness", "api-design", "readability", "test-quality", "error-handling", "regression-hunter"],
+      runExperts: async (names: string[]) => {
+        dispatched = names;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.deepEqual(
+    dispatched,
+    ["correctness", "api-design", "readability"],
+    "the tier quota caps the panel before the depth budget runs",
+  );
 });

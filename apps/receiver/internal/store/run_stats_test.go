@@ -178,6 +178,9 @@ func TestRunStats_ReviewDepthRoundTrip(t *testing.T) {
 		t.Fatalf("re-upsert: %v", err)
 	}
 	if second.ReviewDepth != nil {
-		t.Errorf("review_depth = %v, want NULL", *second.ReviewDepth)
+		// The pointer is printed, not dereferenced: dereferencing
+		// a nil pointer panics, and a test that panics does not
+		// report the regression it exists to catch.
+		t.Errorf("review_depth = %v, want NULL", second.ReviewDepth)
 	}
 }

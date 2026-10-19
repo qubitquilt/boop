@@ -3037,6 +3037,26 @@ func reviewMaxDepthForPlan(plan store.TenantPlan) string {
 	return string(store.PlanSpecFor(plan).MaxReviewDepth)
 }
 
+// reviewMaxDepthForTenant resolves the tenant's max depth, for the
+// paths that build a Job from a stored run rather than from a
+// webhook (the rerun path).
+//
+// A lookup failure resolves to base, the tight end of the ladder:
+// a cap that cannot be resolved must tighten the review, not lift
+// it. The same reasoning is why the runner treats an empty
+// BOOP_REVIEW_MAX_DEPTH as base rather than as "no cap".
+func (h *Handler) reviewMaxDepthForTenant(ctx context.Context, tenantID string) string {
+	if h.store == nil || tenantID == "" {
+		return string(store.ReviewDepthBase)
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("tenant lookup for the review depth failed; the depth is base", "tenant", tenantID, "err", err)
+		return string(store.ReviewDepthBase)
+	}
+	return reviewMaxDepthForPlan(tenant.Plan)
+}
+
 // checkDailyCapWith enforces the BOOP-21 daily cap
 // and pause-state. Returns the empty string when the
 // webhook should proceed, or a reason code when it

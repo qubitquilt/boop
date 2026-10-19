@@ -124,8 +124,29 @@ func DepthSpecFor(depth ReviewDepth) DepthSpec {
 
 // AllowsDepth reports whether the plan buys the depth. A plan buys
 // every depth up to its own.
+//
+// An unrecognized depth is not allowed by any plan. DepthSpecFor
+// resolves an unknown value to base, and comparing that against
+// the plan's rank would say "yes" for every plan — which would
+// disagree with the stats endpoint, where the same value is a
+// 400. The miss is checked before the compare, so the predicate
+// means what its name says.
 func (s PlanSpec) AllowsDepth(depth ReviewDepth) bool {
+	if !isKnownDepth(depth) {
+		return false
+	}
 	return DepthSpecFor(depth).Rank <= DepthSpecFor(s.MaxReviewDepth).Rank
+}
+
+// isKnownDepth reports whether the depth is one of the ladder's
+// rungs.
+func isKnownDepth(depth ReviewDepth) bool {
+	for _, spec := range depthLadder {
+		if spec.Depth == depth {
+			return true
+		}
+	}
+	return false
 }
 
 // ReviewDepths returns the depths the plan buys, shallowest first.

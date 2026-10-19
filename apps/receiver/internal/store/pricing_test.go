@@ -255,3 +255,19 @@ func TestDepthLadder_ReturnsACopy(t *testing.T) {
 		t.Error("the depth ladder must not be mutable through its return value")
 	}
 }
+
+// TestAllowsDepth_UnknownDepthIsNotAllowed pins the miss check:
+// an unrecognized depth is not something any plan buys. The
+// comparison alone would say "yes" for every plan, because
+// DepthSpecFor resolves the unknown value to base.
+func TestAllowsDepth_UnknownDepthIsNotAllowed(t *testing.T) {
+	for _, plan := range []TenantPlan{PlanSolo, PlanPowerSolo, PlanTeam, PlanEnterprise} {
+		spec := PlanSpecFor(plan)
+		if spec.AllowsDepth(ReviewDepth("apexx")) {
+			t.Errorf("%s: an unknown depth must not be allowed", plan)
+		}
+		if spec.AllowsDepth(ReviewDepth("")) {
+			t.Errorf("%s: an empty depth must not be allowed", plan)
+		}
+	}
+}

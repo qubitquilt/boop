@@ -2369,11 +2369,16 @@ function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
   const files = draft.diffFiles ?? 0;
   const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
   // A tier is a decision about a change set somebody measured. A
-  // run with no diff shape (the range was unknown) or no changed
-  // paths (the selector soft-failed) has no measurement to act on,
-  // and an unmeasured diff is not a small diff: it would be pinned
-  // at the shallowest tier and its panel cut to two lenses.
-  if ((files === 0 && changedLines === 0) || changedPaths.length === 0) {
+  // run with no diff shape at all (the range was unknown) has no
+  // measurement to act on, and an unmeasured diff is not a small
+  // diff: it would be pinned at the shallowest tier and its panel
+  // cut to two lenses.
+  //
+  // The changed paths are a separate matter. When the selector
+  // soft-failed, the size is still measured — the diff shape came
+  // from the fetch stage — so the tier is chosen from the size and
+  // only the risk floor is skipped. The reason says so.
+  if (files === 0 && changedLines === 0) {
     deps.log("classify", "review depth not selected: the change set was not measured", {
       files,
       changed_lines: changedLines,
@@ -2381,13 +2386,17 @@ function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
     });
     return;
   }
-  const riskyPath = changedPaths.find((p) => isRiskyPath(p));
+  const pathsKnown = changedPaths.length > 0;
+  const riskyPath = pathsKnown ? changedPaths.find((p) => isRiskyPath(p)) : undefined;
   const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
   const depth = capDepth(choice.depth, ctx.reviewMaxDepth ?? null);
+  const sizeReason = pathsKnown
+    ? choice.reason
+    : `${choice.reason}; the changed paths are unknown, so the risk floor did not apply`;
   const reason =
     depth === choice.depth
-      ? choice.reason
-      : `${choice.reason}; capped at ${depth} by the tenant's plan`;
+      ? sizeReason
+      : `${sizeReason}; capped at ${depth} by the tenant's plan`;
   state.reviewDepth = { depth, reason };
   state.runStatsDraft = { ...(state.runStatsDraft ?? {}), reviewDepth: depth };
   deps.log("classify", "review depth selected", {
@@ -2395,6 +2404,7 @@ function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
     files,
     changed_lines: changedLines,
     risky_path: riskyPath ?? null,
+    paths_known: pathsKnown,
     reason,
   });
 }

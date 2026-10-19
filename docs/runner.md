@@ -504,11 +504,14 @@ depth budget narrows it further.
   the two tables are independent. They carry the same numbers
   today, and a deployment that retunes the routing table has to
   retune these too if it wants the two to agree.
-- **A change set nobody measured gets no tier.** The tier needs
-  the diff shape and the changed paths. A run with neither — the
-  range was unknown, or the selector soft-failed — carries no tier,
-  so its panel is not cut on the strength of a measurement nobody
-  took.
+- **A change set nobody measured gets no tier.** The tier needs the
+  diff shape. A run with no diff shape at all — the range was
+  unknown — carries no tier, so its panel is not cut on the
+  strength of a measurement nobody took. The changed paths are a
+  separate matter: when the selector soft-failed, the size is
+  still measured (the diff shape came from the fetch stage), so
+  the tier is chosen from the size and only the **risk floor** is
+  skipped. The reason says which happened.
 - **Risk raises the floor.** A change set that touches
   authentication, credentials, a schema migration, a CI workflow
   or a key file is never reviewed at `base`, however small it is.
@@ -522,6 +525,11 @@ depth budget narrows it further.
   runner holds its choice at that depth. A plan that buys Base
   never runs an Apex review. The tiers and the plan mapping live in
   the receiver's pricing ladder (`internal/store/pricing.go`).
+  An absent or unrecognized `BOOP_REVIEW_MAX_DEPTH` caps at
+  **base**, not at "no cap": a cap that could not be read must
+  tighten the review, not lift it. The receiver resolves an unknown
+  depth the same way, and the rerun path resolves the tenant's plan
+  so a rerun carries the same cap as the review it repeats.
 
 The tier is chosen in the classify sub-stage — before the
 classification, because the signals are the size of the change set
