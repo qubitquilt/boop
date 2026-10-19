@@ -40,9 +40,8 @@ jobs:
   # start on a runner that won't run. The receiver picks the digest
   # up from the ConfigMap pin written by sync-image-digests, so
   # gating the build here is the load-bearing correctness check for
-  # the migration. bun is the hot path (matches Makefile test);
-  # node --test --experimental-strip-types is the parity run the
-  # acceptance criteria pins.
+  # the migration. The suite runs under Node 26 (the production
+  # runtime); Bun owns install, typecheck, and build.
   test:
     # QUB-136: run the test gate on every PR, including forks. A
     # fork PR cannot push to GHCR (the `push:` flag below gates on
@@ -62,21 +61,16 @@ jobs:
       - name: Install
         working-directory: apps/runner
         # `bun install --frozen-lockfile` reads bun.lock (Bun's
-        # native lockfile format) and refuses to mutate it. The
-        # install path produces the same `node_modules/` layout
-        # `npm ci` produces from package-lock.json, so
-        # `npm prune --production` in the Dockerfile still works.
-        # We commit both bun.lock (for the Bun-based install) and
-        # package-lock.json (for any npm-based consumer + tooling
-        # that reads it) — they're regenerated together via
-        # `bun install` so the resolved tree is identical.
+        # native lockfile format) and refuses to mutate it. It is
+        # the only lockfile this package ships; the install path
+        # produces the `node_modules/` layout `npm prune
+        # --production` in the Dockerfile expects.
         #
         # The setup-bun action's post-cache can restore a stale
         # `node_modules/` from a prior run that doesn't match the
         # current lockfile (e.g. `gpt-tokenizer` swapped its ESM
         # entry between minor versions), which then surfaces as
-        # `ERR_UNSUPPORTED_ESM_URL_SCHEME` in the `node
-        # --test --experimental-strip-types` parity run below.
+        # `ERR_UNSUPPORTED_ESM_URL_SCHEME` in the test run below.
         # `rm -rf node_modules` before install forces a clean
         # resolve so the cache hit cannot leave a stale tree.
         run: rm -rf node_modules && bun install --frozen-lockfile
@@ -86,15 +80,11 @@ jobs:
       - name: Build
         working-directory: apps/runner
         run: bun run build
-      - name: Test (bun)
-        working-directory: apps/runner
-        run: bun test
       - name: Test (node --test --experimental-strip-types)
         working-directory: apps/runner
-        # Parity run on node 26 — the production runtime. If the
-        # two diverge, a future refactor that depends on bun-only
-        # behavior surfaces here before it lands in :stable.
-        run: npm run test:node
+        # The suite uses node:test and runs on node 26, the
+        # production runtime. Bun owns install/typecheck/build.
+        run: npm test
 
   build:
     needs: test

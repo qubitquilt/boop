@@ -160,9 +160,9 @@ async function findBundles(root: string, args: Args): Promise<BundleRef[]> {
 // runner-local copy is checked first so the harness still works in a tree
 // where the ConfigMap source has not been updated. Three levels up from
 // apps/runner/scripts is the repo root.
-const REPO_ROOT = path.join(import.meta.dir, "..", "..", "..");
+const REPO_ROOT = path.join(import.meta.dirname, "..", "..", "..");
 const RUBRIC_PATHS = [
-  path.join(import.meta.dir, "..", "src", "lib", "retro", "rubric.md"),
+  path.join(import.meta.dirname, "..", "src", "lib", "retro", "rubric.md"),
   path.join(
     REPO_ROOT,
     "apps",

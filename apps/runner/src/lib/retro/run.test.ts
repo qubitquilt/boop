@@ -5,7 +5,7 @@
 // and an asymmetry is exactly the kind of thing that quietly collapses into
 // "everything fails" or "nothing fails" unless it is asserted directly.
 
-import { describe, test } from "bun:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { runRetroMode } from "./run.ts";

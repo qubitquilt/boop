@@ -430,13 +430,13 @@ apps/runner/
 ├── rtk/
 │   ├── config.toml                 # rtk runtime config (baked into the image)
 │   └── filters.toml                # boop custom filter (trusted at build time)
-├── package.json                    # @octokit/rest, @openrouter/agent 0.11.0, zod 4.4.3 (pinned, deduped with @openrouter/agent), gpt-tokenizer ^4.0.0, jsonwebtoken
+├── package.json                    # @octokit/rest, @openrouter/agent 0.11.0, zod 4.6.7 (pinned, deduped with @openrouter/agent), gpt-tokenizer ^4.1.0, jsonwebtoken
 ├── tsconfig.json                   # strict + noUncheckedIndexedAccess + allowImportingTsExtensions
 ├── Dockerfile                      # 5-stage build (rtk 0.44.2, node 26.12.0, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
-└── Makefile                        # install / typecheck / build / test / test-node / docker
+└── Makefile                        # install / typecheck / build / test / docker
 ```
 
-The suite holds 45 `*.test.ts` files — 36 under `src/`, 9 under
+The suite holds 79 `*.test.ts` files — 69 under `src/`, 10 under
 `scripts/` (see [Tests](#tests)). One sibling test per module is
 the pattern, with two known gaps: `src/lib/prompt_parts.ts` and
 `src/lib/slots.ts` have no sibling test yet (their coverage is
@@ -450,10 +450,9 @@ QUB-136: every `.mjs` is now `.ts`. `tsc` compiles `src/` to
 devDeps for the `tsc` compile, then runs `npm prune
 --production` so the runtime `node_modules` does not carry
 the `typescript` / `@types/*` binaries on PATH. The local dev
-loop runs end-to-end under `bun` (`bun install`, `bun x tsc`,
-`bun test`); the only `node` invocation is the production-
-runtime parity check (`make test-node`, which runs
-`node --test --experimental-strip-types` on the same source).
+loop runs under `bun` for install/typecheck/build (`bun install`,
+`bun x tsc`); the test suite runs under Node 26, the production
+runtime (`make test`).
 `src/types.ts` is the shared contract — State, Deps, Ctx,
 Overrides, and Stage<Id> are the one place every stage + lib
 function reads; adding a new field there pushes the contract
@@ -465,11 +464,11 @@ into the type-checker.
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@octokit/rest`            | GitHub API: post/edit comments, post inline review comments, react.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `@openrouter/agent` 0.11.0 | In-process OpenRouter Responses API via `callModel`. The runner drives the agent loop, auto-executes a tool set (`run_command`, `read_file`, `git_diff`) for the experts + narrator, and pins a bounded step count + the 25-min wall-clock timer so tool loops cannot eat the Job's 30-min ceiling. The walkthrough is tool-enabled too when `BOOP_TOOLS_ENABLED≠0` (10-min timeout; a 60s no-tools single-shot otherwise). The STE polisher is single-shot (no tools); the runner's adaptive loop is the iteration mechanic. |
-| `zod` 4.4.3                | Pinned; deduped with the copy `@openrouter/agent` already requires. Request-shape validation for the tool schemas (`lib/tools.ts`).                                                                                                                                                                                                                                                                                                                                                                                           |
+| `zod` 4.6.7                | Pinned; deduped with the copy `@openrouter/agent` already requires. Request-shape validation for the tool schemas (`lib/tools.ts`).                                                                                                                                                                                                                                                                                                                                                                                           |
 | `gpt-tokenizer`            | BPE prompt-token estimates logged per call (`openrouter/tokens.ts`, o200k_base) so an operator can triage an oversized prompt pre-flight.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `jsonwebtoken`             | Mint the App JWT for installation-token exchange.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-Node 26 required (the runner image's runtime; `make test-node` parity-runs against it).
+Node 26 required (the runner image's runtime; `make test` runs against it).
 
 ## Environment
 
@@ -1495,21 +1494,18 @@ both sides pin this.
 cd apps/runner
 make typecheck                         # tsc --noEmit
 make build                             # tsc (writes dist/index.js)
-make test                              # bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts
-make test-node                         # node --test --experimental-strip-types (parity)
+make test                              # node --test --experimental-strip-types (all tests)
 ```
 
-`package.json`'s `test` / `test:node` scripts add
-`scripts/*.test.ts` on top of the Makefile globs. `make test` runs
-the local test loop under Bun. The production runner image still
-uses Node 26; this is a local-iteration
-acceleration. `make test-node` runs the same suite under
-`node --test --experimental-strip-types` so a divergence between
-the two runtimes surfaces in CI before it surfaces in production
-(node 26 strips the type annotations and runs the same source).
-See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun).
+`package.json`'s `test` script runs the whole suite:
+`src/*.test.ts`, `src/lib/*.test.ts`, `src/lib/**/*.test.ts`, and
+`scripts/*.test.ts`. Every test uses `node:test`; `make test` runs
+under Node 26, the production runtime. Bun remains the
+install/typecheck/build tool.
+See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun)
+for the Bun rationale.
 
-Tests are granular — 45 `*.test.ts` files (36 under `src/`, 9 under
+Tests are granular — 79 `*.test.ts` files (69 under `src/`, 10 under
 `scripts/`), one per module under `src/lib/` except `prompt_parts.ts`
 and `slots.ts`, which have no sibling test yet. Beyond the
 long-standing `config` / `log` /
@@ -1622,7 +1618,7 @@ pins and the bom.json entries, then set
 `platforms: linux/amd64,linux/arm64`.
 
 The build stage runs `bun install --frozen-lockfile` (the
-`package-lock.json` + `bun.lock` pair is the pin contract), then
+`bun.lock` file is the pin contract), then
 `bun x tsc`, then `npm prune --production --ignore-scripts` — the
 prune strips devDeps and skips the `@openrouter/sdk` postinstall
 (a non-blocking type-staleness check), so the runtime image never

@@ -32,7 +32,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { PR_TYPE_DEFAULT_POOLS } from "../src/lib/experts/pr_type_pools.ts";
 
-const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
+const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 const SKILL_DIR = join(
   REPO_ROOT,
   "apps",

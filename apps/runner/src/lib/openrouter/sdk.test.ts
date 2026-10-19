@@ -3,7 +3,7 @@
 // Lives in apps/runner/src/lib/openrouter/ to colocate with
 // the helper itself.
 
-import { test } from "bun:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {

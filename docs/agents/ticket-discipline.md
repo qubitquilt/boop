@@ -144,7 +144,7 @@ The exit criterion is where the two documents meet. Write it as:
    [validation matrix](./change-discipline.md#validation-matrix),
    not invented: "pinned by the existing suite
    (`summary_reconcile.test.ts`, `workflow.test.ts`)" or
-   "`pnpm --filter boop-runner test` plus `make -C apps/receiver
+   "`make -C apps/runner test` plus `make -C apps/receiver
 api-drift`".
 
 A ticket whose exit criterion says only "done when implemented" is
