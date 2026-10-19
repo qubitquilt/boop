@@ -18,6 +18,7 @@ import {
   applyIgnoredSignal,
   classifyPriorFindings,
   isHardFinding,
+  NEVER_SUPPRESS_LENSES,
   readPriorFindingsFromMetaDir,
 } from "./prior_findings.ts";
 
@@ -453,7 +454,7 @@ test("applyIgnoredSignal caps a suppressed lens at optional", () => {
     finding({ id: "F3", severity: "info" }),
   ];
   const changed = applyIgnoredSignal(findings as never, [
-    { lens: "naming-clarity", addressed: 0, ignored: 4 },
+    { lens: "naming-clarity", addressed: 0, ignored: 4, suppressed: true },
   ]);
   // blocking is a hard category and stays blocking; only the
   // follow-up is capped.
@@ -469,8 +470,8 @@ test("applyIgnoredSignal never touches a hard category", () => {
     finding({ id: "F2", severity: "follow-up", title: "leaks memory", body: "a memory leak" }),
   ];
   const changed = applyIgnoredSignal(findings as never, [
-    { lens: "security", addressed: 0, ignored: 20 },
-    { lens: "naming-clarity", addressed: 0, ignored: 20 },
+    { lens: "security", addressed: 0, ignored: 20, suppressed: true },
+    { lens: "naming-clarity", addressed: 0, ignored: 20, suppressed: true },
   ]);
   assert.equal(changed, 0);
   assert.equal(findings[0].severity, "follow-up");
@@ -490,10 +491,54 @@ test("applyIgnoredSignal ignores other lenses and explicit non-suppression", () 
   assert.equal(findings[1].severity, "follow-up");
 });
 
-test("isHardFinding mirrors the receiver's never-suppress list", () => {
-  assert.equal(isHardFinding(finding({ expert: "unhandled-failures" })), true);
+test("isHardFinding mirrors every entry in the never-suppress list", () => {
+  for (const lens of NEVER_SUPPRESS_LENSES) {
+    assert.equal(
+      isHardFinding(finding({ expert: lens })),
+      true,
+      `${lens} must be a hard category`,
+    );
+  }
   assert.equal(isHardFinding(finding({ severity: "blocking" })), true);
   assert.equal(isHardFinding(finding({ title: "nil pointer deref" })), true);
   assert.equal(isHardFinding(finding({ body: "this can panic" })), true);
   assert.equal(isHardFinding(finding()), false);
+});
+
+test("priorFindingsSubStage applies the addressed signal before the first-review early return", async () => {
+  const { priorFindingsSubStage } = await import("./workflow.ts");
+  const state = {
+    findings: [finding({ id: "F1", expert: "naming-clarity", severity: "follow-up" })],
+  } as never;
+  const deps = {
+    dashboardUrl: "http://receiver",
+    dashboardToken: "tok",
+    fetchImpl: async () => ({
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          suppressed: [
+            { lens: "naming-clarity", addressed: 1, ignored: 4, suppressed: true },
+          ],
+        }),
+    }),
+    log: () => {},
+    errlog: () => {},
+  } as never;
+  await priorFindingsSubStage(
+    {
+      reviewNumber: 1,
+      prHeadSha: CURRENT_HEAD_SHA,
+      prNumber: 1,
+      prOwner: "a",
+      prRepo: "b",
+      dashboardUrl: "http://receiver",
+      dashboardToken: "tok",
+      jobName: "boop-a-b-1-aaaaaaa",
+    } as never,
+    deps,
+    {} as never,
+    state,
+  );
+  assert.equal(state.findings[0].severity, "optional");
 });

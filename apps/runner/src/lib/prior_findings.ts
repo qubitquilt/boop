@@ -126,8 +126,11 @@ export function applyIgnoredSignal(
 ): number {
   if (!Array.isArray(findings) || findings.length === 0) return 0;
   const suppressed = new Set(
+    // Only an explicit true suppresses. An older or partial wire
+    // shape that drops the field must not silently downgrade a lens;
+    // the receiver sends true on every row the aggregate returns.
     (signals ?? [])
-      .filter((s) => s && s.suppressed !== false && typeof s.lens === "string")
+      .filter((s) => s && s.suppressed === true && typeof s.lens === "string")
       .map((s) => s.lens.toLowerCase()),
   );
   if (suppressed.size === 0) return 0;

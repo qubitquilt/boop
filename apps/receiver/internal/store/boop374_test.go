@@ -78,11 +78,13 @@ func TestBOOP374_TransitionsDriveState(t *testing.T) {
 		t.Errorf("not-verifiable mutated state: %+v", got)
 	}
 
-	// A still-open verdict on an already-open row: no transition
-	// (state <> 'open' guard), no bump.
+	// A still-open verdict on an already-open row is not a state
+	// transition, so resolve_attempts stays put. BOOP-318 still records
+	// the ignore: that is the evidence the addressed-detection loop
+	// aggregates.
 	record("run-2", "f-so", PriorStatusStillOpen)
-	if got, _ = s.GetPRFinding(ctx, "acme", "acme", "boop", 7, fp); got.State != PRFindingOpen || got.ResolveAttempts != 0 {
-		t.Errorf("still-open on open row mutated state: %+v", got)
+	if got, _ = s.GetPRFinding(ctx, "acme", "acme", "boop", 7, fp); got.State != PRFindingOpen || got.ResolveAttempts != 0 || got.IgnoredCount != 1 {
+		t.Errorf("still-open on open row: %+v", got)
 	}
 
 	// A fixed verdict resolves, stamps the anchors, and bumps.
@@ -96,6 +98,9 @@ func TestBOOP374_TransitionsDriveState(t *testing.T) {
 	}
 	if got.ResolveAttempts != 1 {
 		t.Errorf("resolve_attempts = %d, want 1", got.ResolveAttempts)
+	}
+	if got.AddressedCount != 1 {
+		t.Errorf("addressed_count = %d, want 1", got.AddressedCount)
 	}
 
 	// The same run re-posting the same classification is a no-op:
@@ -113,6 +118,9 @@ func TestBOOP374_TransitionsDriveState(t *testing.T) {
 	}
 	if got.ResolveAttempts != 2 {
 		t.Errorf("reopen attempts = %d, want 2", got.ResolveAttempts)
+	}
+	if got.IgnoredCount != 2 {
+		t.Errorf("ignored_count = %d, want 2 (both still-open verdicts)", got.IgnoredCount)
 	}
 }
 

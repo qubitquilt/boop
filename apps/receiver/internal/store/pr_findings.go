@@ -294,7 +294,7 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 				rationale        = $11,
 				last_seen_run_id = $12,
 				last_seen_at     = $13,
-				hard_category    = $14
+				hard_category    = pr_findings.hard_category OR $14
 			WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 			  AND finding_key = $5
 		`,
@@ -328,7 +328,9 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 			rationale        = excluded.rationale,
 			last_seen_run_id = excluded.last_seen_run_id,
 			last_seen_at     = excluded.last_seen_at,
-			hard_category    = excluded.hard_category
+			-- A reworded re-report must not rescind protection. Once a
+			-- row is hard, it stays hard.
+			hard_category    = pr_findings.hard_category OR excluded.hard_category
 	`,
 		f.TenantID, f.Owner, f.Repo, f.PRNumber, f.Fingerprint, nullString(f.FindingKey),
 		f.Lens, f.Severity, nullString(f.Path), nullInt64Ptr(zeroToNilInt64(f.Line)),

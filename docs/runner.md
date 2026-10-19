@@ -237,9 +237,11 @@ Three pieces shape the multi-expert dispatch:
   nil-pointer, panic, and data-loss vocabulary) are never
   touched. The signal is tenant-scoped and fail-soft: an old
   receiver (404), a dashboard-less local run, or any error
-  yields an empty list and changes nothing. The receiver's
-  `store.IsHardFindingCategory` and the runner's `isHardFinding`
-  are mirrored lists; change them together.
+  yields an empty list and changes nothing. Meta-review and the
+  adversary pass can merge or re-raise a finding, so the narrate
+  stage re-applies the cap before the findings are fixed. The
+  receiver's `store.IsHardFindingCategory` and the runner's
+  `isHardFinding` are mirrored lists; change them together.
 
 ### Deterministic file selection (BOOP-297)
 

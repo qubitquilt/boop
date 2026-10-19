@@ -190,3 +190,58 @@ func TestBOOP318_HardCategoryPredicate(t *testing.T) {
 		})
 	}
 }
+
+func TestBOOP318_UpsertStampsHardCategoryAndNeverRescindsIt(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedBOOP318Run(t, s, "boop-acme-boop-7-hard", "acme")
+
+	hard, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: PRFindingFingerprint("security", "a.ts", 1, "x"),
+		Lens:        "security", Severity: "optional", Path: "a.ts", Line: 1,
+		Headline: "x", Rationale: "x",
+	})
+	if err != nil {
+		t.Fatalf("upsert hard: %v", err)
+	}
+	if !hard.HardCategory {
+		t.Fatalf("a security-lens row must be stamped hard")
+	}
+
+	soft, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: PRFindingFingerprint("naming-clarity", "a.ts", 2, "y"),
+		Lens:        "naming-clarity", Severity: "optional", Path: "a.ts", Line: 2,
+		Headline: "rename it", Rationale: "the name hides the unit",
+	})
+	if err != nil {
+		t.Fatalf("upsert soft: %v", err)
+	}
+	if soft.HardCategory {
+		t.Fatalf("an ordinary style row must not be stamped hard")
+	}
+
+	// A keyed re-report with rewording softens nothing: once hard, the
+	// conflict clause keeps it hard.
+	keyed := PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: PRFindingFingerprint("security", "b.ts", 3, "z"),
+		FindingKey:  "k2:hard-stays-hard",
+		Lens:        "security", Severity: "optional", Path: "b.ts", Line: 3,
+		Headline: "security issue", Rationale: "x",
+	}
+	if _, err := s.UpsertPRFinding(ctx, keyed); err != nil {
+		t.Fatalf("upsert keyed hard: %v", err)
+	}
+	keyed.Lens = "naming-clarity"
+	keyed.Headline = "rename it"
+	keyed.Rationale = "the name hides the unit"
+	got, err := s.UpsertPRFinding(ctx, keyed)
+	if err != nil {
+		t.Fatalf("upsert keyed reword: %v", err)
+	}
+	if !got.HardCategory {
+		t.Fatalf("a reworded re-report rescinded hard_category")
+	}
+}

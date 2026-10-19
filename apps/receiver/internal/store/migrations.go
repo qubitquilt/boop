@@ -2751,13 +2751,37 @@ func migrateV39(ctx context.Context, tx *sql.Tx) error {
 // addressed_count; still-open bumps ignored_count. The aggregate is per
 // (tenant, lens): a type the team repeatedly leaves unaddressed is
 // deprioritized in later reviews, unless hard_category marks it as
-// security / crash / data-loss. Existing rows start at zero and false —
-// the next classifications fill them in.
+// security / crash / data-loss. Existing rows start at zero; the
+// migration backfills hard_category for rows the current predicate
+// already recognizes, and the next classifications fill the counters.
 func migrateV40(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v40")
 	m.addColumn("pr_findings", "addressed_count", "BIGINT NOT NULL DEFAULT 0")
 	m.addColumn("pr_findings", "ignored_count", "BIGINT NOT NULL DEFAULT 0")
 	m.addColumn("pr_findings", "hard_category", "BOOLEAN NOT NULL DEFAULT false")
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_tenant_lens ON pr_findings(tenant_id, lens)`)
-	return m.migrationError()
+	if err := m.migrationError(); err != nil {
+		return err
+	}
+	// Backfill legacy rows. The column defaults to false, so without
+	// this pass a security row that predates BOOP-318 would start
+	// feeding the suppression aggregate. The predicate is the SQL
+	// snapshot of IsHardFindingCategory at the moment this migration
+	// landed; later predicate changes apply to new rows through the
+	// upsert, and the conflict clause never rescinds a true.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE pr_findings SET hard_category = true
+		WHERE hard_category = false AND (
+			LOWER(severity) = 'blocking'
+			OR LOWER(lens) IN (
+				'security', 'unhandled-failures', 'error-categorization',
+				'recovery-resilience', 'threading-cancellation', 'silent-fallbacks'
+			)
+			OR headline ~* '(security|vulnerab|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)'
+			OR rationale ~* '(security|vulnerab|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)'
+		)
+	`); err != nil {
+		return fmt.Errorf("migration v40: backfill hard_category: %w", err)
+	}
+	return nil
 }

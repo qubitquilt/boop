@@ -2248,6 +2248,7 @@ export async function priorFindingsSubStage(
   // including the first, because the habit spans PRs.
   const addressedSignal = await fetchAddressedSignal(ctx, deps);
   if (addressedSignal.length > 0) {
+    state.addressedSignal = addressedSignal;
     const changed = applyIgnoredSignal(state.findings ?? [], addressedSignal);
     deps.log("prior-findings", "applied addressed-detection signal", {
       suppressedLenses: addressedSignal.map((s) => s.lens),
@@ -2760,6 +2761,17 @@ function applyDegradedReviewPresentation(
 }
 
 async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-318: meta-review and the adversary pass run after the
+  // prior-findings stage and can merge or re-raise a finding. Re-apply
+  // the cap here, the last point before the findings are fixed.
+  if (state.addressedSignal && state.addressedSignal.length > 0) {
+    const changed = applyIgnoredSignal(state.findings ?? [], state.addressedSignal);
+    if (changed > 0) {
+      deps.log("narrate", "re-applied addressed signal after adversary", {
+        deprioritized: changed,
+      });
+    }
+  }
   const findings = state.findings || [];
   const walkthrough = state.walkthrough || "";
   const walkthroughIsPlaceholder = walkthrough.startsWith(
