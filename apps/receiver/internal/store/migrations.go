@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 42
+const currentSchemaVersion = 43
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1084,6 +1084,15 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 42: %w", err)
 		}
 		v = 42
+	}
+	// BOOP-370: the durable state has to record a stage that is
+	// still in flight, because the retry budget belongs to a stage
+	// that has not passed yet.
+	if v < 43 {
+		if err := applyBlock(ctx, db, 43, "migrateV43", migrateV43); err != nil {
+			return fmt.Errorf("migration 43: %w", err)
+		}
+		v = 43
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2866,11 +2875,31 @@ func migrateV42(ctx context.Context, tx *sql.Tx) error {
 		run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 		scope      TEXT NOT NULL DEFAULT '',
 		stage      TEXT NOT NULL,
-		status     TEXT NOT NULL DEFAULT 'passed' CHECK (status IN ('passed', 'failed')),
+		status     TEXT NOT NULL DEFAULT 'passed'
+		           CONSTRAINT run_stage_state_status_check CHECK (status IN ('passed', 'failed')),
 		attempts   INTEGER NOT NULL DEFAULT 0,
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 		PRIMARY KEY (run_id, scope, stage)
 	)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_stage_state_run ON run_stage_state(run_id)`)
+	return m.migrationError()
+}
+
+// migrateV43 (BOOP-370) widens the stage state's status vocabulary.
+//
+// The status column said "passed" or "failed", which is right for a
+// stage that finished. A stage that is still in flight has spent
+// part of its retry budget, and that budget is the thing BOOP-373
+// reads — so the state has to be able to carry a count for a stage
+// that has not passed yet. "running" is that third answer.
+//
+// The constraint is replaced rather than widened in place: Postgres
+// has no ALTER CONSTRAINT for a CHECK, so the old one is dropped and
+// the new one is added under the same name. The name is explicit in
+// migration v42 so the drop cannot miss.
+func migrateV43(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v43")
+	m.exec(`ALTER TABLE run_stage_state DROP CONSTRAINT IF EXISTS run_stage_state_status_check`)
+	m.exec(`ALTER TABLE run_stage_state ADD CONSTRAINT run_stage_state_status_check CHECK (status IN ('passed', 'failed', 'running'))`)
 	return m.migrationError()
 }

@@ -23,15 +23,14 @@
 // be reached — the store is the source of truth, the comment is the
 // fallback. The contract is in docs/workflow-contract.md (clause C4).
 
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Ctx, Deps, FetchLike } from "../types.ts";
+import { postWithRetry, runUrl } from "./dashboard.ts";
 
-// The read and the write are on the critical path of a review, so
-// they are bounded the same way the other receiver calls are: a
-// short timeout, a few attempts, and no unbounded wait.
-const STATE_TIMEOUT_MS = 5000;
-const STATE_WRITE_ATTEMPTS = 3;
-const STATE_READ_ATTEMPTS = 2;
+// The read is on the critical path of a review, so it is bounded the
+// same way the other receiver reads are: a short timeout, a couple of
+// attempts, and no unbounded wait.
+const READ_TIMEOUT_MS = 5000;
+const READ_ATTEMPTS = 2;
 
 /**
  * DurableStageState is the runner's view of the durable state.
@@ -70,11 +69,6 @@ export function stageKey(scope: string, stage: string): string {
   return scope ? `${scope}/${stage}` : stage;
 }
 
-function stateUrl(ctx: Ctx, suffix: string): string {
-  const name = ctx.jobName || "";
-  return `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(name)}/${suffix}`;
-}
-
 /**
  * fetchDurableStageState reads the durable state of this run.
  *
@@ -89,14 +83,14 @@ export async function fetchDurableStageState(
   ctx: Ctx,
   deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
 ): Promise<DurableStageState | null> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) {
     return null;
   }
-  const url = stateUrl(ctx, "stage-state");
-  for (let attempt = 0; attempt < STATE_READ_ATTEMPTS; attempt++) {
+  const url = runUrl(ctx, "stage-state");
+  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
     try {
       const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), STATE_TIMEOUT_MS);
+      const timer = setTimeout(() => ac.abort(), READ_TIMEOUT_MS);
       const res = await (deps.fetchImpl as FetchLike)(url, {
         method: "GET",
         headers: {
@@ -131,9 +125,6 @@ export async function fetchDurableStageState(
         err: String(err instanceof Error ? err.message : err),
         attempt,
       });
-    }
-    if (attempt < STATE_READ_ATTEMPTS - 1) {
-      await sleep(200 * (attempt + 1));
     }
   }
   return null;
@@ -180,17 +171,17 @@ function parseStateResponse(text: string): DurableStageState | null {
  * A failed write is logged and reported as false, never thrown. The
  * review must not fail because a state write did not land — the
  * status-comment mirror still carries the state, and the next stage's
- * write carries it again.
+ * write carries it again. The caller treats a false return as "the
+ * store is not holding the state" and falls back to the comment.
  */
 export async function persistDurableStageState(
   ctx: Ctx,
   deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
   state: DurableStageState,
 ): Promise<boolean> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) {
     return false;
   }
-  const url = stateUrl(ctx, "stage-state");
   const body = JSON.stringify({
     passed: state.passed || [],
     sub: state.sub || {},
@@ -198,45 +189,14 @@ export async function persistDurableStageState(
       ? { attempts: state.attempts }
       : {}),
   });
-  for (let attempt = 0; attempt < STATE_WRITE_ATTEMPTS; attempt++) {
-    try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), STATE_TIMEOUT_MS);
-      const res = await (deps.fetchImpl as FetchLike)(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-BOOP-Runner-Token": ctx.dashboardToken,
-        },
-        body,
-        signal: ac.signal,
-      });
-      clearTimeout(timer);
-      if (res.status >= 200 && res.status < 300) return true;
-      if (res.status === 401) {
-        (deps.errlog || deps.log)(
-          "state",
-          "durable state write rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret",
-          { url, status: res.status },
-        );
-        return false;
-      }
-      (deps.errlog || deps.log)("state", "durable state write failed", {
-        url,
-        status: res.status,
-        attempt,
-      });
-    } catch (err) {
-      (deps.errlog || deps.log)("state", "durable state write error", {
-        url,
-        err: String(err instanceof Error ? err.message : err),
-        attempt,
-      });
-    }
-    if (attempt < STATE_WRITE_ATTEMPTS - 1) {
-      await sleep(200 * (attempt + 1));
-    }
-  }
-  (deps.errlog || deps.log)("state", "durable state write exhausted retries", { url });
-  return false;
+  // A 202 means the receiver has not persisted the run row yet, so
+  // the write did not land. It must not count as a committed write.
+  return postWithRetry(
+    runUrl(ctx, "stage-state"),
+    body,
+    ctx.dashboardToken,
+    deps,
+    "state",
+    { acceptedIsSuccess: false },
+  );
 }

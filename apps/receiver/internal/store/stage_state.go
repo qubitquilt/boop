@@ -33,7 +33,18 @@ const (
 	// StageStateFailed means the stage exhausted its retry budget
 	// or its gate rejected the result.
 	StageStateFailed = "failed"
+	// StageStateRunning means the stage is in flight. It carries the
+	// attempt count of a stage that has not passed yet, which is the
+	// retry budget a pod death must not reset (BOOP-373).
+	StageStateRunning = "running"
 )
+
+// validStageStatus reports whether a status is one of the three
+// answers the vocabulary has: the stage passed, the stage failed, or
+// the stage is still running.
+func validStageStatus(status string) bool {
+	return status == StageStatePassed || status == StageStateFailed || status == StageStateRunning
+}
 
 // RunStageState is one row in the run_stage_state table — the
 // durable state of one stage of one run.
@@ -81,7 +92,7 @@ func (s *Store) UpsertRunStageState(ctx context.Context, runID string, upd Stage
 	if status == "" {
 		status = StageStatePassed
 	}
-	if status != StageStatePassed && status != StageStateFailed {
+	if !validStageStatus(status) {
 		return RunStageState{}, fmt.Errorf("store: UpsertRunStageState: unknown status %q", status)
 	}
 	now := time.Now().UTC()
@@ -138,7 +149,7 @@ func (s *Store) UpsertRunStageStates(ctx context.Context, runID string, upds []S
 		if status == "" {
 			status = StageStatePassed
 		}
-		if status != StageStatePassed && status != StageStateFailed {
+		if !validStageStatus(status) {
 			return fmt.Errorf("store: UpsertRunStageStates: unknown status %q", status)
 		}
 		var attempts any

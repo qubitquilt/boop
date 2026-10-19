@@ -555,10 +555,31 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   // somewhere. A durable read already did it, so the status comment
   // is only read when the store could not be reached.
   let stateInitialized = durableState !== null;
+  // The durable store is only usable while it answers. A write that
+  // did not land means the store is not holding the state, so the
+  // comment becomes the source of truth again: a pod that dies then
+  // resumes from the mirror instead of repeating every stage.
+  let durableUsable = durableState !== null;
   const onStagePassed = async (_stageId: string): Promise<void> => {
     const octokit = deps.getOctokit();
     const liveCtx = deps.currentCtx();
-    if (!stateInitialized) {
+    // The durable write comes first: it is the source of truth, and
+    // a pod death must not lose a stage that already passed.
+    const written = await persistDurableStageState(liveCtx, deps, {
+      passed: state.passed || [],
+      sub: state.sub || {},
+      attempts: state.stageAttempts || {},
+    });
+    if (!written) {
+      // The store is not holding the state. The comment is the
+      // mirror, and it becomes the source of truth: a pod that dies
+      // resumes from it instead of repeating every stage.
+      if (durableUsable) {
+        log.log("state", "durable store write did not land; the status comment is the source of truth");
+      }
+      durableUsable = false;
+    }
+    if (!stateInitialized || !durableUsable) {
       if (octokit && liveCtx.statusCommentId) {
         const prior = await readWorkflowState(octokit, liveCtx, {
           log: deps.log,
@@ -590,14 +611,8 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       }
       stateInitialized = true;
     }
-    // The durable write comes first: it is the source of truth, and
-    // a pod death must not lose a stage that already passed. The
-    // status comment is written after it, as the mirror.
-    await persistDurableStageState(liveCtx, deps, {
-      passed: state.passed || [],
-      sub: state.sub || {},
-      attempts: state.stageAttempts || {},
-    });
+    // The status comment is written after the durable state, as the
+    // mirror.
     if (!octokit || !liveCtx.statusCommentId) return;
     await writeWorkflowState(
       octokit,

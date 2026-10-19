@@ -600,7 +600,12 @@ reads back on start. The status comment stays the user-visible
 mirror and the fallback: the runner reads the durable store first,
 and only reads the comment when the store cannot be reached. A pod
 death between two stages therefore costs the run the stage that was
-in flight, not every stage that already passed. The contract is
+in flight, not every stage that already passed.
+
+The store is only the source of truth while it answers. A write that
+does not land — the receiver's 202, a 5xx, a dropped connection —
+switches the run back to the comment, and the next pod resumes from
+the mirror instead of repeating every stage. The contract is
 [workflow-contract.md](./workflow-contract.md) (clause C4).
 
 **BOOP-135: the analysis-conditions POST.** One

@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -104,12 +105,21 @@ func (h *Handler) RecordStageState(w http.ResponseWriter, r *http.Request) {
 // stageStateUpdates turns the wire body into the store's update
 // list. The passed stages become 'passed' rows; a stage the map
 // names carries its attempt count.
+//
+// A count for a stage that is not in the passed list is a stage that
+// is still in flight: its budget belongs to a stage that has not
+// passed yet, and dropping it would reset that budget. Such a stage
+// becomes a 'running' row — it is not a passed stage, so the runner
+// does not treat it as one.
 func stageStateUpdates(body stageStateRequest) []store.StageStateUpdate {
 	updates := make([]store.StageStateUpdate, 0, len(body.Passed))
+	covered := make(map[string]bool, len(body.Passed))
 	for _, stage := range body.Passed {
 		if stage == "" {
 			continue
 		}
+		key := stage
+		covered[key] = true
 		updates = append(updates, store.StageStateUpdate{
 			Stage:    stage,
 			Status:   store.StageStatePassed,
@@ -121,15 +131,43 @@ func stageStateUpdates(body stageStateRequest) []store.StageStateUpdate {
 			if stage == "" {
 				continue
 			}
+			key := scope + "/" + stage
+			covered[key] = true
 			updates = append(updates, store.StageStateUpdate{
 				Scope:    scope,
 				Stage:    stage,
 				Status:   store.StageStatePassed,
-				Attempts: attemptPtr(body.Attempts, scope+"/"+stage),
+				Attempts: attemptPtr(body.Attempts, key),
 			})
 		}
 	}
+	for key, count := range body.Attempts {
+		if covered[key] {
+			continue
+		}
+		scope, stage := splitStageKey(key)
+		if stage == "" {
+			continue
+		}
+		attempts := count
+		updates = append(updates, store.StageStateUpdate{
+			Scope:    scope,
+			Stage:    stage,
+			Status:   store.StageStateRunning,
+			Attempts: &attempts,
+		})
+	}
 	return updates
+}
+
+// splitStageKey splits an attempts key into its scope and stage: a
+// macro stage is addressed by its bare id, a sub-stage by
+// "macro/stage".
+func splitStageKey(key string) (string, string) {
+	if i := strings.Index(key, "/"); i >= 0 {
+		return key[:i], key[i+1:]
+	}
+	return "", key
 }
 
 // attemptPtr returns a pointer to the attempt count for a stage, or

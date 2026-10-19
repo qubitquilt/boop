@@ -261,3 +261,47 @@ func TestBOOP370_StageStatePostForAnUnpersistedRunIsAccepted(t *testing.T) {
 		t.Fatalf("status = %d, want 202", res.StatusCode)
 	}
 }
+
+func TestBOOP370_StageStateStoresAnInFlightStage(t *testing.T) {
+	srv, st := newBOOP370Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// A stage that is still running carries its attempt count. The
+	// count belongs to a stage that has not passed yet, and dropping
+	// it would reset the budget the count exists to protect.
+	res := boop370Post(t, srv, runID, boop370Token(t, runID), map[string]any{
+		"passed":   []string{"handshake"},
+		"attempts": map[string]int{"sniff": 2, "sniff/classify": 1},
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	_, body := boop370Get(t, srv, runID, boop370Token(t, runID))
+	byKey := map[string]store.RunStageState{}
+	for _, s := range body.State {
+		byKey[s.Scope+"/"+s.Stage] = s
+	}
+	if byKey["/sniff"].Attempts != 2 {
+		t.Errorf("in-flight macro attempts = %d, want 2", byKey["/sniff"].Attempts)
+	}
+	if byKey["/sniff"].Status != store.StageStateRunning {
+		t.Errorf("in-flight macro status = %q, want %q", byKey["/sniff"].Status, store.StageStateRunning)
+	}
+	if byKey["sniff/classify"].Attempts != 1 {
+		t.Errorf("in-flight sub attempts = %d, want 1", byKey["sniff/classify"].Attempts)
+	}
+	// The passed stage stays passed.
+	if byKey["/handshake"].Status != store.StageStatePassed {
+		t.Errorf("passed stage status = %q, want %q", byKey["/handshake"].Status, store.StageStatePassed)
+	}
+
+	// The store agrees.
+	rows, err := st.ListRunStageState(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want 3", len(rows))
+	}
+}

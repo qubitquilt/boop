@@ -66,7 +66,7 @@ type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 // every write in the same run, which is why the read helpers route
 // through it too (via fetchRunJson). Not exported: nothing outside
 // this module needs it.
-function runUrl(ctx: Ctx, suffix: string): string {
+export function runUrl(ctx: Ctx, suffix: string): string {
   const name = ctx.jobName || jobNameFromCtx(ctx);
   return `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(name)}/${suffix}`;
 }
@@ -617,12 +617,21 @@ async function readPostedBody(
   return parsed as Record<string, unknown>;
 }
 
-async function postWithRetry(
+export type PostRetryOptions = {
+  // The receiver answers 202 when the run row is not persisted yet
+  // and the caller should retry. A caller that needs a committed
+  // write sets this to false: the 202 is then retried and, if it
+  // stays, reported as a failure.
+  acceptedIsSuccess?: boolean;
+};
+
+export async function postWithRetry(
   url: string,
   body: string,
   token: string,
   deps: DashboardDeps,
   label: string = "dashboard",
+  opts: PostRetryOptions = {},
 ): Promise<boolean> {
   let lastStatus = 0;
   for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
@@ -639,7 +648,11 @@ async function postWithRetry(
         signal: ac.signal,
       });
       clearTimeout(timer);
-      if (res.status >= 200 && res.status < 300) return true;
+      const committed =
+        res.status >= 200 &&
+        res.status < 300 &&
+        !(res.status === 202 && opts.acceptedIsSuccess === false);
+      if (committed) return true;
       lastStatus = res.status;
       if (res.status === 401) {
         const emit = deps.errlog || deps.log;
