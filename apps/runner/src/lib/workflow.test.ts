@@ -6191,3 +6191,78 @@ test("code-graph mines co-change before the flag and index guards (BOOP-323)", a
   await stage.run(ctx, deps as never, {} as never, state);
   assert.match(ctx.coChangeBlock, /src\/c\.ts/);
 });
+
+// --- BOOP-373: the durable retry budget ---------------------------------
+
+test("a stage picks its retry budget up where the last pod left it (BOOP-373)", async () => {
+  // The budget is durable: the count of the attempts a stage already
+  // spent travels with the durable state. A pod that died between two
+  // attempts comes back with the count already spent, so the stage
+  // gets the attempts that are left and not a fresh budget.
+  let attempts = 0;
+  const deps = recordingDeps({
+    stageMaxAttempts: 3,
+    sleep: async () => {},
+    postStatus: async (stage, detail) => {
+      deps.calls.postStatus.push({ stage, detail });
+    },
+    cloneRepo: async () => {
+      attempts += 1;
+      throw new Error("clone failed");
+    },
+  });
+  const state: any = {
+    // Two of the three attempts were spent by a pod that died.
+    stageAttempts: { fetch: 2 },
+  };
+  await assert.rejects(
+    () =>
+      runStages(
+        fakeCtx,
+        deps,
+        {
+          makeOctokit: () => fakeOctokit(),
+        },
+        state,
+      ),
+    /clone failed/,
+  );
+  assert.equal(attempts, 1, "the stage gets the one attempt that is left");
+  assert.equal(state.stageAttempts.fetch, 3, "the spent count is recorded");
+});
+
+test("a stage that spent its whole budget fails closed (BOOP-373)", async () => {
+  // The budget is a ceiling, not a per-pod allowance. A stage that
+  // already spent all of it must not retry again: a stage that keeps
+  // retrying forever is the full workflow failure the budget exists
+  // to prevent.
+  let attempts = 0;
+  const deps = recordingDeps({
+    stageMaxAttempts: 3,
+    sleep: async () => {},
+    postStatus: async (stage, detail) => {
+      deps.calls.postStatus.push({ stage, detail });
+    },
+    cloneRepo: async () => {
+      attempts += 1;
+      throw new Error("clone failed");
+    },
+  });
+  const state: any = {
+    stageAttempts: { fetch: 3 },
+  };
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => fakeOctokit(),
+    },
+    state,
+  );
+  assert.equal(attempts, 0, "the stage must not run again");
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /already spent its retry budget/);
+  const failed = deps.calls.postStatus.find((c) => c.stage === "failed");
+  assert.ok(failed, "expected a failed status post");
+  assert.match(failed.detail, /already spent its retry budget/);
+});

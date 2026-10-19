@@ -121,6 +121,7 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
+import { persistRunnerStageState, stageKey } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -1122,13 +1123,34 @@ async function withRetry(
   const sleep = deps.sleep || defaultSleep;
 
   const attempts = stage.retryable ? maxAttempts : 1;
+  // BOOP-373: the retry budget is durable. The count of the attempts
+  // a stage already spent travels with the durable state, so a pod
+  // death between two attempts does not hand the stage a fresh
+  // budget: the next pod picks the budget up where the last one left
+  // it.
+  const scope = state._subWorkflowOf ?? "";
+  const key = stageKey(scope, stage.id);
+  const spent = state.stageAttempts?.[key] ?? 0;
+  if (spent >= attempts) {
+    // The stage already spent its whole budget. It fails closed
+    // without retrying again — a stage that keeps retrying forever
+    // is the "full workflow failure" the budget exists to prevent.
+    const reason = `${stage.id} already spent its retry budget (${spent} of ${attempts} attempts)`;
+    deps.errlog("retry", reason, { stage: stage.id, spent, max: attempts });
+    await onGateFailure(stage.id, reason, state, deps);
+    return;
+  }
   let lastGateReason: string | null = null;
   let lastRunError: unknown = null;
 
-  for (let attempt = 1; attempt <= attempts; attempt++) {
+  for (let attempt = spent + 1; attempt <= attempts; attempt++) {
     const pre = await stage.gate(state, ctx, deps);
     if (!pre.ok) {
       lastGateReason = pre.reason;
+      // The attempt is spent whether it failed at the gate or in the
+      // run. The count is written before the retry so a pod that
+      // dies in the backoff comes back with the budget it had.
+      await spendAttempt(stage, scope, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} gate failed, retrying`, {
           attempt,
@@ -1150,6 +1172,7 @@ async function withRetry(
       if (nonRetryable) {
         throw err;
       }
+      await spendAttempt(stage, scope, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} run threw, retrying`, {
           attempt,
@@ -1167,6 +1190,28 @@ async function withRetry(
   if (lastGateReason) {
     await onGateFailure(stage.id, lastGateReason, state, deps);
   }
+}
+
+/**
+ * spendAttempt records that a stage used one of its attempts, and
+ * writes the count to the durable store.
+ *
+ * The write is what makes the budget durable: a pod that dies after
+ * this call comes back with the count already spent, so the retry
+ * continues from where it stopped instead of starting over.
+ */
+async function spendAttempt(
+  stage: Stage,
+  scope: string,
+  key: string,
+  attempt: number,
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  state.stageAttempts = state.stageAttempts || {};
+  state.stageAttempts[key] = attempt;
+  await persistRunnerStageState(ctx, deps, state);
 }
 
 function backoff(attempt: number, baseMs: number, capMs: number): number {

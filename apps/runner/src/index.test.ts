@@ -1863,3 +1863,48 @@ test("run: a durable write that does not land sends the next pod back to the com
   assert.equal(state.parseFailed, true);
   assert.match(String(state.failureReason), /already passed/);
 });
+
+test("run: a spent attempt reaches the durable store (BOOP-373)", async () => {
+  // The retry budget is durable: the count of the attempts a stage
+  // spent has to reach the store, or a pod that dies between two
+  // attempts comes back with a fresh budget.
+  const writes: string[] = [];
+  const overrides = standardOverrides({
+    stageMaxAttempts: 2,
+    sleep: async () => {},
+    cloneRepo: async () => {
+      throw new Error("clone failed");
+    },
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      if (String(url).includes("/stage-state")) {
+        if (method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ run_id: "x", state: [] }),
+            text: async () => JSON.stringify({ run_id: "x", state: [] }),
+          };
+        }
+        if (typeof init.body === "string") writes.push(init.body);
+        return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+      }
+      if (String(url).includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+
+  await assert.rejects(() => run(durableEnv, overrides), /clone failed/);
+
+  assert.ok(writes.length > 0, "the attempt count must reach the durable store");
+  const last = JSON.parse(writes[writes.length - 1]) as {
+    attempts?: Record<string, number>;
+  };
+  assert.equal(
+    last.attempts?.fetch,
+    2,
+    `the spent attempts must be in the durable write: ${writes[writes.length - 1]}`,
+  );
+});

@@ -593,6 +593,16 @@ POSTs a per-stage start/end row plus the run's telemetry, lens
 rows, and findings batch at end-of-run. Artifact uploads
 (BOOP-19) ride the same token and endpoints.
 
+**BOOP-373: the durable retry budget.** A stage's retry budget is
+bounded — three attempts by default, with exponential backoff — and the
+count of the attempts it has spent travels with the durable state. A
+pod that dies between two attempts comes back with the budget it had,
+not a fresh one, and a stage that already spent its whole budget fails
+closed without retrying again. The count is written before the
+backoff, so the window between a failed attempt and the next one is
+covered. The contract is
+[workflow-contract.md](./workflow-contract.md) (clause C5).
+
 **BOOP-370: the durable stage state.** The passed-stage list is
 also written to the receiver's `run_stage_state` table
 (`lib/workflow_state.ts`), which is the source of truth the runner

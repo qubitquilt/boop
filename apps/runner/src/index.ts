@@ -62,7 +62,7 @@ import {
 } from "./lib/github.ts";
 import {
   fetchDurableStageState,
-  persistDurableStageState,
+  persistRunnerStageState,
 } from "./lib/workflow_state.ts";
 import {
   postStatus as postDashboardStatus,
@@ -565,11 +565,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     const liveCtx = deps.currentCtx();
     // The durable write comes first: it is the source of truth, and
     // a pod death must not lose a stage that already passed.
-    const written = await persistDurableStageState(liveCtx, deps, {
-      passed: state.passed || [],
-      sub: state.sub || {},
-      attempts: state.stageAttempts || {},
-    });
+    const written = await persistRunnerStageState(liveCtx, deps, state);
     if (!written) {
       // The store is not holding the state. The comment is the
       // mirror, and it becomes the source of truth: a pod that dies
