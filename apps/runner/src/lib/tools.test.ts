@@ -1440,3 +1440,37 @@ test("a truncated whole-range git_diff does not grant full coverage (BOOP-308)",
   await findTool(tools, "git_diff").execute({});
   assert.equal(coverage.readAll, false);
 });
+
+test("read_file with the absolute path it returns still records the repo key (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({ "/work/repo/src/a.ts": "export const a = 1;\n" }),
+      readCoverage: coverage,
+    },
+  );
+  const out = await findTool(tools, "read_file").execute({
+    path: "/work/repo/src/a.ts",
+  });
+  assert.equal(out.path, "/work/repo/src/a.ts");
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("a truncated read_file does not grant coverage (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({ "/work/repo/src/a.ts": "x".repeat(100) }),
+      readCoverage: coverage,
+      caps: { readFile: { capBytes: 4 } },
+    },
+  );
+  await findTool(tools, "read_file").execute({ path: "src/a.ts" });
+  assert.equal(coverage.readFiles.size, 0);
+});

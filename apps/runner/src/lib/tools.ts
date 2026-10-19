@@ -797,7 +797,11 @@ export function buildAgentTools(
         // the runner has. Record the path before returning; the
         // narrate stage reads the gaps once.
         const out = await readRepoFile(fs, repoDir, p, caps.readFile.capBytes);
-        if (deps.readCoverage) markPathRead(deps.readCoverage, p, repoDir);
+        // A clipped read did not show the model the whole file; do not
+        // grant coverage for bytes it never saw.
+        if (deps.readCoverage && !out.truncated) {
+          markPathRead(deps.readCoverage, p, repoDir);
+        }
         return out;
       },
     }),

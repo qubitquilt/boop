@@ -29,8 +29,8 @@ test("a fresh tracker reports every selected path unread", () => {
 
 test("read_file and path-scoped git_diff mark coverage", () => {
   const coverage = createReadCoverage();
-  markPathRead(coverage, "./src/a.ts");
-  markPathRead(coverage, "src/b.ts");
+  markPathRead(coverage, "./src/a.ts", "/work/repo");
+  markPathRead(coverage, "src/b.ts", "/work/repo");
   assert.deepEqual(
     unreadReviewedPaths(coverage, ["src/a.ts", "src/b.ts", "src/c.ts"]),
     ["src/c.ts"],
@@ -79,7 +79,7 @@ test("the nudge is deterministic, bounded, and names the gap", () => {
 test("an absolute path returned by read_file still matches selection", () => {
   const coverage = createReadCoverage();
   markPathRead(coverage, "/work/repo/src/a.ts", "/work/repo");
-  markPathRead(coverage, "./src/b.ts");
-  markPathRead(coverage, "../secrets/key.ts");
-  assert.deepEqual(unreadReviewedPaths(coverage, ["src/a.ts", "src/b.ts"]), []);
+  markPathRead(coverage, "./src/b.ts", "/work/repo");
+  markPathRead(coverage, "../secrets/key.ts", "/work/repo");
+  assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
 });

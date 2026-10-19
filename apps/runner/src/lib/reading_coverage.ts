@@ -84,7 +84,7 @@ function normalizePath(p: string, repoDir?: string): string {
 export function markPathRead(
   coverage: ReadCoverage,
   p: string,
-  repoDir?: string,
+  repoDir: string,
 ): void {
   if (typeof p !== "string") return;
   const clean = normalizePath(p, repoDir);
