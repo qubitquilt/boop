@@ -349,8 +349,11 @@ PR's current head; a late or retried delivery whose payload SHA is
 already superseded records the current head, so the row cannot move
 backwards. If the read fails and a row already exists, the existing
 head is kept; a failed presence read returns 500 so the delivery
-retries rather than writing a stale SHA through it. The row is one per
-PR, so a burst of pushes collapses to the last SHA.
+retries rather than writing a stale SHA through it. When the head is
+resolved and an immediate review is submitted, any pending row for the
+PR is cleared; when the head is unresolved, only the exact SHA is
+cleared. The row is one per PR, so a burst of pushes collapses to the
+last SHA.
 
 The follow-up is dispatched exactly once after the in-flight Job
 reaches a terminal state, from `RecordStatus` or the K8s reconciler.

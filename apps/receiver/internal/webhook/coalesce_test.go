@@ -425,7 +425,8 @@ func TestBOOP303_FailedHeadReadDoesNotMoveThePendingRowBackwards(t *testing.T) {
 func TestBOOP303_BaseRefRefreshLandsOnTheJob(t *testing.T) {
 	// The event says `main`; the PR has been retargeted to `release`.
 	// The head is unchanged, so only the unconditional base-ref
-	// refresh can carry the new ref into the follow-up review.
+	// refresh can carry the new ref into the immediate review. The
+	// follow-up path reuses the BaseRef recorded here.
 	h := newTestHandlerWithStoreAndKube(t)
 	seedCoalesceTenant(t, h)
 	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
@@ -468,5 +469,32 @@ func TestBOOP303_RefusedFollowupDropsThePendingHead(t *testing.T) {
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil || len(jobs.Items) != 0 {
 		t.Errorf("refused follow-up created jobs: %v (items=%d)", err, len(jobs.Items))
+	}
+}
+
+func TestBOOP303_SubmittedReviewClearsAnOlderPendingHead(t *testing.T) {
+	// No run is active, so the push is reviewed immediately. The
+	// pending row names an older SHA and must not survive to dispatch a
+	// superseded review later.
+	h := coalesceHandler(t)
+	seedCoalesceTenant(t, h)
+	ctx := context.Background()
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		HeadSHA: coalesceOldSHA, BaseRef: "main", InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	w := httptest.NewRecorder()
+	h.handlePullRequest(ctx, w, "delivery-303-stale-pending", 12345, "acme",
+		[]byte(synchronizeBody(t, "alice")))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Errorf("older pending row survived an immediate review")
+	}
+	if n := jobsCreated(t, h); n != 1 {
+		t.Errorf("jobs = %d, want 1", n)
 	}
 }

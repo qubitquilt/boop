@@ -115,6 +115,24 @@ func (s *Store) GetPendingReview(ctx context.Context, owner, repo string, prNumb
 	return p, nil
 }
 
+// DeletePendingReviewByPR removes the PR's pending row without a SHA
+// compare. Use it only when the caller has just resolved the PR's
+// CURRENT head and submitted a review of it: at that point any pending
+// row is older or equal, and leaving it behind would dispatch a
+// superseded review later.
+func (s *Store) DeletePendingReviewByPR(ctx context.Context, owner, repo string, prNumber int) error {
+	if owner == "" || repo == "" || prNumber <= 0 {
+		return ErrEmptyPendingReviewKey
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		DELETE FROM pr_pending_reviews
+		WHERE owner = $1 AND repo = $2 AND pr_number = $3
+	`, owner, repo, prNumber); err != nil {
+		return fmt.Errorf("store: delete pending review by PR: %w", err)
+	}
+	return nil
+}
+
 // DeletePendingReview removes the PR's pending head ONLY when it still
 // matches headSHA. The compare is the concurrency guard: a newer push
 // that replaced the row between the read and the delete must survive,

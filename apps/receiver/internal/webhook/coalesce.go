@@ -200,9 +200,17 @@ func (h *Handler) handleSynchronize(
 		verifiedTenantID:  tenantID,
 	})
 	if accepted && h.store != nil {
-		// The head is now being reviewed; a pending row for it (or an
-		// older SHA) is stale.
-		if err := h.store.DeletePendingReview(ctx, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA); err != nil {
+		// The head we just submitted is the PR's current head when the
+		// fresh read succeeded, so ANY pending row is older or equal and
+		// would otherwise dispatch a superseded review. When the read
+		// did not resolve, only the exact SHA is safe to clear.
+		var err error
+		if headResolved {
+			err = h.store.DeletePendingReviewByPR(ctx, pr.Owner, pr.Repo, pr.Number)
+		} else {
+			err = h.store.DeletePendingReview(ctx, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA)
+		}
+		if err != nil {
 			h.logger.Warn("coalesce: clear pending head", "delivery", delivery, "err", err)
 		}
 	}
@@ -217,7 +225,9 @@ func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead strin
 	}
 	run, err := h.store.GetRun(ctx, runID)
 	if err != nil {
-		h.logger.Debug("coalesce: latest-head signal for unknown run", "run", runID, "err", err)
+		// A lost signal means a mid-run push may go unreviewed unless a
+		// synchronize delivery also recorded it. Warn so it is visible.
+		h.logger.Warn("coalesce: latest-head signal for unknown run", "run", runID, "err", err)
 		return
 	}
 	if latestHead == run.CommitSHA {
