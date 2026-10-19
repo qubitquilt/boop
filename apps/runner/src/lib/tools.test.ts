@@ -1474,3 +1474,22 @@ test("a truncated read_file does not grant coverage (BOOP-308)", async () => {
   await findTool(tools, "read_file").execute({ path: "src/a.ts" });
   assert.equal(coverage.readFiles.size, 0);
 });
+
+test("a truncated path-scoped git_diff does not mark the file (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n" + "x".repeat(100), stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile,
+      fs: makeFsFake({}),
+      readCoverage: coverage,
+      caps: { gitDiff: { outputCapBytes: 4 } },
+    },
+  );
+  await findTool(tools, "git_diff").execute({ path: "src/a.ts" });
+  assert.equal(coverage.readFiles.size, 0);
+});

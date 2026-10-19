@@ -73,8 +73,15 @@ export function createReadCoverage(): ReadCoverage {
 function normalizePath(p: string, repoDir?: string): string {
   let clean = p.trim().replace(/^\.\//, "");
   if (repoDir) {
-    const root = repoDir.endsWith("/") ? repoDir : `${repoDir}/`;
-    if (clean.startsWith(root)) clean = clean.slice(root.length);
+    // A model-supplied path is repo-relative unless it is already an
+    // absolute path inside the root. Resolving it against the repo
+    // root (not the process cwd) makes both shapes agree and rejects
+    // traversal before it can be recorded.
+    const rootDir = path.resolve(repoDir);
+    const root = rootDir.endsWith("/") ? rootDir : `${rootDir}/`;
+    const abs = path.resolve(rootDir, clean);
+    if (abs === rootDir || !abs.startsWith(root)) return "";
+    clean = abs.slice(root.length);
   }
   clean = path.posix.normalize(clean).replace(/^\.\//, "");
   if (clean === ".." || clean.startsWith("../")) return "";

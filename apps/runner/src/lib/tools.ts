@@ -841,10 +841,12 @@ export function buildAgentTools(
         // diff covers every selected file.
         if (!out.error) {
           if (deps.readCoverage) {
-            if (p) markPathRead(deps.readCoverage, p, repoDir);
-            // A truncated whole-range diff did not show every hunk;
-            // it is not proof the model read the rest.
-            else if (!out.truncated) markAllRead(deps.readCoverage);
+            // A truncated diff did not show every hunk; it is not
+            // proof the model read the file or the rest of the range.
+            if (!out.truncated) {
+              if (p) markPathRead(deps.readCoverage, p, repoDir);
+              else markAllRead(deps.readCoverage);
+            }
           }
         }
         // BOOP-19: capture the diff text on first read.
