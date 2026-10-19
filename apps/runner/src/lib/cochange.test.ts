@@ -96,6 +96,9 @@ test("collectCoChange passes the bounded history argv", async () => {
   assert.ok(calls[0]!.args.includes("-n"));
   assert.equal(calls[0]!.args[calls[0]!.args.indexOf("-n") + 1], "300");
   assert.ok(calls[0]!.args.includes("--name-only"));
+  assert.ok(calls[0]!.args.includes("--no-merges"));
+  assert.ok(calls[0]!.args.includes("--pretty=format:__BOOP_COMMIT__"));
+  assert.ok(calls[0]!.args.includes("core.quotePath=false"));
 });
 
 test("a failed git read is logged, not silent", async () => {

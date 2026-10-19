@@ -6004,3 +6004,34 @@ test("summary stage discloses a configured-but-broken CI artifact (BOOP-307)", a
   const body = octo.calls.createComment[0]?.body as string;
   assert.match(body, /\*\*CI artifact:\*\* not injected/);
 });
+
+// --- BOOP-323: co-change runs without the code-graph gate -----------
+
+test("code-graph mines co-change before the flag and index guards (BOOP-323)", async () => {
+  const execFile = async (_bin: string, args: string[]) => {
+    if (args[0] === "diff") {
+      return { stdout: "src/a.ts\nsrc/b.ts\n", stderr: "", exitCode: 0 };
+    }
+    if (args.includes("log")) {
+      return {
+        stdout:
+          "__BOOP_COMMIT__\nsrc/a.ts\nsrc/c.ts\n" +
+          "__BOOP_COMMIT__\nsrc/a.ts\nsrc/c.ts\n",
+        stderr: "",
+        exitCode: 0,
+      };
+    }
+    return { stdout: "", stderr: "", exitCode: 0 };
+  };
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: {},
+  };
+  const deps = recordingDeps({ execFile });
+  const state: any = {};
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.match(ctx.coChangeBlock, /src\/c\.ts/);
+});

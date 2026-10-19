@@ -29,11 +29,11 @@ export const COCHANGE_HISTORY_COMMITS = 300;
 export const COCHANGE_MIN_COUNT = 2;
 /** Total edges surfaced to the prompt. */
 export const COCHANGE_LIMIT = 5;
-/** Per-commit output cap. Paths are short; this is a runaway guard. */
+/** Whole-call stdout/stderr cap for the one bounded `git log`. */
 const COCHANGE_MAX_BUFFER = 16 * 1024 * 1024;
 const COMMIT_SENTINEL = "__BOOP_COMMIT__";
 
-export type CoChangeEdge = {
+export type CoChangeNeighbor = {
   /** The file that historically changes with this PR's files. */
   path: string;
   /** Inspected commits that contained both this file and a changed file. */
@@ -70,7 +70,7 @@ export function computeCoChangeEdges(
   changedFiles: readonly string[],
   commitPathSets: readonly (readonly string[])[],
   opts: { limit?: number; minCount?: number } = {},
-): CoChangeEdge[] {
+): CoChangeNeighbor[] {
   const limit = opts.limit ?? COCHANGE_LIMIT;
   const minCount = opts.minCount ?? COCHANGE_MIN_COUNT;
   const changed = new Set(changedFiles);
@@ -119,12 +119,14 @@ export async function collectCoChange(
     historyCommits?: number;
     log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   } = {},
-): Promise<CoChangeEdge[]> {
+): Promise<CoChangeNeighbor[]> {
   if (changedFiles.length === 0) return [];
   try {
     const out = await execFile(
       "git",
       [
+        "-c",
+        "core.quotePath=false",
         "log",
         "--no-merges",
         `--pretty=format:${COMMIT_SENTINEL}`,
@@ -158,7 +160,7 @@ export async function collectCoChange(
  * renderCoChangeBlock renders the bounded prompt block. Empty when no
  * edge cleared the threshold.
  */
-export function renderCoChangeBlock(edges: readonly CoChangeEdge[]): string {
+export function renderCoChangeBlock(edges: readonly CoChangeNeighbor[]): string {
   if (edges.length === 0) return "";
   return [
     "## Co-change context (mined from commit history)",
