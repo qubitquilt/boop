@@ -371,7 +371,7 @@ apps/runner/
 │       ├── mined_rules.ts          # BOOP-324 the mined-rule reader + the end-of-run miner (approved rules as lenses)
 │       ├── mined_rules_prompt.ts   # BOOP-324 the miner's prompt (pure — no agent SDK)
 │       ├── relevance_provenance.ts # BOOP-325 the semantic finding key, the provenance reader/writer, the verdict map
-│       ├── risk_areas.ts           # BOOP-326 the risk-area reader/writer, the line-overlap rule, the changed-range collector
+│       ├── risk_areas.ts           # BOOP-326 the risk-area reader/writer, the line-overlap rule, the cap (the changed-range collector lives in git.ts)
 │       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
 │       ├── decisions/              # BOOP-90 Decisions API (Jev) client
 │       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
@@ -1401,8 +1401,9 @@ lines 10-14 fires for an edit at line 12 and not for an edit at
 line 200 of the same file; a path-only comparison fires for both,
 which turns the signal into noise on every change to a file that
 ever had a bug. The changed ranges come from `git diff
---unified=0` (`changedLineRanges`). Paths are normalized before
-comparison, so `./src/a.ts` and `src/a.ts` are the same path.
+--unified=0` (`changedLineRanges` in `lib/git.ts`, where the git
+concerns live). Paths are normalized before comparison, so
+`./src/a.ts` and `src/a.ts` are the same path.
 
 With no diff range or no changed ranges the stage shows **nothing**.
 It fails closed rather than showing every risk area in every

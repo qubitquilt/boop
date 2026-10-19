@@ -225,6 +225,57 @@ func TestWave4_MinedRulesPostRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+func TestWave4_MinedRulesWireCarriesTheApprovalTime(t *testing.T) {
+	h := newWave4Handler(t)
+	run := seedWave4Run(t, h, "boop-qubitquilt-boop-17-aaaaaaa", "acme")
+	token := wave4Token(t, run.ID)
+
+	// A candidate carries no approval time. The field is omitted
+	// rather than sent as the zero time: "not approved yet" and
+	// "approved at the epoch" are different facts.
+	rec := wave4Post(t, h.MinedRulesCreate, "/api/runs/"+run.ID+"/mined-rules", run.ID, token,
+		`{"rule_body":"## Rule","source_prs":[1],"confidence":0.5}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d, want 201 (body %q)", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID         int64   `json:"id"`
+		Approved   bool    `json:"approved"`
+		ApprovedAt *string `json:"approved_at"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if created.ApprovedAt != nil {
+		t.Errorf("approved_at = %q, want absent for a candidate", *created.ApprovedAt)
+	}
+
+	// After approval the time is present.
+	if _, err := h.store.ApproveMinedRule(context.Background(), "acme", created.ID, "alice"); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	rec = wave4Get(t, h.MinedRulesList, "/api/runs/"+run.ID+"/mined-rules?approved=true", run.ID, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list = %d, want 200", rec.Code)
+	}
+	var listed []struct {
+		ApprovedAt *string `json:"approved_at"`
+		ApprovedBy string  `json:"approved_by"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("approved list = %d rules, want 1", len(listed))
+	}
+	if listed[0].ApprovedAt == nil || *listed[0].ApprovedAt == "" {
+		t.Error("an approved rule carries its approval time")
+	}
+	if listed[0].ApprovedBy != "alice" {
+		t.Errorf("approved_by = %q, want alice", listed[0].ApprovedBy)
+	}
+}
+
 // --- BOOP-325: relevance provenance -------------------------------------
 
 func TestWave4_ProvenanceRoundTrip(t *testing.T) {

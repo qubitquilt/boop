@@ -42,7 +42,7 @@ type minedRuleWire struct {
 }
 
 func (h *Handler) minedRuleToWire(r store.MinedRule) minedRuleWire {
-	return minedRuleWire{
+	wire := minedRuleWire{
 		ID:         r.ID,
 		TenantID:   r.TenantID,
 		RuleBody:   r.RuleBody,
@@ -53,6 +53,15 @@ func (h *Handler) minedRuleToWire(r store.MinedRule) minedRuleWire {
 		CreatedAt:  r.CreatedAt.Format(http.TimeFormat),
 		UpdatedAt:  r.UpdatedAt.Format(http.TimeFormat),
 	}
+	// A candidate has never been approved, so it carries no
+	// approval time. The field is omitted rather than sent as the
+	// zero time — "not approved yet" and "approved at the epoch"
+	// are different facts, and the omitempty keeps the absent case
+	// absent.
+	if r.ApprovedAt != nil {
+		wire.ApprovedAt = r.ApprovedAt.Format(http.TimeFormat)
+	}
+	return wire
 }
 
 // parseSourcePRs decodes the JSONB source_prs column into the wire

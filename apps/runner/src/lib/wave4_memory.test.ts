@@ -46,6 +46,8 @@ import {
   postRiskArea,
   recordRunRiskAreas,
   changedLineRanges,
+  capRiskAreas,
+  buildRiskAreaBlock,
   RISK_AREAS_MAX_BLOCK,
 } from "./risk_areas.ts";
 
@@ -141,6 +143,50 @@ test("postMinedRuleCandidate returns null when the write did not land", async ()
     { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
   );
   assert.equal(id, null);
+});
+
+test("a 2xx with a malformed body does NOT retry the POST", async () => {
+  // The mined-rules POST is a CREATE. A 2xx means the write
+  // landed; a body that cannot be parsed must not send the POST
+  // again, or the retry writes a second rule.
+  sent.length = 0;
+  let calls = 0;
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    fetchImpl: async (url: string, init: any) => {
+      calls++;
+      sent.push({ url, init });
+      return { status: 201, text: async () => "<html>not json</html>" };
+    },
+  } as any;
+  const id = await postMinedRuleCandidate(
+    makeCtx(),
+    deps,
+    { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
+  );
+  assert.equal(calls, 1, "the POST was sent exactly once");
+  assert.equal(id, null, "an unreadable answer means no id, not a second write");
+});
+
+test("a 2xx with an empty body does NOT retry the POST", async () => {
+  sent.length = 0;
+  let calls = 0;
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    fetchImpl: async (url: string, init: any) => {
+      calls++;
+      sent.push({ url, init });
+      return { status: 204, text: async () => "" };
+    },
+  } as any;
+  await postMinedRuleCandidate(
+    makeCtx(),
+    deps,
+    { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
+  );
+  assert.equal(calls, 1, "the POST was sent exactly once");
 });
 
 test("buildMinedRulesBlock renders nothing when there are no rules", () => {
@@ -340,6 +386,17 @@ test("fetchRelevanceProvenance parses a stringified facts document", async () =>
   );
   assert.ok(record);
   assert.equal(record.finding_facts.headline, "Null deref");
+});
+
+test("fetchRelevanceProvenance rejects an unknown verdict", async () => {
+  // The verdict is a closed vocabulary. Casting it unchecked would
+  // let a fourth value through and render it as REVISED — a
+  // decision the team never made.
+  const record = await fetchRelevanceProvenance(
+    makeCtx(),
+    makeDeps({ finding_key: "k3:abc", verdict: "maybe" }),
+  );
+  assert.equal(record, null);
 });
 
 test("postRelevanceProvenance sends finding_facts as an object", async () => {
@@ -560,9 +617,33 @@ test("changedLineRanges is empty on a git failure", async () => {
   assert.equal(ranges.size, 0);
 });
 
+test("the risk-area block is capped at RISK_AREAS_MAX_BLOCK", () => {
+  // The cap is what stops the block growing with the repo's bug
+  // history — it is prepended to every expert prompt. A test that
+  // only asserted the constant's value would not notice the cap
+  // being removed from the code that uses it, so this builds more
+  // areas than the cap allows and checks the CAPPED LIST is
+  // bounded.
+  const many = Array.from({ length: RISK_AREAS_MAX_BLOCK + 5 }, (_, i) => ({
+    path: "src/a.ts",
+    line_start: i + 1,
+    line_end: i + 1,
+    fixing_pr: "a/b#1",
+    bug_kind: "logic" as const,
+    severity_at_fix: "info" as const,
+  }));
+  const capped = capRiskAreas(many);
+  assert.equal(capped.length, RISK_AREAS_MAX_BLOCK);
+  // The block renders exactly the capped list.
+  const entries = buildRiskAreaBlock(capped)
+    .split("\n")
+    .filter((l) => l.startsWith("- **"));
+  assert.equal(entries.length, RISK_AREAS_MAX_BLOCK);
+});
+
 test("RISK_AREAS_MAX_BLOCK bounds what the prompt block carries", () => {
-  // The block is prepended to every expert prompt, so an unbounded
-  // list would grow with the repo's bug history.
+  // The cap is prepended to every expert prompt, so it stays small
+  // enough for a prompt.
   assert.ok(RISK_AREAS_MAX_BLOCK > 0);
   assert.ok(RISK_AREAS_MAX_BLOCK <= 50, "the cap stays small enough for a prompt");
 });

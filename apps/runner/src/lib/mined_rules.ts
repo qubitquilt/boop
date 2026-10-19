@@ -159,8 +159,8 @@ export async function postMinedRuleCandidate(
  * lens in every later review, and a confidence of 7 would sort
  * above every real rule.
  */
-export function parseMinedRuleCandidates(raw: string): MinedRuleCandidate[] {
-	const trimmed = (raw || "").trim();
+export function parseMinedRuleCandidates(answer: string): MinedRuleCandidate[] {
+	const trimmed = (answer || "").trim();
 	if (!trimmed) return [];
 	// The model may wrap the JSON in a fenced block.
 	const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(trimmed);
@@ -175,9 +175,9 @@ export function parseMinedRuleCandidates(raw: string): MinedRuleCandidate[] {
 	const obj = parsed as Record<string, unknown>;
 	const list = Array.isArray(obj.candidates) ? obj.candidates : [];
 	const out: MinedRuleCandidate[] = [];
-	for (const raw of list) {
-		if (typeof raw !== "object" || raw === null) continue;
-		const c = raw as Record<string, unknown>;
+	for (const entry of list) {
+		if (typeof entry !== "object" || entry === null) continue;
+		const c = entry as Record<string, unknown>;
 		const ruleBody = typeof c.rule_body === "string" ? c.rule_body.trim() : "";
 		if (!ruleBody) continue;
 		const lines = ruleBody.split("\n");

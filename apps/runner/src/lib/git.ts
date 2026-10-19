@@ -380,6 +380,88 @@ export function postProcessRangeDiff(raw: string): string {
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+// ChangedLineRange is one new-side line range the review touches.
+export type ChangedLineRange = { start: number; end: number };
+
+/**
+ * changedLineRanges returns the new-side line ranges the review
+ * touches, per path.
+ *
+ * `git diff --unified=0` emits one hunk header per changed region
+ * with no context, so the headers alone give the exact touched
+ * ranges. That is what a caller needs to decide whether a change
+ * OVERLAPS a location it cares about: a range recorded at lines
+ * 10-14 is touched by an edit at line 12 and not by an edit at line
+ * 200 of the same file, and a path-only comparison cannot tell the
+ * two apart.
+ *
+ * Fail-soft: an empty map on any git failure. A caller with no
+ * ranges has no overlap to test, and "no overlap" is the safe
+ * answer — showing everything would be the noisy one.
+ */
+export async function changedLineRanges(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+): Promise<Map<string, ChangedLineRange[]>> {
+  const out = new Map<string, ChangedLineRange[]>();
+  let stdout: string;
+  try {
+    const res = await execFile(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--unified=0", range],
+      {
+        cwd: repoDir,
+        timeout: 20_000,
+        maxBuffer: 4 << 20,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) return out;
+    stdout = String(res?.stdout ?? "");
+  } catch {
+    return out;
+  }
+  let current: string | null = null;
+  // @@ -old,oldCount +new,newCount @@
+  const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+  const fileHeader = /^\+\+\+ b\/(.+)$/;
+  for (const line of stdout.split("\n")) {
+    const header = fileHeader.exec(line);
+    if (header) {
+      current = normalizeRepoPath(header[1]!);
+      if (!out.has(current)) out.set(current, []);
+      continue;
+    }
+    if (!current) continue;
+    const m = hunk.exec(line);
+    if (!m) continue;
+    const start = Number.parseInt(m[1]!, 10);
+    if (Number.isNaN(start)) continue;
+    // A zero count means the hunk is a pure deletion; the new side
+    // has no lines there, so there is nothing to touch.
+    const count = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
+    if (!Number.isFinite(count) || count <= 0) continue;
+    out.get(current)!.push({ start, end: start + count - 1 });
+  }
+  return out;
+}
+
+/**
+ * normalizeRepoPath strips the leading "./" and the trailing slash
+ * so two spellings of the same repository path compare equal. The
+ * diff reports "src/lib/foo.ts"; a selection result or a
+ * hand-written config can carry "./src/lib/foo.ts", and without
+ * this the comparison is exact string equality and one spelling
+ * silently misses.
+ */
+export function normalizeRepoPath(path: string): string {
+  let p = (path || "").trim();
+  while (p.startsWith("./")) p = p.slice(2);
+  while (p.startsWith("/")) p = p.slice(1);
+  return p.replace(/\/+$/, "");
+}
+
 // reviewDelta computes the range-diff described above. It is
 // fail-soft and never throws: the caller is mid-re-review and a
 // missing delta must degrade to the raw range, not fail the run.

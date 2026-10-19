@@ -475,6 +475,12 @@ function jobNameFromCtx(ctx: Ctx): string {
  * fetch what the first response already carried — and for a POST
  * that second request would be a different method against a
  * write-shaped URL.
+ *
+ * READING THE 2xx BODY IS OUTSIDE THE RETRY LOOP. A 2xx means the
+ * write LANDED; a body that then turns out to be unparseable must
+ * not be retried, because the mined-rules POST is a create and a
+ * retry would write a second rule. An unusable body resolves to an
+ * empty object — "the write landed, there is no answer to read".
  */
 export async function postRunJson(
   ctx: Ctx,
@@ -512,13 +518,16 @@ export async function postRunJson(
         // answers 200 with the record. Either way, "no body" means
         // "nothing to read", not "nothing written" — so the caller
         // gets an empty object rather than null.
-        const text = await res.text();
-        if (!text) return {};
-        const parsed: unknown = JSON.parse(text);
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-          return {};
-        }
-        return parsed as Record<string, unknown>;
+        //
+        // READING THE BODY IS OUTSIDE THE RETRY LOOP ON PURPOSE.
+        // A 2xx means the write LANDED. If the body then turns out
+        // to be unparseable, the write still landed and must not be
+        // retried: the mined-rules POST is a create, so a retry
+        // would write a second rule. A body that cannot be read is
+        // "the write landed, there is no answer to read", so the
+        // helper returns an empty object and the caller learns the
+        // row exists without learning its id.
+        return readPostedBody(res, deps, label, url);
       }
       if (res.status === 401) {
         (deps.errlog || deps.log)(label, "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
@@ -550,7 +559,54 @@ export async function postRunJson(
   return null;
 }
 
-export async function postWithRetry(
+/**
+ * readPostedBody reads the JSON answer of a landed POST.
+ *
+ * It NEVER throws and NEVER signals a retry. The caller has
+ * already established that the write landed (a 2xx); a body that
+ * cannot be read is "the write landed, there is no answer to
+ * read", not "the write failed". The two are different, and
+ * conflating them makes a create endpoint write a second row.
+ *
+ * An empty object is the answer for every unusable body: no body,
+ * a body that is not JSON, a body that is JSON but not an object,
+ * and a body that is a JSON array. The caller gets "the write
+ * landed" either way.
+ */
+async function readPostedBody(
+  res: { status: number; text: () => Promise<string> },
+  deps: DashboardDeps,
+  label: string,
+  url: string,
+): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (err) {
+    (deps.errlog || deps.log)(label, "response body unreadable; the write landed", {
+      url,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return {};
+  }
+  if (!text) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    (deps.errlog || deps.log)(label, "response body is not JSON; the write landed", {
+      url,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return {};
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {};
+  }
+  return parsed as Record<string, unknown>;
+}
+
+async function postWithRetry(
   url: string,
   body: string,
   token: string,

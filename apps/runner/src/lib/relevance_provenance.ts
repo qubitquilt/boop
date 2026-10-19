@@ -22,6 +22,26 @@ export type RelevanceProvenanceRecord = {
 };
 
 /**
+ * The provenance verdict vocabulary, closed. The receiver's CHECK
+ * constraint enforces the same three values at the database, and
+ * the reader rejects anything outside them rather than casting it
+ * through — an unrecognised verdict is not a verdict.
+ */
+export const PROVENANCE_VERDICTS = ["accepted", "rejected", "revised"] as const;
+export type ProvenanceVerdict = (typeof PROVENANCE_VERDICTS)[number];
+
+/**
+ * VERDICT_LABELS renders each verdict for the prompt. A lookup, so
+ * a value outside the vocabulary cannot fall through to a
+ * neighbour's label.
+ */
+const VERDICT_LABELS: Record<string, string> = {
+	accepted: "ACCEPTED",
+	rejected: "REJECTED",
+	revised: "REVISED",
+};
+
+/**
  * provenanceKey is the semantic identity a provenance row is keyed
  * on: lens | path | normalized title.
  *
@@ -74,6 +94,15 @@ export async function fetchRelevanceProvenance(
 		{ finding_key: findingKey },
 	);
 	if (!parsed || typeof parsed.finding_key !== "string") return null;
+	// The verdict is a closed vocabulary, and an unknown one is not
+	// a verdict at all. Casting it unchecked would let a fourth
+	// value through and render it as REVISED, which is a decision
+	// the team never made. An unrecognised verdict yields no
+	// record.
+	const verdict = parsed.verdict;
+	if (verdict !== "accepted" && verdict !== "rejected" && verdict !== "revised") {
+		return null;
+	}
 	// finding_facts is a JSON OBJECT on the wire. A string here
 	// means the shape drifted; parse it rather than treating a
 	// string as a record, which would render every field undefined.
@@ -94,7 +123,7 @@ export async function fetchRelevanceProvenance(
 	return {
 		tenant_id: typeof parsed.tenant_id === "string" ? parsed.tenant_id : "",
 		finding_key: parsed.finding_key,
-		verdict: parsed.verdict as "accepted" | "rejected" | "revised",
+		verdict,
 		finding_facts: facts,
 		decided_by: typeof parsed.decided_by === "string" ? parsed.decided_by : "",
 		decided_at: typeof parsed.decided_at === "string" ? parsed.decided_at : "",
@@ -111,8 +140,11 @@ export function buildProvenanceBlock(record: RelevanceProvenanceRecord | null): 
 	const headline = typeof facts.headline === "string" ? facts.headline : "unknown finding";
 	const rationale = typeof facts.rationale === "string" ? facts.rationale : "";
 
-	const verdictLabel = record.verdict === "accepted" ? "ACCEPTED" :
-		record.verdict === "rejected" ? "REJECTED" : "REVISED";
+	// The verdict is a closed vocabulary, so the label is a lookup
+	// rather than a chain of conditionals. A value outside the
+	// vocabulary renders as "no verdict recorded" — the same
+	// silent fallback F2 removed on the read side, one layer up.
+	const verdictLabel = VERDICT_LABELS[record.verdict] ?? "not recorded";
 
 	return [
 		"## Prior team verdict on this finding",

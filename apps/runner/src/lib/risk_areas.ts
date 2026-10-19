@@ -4,7 +4,8 @@
 // area" lens for focused review.
 
 import { fetchRunJson, postRunJson } from "./dashboard.ts";
-import type { Ctx, Deps, ExecFileLike, Finding } from "../types.ts";
+import { normalizeRepoPath } from "./git.ts";
+import type { Ctx, Deps, Finding } from "../types.ts";
 
 /**
  * RiskAreaRecord is one risk area from the receiver.
@@ -30,13 +31,12 @@ export type RiskAreaRecord = {
  * hand-written config can carry "./src/lib/foo.ts". Without this
  * the comparison is exact string equality and the risk area is
  * silently dropped for one of the two spellings.
+ *
+ * The implementation lives in `lib/git.ts` (`normalizeRepoPath`)
+ * — path normalization is a repository concern, and two copies of
+ * it would drift.
  */
-export function normalizePath(path: string): string {
-	let p = (path || "").trim();
-	while (p.startsWith("./")) p = p.slice(2);
-	while (p.startsWith("/")) p = p.slice(1);
-	return p.replace(/\/+$/, "");
-}
+export { normalizeRepoPath as normalizePath } from "./git.ts";
 
 /**
  * areasTouchingPath filters risk areas down to the ones whose line
@@ -54,12 +54,12 @@ export function areasTouchingPath(
 	lineStart: number,
 	lineEnd: number,
 ): RiskAreaRecord[] {
-	const target = normalizePath(path);
+	const target = normalizeRepoPath(path);
 	if (!target) return [];
 	const from = lineStart > 0 ? lineStart : 1;
 	const to = lineEnd >= from ? lineEnd : from;
 	return areas.filter((a) => {
-		if (normalizePath(a.path) !== target) return false;
+		if (normalizeRepoPath(a.path) !== target) return false;
 		return a.line_end >= from && a.line_start <= to;
 	});
 }
@@ -80,60 +80,12 @@ export const RISK_AREAS_MAX_BLOCK = 20;
  * changedLineRanges returns the new-side line ranges the review
  * touches, per path.
  *
- * This is what makes the risk-area match a real overlap rather than
- * a path comparison. `git diff --unified=0` emits one hunk header
- * per changed region with no context, so the headers alone give the
- * exact touched ranges.
- *
- * Empty on any failure: no ranges means no risk areas can be shown,
- * which fails closed rather than showing every risk area in the
- * file.
+ * The git invocation and the hunk parsing live in `lib/git.ts`
+ * (`changedLineRanges` there) — git concerns belong with the rest
+ * of the git code, not inside a feature module. This re-export
+ * keeps the risk-area consumer's import list honest.
  */
-export async function changedLineRanges(
-	execFile: ExecFileLike,
-	repoDir: string,
-	range: string,
-): Promise<Map<string, Array<{ start: number; end: number }>>> {
-	const out = new Map<string, Array<{ start: number; end: number }>>();
-	try {
-		const res = await execFile(
-			"git",
-			["-c", "core.quotePath=false", "diff", "--unified=0", range],
-			{
-				cwd: repoDir,
-				timeout: 20_000,
-				maxBuffer: 4 << 20,
-				stdio: ["ignore", "pipe", "pipe"],
-			},
-		);
-		if (typeof res?.exitCode === "number" && res.exitCode !== 0) return out;
-		let current: string | null = null;
-		// @@ -old,oldCount +new,newCount @@
-		const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
-		const fileHeader = /^\+\+\+ b\/(.+)$/;
-		for (const line of String(res?.stdout ?? "").split("\n")) {
-			const header = fileHeader.exec(line);
-			if (header) {
-				current = normalizePath(header[1]!);
-				if (!out.has(current)) out.set(current, []);
-				continue;
-			}
-			if (!current) continue;
-			const m = hunk.exec(line);
-			if (!m) continue;
-			const start = Number.parseInt(m[1]!, 10);
-			if (Number.isNaN(start)) continue;
-			// A zero count means the hunk is a pure deletion; the new
-			// side has no lines there, so there is nothing to touch.
-			const count = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
-			if (!Number.isFinite(count) || count <= 0) continue;
-			out.get(current)!.push({ start, end: start + count - 1 });
-		}
-	} catch {
-		return out;
-	}
-	return out;
-}
+export { changedLineRanges } from "./git.ts";
 
 /**
  * fetchRiskAreasForRepo reads all risk areas for a repository.
@@ -244,6 +196,21 @@ export async function findRiskAreasTouching(
 		});
 	}
 	return areas;
+}
+
+/**
+ * capRiskAreas bounds the list the prompt block carries.
+ *
+ * The block is prepended to every expert prompt, so an unbounded
+ * list would grow with the repo's bug history — the same reason
+ * `learningsBlock` renders a table of contents instead of the body.
+ *
+ * It lives here, not in the stage that calls it, so the rule has
+ * one owner and a test can exercise it without standing up the
+ * whole workflow.
+ */
+export function capRiskAreas(areas: RiskAreaRecord[]): RiskAreaRecord[] {
+	return areas.slice(0, RISK_AREAS_MAX_BLOCK);
 }
 
 /**

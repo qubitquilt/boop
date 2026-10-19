@@ -95,6 +95,7 @@ import {
   fetchRiskAreasForRepo,
   areasTouchingPath,
   buildRiskAreaBlock,
+  capRiskAreas,
   changedLineRanges,
   recordRunRiskAreas,
   RISK_AREAS_MAX_BLOCK,
@@ -489,8 +490,8 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "risk-areas",
     statusStage: null,
     description:
-      "BOOP-326: find risk areas touching the current change and render them into ctx.riskAreasBlock. Risk areas are code locations where bugs were fixed in prior PRs. Gated on the `risk_areas` feature flag; silent no-op otherwise.",
-    input: "ctx.featureFlags, ctx.repoOwner, ctx.repoName, ctx.dashboardUrl, ctx.dashboardToken, state.selection",
+      "BOOP-326: find risk areas touching the current change and render them into ctx.riskAreasBlock. Risk areas are code locations where bugs were fixed in prior PRs. The match is a line OVERLAP against the changed ranges, not a path comparison: an area recorded at lines 10-14 fires for an edit at line 12 and not for an edit at line 200 of the same file. With no diff range the stage shows nothing — it fails closed. Gated on the `risk_areas` feature flag; silent no-op otherwise.",
+    input: "ctx.featureFlags, ctx.prOwner, ctx.prRepo, ctx.diffRange, ctx.dashboardUrl, ctx.dashboardToken, deps.execFile, deps.paths.repoDir",
     output: "state.riskAreas, ctx.riskAreasBlock",
     idempotent: true,
     retryable: false,
@@ -669,8 +670,8 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "record-risk-areas",
     statusStage: null,
     description:
-      "BOOP-326: record risk areas for accepted+fixed findings. Runs at end-of-run after reflection. Gated on the `risk_areas` feature flag; silent no-op otherwise.",
-    input: "state.findings, ctx.repoOwner, ctx.repoName, ctx.prNumber, ctx.dashboardUrl, ctx.dashboardToken",
+      "BOOP-326: record risk areas for findings that were posted, confirmed by the validator, and located. Runs at end-of-run after reflection. Gated on the `risk_areas` feature flag; silent no-op otherwise.",
+    input: "state.findings, ctx.prOwner, ctx.prRepo, ctx.prNumber, ctx.dashboardUrl, ctx.dashboardToken",
     output: "risk area records written to receiver",
     idempotent: false,
     retryable: true,
@@ -3829,7 +3830,7 @@ async function riskAreasSubStage(
   // The block is prepended to every expert prompt, so it is capped.
   // The cap is a hard one: an unbounded list would grow with the
   // repo's bug history.
-  const capped = touching.slice(0, RISK_AREAS_MAX_BLOCK);
+  const capped = capRiskAreas(touching);
   state.riskAreas = capped;
   ctx.riskAreasBlock = buildRiskAreaBlock(capped);
   deps.log("risk-areas", "risk areas found", {
