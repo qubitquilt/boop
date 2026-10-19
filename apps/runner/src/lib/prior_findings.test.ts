@@ -542,3 +542,23 @@ test("priorFindingsSubStage applies the addressed signal before the first-review
   );
   assert.equal(state.findings[0].severity, "optional");
 });
+
+test("the never-suppress lens list matches the receiver's Go mirror", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const path = await import("node:path");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const goPath = path.join(
+    here,
+    "../../../../apps/receiver/internal/store/addressed_detection.go",
+  );
+  const go = readFileSync(goPath, "utf8");
+  const block = go.match(/var neverSuppressLenses = map\[string\]bool\{([\s\S]*?)\n\}/);
+  assert.ok(block, "could not find the Go never-suppress list");
+  const goLenses = [...block![1].matchAll(/"([^"]+)":\s*true/g)].map((m) => m[1]);
+  assert.deepEqual(
+    [...NEVER_SUPPRESS_LENSES].sort(),
+    goLenses.sort(),
+    "the Go and TypeScript never-suppress lists must agree",
+  );
+});
