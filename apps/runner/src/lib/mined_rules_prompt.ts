@@ -9,8 +9,10 @@ import type { Finding } from "../types.ts";
 export function buildMinedRulesPrompt(addressed: Finding[]): string {
 	const findingsText = addressed
 		.map((f, i) => {
-			const fix = f.fix_summary || "no fix summary";
-			return `${i + 1}. [${f.lens}] ${f.headline}\n   Path: ${f.path}:${f.line}\n   Fix: ${fix}`;
+			// Runner Finding uses `title` for headline, `expert` for lens,
+			// `body` for rationale. The fix is in the body text.
+			const fix = f.body || "no fix summary";
+			return `${i + 1}. [${f.expert}] ${f.title}\n   Path: ${f.path ?? "unknown"}:${f.line ?? 0}\n   Fix: ${fix}`;
 		})
 		.join("\n\n");
 

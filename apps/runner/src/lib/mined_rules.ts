@@ -54,9 +54,10 @@ export async function fetchApprovedMinedRules(
 	const parsed = await fetchRunJson<{ rules?: unknown }>(
 		ctx,
 		"mined-rules",
-		{ approved: "true" },
+		{},
 		deps,
 		"mined-rules",
+		{ approved: "true" },
 	);
 	if (!parsed.rules || !Array.isArray(parsed.rules)) return null;
 	const rules: ApprovedMinedRule[] = [];
@@ -136,9 +137,11 @@ export async function runMinedRulesMiner(
 ): Promise<MinedRuleCandidate[]> {
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return [];
 
-	// Filter to addressed findings with fixes
+	// Filter to addressed findings with fixes.
+	// A finding is "addressed" if it was posted (no rejected_reason)
+	// and the validator confirmed it.
 	const addressed = findings.filter(
-		(f) => f.posted && f.verdict === "accepted" && f.fix_applied,
+		(f) => !f.rejected_reason && f.validatorVerdict === "confirmed",
 	);
 	if (addressed.length === 0) return [];
 

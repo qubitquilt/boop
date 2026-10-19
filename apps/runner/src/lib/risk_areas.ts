@@ -36,9 +36,10 @@ export async function fetchRiskAreasForRepo(
 	const parsed = await fetchRunJson<{ areas?: unknown }>(
 		ctx,
 		"risk-areas/repo",
-		{ owner: ctx.repoOwner, repo: ctx.repoName },
+		{},
 		deps,
 		"risk-areas",
+		{ owner: ctx.repoOwner, repo: ctx.repoName },
 	);
 	if (!parsed.areas || !Array.isArray(parsed.areas)) return null;
 
@@ -82,6 +83,9 @@ export async function findRiskAreasTouching(
 	const parsed = await fetchRunJson<{ areas?: unknown }>(
 		ctx,
 		"risk-areas/find",
+		{},
+		deps,
+		"risk-areas",
 		{
 			owner: ctx.repoOwner,
 			repo: ctx.repoName,
@@ -89,8 +93,6 @@ export async function findRiskAreasTouching(
 			line_start: String(lineStart),
 			line_end: String(lineEnd),
 		},
-		deps,
-		"risk-areas",
 	);
 	if (!parsed.areas || !Array.isArray(parsed.areas)) return null;
 

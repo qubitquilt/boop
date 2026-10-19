@@ -306,9 +306,14 @@ export async function fetchRunJson<T>(
   fallback: T,
   deps: DashboardDeps,
   label: string = suffix,
+  queryParams?: Record<string, string>,
 ): Promise<T> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return fallback;
-  const url = runUrl(ctx, suffix);
+  let url = runUrl(ctx, suffix);
+  if (queryParams && Object.keys(queryParams).length > 0) {
+    const params = new URLSearchParams(queryParams);
+    url += `?${params.toString()}`;
+  }
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);

@@ -31,9 +31,10 @@ export async function fetchRelevanceProvenance(
 	const parsed = await fetchRunJson<Record<string, unknown>>(
 		ctx,
 		"relevance-provenance",
-		{ finding_key: findingKey },
+		{},
 		deps,
 		"relevance-provenance",
+		{ finding_key: findingKey },
 	);
 	if (!parsed || typeof parsed.finding_key !== "string") return null;
 	return {
