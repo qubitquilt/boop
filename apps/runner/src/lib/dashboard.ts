@@ -449,7 +449,7 @@ function jobNameFromCtx(ctx: Ctx): string {
   return ctx.jobName || `${ctx.prOwner}-${ctx.prRepo}-${ctx.prNumber}-${(ctx.prHeadSha || "").slice(0, 7)}`;
 }
 
-async function postWithRetry(
+export async function postWithRetry(
   url: string,
   body: string,
   token: string,

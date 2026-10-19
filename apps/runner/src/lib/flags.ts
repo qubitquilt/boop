@@ -84,6 +84,18 @@ export const FLAG_AUTO_FIX = "auto_fix";
 // run. Flag off → both log one skip line and the pipeline is
 // byte-identical to pre-BOOP-299 runs.
 export const FLAG_LEARNINGS = "learnings";
+// BOOP-324: mined rules from applied fixes. Flag on → the
+// `mined-rules` sub-stage loads approved rules as lenses, and the
+// `mined-rules-miner` end-of-run stage proposes candidates.
+export const FLAG_MINED_RULES = "mined_rules";
+// BOOP-325: relevance provenance (team accepted/rejected before).
+// Flag on → the `relevance-provenance` sub-stage reads provenance,
+// and the `record-provenance` end-of-run stage writes it.
+export const FLAG_RELEVANCE_PROVENANCE = "relevance_provenance";
+// BOOP-326: risk areas (bug locations). Flag on → the `risk-areas`
+// sub-stage loads overlapping risk areas as a lens, and the
+// `record-risk-areas` end-of-run stage writes them.
+export const FLAG_RISK_AREAS = "risk_areas";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -91,4 +103,7 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_CODE_HISTORY,
   FLAG_AUTO_FIX,
   FLAG_LEARNINGS,
+  FLAG_MINED_RULES,
+  FLAG_RELEVANCE_PROVENANCE,
+  FLAG_RISK_AREAS,
 ];

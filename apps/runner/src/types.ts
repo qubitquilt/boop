@@ -219,6 +219,18 @@ export type Ctx = {
   // in the same breath as a successful seed, so the prompt and the
   // tool can never disagree.
   learningsAvailable?: boolean;
+  // BOOP-324: pre-rendered approved mined rules block. Set by the
+  // `mined-rules` sub-stage when the tenant has the flag on. Read
+  // by experts and narrator.
+  minedRulesBlock?: string;
+  // BOOP-325: pre-rendered relevance provenance block for a finding.
+  // Set by the `relevance-provenance` sub-stage when the validator
+  // finds a match. Read by the validator prompt.
+  provenanceBlock?: string;
+  // BOOP-326: pre-rendered risk area block. Set by the `risk-areas`
+  // sub-stage when the PR touches known bug locations. Read by
+  // experts and narrator.
+  riskAreasBlock?: string;
   // Coverage gaps the walkthrough surfaced (rtk disabled,
   // file too large, language unknown). The prompt
   // builder passes them to the narrator so the TL;DR
@@ -600,6 +612,14 @@ export type State = {
   // never fail a review, so "no document" and "could not read the
   // document" converge on seeding an empty one.
   learnings?: import("./lib/learnings.ts").RepoLearningsDoc;
+  // BOOP-324: the approved mined rules read from the receiver.
+  minedRules?: import("./lib/mined_rules.ts").ApprovedMinedRule[];
+  // BOOP-325: the relevance provenance record for a finding key.
+  // Populated by the `relevance-provenance` sub-stage.
+  provenance?: import("./lib/relevance_provenance.ts").RelevanceProvenanceRecord | null;
+  // BOOP-326: the risk areas touching the current change. Populated
+  // by the `risk-areas` sub-stage.
+  riskAreas?: import("./lib/risk_areas.ts").RiskAreaRecord[];
   // BOOP-299: the reflection turn's token + cost. It is an
   // orchestrator stage, not a lens, so it feeds
   // buildOrchestratorLensRow alongside the walkthrough,

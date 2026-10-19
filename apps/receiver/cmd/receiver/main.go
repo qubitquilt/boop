@@ -756,6 +756,23 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListPRTypeExperts))))
 	mux.HandleFunc("PATCH /api/admin/pr_type_experts/{pr_type}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchPRTypeExpert))))
+	// BOOP-324: admin mined rules CRUD (tenant-scoped)
+	mux.HandleFunc("POST /api/admin/tenants/{tenantId}/mined-rules/{id}/approve", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.MinedRulesApprove))))
+	mux.HandleFunc("DELETE /api/admin/tenants/{tenantId}/mined-rules/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.MinedRulesDelete))))
+	// BOOP-325: admin relevance provenance (tenant-scoped)
+	mux.HandleFunc("GET /api/admin/tenants/{tenantId}/relevance-provenance", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RelevanceProvenanceDashboardList))))
+	mux.HandleFunc("GET /api/admin/tenants/{tenantId}/relevance-provenance/{findingKey}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RelevanceProvenanceDashboardGet))))
+	// BOOP-326: admin risk areas (tenant-scoped)
+	mux.HandleFunc("GET /api/admin/tenants/{tenantId}/risk-areas/repo", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RiskAreasDashboardListForRepo))))
+	mux.HandleFunc("GET /api/admin/tenants/{tenantId}/risk-areas/tenant", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RiskAreasDashboardListForTenant))))
+	mux.HandleFunc("GET /api/admin/tenants/{tenantId}/risk-areas/find", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RiskAreasDashboardFindTouching))))
 	// BOOP-132: the cross-tenant runs read surface — the
 	// session-gated replacement for the ungated legacy
 	// /api/runs GETs (which BOOP-144 gates last, after the
@@ -838,6 +855,18 @@ func main() {
 	mux.HandleFunc("GET /api/runs/{id}/prior_summary", enforceJSONAccept(h.PriorSummaryGet))
 	mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearningsGet))
 	mux.HandleFunc("POST /api/runs/{id}/learnings", h.RepoLearningsPost)
+	// BOOP-324: mined rules — runner writes candidates, dashboard approves
+	mux.HandleFunc("GET /api/runs/{id}/mined-rules", enforceJSONAccept(h.MinedRulesList))
+	mux.HandleFunc("POST /api/runs/{id}/mined-rules", h.MinedRulesCreate)
+	// BOOP-325: relevance provenance — runner posts team verdicts
+	mux.HandleFunc("GET /api/runs/{id}/relevance-provenance", enforceJSONAccept(h.RelevanceProvenanceGet))
+	mux.HandleFunc("GET /api/runs/{id}/relevance-provenance/list", enforceJSONAccept(h.RelevanceProvenanceList))
+	mux.HandleFunc("POST /api/runs/{id}/relevance-provenance", h.RelevanceProvenancePost)
+	// BOOP-326: risk areas — runner posts bug locations, dashboard queries
+	mux.HandleFunc("GET /api/runs/{id}/risk-areas/repo", enforceJSONAccept(h.RiskAreasListForRepo))
+	mux.HandleFunc("GET /api/runs/{id}/risk-areas/tenant", enforceJSONAccept(h.RiskAreasListForTenant))
+	mux.HandleFunc("GET /api/runs/{id}/risk-areas/find", enforceJSONAccept(h.RiskAreasFindTouching))
+	mux.HandleFunc("POST /api/runs/{id}/risk-areas", h.RiskAreasCreate)
 	// BOOP-144 sweep: the per-run reads of the findings
 	// family carry cross-tenant data with no caller outside
 	// the admin surface (the runner's own read is the

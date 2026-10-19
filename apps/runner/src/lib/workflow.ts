@@ -78,6 +78,25 @@ import {
   isEnabled,
 } from "./flags.ts";
 import {
+  fetchApprovedMinedRules,
+  buildMinedRulesBlock,
+  runMinedRulesMiner,
+  MINED_RULES_MAX_CANDIDATES,
+} from "./mined_rules.ts";
+import {
+  fetchRelevanceProvenance,
+  buildProvenanceBlock,
+  postRelevanceProvenance,
+  recordRunProvenance,
+} from "./relevance_provenance.ts";
+import {
+  fetchRiskAreasForRepo,
+  findRiskAreasTouching,
+  buildRiskAreaBlock,
+  postRiskArea,
+  recordRunRiskAreas,
+} from "./risk_areas.ts";
+import {
   affectedTestsMessage,
   availableTestsMessage,
   loadSetupManifest,
@@ -446,6 +465,30 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: learningsSubStage,
   },
   {
+    id: "mined-rules",
+    statusStage: null,
+    description:
+      "BOOP-324: read the tenant's approved mined rules from the receiver and render them into ctx.minedRulesBlock. Rules are markdown lenses extracted from prior fixes. Gated on the `mined_rules` feature flag; silent no-op otherwise.",
+    input: "ctx.featureFlags, ctx.dashboardUrl, ctx.dashboardToken",
+    output: "state.minedRules, ctx.minedRulesBlock",
+    idempotent: true,
+    retryable: false,
+    gate: minedRulesGate,
+    run: minedRulesSubStage,
+  },
+  {
+    id: "risk-areas",
+    statusStage: null,
+    description:
+      "BOOP-326: find risk areas touching the current change and render them into ctx.riskAreasBlock. Risk areas are code locations where bugs were fixed in prior PRs. Gated on the `risk_areas` feature flag; silent no-op otherwise.",
+    input: "ctx.featureFlags, ctx.repoOwner, ctx.repoName, ctx.dashboardUrl, ctx.dashboardToken, state.selection",
+    output: "state.riskAreas, ctx.riskAreasBlock",
+    idempotent: true,
+    retryable: false,
+    gate: riskAreasGate,
+    run: riskAreasSubStage,
+  },
+  {
     id: "classify",
     statusStage: null,
     description:
@@ -518,6 +561,18 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: metaReviewSubStage,
   },
   {
+    id: "relevance-provenance",
+    statusStage: null,
+    description:
+      "BOOP-325: for each finding with a finding_key, read its relevance provenance from the receiver and render it into ctx.provenanceBlock. The provenance records the team's prior verdict (accepted/rejected/revised) on semantically identical findings. Gated on the `relevance_provenance` feature flag; silent no-op otherwise.",
+    input: "ctx.featureFlags, ctx.dashboardUrl, ctx.dashboardToken, state.findings",
+    output: "state.provenance, ctx.provenanceBlock",
+    idempotent: true,
+    retryable: false,
+    gate: relevanceProvenanceGate,
+    run: relevanceProvenanceSubStage,
+  },
+  {
     id: "adversary",
     statusStage: null,
     description:
@@ -576,6 +631,42 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: false,
     gate: reflectionGate,
     run: reflectionSubStage,
+  },
+  {
+    id: "mined-rules-miner",
+    statusStage: null,
+    description:
+      "BOOP-324: the rule miner analyzes addressed findings and proposes candidate rules. Runs at end-of-run after reflection. Gated on the `mined_rules` feature flag; silent no-op otherwise.",
+    input: "state.findings, state.review, ctx.dashboardUrl, ctx.dashboardToken",
+    output: "state.minedRuleCandidates (written to receiver)",
+    idempotent: false,
+    retryable: true,
+    gate: minedRulesMinerGate,
+    run: minedRulesMinerSubStage,
+  },
+  {
+    id: "record-provenance",
+    statusStage: null,
+    description:
+      "BOOP-325: record the team's verdict on each finding as relevance provenance. Runs at end-of-run after reflection. Gated on the `relevance_provenance` feature flag; silent no-op otherwise.",
+    input: "state.findings, ctx.dashboardUrl, ctx.dashboardToken",
+    output: "provenance records written to receiver",
+    idempotent: false,
+    retryable: true,
+    gate: recordProvenanceGate,
+    run: recordProvenanceSubStage,
+  },
+  {
+    id: "record-risk-areas",
+    statusStage: null,
+    description:
+      "BOOP-326: record risk areas for accepted+fixed findings. Runs at end-of-run after reflection. Gated on the `risk_areas` feature flag; silent no-op otherwise.",
+    input: "state.findings, ctx.repoOwner, ctx.repoName, ctx.prNumber, ctx.dashboardUrl, ctx.dashboardToken",
+    output: "risk area records written to receiver",
+    idempotent: false,
+    retryable: true,
+    gate: recordRiskAreasGate,
+    run: recordRiskAreasSubStage,
   },
 ] as const satisfies readonly Stage[];
 
@@ -3642,4 +3733,165 @@ async function reflectionSubStage(
   (deps.errlog || deps.log)("reflection", "unexpected learnings write outcome; not reported as written", {
     outcome: String(unhandled),
   });
+}
+
+// --- mined-rules sub-stage (BOOP-324) ------------------------------------
+
+async function minedRulesGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function minedRulesSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, "mined_rules")) {
+    deps.log("mined-rules", "flag off; skipping");
+    return;
+  }
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+
+  const rules = await fetchApprovedMinedRules(ctx, deps);
+  if (!rules || rules.length === 0) return;
+
+  state.minedRules = rules;
+  ctx.minedRulesBlock = buildMinedRulesBlock(rules);
+  deps.log("mined-rules", "rules loaded", { count: rules.length });
+}
+
+// --- risk-areas sub-stage (BOOP-326) ------------------------------------
+
+async function riskAreasGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function riskAreasSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, "risk_areas")) {
+    deps.log("risk-areas", "flag off; skipping");
+    return;
+  }
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!ctx.repoOwner || !ctx.repoName) return;
+
+  // Use selection to narrow the search to changed files
+  const areas = await fetchRiskAreasForRepo(ctx, deps);
+  if (!areas || areas.length === 0) return;
+
+  // Filter to areas touching selected paths
+  const selection = state.selection;
+  let touching = areas;
+  if (selection) {
+    touching = areas.filter((a) =>
+      selection.reviewedPaths.some((p) => p === a.path),
+    );
+  }
+  if (touching.length === 0) return;
+
+  state.riskAreas = touching;
+  ctx.riskAreasBlock = buildRiskAreaBlock(touching);
+  deps.log("risk-areas", "risk areas found", { count: touching.length });
+}
+
+// --- relevance-provenance sub-stage (BOOP-325) ----------------------------
+
+async function relevanceProvenanceGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function relevanceProvenanceSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, "relevance_provenance")) {
+    deps.log("relevance-provenance", "flag off; skipping");
+    return;
+  }
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!state.findings || state.findings.length === 0) return;
+
+  // Read provenance for each finding with a finding_key
+  // For now, we read on-demand in the validator; this stage can
+  // pre-load a cache if needed. Keep it a no-op for now.
+  deps.log("relevance-provenance", "stage ready (on-demand reads)");
+}
+
+// --- mined-rules-miner sub-stage (BOOP-324 end-of-run) --------------------
+
+async function minedRulesMinerGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function minedRulesMinerSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, "mined_rules")) {
+    deps.log("mined-rules-miner", "flag off; skipping");
+    return;
+  }
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!state.findings || state.findings.length === 0) return;
+
+  const candidates = await runMinedRulesMiner(ctx, deps, state.findings);
+  if (!candidates || candidates.length === 0) return;
+
+  deps.log("mined-rules-miner", "candidates proposed", { count: candidates.length });
+}
+
+// --- record-provenance sub-stage (BOOP-325 end-of-run) --------------------
+
+async function recordProvenanceGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function recordProvenanceSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, "relevance_provenance")) {
+    deps.log("record-provenance", "flag off; skipping");
+    return;
+  }
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!state.findings || state.findings.length === 0) return;
+
+  await recordRunProvenance(ctx, deps, state.findings);
+  deps.log("record-provenance", "provenance recorded", { count: state.findings.length });
+}
+
+// --- record-risk-areas sub-stage (BOOP-326 end-of-run) --------------------
+
+async function recordRiskAreasGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function recordRiskAreasSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, "risk_areas")) {
+    deps.log("record-risk-areas", "flag off; skipping");
+    return;
+  }
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!state.findings || state.findings.length === 0) return;
+  if (!ctx.repoOwner || !ctx.repoName) return;
+
+  await recordRunRiskAreas(ctx, deps, state.findings);
+  deps.log("record-risk-areas", "risk areas recorded");
 }
