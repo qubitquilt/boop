@@ -716,6 +716,27 @@ export function statusStageFor(id: string): string | null {
   return stage ? stage.statusStage : null;
 }
 
+/**
+ * retriggerTarget is the stage the macro cascade starts at.
+ *
+ * A retrigger that names a macro stage cascades from that stage. A
+ * retrigger that names a sub-stage cascades from the macro stage that
+ * hosts it, so the sub-workflow runs again and does its own cascade
+ * inside.
+ *
+ * Undefined means no retrigger: the walk keeps the behavior it had.
+ * A retrigger that names a stage this list does not have starts
+ * nowhere — the runner owns the stage vocabulary, so a name the
+ * runner does not know must not move the cascade.
+ */
+export function retriggerTarget(ctx: Ctx, stages: readonly Stage[]): string | undefined {
+  const stage = ctx.retriggerStage;
+  if (!stage) return undefined;
+  const scope = ctx.retriggerScope ?? "";
+  const target = scope || stage;
+  return stages.some((s) => s.id === target) ? target : undefined;
+}
+
 // --- status-comment checklist --------------------------------------------
 
 // checklistUpdatesForStage translates a completed stage (onPass
@@ -923,6 +944,10 @@ function updateChecklistForStage(
 
 type WalkStagesConfig = {
   skipList?: () => Promise<string[]>;
+  // The stages a PRIOR pod passed. A stage in this list is the
+  // duplicate-detection signal: the macro walk stops on it unless a
+  // retrigger asked the walk to continue.
+  inheritedList?: () => string[];
   onSkip?: (
     stage: Stage,
     passed: string[],
@@ -934,9 +959,33 @@ type WalkStagesConfig = {
     err?: unknown,
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
+  // BOOP-368 / BOOP-369: the retrigger. The stage the cascade starts
+  // at. Every stage from that one onward runs, even the ones that
+  // passed before. Undefined means no retrigger: the walk keeps the
+  // behavior it had.
+  cascadeFrom?: string;
+  // BOOP-368: a macro stage a prior pod passed is re-run when the
+  // retrigger is in flight, because a pod that starts fresh has to
+  // rebuild the token, the clone, and the review. The sub-workflow
+  // does the opposite: its stages are enrichment, and re-running
+  // them would pay for the walkthrough again.
+  rebuildInherited?: boolean;
 };
 
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
+
+/**
+ * PIPELINE_PREREQUISITES are the macro stages whose output the rest
+ * of the pipeline needs: the installation token, the clone, and the
+ * review.
+ *
+ * A stage a prior pod passed left its output in that pod's memory, so
+ * a pod that starts fresh has to rebuild it. The retrigger cascade
+ * therefore re-runs these three even when a retrigger put them
+ * before the cascade point — a pod without them cannot post a
+ * summary, whatever the operator asked for.
+ */
+const PIPELINE_PREREQUISITES = new Set(["handshake", "fetch", "sniff"]);
 
 async function walkStages(
   stages: readonly Stage[],
@@ -948,14 +997,48 @@ async function walkStages(
 ): Promise<WalkResult> {
   const {
     skipList = async () => [],
+    inheritedList = () => [],
     onSkip = () => ({ aborted: false }),
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
+    cascadeFrom,
+    rebuildInherited = false,
   } = config;
+  // BOOP-368 / BOOP-369: where the cascade starts. An explicit
+  // retrigger names the stage; a retrigger that names a stage this
+  // list does not have starts nowhere, and the walk behaves as if no
+  // retrigger had been asked for.
+  const cascadeIndex =
+    cascadeFrom === undefined ? -1 : stages.findIndex((s) => s.id === cascadeFrom);
+  const cascadeActive = cascadeIndex >= 0;
+  let index = 0;
   for (const stage of stages) {
+    const i = index++;
     const passed = await skipList();
-    if (passed.includes(stage.id)) {
+    const inherited = inheritedList().includes(stage.id);
+    // A stage inside the cascade always runs. A stage before it is
+    // skipped when it already passed.
+    const inCascade = cascadeActive && i >= cascadeIndex;
+    // A stage a prior pod passed left its output in that pod's
+    // memory. A fresh pod has to rebuild it, so the stages the rest
+    // of the pipeline needs run again even when a retrigger put them
+    // before the cascade point.
+    const rebuild =
+      rebuildInherited || (cascadeActive && PIPELINE_PREREQUISITES.has(stage.id));
+    if (inherited && !inCascade && !rebuild) {
+      // A prior pod passed this stage and the walk is not re-running
+      // it. The macro walk stops here — that is the duplicate
+      // detection — and the sub-workflow skips it silently.
+      const result = await onSkip(stage, passed);
+      if (result && result.aborted) {
+        return { aborted: true, reason: result.reason };
+      }
+      continue;
+    }
+    if (!inCascade && !inherited && passed.includes(stage.id)) {
+      // This pod already ran the stage and the cascade has not
+      // reached it: skip it.
       const result = await onSkip(stage, passed);
       if (result && result.aborted) {
         return { aborted: true, reason: result.reason };
@@ -1001,9 +1084,26 @@ export async function runStages(
   // timing.json (materialized from this array by the
   // artifact writer) gives a per-stage wall-time breakdown.
   state.stageTiming = [];
+  // BOOP-368 / BOOP-369: the retrigger. A retrigger that names a
+  // macro stage cascades from that stage; a retrigger that names a
+  // sub-stage cascades from the macro stage that hosts it, so the
+  // sub-workflow runs again and does its own cascade inside.
+  const macroCascadeFrom = retriggerTarget(ctx, STAGES);
   await walkStages(STAGES, ctx, deps, overrides, state, {
     skipList: async () => state.passed || [],
+    inheritedList: () => state.inheritedPassed || [],
+    cascadeFrom: macroCascadeFrom,
     onSkip: async (stage, passed) => {
+      if (macroCascadeFrom !== undefined) {
+        // A retrigger is in flight. The stages before the retrigger
+        // point keep their passed state and the walk continues to
+        // the retrigger point.
+        deps.log("resume", `macro stage ${stage.id} already passed; skipping`, {
+          stage: stage.id,
+          passed,
+        });
+        return { aborted: false };
+      }
       const reason = `another pod already passed [${passed.join(", ")}]; refusing to duplicate the review`;
       deps.errlog("abort", reason, {
         stage: stage.id,
@@ -1072,6 +1172,17 @@ export async function runSubWorkflow(
   state: State,
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
+  // BOOP-369: a retrigger that names a sub-stage cascades from that
+  // sub-stage. A retrigger that names a macro stage leaves the
+  // sub-workflow's own skip alone: the macro stage re-runs, and the
+  // sub-stages it skipped stay skipped.
+  const subCascadeFrom =
+    ctx.retriggerScope && ctx.retriggerScope === macroId
+      ? ctx.retriggerStage ?? undefined
+      : undefined;
+  // The macro cascade is what tells the sub-workflow that the review
+  // is being rebuilt from scratch rather than resumed.
+  const macroCascade = retriggerTarget(ctx, STAGES);
   await walkStages(stages, ctx, deps, overrides, state, {
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
@@ -1079,6 +1190,13 @@ export async function runSubWorkflow(
       }
       return state.sub[macroId] as string[];
     },
+    inheritedList: () => (macroId ? state.inheritedSub?.[macroId] || [] : []),
+    cascadeFrom: subCascadeFrom,
+    // A macro-stage retrigger re-runs the whole sub-workflow, so the
+    // review is rebuilt from scratch. A sub-stage retrigger keeps
+    // the sub-stages before it skipped: the cascade's scope is
+    // accurate, and the stages before it are enrichment.
+    rebuildInherited: subCascadeFrom === undefined && macroCascade !== undefined,
     onSkip: (stage, sub) => {
       deps.log("resume", `sub-stage ${stage.id} already passed; skipping`, {
         sub,

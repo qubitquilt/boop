@@ -2381,6 +2381,13 @@ type templateVars struct {
 	PRURL          string
 	JobTokenSecret string // BOOP-13: HMAC secret used by mintJobToken; the receiver mints a per-Job token and stamps BOOP_DASHBOARD_TOKEN on the Job env. Empty disables telemetry capture.
 	JobName        string // the K8s Job name, which the runner reports back as the run id
+	// BOOP-368 / BOOP-369: the retrigger. RetriggerScope is empty
+	// for a macro stage and names the macro stage for a sub-stage;
+	// RetriggerStage is the stage to run again. Both empty means
+	// "resume": the runner continues from where the prior run
+	// stopped.
+	RetriggerScope string
+	RetriggerStage string
 	// BOOP-15: tenant PVC. PVCName is the K8s PVC name
 	// minted by BOOP-14's OnboardTenantRepo (e.g.
 	// "boop-acme-alpha-boop"). SubPath is the

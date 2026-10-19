@@ -77,6 +77,12 @@ export type Ctx = {
   openrouterKeyPath: string;
   statusCommentId: number | null;
   reactionCommentId: number | null;
+  // BOOP-368 / BOOP-369: the retrigger. RetriggerStage is the
+  // stage to run again; RetriggerScope is empty for a macro stage
+  // and names the macro stage for a sub-stage. Both null means
+  // "resume": the run continues from where the prior run stopped.
+  retriggerStage: string | null;
+  retriggerScope: string | null;
   reviewNumber: number;
   botLogin: string | null;
   triggeredBy: string | null;
@@ -818,6 +824,14 @@ export type State = {
   // between two attempts must not reset the budget, so the count
   // travels with the state instead of living in the pod.
   stageAttempts?: Record<string, number>;
+
+  // BOOP-368 / BOOP-369: the stages a PRIOR pod passed, as opposed
+  // to the ones this pod passed. The distinction is what the
+  // retrigger cascade turns on: a stage a prior pod passed left its
+  // output in that pod's memory, so a fresh pod has to rebuild it,
+  // while a stage this pod passed is still there.
+  inheritedPassed?: string[];
+  inheritedSub?: Record<string, string[]>;
 
   // Marker set by the sniff macro-stage so the sub-executor
   // knows which per-macro skip list to apply.
