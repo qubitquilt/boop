@@ -24,10 +24,10 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 18-sub-stage workflow
+The `sniff` macro-stage walks this 19-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-checkpoint → select → repo-context → pr-narrative →
+checkpoint → select → repo-context → ci-artifact → pr-narrative →
 walkthrough → code-graph → learnings → classify → dispatch → gather →
 kill-filter → prior-findings → meta-review → adversary → narrate →
 ste-lint-mechanical → ste-lint-polisher → reflection.
@@ -535,7 +535,7 @@ sets all of them; if a value is missing the Job fails to start.
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
-`sniff` stage walks the 18-sub-stage review sub-workflow listed
+`sniff` stage walks the 19-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
 stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
@@ -550,7 +550,7 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — checkpoint → select → repo-context →
+4.  sniff — checkpoint → select → repo-context → ci-artifact →
     pr-narrative → walkthrough → code-graph → learnings → classify →
     dispatch → gather → kill-filter → prior-findings → meta-review →
     adversary → narrate → ste-lint-mechanical → ste-lint-polisher →
@@ -874,7 +874,7 @@ receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 
 ## Prompt construction (`buildBoopPrompt`)
 
-The runner uses the 18-sub-stage pipeline listed under
+The runner uses the 19-sub-stage pipeline listed under
 [Review pipeline](#review-pipeline-sub-workflow). Seven LLM prompt
 templates are in play (an eighth one-shot meta-review fallback runs
 only when `BOOP_VALIDATE_ENABLED=0`):

@@ -49,6 +49,9 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 			OpenRouterHTTPReferer:   "https://qubitquilt.dev/boop",
 			OpenRouterAppTitle:      "BoopPr",
 			OpenRouterAppCategories: "cloud-agent",
+			// BOOP-307: the rerun path must forward the configured
+			// artifact path; the assertion below pins it on the Job.
+			CIArtifactPath: ".boop/ci/build.log",
 		},
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		store:  s,
@@ -156,6 +159,18 @@ func TestCreateRerunJob_CreatesK8sJob(t *testing.T) {
 	}
 	if !found {
 		t.Error("BOOP_PARENT_RUN_ID env var missing from Job")
+	}
+	var artifactFound bool
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "BOOP_CI_ARTIFACT_PATH" {
+			artifactFound = true
+			if env.Value != ".boop/ci/build.log" {
+				t.Errorf("BOOP_CI_ARTIFACT_PATH = %q, want %q", env.Value, ".boop/ci/build.log")
+			}
+		}
+	}
+	if !artifactFound {
+		t.Error("BOOP_CI_ARTIFACT_PATH env var missing from rerun Job")
 	}
 	// QUB-126: OPENROUTER_MODEL must be forwarded on
 	// re-runs. The main submit path (handler.go) sets it

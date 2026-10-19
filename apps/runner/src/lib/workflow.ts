@@ -151,6 +151,7 @@ import {
   renderRepoContextBlock,
 } from "./repo_context.ts";
 import {
+  CI_ARTIFACT_GAP_MARKER,
   loadCiArtifact,
   renderCiArtifactBlock,
   renderCiArtifactGapNote,
@@ -1297,7 +1298,7 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     // a zero-finding run takes the placeholder path and never sees the
     // prompt that carries the coverage gap.
     const ciNote = renderCiArtifactGapNote(state.ciArtifactUnavailableReason);
-    if (ciNote && !state.review.summary.includes("CI artifact not injected")) {
+    if (ciNote && !state.review.summary.includes(CI_ARTIFACT_GAP_MARKER)) {
       state.review = {
         ...state.review,
         summary: `${state.review.summary}\n\n${ciNote}`,
