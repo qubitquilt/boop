@@ -95,6 +95,9 @@ export type Ctx = {
   // Public tenant PR-view URL the receiver stamps as
   // BOOP_PR_URL; null renders the footer's PR label unlinked.
   prUrl: string | null;
+  // BOOP-307: repo-relative CI artifact path from
+  // BOOP_CI_ARTIFACT_PATH. Null means no artifact configured.
+  ciArtifactPath?: string | null;
   jobName: string | null;
   parentRunId: string | null;
   openrouterModel: string | null;
@@ -226,6 +229,9 @@ export type Ctx = {
   // files), rendered as a DATA block. Set by the repo-context
   // sub-stage; empty when the repo ships neither file.
   repoContextBlock?: string;
+  // BOOP-307: the configured CI artifact, rendered behind untrusted
+  // markers. Empty when no artifact is configured or readable.
+  ciArtifactBlock?: string;
   // BOOP-73: sibling test-gap clusters the kill filter
   // flagged among the kept findings. The prompt builder
   // tells the narrator to render each cluster as ONE table
@@ -734,6 +740,13 @@ export type State = {
   // BOOP-306: the repository context the repo-context sub-stage read,
   // for the artifact log + tests. The prompt reads ctx.repoContextBlock.
   repoContext?: import("./lib/repo_context.ts").RepoContext;
+
+  // BOOP-307: the CI artifact read for this run, for the artifact log.
+  ciArtifact?: import("./lib/ci_artifact.ts").CiArtifact | null;
+  // BOOP-307: why a configured artifact did not reach the prompt. The
+  // narrate stage turns this into a coverage gap so a silent fallback
+  // to code-review-only is visible to the author.
+  ciArtifactUnavailableReason?: string;
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher
@@ -1513,6 +1526,10 @@ export type FsLike = {
   // Stats object the production wiring returns from
   // `fs.promises.stat`. Tests inject a fake.
   stat?: (path: string) => Promise<{ mtimeMs: number; size: number }>;
+  // BOOP-307: resolve a real path before reading a configured
+  // artifact. Production wires node:fs/promises.realpath; tests that
+  // omit it keep the lexical containment check only.
+  realpath?: (path: string) => Promise<string>;
 };
 
 export type ExecFileLike = (

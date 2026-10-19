@@ -275,6 +275,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   runUrl: string | null;
   // Public tenant PR-view URL (BOOP_PR_URL); null = unlinked label.
   prUrl: string | null;
+  // BOOP-307: repo-relative CI artifact path; null = no artifact.
+  ciArtifactPath: string | null;
   jobName: string | null;
   parentRunId: string | null;
   openrouterModel: string | null;
@@ -482,6 +484,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || null,
     runUrl: env.BOOP_RUN_URL || null,
     prUrl: env.BOOP_PR_URL || null,
+    // BOOP-307: repo-relative CI artifact the review may read. Empty
+    // is the normal case and a no-op; the runner never fetches a URL.
+    ciArtifactPath: env.BOOP_CI_ARTIFACT_PATH || null,
     jobName: env.BOOP_JOB_NAME || null,
     // BOOP-15: tenantRepo + repoMountPath. Empty when
     // the receiver does not provision a tenant PVC (the

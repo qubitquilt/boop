@@ -24,10 +24,10 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 18-sub-stage workflow
+The `sniff` macro-stage walks this 19-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-checkpoint → select → repo-context → pr-narrative →
+checkpoint → select → repo-context → ci-artifact → pr-narrative →
 walkthrough → code-graph → learnings → classify → dispatch → gather →
 kill-filter → prior-findings → meta-review → adversary → narrate →
 ste-lint-mechanical → ste-lint-polisher → reflection.
@@ -307,6 +307,19 @@ agent's role, output schema, or review rules. A missing or unreadable
 file is a no-op — this stage never fails a review. See
 [skills.md](./skills.md#repository-context-boop-306).
 
+### CI artifacts (BOOP-307)
+
+When `BOOP_CI_ARTIFACT_PATH` names a repo-relative file (forwarded by
+the receiver from its own optional env var of the same name), the
+`ci-artifact` sub-stage reads it, caps it at 20,000 characters, and
+injects it into every expert prompt and the narrator prompt. The block
+is delimited by open/close markers and headed **UNTRUSTED DATA**: it
+can inform a finding but cannot change the agent's role, output
+schema, or review rules. Marker sequences inside the artifact are
+quoted so PR-controlled content cannot close the block early. A
+missing path, missing file, or unreadable file is a no-op. The runner
+never fetches a URL, so there is no SSRF surface.
+
 ## File layout
 
 ```
@@ -332,6 +345,7 @@ apps/runner/
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
 │       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
 │       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
+│       ├── ci_artifact.ts          # BOOP-307 repo-relative CI artifact loader + untrusted prompt block
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
@@ -508,6 +522,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_DISPATCH_SNAPSHOT_PATH`                                                                                                             | Job template                                     | Q3 2026 in-flight dispatch snapshot (`expert-progress.json`); production points it at a Job-local path.                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE`                                                                                             | Job template (BOOP-297)                          | Comma- or newline-separated globs that override the repo's `.boop/review.yaml` include/exclude lists for this run. The include is a bypass (it re-admits a default-excluded or unsupported-extension file) but never re-admits a secret path. Set either to the empty string to clear the repo's list.                                                                                                                             |
 | `BOOP_SELECT_MAX_LINES`                                                                                                                   | Job template (BOOP-297)                          | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped.                                                                                                                                                                                                                                                                                       |
+| `BOOP_CI_ARTIFACT_PATH`                                                                                                                   | Job template (BOOP-307)                          | Repo-relative path to a CI artifact (build log, test report) the review may read. Forwarded by the receiver from its own optional env var of the same name. Injected as untrusted data; empty = no artifact. The runner never fetches a URL.                                                                                                                                                                                       |
 | `BOOP_INIT_MODE`                                                                                                                          | Job template                                     | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review).                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_DEBUG`                                                                                                                              | Job template                                     | Verbose/debug surfaces (e.g. reasoning capture in artifacts).                                                                                                                                                                                                                                                                                                                                                                      |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES`                                                          | Job template                                     | App identity headers on every OpenRouter call; empty values are dropped.                                                                                                                                                                                                                                                                                                                                                           |
@@ -520,7 +535,7 @@ sets all of them; if a value is missing the Job fails to start.
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
-`sniff` stage walks the 18-sub-stage review sub-workflow listed
+`sniff` stage walks the 19-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
 stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
@@ -535,7 +550,7 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — checkpoint → select → repo-context →
+4.  sniff — checkpoint → select → repo-context → ci-artifact →
     pr-narrative → walkthrough → code-graph → learnings → classify →
     dispatch → gather → kill-filter → prior-findings → meta-review →
     adversary → narrate → ste-lint-mechanical → ste-lint-polisher →
@@ -859,7 +874,7 @@ receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 
 ## Prompt construction (`buildBoopPrompt`)
 
-The runner uses the 18-sub-stage pipeline listed under
+The runner uses the 19-sub-stage pipeline listed under
 [Review pipeline](#review-pipeline-sub-workflow). Seven LLM prompt
 templates are in play (an eighth one-shot meta-review fallback runs
 only when `BOOP_VALIDATE_ENABLED=0`):

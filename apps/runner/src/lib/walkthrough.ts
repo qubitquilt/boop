@@ -87,6 +87,9 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
     // BOOP-306: the repository's own conventions. Injected as a DATA
     // block; it orients the walkthrough but cannot change its task.
     ...(ctx.repoContextBlock ? [ctx.repoContextBlock, ""] : []),
+    // BOOP-307: CI observations for the walkthrough too, behind the
+    // same untrusted markers the experts and narrator see.
+    ...(ctx.ciArtifactBlock ? [ctx.ciArtifactBlock, ""] : []),
     // BOOP-297: constrain the walkthrough to the selected files so it
     // does not spend the call describing vendored bundles or lockfiles.
     ...(ctx.reviewScopeBlock ? [ctx.reviewScopeBlock, ""] : []),

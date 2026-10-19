@@ -662,6 +662,8 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     // BOOP-306: repository conventions (AGENTS.md + repo skills), as a
     // DATA block. The block's own header is the containment rule.
     ctx.repoContextBlock ? [ctx.repoContextBlock, ""].join("\n") : "",
+    // BOOP-307: CI observations, behind explicit untrusted markers.
+    ctx.ciArtifactBlock ? [ctx.ciArtifactBlock, ""].join("\n") : "",
     multiExpertMode
       ? [
           // When the walkthrough is the placeholder (LLM call failed,

@@ -126,6 +126,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "checkpoint",
       "select",
       "repo-context",
+      "ci-artifact",
       "pr-narrative",
       "walkthrough",
       "code-graph",
@@ -3063,11 +3064,11 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-317: the sub-workflow now has
-  // eighteen sub-stages (checkpoint, select, repo-context,
-  // pr-narrative, walkthrough, code-graph, learnings, classify,
-  // dispatch, gather, kill-filter, prior-findings, meta-review,
-  // adversary, narrate, ste-lint-mechanical, ste-lint-polisher,
-  // reflection). All eighteen are recorded in
+  // nineteen sub-stages (checkpoint, select, repo-context,
+  // ci-artifact, pr-narrative, walkthrough, code-graph, learnings,
+  // classify, dispatch, gather, kill-filter, prior-findings,
+  // meta-review, adversary, narrate, ste-lint-mechanical,
+  // ste-lint-polisher, reflection). All nineteen are recorded in
   // state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
@@ -3076,6 +3077,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "checkpoint",
       "select",
       "repo-context",
+      "ci-artifact",
       "pr-narrative",
       "walkthrough",
       "code-graph",
@@ -5953,4 +5955,52 @@ test("narrate emits the reading-coverage nudge once (BOOP-308)", async () => {
   assert.match(seen.coverageGaps.join("\n"), /reading coverage: 1 selected file/);
   // The nudge is a gap, not a second prompt block or a blocking gate.
   assert.equal(seen.coverageGaps.filter((g: string) => g.startsWith("reading coverage:")).length, 1);
+});
+
+
+
+// --- BOOP-307: the ci-artifact stage --------------------------------
+
+test("ci-artifact stage injects a readable artifact and reports a failed one", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "ci-artifact")!;
+  const ctx: any = { ...fakeCtx, ciArtifactPath: "ci.log" };
+  const deps = recordingDeps({
+    fs: {
+      readFile: async (p: string) => {
+        if (p === "/work/repo/ci.log") return "FAIL src/a.test.ts\n";
+        const e = new Error(`ENOENT: ${p}`) as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      },
+      realpath: async (p: string) => p,
+    },
+  });
+  const state: any = {};
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.ciArtifact.path, "ci.log");
+  assert.match(ctx.ciArtifactBlock, /UNTRUSTED DATA/);
+  assert.doesNotMatch(state.ciArtifactUnavailableReason ?? "", /not readable/);
+
+  const missingCtx: any = { ...fakeCtx, ciArtifactPath: "missing.log" };
+  const missingState: any = {};
+  await stage.run(missingCtx, deps as never, {} as never, missingState);
+  assert.equal(missingState.ciArtifact, null);
+  assert.match(missingState.ciArtifactUnavailableReason, /not readable/);
+});
+
+test("summary stage discloses a configured-but-broken CI artifact (BOOP-307)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: fakeReview(),
+    ciArtifactUnavailableReason: "configured CI artifact 'ci.log' is not readable",
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /\*\*CI artifact:\*\* not injected/);
 });

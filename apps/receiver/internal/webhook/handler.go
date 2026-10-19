@@ -145,6 +145,12 @@ type Config struct {
 	// only once installs stop arriving through the legacy
 	// path.
 	KeepLegacyWebhookSecret bool
+	// CIArtifactPath, when set (BOOP_CI_ARTIFACT_PATH), is a
+	// repo-relative path stamped onto every review Job as
+	// BOOP_CI_ARTIFACT_PATH. The runner reads that file from the
+	// cloned tree and injects it as untrusted data (BOOP-307).
+	// Empty is the normal case: no CI artifact, no prompt block.
+	CIArtifactPath string
 	// Free-signup PoC (BOOP-23 legacy onboarding): the
 	// platform App's own OAuth surface, stamped onto every
 	// legacy-onboarded tenant row. Stock GitHub never
@@ -2026,6 +2032,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		PRURL:          h.publicPRURL(tenantID, args.owner, args.repo, args.number),
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		JobTokenSecret: h.cfg.JobTokenSecret,
+		// BOOP-307: forwarded into the Job env as
+		// BOOP_CI_ARTIFACT_PATH. Empty = no CI artifact.
+		CIArtifactPath: h.cfg.CIArtifactPath,
 		// BOOP-15: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
 		// the buildJob helper swaps in the legacy
@@ -2460,6 +2469,9 @@ type templateVars struct {
 	// JSON map and never talks to the store. Empty = no
 	// flags apply (the runner's accessor defaults to empty).
 	FeatureFlags string
+	// BOOP-307: repo-relative CI artifact path forwarded to the
+	// runner as BOOP_CI_ARTIFACT_PATH. Empty = no artifact.
+	CIArtifactPath string
 	// BOOP-30 (pod spec, never env): the runner image and
 	// resource envelope the tenant tuned. buildJob parses the
 	// documents and overrides the Job's container image /

@@ -490,6 +490,9 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// per-Job token is minted fresh for this Job.
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		JobTokenSecret: h.cfg.JobTokenSecret,
+		// BOOP-307: a rerun keeps the same CI-artifact source as
+		// the original review.
+		CIArtifactPath: h.cfg.CIArtifactPath,
 		// QUB-110: parent-run id threaded into the
 		// Job. The runner reads BOOP_PARENT_RUN_ID
 		// when populating the prompt's PRIOR_RUN_CONTEXT
@@ -499,19 +502,19 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// Tenant inline config (review follow-up): the rerun path
 		// had omitted every one of these, silently reverting the
 		// rerun to the static defaults.
-		PersonaConfig:   inlinePersona(inline),
-		PersonaAddendum: inlinePersonaAddendum(inline),
-		PersonaSlug:     inlinePersonaSlug(inline),
-		SkillsJSON:      inlineSkillsJSON(inline),
-		SkillQuota:      inlineSkillQuota(inline),
-		SkillsTier:      inlineSkillsTier(inline),
-		ModelsConfig:    inlineModels(inline),
-		DefaultSkillSet: inlineDefaultSkillSet(inline),
-		CustomSkills:    inlineCustomSkills(inline),
-		FeatureFlags:    featureFlagsJSON,
-		PRTypeExperts:   prTypeExpertsJSON,
-		RunnerImage:     inlineRunnerImage(inline),
-		RunnerResources: inlineRunnerResources(inline),
+		PersonaConfig:       inlinePersona(inline),
+		PersonaAddendum:     inlinePersonaAddendum(inline),
+		PersonaSlug:         inlinePersonaSlug(inline),
+		SkillsJSON:          inlineSkillsJSON(inline),
+		SkillQuota:          inlineSkillQuota(inline),
+		SkillsTier:          inlineSkillsTier(inline),
+		ModelsConfig:        inlineModels(inline),
+		DefaultSkillSet:     inlineDefaultSkillSet(inline),
+		CustomSkills:        inlineCustomSkills(inline),
+		FeatureFlags:        featureFlagsJSON,
+		PRTypeExperts:       prTypeExpertsJSON,
+		RunnerImage:         inlineRunnerImage(inline),
+		RunnerResources:     inlineRunnerResources(inline),
 		TenantOpenRouterKey: byokKey,
 	})
 	if err != nil {

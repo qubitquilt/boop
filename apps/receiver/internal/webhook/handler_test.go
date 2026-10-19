@@ -379,6 +379,7 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	h := newSubmitCoreTestHandler(st, kube)
 	h.cfg.PublicBaseURL = "https://app.booppr.com"
+	h.cfg.CIArtifactPath = ".boop/ci/build.log"
 
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery:         "delivery-url-test",
@@ -416,6 +417,18 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 	want := "https://app.booppr.com/t/acme/prs/qubitquilt/boop/513"
 	if prURL != want {
 		t.Errorf("BOOP_PR_URL = %q, want %q", prURL, want)
+	}
+	// BOOP-307: the submit path must forward the receiver's configured
+	// artifact path. Set on the handler, read off the Job it created.
+	var artifactPath string
+	for _, e := range cont.Env {
+		if e.Name == "BOOP_CI_ARTIFACT_PATH" {
+			artifactPath = e.Value
+			break
+		}
+	}
+	if artifactPath != ".boop/ci/build.log" {
+		t.Errorf("BOOP_CI_ARTIFACT_PATH = %q, want %q", artifactPath, ".boop/ci/build.log")
 	}
 }
 
@@ -2003,5 +2016,41 @@ func TestHandleTenantWebhook_UnknownSlugReturns404(t *testing.T) {
 	h.HandleTenantWebhook(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("unknown slug: code = %d, want 404; body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestBuildJobForwardsCIArtifactPath(t *testing.T) {
+	// BOOP-307: the receiver's optional BOOP_CI_ARTIFACT_PATH reaches
+	// the runner as the same env var. A refactor that drops the field
+	// would silently disable CI-artifact injection while the runner
+	// stayed green.
+	const artifactPath = ".boop/ci/build.log"
+	job, err := buildJob(templateVars{
+		Owner:          "o",
+		Repo:           "r",
+		Number:         "1",
+		SHA:            "0123456789abcdef",
+		SHA7:           "0123456",
+		BaseRef:        "main",
+		Image:          "img",
+		InstallationID: "1",
+		CIArtifactPath: artifactPath,
+		JobTokenSecret: "test-job-token-secret",
+	})
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	env := job.Spec.Template.Spec.Containers[0].Env
+	var found bool
+	for _, e := range env {
+		if e.Name == "BOOP_CI_ARTIFACT_PATH" {
+			found = true
+			if e.Value != artifactPath {
+				t.Errorf("BOOP_CI_ARTIFACT_PATH = %q, want %q", e.Value, artifactPath)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("BOOP_CI_ARTIFACT_PATH not present in container env")
 	}
 }

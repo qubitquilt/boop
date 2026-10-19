@@ -203,6 +203,10 @@ func main() {
 		// those deliveries 401 (BOOP-112 wiring).
 		KMSProvider:             nil, // set after NewFromEnv
 		KeepLegacyWebhookSecret: os.Getenv("BOOP_KEEP_LEGACY_WEBHOOK_SECRET") == "1",
+		// BOOP-307: optional repo-relative CI artifact path stamped
+		// onto every review Job. Empty (the default) means no
+		// artifact is injected.
+		CIArtifactPath: os.Getenv("BOOP_CI_ARTIFACT_PATH"),
 		// Free-signup PoC: the platform App's OAuth surface for
 		// legacy-onboarded tenants (see handler.go Config).
 		PlatformOAuthClientID:     os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_ID"),
@@ -832,7 +836,7 @@ func main() {
 	// stage's prior context — the production replacement for the
 	// local prMetaDir narrative loop.
 	mux.HandleFunc("GET /api/runs/{id}/prior_summary", enforceJSONAccept(h.PriorSummaryGet))
-mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearningsGet))
+	mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearningsGet))
 	mux.HandleFunc("POST /api/runs/{id}/learnings", h.RepoLearningsPost)
 	// BOOP-144 sweep: the per-run reads of the findings
 	// family carry cross-tenant data with no caller outside
@@ -1082,6 +1086,7 @@ mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearnings
 //     plaintext never lands on disk.
 //   - Idempotent on re-run: an existing tenant is updated
 //     in place if the encrypted secret differs.
+//
 // seedGlobalFixtures seeds the fixtures that do not depend on a
 // tenant: the platform personas, the skills catalog, and the
 // per-PR-type expert pools. It runs unconditionally at boot —

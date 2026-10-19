@@ -589,3 +589,12 @@ test("loadConfig parses BOOP_PR_URL into prUrl", () => {
   const ctx = loadConfig({ ...validEnv, BOOP_PR_URL: "https://app.booppr.com/t/acme/prs/o/r/42" });
   assert.equal(ctx.prUrl, "https://app.booppr.com/t/acme/prs/o/r/42");
 });
+
+test("loadConfig reads BOOP_CI_ARTIFACT_PATH (BOOP-307)", () => {
+  assert.equal(loadConfig(validEnv).ciArtifactPath, null);
+  assert.equal(
+    loadConfig({ ...validEnv, BOOP_CI_ARTIFACT_PATH: ".boop/ci/build.log" })
+      .ciArtifactPath,
+    ".boop/ci/build.log",
+  );
+});
