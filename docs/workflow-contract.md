@@ -56,9 +56,25 @@ A gate is a **read**. It does not mutate state and does not write
 outside the runner. That is what makes a gate safe to re-evaluate on
 resume: evaluating a gate twice must produce the same answer.
 
-The gate table is part of the contract. A stage with no criterion is
-legal only when the stage is fail-forward (see C8) and its own body
-short-circuits; the table says which case each stage is.
+Each stage's gate has a **precondition**: the fact the gate checks
+before it lets the stage run. The precondition is a closed vocabulary,
+so the contract test can check the gate against it instead of against
+prose:
+
+| Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                          |
+| ---------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, select, repo-context, ci-artifact, code-graph, learnings, mined-rules, risk-areas, dispatch, gather, kill-filter, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
+| `openrouter-key` | `state.openrouterApiKey`                           | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                             |
+| `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                           |
+| `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                             |
+| `review-summary` | `state.review` and `state.review.summary`          | summary, inlines, cleanup                                                                                                                                                                                                                                                                       |
+| `ste-drift`      | `state.review` and a numeric `state.steDriftCount` | ste-lint-polisher                                                                                                                                                                                                                                                                               |
+
+The contract test exercises every gate twice: once against a state that
+violates the precondition, where the gate must answer `ok: false`, and
+once against a state that satisfies it, where the gate must answer
+`ok: true`. A gate that drifts from its documented precondition fails
+the suite.
 
 ### C3 — Retrigger cascade
 
@@ -163,23 +179,47 @@ explicit:
 
 The closed stages are `handshake`, `fetch`, `sniff`, `summary`,
 `inlines`, `cleanup` at the macro level, and `gather` at the sub level.
-Everything else forwards. The table at the end of this document is the
-authority, and the contract test fails when a stage's mode changes
-without the document changing.
+Everything else forwards. The mode is a field on the stage in
+`apps/runner/src/lib/workflow.ts`, the table at the end of this
+document is the published form, and the contract test fails when the
+two disagree or when the closed set grows.
+
+The field is the contract's data. The executor does not consult it
+yet: the cascade (BOOP-368, BOOP-369) and the durable retry budget
+(BOOP-373) are where a stage's mode starts to decide what happens to
+the run.
+
+### C9 — Stage visualization
+
+The operator sees the stages. Both consoles draw the same list, in the
+same order, with the same facts per stage: whether the stage passed,
+failed, or is retrying; the artifacts it produced; the telemetry it
+spent; and the metadata it recorded.
+
+The consoles read the stage-observable entity (C6), not the durable
+state (C4). The two are different things: the state says what the
+state machine decided, the entity says what happened.
+
+The contract for the consoles is that they match — the admin console
+and the tenant console render the same stage list with the same
+fields, and a stage that exists in one exists in the other.
 
 ## The conformance table
 
-| Clause | What it promises                                                     | Implemented by     | Proved by                                                          |
-| ------ | -------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------ |
-| C1     | The stage lists are ordered and are the only source of order.        | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                    |
-| C2     | Every stage declares a gate, and the gate is a read.                 | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                    |
-| C3     | A retrigger re-runs the named stage and every stage after it.        | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.test.ts`                             |
-| C4     | Stage state survives a pod death; the status marker is a mirror.     | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, receiver store tests |
-| C5     | The retry budget survives a pod death.                               | BOOP-373           | `apps/runner/src/lib/workflow_retry.test.ts`                       |
-| C6     | Each stage is observable on its own: state, artifacts, telemetry.    | BOOP-372           | receiver store tests, `apps/runner/src/lib/artifacts.test.ts`      |
-| C7     | A stage's completion is a verdict, and jev can evaluate it.          | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`                        |
-| C8     | Full workflow failures stay rare: the closed set is small and fixed. | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                    |
-| C9     | The consoles show the stages, their status, and their artifacts.     | BOOP-374, BOOP-375 | web-admin and web-tenant tests                                     |
+| Clause | What it promises                                                                                   | Implemented by     | Proved by                                                                                                                         |
+| ------ | -------------------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| C1     | The stage lists are ordered and are the only source of order.                                      | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                   |
+| C2     | Every stage declares a gate, the gate is a read, and the gate matches its documented precondition. | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                   |
+| C3     | A retrigger re-runs the named stage and every stage after it.                                      | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.test.ts`                                                                                            |
+| C4     | Stage state survives a pod death; the status marker is a mirror.                                   | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` |
+| C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow_retry.test.ts` (lands with BOOP-373)                                                                |
+| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-372), `apps/runner/src/lib/artifacts.test.ts`                 |
+| C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts` (lands with BOOP-371)                                                                 |
+| C8     | Full workflow failures stay rare: the closed set is small and fixed.                               | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                   |
+| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | the web-admin and web-tenant test suites (land with BOOP-374, BOOP-375)                                                           |
+
+A clause whose proof has not landed yet names the ticket that lands it.
+The proof column is not a promise that the file exists today.
 
 ## The machine-readable contract
 
@@ -191,39 +231,72 @@ apart. Edit both in the same commit.
 {
   "contractVersion": 1,
   "failureModes": ["closed", "forward"],
+  "preconditions": {
+    "always": {
+      "subject": "No pre-condition",
+      "requires": []
+    },
+    "openrouter-key": {
+      "subject": "openrouterApiKey",
+      "requires": ["openrouterApiKey"]
+    },
+    "octokit": {
+      "subject": "octokit",
+      "requires": ["octokit"]
+    },
+    "review": {
+      "subject": "state.review",
+      "requires": ["review"]
+    },
+    "review-summary": {
+      "subject": "state.review.summary",
+      "requires": ["review", "reviewSummary"]
+    },
+    "ste-drift": {
+      "subject": "steDriftCount",
+      "requires": ["review", "steDriftCount"]
+    }
+  },
   "macroStages": [
     {
       "id": "handshake",
-      "criterion": "The App private key and the OpenRouter API key are readable, and an installation token was minted.",
+      "precondition": "always",
+      "criterion": "No pre-condition. The stage reads the mounted secrets and mints the installation token.",
       "failure": "closed"
     },
     {
       "id": "fetch",
-      "criterion": "state.octokit is set, and the PR is cloned at the head SHA.",
+      "precondition": "octokit",
+      "criterion": "state.octokit is set.",
       "failure": "closed"
     },
     {
       "id": "sniff",
-      "criterion": "No pre-condition. The sub-stages inside carry the criteria; the stage fails when the sub-workflow throws.",
+      "precondition": "always",
+      "criterion": "No pre-condition. The sub-stages inside carry the criteria.",
       "failure": "closed"
     },
     {
       "id": "summary",
+      "precondition": "review-summary",
       "criterion": "state.review exists and state.review.summary is non-empty.",
       "failure": "closed"
     },
     {
       "id": "inlines",
+      "precondition": "review-summary",
       "criterion": "state.review.summary exists, so there is something to post.",
       "failure": "closed"
     },
     {
       "id": "fix",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op when the auto_fix flag is off or the selection is empty.",
       "failure": "forward"
     },
     {
       "id": "cleanup",
+      "precondition": "review-summary",
       "criterion": "state.review.summary exists, so there is something to clean up.",
       "failure": "closed"
     }
@@ -231,126 +304,151 @@ apart. Edit both in the same commit.
   "subStages": [
     {
       "id": "checkpoint",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage always runs; it decides whether the re-review may narrow to the delta.",
       "failure": "forward"
     },
     {
       "id": "select",
+      "precondition": "always",
       "criterion": "No pre-condition. A collector error leaves the selection unset and the review covers the whole diff.",
       "failure": "forward"
     },
     {
       "id": "repo-context",
+      "precondition": "always",
       "criterion": "No pre-condition. A missing AGENTS.md or skill file is a no-op.",
       "failure": "forward"
     },
     {
       "id": "ci-artifact",
+      "precondition": "always",
       "criterion": "No pre-condition. A missing or unreadable CI artifact is a no-op.",
       "failure": "forward"
     },
     {
       "id": "pr-narrative",
+      "precondition": "openrouter-key",
       "criterion": "state.openrouterApiKey is set.",
       "failure": "forward"
     },
     {
       "id": "walkthrough",
+      "precondition": "openrouter-key",
       "criterion": "state.openrouterApiKey is set.",
       "failure": "forward"
     },
     {
       "id": "code-graph",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the code_graph flag is on and the index exists.",
       "failure": "forward"
     },
     {
       "id": "learnings",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the learnings flag is on.",
       "failure": "forward"
     },
     {
       "id": "mined-rules",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the mined_rules flag is on.",
       "failure": "forward"
     },
     {
       "id": "risk-areas",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the risk_areas flag is on.",
       "failure": "forward"
     },
     {
       "id": "classify",
+      "precondition": "openrouter-key",
       "criterion": "state.openrouterApiKey is set.",
       "failure": "forward"
     },
     {
       "id": "dispatch",
+      "precondition": "always",
       "criterion": "No pre-condition. A single expert failure is recorded in state.failedExperts and the surviving findings continue.",
       "failure": "forward"
     },
     {
       "id": "gather",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage de-duplicates the findings in place.",
       "failure": "closed"
     },
     {
       "id": "kill-filter",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage drops findings mechanically and records the rejections.",
       "failure": "forward"
     },
     {
       "id": "prior-findings",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op on a first review.",
       "failure": "forward"
     },
     {
       "id": "relevance-provenance",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the relevance_provenance flag is on.",
       "failure": "forward"
     },
     {
       "id": "meta-review",
+      "precondition": "always",
       "criterion": "No pre-condition. The bounded challenge loop is fail-forward.",
       "failure": "forward"
     },
     {
       "id": "adversary",
+      "precondition": "always",
       "criterion": "No pre-condition. The pass is fail-open: a failed request keeps every finding.",
       "failure": "forward"
     },
     {
       "id": "narrate",
+      "precondition": "always",
       "criterion": "No pre-condition. A narrator-side failure synthesizes a partial-failure review.",
       "failure": "forward"
     },
     {
       "id": "ste-lint-mechanical",
+      "precondition": "review",
       "criterion": "state.review exists.",
       "failure": "forward"
     },
     {
       "id": "ste-lint-polisher",
+      "precondition": "ste-drift",
       "criterion": "state.review exists and the mechanical pass recorded state.steDriftCount.",
       "failure": "forward"
     },
     {
       "id": "reflection",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the learnings flag is on.",
       "failure": "forward"
     },
     {
       "id": "mined-rules-miner",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the mined_rules flag is on.",
       "failure": "forward"
     },
     {
       "id": "record-provenance",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the relevance_provenance flag is on.",
       "failure": "forward"
     },
     {
       "id": "record-risk-areas",
+      "precondition": "always",
       "criterion": "No pre-condition. The stage is a no-op unless the risk_areas flag is on.",
       "failure": "forward"
     }

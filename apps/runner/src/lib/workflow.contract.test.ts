@@ -1,9 +1,20 @@
 // BOOP-367: the contract test for the durable workflow engine.
 //
 // The spec lives in docs/workflow-contract.md. That document carries a
-// machine-readable block — the stage tables, their gate criteria, and
-// each stage's failure mode. This file parses that block and compares
-// it with the code, so the document and the runner cannot drift apart.
+// machine-readable block — the stage tables, each stage's gate
+// precondition, and each stage's failure mode. This file parses that
+// block and checks it against the code, so the document and the runner
+// cannot drift apart.
+//
+// The checks run in three directions:
+//
+//   - the document against the stage lists (the order, and that every
+//     stage is covered);
+//   - the document against the gates (each gate is exercised against
+//     a state that violates its documented precondition and one that
+//     satisfies it);
+//   - the document against the stage declarations (the failure mode
+//     each stage carries in the code).
 //
 // The test is one-directional on purpose: the document is the contract,
 // and the code is the implementation. When a stage is added, the
@@ -16,6 +27,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { STAGES, REVIEW_SUB_STAGES } from "./workflow.ts";
+import type { Ctx, Deps, GateResult, State } from "../types.ts";
 
 const CONTRACT_PATH = fileURLToPath(
   new URL("../../../../docs/workflow-contract.md", import.meta.url),
@@ -25,13 +37,20 @@ type FailureMode = "closed" | "forward";
 
 type ContractStage = {
   id: string;
+  precondition: string;
   criterion: string;
   failure: FailureMode;
+};
+
+type Precondition = {
+  subject: string;
+  requires: string[];
 };
 
 type Contract = {
   contractVersion: number;
   failureModes: FailureMode[];
+  preconditions: Record<string, Precondition>;
   macroStages: ContractStage[];
   subStages: ContractStage[];
   clauses: Array<{ id: string; title: string; tickets: string[] }>;
@@ -40,16 +59,46 @@ type Contract = {
 const contractMarkdown = readFileSync(CONTRACT_PATH, "utf8");
 
 function extractContract(): Contract {
-  // The contract is the last fenced json block in the document. The
-  // document has exactly one; taking the last keeps the parser
-  // independent of where the prose puts it.
+  // The document carries exactly one fenced json block: the
+  // contract. More than one means the document grew a second
+  // machine-readable section and the parser would silently read the
+  // wrong one.
   const blocks = [...contractMarkdown.matchAll(/```json\n([\s\S]*?)\n```/g)];
-  const last = blocks[blocks.length - 1];
-  assert.ok(last, "docs/workflow-contract.md must carry a fenced json contract");
-  return JSON.parse(last[1]) as Contract;
+  assert.equal(
+    blocks.length,
+    1,
+    `docs/workflow-contract.md must carry exactly one fenced json block, found ${blocks.length}`,
+  );
+  return JSON.parse(blocks[0][1]) as Contract;
 }
 
 const contract = extractContract();
+
+/** The stage contract entry for a stage id, in either list. */
+function entryFor(id: string): ContractStage {
+  const entry = [...contract.macroStages, ...contract.subStages].find(
+    (s) => s.id === id,
+  );
+  assert.ok(entry, `${id} has no entry in the contract`);
+  return entry;
+}
+
+// --- the contract itself -------------------------------------------------
+
+test("the contract version is the one this test speaks", () => {
+  assert.equal(contract.contractVersion, 1);
+});
+
+test("every stage the runner knows about has a contract entry", () => {
+  const macroIds = new Set(contract.macroStages.map((s) => s.id));
+  const subIds = new Set(contract.subStages.map((s) => s.id));
+  for (const stage of STAGES) {
+    assert.ok(macroIds.has(stage.id), `${stage.id} is missing from the contract`);
+  }
+  for (const stage of REVIEW_SUB_STAGES) {
+    assert.ok(subIds.has(stage.id), `${stage.id} is missing from the contract`);
+  }
+});
 
 // --- C1: ordered stages --------------------------------------------------
 
@@ -74,50 +123,136 @@ test("every stage id is unique inside its list", () => {
   }
 });
 
-test("the contract covers every stage the runner knows about", () => {
-  // The other direction of the same comparison: a stage in the code
-  // with no contract entry would be a stage nobody reviewed.
-  const macroIds = new Set(contract.macroStages.map((s) => s.id));
-  const subIds = new Set(contract.subStages.map((s) => s.id));
-  for (const stage of STAGES) {
-    assert.ok(macroIds.has(stage.id), `${stage.id} is missing from the contract`);
-  }
-  for (const stage of REVIEW_SUB_STAGES) {
-    assert.ok(subIds.has(stage.id), `${stage.id} is missing from the contract`);
-  }
-});
-
 // --- C2: criteria gates --------------------------------------------------
 
-test("every stage in the contract declares a gate criterion", () => {
+/**
+ * A state that satisfies every precondition: the gates that check a
+ * fact must see it, and the gates that check nothing must still be
+ * open.
+ */
+function satisfyingState(): State {
+  return {
+    openrouterApiKey: "sk-test",
+    octokit: {} as State["octokit"],
+    review: { summary: "a review", inlineComments: [], confidence: "high" },
+    steDriftCount: 0,
+  } as unknown as State;
+}
+
+/** A state that satisfies no precondition at all. */
+function violatingState(): State {
+  return {} as unknown as State;
+}
+
+/** The state a precondition asks for, minus what it asks for. */
+function stateMissing(requires: string[]): State {
+  const state = satisfyingState();
+  for (const requirement of requires) {
+    if (requirement === "openrouterApiKey") delete state.openrouterApiKey;
+    if (requirement === "octokit") delete state.octokit;
+    if (requirement === "review") delete state.review;
+    if (requirement === "reviewSummary") {
+      delete state.review;
+    }
+    if (requirement === "steDriftCount") delete state.steDriftCount;
+  }
+  return state;
+}
+
+test("every stage in the contract names a precondition the contract defines", () => {
   for (const stage of [...contract.macroStages, ...contract.subStages]) {
-    assert.equal(
-      typeof stage.criterion,
-      "string",
-      `${stage.id}: the contract must state the gate criterion`,
-    );
     assert.ok(
-      stage.criterion.trim().length > 0,
-      `${stage.id}: the gate criterion must not be empty`,
+      contract.preconditions[stage.precondition],
+      `${stage.id}: unknown precondition "${stage.precondition}"`,
     );
   }
 });
 
-test("every stage in the runner declares a gate", () => {
-  for (const stage of [...STAGES, ...REVIEW_SUB_STAGES]) {
-    assert.equal(
-      typeof stage.gate,
-      "function",
-      `${stage.id}: the executor calls stage.gate before the stage runs`,
+test("every stage's criterion names the fact its precondition checks", () => {
+  // The prose and the machine-readable id must talk about the same
+  // fact, so a criterion cannot drift away from the precondition it
+  // claims to describe.
+  for (const stage of [...contract.macroStages, ...contract.subStages]) {
+    const precondition = contract.preconditions[stage.precondition];
+    assert.ok(
+      stage.criterion.includes(precondition.subject),
+      `${stage.id}: the criterion must mention "${precondition.subject}"`,
     );
+  }
+});
+
+test("every gate matches its documented precondition", async () => {
+  // The gate is exercised twice: against a state that lacks what the
+  // precondition requires, where it must refuse, and against a state
+  // that has it, where it must let the stage run.
+  const ctx = {} as Ctx;
+  const deps = {} as Deps;
+  for (const stage of [...STAGES, ...REVIEW_SUB_STAGES]) {
+    const entry = entryFor(stage.id);
+    const precondition = contract.preconditions[entry.precondition];
+    assert.ok(precondition, `${stage.id}: unknown precondition`);
+
+    const missing: GateResult = await stage.gate(
+      precondition.requires.length === 0
+        ? violatingState()
+        : stateMissing(precondition.requires),
+      ctx,
+      deps,
+    );
+    if (precondition.requires.length === 0) {
+      assert.equal(
+        missing.ok,
+        true,
+        `${stage.id}: the gate claims no pre-condition, so it must be open`,
+      );
+    } else {
+      assert.equal(
+        missing.ok,
+        false,
+        `${stage.id}: the gate must refuse without ${precondition.subject}`,
+      );
+    }
+
+    const present: GateResult = await stage.gate(satisfyingState(), ctx, deps);
+    assert.equal(
+      present.ok,
+      true,
+      `${stage.id}: the gate must open when ${precondition.subject} is there`,
+    );
+  }
+});
+
+test("a gate that checks nothing is open for a state with nothing in it", async () => {
+  // The "always" precondition means exactly that: the gate does not
+  // read the state.
+  for (const stage of [...STAGES, ...REVIEW_SUB_STAGES]) {
+    const entry = entryFor(stage.id);
+    if (entry.precondition !== "always") continue;
+    const result: GateResult = await stage.gate(
+      violatingState(),
+      {} as Ctx,
+      {} as Deps,
+    );
+    assert.equal(result.ok, true, `${stage.id}: the gate must be open`);
   }
 });
 
 // --- C8: the failure budget ----------------------------------------------
 
+test("every stage's failure mode in the contract is the one the code carries", () => {
+  for (const stage of [...STAGES, ...REVIEW_SUB_STAGES]) {
+    const entry = entryFor(stage.id);
+    assert.equal(
+      stage.failure,
+      entry.failure,
+      `${stage.id}: the contract says "${entry.failure}", the code says "${stage.failure}"`,
+    );
+  }
+});
+
 test("every stage uses a failure mode from the contract's vocabulary", () => {
   const allowed = new Set<string>(contract.failureModes);
-  for (const stage of [...contract.macroStages, ...contract.subStages]) {
+  for (const stage of [...STAGES, ...REVIEW_SUB_STAGES]) {
     assert.ok(
       allowed.has(stage.failure),
       `${stage.id}: unknown failure mode "${stage.failure}"`,
@@ -147,16 +282,17 @@ test("the prose and the machine-readable contract name the same closed stages", 
   assert.deepEqual(namedSub, closedSub);
 });
 
-test("the closed set stays small", () => {
+test("the closed set does not grow", () => {
   // The failure budget rests on there being few ways to fail a whole
-  // run. A closed stage is one of them, so the set must not grow
-  // quietly. Raising this ceiling is a contract change.
-  const closed = [...contract.macroStages, ...contract.subStages].filter(
+  // run. The set is exact, not a ceiling: a new closed stage is a
+  // contract change and has to change the number here.
+  const closed = [...STAGES, ...REVIEW_SUB_STAGES].filter(
     (s) => s.failure === "closed",
   );
-  assert.ok(
-    closed.length <= 8,
-    `the closed set grew to ${closed.length} stages: ${closed.map((s) => s.id).join(", ")}`,
+  assert.equal(
+    closed.length,
+    7,
+    `the closed set changed: ${closed.map((s) => s.id).join(", ")}`,
   );
 });
 
@@ -170,6 +306,15 @@ test("every clause is listed in the conformance table", () => {
     assert.ok(
       cell.test(contractMarkdown),
       `${clause.id} must appear in the conformance table`,
+    );
+  }
+});
+
+test("every clause has a section in the prose", () => {
+  for (const clause of contract.clauses) {
+    assert.ok(
+      contractMarkdown.includes(`### ${clause.id} — `),
+      `${clause.id} must have a section of its own`,
     );
   }
 });
