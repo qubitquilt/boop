@@ -125,3 +125,9 @@ test("the gap note is empty without a reason and names one with it", async () =>
     /^> \*\*Coverage:\*\* CI artifact not injected/,
   );
 });
+
+test("a relative repo root still contains the artifact", () => {
+  const resolved = resolveCiArtifactPath("repo", "ci.log");
+  assert.ok(resolved?.startsWith(`${process.cwd()}/repo/`));
+  assert.equal(resolveCiArtifactPath("repo", "../ci.log"), null);
+});

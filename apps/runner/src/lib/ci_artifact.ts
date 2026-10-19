@@ -51,9 +51,12 @@ export function resolveCiArtifactPath(
   const rel = configuredPath.trim();
   if (!rel) return null;
   if (rel.includes("\0")) return null;
-  const resolved = path.resolve(repoDir, rel);
-  const root = repoDir.endsWith(path.sep) ? repoDir : repoDir + path.sep;
-  if (resolved !== repoDir && !resolved.startsWith(root)) return null;
+  // Resolve the root first: a relative BOOP_REPO_DIR would otherwise
+  // compare a relative prefix with an absolute target.
+  const rootDir = path.resolve(repoDir);
+  const resolved = path.resolve(rootDir, rel);
+  const root = rootDir.endsWith(path.sep) ? rootDir : rootDir + path.sep;
+  if (resolved !== rootDir && !resolved.startsWith(root)) return null;
   return resolved;
 }
 
@@ -74,7 +77,7 @@ export async function loadCiArtifact(
   if (typeof fs.realpath === "function") {
     try {
       const [realRoot, realTarget] = await Promise.all([
-        fs.realpath(repoDir),
+        fs.realpath(path.resolve(repoDir)),
         fs.realpath(resolved),
       ]);
       const root = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
