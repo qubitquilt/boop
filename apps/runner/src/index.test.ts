@@ -1330,6 +1330,25 @@ test("run: parseFailed (summary empty) posts telemetry + lens_telemetry (QUB-131
   assert.match(JSON.parse(failedStatus.opts.body).error, /summary parse failed/);
 });
 
+test("run: parseFailed still carries the moved head (BOOP-303)", async () => {
+  const fetch = recordingFetch();
+  const moved = "ddddddd444444444444444444444444444444444";
+  const overrides = standardOverrides({
+    fetchImpl: fetch,
+    makeOctokit: () =>
+      fakeOctokit({
+        pullsGet: async () => ({ data: { head: { ref: "feat", sha: moved } } }),
+      }),
+    runNarrator: async () => parseFailedReview(),
+  });
+  await run(dashboardEnv(), overrides);
+  const failed = fetch.calls.find(
+    (c) => c.url.includes("/status") && JSON.parse(c.opts.body).stage === "failed",
+  );
+  assert.ok(failed);
+  assert.equal(JSON.parse(failed.opts.body).latest_head_sha, moved);
+});
+
 test("run: terminal status carries latest_head_sha when the PR moved (BOOP-303)", async () => {
   const fetch = recordingFetch();
   const moved = "ccccccc333333333333333333333333333333333";

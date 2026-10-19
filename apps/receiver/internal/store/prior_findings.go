@@ -190,7 +190,8 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 				if _, err := tx.ExecContext(ctx, `
 					UPDATE pr_findings SET
 						state = 'resolved', resolved_run_id = $5, resolved_at = $6,
-						resolve_attempts = resolve_attempts + 1
+						resolve_attempts = resolve_attempts + 1,
+						addressed_count = addressed_count + 1
 					WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 					  AND `+prFindingIdentityMatch(7)+`
 					  AND NOT (state = 'resolved' AND resolved_run_id = $5)
@@ -203,10 +204,14 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 				if _, err := tx.ExecContext(ctx, `
 					UPDATE pr_findings SET
 						state = 'open', resolved_run_id = NULL, resolved_at = NULL,
-						resolve_attempts = resolve_attempts + 1
+						-- BOOP-318: every still-open verdict is an ignore,
+						-- but resolve_attempts keeps its old meaning: one
+						-- bump per real state transition, not per report.
+						resolve_attempts = resolve_attempts +
+							CASE WHEN state <> 'open' THEN 1 ELSE 0 END,
+						ignored_count = ignored_count + 1
 					WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 					  AND `+prFindingIdentityMatch(5)+`
-					  AND state <> 'open'
 				`, tenantID, owner, repo, prNumber, tr.Fingerprint,
 				); err != nil {
 					return fmt.Errorf("store: pr_finding reopen %s: %w", tr.FindingID, err)

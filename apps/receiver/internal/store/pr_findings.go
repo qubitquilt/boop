@@ -146,6 +146,15 @@ type PRFinding struct {
 	GitHubResolvedAt   time.Time `json:"github_resolved_at,omitempty"`
 	ResolveAttempts    int64     `json:"resolve_attempts"`
 	PostedCommentID    int64     `json:"posted_comment_id,omitempty"`
+
+	// BOOP-318: addressed-detection counters. A classification that
+	// resolves the finding bumps addressed_count; still-open bumps
+	// ignored_count. HardCategory is stamped at seed time and keeps
+	// security / crash / data-loss findings out of the suppression
+	// aggregate even when a team leaves them alone repeatedly.
+	AddressedCount int64 `json:"addressed_count"`
+	IgnoredCount   int64 `json:"ignored_count"`
+	HardCategory   bool  `json:"hard_category"`
 }
 
 // prFindingSelect is the shared projection for the one-row and
@@ -162,7 +171,8 @@ const prFindingSelect = `
 			COALESCE(last_seen_run_id, ''), last_seen_at,
 			COALESCE(resolved_run_id, ''), resolved_at,
 			COALESCE(github_thread_node_id, ''), github_resolved_at,
-			resolve_attempts, COALESCE(posted_comment_id, 0)
+			resolve_attempts, COALESCE(posted_comment_id, 0),
+			addressed_count, ignored_count, hard_category
 		FROM pr_findings`
 
 // PRFindingFingerprint is the v1 candidate match key: a sha256
@@ -283,13 +293,15 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 				headline         = $10,
 				rationale        = $11,
 				last_seen_run_id = $12,
-				last_seen_at     = $13
+				last_seen_at     = $13,
+				hard_category    = pr_findings.hard_category OR $14
 			WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 			  AND finding_key = $5
 		`,
 			f.TenantID, f.Owner, f.Repo, f.PRNumber, f.FindingKey,
 			f.Lens, f.Severity, nullString(f.Path), nullInt64Ptr(zeroToNilInt64(f.Line)),
 			f.Headline, f.Rationale, nullString(f.LastSeenRunID), lastSeenText,
+			IsHardFindingCategory(f.Lens, f.Severity, f.Headline, f.Rationale),
 		)
 		if err != nil {
 			return PRFinding{}, fmt.Errorf("store: upsert pr_finding by key: %w", err)
@@ -303,8 +315,9 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 		INSERT INTO pr_findings (
 			tenant_id, owner, repo, pr_number, fingerprint, finding_key,
 			lens, severity, path, line, headline, rationale, state,
-			first_seen_run_id, first_seen_at, last_seen_run_id, last_seen_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			first_seen_run_id, first_seen_at, last_seen_run_id, last_seen_at,
+			hard_category
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		ON CONFLICT (tenant_id, owner, repo, pr_number, fingerprint) DO UPDATE SET
 			finding_key      = COALESCE(pr_findings.finding_key, excluded.finding_key),
 			lens             = excluded.lens,
@@ -314,13 +327,17 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 			headline         = excluded.headline,
 			rationale        = excluded.rationale,
 			last_seen_run_id = excluded.last_seen_run_id,
-			last_seen_at     = excluded.last_seen_at
+			last_seen_at     = excluded.last_seen_at,
+			-- A reworded re-report must not rescind protection. Once a
+			-- row is hard, it stays hard.
+			hard_category    = pr_findings.hard_category OR excluded.hard_category
 	`,
 		f.TenantID, f.Owner, f.Repo, f.PRNumber, f.Fingerprint, nullString(f.FindingKey),
 		f.Lens, f.Severity, nullString(f.Path), nullInt64Ptr(zeroToNilInt64(f.Line)),
 		f.Headline, f.Rationale, string(f.State),
 		nullString(f.FirstSeenRunID), firstSeen.UTC().Format(time.RFC3339Nano),
 		nullString(f.LastSeenRunID), lastSeenText,
+		IsHardFindingCategory(f.Lens, f.Severity, f.Headline, f.Rationale),
 	)
 	if err != nil {
 		return PRFinding{}, fmt.Errorf("store: upsert pr_finding: %w", err)
@@ -438,6 +455,7 @@ func scanPRFinding(row rowScanner) (PRFinding, error) {
 		&f.ResolvedRunID, &resAt,
 		&f.GitHubThreadNodeID, &ghResAt,
 		&attempts, &postedCmtID,
+		&f.AddressedCount, &f.IgnoredCount, &f.HardCategory,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PRFinding{}, ErrUnknownPRFinding

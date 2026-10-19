@@ -582,11 +582,15 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
 
     if (state.parseFailed) {
       await postRunnerTelemetryIfAny(state, ctx, deps);
+      // BOOP-303: the parse-failure terminal path still observes the
+      // head, so a push that arrived mid-run is not lost with the run.
+      const latestHead = await fetchCurrentPRHead(ctx, deps);
       await postDashboardStatus(
         "failed",
         ctx,
         { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl },
         state.failureReason,
+        latestHead ?? undefined,
       );
       return state;
     }
