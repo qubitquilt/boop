@@ -752,6 +752,139 @@ test("the seeded document reaches the tool buildAgentTools registers (BOOP-299)"
   assert.equal(out.lines, "# Build & test\n\n- the Go receiver suite needs Postgres at BOOP_TEST_DATABASE_URL");
 });
 
+// --- BOOP-324: the mined-rules-miner stage ------------------------------
+
+/**
+ * Run only the `mined-rules-miner` sub-stage.
+ *
+ * `modelAnswer` is what the miner model returns; `postStatus` /
+ * `postBody` is what the receiver answers with. The stage's own
+ * log lines are captured so a test can assert on the COUNTS — the
+ * operator-facing half of the write outcome.
+ */
+async function runMinedRulesMinerStage(
+	modelAnswer: string,
+	postStatus = 201,
+	postBody = "not json",
+) {
+	const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+	const errs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+	const posts: Array<{ url: string; init: any }> = [];
+	const deps = recordingDeps({
+		fetchImpl: async (url: string, init: any) => {
+			posts.push({ url, init });
+			return { status: postStatus, text: async () => postBody };
+		},
+		callOpenRouter: async () => ({
+			text: modelAnswer,
+			durationMs: 10,
+			usage: { inputTokens: 1, outputTokens: 1 },
+		}),
+	});
+	// recordingDeps builds the log pair; wrap it so the stage's
+	// counts are observable.
+	const wrapped = {
+		...deps,
+		log: (stage: string, msg: string, extra?: Record<string, unknown>) => {
+			logs.push({ stage, msg, extra });
+			deps.log(stage, msg, extra);
+		},
+		errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => {
+			errs.push({ stage, msg, extra });
+			deps.errlog(stage, msg, extra);
+		},
+	};
+	const ctx = {
+		...fakeCtx,
+		dashboardUrl: "http://boop-receiver:8080",
+		dashboardToken: "secret",
+		jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+		openrouterModel: "some/model",
+		featureFlags: { mined_rules: true },
+	};
+	const state = {
+		findings: [
+			{
+				id: "B-1",
+				expert: "correctness",
+				severity: "blocking" as const,
+				title: "Null deref",
+				body: "the pointer is unchecked",
+				path: "src/a.ts",
+				line: 12,
+				validatorVerdict: "confirmed" as const,
+			},
+		],
+	};
+	const stage = REVIEW_SUB_STAGES.find((s) => s.id === "mined-rules-miner");
+	await stage.run(ctx, wrapped, {}, state);
+	return { logs, errs, posts, state };
+}
+
+test("mined-rules-miner counts a landed write with an unreadable answer as landed", async () => {
+  // The receiver accepted the write; its answer was not JSON. The
+  // rule EXISTS and the runner cannot name it. Counting that as
+  // "failed" would tell the operator a rule was lost when it was
+  // written — and the next run would mine and write it again.
+  const { logs, errs, posts } = await runMinedRulesMinerStage(
+    JSON.stringify({
+      candidates: [{ rule_body: "## Rule: validate lengths", source_prs: [7], confidence: 0.8 }],
+    }),
+    201,
+    "not json",
+  );
+  assert.equal(posts.length, 1, "the candidate was written once");
+  const summary = logs.find((l) => l.stage === "mined-rules-miner");
+  assert.ok(summary, "the stage logged its counts");
+  assert.equal(summary.extra?.identified, 0, "no id was learned");
+  assert.equal(summary.extra?.unidentified, 1, "the write landed without an id");
+  assert.equal(summary.extra?.landed, 1, "the write landed");
+  assert.equal(summary.extra?.failed, 0, "a landed write is not a failed one");
+  // The operator-facing line: no "did not land" error for a write
+  // that landed.
+  assert.equal(
+    errs.filter((e) => e.msg.includes("did not land")).length,
+    0,
+    "a landed write must not be reported as lost",
+  );
+});
+
+test("mined-rules-miner counts an identified write as identified", async () => {
+  const { logs, errs } = await runMinedRulesMinerStage(
+    JSON.stringify({
+      candidates: [{ rule_body: "## Rule: validate lengths", source_prs: [7], confidence: 0.8 }],
+    }),
+    201,
+    JSON.stringify({ id: 42 }),
+  );
+  const summary = logs.find((l) => l.stage === "mined-rules-miner");
+  assert.equal(summary?.extra?.identified, 1);
+  assert.equal(summary?.extra?.unidentified, 0);
+  assert.equal(summary?.extra?.landed, 1);
+  assert.equal(summary?.extra?.failed, 0);
+  assert.equal(errs.length, 0);
+});
+
+test("mined-rules-miner counts a write that did not land as failed", async () => {
+  const { logs, errs } = await runMinedRulesMinerStage(
+    JSON.stringify({
+      candidates: [{ rule_body: "## Rule: validate lengths", source_prs: [7], confidence: 0.8 }],
+    }),
+    500,
+    "",
+  );
+  const summary = logs.find((l) => l.stage === "mined-rules-miner");
+  assert.equal(summary?.extra?.identified, 0);
+  assert.equal(summary?.extra?.unidentified, 0);
+  assert.equal(summary?.extra?.landed, 0);
+  assert.equal(summary?.extra?.failed, 1, "the write did not land");
+  assert.equal(
+    errs.filter((e) => e.msg.includes("did not land")).length,
+    1,
+    "a write that did not land is reported",
+  );
+});
+
 test("reflection survives a 409 from a concurrent run's curation", async () => {
   // The losing race is the normal outcome when two reviews of one
   // repo finish their reflection turns together. It must be logged

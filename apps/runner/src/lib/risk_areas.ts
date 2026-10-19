@@ -62,18 +62,6 @@ export function areasTouchingPath(
 export const RISK_AREAS_MAX_BLOCK = 20;
 
 /**
- * changedLineRanges returns the new-side line ranges the review
- * touches, per path.
- *
- * The git invocation and the hunk parsing live in `lib/git.ts`
- * (`changedLineRanges` there) — git concerns belong with the rest
- * of the git code, not inside a feature module. This re-export
- * keeps the risk-area consumer's import list honest; the element
- * type travels with it.
- */
-export { changedLineRanges, type ChangedLineRange } from "./git.ts";
-
-/**
  * fetchRiskAreasForRepo reads all risk areas for a repository.
  * Returns null on any failure.
  *
@@ -191,9 +179,10 @@ export async function findRiskAreasTouching(
  * list would grow with the repo's bug history — the same reason
  * `learningsBlock` renders a table of contents instead of the body.
  *
- * It lives here, not in the stage that calls it, so the rule has
- * one owner and a test can exercise it without standing up the
- * whole workflow.
+ * `buildRiskAreaBlock` calls it, so the cap is part of the
+ * renderer rather than a step a caller has to remember: a stage
+ * that forgot the cap would otherwise put an unbounded list in
+ * front of every expert.
  */
 export function capRiskAreas(areas: RiskAreaRecord[]): RiskAreaRecord[] {
 	return areas.slice(0, RISK_AREAS_MAX_BLOCK);
@@ -202,9 +191,14 @@ export function capRiskAreas(areas: RiskAreaRecord[]): RiskAreaRecord[] {
 /**
  * buildRiskAreaBlock renders the risk area lens for a set of
  * overlapping risk areas. Returns "" when there are none.
+ *
+ * The list is capped here, not at the call site: the block is
+ * prepended to every expert prompt, so an uncapped list would
+ * grow with the repo's bug history.
  */
 export function buildRiskAreaBlock(areas: RiskAreaRecord[]): string {
-	if (areas.length === 0) return "";
+	const capped = capRiskAreas(areas);
+	if (capped.length === 0) return "";
 
 	const bugKindLabel: Record<RiskAreaRecord["bug_kind"], string> = {
 		"memory-safety": "Memory Safety",
@@ -216,7 +210,7 @@ export function buildRiskAreaBlock(areas: RiskAreaRecord[]): string {
 		"other": "Other",
 	};
 
-	const entries = areas.map((a) => {
+	const entries = capped.map((a) => {
 		const kind = bugKindLabel[a.bug_kind] || a.bug_kind;
 		return `- **${a.path}:${a.line_start}-${a.line_end}** (${kind}, ${a.severity_at_fix}) — fixed in ${a.fixing_pr}`;
 	}).join("\n");

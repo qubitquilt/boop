@@ -51,7 +51,7 @@ import type {
 import { reviewRange } from "./security.ts";
 import { buildEvidencePack } from "./evidence.ts";
 import {
-  VERDICT_LABELS,
+  renderPriorVerdict,
   type RelevanceProvenanceRecord,
 } from "./relevance_provenance.ts";
 import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
@@ -287,26 +287,10 @@ function buildValidateState(
  * renderPriorVerdict renders the team's prior decision as one line
  * the validator reads alongside the finding.
  *
- * The wording keeps it context rather than instruction: the team
- * said no, and that is worth knowing, but the validator's job is to
- * judge the code as it is now — the code may have changed since, and
- * the team may have been wrong.
+ * The wording lives in lib/relevance_provenance.ts — that module
+ * owns the record-to-prose job, and a second copy here would let
+ * the two drift.
  */
-function renderPriorVerdict(record: RelevanceProvenanceRecord): string {
-  const facts = record.finding_facts || {};
-  const headline = typeof facts.headline === "string" ? facts.headline : "";
-  const rationale = typeof facts.rationale === "string" ? facts.rationale : "";
-  const label = VERDICT_LABELS[record.verdict];
-  const parts = [
-    `The team ${label} a semantically identical finding (${record.decided_by}, ${record.decided_at}).`,
-  ];
-  if (headline) parts.push(`Their finding: ${headline}`);
-  if (rationale) parts.push(`Their reasoning: ${rationale}`);
-  parts.push(
-    "This is context, not a verdict you must copy. The code may have changed since, and the team may have been wrong.",
-  );
-  return parts.join(" ");
-}
 
 /**
  * Three questions per finding, in one request.

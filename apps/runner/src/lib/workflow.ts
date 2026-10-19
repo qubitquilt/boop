@@ -96,10 +96,9 @@ import {
   areasTouchingPath,
   buildRiskAreaBlock,
   capRiskAreas,
-  changedLineRanges,
   recordRunRiskAreas,
-  RISK_AREAS_MAX_BLOCK,
 } from "./risk_areas.ts";
+import { changedLineRanges } from "./git.ts";
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -3827,12 +3826,12 @@ async function riskAreasSubStage(
   }
   if (touching.length === 0) return;
 
-  // The block is prepended to every expert prompt, so it is capped.
-  // The cap is a hard one: an unbounded list would grow with the
-  // repo's bug history.
+  // The block is capped by its renderer (`buildRiskAreaBlock`), so
+  // a stage that forgot the cap could not put an unbounded list in
+  // front of every expert.
   const capped = capRiskAreas(touching);
   state.riskAreas = capped;
-  ctx.riskAreasBlock = buildRiskAreaBlock(capped);
+  ctx.riskAreasBlock = buildRiskAreaBlock(touching);
   deps.log("risk-areas", "risk areas found", {
     count: capped.length,
     total: touching.length,
@@ -3913,25 +3912,38 @@ async function minedRulesMinerSubStage(
   // human decision (BOOP-324's decision: mined rules require
   // approval), so nothing here writes an approved rule.
   //
-  // "landed" and "identified" are counted separately: a write the
-  // receiver accepted but whose answer was unreadable is a landed
-  // rule, not a failed one. Counting it as failed would tell the
+  // The counters are one axis — the write's OUTCOME — so a reader
+  // cannot take one of them for another. `landed` is derived
+  // (identified + unidentified): a write the receiver accepted is
+  // a landed rule whether or not the answer carried its id.
+  // Counting an unidentified write as failed would tell the
   // operator a rule was lost when it was written.
-  let proposed = 0;
+  let identified = 0;
   let unidentified = 0;
+  let notAttempted = 0;
   let failed = 0;
   for (const candidate of candidates) {
     const write = await postMinedRuleCandidate(ctx, deps, candidate);
-    if (!write.landed) {
-      failed++;
-      continue;
+    switch (write.outcome) {
+      case "written":
+        identified++;
+        break;
+      case "written-unidentified":
+        unidentified++;
+        break;
+      case "not-attempted":
+        notAttempted++;
+        break;
+      case "failed":
+        failed++;
+        break;
     }
-    if (write.id === null) unidentified++;
-    else proposed++;
   }
   deps.log("mined-rules-miner", "candidates proposed", {
-    proposed,
+    identified,
     unidentified,
+    landed: identified + unidentified,
+    notAttempted,
     failed,
     total: candidates.length,
   });

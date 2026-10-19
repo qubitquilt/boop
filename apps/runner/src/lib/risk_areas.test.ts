@@ -19,10 +19,9 @@ import {
   areasTouchingPath,
   buildRiskAreaBlock,
   capRiskAreas,
-  changedLineRanges,
   RISK_AREAS_MAX_BLOCK,
 } from "./risk_areas.ts";
-import { normalizeRepoPath } from "./git.ts";
+import { changedLineRanges, normalizeRepoPath } from "./git.ts";
 
 test("normalizeRepoPath strips a leading ./ and a trailing slash", () => {
   assert.equal(normalizeRepoPath("./src/a.ts"), "src/a.ts");
@@ -52,9 +51,13 @@ test("the risk-area block is capped at RISK_AREAS_MAX_BLOCK", () => {
   // The cap is what stops the block growing with the repo's bug
   // history — it is prepended to every expert prompt. A test that
   // only asserted the constant's value would not notice the cap
-  // being removed from the code that uses it, so this builds more
-  // areas than the cap allows and checks the CAPPED LIST is
-  // bounded.
+  // being removed from the code that uses it.
+  //
+  // The assertion is on the RENDERER with the UNCAPPED list, which
+  // is the production path: a test that fed the renderer an
+  // already-capped list would only re-confirm the length of the
+  // array it was handed, and would not notice the cap being
+  // dropped from the stage.
   const many = Array.from({ length: RISK_AREAS_MAX_BLOCK + 5 }, (_, i) => ({
     path: "src/a.ts",
     line_start: i + 1,
@@ -63,13 +66,12 @@ test("the risk-area block is capped at RISK_AREAS_MAX_BLOCK", () => {
     bug_kind: "logic" as const,
     severity_at_fix: "info" as const,
   }));
-  const capped = capRiskAreas(many);
-  assert.equal(capped.length, RISK_AREAS_MAX_BLOCK);
-  // The block renders exactly the capped list.
-  const entries = buildRiskAreaBlock(capped)
+  const entries = buildRiskAreaBlock(many)
     .split("\n")
     .filter((l) => l.startsWith("- **"));
   assert.equal(entries.length, RISK_AREAS_MAX_BLOCK);
+  // The cap helper agrees with the renderer.
+  assert.equal(capRiskAreas(many).length, RISK_AREAS_MAX_BLOCK);
 });
 
 test("RISK_AREAS_MAX_BLOCK bounds what the prompt block carries", () => {

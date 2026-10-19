@@ -1348,6 +1348,26 @@ as an empty lens in every later review; one with no source PRs has
 no provenance; one with a confidence of 7 would sort above every
 real rule. All three are dropped rather than stored.
 
+The parser is the ONLY place a candidate's shape is checked. A
+second check at the write site would give the same malformed
+candidate a second, silent rejection path that looks like a
+receiver fault.
+
+Each write reports one of four outcomes, and the stage counts them
+as one axis so a reader cannot take one for another:
+
+| outcome                | meaning                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `written`              | the receiver accepted the write and the answer carried the new rule's id                                       |
+| `written-unidentified` | the receiver accepted the write, but the answer was unreadable — the rule EXISTS and the runner cannot name it |
+| `not-attempted`        | no request was sent (no receiver credentials)                                                                  |
+| `failed`               | a request was sent and did not land                                                                            |
+
+`written-unidentified` is a success with a missing detail, not a
+failure. Counting it as failed would tell the operator a rule was
+lost when it was written, and the next run would mine and write
+the same rule again.
+
 The miner is fail-open: a failed model call, an unparseable answer,
 and a missing model all yield no candidates. A knowledge feature
 that can fail a review is not a knowledge feature.
@@ -1410,8 +1430,10 @@ It fails closed rather than showing every risk area in every
 changed file.
 
 The block is prepended to every expert prompt, so it is capped
-(`RISK_AREAS_MAX_BLOCK`). An unbounded list would grow with the
-repo's bug history.
+(`RISK_AREAS_MAX_BLOCK`). The cap lives in the RENDERER, not at
+the call site: a stage that forgot it would otherwise put an
+unbounded list in front of every expert, and the list would grow
+with the repo's bug history.
 
 `record-risk-areas` runs at end-of-run and records a risk area for
 each finding that was posted, confirmed by the validator, and

@@ -147,33 +147,36 @@ export async function fetchRelevanceProvenance(
 }
 
 /**
- * buildProvenanceBlock renders the provenance signal for the validator.
- * Returns "" when there is no provenance.
+ * renderPriorVerdict renders the team's prior decision as the
+ * prose the validator reads alongside a finding.
+ *
+ * This is the ONE owner of the record-to-prose job. The validator
+ * (lib/validate.ts) calls it — there is no second copy of this
+ * wording, and no renderer without a caller.
+ *
+ * The wording keeps it context rather than instruction: the team
+ * said no, and that is worth knowing, but the validator's job is
+ * to judge the code as it is now — the code may have changed since,
+ * and the team may have been wrong.
  */
-export function buildProvenanceBlock(record: RelevanceProvenanceRecord | null): string {
-	if (!record) return "";
-	const facts = record.finding_facts;
-	const headline = typeof facts.headline === "string" ? facts.headline : "unknown finding";
+export function renderPriorVerdict(record: RelevanceProvenanceRecord): string {
+	const facts = record.finding_facts || {};
+	const headline = typeof facts.headline === "string" ? facts.headline : "";
 	const rationale = typeof facts.rationale === "string" ? facts.rationale : "";
-
 	// The verdict is a closed vocabulary, so the label is a lookup
 	// over that vocabulary rather than a chain of conditionals. A
 	// value outside the vocabulary has no label — and cannot reach
 	// this function, because the reader rejects it.
-	const verdictLabel = VERDICT_LABELS[record.verdict];
-
-	return [
-		"## Prior team verdict on this finding",
-		"",
-		`A semantically identical finding was **${verdictLabel}** by @${record.decided_by} on ${record.decided_at}.`,
-		"",
-		`**Finding:** ${headline}`,
-		rationale ? `\n**Rationale:** ${rationale}` : "",
-		"",
-		"This is context only — your verdict is independent. But consider",
-		"whether the team's prior reasoning still applies.",
-		"",
-	].join("\n");
+	const label = VERDICT_LABELS[record.verdict];
+	const parts = [
+		`The team ${label} a semantically identical finding (${record.decided_by}, ${record.decided_at}).`,
+	];
+	if (headline) parts.push(`Their finding: ${headline}`);
+	if (rationale) parts.push(`Their reasoning: ${rationale}`);
+	parts.push(
+		"This is context, not a verdict you must copy. The code may have changed since, and the team may have been wrong.",
+	);
+	return parts.join(" ");
 }
 
 /**

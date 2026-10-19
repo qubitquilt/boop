@@ -120,33 +120,51 @@ export function buildMinedRulesBlock(rules: ApprovedMinedRule[]): string {
 /**
  * MinedRuleWrite is the outcome of one candidate write.
  *
- * `landed` and `id` are SEPARATE facts. The receiver answers 201
- * with the created rule, so a normal write learns the id. A write
- * that landed with an unreadable answer knows the row exists but
- * cannot name it — reporting that as a failure would tell the
- * operator a rule was lost when it was written, and the next run
- * would mine and write it again.
+ * A discriminated union on `outcome`, because the three states are
+ * genuinely different and a boolean pair cannot hold them:
+ *
+ *   written              the receiver accepted the write AND the
+ *                        answer carried the new rule's id
+ *   written-unidentified the receiver accepted the write, but the
+ *                        answer was unreadable — the rule EXISTS
+ *                        and the runner cannot name it
+ *   not-attempted        no request was sent (no receiver
+ *                        credentials, or the candidate was
+ *                        rejected locally)
+ *   failed               a request was sent and did not land
+ *
+ * The distinction that matters: "written-unidentified" is a
+ * SUCCESS with a missing detail, and "failed" is a receiver
+ * fault. An operator reading a count of "failed" as "the rule was
+ * lost" would be wrong about the first one — and the next run
+ * would mine and write the same rule again.
+ *
+ * The union also stops a caller reading `id` without narrowing:
+ * only the "written" arm carries one.
  */
-export type MinedRuleWrite = {
-	/** The receiver accepted the write. */
-	landed: boolean;
-	/** The created rule's id, when the answer carried one. */
-	id: number | null;
-};
+export type MinedRuleWrite =
+	| { outcome: "written"; id: number }
+	| { outcome: "written-unidentified" }
+	| { outcome: "not-attempted" }
+	| { outcome: "failed" };
 
 /**
  * postMinedRuleCandidate sends a candidate rule to the receiver.
  * Never throws.
+ *
+ * The candidate's own shape is NOT checked here. The parser
+ * (`parseMinedRuleCandidates`) is the one place that decides
+ * whether a candidate is well-formed — a rule with no body or no
+ * source PRs never becomes a candidate at all. Re-checking it
+ * here would give the same malformed candidate a second, silent
+ * rejection path that looks like a receiver fault.
  */
 export async function postMinedRuleCandidate(
 	ctx: Ctx,
 	deps: Deps,
 	candidate: MinedRuleCandidate,
 ): Promise<MinedRuleWrite> {
-	if (!ctx.dashboardUrl || !ctx.dashboardToken) return { landed: false, id: null };
-	if (candidate.rule_body.trim() === "" || candidate.source_prs.length === 0) {
-		return { landed: false, id: null };
-	}
+	if (!ctx.dashboardUrl || !ctx.dashboardToken) return { outcome: "not-attempted" };
 
 	const result = await postRunJson(
 		ctx,
@@ -163,9 +181,11 @@ export async function postMinedRuleCandidate(
 	// landed — the helper resolves an unreadable 2xx body to an
 	// empty object rather than a null, precisely so the two are
 	// distinguishable here.
-	if (!result) return { landed: false, id: null };
+	if (!result) return { outcome: "failed" };
 	const id = typeof result.id === "number" ? result.id : null;
-	return { landed: true, id };
+	return id === null
+		? { outcome: "written-unidentified" }
+		: { outcome: "written", id };
 }
 
 /**

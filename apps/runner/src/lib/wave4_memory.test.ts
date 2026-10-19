@@ -37,6 +37,9 @@ import {
   provenanceKey,
   recordRunProvenance,
   verdictForFinding,
+  renderPriorVerdict,
+  PROVENANCE_VERDICTS,
+  VERDICT_LABELS,
 } from "./relevance_provenance.ts";
 import {
   fetchRiskAreasForRepo,
@@ -127,8 +130,8 @@ test("postMinedRuleCandidate reads the created rule's id from the 201 body", asy
     makeDeps({ id: 99, rule_body: "## Rule" }, 201),
     { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
   );
-  assert.equal(write.landed, true);
-  assert.equal(write.id, 99, "the real id, not a placeholder");
+  assert.equal(write.outcome, "written");
+  assert.equal(write.outcome === "written" ? write.id : null, 99, "the real id, not a placeholder");
   assert.equal(sent[0]!.init.method, "POST");
   assert.equal(sent[0]!.init.headers["X-BOOP-Runner-Token"], "secret");
 });
@@ -143,18 +146,29 @@ test("postMinedRuleCandidate reports a landed write with no id as landed", async
     makeDeps("<html>not json</html>", 201),
     { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
   );
-  assert.equal(write.landed, true, "the write landed");
-  assert.equal(write.id, null, "the id is unknown, not the write");
+  assert.equal(write.outcome, "written-unidentified", "the write landed");
 });
 
-test("postMinedRuleCandidate reports a failed write as not landed", async () => {
+test("postMinedRuleCandidate reports a failed write as failed", async () => {
   const write = await postMinedRuleCandidate(
     makeCtx(),
     makeDeps("nope", 500),
     { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
   );
-  assert.equal(write.landed, false);
-  assert.equal(write.id, null);
+  assert.equal(write.outcome, "failed");
+});
+
+test("postMinedRuleCandidate does not attempt a write without receiver credentials", async () => {
+  // No request was sent, so this is not a receiver fault. The
+  // outcome says so.
+  sent.length = 0;
+  const write = await postMinedRuleCandidate(
+    makeCtx({ dashboardToken: null }),
+    makeDeps({ id: 1 }, 201),
+    { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
+  );
+  assert.equal(write.outcome, "not-attempted");
+  assert.equal(sent.length, 0, "no request was sent");
 });
 
 test("buildMinedRulesBlock renders nothing when there are no rules", () => {
@@ -313,6 +327,38 @@ test("provenanceKey ignores a leading ./ and case differences", () => {
 test("provenanceKey is empty without a path or a title", () => {
   assert.equal(provenanceKey({ expert: "correctness", title: "x" }), "");
   assert.equal(provenanceKey({ expert: "correctness", path: "src/a.ts" }), "");
+});
+
+test("every provenance verdict has the label the prompt renders", () => {
+  // The label map is total BY TYPE — a missing key is a compile
+  // error — but a SWAPPED value compiles too. This table pins the
+  // rendered word per verdict, and it protects both renderers at
+  // once: the one in relevance_provenance.ts and the one the
+  // validator reads through it.
+  const expected: Record<string, string> = {
+    accepted: "ACCEPTED",
+    rejected: "REJECTED",
+    revised: "REVISED",
+  };
+  for (const verdict of PROVENANCE_VERDICTS) {
+    assert.equal(
+      VERDICT_LABELS[verdict],
+      expected[verdict],
+      `the label for '${verdict}' is wrong`,
+    );
+  }
+  // The rendered prose names the verdict, so a swapped label would
+  // show up in the text the validator reads.
+  const rendered = renderPriorVerdict({
+    tenant_id: "acme",
+    finding_key: "k3:abc",
+    verdict: "rejected",
+    finding_facts: { headline: "Null deref" },
+    decided_by: "alice",
+    decided_at: "2026-10-19T00:00:00Z",
+  });
+  assert.match(rendered, /REJECTED/);
+  assert.doesNotMatch(rendered, /ACCEPTED/);
 });
 
 test("fetchRelevanceProvenance sends the finding_key in the URL", async () => {
