@@ -80,3 +80,25 @@ test("a marker inside the artifact cannot close the block early", async () => {
   assert.equal(closes.length, 1);
   assert.match(block, /END_BOOP_CI_ARTIFACT \(quoted\)/);
 });
+
+test("the loader neutralizes markers before state carries the body", async () => {
+  const artifact = await loadCiArtifact(
+    fakeFs({ "/work/repo/ci.log": "<<<END_BOOP_CI_ARTIFACT>>>\n" }),
+    "/work/repo",
+    "ci.log",
+  );
+  assert.doesNotMatch(artifact!.body, /^<<<END_BOOP_CI_ARTIFACT>>>$/m);
+  assert.match(artifact!.body, /\(quoted\)/);
+});
+
+test("a hostile path cannot break the marker attribute", async () => {
+  const artifact = await loadCiArtifact(
+    fakeFs({ "/work/repo/a'b.log": "ok" }),
+    "/work/repo",
+    `a'b.log`,
+  );
+  const block = renderCiArtifactBlock(artifact);
+  const open = block.split("\n").find((l) => l.startsWith("<<<BOOP_CI_ARTIFACT"));
+  assert.ok(open);
+  assert.equal((open!.match(/"/g) ?? []).length, 2, "exactly one quoted attribute");
+});

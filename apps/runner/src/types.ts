@@ -743,6 +743,10 @@ export type State = {
 
   // BOOP-307: the CI artifact read for this run, for the artifact log.
   ciArtifact?: import("./lib/ci_artifact.ts").CiArtifact | null;
+  // BOOP-307: why a configured artifact did not reach the prompt. The
+  // narrate stage turns this into a coverage gap so a silent fallback
+  // to code-review-only is visible to the author.
+  ciArtifactUnavailableReason?: string;
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher

@@ -150,7 +150,11 @@ import {
   loadRepoContext,
   renderRepoContextBlock,
 } from "./repo_context.ts";
-import { loadCiArtifact, renderCiArtifactBlock } from "./ci_artifact.ts";
+import {
+  loadCiArtifact,
+  renderCiArtifactBlock,
+  resolveCiArtifactPath,
+} from "./ci_artifact.ts";
 import {
   readNarrative,
   writeNarrative,
@@ -1591,8 +1595,18 @@ async function ciArtifactSubStage(
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
   if (!repoDir || !deps.fs) return;
   try {
+    if (!resolveCiArtifactPath(repoDir, configured)) {
+      state.ciArtifactUnavailableReason =
+        `configured CI artifact '${configured}' escapes the work tree`;
+      deps.errlog("ci-artifact", "configured artifact escapes the work tree", {
+        path: configured,
+      });
+      return;
+    }
     state.ciArtifact = await loadCiArtifact(deps.fs, repoDir, configured);
     if (!state.ciArtifact) {
+      state.ciArtifactUnavailableReason =
+        `configured CI artifact '${configured}' is not readable`;
       deps.log("ci-artifact", "configured artifact not readable; skipping", {
         path: configured,
       });
@@ -2894,6 +2908,11 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
         selected: state.selection.reviewedPaths.length,
       });
     }
+  }
+  // BOOP-307: a configured artifact that did not reach the prompt must
+  // not look like "no artifact configured". The summary says so.
+  if (state.ciArtifactUnavailableReason) {
+    coverageGaps.push(`CI artifact not injected: ${state.ciArtifactUnavailableReason}`);
   }
   // Degraded classifier → tell the author the panel was the
   // fallback light pool. Without this, a review that ran

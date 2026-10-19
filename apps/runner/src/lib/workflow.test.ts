@@ -126,6 +126,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "checkpoint",
       "select",
       "repo-context",
+      "ci-artifact",
       "pr-narrative",
       "walkthrough",
       "code-graph",
@@ -3063,11 +3064,11 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-317: the sub-workflow now has
-  // eighteen sub-stages (checkpoint, select, repo-context,
-  // pr-narrative, walkthrough, code-graph, learnings, classify,
-  // dispatch, gather, kill-filter, prior-findings, meta-review,
-  // adversary, narrate, ste-lint-mechanical, ste-lint-polisher,
-  // reflection). All eighteen are recorded in
+  // nineteen sub-stages (checkpoint, select, repo-context,
+  // ci-artifact, pr-narrative, walkthrough, code-graph, learnings,
+  // classify, dispatch, gather, kill-filter, prior-findings,
+  // meta-review, adversary, narrate, ste-lint-mechanical,
+  // ste-lint-polisher, reflection). All nineteen are recorded in
   // state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
@@ -3076,6 +3077,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "checkpoint",
       "select",
       "repo-context",
+      "ci-artifact",
       "pr-narrative",
       "walkthrough",
       "code-graph",
@@ -5954,3 +5956,29 @@ test("narrate emits the reading-coverage nudge once (BOOP-308)", async () => {
   // The nudge is a gap, not a second prompt block or a blocking gate.
   assert.equal(seen.coverageGaps.filter((g: string) => g.startsWith("reading coverage:")).length, 1);
 });
+
+// --- BOOP-307: a configured-but-unreadable CI artifact is visible --------
+
+test("narrate surfaces a configured-but-unreadable CI artifact (BOOP-307)", async () => {
+  let seen: any = null;
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    findings: [],
+    walkthrough: "(test fixture walkthrough)",
+    ciArtifactUnavailableReason: "configured CI artifact 'ci.log' is not readable",
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
+  await stage.run(
+    ctx,
+    recordingDeps() as never,
+    {
+      narrate: async (_findings: unknown, narrateCtx: any) => {
+        seen = narrateCtx;
+        return fakeReview();
+      },
+    } as never,
+    state,
+  );
+  assert.match(seen.coverageGaps.join("\n"), /CI artifact not injected:/);
+});
+
