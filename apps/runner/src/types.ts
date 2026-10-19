@@ -953,6 +953,19 @@ export type Overrides = {
 // --- Stage --------------------------------------------------------------
 
 /**
+ * StageFailureMode: what a failure of a stage does to the run.
+ *
+ * "closed" ends the run — the stage's output is required for the
+ * review to be valid. "forward" absorbs the failure: the run
+ * continues and the degradation is recorded.
+ *
+ * The set of "closed" stages is the ceiling on the ways a whole run
+ * can fail, which is what keeps full workflow failures rare
+ * (docs/workflow-contract.md, clause C8).
+ */
+export type StageFailureMode = "closed" | "forward";
+
+/**
  * Stage<Id>: the macro + sub contract. Each stage is a data
  * record the executor walks; the gate function decides whether
  * the stage proceeds, the run function performs the work.
@@ -962,8 +975,6 @@ export type Overrides = {
  * REVIEW_SUB_STAGES in workflow.ts pins the macro order and
  * the id literals at compile time.
  */
-export type StageFailureMode = "closed" | "forward";
-
 export type Stage<Id extends string = string> = {
   id: Id;
   // Pinned by QUB-93; null = silent on the status thread.
@@ -973,20 +984,11 @@ export type Stage<Id extends string = string> = {
   output: string;
   idempotent: boolean;
   retryable: boolean;
-  // BOOP-367: what a failure of this stage does to the run.
-  //
-  // "closed" ends the run — the stage's output is required for the
-  // review to be valid. "forward" absorbs the failure: the run
-  // continues and the degradation is recorded.
-  //
-  // The set of "closed" stages is the ceiling on the ways a whole
-  // run can fail, which is what keeps full workflow failures rare
-  // (docs/workflow-contract.md, clause C8). The field is the
-  // contract's data: the contract test compares it with the
-  // published contract, and the executor's use of it lands with the
-  // cascade (BOOP-368, BOOP-369) and the durable retry budget
-  // (BOOP-373).
-  failure: StageFailureMode;
+  // BOOP-367: the stage's failure mode. It is the contract's data:
+  // the contract test compares it with the published contract, and
+  // the executor's use of it lands with the cascade (BOOP-368,
+  // BOOP-369) and the durable retry budget (BOOP-373).
+  failureMode: StageFailureMode;
   gate: (state: State, ctx: Ctx, deps: Deps) => Promise<GateResult>;
   run: (ctx: Ctx, deps: Deps, overrides: Overrides, state: State) => Promise<void>;
 };
