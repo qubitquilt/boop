@@ -192,6 +192,10 @@ export type Ctx = {
   // by the dispatch width. The graph says *where to look*;
   // read_file and the `code_graph` tool fetch the code.
   codeGraphBlock?: string;
+  // BOOP-323: bounded co-change pointers mined from commit history.
+  // Set by the code-graph sub-stage after the structural briefing;
+  // advisory context only.
+  coChangeBlock?: string;
   // BOOP-299: the repo's learnings document, as a heading TOC with
   // line ranges plus the path the model reads ranges out of. The
   // body is NEVER inlined — the point of the TOC is that the
@@ -620,6 +624,8 @@ export type State = {
   // graph sub-stage and passed out via state, so the
   // end-of-run POST never re-runs `codegraph status`.
   codeGraphStats?: import("./lib/codegraph.ts").CodeGraphStatus;
+  // BOOP-323: co-change edges the code-graph sub-stage surfaced.
+  coChange?: import("./lib/cochange.ts").CoChangeEdge[];
 
   // Classification
   classification?: Classification;

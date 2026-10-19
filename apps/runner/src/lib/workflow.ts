@@ -157,6 +157,7 @@ import {
   renderCiArtifactGapNote,
   resolveCiArtifactPath,
 } from "./ci_artifact.ts";
+import { collectCoChange, renderCoChangeBlock } from "./cochange.ts";
 import {
   readNarrative,
   writeNarrative,
@@ -1937,6 +1938,18 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   if (state.affectedTests.length > 0) {
     deps.log("code-graph", "affected tests resolved", {
       count: state.affectedTests.length,
+    });
+  }
+
+  // BOOP-323: co-change context, mined from bounded commit history.
+  // Independent of the structural briefing below: a repo whose graph
+  // cannot resolve a symbol still has a usable history. Never throws;
+  // no edge clears the threshold is the common case.
+  state.coChange = await collectCoChange(deps.execFile, repoDir, changed);
+  if (state.coChange.length > 0) {
+    ctx.coChangeBlock = renderCoChangeBlock(state.coChange);
+    deps.log("code-graph", "co-change context surfaced", {
+      edges: state.coChange.length,
     });
   }
 
