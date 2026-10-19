@@ -2942,11 +2942,6 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       });
     }
   }
-  // BOOP-307: a configured artifact that did not reach the prompt must
-  // not look like "no artifact configured". The summary says so.
-  if (state.ciArtifactUnavailableReason) {
-    coverageGaps.push(`CI artifact not injected: ${state.ciArtifactUnavailableReason}`);
-  }
   // Degraded classifier → tell the author the panel was the
   // fallback light pool. Without this, a review that ran
   // design-pattern + readability instead of the deep lens

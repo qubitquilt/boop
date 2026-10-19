@@ -5957,30 +5957,6 @@ test("narrate emits the reading-coverage nudge once (BOOP-308)", async () => {
   assert.equal(seen.coverageGaps.filter((g: string) => g.startsWith("reading coverage:")).length, 1);
 });
 
-// --- BOOP-307: a configured-but-unreadable CI artifact is visible --------
-
-test("narrate surfaces a configured-but-unreadable CI artifact (BOOP-307)", async () => {
-  let seen: any = null;
-  const ctx: any = { ...fakeCtx };
-  const state: any = {
-    findings: [],
-    walkthrough: "(test fixture walkthrough)",
-    ciArtifactUnavailableReason: "configured CI artifact 'ci.log' is not readable",
-  };
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
-  await stage.run(
-    ctx,
-    recordingDeps() as never,
-    {
-      narrate: async (_findings: unknown, narrateCtx: any) => {
-        seen = narrateCtx;
-        return fakeReview();
-      },
-    } as never,
-    state,
-  );
-  assert.match(seen.coverageGaps.join("\n"), /CI artifact not injected:/);
-});
 
 
 // --- BOOP-307: the ci-artifact stage --------------------------------
@@ -6026,5 +6002,5 @@ test("summary stage discloses a configured-but-broken CI artifact (BOOP-307)", a
   const stage = STAGES.find((s) => s.id === "summary")!;
   await stage.run(ctx, deps as never, {} as never, state);
   const body = octo.calls.createComment[0]?.body as string;
-  assert.match(body, /\*\*Coverage:\*\* CI artifact not injected/);
+  assert.match(body, /\*\*CI artifact:\*\* not injected/);
 });

@@ -30,7 +30,7 @@ export const CI_ARTIFACT_MAX_CHARS = 20_000;
 
 const OPEN_MARKER = "<<<BOOP_CI_ARTIFACT";
 /** Rendered prefix the summary stage uses for dedupe. */
-export const CI_ARTIFACT_GAP_MARKER = "> **Coverage:** CI artifact not injected";
+export const CI_ARTIFACT_GAP_MARKER = "> **CI artifact:**";
 const CLOSE_MARKER = "<<<END_BOOP_CI_ARTIFACT>>>";
 
 export type CiArtifact = {
@@ -163,5 +163,5 @@ export function renderCiArtifactBlock(artifact: CiArtifact | null | undefined): 
  */
 export function renderCiArtifactGapNote(reason: string | null | undefined): string {
   if (!reason) return "";
-  return `${CI_ARTIFACT_GAP_MARKER} — ${reason}.`;
+  return `${CI_ARTIFACT_GAP_MARKER} not injected — ${reason}.`;
 }

@@ -122,7 +122,7 @@ test("the gap note is empty without a reason and names one with it", async () =>
   assert.equal(renderCiArtifactGapNote(null), "");
   assert.match(
     renderCiArtifactGapNote("configured CI artifact 'ci.log' is not readable"),
-    /^> \*\*Coverage:\*\* CI artifact not injected/,
+    /^> \*\*CI artifact:\*\* not injected/,
   );
 });
 
