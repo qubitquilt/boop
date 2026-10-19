@@ -98,3 +98,26 @@ test("a failed git listing still leaves AGENTS.md usable", async () => {
   assert.equal(context.agentsMd, "# House rules");
   assert.deepEqual(context.skills, []);
 });
+
+test("the production exec shape (no exitCode on success) still lists skills", async () => {
+  // `promisify(execFile)` resolves { stdout, stderr } with no
+  // exitCode. Treating an absent code as failure silently disabled
+  // every repo skill file.
+  const context = await loadRepoContext(
+    fakeFs({ "/work/repo/.boop/skills/style.md": "style" }),
+    async () => ({ stdout: ".boop/skills/style.md\n", stderr: "" }),
+    "/work/repo",
+  );
+  assert.deepEqual(context.skills.map((s) => s.path), [".boop/skills/style.md"]);
+});
+
+test("a truncated skill body stays inside its per-file cap", async () => {
+  const body = "x".repeat(5_000);
+  const context = await loadRepoContext(
+    fakeFs({ "/work/repo/.boop/skills/long.md": body }),
+    fakeGit([".boop/skills/long.md"]),
+    "/work/repo",
+  );
+  assert.ok(context.skills[0]!.body.length <= 4_000);
+  assert.match(context.skills[0]!.body, /\[truncated at 4000 chars\]/);
+});
