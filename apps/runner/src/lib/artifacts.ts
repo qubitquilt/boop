@@ -193,6 +193,13 @@ export interface ArtifactEnvelope {
   kind: ArtifactKind;
   filename?: string;
   bytes: Uint8Array;
+  /**
+   * BOOP-372: the stage the artifact belongs to. The scope is empty
+   * for a macro stage and names the macro stage for a sub-stage.
+   * An artifact with no stage belongs to the run as a whole.
+   */
+  stage?: string;
+  scope?: string;
   /** Per-artifact retention override; omitted = bucket default. */
   retentionDays?: number;
   /**
@@ -262,6 +269,10 @@ export async function uploadArtifact(
       key: presign.key,
       size_bytes: envelope.bytes.byteLength,
       sha256: await sha256Hex(envelope.bytes),
+      // BOOP-372: the stage the artifact belongs to. The receiver
+      // links it to that stage, so the stage's artifacts can be
+      // read on their own and as part of the run.
+      ...(envelope.stage ? { stage: envelope.stage, scope: envelope.scope ?? "" } : {}),
       // BOOP-124: the summary's parsed payload rides inline so
       // the receiver can upsert pr_summaries without reading
       // bytes out of object storage. Absent for every other
@@ -604,6 +615,12 @@ export interface ArtifactsRuntime {
    * dropping the entry, never to a failed review.
    */
   recordSummary(payload: Record<string, unknown>): void;
+  /**
+   * BOOP-372: the stage the run is in. Every artifact captured
+   * while it is set belongs to that stage. The scope is empty for a
+   * macro stage and names the macro stage for a sub-stage.
+   */
+  setStage(stage: string | null, scope?: string): void;
   /** Tracked index entries so far. */
   indexEntries(): ArtifactIndexEntry[];
   /**
@@ -658,6 +675,11 @@ export function createArtifactsRuntime(
   // (breaker open, presign 5xx) the entry is REMOVED from
   // the ledger — the end-of-run index must only advertise
   // objects RustFS actually holds.
+  // BOOP-372: the stage the run is in. Every artifact captured
+  // while it is set belongs to that stage.
+  let currentStage: string | null = null;
+  let currentScope = "";
+
   const recordArtifact = (kind: ArtifactKind, filename: string, bytes: Uint8Array, indexPayload?: unknown): void => {
     const entry: ArtifactIndexEntry = {
       kind,
@@ -669,7 +691,18 @@ export function createArtifactsRuntime(
     index.push(entry);
     enqueue(
       (async () => {
-        const ok = await uploadArtifact({ kind, filename, bytes, indexPayload }, ctx, deps, state);
+        const ok = await uploadArtifact(
+          {
+            kind,
+            filename,
+            bytes,
+            indexPayload,
+            ...(currentStage ? { stage: currentStage, scope: currentScope } : {}),
+          },
+          ctx,
+          deps,
+          state,
+        );
         if (ok) {
           entry.sha256 = await sha256Hex(bytes);
         } else {
@@ -747,6 +780,10 @@ export function createArtifactsRuntime(
         "diff.json",
         new TextEncoder().encode(JSON.stringify({ diff, truncated, recorded_at: new Date().toISOString() })),
       );
+    },
+    setStage(stage, scope) {
+      currentStage = stage;
+      currentScope = scope ?? "";
     },
     recordSummary(payload) {
       if (!payload || typeof payload !== "object") return;

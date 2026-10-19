@@ -1015,6 +1015,9 @@ export async function runStages(
       return { aborted: true, reason };
     },
     onStart: (stage) => {
+      // BOOP-372: the artifacts captured from here on belong to
+      // this stage.
+      deps.artifacts?.setStage(stage.id, "");
       state.stageTiming?.push({
         stage: stage.id,
         startedAt: new Date().toISOString(),
@@ -1027,7 +1030,7 @@ export async function runStages(
       // timeout * N stages on the critical path of every review;
       // dropping the promise keeps the waterfall non-blocking. The
       // dashboard helper absorbs its own errors (O2 on PR #198).
-      void postStage(stage.id, ctx, deps);
+      void postStage(stage.id, ctx, deps, { status: "running" });
     },
     onEnd: (stage, ok, err) => {
       const endedAt = new Date().toISOString();
@@ -1050,7 +1053,12 @@ export async function runStages(
           ...(err ? { error: String(err instanceof Error ? err.message : err) } : {}),
         });
       }
-      void postStage(stage.id, ctx, deps, { ended: true });
+      // BOOP-372: the stage's outcome is part of the row, so the
+      // consoles can show what happened without reading the logs.
+      void postStage(stage.id, ctx, deps, {
+        ended: true,
+        status: ok ? "passed" : "failed",
+      });
     },
     onPass: async (stage) => {
       state.passed = state.passed || [];

@@ -124,7 +124,15 @@ export function postStage(
   stageName: string,
   ctx: Ctx,
   deps: DashboardDeps,
-  opts: { ended?: boolean; meta?: Record<string, unknown> } = {},
+  opts: {
+    ended?: boolean;
+    meta?: Record<string, unknown>;
+    // BOOP-372: the stage's scope (empty for a macro stage, the
+    // macro stage's id for a sub-stage) and its outcome.
+    scope?: string;
+    status?: string;
+    attempts?: number;
+  } = {},
 ): Promise<void> | undefined {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
   const url = runUrl(ctx, "stages");
@@ -132,6 +140,9 @@ export function postStage(
     stage: stageName,
     ended: !!opts.ended,
     meta: opts.meta || undefined,
+    ...(opts.scope ? { scope: opts.scope } : {}),
+    ...(opts.status ? { status: opts.status } : {}),
+    ...(typeof opts.attempts === "number" ? { attempts: opts.attempts } : {}),
   });
   // postWithRetry reports whether the write landed (BOOP-299), but
   // the stage rows are fire-and-forget; keep the void contract.
@@ -172,6 +183,8 @@ export async function postLensTelemetry(
   const body = JSON.stringify({
     lenses: lenses.map((l) => ({
       lens: l.lens,
+      // BOOP-372: the stage the row belongs to.
+      ...(l.stage ? { stage: l.stage } : {}),
       model: l.model,
       provider: l.provider,
       input_tokens: l.inputTokens || 0,

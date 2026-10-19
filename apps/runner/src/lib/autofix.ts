@@ -529,6 +529,8 @@ export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promi
         cacheWriteTokens: 0,
         costUsd: tel.costUsd,
         stepCount: tel.steps,
+        // BOOP-372: the fixer's spend belongs to the fix stage.
+        stage: "fix",
       });
     }
   }

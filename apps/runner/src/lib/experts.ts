@@ -889,6 +889,9 @@ export async function runExperts(
             cacheWriteTokens: t.cacheWriteTokens ?? 0,
             costUsd: t.costUsd ?? 0,
             stepCount: t.stepCount ?? 1,
+            // BOOP-372: the expert's spend belongs to the dispatch
+            // stage.
+            stage: "dispatch",
           };
           lensTelemetry.push(row);
           freshTelemetry.push(row);

@@ -1,0 +1,196 @@
+package webhook
+
+// BOOP-372: the stage as an observable entity.
+//
+// The bar:
+//   - the stage row carries the stage's scope, its outcome, and the
+//     attempt count it spent;
+//   - an artifact links to the stage that produced it, so the stage's
+//     artifacts can be read on their own and as part of the run;
+//   - a lens row carries the stage it belongs to, so the spend can be
+//     read per stage and not only per run.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
+)
+
+func newBOOP372Fixture(t *testing.T) (*httptest.Server, *store.Store) {
+	t.Helper()
+	st := storetest.Open(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: "boop-acme-boop-7-abc1234", Owner: "acme", Repo: "boop", PRNumber: 7,
+		CommitSHA: "abc1234", Status: store.StatusRunning,
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	h := &Handler{
+		cfg:    Config{JobTokenSecret: "test-job-token-secret"},
+		store:  st,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/runs/{id}/stages", h.RecordStage)
+	mux.HandleFunc("POST /api/runs/{id}/artifacts/index", h.IndexArtifact)
+	mux.HandleFunc("POST /api/runs/{id}/lens_telemetry", h.RecordLensTelemetry)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, st
+}
+
+func boop372Post(t *testing.T, srv *httptest.Server, runID, path string, body map[string]any) *http.Response {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/runs/"+runID+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-BOOP-Runner-Token", boop370Token(t, runID))
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("POST %s: %v", path, err)
+	}
+	res.Body.Close()
+	return res
+}
+
+func TestBOOP372_StageRowCarriesTheOutcome(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	res := boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "scope": "sniff", "status": "passed", "attempts": 2,
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.Scope != "sniff" || row.Stage != "narrate" {
+		t.Errorf("row = %+v, want scope sniff / stage narrate", row)
+	}
+	if row.Status != "passed" {
+		t.Errorf("status = %q, want %q", row.Status, store.StageStatePassed)
+	}
+	if row.Attempts != 2 {
+		t.Errorf("attempts = %d, want 2", row.Attempts)
+	}
+}
+
+func TestBOOP372_StageRowKeepsTheOutcomeItAlreadyHad(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "passed", "attempts": 2,
+	})
+	// The start of the next attempt must not wipe the outcome the
+	// row already carries.
+	boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "running",
+	})
+
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != "running" {
+		t.Errorf("status = %q, want %q", rows[0].Status, "running")
+	}
+	if rows[0].Attempts != 2 {
+		t.Errorf("attempts = %d, want 2 (the attempt count only grows)", rows[0].Attempts)
+	}
+}
+
+func TestBOOP372_ArtifactLinksToItsStage(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	res := boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
+		"kind": "prompt", "key": "boop-acme-boop-7-abc1234/prompt/narrate-1.json",
+		"size_bytes": 12, "sha256": "abc", "stage": "narrate", "scope": "sniff",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	links, err := st.ListRunStageArtifacts(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(links) != 1 {
+		t.Fatalf("links = %d, want 1", len(links))
+	}
+	if links[0].Stage != "narrate" || links[0].Scope != "sniff" {
+		t.Errorf("link = %+v, want scope sniff / stage narrate", links[0])
+	}
+	if links[0].Kind != "prompt" {
+		t.Errorf("kind = %q, want %q", links[0].Kind, "prompt")
+	}
+
+	// The artifact row itself is still there: the link is an index
+	// into it, not a replacement.
+	artifacts, err := st.ListArtifacts(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list artifacts: %v", err)
+	}
+	if len(artifacts) != 1 {
+		t.Fatalf("artifacts = %d, want 1", len(artifacts))
+	}
+}
+
+func TestBOOP372_LensRowCarriesItsStage(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	res := boop372Post(t, srv, runID, "/lens_telemetry", map[string]any{
+		"lenses": []map[string]any{
+			{"lens": "expert:regression-hunter", "stage": "dispatch", "cost_usd": 0.5, "input_tokens": 10},
+			{"lens": "narrator", "cost_usd": 0.25, "input_tokens": 5},
+		},
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListLensTelemetry(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	byLens := map[string]store.LensTelemetry{}
+	for _, r := range rows {
+		byLens[r.Lens] = r
+	}
+	if byLens["expert:regression-hunter"].Stage != "dispatch" {
+		t.Errorf("dispatch stage = %q", byLens["expert:regression-hunter"].Stage)
+	}
+	// A row with no stage belongs to the run as a whole.
+	if byLens["narrator"].Stage != "" {
+		t.Errorf("narrator stage = %q, want empty", byLens["narrator"].Stage)
+	}
+}

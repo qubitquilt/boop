@@ -1192,6 +1192,12 @@ export type Telemetry = {
 
 export type LensTelemetry = {
   lens: string;
+  /**
+   * BOOP-372: the stage the row belongs to. Empty means the run as
+   * a whole. The row grain is (run, lens, stage) on the receiver,
+   * so the spend can be read per stage and not only per run.
+   */
+  stage?: string;
   model: string;
   provider: string;
   inputTokens: number;

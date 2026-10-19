@@ -21,7 +21,10 @@ import (
 type RunStage struct {
 	ID         int64      `json:"id"`
 	RunID      string     `json:"run_id"`
+	Scope      string     `json:"scope,omitempty"`
 	Stage      string     `json:"stage"`
+	Status     string     `json:"status,omitempty"`
+	Attempts   int        `json:"attempts,omitempty"`
 	StartedAt  time.Time  `json:"started_at"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	DurationMS *int64     `json:"duration_ms,omitempty"`
@@ -52,35 +55,43 @@ func (s *Store) UpsertRunStage(ctx context.Context, st RunStage) (RunStage, erro
 	if st.StartedAt.IsZero() {
 		st.StartedAt = now
 	}
+	if st.Status == "" {
+		// The status vocabulary is closed: an unknown outcome is
+		// "unknown", never an empty string.
+		st.Status = "unknown"
+	}
 	startedStr := st.StartedAt.UTC().Format(time.RFC3339Nano)
 	endedStr := nullTimePtr(st.EndedAt)
 	dur := nullInt64Ptr(st.DurationMS)
 	meta := nullString(st.Meta)
 
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_stages (run_id, stage, started_at, ended_at, duration_ms, meta)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT(run_id, stage) DO UPDATE SET
+		INSERT INTO run_stages (run_id, scope, stage, status, attempts, started_at, ended_at, duration_ms, meta)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT(run_id, scope, stage) DO UPDATE SET
 			ended_at    = COALESCE(excluded.ended_at, run_stages.ended_at),
 			duration_ms = COALESCE(excluded.duration_ms, run_stages.duration_ms),
-			meta        = COALESCE(excluded.meta, run_stages.meta)
+			meta        = COALESCE(excluded.meta, run_stages.meta),
+			status      = CASE WHEN excluded.status = 'unknown' THEN run_stages.status ELSE excluded.status END,
+			attempts    = GREATEST(excluded.attempts, run_stages.attempts)
 	`,
-		st.RunID, st.Stage, startedStr, endedStr, dur, meta,
+		st.RunID, st.Scope, st.Stage, st.Status, st.Attempts,
+		startedStr, endedStr, dur, meta,
 	)
 	if err != nil {
 		return RunStage{}, fmt.Errorf("store: upsert run stage: %w", err)
 	}
-	return s.GetRunStage(ctx, st.RunID, st.Stage)
+	return s.GetRunStage(ctx, st.RunID, st.Scope, st.Stage)
 }
 
 // GetRunStage returns the stage row for the (run, stage) pair,
 // or sql.ErrNoRows if the runner hasn't POSTed it yet. The
 // dashboard's waterfall uses ListRunStages, not this.
-func (s *Store) GetRunStage(ctx context.Context, runID, stage string) (RunStage, error) {
+func (s *Store) GetRunStage(ctx context.Context, runID, scope, stage string) (RunStage, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, run_id, stage, started_at, ended_at, duration_ms, COALESCE(meta, '')
-		FROM run_stages WHERE run_id = $1 AND stage = $2
-	`, runID, stage)
+		SELECT id, run_id, scope, stage, status, attempts, started_at, ended_at, duration_ms, COALESCE(meta, '')
+		FROM run_stages WHERE run_id = $1 AND scope = $2 AND stage = $3
+	`, runID, scope, stage)
 	return scanRunStage(row)
 }
 
@@ -90,7 +101,7 @@ func (s *Store) GetRunStage(ctx context.Context, runID, stage string) (RunStage,
 // the bar's left edge.
 func (s *Store) ListRunStages(ctx context.Context, runID string) ([]RunStage, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, run_id, stage, started_at, ended_at, duration_ms, COALESCE(meta, '')
+		SELECT id, run_id, scope, stage, status, attempts, started_at, ended_at, duration_ms, COALESCE(meta, '')
 		FROM run_stages WHERE run_id = $1
 		ORDER BY started_at ASC, id ASC
 	`, runID)
@@ -278,7 +289,7 @@ func scanRunStage(r rowScanner) (RunStage, error) {
 		durPtr     sql.NullInt64
 		meta       sql.NullString
 	)
-	if err := r.Scan(&st.ID, &st.RunID, &st.Stage, &startedStr, &endedPtr, &durPtr, &meta); err != nil {
+	if err := r.Scan(&st.ID, &st.RunID, &st.Scope, &st.Stage, &st.Status, &st.Attempts, &startedStr, &endedPtr, &durPtr, &meta); err != nil {
 		return RunStage{}, err
 	}
 	if t, err := time.Parse(time.RFC3339Nano, startedStr); err == nil {
