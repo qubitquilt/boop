@@ -98,6 +98,22 @@ func synchronizeBody(t *testing.T, sender string) string {
 	}`, sender)
 }
 
+// assertNormalAttribution pins that the push was reviewed as an
+// ordinary push, not through the auto-fix carve-out.
+func assertNormalAttribution(t *testing.T, h *Handler) {
+	t.Helper()
+	kube := h.kube.(*fake.Clientset)
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil || len(jobs.Items) == 0 {
+		t.Fatalf("list jobs: %v (items=%d)", err, len(jobs.Items))
+	}
+	for _, j := range jobs.Items {
+		if got := jobEnvValue(j, "BOOP_SENDER_LOGIN"); got == autoFixTriggerCopy {
+			t.Errorf("job %s has the auto-fix attribution %q; the push was not a carve-out", j.Name, got)
+		}
+	}
+}
+
 func jobsCreated(t *testing.T, h *Handler) int {
 	t.Helper()
 	kube := h.kube.(*fake.Clientset)
@@ -202,6 +218,7 @@ func TestBOOP413_AuthorSynchronizeIsAReviewNotAnAutoFix(t *testing.T) {
 	if n := jobsCreated(t, h); n != 1 {
 		t.Fatalf("an author push is a review; got %d Jobs", n)
 	}
+	assertNormalAttribution(t, h)
 }
 
 func TestBOOP413_BotPushWithoutTrailerIsAReviewNotAnAutoFix(t *testing.T) {
@@ -243,6 +260,7 @@ func TestBOOP413_ProseTrailerMentionIsAReviewNotAnAutoFix(t *testing.T) {
 	if n := jobsCreated(t, h); n != 1 {
 		t.Fatalf("a prose mention is an ordinary review; got %d Jobs", n)
 	}
+	assertNormalAttribution(t, h)
 }
 
 func TestBOOP413_CommitFetchErrorFallsBackToANormalReview(t *testing.T) {
@@ -259,6 +277,7 @@ func TestBOOP413_CommitFetchErrorFallsBackToANormalReview(t *testing.T) {
 	if n := jobsCreated(t, h); n != 1 {
 		t.Fatalf("an unreadable commit is still reviewed; got %d Jobs", n)
 	}
+	assertNormalAttribution(t, h)
 }
 
 func TestBOOP413_RedeliverySubmitsExactlyOneJob(t *testing.T) {

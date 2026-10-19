@@ -11,6 +11,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -39,18 +40,29 @@ func activeReviewJob(owner, repo string, number int, sha string) *batchv1.Job {
 
 func coalesceHandler(t *testing.T, jobs ...*batchv1.Job) *Handler {
 	t.Helper()
+	return coalesceHandlerWithHead(t, coalesceNewSHA, jobs...)
+}
+
+func coalesceHandlerWithHead(t *testing.T, currentHead string, jobs ...*batchv1.Job) *Handler {
+	t.Helper()
 	h := newTestHandlerWithStoreAndKube(t)
 	for _, j := range jobs {
 		if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(context.Background(), j, metav1.CreateOptions{}); err != nil {
-			t.Fatalf("seed active job: %v", err)
+			t.Fatalf("seed job: %v", err)
 		}
 	}
 	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
 		prOwner: "acme", prRepo: "boop", prNumber: 7,
-		prHeadSHA: coalesceNewSHA, prBaseRef: "main",
+		prHeadSHA: currentHead, prBaseRef: "main",
 	})
 	h.ghClient = mgr
 	return h
+}
+
+func succeededReviewJob(owner, repo string, number int, sha string) *batchv1.Job {
+	j := activeReviewJob(owner, repo, number, sha)
+	j.Status = batchv1.JobStatus{Succeeded: 1}
+	return j
 }
 
 func TestBOOP303_MidRunPushCoalescesWithoutASecondJob(t *testing.T) {
@@ -239,5 +251,125 @@ func TestBOOP303_RunnerLatestHeadSignalDispatchesAFollowup(t *testing.T) {
 	}
 	if jobs.Items[0].Name != store.BuildJobName("acme", "boop", 7, coalesceNewSHA) {
 		t.Errorf("follow-up job = %q", jobs.Items[0].Name)
+	}
+}
+
+func synchronizeBodyWithSkipLabel(t *testing.T, sender string) string {
+	t.Helper()
+	body := synchronizeBody(t, sender)
+	return strings.Replace(body, `"base": {"ref": "main"}`, `"base": {"ref": "main"}, "labels": [{"name": "skip-review"}]`, 1)
+}
+
+func TestBOOP303_SynchronizeHonorsSkipLabelAndPause(t *testing.T) {
+	t.Run("skip-review label", func(t *testing.T) {
+		h := coalesceHandler(t)
+		seedCoalesceTenant(t, h)
+		w := httptest.NewRecorder()
+		h.handlePullRequest(context.Background(), w, "delivery-303-skip", 12345, "acme",
+			[]byte(synchronizeBodyWithSkipLabel(t, "alice")))
+		if !strings.Contains(w.Body.String(), `"status":"ignored"`) {
+			t.Fatalf("ack = %s, want ignored", w.Body.String())
+		}
+		if n := jobsCreated(t, h); n != 0 {
+			t.Fatalf("skip-labeled push started %d Jobs", n)
+		}
+	})
+	t.Run("paused tenant", func(t *testing.T) {
+		h := coalesceHandler(t)
+		seedCoalesceTenant(t, h)
+		if err := h.store.PauseTenant(context.Background(), "acme", true); err != nil {
+			t.Fatalf("pause tenant: %v", err)
+		}
+		w := httptest.NewRecorder()
+		h.handlePullRequest(context.Background(), w, "delivery-303-pause", 12345, "acme",
+			[]byte(synchronizeBody(t, "alice")))
+		if !strings.Contains(w.Body.String(), "paused") {
+			t.Fatalf("ack = %s, want the paused drop", w.Body.String())
+		}
+		if n := jobsCreated(t, h); n != 0 {
+			t.Fatalf("paused-tenant push started %d Jobs", n)
+		}
+	})
+}
+
+func TestBOOP303_LateDeliveryRecordsTheCurrentHead(t *testing.T) {
+	// A delivery for an older SHA arrives after a newer push. The
+	// receiver asks GitHub for the current head and records THAT, so
+	// the pending row cannot move backwards.
+	fresher := "ddddddd444444444444444444444444444444444"
+	h := coalesceHandlerWithHead(t, fresher, activeReviewJob("acme", "boop", 7, coalesceOldSHA))
+	ctx := context.Background()
+	w := httptest.NewRecorder()
+	h.handlePullRequest(ctx, w, "delivery-303-late", 12345, "", []byte(synchronizeBody(t, "alice")))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if pending.HeadSHA != fresher {
+		t.Errorf("pending head = %q, want the current %q", pending.HeadSHA, fresher)
+	}
+}
+
+func TestBOOP303_TerminalJobDoesNotCountAsActive(t *testing.T) {
+	// A succeeded Job for the PR is not "in flight"; a new push must
+	// start a fresh review, not coalesce into a run that no longer
+	// exists.
+	h := coalesceHandler(t, succeededReviewJob("acme", "boop", 7, coalesceOldSHA))
+	seedCoalesceTenant(t, h)
+	ctx := context.Background()
+	w := httptest.NewRecorder()
+	h.handlePullRequest(ctx, w, "delivery-303-after-done", 12345, "acme", []byte(synchronizeBody(t, "alice")))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 2 {
+		t.Fatalf("jobs = %d, want the old succeeded job + one new review", len(jobs.Items))
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Errorf("a terminal job must not create a pending row")
+	}
+}
+
+func TestBOOP303_DispatchSkipsACoveredSHA(t *testing.T) {
+	h := coalesceHandler(t, succeededReviewJob("acme", "boop", 7, coalesceNewSHA))
+	run := seedCoalesceRun(t, h)
+	ctx := context.Background()
+	rec := postTerminalStatus(t, h, run.ID)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Errorf("pending row survived a covered SHA")
+	}
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Errorf("jobs = %d, want only the seeded covered job", len(jobs.Items))
+	}
+}
+
+func TestBOOP303_RateLimitedSubmitKeepsThePendingHead(t *testing.T) {
+	h := coalesceHandler(t)
+	run := seedCoalesceRun(t, h)
+	ctx := context.Background()
+	// A tenant pause is a rate-limited outcome, not a policy refusal.
+	if err := h.store.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	rec := postTerminalStatus(t, h, run.ID)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err != nil {
+		t.Errorf("rate-limited dispatch must keep the pending head: %v", err)
 	}
 }

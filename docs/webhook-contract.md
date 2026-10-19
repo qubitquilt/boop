@@ -344,8 +344,11 @@ the GitHub App's bot identity.
 A plain `synchronize` is a review trigger. When a review Job for the PR
 is still active, the receiver does not start a second one: it records
 the newest head SHA in `pr_pending_reviews` and acks `accepted` with a
-`coalesced` detail. The row is one per PR, so a burst of pushes
-collapses to the last SHA.
+`coalesced` detail. Before recording, the receiver asks GitHub for the
+PR's current head; a late or retried delivery whose payload SHA is
+already superseded records the current head, so the row cannot move
+backwards. The row is one per PR, so a burst of pushes collapses to the
+last SHA.
 
 The follow-up is dispatched exactly once after the in-flight Job
 reaches a terminal state, from `RecordStatus` or the K8s reconciler.

@@ -1102,17 +1102,19 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// review → fix → re-review from spinning. A human push resets
 	// the chain the same way: it fails check 1 here.
 	autoFixPush := false
+	synchronizePush := false
 	if pr.Action == "synchronize" {
 		autoFixPush = h.isAutoFixPush(ctx, delivery, installationID, pr)
 		if !autoFixPush {
-			// BOOP-303: a human push is a review trigger. If a run is
-			// still in flight, the head is recorded as a coalesced
-			// follow-up instead of starting a second Job.
-			h.handleSynchronize(ctx, w, delivery, installationID, tenantID, pr)
-			return
+			// BOOP-303: a human push is a review trigger. The gate
+			// order still matters: it must run AFTER the skip-label and
+			// pause checks below, or a paused tenant or skip-labeled PR
+			// would start a Job through this path.
+			synchronizePush = true
+		} else {
+			h.logger.Info("auto-fix re-review", "delivery", delivery,
+				"pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "sha", pr.HeadSHA)
 		}
-		h.logger.Info("auto-fix re-review", "delivery", delivery,
-			"pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "sha", pr.HeadSHA)
 	} else if !isReviewableAction(pr.Action) {
 		h.logger.Debug("ignored action", "delivery", delivery, "action", pr.Action)
 		writeAck(w, "ignored", "action not reviewable", delivery)
@@ -1130,6 +1132,12 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// an installation mute keeps the "ignored" shape.
 	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
 		h.writePausedAck(w, delivery, reason)
+		return
+	}
+	if synchronizePush {
+		// BOOP-303: coalesce or submit the push now that the shared
+		// gates (skip-label, pause) have passed.
+		h.handleSynchronize(ctx, w, delivery, installationID, tenantID, pr)
 		return
 	}
 	client := h.ghClient.ClientFor(installationID)

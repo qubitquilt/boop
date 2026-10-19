@@ -71,6 +71,17 @@ func TestBOOP303_PendingReviewDeleteIsHeadGuarded(t *testing.T) {
 	}
 }
 
+func TestBOOP303_PendingReviewDeleteRejectsAnEmptySHA(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.DeletePendingReview(ctx, "acme", "boop", 7, ""); !errors.Is(err, ErrEmptyPendingReviewKey) {
+		t.Fatalf("delete err = %v, want ErrEmptyPendingReviewKey", err)
+	}
+	if err := s.DeletePendingReview(ctx, "", "boop", 7, "bbbbbbb"); !errors.Is(err, ErrEmptyPendingReviewKey) {
+		t.Fatalf("empty owner err = %v, want ErrEmptyPendingReviewKey", err)
+	}
+}
+
 func TestBOOP303_PendingReviewRejectsBadCoordinates(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

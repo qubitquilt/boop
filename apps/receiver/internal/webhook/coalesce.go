@@ -40,6 +40,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -84,6 +85,30 @@ func (h *Handler) handleSynchronize(
 	tenantID string,
 	pr prMeta,
 ) {
+	// Resolve the PR's current head before recording anything. A
+	// delivery can arrive late (GitHub retries, or two pushes race),
+	// and its payload's SHA may already be superseded. Writing the
+	// fresh head is what keeps pr_pending_reviews monotonic: the
+	// upsert is newest-write-wins, so the contract depends on the
+	// caller passing the newest head. A failed read falls back to the
+	// event SHA rather than dropping the push.
+	var client *boopgithub.Client
+	if h.ghClient != nil {
+		client = h.ghClient.ClientFor(installationID)
+		if current, err := client.FetchPullRequest(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && current != nil && current.HeadSHA != "" {
+			if current.HeadSHA != pr.HeadSHA {
+				h.logger.Info("coalesce: delivery head superseded; using current PR head",
+					"delivery", delivery, "event_sha", pr.HeadSHA, "current_sha", current.HeadSHA)
+				pr.HeadSHA = current.HeadSHA
+				if current.BaseRef != "" {
+					pr.BaseRef = current.BaseRef
+				}
+			}
+		} else if err != nil {
+			h.logger.Warn("coalesce: current-head read failed; using event head",
+				"delivery", delivery, "err", err)
+		}
+	}
 	active, err := h.hasActiveReviewForPR(ctx, pr.Owner, pr.Repo, pr.Number)
 	if err != nil {
 		// Fail closed: without the active check a second Job could race
@@ -121,15 +146,19 @@ func (h *Handler) handleSynchronize(
 	}
 
 	// No run in flight: this is an ordinary re-review of the new head.
-	client := h.ghClient.ClientFor(installationID)
 	if claimed, _ := h.claimJobSlot(ctx, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, w); !claimed {
 		return
 	}
-	reviewNumber, previousHeadSHA, err := h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
-	if err != nil {
-		h.logger.Warn("count prior reviews", "delivery", delivery, "err", err)
-		reviewNumber = 1
-		previousHeadSHA = ""
+	reviewNumber := 1
+	previousHeadSHA := ""
+	if client != nil {
+		var err error
+		reviewNumber, previousHeadSHA, err = h.computeReviewNumber(ctx, client, pr.Owner, pr.Repo, pr.Number)
+		if err != nil {
+			h.logger.Warn("count prior reviews", "delivery", delivery, "err", err)
+			reviewNumber = 1
+			previousHeadSHA = ""
+		}
 	}
 	accepted, _ := h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
