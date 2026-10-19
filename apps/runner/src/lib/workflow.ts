@@ -121,6 +121,7 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
+import { decideStageVerdict, type StageVerdict } from "./decisions/new.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -711,6 +712,54 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
   },
 ] as const satisfies readonly Stage[];
 
+/**
+ * recordStageVerdict asks the decisions API whether a stage finished
+ * its work, and records the answer.
+ *
+ * The gate's answer is the default: the stage ran and the gate
+ * accepted it, so the verdict is "complete". The decision can record
+ * a different one, but only when its switch is on — and the switch is
+ * off by default, so a run without it issues no request and every
+ * stage keeps the verdict the gate gave it.
+ */
+async function recordStageVerdict(
+  stage: Stage,
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  const verdict = await decideStageVerdict(
+    {
+      stage: stage.id,
+      intent: stage.description,
+      outcome: stageOutcome(stage, state),
+    },
+    ctx,
+    deps,
+  );
+  if (!verdict) return;
+  state.stageVerdicts = state.stageVerdicts || {};
+  state.stageVerdicts[stage.id] = verdict;
+}
+
+/**
+ * stageOutcome is the one line the decision reads about what a stage
+ * produced. It names the count when the stage produced something
+ * countable, because a decision with nothing to read has nothing to
+ * judge.
+ */
+function stageOutcome(stage: Stage, state: State): string {
+  if (stage.id === "narrate" && state.review) {
+    const summary = state.review.summary ?? "";
+    const inlines = state.review.inlineComments?.length ?? 0;
+    return `a review of ${summary.length} characters with ${inlines} inline comments`;
+  }
+  if (stage.id === "dispatch" && state.findings) {
+    return `${state.findings.length} findings`;
+  }
+  return "the stage completed and its gate accepted the result";
+}
+
 export function statusStageFor(id: string): string | null {
   const stage = STAGES.find((s) => s.id === id);
   return stage ? stage.statusStage : null;
@@ -1055,6 +1104,11 @@ export async function runStages(
     onPass: async (stage) => {
       state.passed = state.passed || [];
       if (!state.passed.includes(stage.id)) state.passed.push(stage.id);
+      // BOOP-371: the stage's completion is a verdict. The gate's
+      // answer is the default; the decisions API can record a
+      // different one when the switch is on. With the switch off no
+      // request is issued and nothing changes.
+      await recordStageVerdict(stage, ctx, deps, state);
       // Fire-and-forget checklist update — the status comment's
       // task list moves as stages pass (see checklistUpdatesForStage).
       updateChecklistForStage(ctx, deps, state, stage.id);
@@ -1085,7 +1139,7 @@ export async function runSubWorkflow(
       });
       return { aborted: false };
     },
-    onPass: (stage) => {
+    onPass: async (stage) => {
       if (macroId) {
         state.sub = state.sub || {};
         state.sub[macroId] = state.sub[macroId] || [];
@@ -1093,6 +1147,9 @@ export async function runSubWorkflow(
           (state.sub[macroId] as string[]).push(stage.id);
         }
       }
+      // BOOP-371: the stage's completion is a verdict, for the
+      // sub-stages too.
+      await recordStageVerdict(stage, ctx, deps, state);
       // Fire-and-forget checklist update for the sniff
       // sub-workflow stages (dispatch, kill-filter, narrate, …).
       updateChecklistForStage(ctx, deps, state, stage.id);

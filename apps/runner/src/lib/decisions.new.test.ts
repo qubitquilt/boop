@@ -8,6 +8,7 @@ import {
   hasSameClaims,
   creditNotVerifiable,
   checkAttribution,
+  decideStageVerdict,
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import {
@@ -446,4 +447,117 @@ test("a throwing decision degrades to today's behaviour rather than failing the 
   const scan = await scanForSecrets([{ id: "A", expert: "e", body: "unchanged" }], ctx(), deps);
   assert.equal(scan.findings[0]!.body, "unchanged");
   assert.equal(await hasSameClaims("a", "b", ctx(), deps), "unknown");
+});
+// --- BOOP-371: the stage-completion verdict ------------------------------
+
+test("the stage verdict is off by default and issues no request", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return {
+        answers: {
+          stage_verdict: { type: "choice", choice: "incomplete", confidence: 0.9 },
+        },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
+  });
+
+  const verdict = await decideStageVerdict(
+    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    ctx(),
+    deps,
+  );
+
+  assert.equal(verdict, null);
+  assert.equal(called, 0);
+});
+
+test("the stage verdict reads an incomplete stage when the switch is on", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_STAGE_VERDICT: "1" } as never,
+    decide: async () => ({
+      answers: {
+        stage_verdict: { type: "choice", choice: "incomplete", confidence: 0.9 },
+      },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+
+  const verdict = await decideStageVerdict(
+    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    ctx(),
+    deps,
+  );
+
+  assert.equal(verdict, "incomplete");
+});
+
+test("the stage verdict reads a complete stage when the switch is on", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_STAGE_VERDICT: "1" } as never,
+    decide: async () => ({
+      answers: {
+        stage_verdict: { type: "choice", choice: "complete", confidence: 0.9 },
+      },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+
+  const verdict = await decideStageVerdict(
+    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    ctx(),
+    deps,
+  );
+
+  assert.equal(verdict, "complete");
+});
+
+test("a stage verdict below the threshold keeps the gate's answer", async () => {
+  // A `choice` has a conservative direction: below the threshold is
+  // a real answer in the conservative direction, so it reads as
+  // "complete" — the same as the gate's answer.
+  const deps = depsWith({
+    env: { BOOP_DECISION_STAGE_VERDICT: "1" } as never,
+    decide: async () => ({
+      answers: {
+        stage_verdict: { type: "choice", choice: "incomplete", confidence: 0.1 },
+      },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+
+  const verdict = await decideStageVerdict(
+    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    ctx(),
+    deps,
+  );
+
+  assert.equal(verdict, "complete");
+});
+
+test("a failed stage verdict request keeps the gate's answer", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_STAGE_VERDICT: "1" } as never,
+    decide: async () => {
+      throw new Error("decisions unreachable");
+    },
+  });
+
+  const verdict = await decideStageVerdict(
+    { stage: "narrate", intent: "produce a review", outcome: "a review" },
+    ctx(),
+    deps,
+  );
+
+  assert.equal(verdict, null);
+});
+
+test("the stage verdict ships dark in the policy table", async () => {
+  assert.equal(
+    DECISION_POLICY.stage_verdict.enabled,
+    false,
+    "stage_verdict must ship dark",
+  );
 });

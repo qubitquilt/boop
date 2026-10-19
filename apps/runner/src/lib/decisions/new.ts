@@ -438,3 +438,93 @@ export async function checkAttribution(
   });
   return mismatched;
 }
+// --- 7. stage completion verdict ----------------------------------------
+
+/**
+ * StageVerdict is the answer to "did this stage actually finish its
+ * work?".
+ *
+ * "complete" is the local gate's answer: the stage ran and its gate
+ * accepted the result. "incomplete" says the stage ran but its result
+ * is not what the stage was supposed to produce. `null` is the
+ * no-answer arm: the switch is off, the request failed, or the
+ * answer did not clear the threshold.
+ */
+export type StageVerdict = "complete" | "incomplete";
+
+/**
+ * StageVerdictFacts are the facts a stage verdict is judged on.
+ *
+ * The stage's id and what it was asked to do, plus whatever the
+ * stage produced. The facts are the state the decision reads; a
+ * stage with nothing to say cannot be judged, so the caller passes
+ * what the stage knows.
+ */
+export type StageVerdictFacts = {
+  /** The stage id, e.g. "narrate". */
+  stage: string;
+  /** What the stage was asked to do, in one line. */
+  intent: string;
+  /** What the stage produced, in one line. */
+  outcome: string;
+};
+
+/**
+ * decideStageVerdict asks the decisions API whether a stage finished
+ * its work.
+ *
+ * The local gate's answer is the default: the stage passed its gate,
+ * so the verdict is "complete". This decision can record a different
+ * one, but only when the switch is on — and the switch is off by
+ * default, so a run without it issues no request and every stage
+ * keeps the verdict the gate gave it.
+ *
+ * The question is a `choice` between "complete" and "incomplete".
+ * A `choice` has a conservative direction: below the threshold is a
+ * real answer in the conservative direction, so a low-confidence
+ * answer reads as "complete" — the same as the gate's answer — and
+ * the verdict only changes when the decision is confident that the
+ * stage did not finish.
+ */
+export async function decideStageVerdict(
+  facts: StageVerdictFacts,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<StageVerdict | null> {
+  const env = deps.env ?? {};
+  if (!isDecisionEnabled("stage_verdict", env)) return null;
+  const response = await ask(
+    {
+      state: {
+        stage: facts.stage,
+        intent: facts.intent,
+        outcome: facts.outcome,
+      },
+      questions: {
+        stage_verdict: {
+          type: "choice",
+          instructions: `The workflow stage "${facts.stage}" was asked to ${facts.intent}. It produced: ${facts.outcome}. Did the stage finish its work?`,
+          criteria: {
+            complete: "The stage did what it was asked to do.",
+            incomplete: "The stage did not do what it was asked to do.",
+          },
+        },
+      },
+    },
+    "stage_verdict",
+    ctx,
+    deps,
+  );
+  if (!response) return null;
+  const answer = response.answers["stage_verdict"];
+  if (!answer || answer.type !== "choice") return null;
+  if (!clearsThreshold(answer, "stage_verdict", env)) return "complete";
+  if (answer.choice === "incomplete") {
+    deps.log?.("decisions", "stage verdict says the stage did not finish", {
+      stage: facts.stage,
+    });
+    return "incomplete";
+  }
+  if (answer.choice === "complete") return "complete";
+  return null;
+}

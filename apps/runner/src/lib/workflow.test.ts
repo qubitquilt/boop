@@ -6191,3 +6191,69 @@ test("code-graph mines co-change before the flag and index guards (BOOP-323)", a
   await stage.run(ctx, deps as never, {} as never, state);
   assert.match(ctx.coChangeBlock, /src\/c\.ts/);
 });
+
+// --- BOOP-371: the stage-completion verdict -------------------------------
+
+test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
+  // The gate's answer is the default: the stage ran and the gate
+  // accepted it. With the decision on, the decisions API can record
+  // a different one.
+  const asked: string[] = [];
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
+    decide: async (req) => {
+      asked.push(Object.keys(req.questions)[0] || "");
+      return {
+        answers: {
+          stage_verdict: { type: "choice", choice: "incomplete", confidence: 0.9 },
+        },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
+  });
+  const octokit = fakeOctokit();
+  const state: any = {};
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      runNarrator: async () => ({
+        summary: "## TL;DR\nLooks good.",
+        inlineComments: [],
+        confidence: "high",
+      }),
+    },
+    state,
+  );
+  assert.ok(asked.length > 0, "the stage verdict must reach the decisions API");
+  assert.equal(state.stageVerdicts?.narrate, "incomplete");
+});
+
+test("the stage verdict issues no request when its switch is off (BOOP-371)", async () => {
+  let called = 0;
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key" },
+    decide: async () => {
+      called += 1;
+      return { answers: {}, usage: { input_tokens: 1, output_tokens: 1 } };
+    },
+  });
+  const octokit = fakeOctokit();
+  const state: any = {};
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      runNarrator: async () => ({
+        summary: "## TL;DR\nLooks good.",
+        inlineComments: [],
+        confidence: "high",
+      }),
+    },
+    state,
+  );
+  assert.equal(called, 0, "the decision ships dark");
+  assert.equal(state.stageVerdicts, undefined, "no verdict is recorded when the switch is off");
+});
