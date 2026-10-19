@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   FLAG_AUTO_FIX,
+  FLAG_CHUNKING,
   FLAG_CODE_GRAPH,
   FLAG_CODE_HISTORY,
   FLAG_LEARNINGS,
@@ -275,6 +276,7 @@ describe("runner feature-flag keys", () => {
       "FLAG_MINED_RULES",
       "FLAG_RELEVANCE_PROVENANCE",
       "FLAG_RISK_AREAS",
+      "FLAG_CHUNKING",
     ];
     const IDENTIFIER_VALUE: Record<string, string> = {
       FLAG_CODE_GRAPH: FLAG_CODE_GRAPH,
@@ -284,6 +286,7 @@ describe("runner feature-flag keys", () => {
       FLAG_MINED_RULES: FLAG_MINED_RULES,
       FLAG_RELEVANCE_PROVENANCE: FLAG_RELEVANCE_PROVENANCE,
       FLAG_RISK_AREAS: FLAG_RISK_AREAS,
+      FLAG_CHUNKING: FLAG_CHUNKING,
     };
     const declared = new Set(RUNNER_FEATURE_FLAG_KEYS);
     let gates = 0;
@@ -309,13 +312,13 @@ describe("runner feature-flag keys", () => {
     // future cleanup reads the two as redundant and drops this,
     // the scanner test above still passes while the walk silently
     // stops seeing the real gates.
-    assert.equal(gates, 12, "expected the twelve documented gate call sites");
+    assert.equal(gates, 13, "expected the thirteen documented gate call sites");
   });
 
   it("declares every key exactly once in the key list", () => {
     assert.deepEqual(
       [...RUNNER_FEATURE_FLAG_KEYS].sort(),
-      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS].sort(),
+      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS, FLAG_CHUNKING].sort(),
     );
     // No duplicates — a repeated entry would mean the list drifted.
     assert.equal(
@@ -337,6 +340,7 @@ describe("runner feature-flag keys", () => {
     assert.equal(FLAG_MINED_RULES, "mined_rules");
     assert.equal(FLAG_RELEVANCE_PROVENANCE, "relevance_provenance");
     assert.equal(FLAG_RISK_AREAS, "risk_areas");
+    assert.equal(FLAG_CHUNKING, "chunking");
   });
 
   it("each declared key survives the env -> flags -> isEnabled round trip", () => {

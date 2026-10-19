@@ -279,6 +279,65 @@ and kept in scope (doubt reviews more, never less) rather than silently
 passing the size gate. A selector bug must never be able to erase a
 review.
 
+### Large-PR chunking (BOOP-300)
+
+A change set that does not fit one review pass is reviewed in chunks.
+The feature is behind the `chunking` feature flag; with the flag off
+the dispatch reviews the whole change set in one pass, exactly as
+before.
+
+Two modules own it, and both are pure:
+
+- `lib/chunking.ts` — the planner. `planChunks(files, options)` packs
+  the selected files into chunks that fit a file budget and a changed-
+  line budget. The packing is sequential: a file joins the current
+  chunk while the chunk still fits and starts the next one when it
+  does not. A file is never split — a file whose own diff exceeds the
+  line budget gets a chunk to itself — and files the chunk budget
+  cannot cover are reported in `ChunkPlan.uncovered`, never dropped.
+- `lib/chunk_merge.ts` — the reducer. `mergeChunkOutcomes(outcomes)`
+  folds the chunks' results into one review, conservatively: findings
+  are unioned and deduped, the confidence is the lowest any chunk
+  reported, the severity is the worst, the effort is the largest, the
+  time is the sum. A chunk that failed is carried in `failedChunks`
+  with its paths in `uncoveredPaths` — a failed chunk is reported,
+  never dropped.
+
+The dispatch stage is where the two meet. It reads the per-file diff
+sizes the selection stage measured, plans the chunks, and — when the
+plan is more than one chunk — runs the expert panel once per chunk.
+Each chunk's expert pass gets:
+
+- a **scoped diff**: `git_diff` is limited to the chunk's files, so
+  the model reads the chunk and not the whole change set. A diff call
+  for a path outside the chunk returns an explicit error rather than
+  an empty diff.
+- a **scope block**: the prompt names the chunk's position and its
+  files, and says the diff tool is scoped to them.
+- its **own dispatch snapshot**: the snapshot records which experts
+  already finished so a retry resumes. With one snapshot for the whole
+  dispatch, the second chunk would find every expert "already
+  completed" and skip the review, so the snapshot path is per chunk.
+
+The chunks' lens telemetry is summed per lens before it is posted.
+The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens)`: two
+rows for one lens would break the POST.
+
+The summary states the coverage. The chunk-coverage block
+(`CHUNK_COVERAGE_MARKER`) names the chunk count, how many chunks were
+reviewed, how many failed, and how many changed files were covered. It
+has its own marker, so it can sit next to the selection footer's
+`**Coverage:**` block — the two answer different questions (which
+files the selector skipped vs which files the chunking did not
+reach). A chunk that failed entirely also caps the review's
+confidence: a review with a hole in it does not claim "high".
+
+The budgets come from the environment: `BOOP_CHUNK_MAX_FILES`
+(default 20), `BOOP_CHUNK_MAX_LINES` (default 800), and
+`BOOP_CHUNK_MAX_CHUNKS` (default 6). The last one bounds the cost of
+a chunked review; the files it cannot cover are named in the coverage
+block.
+
 ### Reading coverage (BOOP-308)
 
 The select stage creates a per-run read tracker. The agent tools mark
@@ -358,6 +417,8 @@ apps/runner/
 │       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
 │       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
+│       ├── chunking.ts             # BOOP-300 pure chunk planner (file/line budgets) + the chunk scope + coverage renderers
+│       ├── chunk_merge.ts          # BOOP-300 pure conservative merge reducer (union, worst-wins, failed chunks reported)
 │       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
 │       ├── ci_artifact.ts          # BOOP-307 repo-relative CI artifact loader + untrusted prompt block
 │       ├── cochange.ts             # BOOP-323 bounded co-change edges mined from git history (advisory context)
@@ -541,6 +602,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_DISPATCH_SNAPSHOT_PATH`                                                                                                             | Job template                                     | Q3 2026 in-flight dispatch snapshot (`expert-progress.json`); production points it at a Job-local path.                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE`                                                                                             | Job template (BOOP-297)                          | Comma- or newline-separated globs that override the repo's `.boop/review.yaml` include/exclude lists for this run. The include is a bypass (it re-admits a default-excluded or unsupported-extension file) but never re-admits a secret path. Set either to the empty string to clear the repo's list.                                                                                                                             |
 | `BOOP_SELECT_MAX_LINES`                                                                                                                   | Job template (BOOP-297)                          | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped.                                                                                                                                                                                                                                                                                       |
+| `BOOP_CHUNK_MAX_FILES` / `BOOP_CHUNK_MAX_LINES` / `BOOP_CHUNK_MAX_CHUNKS`                                                                 | Job template (BOOP-300)                          | The chunk budgets for a large-PR review: files per chunk (default `20`), changed lines per chunk (default `800`), and chunks per run (default `6`). The chunk budget bounds the cost; the files it cannot cover are named in the summary's chunk-coverage block. Only read when the `chunking` feature flag is on.                                                                                                                 |
 | `BOOP_CI_ARTIFACT_PATH`                                                                                                                   | Job template (BOOP-307)                          | Repo-relative path to a CI artifact (build log, test report) the review may read. Forwarded by the receiver from its own optional env var of the same name. Injected as untrusted data; empty = no artifact. The runner never fetches a URL.                                                                                                                                                                                       |
 | `BOOP_INIT_MODE`                                                                                                                          | Job template                                     | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review).                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_DEBUG`                                                                                                                              | Job template                                     | Verbose/debug surfaces (e.g. reasoning capture in artifacts).                                                                                                                                                                                                                                                                                                                                                                      |
@@ -1668,6 +1730,10 @@ notable ones:
 - `checklist.test.ts`, `kill_filter.test.ts`,
   `rule_escalate.test.ts`, `summary_reconcile.test.ts` — the
   mechanical gates + summary reconciliation.
+- `chunking.test.ts`, `chunk_merge.test.ts` — BOOP-300's pure chunk
+  planner and conservative merge reducer; `workflow.test.ts` carries
+  the wiring (the split, the per-chunk scope, the failed chunk, the
+  coverage block).
 - `prior_findings.test.ts`, `pr_narrative.test.ts`,
   `walkthrough.test.ts`, `classify.test.ts` — the pre-dispatch
   - pre-narrate stages.

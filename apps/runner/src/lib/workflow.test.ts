@@ -6191,3 +6191,191 @@ test("code-graph mines co-change before the flag and index guards (BOOP-323)", a
   await stage.run(ctx, deps as never, {} as never, state);
   assert.match(ctx.coChangeBlock, /src\/c\.ts/);
 });
+
+// --- BOOP-300: chunked dispatch ---------------------------------------
+//
+// The chunk plan and the merge reducer are unit-tested in
+// chunking.test.ts / chunk_merge.test.ts. These pin the wiring:
+// the dispatch stage splits an oversized change set, each chunk
+// gets its own scope, the results are merged, and a chunk that
+// fails is reported rather than dropped.
+
+const chunkSelection = (paths: string[], lines = 10) => ({
+  range: "main...head",
+  rangeResolved: true,
+  decisions: paths.map((p) => ({
+    path: p,
+    willReview: true,
+    reason: "review" as const,
+    changedLines: lines,
+  })),
+  reviewedPaths: paths,
+  excludedDecisions: [],
+});
+
+test("an oversized change set is reviewed in chunks (BOOP-300)", async () => {
+  const paths = ["a.ts", "b.ts", "c.ts", "d.ts"];
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
+  const state: any = { selection: chunkSelection(paths) };
+  const scopes: string[][] = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async (_names: string[], _c: unknown, _d: unknown, shared: any) => {
+        scopes.push(shared.chunkPaths);
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(scopes.length, 2, "the change set must be split into two chunks");
+  assert.deepEqual(scopes[0], ["a.ts", "b.ts"]);
+  assert.deepEqual(scopes[1], ["c.ts", "d.ts"]);
+  assert.equal(state.chunkCoverage.chunkCount, 2);
+  assert.equal(state.chunkCoverage.chunksRun, 2);
+  assert.equal(state.chunkCoverage.chunksFailed, 0);
+  assert.equal(state.chunkCoverage.filesCovered, 4);
+});
+
+test("a change set that fits one chunk is not chunked (BOOP-300)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "20" } });
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts"]) };
+  let calls = 0;
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => {
+        calls++;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(calls, 1, "a small change set takes the single-pass path");
+  assert.equal(state.chunkCoverage, undefined);
+});
+
+test("the chunking flag off leaves the dispatch untouched (BOOP-300)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: {},
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "1" } });
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts"]) };
+  let calls = 0;
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => {
+        calls++;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(calls, 1, "the flag off means one dispatch, whatever the size");
+  assert.equal(state.chunkCoverage, undefined);
+});
+
+test("a chunk that fails is reported, not silently dropped (BOOP-300)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async (_names: string[], _c: unknown, _d: unknown, shared: any) => {
+        if (shared.chunkPaths[0] === "c.ts") throw new Error("chunk exploded");
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(state.chunkCoverage.chunksFailed, 1);
+  assert.equal(state.chunkCoverage.chunksRun, 1);
+  assert.deepEqual(state.chunkCoverage.uncoveredPaths, ["c.ts", "d.ts"]);
+  assert.equal(state.chunkCoverage.failedChunks.length, 1);
+  assert.match(state.chunkCoverage.failedChunks[0].error, /chunk exploded/);
+  // The chunk that worked still contributed.
+  assert.equal(state.chunkCoverage.filesCovered, 2);
+});
+
+test("the chunk coverage reaches the posted review (BOOP-300)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: fakeReview(),
+    chunkCoverage: {
+      chunkCount: 3,
+      chunksRun: 2,
+      chunksFailed: 1,
+      filesInScope: 40,
+      filesCovered: 24,
+      uncoveredPaths: ["x.ts"],
+      failedChunks: [{ index: 1, error: "expert panel failed" }],
+    },
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /\*\*Chunk coverage:\*\*/);
+  assert.match(body, /3 chunks/);
+  assert.match(body, /1 failed/);
+  assert.match(body, /24 of 40 changed files were covered/);
+  assert.match(body, /chunk 2 failed: expert panel failed/);
+});
+
+test("a failed chunk caps the review's confidence (BOOP-300)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: { ...fakeReview(), confidence: "high" },
+    chunkCoverage: {
+      chunkCount: 2,
+      chunksRun: 1,
+      chunksFailed: 1,
+      filesInScope: 10,
+      filesCovered: 5,
+      uncoveredPaths: [],
+      failedChunks: [{ index: 1, error: "expert panel failed" }],
+    },
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.review.confidence, "medium");
+});
