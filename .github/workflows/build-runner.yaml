@@ -58,7 +58,7 @@ jobs:
           bun-version: 1.3.14
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22.21.1'
+          node-version: '26.12.0'
       - name: Install
         working-directory: apps/runner
         # `bun install --frozen-lockfile` reads bun.lock (Bun's
@@ -91,7 +91,7 @@ jobs:
         run: bun test
       - name: Test (node --test --experimental-strip-types)
         working-directory: apps/runner
-        # Parity run on node 22 — the production runtime. If the
+        # Parity run on node 26 — the production runtime. If the
         # two diverge, a future refactor that depends on bun-only
         # behavior surfaces here before it lands in :stable.
         run: npm run test:node
@@ -168,7 +168,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           # BOOP-9: the toolchains stage (apps/runner/Dockerfile,
-          # between `bun` and `build`) downloads Python / Go /
+          # between `bun` and `build`) downloads Node / Python / Go /
           # OpenJDK / Rust prebuilts from upstream release channels.
           # The build context (apps/runner) is unchanged — the
           # tarballs are pulled at build time, not checked in.
@@ -183,6 +183,9 @@ jobs:
           # future matrix change (e.g. amd64) doesn't require
           # editing the Dockerfile.
           build-args: |
+            NODE_VERSION=26.12.0
+            NODE_SHA256_ARM64=fd6cc729fa4448c2ac27c3fca5606019ced63c65a15c152c8df03e0cbce7f4c5
+            NODE_SHA256_AMD64=fd47865ecd6391ebb431fc815e01b9135bf83ded5cf373247e9331e196b7aded
             PYTHON_VERSION=3.12.14
             PYTHON_DATE=20260825
             PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1bad78f1c

@@ -8,7 +8,7 @@ IMAGE ?= ghcr.io/michaelruelas/boop-runner:latest
 # (~2x faster cold start than `npx tsc`). Production goes through
 # `tsc → dist/index.js`; the local loop bypasses the build for
 # iteration speed. The CI image and the production pod still run on
-# node 22; the runner code itself is node-compatible, and `make
+# node 26; the runner code itself is node-compatible, and `make
 # test-node` runs the same suite under `node --test
 # --experimental-strip-types` so a divergence between the two
 # runtimes surfaces in CI before it surfaces in production.

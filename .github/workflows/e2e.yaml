@@ -69,22 +69,21 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 26
 
-      # pnpm comes from corepack, not pnpm/action-setup. This repo's
+      # pnpm comes from npm, not pnpm/action-setup. This repo's
       # action allowlist permits actions/*, docker/*,
       # suzuki-shunsuke/pinact-action@*, Marketplace-verified actions,
       # and qubitquilt's own — pnpm/action-setup is none of those and
-      # the run is rejected. Corepack ships inside Node 22 and honours
-      # the packageManager field in package.json, so the version stays
-      # pinned to 12.5.1 without a third-party action. Same three
-      # lines the web Dockerfiles already run.
-      - name: Enable pnpm via corepack
-        run: corepack enable
+      # the run is rejected. Node 26 no longer ships Corepack (removed
+      # in Node 25), so install pnpm from npm at the pinned version.
+      # No third-party action. Same line the web Dockerfiles run.
+      - name: Install pnpm
+        run: npm install -g pnpm@12.5.1
 
       # setup-node's own `cache: pnpm` shells out to `pnpm store path`,
-      # which does not exist until corepack is enabled — and corepack
-      # needs the Node that setup-node installs. Chicken and egg, so
+      # which does not exist until pnpm is installed — and pnpm needs
+      # the Node that setup-node installs. Chicken and egg, so
       # cache the store here instead, keyed on the lockfile.
       - name: Resolve the pnpm store path
         id: pnpm-store

@@ -69,7 +69,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 26
 
       # bun is not optional here: `pnpm test` runs `bun test` in
       # web-admin / web-tenant / api-client and api-client's
@@ -79,14 +79,14 @@ jobs:
         with:
           bun-version: 1.3.14
 
-      # Same corepack story as e2e.yaml: pnpm/action-setup is not on
-      # the action allowlist, and corepack honours the packageManager
-      # field in package.json, so pnpm stays pinned at 12.5.1.
-      - name: Enable pnpm via corepack
-        run: corepack enable
+      # Same pnpm story as e2e.yaml: pnpm/action-setup is not on the
+      # action allowlist, and Node 26 no longer ships Corepack, so
+      # install pnpm from npm at the pinned version. No third-party action.
+      - name: Install pnpm
+        run: npm install -g pnpm@12.5.1
 
       # setup-node's `cache: pnpm` shells out to `pnpm store path`,
-      # which does not exist until corepack is enabled — the same
+      # which does not exist until pnpm is installed — the same
       # chicken-and-egg e2e.yaml documents — so cache the store
       # directly, keyed on the lockfile. Restored from the LAN cache
       # server (BOOP-347), not the public registry (BOOP-355).

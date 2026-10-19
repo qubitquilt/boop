@@ -299,7 +299,7 @@ apps/runner/
 │   └── filters.toml                # boop custom filter (trusted at build time)
 ├── package.json                    # @octokit/rest, @openrouter/agent 0.11.0, zod 4.4.3 (pinned, deduped with @openrouter/agent), gpt-tokenizer ^4.0.0, jsonwebtoken
 ├── tsconfig.json                   # strict + noUncheckedIndexedAccess + allowImportingTsExtensions
-├── Dockerfile                      # 5-stage build (rtk 0.44.2, node 22.21.1, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
+├── Dockerfile                      # 5-stage build (rtk 0.44.2, node 26.12.0, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
 └── Makefile                        # install / typecheck / build / test / test-node / docker
 ```
 
@@ -336,7 +336,7 @@ into the type-checker.
 | `gpt-tokenizer`            | BPE prompt-token estimates logged per call (`openrouter/tokens.ts`, o200k_base) so an operator can triage an oversized prompt pre-flight.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `jsonwebtoken`             | Mint the App JWT for installation-token exchange.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-Node 22 required (matches the `@openrouter/agent` version's test matrix).
+Node 26 required (the runner image's runtime; `make test-node` parity-runs against it).
 
 ## Environment
 
@@ -1361,11 +1361,11 @@ make test-node                         # node --test --experimental-strip-types 
 `package.json`'s `test` / `test:node` scripts add
 `scripts/*.test.ts` on top of the Makefile globs. `make test` runs
 the local test loop under Bun. The production runner image still
-uses Node 22; this is a local-iteration
+uses Node 26; this is a local-iteration
 acceleration. `make test-node` runs the same suite under
 `node --test --experimental-strip-types` so a divergence between
 the two runtimes surfaces in CI before it surfaces in production
-(node 22 strips the type annotations and runs the same source).
+(node 26 strips the type annotations and runs the same source).
 See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun).
 
 Tests are granular — 45 `*.test.ts` files (36 under `src/`, 9 under

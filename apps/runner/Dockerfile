@@ -22,7 +22,7 @@
 # `bun x tsc` (faster cold start than npm + npx, ~2x on the typecheck
 # step). The runtime stage still runs `node dist/index.js` — bun
 # stays out of the runtime image because the production contract
-# is "node 22 + the compiled JS" and a runtime that ships with bun
+# is "node 26 + the compiled JS" and a runtime that ships with bun
 # on PATH is one more binary a compromised pod could abuse. The
 # `npm prune --production` step stays because the dep tree
 # (`@octokit/rest`, `@openrouter/agent`, `jsonwebtoken`, `zod`)
@@ -64,12 +64,13 @@
 #      and fail at the first call. Hence /opt/codegraph plus a
 #      symlink on PATH, not a copy.
 #   2. We keep the bundled Node v24 rather than pointing the
-#      launcher at the runtime image's own Node 22. The bundle
-#      reaches for `node:sqlite`, which is unflagged on 24 and
-#      still behind --experimental-sqlite on 22; swapping it would
-#      be a one-line change that breaks every query. Trimming the
-#      bundle (the .map/.d.ts are ~9 MB, the viewer ~2.5 MB) is a
-#      possible follow-up, but the win is small against 283 MB
+#      launcher at the runtime image's own Node 26. The bundle is
+#      self-contained and the launcher execs `$DIR/node`; swapping
+#      it would couple CodeGraph to the image runtime's major
+#      version. `node:sqlite` is unflagged on both 24 and 26, so
+#      the swap would also offer no behavioral gain.
+#      Trimming the bundle (the .map/.d.ts are ~9 MB, the viewer
+#      ~2.5 MB) is a possible follow-up, but the win is small against 283 MB
 #      and the risk of dropping a file the CLI lazily requires is
 #      not. Ship it intact; revisit if the size becomes a problem.
 #
@@ -187,25 +188,29 @@ RUN set -eux; \
     /out/bin/codegraph --version; \
     rm -f /tmp/codegraph.tar.gz
 
-# Stage 2: install Node 22 from the official nodejs.org tarball.
+# Stage 2: install Node 26 from the official nodejs.org tarball.
 # Replaces the NodeSource curl-pipe-bash + gnupg path. The tarball
 # ships unstripped binaries; strip here so the runtime image does not
 # carry debug symbols. binutils is only needed in this stage, so it
 # does not bloat the runtime.
 FROM mirror.gcr.io/library/ubuntu:24.04 AS node
 ARG TARGETARCH
-ARG NODE_VERSION=22.21.1
+ARG NODE_VERSION=26.12.0
+ARG NODE_SHA256_ARM64=fd6cc729fa4448c2ac27c3fca5606019ced63c65a15c152c8df03e0cbce7f4c5
+ARG NODE_SHA256_AMD64=fd47865ecd6391ebb431fc815e01b9135bf83ded5cf373247e9331e196b7aded
+# libatomic1: the Node 26 binary links against libatomic.so.1.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl xz-utils binutils \
+        ca-certificates curl xz-utils binutils libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 RUN set -eux; \
     case "${TARGETARCH:-arm64}" in \
-      arm64) NODE_ARCH="arm64" ;; \
-      amd64) NODE_ARCH="amd64" ;; \
+      arm64) NODE_ARCH="arm64"; NODE_SHA="${NODE_SHA256_ARM64}" ;; \
+      amd64) NODE_ARCH="amd64"; NODE_SHA="${NODE_SHA256_AMD64}" ;; \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     curl -fsSLo /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"; \
+    echo "${NODE_SHA}  /tmp/node.tar.xz" | sha256sum -c -; \
     mkdir -p /opt/node; \
     tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1; \
     strip /opt/node/bin/node 2>/dev/null || true; \
@@ -478,8 +483,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         # entry-point sanity check below; a future ticket
         # (BOOP-51) can wire a prebuilt Ruby (the chruby /
         # omnibus style prebuilts are 200+ MB; see BOOP-51 /
-        # CVE-scan follow-ups).
-        ca-certificates git libffi8 libssl3 zlib1g \
+        # CVE-scan follow-ups). libatomic1 + libstdc++6 are the
+        # Node 26 runtime deps (Node 22 did not need libatomic).
+        ca-certificates git libffi8 libssl3 zlib1g libatomic1 libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node  /opt/node /opt/node
 COPY --from=rtk   /out/rtk  /usr/local/bin/rtk
