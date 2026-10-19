@@ -70,14 +70,21 @@ test("invalid references drop their line; valid lines survive", async () => {
   assert.match(logs[0]!.msg, /dropped unresolved walkthrough reference/);
 });
 
-test("a traversal-shaped reference is invalid", async () => {
+test("a traversal-shaped reference is rejected before any stat", async () => {
+  let statCalls = 0;
   const out = await verifyWalkthroughReferences(
     "- `../secrets/key.ts` is read.",
     "/work/repo",
-    fakeFs(["/secrets/key.ts"]),
+    {
+      stat: async () => {
+        statCalls += 1;
+        return { mtimeMs: 0, size: 1 };
+      },
+    },
   );
   assert.deepEqual(out.invalid, ["../secrets/key.ts"]);
   assert.equal(out.walkthrough, "");
+  assert.equal(statCalls, 0);
 });
 
 test("a non-ENOENT stat failure keeps the reference (fail-open)", async () => {
