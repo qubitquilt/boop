@@ -157,6 +157,7 @@ import {
   renderCiArtifactGapNote,
   resolveCiArtifactPath,
 } from "./ci_artifact.ts";
+import { collectCoChange, renderCoChangeBlock } from "./cochange.ts";
 import {
   readNarrative,
   writeNarrative,
@@ -1837,16 +1838,6 @@ async function codeGraphGate(): Promise<GateResult> {
 }
 
 async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
-  // Two independent reasons to skip, both of which are the
-  // normal case for most repos today:
-  //   - the tenant is not in the rollout (flag off)
-  //   - the repo was onboarded before BOOP-107, so there is no
-  //     index. The review proceeds without one; it must never
-  //     build one (an index built mid-review races the checkout
-  //     the review already did).
-  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH)) {
-    return;
-  }
   const repoDir = ctx.paths?.repoDir;
   if (!repoDir || !ctx.diffRange) {
     return;
@@ -1855,6 +1846,33 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // `git diff --name-only` is a subprocess — running it once per
   // consumer is waste on the hot path.
   const changed = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
+
+  // BOOP-323: co-change mining is independent of the graph. It needs
+  // commit history, not the flag or the `.codegraph` index, so it runs
+  // before either guard. A repo without an index still gets the signal.
+  const coChange = await collectCoChange(
+    deps.execFile,
+    repoDir,
+    changed,
+    { log: deps.log },
+  );
+  if (coChange.length > 0) {
+    ctx.coChangeBlock = renderCoChangeBlock(coChange);
+    deps.log("code-graph", "co-change context surfaced", {
+      edges: coChange.length,
+    });
+  }
+
+  // Two independent reasons to skip the structural graph, both of
+  // which are the normal case for most repos today:
+  //   - the tenant is not in the rollout (flag off)
+  //   - the repo was onboarded before BOOP-107, so there is no
+  //     index. The review proceeds without one; it must never
+  //     build one (an index built mid-review races the checkout
+  //     the review already did).
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH)) {
+    return;
+  }
 
   // NO INDEX -> NO WORK, checked before any subprocess.
   //

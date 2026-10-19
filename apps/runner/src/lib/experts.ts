@@ -385,6 +385,9 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
     ...(ctx.codeGraphBlock
       ? [ctx.codeGraphBlock, ""]
       : []),
+    // BOOP-323: co-change pointers from commit history. Advisory,
+    // bounded, and independent of the structural briefing.
+    ...(ctx.coChangeBlock ? [ctx.coChangeBlock, ""] : []),
     // BOOP-299: the repository's rolling learnings document, as a
     // heading TOC with line ranges. The body is never inlined —
     // `read_learnings` is what pulls a section out, so the cost of

@@ -192,6 +192,10 @@ export type Ctx = {
   // by the dispatch width. The graph says *where to look*;
   // read_file and the `code_graph` tool fetch the code.
   codeGraphBlock?: string;
+  // BOOP-323: bounded co-change pointers mined from commit history.
+  // Set by the code-graph sub-stage after the structural briefing;
+  // advisory context only.
+  coChangeBlock?: string;
   // BOOP-299: the repo's learnings document, as a heading TOC with
   // line ranges plus the path the model reads ranges out of. The
   // body is NEVER inlined — the point of the TOC is that the

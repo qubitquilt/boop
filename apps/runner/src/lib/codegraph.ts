@@ -451,13 +451,17 @@ export async function changedFilesInRange(
   range: string,
 ): Promise<string[]> {
   try {
-    const out = await execFile("git", ["diff", "--name-only", range], {
-      cwd: repoDir,
-      timeout: 20_000,
-      maxBuffer: CODEGRAPH_OUTPUT_CAP_BYTES,
-      env: childEnv(),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const out = await execFile(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--name-only", range],
+      {
+        cwd: repoDir,
+        timeout: 20_000,
+        maxBuffer: CODEGRAPH_OUTPUT_CAP_BYTES,
+        env: childEnv(),
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     if (typeof out?.exitCode === "number" && out.exitCode !== 0) return [];
     return String(out?.stdout ?? "")
       .split("\n")

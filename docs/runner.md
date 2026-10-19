@@ -320,6 +320,18 @@ quoted so PR-controlled content cannot close the block early. A
 missing path, missing file, or unreadable file is a no-op. The runner
 never fetches a URL, so there is no SSRF surface.
 
+### Co-change context (BOOP-323)
+
+The `code-graph` sub-stage also mines co-change from bounded commit
+history: one `git log --no-merges --name-only` over the last 300
+commits. Mining runs before the flag and index guards, so a repo
+without a CodeGraph index still gets the signal. A file is surfaced only when it co-occurred with a changed
+file in at least two commits, is not itself in the diff, is not
+generated, and fits inside the five-edge budget. The result rides the
+prompt as advisory pointers — "where else to look" — and never adds a
+finding or widens the selection. Mining is fail-soft: a shallow clone
+or a failed git call yields no block.
+
 ## File layout
 
 ```
@@ -346,6 +358,7 @@ apps/runner/
 │       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
 │       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
 │       ├── ci_artifact.ts          # BOOP-307 repo-relative CI artifact loader + untrusted prompt block
+│       ├── cochange.ts             # BOOP-323 bounded co-change edges mined from git history (advisory context)
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
