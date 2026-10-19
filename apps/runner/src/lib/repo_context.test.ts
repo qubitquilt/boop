@@ -41,7 +41,7 @@ test("a missing AGENTS.md and no skills is a no-op", async () => {
     fakeGit([]),
     "/work/repo",
   );
-  assert.deepEqual(context, { agentsMd: null, skills: [], omitted: 0 });
+  assert.deepEqual(context, { agentsMd: null, skills: [], omitted: 0, discoveryFailed: false });
   assert.equal(renderRepoContextBlock(context), "");
 });
 
@@ -97,6 +97,7 @@ test("a failed git listing still leaves AGENTS.md usable", async () => {
   );
   assert.equal(context.agentsMd, "# House rules");
   assert.deepEqual(context.skills, []);
+  assert.equal(context.discoveryFailed, true);
 });
 
 test("the production exec shape (no exitCode on success) still lists skills", async () => {
@@ -119,7 +120,7 @@ test("a truncated skill body stays inside its per-file cap", async () => {
     "/work/repo",
   );
   assert.ok(context.skills[0]!.body.length <= 4_000);
-  assert.match(context.skills[0]!.body, /\[truncated at 4000 chars\]/);
+  assert.match(context.skills[0]!.body, /\[truncated at 4000 chars\]$/);
 });
 
 test("the per-skill cap holds exactly at the boundary", async () => {
@@ -130,4 +131,17 @@ test("the per-skill cap holds exactly at the boundary", async () => {
     "/work/repo",
   );
   assert.ok(context.skills[0]!.body.length <= 4_000);
+});
+
+test("a failed git listing is visible in the rendered block", async () => {
+  const context = await loadRepoContext(
+    fakeFs({ "/work/repo/AGENTS.md": "# House rules\n" }),
+    async () => ({ stdout: "", stderr: "boom", exitCode: 128 }),
+    "/work/repo",
+  );
+  assert.equal(context.discoveryFailed, true);
+  assert.match(
+    renderRepoContextBlock(context),
+    /Repository skill discovery failed; no repo skill files were injected/,
+  );
 });

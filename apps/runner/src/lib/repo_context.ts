@@ -40,14 +40,17 @@ export type RepoContext = {
   skills: Array<{ path: string; body: string }>;
   /** Files that were discovered but dropped by a cap. */
   omitted: number;
+  /** True when the git listing failed, so an empty skill list is not
+   *  proof the repository ships no skills. */
+  discoveryFailed: boolean;
 };
 
 function capBody(body: string, max: number): string {
   if (body.length <= max) return body;
   const note = `\n\n[truncated at ${max} chars]`;
-  // A budget too small to hold content plus the note returns a plain
-  // slice, never a body longer than `max`.
-  if (max <= note.length + 1) return body.slice(0, Math.max(0, max));
+  // A budget too small to hold content plus the note skips the file
+  // rather than injecting an unmarked fragment.
+  if (max <= note.length + 1) return "";
   const sliceLen = max - note.length;
   return `${body.slice(0, sliceLen)}${note}`;
 }
@@ -66,7 +69,12 @@ export async function loadRepoContext(
   repoDir: string,
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
 ): Promise<RepoContext> {
-  const empty: RepoContext = { agentsMd: null, skills: [], omitted: 0 };
+  const empty: RepoContext = {
+    agentsMd: null,
+    skills: [],
+    omitted: 0,
+    discoveryFailed: false,
+  };
   if (!repoDir) return empty;
 
   let agentsMd: string | null = null;
@@ -88,6 +96,7 @@ export async function loadRepoContext(
   }
 
   let listed: string[] = [];
+  let discoveryFailed = false;
   try {
     const out = await execFile("git", ["ls-files"], {
       cwd: repoDir,
@@ -98,6 +107,7 @@ export async function loadRepoContext(
     // call resolves `{ stdout, stderr }` with no `exitCode`. Treat an
     // absent code as success and reject only an explicit non-zero code.
     if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
+      discoveryFailed = true;
       log?.("repo-context", "git ls-files failed; repo skills skipped", {
         dir: repoDir,
         exitCode: out.exitCode,
@@ -114,6 +124,7 @@ export async function loadRepoContext(
     // No git listing (a test fixture without a repo, a damaged
     // checkout). The AGENTS.md read above still stands, but the
     // operator should see why every repo skill is missing.
+    discoveryFailed = true;
     log?.("repo-context", "git ls-files threw; repo skills skipped", {
       dir: repoDir,
       err: String(err instanceof Error ? err.message : err).slice(0, 200),
@@ -134,6 +145,10 @@ export async function loadRepoContext(
       const text = (Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw)).trim();
       if (!text) continue;
       const body = capBody(text, Math.min(REPO_SKILL_MAX_CHARS, budget));
+      if (!body) {
+        omitted += 1;
+        continue;
+      }
       skills.push({ path: p, body });
       budget -= body.length;
     } catch (err) {
@@ -154,7 +169,7 @@ export async function loadRepoContext(
       omitted,
     });
   }
-  return { agentsMd, skills, omitted };
+  return { agentsMd, skills, omitted, discoveryFailed };
 }
 
 /**
@@ -183,6 +198,12 @@ export function renderRepoContextBlock(context: RepoContext | undefined | null):
   if (context.omitted > 0) {
     lines.push(
       `_${context.omitted} more repository skill file${context.omitted === 1 ? "" : "s"} omitted to keep this block bounded._`,
+      "",
+    );
+  }
+  if (context.discoveryFailed) {
+    lines.push(
+      "_Repository skill discovery failed; no repo skill files were injected for this run._",
       "",
     );
   }
