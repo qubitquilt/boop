@@ -6416,8 +6416,9 @@ test("each chunk gets its own dispatch snapshot (BOOP-300)", async () => {
   );
   assert.equal(snapshotPaths.length, 2);
   assert.notEqual(snapshotPaths[0], snapshotPaths[1], "the chunks must not share a snapshot");
-  assert.ok(String(snapshotPaths[0]).startsWith("/tmp/expert-progress.json"));
-  assert.ok(String(snapshotPaths[1]).startsWith("/tmp/expert-progress.json"));
+  // The documented shape: the base path plus the chunk index.
+  assert.equal(snapshotPaths[0], "/tmp/expert-progress.json.chunk-0");
+  assert.equal(snapshotPaths[1], "/tmp/expert-progress.json.chunk-1");
 });
 
 test("every chunk failing reads as a failed review, not a clean one (BOOP-300)", async () => {
@@ -6429,11 +6430,14 @@ test("every chunk failing reads as a failed review, not a clean one (BOOP-300)",
   };
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
+  // A panel of more than one expert: the failure records every
+  // expert of the chunk, not just the first.
+  const panel = ["correctness", "api-design", "readability"];
   await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
     ctx,
     deps as never,
     {
-      pickExperts: () => ["correctness"],
+      pickExperts: () => panel,
       runExperts: async () => {
         throw new Error("the model call failed");
       },
@@ -6442,10 +6446,23 @@ test("every chunk failing reads as a failed review, not a clean one (BOOP-300)",
   );
   assert.equal(state.chunkCoverage?.chunksRun, 0);
   assert.equal(state.chunkCoverage?.chunksFailed, 2);
+  assert.equal(state.chunkCoverage?.failedChunks?.length, 2);
   // The experts are recorded as failed, so the narrator takes the
   // partial-failure path instead of the clean "no findings means
   // approval" one.
-  assert.deepEqual((state.failedExperts || []).map((f: any) => f.name), ["correctness"]);
+  assert.deepEqual((state.failedExperts || []).map((f: any) => f.name), panel);
+
+  // And the posted review does not read as a clean approval: the
+  // summary stage drops the confidence to "low" when no chunk ran.
+  const octo = fakeOctokit();
+  const summaryState = { ...state, octokit: octo, review: { ...fakeReview(), confidence: "high" } };
+  await STAGES.find((s) => s.id === "summary")!.run(
+    { ...fakeCtx },
+    recordingDeps() as never,
+    {} as never,
+    summaryState,
+  );
+  assert.equal(summaryState.review.confidence, "low");
 });
 
 test("a review where no chunk ran does not claim high confidence (BOOP-300)", async () => {
@@ -6464,9 +6481,12 @@ test("a review where no chunk ran does not claim high confidence (BOOP-300)", as
       filesInScope: 10,
       filesCovered: 0,
       uncoveredPaths: [],
-      failedChunkPaths: ["a.ts", "b.ts"],
+      failedChunkPaths: ["a.ts", "b.ts", "c.ts", "d.ts"],
       unreachedChunks: [],
-      failedChunks: [{ index: 0, error: "the model call failed" }],
+      failedChunks: [
+        { index: 0, error: "the model call failed" },
+        { index: 1, error: "the model call failed" },
+      ],
     },
   };
   const stage = STAGES.find((s) => s.id === "summary")!;
