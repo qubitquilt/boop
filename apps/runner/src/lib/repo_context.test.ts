@@ -145,3 +145,13 @@ test("a failed git listing is visible in the rendered block", async () => {
     /Repository skill discovery failed; no repo skill files were injected/,
   );
 });
+
+test("a discovery failure renders even with no AGENTS.md or skills", async () => {
+  const context = await loadRepoContext(
+    fakeFs({}),
+    async () => ({ stdout: "", stderr: "boom", exitCode: 128 }),
+    "/work/repo",
+  );
+  const block = renderRepoContextBlock(context);
+  assert.match(block, /Repository skill discovery failed/);
+});
