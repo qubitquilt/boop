@@ -40,6 +40,8 @@ export type DecisionName =
   // BOOP-92 — validator.
   | "verdict"
   | "evidence"
+  // BOOP-317 — the independent adversary pass.
+  | "adversary"
   // BOOP-93 — decisions behind prose stages.
   | "narrator_confidence"
   | "expert_severity"
@@ -80,6 +82,10 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   pr_type: { enabled: true, minConfidence: 0.5 },
   verdict: { enabled: true, minConfidence: 0.5 },
   evidence: { enabled: true, minConfidence: 0.6 },
+  // BOOP-317: default-on like the validator; the asymmetry of a wrong
+  // drop means a high bar. An AI-generated PR lowers it in code (not
+  // here) because a hallucinated finding is the likelier failure.
+  adversary: { enabled: true, minConfidence: 0.7 },
   narrator_confidence: { enabled: true, minConfidence: 0.5 },
   expert_severity: { enabled: true, minConfidence: 0.5 },
   unparsed_finding: { enabled: true, minConfidence: 0.5 },

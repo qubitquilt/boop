@@ -116,10 +116,11 @@ describe("cross-language agreement", () => {
       "validator.rejected",
       "validator.not_in_diff",
       "repag.re_gate",
+      "adversary.rejected",
     ];
     // Keep in step with the receiver's constants block in
     // internal/store/prior_findings.go.
-    assert.strictEqual(new Set(STAGES).size, 5);
+    assert.strictEqual(new Set(STAGES).size, 6);
     for (const s of STAGES) assert.match(s, /^[a-z_]+\.[a-z_]+$/);
   });
 });

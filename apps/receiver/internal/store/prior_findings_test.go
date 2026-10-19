@@ -201,6 +201,7 @@ func TestBOOP341_RejectStageFromReason(t *testing.T) {
 		{"path not in diff", RejectStageNotInDiff},
 		{"meta-review re-gate: no path:line", RejectStageReGate},
 		{"re-gate: body under 5 words", RejectStageReGate},
+		{"adversary: drop p(wrong)=0.91", RejectStageAdversary},
 		// Unrecognised: empty, never guessed.
 		{"some new reason nobody has seen", ""},
 		{"body under many words", ""},

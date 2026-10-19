@@ -68,7 +68,7 @@ function stripRevisionAnnotation(body: string): string {
   return body.replace(REVISION_ANNOTATION, "");
 }
 
-const VALIDATE_MAX_FINDINGS = 40;
+export const VALIDATE_MAX_FINDINGS = 40;
 const VALIDATE_MAX_BODY_CHARS = 500;
 
 // BOOP-66: per-expert stream-digest evidence caps. The digests
@@ -186,13 +186,17 @@ async function loadExpertEvidence(
 // The verdict vocabulary, as the choice criteria the provider
 // reads. The wording is the old prompt's rubric, so the bar for a
 // rejection does not move with the transport.
-const VERDICT_CRITERIA: Record<string, string> = {
+export const VERDICT_CRITERIA: Record<string, string> = {
   confirmed:
     "It stands as reported. It would survive an honest 'I disagree' from the PR author.",
+  // BOOP-310: conservative review-filter framing. The asymmetry is the
+  // whole point: a wrong comment is cheap, a deleted right one is not.
+  // Protected subjects outrank a style objection, and a style-only
+  // preference is not a finding at all.
   rejected:
-    "It is wrong or not actionable: it restates what the code obviously does on purpose, misreads the diff, or cites code that does not exist.",
+    "Only when the diff or ground truth PROVES it wrong: it restates what the code obviously does on purpose, misreads the diff, or cites code that does not exist. Keeping a wrong comment costs seconds; deleting a right one destroys a finding silently. Never reject a finding about memory safety, concurrency, data loss, or a contract/linkage between systems unless the code proves that subject correct. A pure style preference is not a finding and may be rejected.",
   revised:
-    "It is real but the reported severity is wrong; pair it with the correct severity.",
+    "It is real but the reported severity overstates the risk; pair it with the correct severity. Do not revise a protected-subject finding downward on style grounds.",
 };
 
 // The four severities, as an ordered-ish choice. Applied only
@@ -279,21 +283,32 @@ function buildValidateQuestions(
   state: ValidateState,
 ): Record<string, DecisionQuestion> {
   const questions: Record<string, DecisionQuestion> = {};
-  state.findings.forEach((finding, index) => {
+  // BOOP-310: reasoning before verdict. Every evidence question leads,
+  // then every verdict, then every severity. The Decisions API judges
+  // each question independently, but the request order is what the
+  // model reads — committing a verdict before asking whether the
+  // evidence can support one is the failure this ordering removes.
+  state.findings.forEach((_finding, index) => {
+    const ref = `\`findings[${index}]\``;
+    questions[`e_${index}`] = {
+      type: "noul",
+      instructions: `Reason first: is there enough evidence in \`evidence\` (the experts' tool results) or, when present, ${ref}.groundTruth (the code at the claimed line, its imports, identifier mentions, and dependents) to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
+    };
+  });
+  state.findings.forEach((_finding, index) => {
     const ref = `\`findings[${index}]\``;
     questions[`v_${index}`] = {
       type: "choice",
-      instructions: `For the finding at ${ref}, decide whether it is real and actionable. Challenge it — do not rubber-stamp it.`,
+      instructions: `For the finding at ${ref}, decide whether it is real and actionable. Challenge it — do not rubber-stamp it. Only remove what the evidence proves wrong.`,
       criteria: VERDICT_CRITERIA,
     };
+  });
+  state.findings.forEach((_finding, index) => {
+    const ref = `\`findings[${index}]\``;
     questions[`s_${index}`] = {
       type: "choice",
       instructions: `For the finding at ${ref}, what severity should it carry? Only meaningful when the verdict is "revised"; otherwise pick the severity it already has.`,
       criteria: SEVERITY_CRITERIA,
-    };
-    questions[`e_${index}`] = {
-      type: "noul",
-      instructions: `Is there enough evidence in \`evidence\` (the experts' tool results) or, when present, ${ref}.groundTruth (the code at the claimed line, its imports, identifier mentions, and dependents) to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
     };
   });
   return questions;

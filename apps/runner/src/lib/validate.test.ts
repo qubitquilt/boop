@@ -483,3 +483,46 @@ test("a finding with no repo degrades to no groundTruth and still validates", as
   assert.equal(state.findings?.[0]?.groundTruth, undefined);
   assert.equal(verdicts[0].verdict, "confirmed");
 });
+
+// --- BOOP-310: conservative framing ------------------------------------
+
+test("challenge questions put evidence before verdict before severity, for every finding", async () => {
+  let keys: string[] = [];
+  let criteria: Record<string, unknown> = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { questions: Record<string, { criteria?: unknown }> }) => {
+      keys = Object.keys(req.questions);
+      criteria = (req.questions.v_0?.criteria ?? {}) as Record<string, unknown>;
+      return answered([{}, {}]);
+    },
+  };
+  await defaultValidateFindings([finding({ id: "A" }), finding({ id: "B" })], baseCtx(), deps);
+  assert.deepEqual(keys, ["e_0", "e_1", "v_0", "v_1", "s_0", "s_1"]);
+  assert.match(
+    String(criteria.rejected),
+    /deleting a right one destroys a finding silently/,
+  );
+  assert.match(String(criteria.rejected), /memory safety, concurrency/);
+  assert.match(String(criteria.rejected), /pure style preference is not a finding/);
+  // The downgrade half of BOOP-310 has its own guard: a protected
+  // subject is not revised downward on style grounds.
+  assert.match(String(criteria.revised), /overstates the risk/);
+  assert.match(String(criteria.revised), /protected-subject/);
+});
+
+test("a protected-subject rejection still requires the evidence to prove it wrong", async () => {
+  // The framing is prose, not a mechanical veto: a rejection with a
+  // clear reason still applies. This pins that the wording did not
+  // accidentally turn into "never reject".
+  const findings = [finding({ id: "A", title: "lock ordering", body: "unsynchronized map" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async () =>
+      answered([{ verdict: "rejected", evidence: 0.9 }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "rejected");
+});

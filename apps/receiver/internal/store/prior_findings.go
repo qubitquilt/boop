@@ -356,11 +356,13 @@ func RejectStageFromReason(reason string) string {
 		return RejectStageNotInDiff
 	case strings.HasPrefix(reason, "meta-review re-gate"), strings.HasPrefix(reason, "re-gate"):
 		return RejectStageReGate
+	case strings.HasPrefix(reason, "adversary:"):
+		return RejectStageAdversary
 	}
 	return ""
 }
 
-// The five reject_stage values. These are the join keys a retrospective
+// The six reject_stage values. These are the join keys a retrospective
 // groups by; treat them as an enum even though the column carries no CHECK
 // (a NULL is legitimate — a runner may post a rejection with no stage).
 const (
@@ -369,6 +371,9 @@ const (
 	RejectStageValidatorRejected = "validator.rejected"
 	RejectStageNotInDiff         = "validator.not_in_diff"
 	RejectStageReGate            = "repag.re_gate"
+	// BOOP-317: the independent adversary pass, distinct from the
+	// validator so a retrospective can tell the two opinions apart.
+	RejectStageAdversary = "adversary.rejected"
 )
 
 // digitsThenSuffix matches the "<N> words" tail of the kill filter's

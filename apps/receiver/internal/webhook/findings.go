@@ -60,6 +60,11 @@ type findingRequestItem struct {
 	// store.ValidValidatorVerdict.
 	ValidatorReason  *string `json:"validator_reason,omitempty"`
 	ValidatorVerdict string  `json:"validator_verdict,omitempty"`
+	// BOOP-317. Optional: a runner predating the adversary pass sends
+	// neither, and the row keeps NULL/''. A kept finding also sends no
+	// verdict — "no opinion" is not "agreed".
+	AdversaryVerdict string `json:"adversary_verdict,omitempty"`
+	AdversaryReason  string `json:"adversary_reason,omitempty"`
 }
 
 // RecordFindings handles POST /api/runs/:id/findings.
@@ -108,6 +113,14 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 				"id", f.ID, "verdict", verdict)
 			verdict = ""
 		}
+		// BOOP-317: the adversary column is a filter key too; an unknown
+		// value is dropped with a warning, not trusted.
+		adversaryVerdict := f.AdversaryVerdict
+		if adversaryVerdict != "" && !store.ValidAdversaryVerdict(adversaryVerdict) {
+			h.logger.Warn("record findings: dropping unknown adversary_verdict",
+				"id", f.ID, "verdict", adversaryVerdict)
+			adversaryVerdict = ""
+		}
 		rows = append(rows, store.Finding{
 			ID:               f.ID,
 			Lens:             f.Lens,
@@ -123,6 +136,8 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			RejectStage:      f.RejectStage,
 			ValidatorReason:  f.ValidatorReason,
 			ValidatorVerdict: verdict,
+			AdversaryVerdict: adversaryVerdict,
+			AdversaryReason:  f.AdversaryReason,
 		})
 	}
 	if err := h.store.ReplaceFindings(r.Context(), id, rows); err != nil {

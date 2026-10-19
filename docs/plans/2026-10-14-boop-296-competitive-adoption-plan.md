@@ -189,7 +189,9 @@ touches the assembled system, say so rather than implying coverage.
 - Runner changes affect live reviews; validate on a scratch PR before
   the wave merges.
 - ArgoCD syncs config; inspect the cluster read-only.
-- One PR per wave, with the wave's exit criteria in the description.
+- One PR per wave by default. A wave may split into stacked PRs when
+  its tickets cross distinct surfaces; Wave 1 is #564 → #565 → #566.
+  The wave's exit criteria go in the top PR.
 
 ## Sequencing summary
 
@@ -203,3 +205,9 @@ touches the assembled system, say so rather than implying coverage.
 | 5    | 440, 449, 469                     | either | 469 decision-gated                    |
 | 6    | 445, 460, 459, 461, 462           | A      | 461 after the auto-fix decision       |
 | 7    | 451, 452, 453, 454, 455, 468, 470 | —      | per decision                          |
+
+> The Track column names the execution thread, not a dependency gate.
+> Wave 1 has no upstream gate; its gate is the Wave 1 plan's exit
+> criteria. Wave 1's Kaneo tickets are 298, 316, 301, 317, and 310; the
+> 438/456/441/457/450 labels above are the older board IDs for the same
+> work.

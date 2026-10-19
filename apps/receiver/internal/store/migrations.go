@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 37
+const currentSchemaVersion = 38
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1013,6 +1013,16 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 37: %w", err)
 		}
 		v = 37
+	}
+	// v38 (BOOP-317) records the adversary pass's verdict and reason on
+	// the per-run findings row, so a retrospective can filter the second
+	// opinion instead of parsing rationale prose. Additive and nullable;
+	// rows from older runners keep NULL.
+	if v < 38 {
+		if err := applyBlock(ctx, db, 38, "migrateV38", migrateV38); err != nil {
+			return fmt.Errorf("migration 38: %w", err)
+		}
+		v = 38
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2674,5 +2684,16 @@ func migrateV37(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v37")
 	m.addColumn("pr_findings", "finding_key", "TEXT")
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_key ON pr_findings(tenant_id, owner, repo, pr_number, finding_key) WHERE finding_key IS NOT NULL`)
+	return m.migrationError()
+}
+
+// migrateV38 (BOOP-317) adds the adversary pass's verdict and reason to
+// the per-run findings row. Nullable: a finding the pass kept (or a run
+// whose pass was disabled) has no opinion to record, and "no opinion"
+// must stay distinct from "agreed".
+func migrateV38(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v38")
+	m.addColumn("findings", "adversary_verdict", "TEXT")
+	m.addColumn("findings", "adversary_reason", "TEXT")
 	return m.migrationError()
 }

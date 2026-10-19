@@ -26,13 +26,13 @@ import (
 // The natural (run_id, id) UNIQUE key is what the runner
 // uses for replace-at-end-of-run semantics.
 type Finding struct {
-	PK              int64   `json:"pk"`
-	ID              string  `json:"id"`
-	RunID           string  `json:"run_id"`
-	Lens            string  `json:"lens"`
-	Severity        string  `json:"severity"`
-	Path            *string `json:"path,omitempty"`
-	Line            *int    `json:"line,omitempty"`
+	PK       int64   `json:"pk"`
+	ID       string  `json:"id"`
+	RunID    string  `json:"run_id"`
+	Lens     string  `json:"lens"`
+	Severity string  `json:"severity"`
+	Path     *string `json:"path,omitempty"`
+	Line     *int    `json:"line,omitempty"`
 	// BOOP-301: the verbatim anchored snippet the runner copied from the
 	// narrator's inline. It is not persisted on `findings` (per-run rows
 	// are pruned); it is used at write time to derive the PR-scoped
@@ -57,7 +57,12 @@ type Finding struct {
 	// retrospective filters on, so it need not parse prose to find the
 	// fail-forward cases. Empty when a runner predating the field sent
 	// neither column.
-	ValidatorVerdict string    `json:"validator_verdict,omitempty"`
+	ValidatorVerdict string `json:"validator_verdict,omitempty"`
+	// BOOP-317: the independent adversary pass's action and reason.
+	// Empty on a kept finding (the pass had no change to record) and on
+	// runs whose pass was disabled — "no opinion" is not "agreed".
+	AdversaryVerdict string    `json:"adversary_verdict,omitempty"`
+	AdversaryReason  string    `json:"adversary_reason,omitempty"`
 	RecordedAt       time.Time `json:"recorded_at"`
 }
 
@@ -71,6 +76,34 @@ const (
 	ValidatorVerdictRevised     = "revised"
 	ValidatorVerdictUnavailable = "unavailable"
 )
+
+// The adversary pass actions (BOOP-317). The column is the action, not a
+// past-tense variant: "drop" / "downgrade" match the runner's
+// AdversaryAction and the reject stage it stamps.
+const (
+	AdversaryVerdictDrop      = "drop"
+	AdversaryVerdictDowngrade = "downgrade"
+)
+
+// ValidAdversaryVerdict reports whether s is one of the two actions.
+// Empty is valid and means "no opinion" (a kept finding or a disabled
+// pass); an unrecognized string is dropped rather than trusted.
+func ValidAdversaryVerdict(s string) bool {
+	switch s {
+	case "", AdversaryVerdictDrop, AdversaryVerdictDowngrade:
+		return true
+	}
+	return false
+}
+
+// NormalizeAdversaryVerdict is the store-boundary last word: an unknown
+// value becomes empty, never a label a retrospective would filter on.
+func NormalizeAdversaryVerdict(s string) string {
+	if ValidAdversaryVerdict(s) {
+		return s
+	}
+	return ""
+}
 
 // ValidatorFallbackReason must stay byte-identical to
 // VALIDATOR_FALLBACK_REASON in apps/runner/src/lib/validate.ts.
@@ -141,8 +174,9 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			id, run_id, lens, severity,
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, reject_stage,
-			validator_reason, validator_verdict, recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			validator_reason, validator_verdict,
+			adversary_verdict, adversary_reason, recorded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT(run_id, id) DO UPDATE SET
 			lens = excluded.lens,
 			severity = excluded.severity,
@@ -156,6 +190,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			reject_stage = excluded.reject_stage,
 			validator_reason = excluded.validator_reason,
 			validator_verdict = excluded.validator_verdict,
+			adversary_verdict = excluded.adversary_verdict,
+			adversary_reason = excluded.adversary_reason,
 			recorded_at = excluded.recorded_at
 	`)
 	if err != nil {
@@ -191,7 +227,9 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			nullString(r.Headline), nullString(r.Rationale),
 			boolToInt(r.Posted), nullInt64Ptr(r.PostedCommentID),
 			nullStringPtr(r.RejectedReason), nullStringPtr(rejectStage),
-			nullStringPtr(r.ValidatorReason), nullString(verdict), now,
+			nullStringPtr(r.ValidatorReason), nullString(verdict),
+			nullString(NormalizeAdversaryVerdict(r.AdversaryVerdict)),
+			nullString(r.AdversaryReason), now,
 		); err != nil {
 			return fmt.Errorf("store: insert finding %s/%s: %w", runID, r.ID, err)
 		}
@@ -211,7 +249,8 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 		SELECT pk, id, run_id, lens, severity,
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, reject_stage,
-			validator_reason, COALESCE(validator_verdict, ''), recorded_at
+			validator_reason, COALESCE(validator_verdict, ''),
+			COALESCE(adversary_verdict, ''), COALESCE(adversary_reason, ''), recorded_at
 		FROM findings
 		WHERE run_id = $1
 		ORDER BY posted DESC,
@@ -231,28 +270,32 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 	var out []Finding
 	for rows.Next() {
 		var (
-			f        Finding
-			path     sql.NullString
-			line     sql.NullInt64
-			posted   int
-			cmtID    sql.NullInt64
-			reason   sql.NullString
-			stage    sql.NullString
-			vReason  sql.NullString
-			vVerdict string
-			recAt    string
+			f          Finding
+			path       sql.NullString
+			line       sql.NullInt64
+			posted     int
+			cmtID      sql.NullInt64
+			reason     sql.NullString
+			stage      sql.NullString
+			vReason    sql.NullString
+			vVerdict   string
+			advVerdict string
+			advReason  string
+			recAt      string
 		)
 		if err := rows.Scan(
 			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
 			&path, &line, &f.Headline, &f.Rationale,
 			&posted, &cmtID, &reason, &stage,
-			&vReason, &vVerdict, &recAt,
+			&vReason, &vVerdict, &advVerdict, &advReason, &recAt,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan finding: %w", err)
 		}
 		f.RejectStage = nullStringFrom(stage)
 		f.ValidatorReason = nullStringFrom(vReason)
 		f.ValidatorVerdict = vVerdict
+		f.AdversaryVerdict = advVerdict
+		f.AdversaryReason = advReason
 		if path.Valid {
 			f.Path = &path.String
 		}
