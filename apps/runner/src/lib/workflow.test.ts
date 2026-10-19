@@ -6011,3 +6011,20 @@ test("ci-artifact stage injects a readable artifact and reports a failed one", a
   assert.equal(missingState.ciArtifact, null);
   assert.match(missingState.ciArtifactUnavailableReason, /not readable/);
 });
+
+test("summary stage discloses a configured-but-broken CI artifact (BOOP-307)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: fakeReview(),
+    ciArtifactUnavailableReason: "configured CI artifact 'ci.log' is not readable",
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /\*\*Coverage:\*\* CI artifact not injected/);
+});
