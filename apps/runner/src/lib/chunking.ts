@@ -318,6 +318,13 @@ export type ChunkCoverage = {
    * reached.
    */
   failedChunks: Array<{ index: number; paths: string[]; error: string }>;
+  /**
+   * Why the change set was not chunked at all. Set when the
+   * chunking was on and the change set should have been split,
+   * but there was nothing to pack: a run that did not chunk must
+   * not read like one that did.
+   */
+  skippedReason?: string;
 };
 
 /** hasChunkCoverage reports whether a summary already carries the block. */
@@ -335,9 +342,14 @@ function escapeRegExp(text: string): string {
  * about chunking, and a single-chunk review has nothing to state.
  */
 export function renderChunkCoverage(coverage: ChunkCoverage): string {
-  if (!coverage || coverage.chunkCount <= 1) return "";
+  if (!coverage) return "";
+  if (!coverage.skippedReason && coverage.chunkCount <= 1) return "";
   const failed = coverage.chunksFailed;
   const parts: string[] = [];
+  if (coverage.skippedReason) {
+    parts.push(`the change set was not chunked: ${coverage.skippedReason}.`);
+    return ["---", "", `> ${CHUNK_COVERAGE_MARKER} ${parts.join(" ")}`].join("\n");
+  }
   parts.push(
     `the review ran in ${coverage.chunkCount} chunk${coverage.chunkCount === 1 ? "" : "s"}` +
       `; ${coverage.chunksRun} were reviewed` +
@@ -352,11 +364,7 @@ export function renderChunkCoverage(coverage: ChunkCoverage): string {
   if (coverage.failedChunks.length > 0) {
     lines.push(">");
     for (const f of coverage.failedChunks.slice(0, MAX_CHUNK_FILES_SHOWN)) {
-      const files = f.paths?.length ?? 0;
-      lines.push(
-        `> - chunk ${f.index + 1} failed: ${f.error}` +
-          (files > 0 ? ` (${files} file${files === 1 ? "" : "s"} left unreviewed)` : ""),
-      );
+      lines.push(`> - chunk ${f.index + 1} failed: ${f.error}`);
     }
     if (coverage.failedChunks.length > MAX_CHUNK_FILES_SHOWN) {
       lines.push(`> - …and ${coverage.failedChunks.length - MAX_CHUNK_FILES_SHOWN} more.`);

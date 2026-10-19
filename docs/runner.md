@@ -300,12 +300,22 @@ Two modules own it, and both are pure:
   are unioned and deduped, the confidence is the lowest any chunk
   reported, the severity is the worst, the effort is the largest, the
   time is the sum. A chunk that failed is carried in `failedChunks`
-  with its paths in `uncoveredPaths` — a failed chunk is reported,
+  with its paths in `failedChunkPaths` — a failed chunk is reported,
   never dropped.
 
 The dispatch stage is where the two meet. It reads the per-file diff
 sizes the selection stage measured, plans the chunks, and — when the
 plan is more than one chunk — runs the expert panel once per chunk.
+
+A **degraded selection** (the collector failed) skips the chunking:
+without the per-file sizes there is nothing to pack, and without the
+paths there is nothing to scope a chunk to. The diff shape is still
+measured, so the runner can tell that the change set _should_ have
+been chunked — and when it was too big for one pass, the summary
+says the change set was not chunked. A review that did not chunk
+must not read like one that did. The model routing (BOOP-309) and
+the review depth (BOOP-329) still have a size to work from.
+
 Each chunk's expert pass gets:
 
 - a **scoped diff**: `git_diff` is limited to the chunk's files, so
@@ -328,11 +338,13 @@ id per response (`<expert>-<index>`), so two chunks produce the same
 id for two different findings — and the merge is exactly where that
 would collapse them. The reducer namespaces each finding's key (and
 its id) by the chunk it came from, so a caller cannot forget to
-apply it: the merged ids carry the chunk (`<chunk>:<id>`). A finding
-the parser gave no id at all gets one from the same parts the
-dedupe key uses (expert, anchor, title) — a shorter id would give
-two id-less findings at one anchor the same id, and the validator,
-the ledger and the fix all key on it.
+apply it: the merged ids carry the chunk and the anchor
+(`<chunk>:<id>@<anchor>`). The anchor is part of it too — a repeated
+id at two different places is two findings, and the validator, the
+ledger and the fix all key on the id, so two findings that share one
+lose a verdict, a ledger row, or a fix. A finding the parser gave
+no id at all gets an id from the same parts the dedupe key uses
+(expert, anchor, title).
 
 A file the selection never measured is reviewed **on its own**. The
 planner cannot say whether another file fits beside a file it cannot

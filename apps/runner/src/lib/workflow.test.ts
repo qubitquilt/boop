@@ -19,6 +19,7 @@ import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
 import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
+import { renderChunkCoverage } from "./chunking.ts";
 import type { Finding } from "../types.ts";
 
 // --- macro STAGES table -------------------------------------------------
@@ -6599,5 +6600,65 @@ test("two chunks with the same finding id keep both findings (BOOP-300)", async 
     state,
   );
   assert.equal(state.findings.length, 2, "both chunks' findings survive the merge");
-  assert.deepEqual(state.findings.map((f: any) => f.id).sort(), ["0:correctness-0", "1:correctness-0"]);
+  const ids = state.findings.map((f: any) => f.id).sort();
+  assert.equal(ids.length, 2);
+  assert.equal(new Set(ids).size, 2, "the two findings must not share an id");
+  assert.ok(ids[0].startsWith("0:"), `the first chunk's finding carries its chunk: ${ids[0]}`);
+  assert.ok(ids[1].startsWith("1:"), `the second chunk's finding carries its chunk: ${ids[1]}`);
+});
+
+test("a change set that should have been chunked says so (BOOP-300)", async () => {
+  // The selector soft-failed, so there was nothing to pack, and the
+  // change set was too big for one pass. A review that did not
+  // chunk must not read like one that did.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 200, diffInsertions: 9000, diffDeletions: 100 },
+    selectionDegradedReason: "git could not diff any candidate range",
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
+    state,
+  );
+  assert.equal(state.chunkCoverage?.skippedReason !== undefined, true);
+  const block = renderChunkCoverage(state.chunkCoverage!);
+  assert.match(block, /not chunked/);
+  assert.match(block, /file selection did not run/);
+});
+
+test("a small change set that skipped the chunking says nothing (BOOP-300)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selectionDegradedReason: "git could not diff any candidate range",
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
+    state,
+  );
+  // A small change set that fit one pass needs no chunk coverage
+  // block: nothing was skipped.
+  assert.equal(state.chunkCoverage, undefined);
 });

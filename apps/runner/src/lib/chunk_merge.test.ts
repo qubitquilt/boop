@@ -42,6 +42,11 @@ const telemetry = (lens: string, costUsd: number, inputTokens: number): LensTele
   stepCount: 1,
 });
 
+// mergedId is the id a merged finding carries: the chunk, then
+// the finding's identity (its id and its anchor).
+const mergedId = (chunkIndex: number, id: string, path = "a.ts", line = 3): string =>
+  `${chunkIndex}:${id}@${path}:${line}`;
+
 const ok = (over: Partial<Extract<ChunkOutcome, { ok: true }>> = {}): ChunkOutcome => ({
   ok: true,
   chunk: chunk(0, "a.ts"),
@@ -57,9 +62,9 @@ test("findings from every chunk are unioned", () => {
     ok({ chunk: chunk(0, "a.ts"), findings: [finding("f1")] }),
     ok({ chunk: chunk(1, "b.ts"), findings: [finding("f2")] }),
   ]);
-  // The merged ids carry the chunk they came from, so two chunks
+  // The merged ids carry the chunk and the anchor, so two chunks
   // can never mint the same id.
-  assert.deepEqual(merged.findings.map((f) => f.id), ["0:f1", "1:f2"]);
+  assert.deepEqual(merged.findings.map((f) => f.id), [mergedId(0, "f1"), mergedId(1, "f2")]);
 });
 
 test("the same finding id in two chunks keeps both findings", () => {
@@ -71,7 +76,10 @@ test("the same finding id in two chunks keeps both findings", () => {
     ok({ chunk: chunk(1, "b.ts"), findings: [finding("correctness-0")] }),
   ]);
   assert.equal(merged.findings.length, 2);
-  assert.deepEqual(merged.findings.map((f) => f.id), ["0:correctness-0", "1:correctness-0"]);
+  assert.deepEqual(merged.findings.map((f) => f.id), [
+    mergedId(0, "correctness-0"),
+    mergedId(1, "correctness-0"),
+  ]);
 });
 
 test("the same id at two different anchors keeps both findings", () => {
@@ -88,6 +96,10 @@ test("the same id at two different anchors keeps both findings", () => {
     }),
   ]);
   assert.equal(merged.findings.length, 2);
+  // Two findings, two ids: the validator, the ledger and the fix
+  // all key on the id, so a shared one loses one of them.
+  const ids = new Set(merged.findings.map((f) => f.id));
+  assert.equal(ids.size, 2, "the two findings must not share an id");
 });
 
 test("a finding repeated inside one chunk is kept once", () => {
@@ -98,7 +110,7 @@ test("a finding repeated inside one chunk is kept once", () => {
   // two findings. Inside one chunk, the same id at the same place
   // is one.
   assert.equal(merged.findings.length, 2);
-  assert.deepEqual(merged.findings.map((f) => f.id), ["0:f1", "0:f2"]);
+  assert.deepEqual(merged.findings.map((f) => f.id), [mergedId(0, "f1"), mergedId(0, "f2")]);
 });
 
 test("a finding with no id is deduped on its shape", () => {
@@ -194,7 +206,7 @@ test("a failed chunk is reported, never dropped", () => {
   assert.deepEqual(merged.failedExperts.map((f) => f.name), ["correctness"]);
   // The findings that did arrive are kept — a failed chunk does
   // not erase the rest of the review.
-  assert.deepEqual(merged.findings.map((f) => f.id), ["0:f1"]);
+  assert.deepEqual(merged.findings.map((f) => f.id), [mergedId(0, "f1")]);
 });
 
 test("an empty outcome list is an empty review, not a crash", () => {

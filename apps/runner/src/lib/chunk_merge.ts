@@ -95,44 +95,43 @@ function worseSeverity(a: Finding["severity"], b: Finding["severity"]): Finding[
 }
 
 /**
- * findingKey is the dedupe key for a finding.
+ * findingIdentity is a finding's identity inside a chunk: its id
+ * when it has one, and the parts the dedupe falls back to when it
+ * does not.
  *
- * The key is namespaced by the chunk the finding came from. The
- * expert parser mints a synthetic id per response
- * (`<expert>-<index>`), so two chunks produce the same id for two
- * different findings — and the merge is exactly where that would
- * collapse. The chunk is the namespace, and the reducer owns it:
- * a caller cannot forget to apply it.
- *
- * The anchor is part of the key as well, so a repeated id at two
- * different places never collapses into one. A finding with no id
- * (a third-party expert that does not mint one) falls back to the
- * expert + anchor + title, which is the same key the kill filter
- * uses to drop duplicate candidates.
+ * One recipe, so the dedupe key and the merged id can never drift
+ * apart. The anchor is part of it: a repeated id at two different
+ * places is two findings, and every downstream consumer treats the
+ * id as a primary key — the validator, the ledger and the fix all
+ * key on it, so two findings that share one lose a verdict, a
+ * ledger row, or a fix.
  */
-function findingKey(f: Finding, chunkIndex: number): string {
-  const anchor = `${f.path || ""}|${f.line ?? ""}`;
-  if (f.id) return `c${chunkIndex}:id:${f.id}|${anchor}`;
+function findingIdentity(f: Finding): string {
+  const anchor = `${f.path || ""}:${f.line ?? ""}`;
+  if (f.id) return `${f.id}@${anchor}`;
   const title = (f.title || "").trim().toLowerCase();
-  return `c${chunkIndex}:shape:${f.expert || ""}|${anchor}|${title}`;
+  return `${f.expert || "finding"}@${anchor}@${title}`;
 }
 
 /**
- * namespacedId is the id a merged finding carries. The findings
- * that reach the narrator, the validator and the ledger must be
- * distinguishable, and two chunks can mint the same id — so the
- * merged id carries the chunk it came from.
- *
- * A finding with no id gets one from the same parts the dedupe
- * key uses (expert, anchor, title). A shorter id would give two
- * id-less findings at one anchor the same id, and every
- * downstream consumer treats the id as a primary key: one of them
- * would lose its verdict, its ledger row, or its fix.
+ * findingKey is the dedupe key for a finding, namespaced by the
+ * chunk it came from. The expert parser mints a synthetic id per
+ * response (`<expert>-<index>`), so two chunks produce the same
+ * id for two different findings — and the merge is exactly where
+ * that would collapse. The chunk is the namespace, and the reducer
+ * owns it: a caller cannot forget to apply it.
+ */
+function findingKey(f: Finding, chunkIndex: number): string {
+  return `c${chunkIndex}:${findingIdentity(f)}`;
+}
+
+/**
+ * namespacedId is the id a merged finding carries. It is the same
+ * identity the dedupe key uses, with the chunk in front, so the
+ * merged set has no two findings sharing an id.
  */
 function namespacedId(f: Finding, chunkIndex: number): string {
-  if (f.id) return `${chunkIndex}:${f.id}`;
-  const title = (f.title || "").trim().toLowerCase();
-  return `${chunkIndex}:${f.expert || "finding"}:${f.path || ""}:${f.line ?? ""}:${title}`;
+  return `${chunkIndex}:${findingIdentity(f)}`;
 }
 
 /**

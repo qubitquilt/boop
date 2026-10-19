@@ -2448,15 +2448,37 @@ deps.log("dispatch", "picked experts", { names });
   // plan needs the per-file diff sizes, which the selection stage
   // measured; a run without a selection has no file sizes to pack
   // and takes the single-pass path.
-  const chunkPlan = isEnabled(ctx.featureFlags ?? {}, FLAG_CHUNKING)
-    ? planChunks(
-        chunkableFromSelection(state.selection),
-        chunkOptionsFromEnv(deps.env ?? {}),
-      )
+  const chunking = isEnabled(ctx.featureFlags ?? {}, FLAG_CHUNKING);
+  const chunkOptions = chunkOptionsFromEnv(deps.env ?? {});
+  const chunkPlan = chunking
+    ? planChunks(chunkableFromSelection(state.selection), chunkOptions)
     : null;
   if (chunkPlan && chunkPlan.chunks.length > 1) {
     await dispatchChunked(names, ctx, deps, run, shared, chunkPlan, state);
     return;
+  }
+  if (
+    chunking &&
+    state.selectionDegradedReason &&
+    exceedsChunkBudget(state.runStatsDraft, chunkOptions)
+  ) {
+    // The change set was big enough to need chunks, and the
+    // selector did not run, so there was nothing to pack. The
+    // summary says so: a review that did not chunk must not read
+    // like one that did.
+    state.chunkCoverage = {
+      chunkCount: 0,
+      chunksRun: 0,
+      chunksFailed: 0,
+      filesInScope: state.runStatsDraft?.diffFiles ?? 0,
+      filesCovered: 0,
+      uncoveredPaths: [],
+      failedChunkPaths: [],
+      unreachedChunks: [],
+      failedChunks: [],
+      skippedReason:
+        "the change set was too large for one review pass, and the file selection did not run, so it was not chunked",
+    };
   }
   // runExperts is a partial-failure-tolerant dispatch: a single
   // expert throwing (missing lens file, LLM 5xx, parse failure)
@@ -2504,6 +2526,24 @@ function normalizeDispatchResult(result: unknown): {
     lensTelemetry: rich.lensTelemetry || [],
     failed: rich.failed || [],
   };
+}
+
+/**
+ * exceedsChunkBudget reports whether the diff is bigger than one
+ * chunk's budget. The diff shape is measured in the fetch stage,
+ * so it is known even when the selector soft-failed — which is
+ * what lets the summary say the change set *should* have been
+ * chunked.
+ */
+function exceedsChunkBudget(
+  draft: State["runStatsDraft"],
+  options: { maxFilesPerChunk: number; maxChangedLinesPerChunk: number },
+): boolean {
+  const files = draft?.diffFiles ?? 0;
+  const changedLines = (draft?.diffInsertions ?? 0) + (draft?.diffDeletions ?? 0);
+  return (
+    files > options.maxFilesPerChunk || changedLines > options.maxChangedLinesPerChunk
+  );
 }
 
 /**
@@ -2618,6 +2658,10 @@ async function dispatchChunked(
         files: chunk.paths.length,
         err: String(err instanceof Error ? err.message : err),
       });
+      // The chunk took the time it took, failed or not: the
+      // projection for the next chunk must not run on a stale
+      // estimate.
+      observedChunkMs.push(Date.now() - chunkStartedAt);
       // B2: a chunk that threw produced no review. Its experts
       // are recorded as failed so the narrator takes the
       // partial-failure path instead of the clean "no findings
