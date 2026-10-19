@@ -62,14 +62,10 @@ jobs:
       - name: Install
         working-directory: apps/runner
         # `bun install --frozen-lockfile` reads bun.lock (Bun's
-        # native lockfile format) and refuses to mutate it. The
-        # install path produces the same `node_modules/` layout
-        # `npm ci` produces from package-lock.json, so
-        # `npm prune --production` in the Dockerfile still works.
-        # We commit both bun.lock (for the Bun-based install) and
-        # package-lock.json (for any npm-based consumer + tooling
-        # that reads it) — they're regenerated together via
-        # `bun install` so the resolved tree is identical.
+        # native lockfile format) and refuses to mutate it. It is
+        # the only lockfile this package ships; the install path
+        # produces the `node_modules/` layout `npm prune
+        # --production` in the Dockerfile expects.
         #
         # The setup-bun action's post-cache can restore a stale
         # `node_modules/` from a prior run that doesn't match the

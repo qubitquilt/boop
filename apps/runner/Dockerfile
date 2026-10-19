@@ -424,12 +424,11 @@ ENV HOME=/home/runner
 COPY --from=rtk /out/rtk /usr/local/bin/rtk
 COPY --from=bun /out/bun /usr/local/bin/bun
 WORKDIR /app
-# Copy both manifest and lockfile so `bun install` resolves the
+# Copy the manifest and bun.lock so `bun install` resolves the
 # exact versions the repo tested against. Without the lockfile
 # bun reads the manifest directly and may drift on a new caret
-# patch. (npm ci refuses without a lockfile; bun install tolerates
-# the absence but the lockfile pin is the contract we ship.)
-COPY package.json package-lock.json bun.lock ./
+# patch; bun.lock is the only lockfile this package ships.
+COPY package.json bun.lock ./
 RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
     bun install --frozen-lockfile
 COPY src/ ./src/

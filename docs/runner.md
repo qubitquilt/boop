@@ -1622,7 +1622,7 @@ pins and the bom.json entries, then set
 `platforms: linux/amd64,linux/arm64`.
 
 The build stage runs `bun install --frozen-lockfile` (the
-`package-lock.json` + `bun.lock` pair is the pin contract), then
+`bun.lock` file is the pin contract), then
 `bun x tsc`, then `npm prune --production --ignore-scripts` — the
 prune strips devDeps and skips the `@openrouter/sdk` postinstall
 (a non-blocking type-staleness check), so the runtime image never

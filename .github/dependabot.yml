@@ -29,7 +29,10 @@ updates:
       - dependency-name: github.com/golang-jwt/*
         update-types: ["version-update:semver-major"]
 
-  - package-ecosystem: npm
+  # The runner is a standalone bun package. Its bun.lock is the only
+  # lockfile it ships; the npm ecosystem would update package.json and
+  # leave bun.lock stale, which fails `bun install --frozen-lockfile`.
+  - package-ecosystem: bun
     directory: /apps/runner
     schedule:
       interval: weekly
@@ -40,13 +43,18 @@ updates:
       - dependencies
       - skip-review
 
-  # The Next.js web apps entered the workspace with BOOP-34/BOOP-36/BOOP-37.
+  # The web apps and shared packages are one pnpm workspace with a
+  # single lockfile at the repo root. Dependabot must watch the root,
+  # not each package directory: a per-package directory updates that
+  # package.json only and leaves pnpm-lock.yaml stale, which fails
+  # `pnpm install --frozen-lockfile` in CI.
+  #
   # next + react + eslint-config-next must move in lockstep (the
-  # eslint plugin is pinned to the next version), so the apps group
-  # their minor/patch bumps into one PR. Major bumps stay
-  # ungrouped so each lands as its own reviewed PR.
+  # eslint plugin is pinned to the next version), so minor/patch
+  # version updates for the whole workspace group into one PR. Major
+  # bumps stay ungrouped so each lands as its own reviewed PR.
   - package-ecosystem: npm
-    directory: /apps/web-admin
+    directory: /
     schedule:
       interval: weekly
       day: monday
@@ -56,7 +64,7 @@ updates:
       - dependencies
       - skip-review
     groups:
-      next-and-react:
+      minor-and-patch:
         applies-to: version-updates
         update-types:
           - minor
@@ -80,50 +88,6 @@ updates:
       # TypeScript 7 (tsgo) is a workspace-wide decision — the root
       # tsconfig.base.json and every package's toolchain move
       # together, not per package.
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
-
-  - package-ecosystem: npm
-    directory: /apps/web-tenant
-    schedule:
-      interval: weekly
-      day: monday
-      time: "09:00"
-      timezone: UTC
-    labels:
-      - dependencies
-      - skip-review
-    groups:
-      next-and-react:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
-    ignore:
-      # Same lockstep + lint-migration + wave rationale as web-admin.
-      - dependency-name: eslint-config-next
-        update-types: ["version-update:semver-major"]
-      - dependency-name: eslint
-        update-types: ["version-update:semver-major"]
-      - dependency-name: next
-        update-types: ["version-update:semver-major"]
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
-
-  - package-ecosystem: npm
-    directory: /packages/ui
-    schedule:
-      interval: weekly
-      day: monday
-      time: "09:15"
-      timezone: UTC
-    labels:
-      - dependencies
-      - skip-review
-    ignore:
-      # TypeScript 7 (tsgo) is a workspace-wide decision — the root
-      # tsconfig.base.json and every package's toolchain move
-      # together, not just this package.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
 

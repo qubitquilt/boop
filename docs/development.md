@@ -10,7 +10,7 @@ See also: [receiver.md](./receiver.md), [runner.md](./runner.md),
 The Next.js UIs live in a pnpm workspace managed by Turborepo from the
 repo root. **pnpm is the installer for the web workspace** — do not run
 `bun install` at the root. `apps/runner` stays a standalone bun package
-with its own lockfile; `packages/api-client` has no lockfile of its own
+with its own `bun.lock`; `packages/api-client` has no lockfile of its own
 anymore (pnpm manages it; `bun x` commands inside it don't read one).
 
 ```sh
