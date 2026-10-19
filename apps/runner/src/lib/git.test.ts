@@ -1,11 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 
-import { createCleanupRegistry, cloneRepo, REVIEW_CLONE_DEPTH } from "./git.ts";
+import {
+  createCleanupRegistry,
+  cloneRepo,
+  postProcessRangeDiff,
+  reviewDelta,
+  REVIEW_CLONE_DEPTH,
+} from "./git.ts";
+
+const execFileAsync = promisify(execFile);
 
 const PATHS = {
   repoDir: "/work/repo",
@@ -684,5 +693,199 @@ test("cloneRepo uses cwd locked to repoDir for the cached branch", async () => {
     const args = call[1] as string[];
     const opts = call[2] as { cwd?: string } | undefined;
     assert.equal(opts?.cwd, "/work/repo", `call ${i} (${args.join(" ")}) cwd`);
+  }
+});
+
+// --- BOOP-302: range-diff over synthetic squash commits ----------------
+
+function rangeDiffRepo() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "boop-rdiff-")));
+  const g = (...args: string[]): string =>
+    execFileSync("git", args, {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      },
+    }).trim();
+  g("init", "-q", "-b", "main");
+  g("config", "user.name", "t");
+  g("config", "user.email", "t@example.com");
+  return { dir, g };
+}
+
+const reviewDeltaExec = (async (cmd: string, args: string[], opts?: Record<string, unknown>) => {
+  return execFileAsync(cmd, args, opts as Parameters<typeof execFileAsync>[2]);
+}) as unknown as import("../types.ts").ExecFileLike;
+
+test("postProcessRangeDiff drops synthetic commit metadata and keeps file/hunk headers", () => {
+  const raw = [
+    "1:  abc1234 ! 1:  def5678 boop-range-diff",
+    "    @@ Metadata",
+    "     Author: t <t@example.com>",
+    "      ## Commit message ##",
+    "    -    boop-range-diff",
+    "    +    boop-range-diff",
+    "      ## src/a.ts ##",
+    "    @@ -1,3 +1,3 @@",
+    "       const x = 1;",
+    "     -const y = 2;",
+    "     +const y = 3;",
+  ].join("\n");
+  assert.equal(
+    postProcessRangeDiff(raw),
+    [
+      "## src/a.ts ##",
+      "@@ -1,3 +1,3 @@",
+      "  const x = 1;",
+      "-const y = 2;",
+      "+const y = 3;",
+    ].join("\n"),
+  );
+});
+
+test("reviewDelta is empty when a rebase changed no PR content", async () => {
+  const { dir, g } = rangeDiffRepo();
+  try {
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\nthree\n");
+    g("add", ".");
+    g("commit", "-qm", "base");
+    g("checkout", "-qb", "pr");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo changed\nthree\n");
+    g("commit", "-qam", "change");
+    const previous = g("rev-parse", "HEAD");
+    // Base advances under the PR, then the PR is rebased onto it.
+    g("checkout", "-q", "main");
+    writeFileSync(join(dir, "noise.txt"), "base noise\n");
+    g("add", ".");
+    g("commit", "-qm", "base noise");
+    g("checkout", "-q", "pr");
+    g("rebase", "-q", "main");
+    const head = g("rev-parse", "HEAD");
+    const delta = await reviewDelta(
+      {
+        repoDir: dir,
+        prBaseRef: "main",
+        prHeadSha: head,
+        previousHeadSha: previous,
+        checkpointAllowsNarrowing: true,
+      },
+      reviewDeltaExec,
+    );
+    assert.equal(delta.status, "empty", delta.reason);
+    assert.equal(delta.text, "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reviewDelta is empty when a squash preserves the PR patch", async () => {
+  const { dir, g } = rangeDiffRepo();
+  try {
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\nthree\n");
+    g("add", ".");
+    g("commit", "-qm", "base");
+    g("checkout", "-qb", "pr");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo changed\nthree\n");
+    g("commit", "-qam", "one");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo changed\nthree\nfour\n");
+    g("commit", "-qam", "two");
+    const previous = g("rev-parse", "HEAD");
+    // A single squashed commit with the same final tree.
+    g("checkout", "-qb", "squashed", "main");
+    g("checkout", "pr", "--", ".");
+    g("commit", "-qam", "squashed");
+    const head = g("rev-parse", "HEAD");
+    const delta = await reviewDelta(
+      {
+        repoDir: dir,
+        prBaseRef: "main",
+        prHeadSha: head,
+        previousHeadSha: previous,
+        checkpointAllowsNarrowing: true,
+      },
+      reviewDeltaExec,
+    );
+    assert.equal(delta.status, "empty", delta.reason);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reviewDelta shows the post-rebase content change and no base-branch noise", async () => {
+  const { dir, g } = rangeDiffRepo();
+  try {
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\nthree\n");
+    g("add", ".");
+    g("commit", "-qm", "base");
+    g("checkout", "-qb", "pr");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo changed\nthree\n");
+    g("commit", "-qam", "change");
+    const previous = g("rev-parse", "HEAD");
+    g("checkout", "-q", "main");
+    writeFileSync(join(dir, "noise.txt"), "base noise\n");
+    g("add", ".");
+    g("commit", "-qm", "base noise");
+    g("checkout", "-q", "pr");
+    g("rebase", "-q", "main");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo changed again\nthree\n");
+    g("commit", "-qam", "follow-up");
+    const head = g("rev-parse", "HEAD");
+    const delta = await reviewDelta(
+      {
+        repoDir: dir,
+        prBaseRef: "main",
+        prHeadSha: head,
+        previousHeadSha: previous,
+        checkpointAllowsNarrowing: true,
+      },
+      reviewDeltaExec,
+    );
+    assert.equal(delta.status, "available", delta.reason);
+    assert.match(delta.text, /@@ f\.txt/);
+    assert.match(delta.text, /\+two changed again/);
+    assert.doesNotMatch(delta.text, /noise\.txt/);
+    assert.doesNotMatch(delta.text, /base noise/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reviewDelta is unavailable when the checkpoint did not permit narrowing", async () => {
+  const delta = await reviewDelta(
+    {
+      repoDir: "/does/not/matter",
+      prBaseRef: "main",
+      prHeadSha: "bbbbbbb",
+      previousHeadSha: "aaaaaaa",
+      checkpointAllowsNarrowing: false,
+    },
+    reviewDeltaExec,
+  );
+  assert.equal(delta.status, "unavailable");
+  assert.match(delta.reason ?? "", /narrowing not permitted/);
+});
+
+test("reviewDelta is unavailable when git cannot resolve the range", async () => {
+  const { dir } = rangeDiffRepo();
+  try {
+    const delta = await reviewDelta(
+      {
+        repoDir: dir,
+        prBaseRef: "main",
+        prHeadSha: "bbbbbbb",
+        previousHeadSha: "aaaaaaa",
+        checkpointAllowsNarrowing: true,
+      },
+      reviewDeltaExec,
+    );
+    assert.equal(delta.status, "unavailable");
+    assert.ok(delta.reason && delta.reason.length > 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

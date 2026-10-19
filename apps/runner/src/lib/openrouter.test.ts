@@ -2346,6 +2346,35 @@ const paths = {
   repoDir: "/work/repo",
 };
 
+test("renderReviewDeltaBlock is empty when the delta is unavailable", async () => {
+  const { renderReviewDeltaBlock } = await import("./openrouter/prompt.ts");
+  assert.equal(renderReviewDeltaBlock({ ...baseCtx } as never), "");
+});
+
+test("renderReviewDeltaBlock names an empty delta and forbids re-flagging", async () => {
+  const { renderReviewDeltaBlock } = await import("./openrouter/prompt.ts");
+  const block = renderReviewDeltaBlock({
+    ...baseCtx,
+    previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    reviewDeltaStatus: "empty",
+  } as never);
+  assert.match(block, /no new changes/);
+  assert.match(block, /Emit no new inline comments/);
+  assert.match(block, /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/);
+});
+
+test("renderReviewDeltaBlock carries the post-processed range-diff", async () => {
+  const { renderReviewDeltaBlock } = await import("./openrouter/prompt.ts");
+  const block = renderReviewDeltaBlock({
+    ...baseCtx,
+    reviewDeltaStatus: "available",
+    reviewDeltaText: "## src/a.ts ##\n@@\n-const y = 2;\n+const y = 3;",
+  } as never);
+  assert.match(block, /range-diff over synthetic squash commits/);
+  assert.match(block, /## src\/a\.ts ##/);
+  assert.match(block, /const y = 3/);
+});
+
 function makeFakeFs(files = {}) {
   const lower = Object.fromEntries(
     Object.entries(files).map(([k, v]) => [k.toLowerCase(), v]),
@@ -2493,6 +2522,45 @@ test("buildBoopPrompt uses PR_PREVIOUS_HEAD_SHA on re-reviews (reviewNumber > 1)
   assert.match(prompt, /re-review #3/i);
   assert.match(prompt, /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\.\.\.0123456789abcdef0123456789abcdef01234567/);
   assert.match(prompt, /previous_head_sha:/);
+});
+
+test("buildBoopPrompt carries the BOOP-302 review delta on a narrowed re-review", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(
+    {
+      ...baseCtx,
+      previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      reviewNumber: 2,
+      checkpointAllowsNarrowing: true,
+      reviewDeltaStatus: "available",
+      reviewDeltaText: "## src/a.ts ##\n@@\n-const y = 2;\n+const y = 3;",
+    },
+    { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
+  );
+  assert.match(prompt, /Review delta — range-diff over synthetic squash commits/);
+  assert.match(prompt, /review_delta: available/);
+  assert.match(prompt, /const y = 3/);
+});
+
+test("buildBoopPrompt says the patch is unchanged when the BOOP-302 delta is empty", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(
+    {
+      ...baseCtx,
+      previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      reviewNumber: 2,
+      checkpointAllowsNarrowing: true,
+      reviewDeltaStatus: "empty",
+      reviewDeltaText: "",
+    },
+    { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
+  );
+  assert.match(prompt, /Review delta — no new changes/);
+  assert.match(prompt, /review_delta: empty/);
 });
 
 test("buildBoopPrompt uses baseRef on first reviews", async () => {

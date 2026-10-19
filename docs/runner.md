@@ -48,6 +48,23 @@ actually used. A same-SHA rerun reviews full rather than an empty
 delta. `BOOP_CHECKPOINT_ENABLED=0` (or `false`) skips the gate and
 forces a full review; it is the kill switch for a bad gate.
 
+When the gate permits narrowing, the delta the experts and narrator
+see is a **range-diff over synthetic squash commits** (BOOP-302).
+The runner builds one synthetic commit per side with `git
+commit-tree` — tree at the review's head, parent at that review's
+merge-base, no ref created — and runs `git range-diff` over the two
+single-commit ranges. Each patch is anchored at its own merge-base,
+so base-branch commits that landed between reviews are not part of
+either patch and cannot appear in the delta. A pure rebase or squash
+leaves the patches identical, which is reported as `empty` (not
+`unavailable`, and not "git failed"): the prompt tells the model the
+patch is unchanged and to emit no inline comments. A git failure
+reports `unavailable` and every consumer falls back to the raw
+review range, which the checkpoint already established as safe. The
+post-processed delta drops the synthetic commit headers and Metadata
+block and keeps file/hunk headers plus changed lines, capped at
+`REVIEW_DELTA_MAX_CHARS` (60k).
+
 `select` (BOOP-297) is the deterministic file-selection gate; it
 runs before any LLM call, so a vendored bundle or a lockfile never
 reaches a model. See [Deterministic file selection](#deterministic-file-selection-boop-297).

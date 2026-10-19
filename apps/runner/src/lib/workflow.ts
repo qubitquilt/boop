@@ -101,6 +101,7 @@ import {
 import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
+import { reviewDelta } from "./git.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import {
   reconcileSummary,
@@ -1441,6 +1442,22 @@ export async function checkpointSubStage(
     previousHead: ctx.previousHeadSha,
     head: ctx.prHeadSha,
   });
+  // BOOP-302: when the gate permits narrowing, the authoritative delta
+  // is the range-diff over synthetic squash commits, not a raw
+  // `previous...head`. Base-branch commits that landed between the
+  // reviews are not part of either synthetic patch, so they cannot leak
+  // into the review. A failure here degrades to the raw range (the
+  // checkpoint already decided that range is safe); it never widens or
+  // fails the run.
+  if (decision.narrow) {
+    const delta = await reviewDelta(ctx, deps.execFile, deps.log);
+    ctx.reviewDeltaStatus = delta.status;
+    ctx.reviewDeltaText = delta.text;
+    deps.log("checkpoint", `range-diff ${delta.status}`, {
+      chars: delta.text.length,
+      ...(delta.reason ? { reason: delta.reason } : {}),
+    });
+  }
 }
 
 async function selectGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
