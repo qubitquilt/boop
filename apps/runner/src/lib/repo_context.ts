@@ -22,7 +22,7 @@ import type { ExecFileLike, FsLike } from "../types.ts";
 import { matchGlobs } from "./selection.ts";
 
 /** Root conventions file. */
-export const AGENTS_FILE = "AGENTS.md";
+export const REPO_AGENTS_FILE = "AGENTS.md";
 /** Per-file cap for the conventions file. */
 export const AGENTS_MAX_CHARS = 12_000;
 /** Repo skill files discovered under these shapes. */
@@ -45,9 +45,10 @@ export type RepoContext = {
 function capBody(body: string, max: number): string {
   if (body.length <= max) return body;
   const note = `\n\n[truncated at ${max} chars]`;
-  // Keep the note inside the budget so a caller subtracting the
-  // returned length never lets the block exceed its total cap.
-  const sliceLen = Math.max(0, max - note.length);
+  // A budget too small to hold content plus the note returns a plain
+  // slice, never a body longer than `max`.
+  if (max <= note.length + 1) return body.slice(0, Math.max(0, max));
+  const sliceLen = max - note.length;
   return `${body.slice(0, sliceLen)}${note}`;
 }
 
@@ -70,7 +71,7 @@ export async function loadRepoContext(
 
   let agentsMd: string | null = null;
   try {
-    const raw = await fs.readFile(path.join(repoDir, AGENTS_FILE), "utf8");
+    const raw = await fs.readFile(path.join(repoDir, REPO_AGENTS_FILE), "utf8");
     const text = Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw);
     if (text.trim()) agentsMd = capBody(text.trim(), AGENTS_MAX_CHARS);
   } catch (err) {
@@ -80,7 +81,7 @@ export async function loadRepoContext(
     const code = (err as { code?: string })?.code;
     if (code !== "ENOENT" && code !== "ENOTDIR") {
       log?.("repo-context", "AGENTS.md listed but unreadable", {
-        path: AGENTS_FILE,
+        path: REPO_AGENTS_FILE,
         err: String(err instanceof Error ? err.message : err).slice(0, 200),
       });
     }
@@ -97,6 +98,11 @@ export async function loadRepoContext(
     // call resolves `{ stdout, stderr }` with no `exitCode`. Treat an
     // absent code as success and reject only an explicit non-zero code.
     if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
+      log?.("repo-context", "git ls-files failed; repo skills skipped", {
+        dir: repoDir,
+        exitCode: out.exitCode,
+        stderr: String(out.stderr ?? "").slice(0, 200),
+      });
       listed = [];
     } else {
       listed = String(out.stdout ?? "")
@@ -104,9 +110,14 @@ export async function loadRepoContext(
         .map((line) => line.trim())
         .filter(Boolean);
     }
-  } catch {
+  } catch (err) {
     // No git listing (a test fixture without a repo, a damaged
-    // checkout). The AGENTS.md read above still stands.
+    // checkout). The AGENTS.md read above still stands, but the
+    // operator should see why every repo skill is missing.
+    log?.("repo-context", "git ls-files threw; repo skills skipped", {
+      dir: repoDir,
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
   }
 
   const candidates = listed.filter(isRepoSkillPath).sort();

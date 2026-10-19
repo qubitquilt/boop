@@ -121,3 +121,13 @@ test("a truncated skill body stays inside its per-file cap", async () => {
   assert.ok(context.skills[0]!.body.length <= 4_000);
   assert.match(context.skills[0]!.body, /\[truncated at 4000 chars\]/);
 });
+
+test("the per-skill cap holds exactly at the boundary", async () => {
+  const body = "x".repeat(4_001);
+  const context = await loadRepoContext(
+    fakeFs({ "/work/repo/.boop/skills/exact.md": body }),
+    fakeGit([".boop/skills/exact.md"]),
+    "/work/repo",
+  );
+  assert.ok(context.skills[0]!.body.length <= 4_000);
+});
