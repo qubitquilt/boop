@@ -812,6 +812,13 @@ export type State = {
   // Per-macro sub-stage passed list.
   sub?: Record<string, string[]>;
 
+  // BOOP-370: the retry budget each stage has already spent, read
+  // from the durable store on start. Keyed by the stage id for a
+  // macro stage and "macro/stage" for a sub-stage. A pod death
+  // between two attempts must not reset the budget, so the count
+  // travels with the state instead of living in the pod.
+  stageAttempts?: Record<string, number>;
+
   // Marker set by the sniff macro-stage so the sub-executor
   // knows which per-macro skip list to apply.
   _subWorkflowOf?: string;

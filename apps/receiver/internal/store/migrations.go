@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 41
+const currentSchemaVersion = 42
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1072,6 +1072,18 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 41: %w", err)
 		}
 		v = 41
+	}
+	// BOOP-370: the durable workflow stage state. The GitHub
+	// status comment carries the passed-stage list in a hidden
+	// marker, but a status-comment PATCH is best-effort: a pod
+	// death between two PATCHes loses the state of the stages
+	// that already passed. This table is the source of truth the
+	// runner reads back on resume.
+	if v < 42 {
+		if err := applyBlock(ctx, db, 42, "migrateV42", migrateV42); err != nil {
+			return fmt.Errorf("migration 42: %w", err)
+		}
+		v = 42
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2828,5 +2840,37 @@ func migrateV41(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_risk_areas_tenant ON risk_areas(tenant_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_risk_areas_repo ON risk_areas(tenant_id, owner, repo)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_risk_areas_path ON risk_areas(tenant_id, owner, repo, path)`)
+	return m.migrationError()
+}
+
+// migrateV42 (BOOP-370) creates the run_stage_state table: the
+// durable record of which workflow stages a run has passed.
+//
+// The runner used to keep that state only in the GitHub status
+// comment, in a hidden `<!-- boop-state: ... -->` marker. A
+// status-comment PATCH is best-effort — the runner swallows its
+// failures — so a pod death between two PATCHes loses the state of
+// the stages that already passed, and the next pod repeats work the
+// run already paid for. This table is the source of truth the runner
+// reads back on resume; the status comment stays the user-visible
+// mirror.
+//
+// scope is empty for a macro stage and names the macro stage for a
+// sub-stage, so a row maps one-to-one onto the marker's
+// {passed, sub} shape. status is the stage's outcome ('passed' or
+// 'failed'). attempts carries the stage's retry budget, so a pod
+// death between two attempts cannot reset it (BOOP-373).
+func migrateV42(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v42")
+	m.createTable(`CREATE TABLE IF NOT EXISTS run_stage_state (
+		run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+		scope      TEXT NOT NULL DEFAULT '',
+		stage      TEXT NOT NULL,
+		status     TEXT NOT NULL DEFAULT 'passed' CHECK (status IN ('passed', 'failed')),
+		attempts   INTEGER NOT NULL DEFAULT 0,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (run_id, scope, stage)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_stage_state_run ON run_stage_state(run_id)`)
 	return m.migrationError()
 }

@@ -593,6 +593,16 @@ POSTs a per-stage start/end row plus the run's telemetry, lens
 rows, and findings batch at end-of-run. Artifact uploads
 (BOOP-19) ride the same token and endpoints.
 
+**BOOP-370: the durable stage state.** The passed-stage list is
+also written to the receiver's `run_stage_state` table
+(`lib/workflow_state.ts`), which is the source of truth the runner
+reads back on start. The status comment stays the user-visible
+mirror and the fallback: the runner reads the durable store first,
+and only reads the comment when the store cannot be reached. A pod
+death between two stages therefore costs the run the stage that was
+in flight, not every stage that already passed. The contract is
+[workflow-contract.md](./workflow-contract.md) (clause C4).
+
 **BOOP-135: the analysis-conditions POST.** One
 `POST /api/runs/{id}/stats` at end-of-run (after the telemetry
 flush, through the same `BOOP_DASHBOARD_URL` / token contract)

@@ -834,6 +834,13 @@ func main() {
 	// are receiver-stamped; the runner's clock is never the
 	// source of truth.
 	mux.HandleFunc("POST /api/runs/{id}/stages", h.RecordStage)
+	// BOOP-370: the durable workflow stage state. The runner
+	// writes a row after every stage passes and reads the rows
+	// back on start, so a pod death does not lose the state of
+	// the stages that already passed. The GitHub status comment
+	// keeps carrying the same state as a user-visible mirror.
+	mux.HandleFunc("POST /api/runs/{id}/stage-state", h.RecordStageState)
+	mux.HandleFunc("GET /api/runs/{id}/stage-state", h.GetStageState)
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
 	// rule). Batch replace — re-runs land on the same shape.
