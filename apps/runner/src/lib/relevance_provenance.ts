@@ -3,7 +3,7 @@
 // previously-addressed findings; the addressed-detection loop
 // (BOOP-318) writes provenance at end-of-run.
 
-import { fetchRunJson, postWithRetry } from "./dashboard.ts";
+import { fetchRunJson, postWithRetry, runUrl } from "./dashboard.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 
 /**
@@ -95,14 +95,15 @@ export async function postRelevanceProvenance(
 		finding_facts: findingFacts,
 	});
 
-	const result = await postWithRetry(
-		ctx,
-		"relevance-provenance",
+	const url = runUrl(ctx, "relevance-provenance");
+	const ok = await postWithRetry(
+		url,
 		body,
+		ctx.dashboardToken,
 		deps,
 		"relevance-provenance",
 	);
-	return result !== null;
+	return ok;
 }
 
 /**
@@ -118,19 +119,22 @@ export async function recordRunProvenance(
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
 
 	for (const f of findings) {
-		if (!f.finding_key) continue;
-		const verdict = f.posted
-			? (f.verdict === "confirmed" ? "accepted" : "rejected")
-			: "rejected";
+		// TypeScript Finding uses `title`, `expert`, `body`, `id`,
+		// `rejected_reason`, `validatorVerdict`, `path`, `line`.
+		const key = f.id || f.title || "";
+		if (!key) continue;
+		const verdict = f.rejected_reason
+			? "rejected"
+			: (f.validatorVerdict === "confirmed" ? "accepted" : "rejected");
 
 		const facts = {
-			headline: f.headline,
-			rationale: f.rationale,
-			lens: f.lens,
-			path: f.path,
-			line: f.line,
+			headline: f.title || "unknown finding",
+			rationale: f.body || "",
+			lens: f.expert || "",
+			path: f.path || "",
+			line: f.line ?? 0,
 		};
 
-		await postRelevanceProvenance(ctx, deps, f.finding_key, verdict, facts);
+		await postRelevanceProvenance(ctx, deps, key, verdict, facts);
 	}
 }

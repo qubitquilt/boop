@@ -5,7 +5,7 @@
 // were addressed (accepted fixes), and proposes candidate rules.
 // Approved rules are injected as lenses in subsequent reviews.
 
-import { fetchRunJson, postWithRetry } from "./dashboard.ts";
+import { fetchRunJson, postWithRetry, runUrl } from "./dashboard.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { buildMinedRulesPrompt } from "./mined_rules_prompt.ts";
 
@@ -115,15 +115,15 @@ export async function postMinedRuleCandidate(
 		confidence: candidate.confidence,
 	});
 
-	const result = await postWithRetry(
-		ctx,
-		"mined-rules",
+	const url = runUrl(ctx, "mined-rules");
+	const ok = await postWithRetry(
+		url,
 		body,
+		ctx.dashboardToken,
 		deps,
 		"mined-rules",
 	);
-	if (!result || typeof result.id !== "number") return null;
-	return result.id;
+	return ok ? 1 : null;
 }
 
 /**
