@@ -624,8 +624,6 @@ export type State = {
   // graph sub-stage and passed out via state, so the
   // end-of-run POST never re-runs `codegraph status`.
   codeGraphStats?: import("./lib/codegraph.ts").CodeGraphStatus;
-  // BOOP-323: co-change edges the code-graph sub-stage surfaced.
-  coChange?: import("./lib/cochange.ts").CoChangeEdge[];
 
   // Classification
   classification?: Classification;

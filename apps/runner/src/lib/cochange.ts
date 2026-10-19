@@ -30,14 +30,14 @@ export const COCHANGE_MIN_COUNT = 2;
 /** Total edges surfaced to the prompt. */
 export const COCHANGE_LIMIT = 5;
 /** Per-commit output cap. Paths are short; this is a runaway guard. */
-const COCHANGE_MAX_BUFFER = 4 * 1024 * 1024;
+const COCHANGE_MAX_BUFFER = 16 * 1024 * 1024;
 const COMMIT_SENTINEL = "__BOOP_COMMIT__";
 
 export type CoChangeEdge = {
   /** The file that historically changes with this PR's files. */
   path: string;
-  /** How many inspected commits contained both this and a changed file. */
-  count: number;
+  /** Inspected commits that contained both this file and a changed file. */
+  coOccurrences: number;
 };
 
 /**
@@ -63,12 +63,12 @@ export function parseGitLogNameOnly(stdout: string): string[][] {
 }
 
 /**
- * coChangeFor scores every non-changed path by how many commit sets
+ * computeCoChangeEdges scores every non-changed path by how many commit sets
  * contain it alongside at least one changed path.
  */
-export function coChangeFor(
+export function computeCoChangeEdges(
   changedFiles: readonly string[],
-  commits: readonly (readonly string[])[],
+  commitPathSets: readonly (readonly string[])[],
   opts: { limit?: number; minCount?: number } = {},
 ): CoChangeEdge[] {
   const limit = opts.limit ?? COCHANGE_LIMIT;
@@ -76,7 +76,7 @@ export function coChangeFor(
   const changed = new Set(changedFiles);
   if (changed.size === 0) return [];
   const counts = new Map<string, number>();
-  for (const commit of commits) {
+  for (const commit of commitPathSets) {
     // A commit that touches none of this PR's files says nothing
     // about the PR's co-change neighbourhood.
     let touchesChanged = false;
@@ -96,8 +96,11 @@ export function coChangeFor(
   }
   return [...counts.entries()]
     .filter(([p, count]) => count >= minCount && !isGeneratedPath(p))
-    .map(([path, count]) => ({ path, count }))
-    .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
+    .map(([path, coOccurrences]) => ({ path, coOccurrences }))
+    .sort(
+      (a, b) =>
+        b.coOccurrences - a.coOccurrences || a.path.localeCompare(b.path),
+    )
     .slice(0, limit);
 }
 
@@ -110,7 +113,12 @@ export async function collectCoChange(
   execFile: ExecFileLike,
   repoDir: string,
   changedFiles: readonly string[],
-  opts: { limit?: number; minCount?: number; historyCommits?: number } = {},
+  opts: {
+    limit?: number;
+    minCount?: number;
+    historyCommits?: number;
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  } = {},
 ): Promise<CoChangeEdge[]> {
   if (changedFiles.length === 0) return [];
   try {
@@ -126,13 +134,22 @@ export async function collectCoChange(
       ],
       { cwd: repoDir, timeout: 20_000, maxBuffer: COCHANGE_MAX_BUFFER },
     );
-    if (typeof out?.exitCode === "number" && out.exitCode !== 0) return [];
-    return coChangeFor(
+    if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
+      opts.log?.("code-graph", "co-change history read failed; skipping", {
+        exitCode: out.exitCode,
+        stderr: String(out.stderr ?? "").slice(0, 200),
+      });
+      return [];
+    }
+    return computeCoChangeEdges(
       changedFiles,
       parseGitLogNameOnly(String(out?.stdout ?? "")),
       opts,
     );
-  } catch {
+  } catch (err) {
+    opts.log?.("code-graph", "co-change history read threw; skipping", {
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
     return [];
   }
 }
@@ -149,7 +166,9 @@ export function renderCoChangeBlock(edges: readonly CoChangeEdge[]): string {
     "These files historically change with files in this PR. They are",
     "pointers for where else to look, not findings:",
     "",
-    ...edges.map((e) => `- \`${e.path}\` — changed together in ${e.count} commits`),
+    ...edges.map(
+      (e) => `- \`${e.path}\` — changed together in ${e.coOccurrences} commits`,
+    ),
     "",
   ].join("\n");
 }

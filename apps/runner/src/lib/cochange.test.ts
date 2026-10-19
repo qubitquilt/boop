@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import {
   COCHANGE_LIMIT,
-  coChangeFor,
+  computeCoChangeEdges,
   collectCoChange,
   parseGitLogNameOnly,
   renderCoChangeBlock,
@@ -38,8 +38,8 @@ test("pairs must co-occur at least twice and never repeat a changed file", () =>
     ["src/a.ts", "src/b.ts", "src/c.ts"],
     ["src/c.ts", "src/b.ts"],
   ];
-  const edges = coChangeFor(["src/a.ts"], commits);
-  assert.deepEqual(edges, [{ path: "src/b.ts", count: 2 }]);
+  const edges = computeCoChangeEdges(["src/a.ts"], commits);
+  assert.deepEqual(edges, [{ path: "src/b.ts", coOccurrences: 2 }]);
 });
 
 test("generated files and non-neighbours are excluded", () => {
@@ -48,7 +48,7 @@ test("generated files and non-neighbours are excluded", () => {
     ["src/a.ts", "src/types.gen.ts", "docs/y.md"],
     ["src/other.ts", "src/unrelated.ts"],
   ];
-  const edges = coChangeFor(["src/a.ts"], commits);
+  const edges = computeCoChangeEdges(["src/a.ts"], commits);
   assert.deepEqual(edges, []);
 });
 
@@ -56,7 +56,7 @@ test("the surfaced signal is bounded", () => {
   const commits = Array.from({ length: 5 }, () =>
     Array.from({ length: COCHANGE_LIMIT + 4 }, (_, i) => `src/n${i}.ts`).concat("src/a.ts"),
   );
-  const edges = coChangeFor(["src/a.ts"], commits);
+  const edges = computeCoChangeEdges(["src/a.ts"], commits);
   assert.equal(edges.length, COCHANGE_LIMIT);
 });
 
@@ -77,7 +77,35 @@ test("collectCoChange is fail-soft", async () => {
 test("renderCoChangeBlock is empty with no edges", () => {
   assert.equal(renderCoChangeBlock([]), "");
   assert.match(
-    renderCoChangeBlock([{ path: "src/b.ts", count: 3 }]),
+    renderCoChangeBlock([{ path: "src/b.ts", coOccurrences: 3 }]),
     /src\/b\.ts` — changed together in 3 commits/,
   );
+});
+
+test("collectCoChange passes the bounded history argv", async () => {
+  const calls: Array<{ bin: string; args: string[] }> = [];
+  await collectCoChange(
+    async (bin, args) => {
+      calls.push({ bin, args });
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+    "/work/repo",
+    ["src/a.ts"],
+  );
+  assert.equal(calls[0]!.bin, "git");
+  assert.ok(calls[0]!.args.includes("-n"));
+  assert.equal(calls[0]!.args[calls[0]!.args.indexOf("-n") + 1], "300");
+  assert.ok(calls[0]!.args.includes("--name-only"));
+});
+
+test("a failed git read is logged, not silent", async () => {
+  const logs: string[] = [];
+  const edges = await collectCoChange(
+    async () => ({ stdout: "", stderr: "boom", exitCode: 128 }),
+    "/work/repo",
+    ["src/a.ts"],
+    { log: (_stage, msg) => logs.push(msg) },
+  );
+  assert.deepEqual(edges, []);
+  assert.match(logs.join("\n"), /co-change history read failed/);
 });

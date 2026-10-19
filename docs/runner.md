@@ -324,7 +324,8 @@ never fetches a URL, so there is no SSRF surface.
 
 The `code-graph` sub-stage also mines co-change from bounded commit
 history: one `git log --no-merges --name-only` over the last 300
-commits. A file is surfaced only when it co-occurred with a changed
+commits. Mining runs before the flag and index guards, so a repo
+without a CodeGraph index still gets the signal. A file is surfaced only when it co-occurred with a changed
 file in at least two commits, is not itself in the diff, is not
 generated, and fits inside the five-edge budget. The result rides the
 prompt as advisory pointers — "where else to look" — and never adds a
