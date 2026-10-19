@@ -54,13 +54,13 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 26
 
-      # Same corepack story as build-web-site.yaml: pnpm/action-setup
-      # is not on the action allowlist, and corepack honours the
-      # packageManager field in package.json, so pnpm stays pinned.
-      - name: Enable pnpm via corepack
-        run: corepack enable
+      # Same pnpm story as build-web-site.yaml: pnpm/action-setup is
+      # not on the action allowlist, and Node 26 no longer ships
+      # Corepack, so install pnpm from npm at the pinned version.
+      - name: Install pnpm
+        run: npm install -g pnpm@12.5.1
 
       # Install only what the check needs: prettier is a root
       # devDependency, so --prod is wrong; --ignore-scripts keeps

@@ -9,9 +9,11 @@
 # there, and the Next standalone output mirrors the monorepo path
 # layout. Mirrors the conventions in .github/workflows/build-web-site.yaml.
 
-FROM mirror.gcr.io/library/node:22-bookworm-slim AS build
+FROM mirror.gcr.io/library/node:26-trixie-slim AS build
 WORKDIR /repo
-RUN corepack enable && corepack prepare pnpm@12.5.1 --activate
+# Node 26 no longer distributes Corepack (removed in Node 25), so
+# pin pnpm by installing it from npm at the same version.
+RUN npm install -g pnpm@12.5.1
 
 # Workspace manifests first so the install layer caches on source
 # edits. Every workspace package.json must be present for pnpm to
@@ -36,7 +38,7 @@ COPY packages/api-client packages/api-client
 COPY apps/web-site apps/web-site
 RUN pnpm --filter @boop/web-site build
 
-FROM gcr.io/distroless/nodejs22-debian12:nonroot AS run
+FROM gcr.io/distroless/nodejs26-debian13:nonroot AS run
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3003 \

@@ -94,7 +94,7 @@ Short-lived. One pod per PR review. Clones the PR, runs the
 multi-expert review pipeline via the OpenRouter Agent SDK
 in-process, posts the result.
 
-- **Image:** `ghcr.io/qubitquilt/boop-runner` (Ubuntu 24.04, Node 22,
+- **Image:** `ghcr.io/qubitquilt/boop-runner` (Ubuntu 24.04, Node 26,
   `@openrouter/agent` 0.11 from npm, `rtk` 0.44.2 binary, BOOP-9
   toolchains — Go, Python, Ruby, Java, Rust, arm64-only). The image is
   ~250 MB; rtk adds ~25 MB.

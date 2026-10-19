@@ -315,7 +315,7 @@ mutation.
 - Docker (BOOP-47): the receiver's data layer is Postgres; the
   tests need `BOOP_TEST_DATABASE_URL` and local runs need
   `make dev-db`.
-- Node 22 (`node --version`).
+- Node 26 (`node --version`).
 - Bun (for the runner's local test loop — `bun --version`). The
   production runner image still runs Node; the local test loop runs
   under Bun for fast iteration. See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun).
