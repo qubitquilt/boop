@@ -83,10 +83,12 @@ import {
 import {
   planChunks,
   chunkOptionsFromEnv,
+  chunkTimeBudgetMs,
   hasChunkCoverage,
   renderChunkCoverage,
   type ChunkableFile,
   type ChunkPlan,
+  type ReviewChunk,
 } from "./chunking.ts";
 import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
 import {
@@ -108,7 +110,7 @@ import {
   capRiskAreas,
   recordRunRiskAreas,
 } from "./risk_areas.ts";
-import { changedLineRanges } from "./git.ts";
+
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -134,6 +136,8 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
+import { changedLineRanges } from "./git.ts";
+import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import {
   reconcileSummary,
@@ -1449,8 +1453,16 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
       }
       // A chunk that failed entirely means part of the change set
       // was never reviewed. The review must not claim the highest
-      // confidence with a hole in it.
-      if (state.chunkCoverage.chunksFailed > 0 && state.review.confidence === "high") {
+      // confidence with a hole in it — and when no chunk ran at
+      // all, the review is the partial-failure case: confidence
+      // low, the same contract the QUB-1 placeholder uses for a
+      // panel that failed outright.
+      if (state.chunkCoverage.chunksRun === 0 && state.review.confidence !== "low") {
+        state.review = { ...state.review, confidence: "low" };
+      } else if (
+        state.chunkCoverage.chunksFailed > 0 &&
+        state.review.confidence === "high"
+      ) {
         state.review = { ...state.review, confidence: "medium" };
       }
     }
@@ -2547,8 +2559,28 @@ async function dispatchChunked(
     uncovered: plan.uncovered.length,
   });
   const outcomes: ChunkOutcome[] = [];
+  // F5: the chunks run in series, and each one runs the whole
+  // panel. A change set that needs six chunks can outlast the
+  // Job's deadline, and a killed Job posts no review at all —
+  // worse than a partial one. The budget bounds the dispatch: a
+  // chunk that does not fit in what is left is not started, and
+  // its files are reported as unreached.
+  const budgetMs = chunkTimeBudgetMs(deps.env ?? {});
+  const perChunkMs = Math.max(1, names.length) * (ctx.expertTimeoutMs ?? DEFAULT_EXPERT_TIMEOUT_MS);
+  const startedAt = Date.now();
+  let unreached: ReviewChunk[] = [];
   for (const chunk of plan.chunks) {
-    const startedAt = Date.now();
+    const elapsed = Date.now() - startedAt;
+    if (elapsed + perChunkMs > budgetMs) {
+      unreached = plan.chunks.slice(plan.chunks.indexOf(chunk));
+      deps.log("dispatch", "chunk time budget spent; the remaining chunks are not reviewed", {
+        budget_ms: budgetMs,
+        elapsed_ms: elapsed,
+        chunk_ms: perChunkMs,
+        unreached: unreached.length,
+      });
+      break;
+    }
     let chunkResult: {
       findings: Finding[];
       lensTelemetry: LensTelemetry[];
@@ -2569,10 +2601,15 @@ async function dispatchChunked(
         files: chunk.paths.length,
         err: String(err instanceof Error ? err.message : err),
       });
+      // B2: a chunk that threw produced no review. Its experts
+      // are recorded as failed so the narrator takes the
+      // partial-failure path instead of the clean "no findings
+      // means approval" one.
       outcomes.push({
         ok: false,
         chunk,
         error: err instanceof Error ? err.message : String(err),
+        failedExperts: [...names],
       });
       continue;
     }
@@ -2591,7 +2628,11 @@ async function dispatchChunked(
     outcomes.push({
       ok: true,
       chunk,
-      findings: chunkResult.findings,
+      // B1: the expert parser mints a synthetic id per response
+      // (`<expert>-<index>`), so two chunks produce the same id
+      // for two different findings. The chunk index is part of
+      // the id here, so the merge cannot collapse them.
+      findings: chunkResult.findings.map((f) => ({ ...f, id: `${chunk.index}:${f.id}` })),
       confidence: chunkResult.failed.length > 0 ? "low" : "high",
       telemetry: chunkResult.lensTelemetry,
       failedExperts: failedNames,
@@ -2611,7 +2652,13 @@ async function dispatchChunked(
     chunksFailed: merged.chunksFailed,
     filesInScope: plan.totalFiles,
     filesCovered: merged.coveredPaths.length,
-    uncoveredPaths: [...merged.uncoveredPaths, ...plan.uncovered],
+    // F1: the two kinds of gap stay apart. A file whose chunk
+    // failed and a file the chunk budget never reached are
+    // different facts, and the summary states them under their
+    // own reason.
+    failedChunkPaths: merged.uncoveredPaths,
+    uncoveredPaths: plan.uncovered,
+    unreachedChunks: unreached.map((c) => c.index),
     failedChunks: merged.failedChunks.map((f) => ({
       index: f.index,
       error: f.error,

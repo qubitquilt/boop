@@ -78,7 +78,12 @@ export type FileDecision = {
   // BOOP-300: the file's added + deleted lines. The chunk planner
   // packs files by size, and this is where it learns a file's
   // size — the decision itself is unchanged.
-  changedLines: number;
+  //
+  // Optional on purpose: a decision built by hand (a fixture, a
+  // caller that never measured the file) has no size, and saying
+  // "0 lines" would let an unsized file be packed into a chunk
+  // with others. The planner reviews an unsized file on its own.
+  changedLines?: number;
 };
 
 export type SelectionOptions = {

@@ -24,8 +24,13 @@
 export type ChunkableFile = {
   /** Repo-relative path. */
   path: string;
-  /** Added + deleted lines in this file's diff. */
-  changedLines: number;
+  /**
+   * Added + deleted lines in this file's diff. Absent when the
+   * size was never measured. An unsized file is reviewed on its
+   * own: a file the planner cannot size must not be packed into a
+   * chunk with others, or the line budget would not bind on it.
+   */
+  changedLines?: number;
 };
 
 /** The budgets one chunk must fit inside. */
@@ -77,6 +82,16 @@ export const DEFAULT_CHUNK_OPTIONS: ChunkOptions = {
 
 const MAX_CHUNK_FILES_SHOWN = 20;
 
+/**
+ * measuredLines is a file's diff size, or 0 when it was never
+ * measured. An unsized file is packed on its own (see
+ * `planChunks`), so the 0 never hides a big file inside a chunk.
+ */
+function measuredLines(file: ChunkableFile): number {
+  if (typeof file.changedLines !== "number" || !Number.isFinite(file.changedLines)) return 0;
+  return Math.max(0, Math.floor(file.changedLines));
+}
+
 function positive(value: number | undefined, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   const rounded = Math.floor(value);
@@ -107,16 +122,20 @@ export function planChunks(
     (f) => f && typeof f.path === "string" && f.path.length > 0,
   );
   const totalChangedLines = usable.reduce(
-    (sum, f) => sum + (Number.isFinite(f.changedLines) ? Math.max(0, f.changedLines) : 0),
+    (sum, f) => sum + measuredLines(f),
     0,
   );
 
   const chunks: ReviewChunk[] = [];
   const uncovered: string[] = [];
   let current: ReviewChunk | null = null;
+  // A chunk holding an unsized file is closed: the planner cannot
+  // say whether another file fits beside it, so it does not try.
+  let currentHoldsUnsized = false;
 
   for (const file of usable) {
-    const changedLines = Number.isFinite(file.changedLines) ? Math.max(0, file.changedLines) : 0;
+    const changedLines = measuredLines(file);
+    const sized = typeof file.changedLines === "number" && Number.isFinite(file.changedLines);
     if (chunks.length >= opts.maxChunks) {
       // The chunk budget is spent. The file is reported as
       // uncovered — never dropped, and never reviewed by a chunk
@@ -126,6 +145,8 @@ export function planChunks(
     }
     if (
       current &&
+      !currentHoldsUnsized &&
+      sized &&
       current.paths.length < opts.maxFilesPerChunk &&
       current.changedLines + changedLines <= opts.maxChangedLinesPerChunk
     ) {
@@ -138,6 +159,7 @@ export function planChunks(
       paths: [file.path],
       changedLines,
     };
+    currentHoldsUnsized = !sized;
     chunks.push(current);
   }
 
@@ -159,6 +181,30 @@ export function needsChunking(
   options?: Partial<ChunkOptions>,
 ): boolean {
   return planChunks(files, options).chunks.length > 1;
+}
+
+/**
+ * The wall-clock budget one chunked dispatch may spend. The chunks
+ * run in series and each one runs the whole panel, so a change set
+ * that needs many chunks can outlast the Job's deadline — and a
+ * killed Job posts no review at all. The budget bounds the
+ * dispatch; the chunks that do not fit are reported as unreached.
+ */
+export const DEFAULT_CHUNK_TIME_BUDGET_MS = 1_200_000;
+
+/**
+ * chunkTimeBudgetMs reads the dispatch's time budget from the
+ * environment. An unset or unusable value falls back to the
+ * default.
+ */
+export function chunkTimeBudgetMs(
+  env: Record<string, string | undefined> | null | undefined,
+): number {
+  const raw = env?.BOOP_CHUNK_TIME_BUDGET_MS;
+  if (typeof raw !== "string" || raw.trim() === "") return DEFAULT_CHUNK_TIME_BUDGET_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_CHUNK_TIME_BUDGET_MS;
+  return Math.floor(parsed);
 }
 
 /**
@@ -247,8 +293,16 @@ export type ChunkCoverage = {
   filesInScope: number;
   /** Files the chunks covered. */
   filesCovered: number;
-  /** Files no chunk covered (the chunk budget ran out). */
+  /**
+   * Files no chunk covered because the chunk budget ran out.
+   * A different fact from a failed chunk, and the summary states
+   * it under its own reason.
+   */
   uncoveredPaths: string[];
+  /** Files whose chunk failed. */
+  failedChunkPaths?: string[];
+  /** Chunks the dispatch never started (the time budget ran out). */
+  unreachedChunks?: number[];
   /** Why the failed chunks failed. */
   failedChunks: Array<{ index: number; error: string }>;
 };
@@ -289,6 +343,28 @@ export function renderChunkCoverage(coverage: ChunkCoverage): string {
     }
     if (coverage.failedChunks.length > MAX_CHUNK_FILES_SHOWN) {
       lines.push(`> - …and ${coverage.failedChunks.length - MAX_CHUNK_FILES_SHOWN} more.`);
+    }
+  }
+  const unreached = coverage.unreachedChunks ?? [];
+  if (unreached.length > 0) {
+    lines.push(">");
+    lines.push(
+      `> - ${unreached.length} chunk${unreached.length === 1 ? "" : "s"} ` +
+        "were not reviewed (the per-run time budget ran out).",
+    );
+  }
+  const failedPaths = coverage.failedChunkPaths ?? [];
+  if (failedPaths.length > 0) {
+    lines.push(">");
+    lines.push(
+      `> - ${failedPaths.length} file${failedPaths.length === 1 ? "" : "s"} ` +
+        "belonged to a chunk that failed.",
+    );
+    for (const p of failedPaths.slice(0, MAX_CHUNK_FILES_SHOWN)) {
+      lines.push(`>   - \`${p}\``);
+    }
+    if (failedPaths.length > MAX_CHUNK_FILES_SHOWN) {
+      lines.push(`>   - …and ${failedPaths.length - MAX_CHUNK_FILES_SHOWN} more.`);
     }
   }
   if (coverage.uncoveredPaths.length > 0) {

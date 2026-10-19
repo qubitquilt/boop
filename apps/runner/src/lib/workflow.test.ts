@@ -6320,11 +6320,18 @@ test("a chunk that fails is reported, not silently dropped (BOOP-300)", async ()
   );
   assert.equal(state.chunkCoverage.chunksFailed, 1);
   assert.equal(state.chunkCoverage.chunksRun, 1);
-  assert.deepEqual(state.chunkCoverage.uncoveredPaths, ["c.ts", "d.ts"]);
+  // F1: the files of a failed chunk and the files the chunk
+  // budget never reached are different facts, and they are
+  // reported apart.
+  assert.deepEqual(state.chunkCoverage.failedChunkPaths, ["c.ts", "d.ts"]);
+  assert.deepEqual(state.chunkCoverage.uncoveredPaths, []);
   assert.equal(state.chunkCoverage.failedChunks.length, 1);
   assert.match(state.chunkCoverage.failedChunks[0].error, /chunk exploded/);
   // The chunk that worked still contributed.
   assert.equal(state.chunkCoverage.filesCovered, 2);
+  // The experts of the failed chunk are recorded as failed, so
+  // the narrator takes the partial-failure path.
+  assert.deepEqual((state.failedExperts || []).map((f: any) => f.name), ["correctness"]);
 });
 
 test("the chunk coverage reaches the posted review (BOOP-300)", async () => {

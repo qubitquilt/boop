@@ -534,8 +534,13 @@ async function runGitDiff(
  * `null` means "no scope": the call behaves exactly as it did
  * before the chunking feature. A scope is a list of repo-relative
  * paths; a requested path narrows it to the scope entries it
- * contains (git's own pathspec semantics: a directory covers what
- * is under it).
+ * overlaps.
+ *
+ * The overlap test is git's own pathspec semantics, in both
+ * directions: a scope entry "src" covers "src/a.ts" under it, and
+ * a scope entry "src/a.ts" is covered by a request for "src". A
+ * request that overlaps nothing in the scope is out of scope —
+ * the model asked for a file this chunk does not review.
  */
 function scopePaths(
   scope: readonly string[] | null | undefined,
@@ -548,7 +553,11 @@ function scopePaths(
   const wanted = requested.replace(/\/+$/, "");
   return clean.filter((s) => {
     const candidate = s.replace(/\/+$/, "");
-    return candidate === wanted || candidate.startsWith(`${wanted}/`);
+    if (candidate === wanted) return true;
+    // The request is a directory holding the scope entry.
+    if (candidate.startsWith(`${wanted}/`)) return true;
+    // The scope entry is a directory holding the request.
+    return wanted.startsWith(`${candidate}/`);
   });
 }
 
@@ -754,8 +763,12 @@ export function buildAgentTools(
   const surface: ToolSurface = opts.surface ?? "review";
   // BOOP-300: a chunked review passes the chunk's files as the
   // scope, so the diff the model reads is the chunk's diff. Absent
-  // scope = today's behavior (the whole range).
-  const pathScope = Array.isArray(opts.pathScope) ? opts.pathScope : null;
+  // scope = today's behavior (the whole range). An empty scope is
+  // normalized to no scope: the diff is unscoped, and the
+  // read-coverage marking must agree with that rather than
+  // treating the empty list as "a scope with nothing in it".
+  const pathScope =
+    Array.isArray(opts.pathScope) && opts.pathScope.length > 0 ? opts.pathScope : null;
   const repoDir = deps.paths!.repoDir;
   const execFile = deps.execFile!;
   const fs = deps.fs!;

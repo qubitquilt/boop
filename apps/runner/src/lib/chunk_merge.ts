@@ -100,11 +100,20 @@ function worseSeverity(a: Finding["severity"], b: Finding["severity"]): Finding[
  * id (a third-party expert that does not mint one) falls back to
  * the expert + anchor + title, which is the same key the kill
  * filter uses to drop duplicate candidates.
+ *
+ * The id alone is not enough across chunks: the expert parser
+ * mints a synthetic id per response (`<expert>-<index>`), so two
+ * chunks produce the same id for two different findings. The
+ * dispatch namespaces each chunk's ids with the chunk index
+ * before the merge, so the ids that reach the reducer are unique
+ * across the run. The anchor is part of the key as well, so a
+ * repeated id at two different places never collapses into one.
  */
 function findingKey(f: Finding): string {
-  if (f.id) return `id:${f.id}`;
+  const anchor = `${f.path || ""}|${f.line ?? ""}`;
+  if (f.id) return `id:${f.id}|${anchor}`;
   const title = (f.title || "").trim().toLowerCase();
-  return `shape:${f.expert || ""}|${f.path || ""}|${f.line ?? ""}|${title}`;
+  return `shape:${f.expert || ""}|${anchor}|${title}`;
 }
 
 /**

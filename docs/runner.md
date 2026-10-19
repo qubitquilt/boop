@@ -323,14 +323,42 @@ The chunks' lens telemetry is summed per lens before it is posted.
 The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens)`: two
 rows for one lens would break the POST.
 
+The findings' ids carry the chunk index (`<chunk>:<id>`). The expert
+parser mints a synthetic id per response (`<expert>-<index>`), so two
+chunks produce the same id for two different findings; the prefix is
+what keeps the merge from collapsing them.
+
+A file the selection never measured is reviewed **on its own**. The
+planner cannot say whether another file fits beside a file it cannot
+size, so it does not try: an unsized file never shares a chunk with
+another file.
+
 The summary states the coverage. The chunk-coverage block
 (`CHUNK_COVERAGE_MARKER`) names the chunk count, how many chunks were
 reviewed, how many failed, and how many changed files were covered. It
 has its own marker, so it can sit next to the selection footer's
 `**Coverage:**` block — the two answer different questions (which
 files the selector skipped vs which files the chunking did not
-reach). A chunk that failed entirely also caps the review's
-confidence: a review with a hole in it does not claim "high".
+reach). The block states each kind of gap under its own reason: the
+files of a failed chunk, the chunks the time budget did not reach,
+and the files the chunk budget never covered are three different
+facts.
+
+The confidence follows the gaps. A chunk that failed entirely caps
+the review's confidence at "medium" — a review with a hole in it does
+not claim "high". When **no** chunk ran, the review is the
+partial-failure case: confidence "low", the same contract the QUB-1
+placeholder uses for a panel that failed outright. The experts of a
+chunk that threw are recorded as failed, so the narrator takes the
+partial-failure path rather than the clean "no findings means
+approval" one.
+
+The chunks run in series and each one runs the whole panel, so the
+dispatch has a **time budget**: `BOOP_CHUNK_TIME_BUDGET_MS` (default
+20 minutes). A chunk that does not fit in what is left of the budget
+is not started, and its files are reported as unreached. A Job killed
+by its deadline posts no review at all, which is worse than a partial
+one.
 
 The budgets come from the environment: `BOOP_CHUNK_MAX_FILES`
 (default 20), `BOOP_CHUNK_MAX_LINES` (default 800), and
@@ -602,6 +630,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_DISPATCH_SNAPSHOT_PATH`                                                                                                             | Job template                                     | Q3 2026 in-flight dispatch snapshot (`expert-progress.json`); production points it at a Job-local path.                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE`                                                                                             | Job template (BOOP-297)                          | Comma- or newline-separated globs that override the repo's `.boop/review.yaml` include/exclude lists for this run. The include is a bypass (it re-admits a default-excluded or unsupported-extension file) but never re-admits a secret path. Set either to the empty string to clear the repo's list.                                                                                                                             |
 | `BOOP_SELECT_MAX_LINES`                                                                                                                   | Job template (BOOP-297)                          | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped.                                                                                                                                                                                                                                                                                       |
+| `BOOP_CHUNK_TIME_BUDGET_MS`                                                                                                               | Job template (BOOP-300)                          | Wall-clock budget for one chunked dispatch (default `1200000` = 20 min). The chunks run in series and each runs the whole panel; a chunk that does not fit in what is left of the budget is not started, and its files are reported as unreached in the summary's chunk-coverage block.                                                                                                                                            |
 | `BOOP_CHUNK_MAX_FILES` / `BOOP_CHUNK_MAX_LINES` / `BOOP_CHUNK_MAX_CHUNKS`                                                                 | Job template (BOOP-300)                          | The chunk budgets for a large-PR review: files per chunk (default `20`), changed lines per chunk (default `800`), and chunks per run (default `6`). The chunk budget bounds the cost; the files it cannot cover are named in the summary's chunk-coverage block. Only read when the `chunking` feature flag is on.                                                                                                                 |
 | `BOOP_CI_ARTIFACT_PATH`                                                                                                                   | Job template (BOOP-307)                          | Repo-relative path to a CI artifact (build log, test report) the review may read. Forwarded by the receiver from its own optional env var of the same name. Injected as untrusted data; empty = no artifact. The runner never fetches a URL.                                                                                                                                                                                       |
 | `BOOP_INIT_MODE`                                                                                                                          | Job template                                     | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review).                                                                                                                                                                                                                                                                                                                                                    |

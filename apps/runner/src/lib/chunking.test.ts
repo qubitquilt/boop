@@ -8,9 +8,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { selectFiles, type SelectionInput } from "./selection.ts";
 import {
   CHUNK_COVERAGE_MARKER,
   DEFAULT_CHUNK_OPTIONS,
+  chunkOptionsFromEnv,
   hasChunkCoverage,
   needsChunking,
   planChunks,
@@ -157,4 +159,100 @@ test("an unchunked review carries no chunk coverage block", () => {
     failedChunks: [],
   };
   assert.equal(renderChunkCoverage(coverage), "");
+});
+
+// --- BOOP-300 review round 1: the env reader and the unsized file ---
+
+test("the chunk budgets come from the environment (BOOP-300)", () => {
+  assert.deepEqual(
+    chunkOptionsFromEnv({
+      BOOP_CHUNK_MAX_FILES: "5",
+      BOOP_CHUNK_MAX_LINES: "500",
+      BOOP_CHUNK_MAX_CHUNKS: "2",
+    }),
+    { maxFilesPerChunk: 5, maxChangedLinesPerChunk: 500, maxChunks: 2 },
+  );
+});
+
+test("an unusable budget falls back to the default (BOOP-300)", () => {
+  // A typo in the deployment must not make every change set one
+  // enormous chunk — the default is the safe answer.
+  const cases: Array<Record<string, string | undefined>> = [
+    {},
+    { BOOP_CHUNK_MAX_FILES: "" },
+    { BOOP_CHUNK_MAX_FILES: "many" },
+    { BOOP_CHUNK_MAX_FILES: "0" },
+    { BOOP_CHUNK_MAX_FILES: "-3" },
+  ];
+  for (const env of cases) {
+    assert.deepEqual(
+      chunkOptionsFromEnv(env),
+      {
+        maxFilesPerChunk: DEFAULT_CHUNK_OPTIONS.maxFilesPerChunk,
+        maxChangedLinesPerChunk: DEFAULT_CHUNK_OPTIONS.maxChangedLinesPerChunk,
+        maxChunks: DEFAULT_CHUNK_OPTIONS.maxChunks,
+      },
+      `env ${JSON.stringify(env)} must fall back to the defaults`,
+    );
+  }
+});
+
+test("the default budgets split a wide change set (BOOP-300)", () => {
+  // The default split is the claim the fallback makes, so it is
+  // asserted on a real input rather than on the constant.
+  const wide = Array.from({ length: 40 }, (_, i) => ({
+    path: `src/file-${i}.ts`,
+    changedLines: 10,
+  }));
+  const plan = planChunks(wide, chunkOptionsFromEnv({}));
+  assert.ok(plan.chunks.length > 1, "the default budgets must split 40 files");
+  for (const chunk of plan.chunks) {
+    assert.ok(
+      chunk.paths.length <= DEFAULT_CHUNK_OPTIONS.maxFilesPerChunk,
+      "no chunk may hold more files than the file budget",
+    );
+    assert.ok(
+      chunk.changedLines <= DEFAULT_CHUNK_OPTIONS.maxChangedLinesPerChunk,
+      "no chunk may hold more changed lines than the line budget",
+    );
+  }
+});
+
+test("an unsized file is reviewed on its own (BOOP-300)", () => {
+  // A file the planner could not measure must not be packed in
+  // with others: the line budget would not bind on it.
+  const plan = planChunks(
+    [
+      { path: "unsized.ts" },
+      { path: "small.ts", changedLines: 10 },
+      { path: "other.ts", changedLines: 10 },
+    ],
+    { maxFilesPerChunk: 20, maxChangedLinesPerChunk: 800, maxChunks: 6 },
+  );
+  assert.deepEqual(plan.chunks[0]!.paths, ["unsized.ts"]);
+  assert.deepEqual(plan.chunks[1]!.paths, ["small.ts", "other.ts"]);
+});
+
+test("the selection's decisions feed the planner without a gap (BOOP-300)", () => {
+  // The seam: the selection measures the file sizes, the planner
+  // packs by them. A decision that lost its size would pack as a
+  // zero-line file, so the planner must see the real number.
+  const inputs: SelectionInput[] = [
+    { path: "src/a.ts", added: 40, deleted: 10, binary: false, status: "M" },
+    { path: "src/b.ts", added: 30, deleted: 5, binary: false, status: "M" },
+    { path: "src/c.ts", added: 900, deleted: 100, binary: false, status: "M" },
+  ];
+  const decisions = selectFiles(inputs, { include: [], exclude: [] });
+  const plan = planChunks(
+    decisions
+      .filter((d) => d.willReview)
+      .map((d) => ({ path: d.path, changedLines: d.changedLines })),
+    { maxFilesPerChunk: 20, maxChangedLinesPerChunk: 800, maxChunks: 6 },
+  );
+  // 50 + 35 lines fit one chunk; the 1000-line file does not fit
+  // beside them and gets its own.
+  assert.equal(plan.chunks.length, 2);
+  assert.deepEqual(plan.chunks[0]!.paths, ["src/a.ts", "src/b.ts"]);
+  assert.deepEqual(plan.chunks[1]!.paths, ["src/c.ts"]);
+  assert.equal(plan.chunks[0]!.changedLines, 85);
 });
