@@ -565,3 +565,25 @@ test("buildWalkthroughPrompt injects CI observations behind markers (BOOP-307)",
   assert.match(prompt, /CI artifact \(UNTRUSTED DATA/);
   assert.match(prompt, /FAIL/);
 });
+
+test("generateWalkthrough drops unresolved file pointers (BOOP-327)", async () => {
+  const { fn } = recordingCallOpenRouter([
+    {
+      text: "# Walkthrough\n- `src/lib/real.ts` adds a guard.\n- `src/lib/hallucinated.ts` invents a parser.",
+    },
+  ]);
+  const deps = {
+    ...makeDeps(fn),
+    paths: { repoDir: "/work/repo", configSrc: "/fake/config" },
+    fs: {
+      readFile: async (p: string) => {
+        if (p === "/work/repo/src/lib/real.ts") return "export {};";
+        throw new Error(`ENOENT: ${p}`);
+      },
+    },
+    log: () => {},
+  };
+  const out = await generateWalkthrough(baseCtx, deps);
+  assert.match(out.walkthrough, /real\.ts/);
+  assert.doesNotMatch(out.walkthrough, /hallucinated/);
+});

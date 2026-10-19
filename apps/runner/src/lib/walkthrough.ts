@@ -56,6 +56,7 @@ import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
 import { reviewRange } from "./security.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
+import { verifyWalkthroughReferences } from "./walkthrough_verify.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
 
 const MAX_WALKTHROUGH_CHARS = 8000;
@@ -217,7 +218,18 @@ export async function generateWalkthrough(
     };
   }
   const text = (callResult?.text || "").trim();
-  const walkthrough = text.slice(0, MAX_WALKTHROUGH_CHARS);
+  const rawWalkthrough = text.slice(0, MAX_WALKTHROUGH_CHARS);
+  // BOOP-327: verify the file pointers before any expert consumes the
+  // walkthrough. Fail-open by contract: a verification error keeps
+  // the original text, and only lines citing a path that does not
+  // resolve are dropped.
+  const verified = await verifyWalkthroughReferences(
+    rawWalkthrough,
+    deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir,
+    deps.fs,
+    deps.log,
+  );
+  const walkthrough = verified.walkthrough || rawWalkthrough;
   if (!walkthrough) {
     deps.log?.("walkthrough", "empty response; using placeholder");
     return {

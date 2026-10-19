@@ -3063,10 +3063,10 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     state,
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
-  // BOOP-299 + BOOP-301 + BOOP-317: the sub-workflow now has
-  // nineteen sub-stages (checkpoint, select, repo-context,
-  // ci-artifact, pr-narrative, walkthrough, code-graph, learnings,
-  // classify, dispatch, gather, kill-filter, prior-findings,
+  // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317: the
+  // sub-workflow now has nineteen sub-stages (checkpoint, select,
+  // repo-context, ci-artifact, pr-narrative, walkthrough, code-graph,
+  // learnings, classify, dispatch, gather, kill-filter, prior-findings,
   // meta-review, adversary, narrate, ste-lint-mechanical,
   // ste-lint-polisher, reflection). All nineteen are recorded in
   // state.sub.sniff on a clean run —
