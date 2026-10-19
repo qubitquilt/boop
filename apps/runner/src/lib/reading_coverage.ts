@@ -1,0 +1,146 @@
+// BOOP-308: reading coverage for the diff the review was asked to cover.
+//
+// The kill filter already drops findings that point outside the diff,
+// but nothing checked that an expert actually read the hunks it was
+// asked to review. PullFrog's pre-flight nudge (competitive landscape
+// §4.6, P5) tracks which ranges the agent read and nudges once at the
+// first submission.
+//
+// BoopPr's agents read through the tools in `tools.ts`:
+//   - `read_file` marks one path as read,
+//   - `git_diff` with a path marks that path, and without a path marks
+//     the whole changed set.
+// `run_command` may read files too, but a shell command's file reads
+// are not observable without a syscall trace, so coverage is
+// deliberately best-effort. The nudge is honest about what it knows:
+// it names the reviewed paths no tool touched.
+//
+// Two invariants:
+//   1. Generated files are exempt. The selector already drops most of
+//      them; a repo that re-admits one through an include rule still
+//      does not get nudged to read it.
+//   2. The nudge is computed once per run, at narrate time, and rides
+//      the narrator prompt as a coverage gap. It never blocks a post
+//      and it cannot fire twice in one run.
+
+import path from "node:path";
+import { matchGlobs } from "./selection.ts";
+
+/**
+ * Generated-file globs. Deliberately a subset of
+ * DEFAULT_EXCLUDE_GLOBS: coverage wants the file shapes a reviewer
+ * would never be expected to read, not every build-output directory
+ * (a hand-written file under `out/` can still be in scope).
+ */
+export const GENERATED_FILE_GLOBS: readonly string[] = [
+  "*.min.js",
+  "*.min.css",
+  "*.bundle.js",
+  "*.map",
+  "*.pb.go",
+  "*_pb2.py",
+  "*_pb2_grpc.py",
+  "*_pb2.pyi",
+  "*.gen.ts",
+  "*.gen.tsx",
+  "*.gen.go",
+  "*.generated.*",
+  "*_generated.go",
+  "*.g.dart",
+  "*.freezed.dart",
+  "*.grpc.dart",
+  "*.designer.cs",
+  "*.ipynb",
+];
+
+export type ReadCoverage = {
+  /** Paths a read tool touched this run. */
+  readFiles: Set<string>;
+  /** True when a whole-diff read happened (`git_diff` with no path). */
+  readAll: boolean;
+};
+
+export function createReadCoverage(): ReadCoverage {
+  return { readFiles: new Set<string>(), readAll: false };
+}
+
+/**
+ * Normalize a model-supplied path before recording it. `read_file`
+ * returns the resolved absolute path to the model, so a follow-up read
+ * with that exact string must still match the repo-relative selection
+ * key. Traversal is refused rather than recorded.
+ */
+function normalizePath(p: string, repoDir?: string): string {
+  let clean = p.trim().replace(/^\.\//, "");
+  if (repoDir) {
+    // A model-supplied path is repo-relative unless it is already an
+    // absolute path inside the root. Resolving it against the repo
+    // root (not the process cwd) makes both shapes agree and rejects
+    // traversal before it can be recorded.
+    const rootDir = path.resolve(repoDir);
+    const root = rootDir.endsWith("/") ? rootDir : `${rootDir}/`;
+    const abs = path.resolve(rootDir, clean);
+    if (abs === rootDir || !abs.startsWith(root)) return "";
+    clean = abs.slice(root.length);
+  }
+  clean = path.posix.normalize(clean).replace(/^\.\//, "");
+  if (clean === ".." || clean.startsWith("../")) return "";
+  return clean.replace(/^\/+/, "");
+}
+
+export function markPathRead(
+  coverage: ReadCoverage,
+  p: string,
+  repoDir: string,
+): void {
+  if (typeof p !== "string") return;
+  const clean = normalizePath(p, repoDir);
+  if (clean.length === 0) return;
+  coverage.readFiles.add(clean);
+}
+
+export function markAllRead(coverage: ReadCoverage): void {
+  coverage.readAll = true;
+}
+
+export function isGeneratedPath(p: string): boolean {
+  return matchGlobs(p, GENERATED_FILE_GLOBS) !== null;
+}
+
+/**
+ * Paths the review selected but no read tool touched, with generated
+ * files removed. Returns [] when the whole diff was read.
+ */
+export function unreadReviewedPaths(
+  coverage: ReadCoverage | undefined,
+  reviewedPaths: readonly string[],
+): string[] {
+  if (!coverage || coverage.readAll) return [];
+  const unread: string[] = [];
+  for (const p of reviewedPaths) {
+    if (isGeneratedPath(p)) continue;
+    if (coverage.readFiles.has(normalizePath(p))) continue;
+    unread.push(p);
+  }
+  return unread;
+}
+
+/** Small bound: a nudge that lists 200 files is noise, not a nudge. */
+export const NUDGE_MAX_PATHS = 12;
+
+/**
+ * renderReadingCoverageNudge produces the one-time pre-flight line the
+ * narrator sees. It is phrased as a gap, not a failure: the review may
+ * legitimately have used run_command or reasoned from the diff
+ * metadata, and coverage is best-effort.
+ */
+export function renderReadingCoverageNudge(unread: readonly string[]): string {
+  if (unread.length === 0) return "";
+  const shown = unread.slice(0, NUDGE_MAX_PATHS);
+  const rest = unread.length - shown.length;
+  const list = shown.map((p) => `\`${p}\``).join(", ") + (rest > 0 ? `, and ${rest} more` : "");
+  return (
+    `reading coverage: ${unread.length} selected file${unread.length === 1 ? "" : "s"} were not read by a read tool this run ` +
+    `(${list}). Name this gap in the TL;DR instead of implying full coverage.`
+  );
+}

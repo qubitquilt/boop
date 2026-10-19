@@ -1397,3 +1397,99 @@ test("read_learnings is review-surface only (BOOP-299)", () => {
   // The default surface is review, so an unqualified build keeps it.
   assert.ok(hasTool(buildAgentTools(ctx, deps), "read_learnings"));
 });
+
+// --- BOOP-308: reading coverage ---------------------------------------
+
+test("read_file and git_diff mark the run's read coverage", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile,
+      fs: makeFsFake({ "/work/repo/src/a.ts": "export const a = 1;\n" }),
+      readCoverage: coverage,
+    },
+  );
+  await findTool(tools, "read_file").execute({ path: "src/a.ts" });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+  await findTool(tools, "git_diff").execute({ path: "src/b.ts" });
+  assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
+  await findTool(tools, "git_diff").execute({});
+  assert.equal(coverage.readAll, true);
+});
+
+test("a truncated whole-range git_diff does not grant full coverage (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n" + "x".repeat(100), stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile,
+      fs: makeFsFake({}),
+      readCoverage: coverage,
+      caps: { gitDiff: { outputCapBytes: 4 } },
+    },
+  );
+  await findTool(tools, "git_diff").execute({});
+  assert.equal(coverage.readAll, false);
+});
+
+test("read_file with the absolute path it returns still records the repo key (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({ "/work/repo/src/a.ts": "export const a = 1;\n" }),
+      readCoverage: coverage,
+    },
+  );
+  const out = await findTool(tools, "read_file").execute({
+    path: "/work/repo/src/a.ts",
+  });
+  assert.equal(out.path, "/work/repo/src/a.ts");
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+});
+
+test("a truncated read_file does not grant coverage (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile: makeExecFileFake().fn,
+      fs: makeFsFake({ "/work/repo/src/a.ts": "x".repeat(100) }),
+      readCoverage: coverage,
+      caps: { readFile: { capBytes: 4 } },
+    },
+  );
+  await findTool(tools, "read_file").execute({ path: "src/a.ts" });
+  assert.equal(coverage.readFiles.size, 0);
+});
+
+test("a truncated path-scoped git_diff does not mark the file (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n" + "x".repeat(100), stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile,
+      fs: makeFsFake({}),
+      readCoverage: coverage,
+      caps: { gitDiff: { outputCapBytes: 4 } },
+    },
+  );
+  await findTool(tools, "git_diff").execute({ path: "src/a.ts" });
+  assert.equal(coverage.readFiles.size, 0);
+});

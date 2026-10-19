@@ -277,6 +277,24 @@ and kept in scope (doubt reviews more, never less) rather than silently
 passing the size gate. A selector bug must never be able to erase a
 review.
 
+### Reading coverage (BOOP-308)
+
+The select stage creates a per-run read tracker. The agent tools mark
+it as they read: `read_file` covers one path, `git_diff` with a path
+covers that path, and a whole-range `git_diff` covers every selected
+file. `run_command` can read files too, but its file access is not
+observable without a syscall trace, so coverage is best-effort and the
+nudge says so.
+
+At narrate — the run's one post — the runner computes the selected
+paths no read tool touched. Generated files are exempt, so a repo that
+re-admits one through an include rule is never nudged for it. When
+paths remain, the nudge is appended to the narrator's coverage-gap
+list once, asking the TL;DR to name the gap rather than imply full
+coverage. It never blocks a post, and it cannot fire twice in a run.
+`lib/reading_coverage.ts` holds the pure tracker and renderer; the
+tool instrumentation lives in `lib/tools.ts`.
+
 ## File layout
 
 ```
@@ -300,6 +318,7 @@ apps/runner/
 │       ├── selection.ts            # BOOP-297 pure file selector + glob matcher + renderers (scope block, coverage footer, preview table)
 │       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
+│       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting

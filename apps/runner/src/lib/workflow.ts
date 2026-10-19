@@ -142,6 +142,11 @@ import {
 } from "./selection.ts";
 import { runSelection } from "./selection_collect.ts";
 import {
+  createReadCoverage,
+  renderReadingCoverageNudge,
+  unreadReviewedPaths,
+} from "./reading_coverage.ts";
+import {
   readNarrative,
   writeNarrative,
   generateNarrative,
@@ -1509,6 +1514,12 @@ async function selectSubStage(
       return;
     }
     state.selection = result;
+    // BOOP-308: start the per-run read tracker with the selected
+    // set. The tools mark what they read; narrate reads the gaps.
+    // A run with no selection is not nudged (there is no scope to
+    // measure against), so the tracker is created only here.
+    state.readCoverage = createReadCoverage();
+    deps.readCoverage = state.readCoverage;
     ctx.reviewScopeBlock = renderSelectionBlock(result);
     const byReason: Record<string, number> = {};
     for (const d of result.excludedDecisions) {
@@ -2767,6 +2778,25 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // the sink off deps.
   const narrateDeps = withStreamSink(depsForNarrate, "narrate");
   const coverageGaps = [...walkthroughCoverageGaps(ctx, narrateDeps)];
+  // BOOP-308: the one-time reading-coverage pre-flight. Computed once
+  // here, at the first (and only) post, from the paths the read tools
+  // touched during the run. Generated files are exempt inside the
+  // helper. A selection-less run has no scope to measure, so it is
+  // never nudged. This adds a coverage gap, never a blocking gate.
+  if (state.selection && state.readCoverage) {
+    const unread = unreadReviewedPaths(
+      state.readCoverage,
+      state.selection.reviewedPaths,
+    );
+    const nudge = renderReadingCoverageNudge(unread);
+    if (nudge) {
+      coverageGaps.push(nudge);
+      deps.log("narrate", "reading-coverage nudge fired", {
+        unread: unread.length,
+        selected: state.selection.reviewedPaths.length,
+      });
+    }
+  }
   // Degraded classifier → tell the author the panel was the
   // fallback light pool. Without this, a review that ran
   // design-pattern + readability instead of the deep lens
