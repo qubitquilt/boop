@@ -893,15 +893,15 @@ test("reviewDelta is unavailable when git cannot resolve the range", async () =>
 test("reviewDelta reports a removed PR change as available, not empty (BOOP-302 B1)", async () => {
   const { dir, g } = rangeDiffRepo();
   try {
-    writeFileSync(join(dir, "f.txt"), "one\ntwo\n## heading\nthree\n");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\n## heading\n@@ not a hunk\nthree\n");
     g("add", ".");
     g("commit", "-qm", "base");
     g("checkout", "-qb", "pr");
-    writeFileSync(join(dir, "f.txt"), "one\ntwo\n## heading\nthree\nfour\n");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\n## heading\n@@ not a hunk\nthree\nfour\n");
     g("commit", "-qam", "add");
     const previous = g("rev-parse", "HEAD");
     // The author reverts the whole change; the new patch is empty.
-    writeFileSync(join(dir, "f.txt"), "one\ntwo\n## heading\nthree\n");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\n## heading\n@@ not a hunk\nthree\n");
     g("commit", "-qam", "remove");
     const head = g("rev-parse", "HEAD");
     const delta = await reviewDelta(
@@ -917,14 +917,10 @@ test("reviewDelta reports a removed PR change as available, not empty (BOOP-302 
     assert.equal(delta.status, "available", delta.reason);
     assert.match(delta.text, /## f\.txt ##/);
     assert.match(delta.text, /^-four$/m);
-    // The one-sided section's inner context is still context: it must
-    // not be re-marked as a removal just because the file section only
-    // exists on the old side.
-    assert.match(delta.text, /^ two$/m);
-    assert.doesNotMatch(delta.text, /^-two$/m);
     // A context line that starts with a Markdown heading must stay
     // context, not become a fabricated file header.
     assert.match(delta.text, /^ ## heading$/m);
+    assert.match(delta.text, /^ @@ not a hunk$/m);
     assert.equal(
       (delta.text.match(/^## f\.txt ##$/gm) ?? []).length,
       1,

@@ -337,7 +337,10 @@ export function postProcessRangeDiff(raw: string): string {
     // marker (`    @@` or `    -@@ f.txt: one`). A context line that
     // starts with `@@` has the inner context space first (`    - @@`),
     // so it does not match.
-    const isHunkHeader = /^ {4}(?:[-+] ?)?@@/.test(line);
+    // A one-sided hunk header is `    -@@` (marker immediately before
+    // `@@`). A context line whose content starts with `@@` is
+    // `    - @@` — the inner context space separates them.
+    const isHunkHeader = /^ {4}(?:[-+]?@@)/.test(line);
     if (inMetadata) {
       // The Metadata block ends where the first file section begins.
       // `## Commit message ##` is a metadata sub-header, not a file.
