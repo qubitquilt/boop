@@ -108,6 +108,18 @@ Three pieces shape the multi-expert dispatch:
   unavailable", and after the pass budget is spent the run
   posts whatever survived — a possibly-imperfect review beats
   no review.
+  **BOOP-316:** each challenge now carries a deterministic
+  evidence pack (`apps/runner/src/lib/evidence.ts`): the code
+  at the claimed line, import context, `git grep`-anchored
+  mentions of the identifiers the finding names, and the
+  files that reference the module. Extraction is
+  language-agnostic, bounded (4 KB per finding, 16 KB per
+  batch, capped identifiers/hits/dependents), and best-effort
+  — a missing repo or failed read leaves that finding without
+  a pack and the validator judges it from the pre-316 inputs.
+  The pack is evidence, never a verdict: the validator still
+  decides, and a finding whose evidence does not clear the
+  threshold stays confirmed (fail-forward).
 
 - **Prior-findings deltas, local mode** — on a re-review the
   `prior-findings` stage classifies each prior finding as
@@ -251,6 +263,7 @@ apps/runner/
 │       ├── kill_filter.ts          # mechanical pre-narrate gate (orphan / underweight / duplicate findings)
 │       ├── rule_escalate.ts        # project-rule severity escalator
 │       ├── prior_findings.ts       # prior-run triage: fixed / still-open / not-verifiable
+│       ├── evidence.ts             # BOOP-316 bounded deterministic evidence pack for the validator
 │       ├── validate.ts             # findings validator: mechanical + LLM challenge, per-finding verdicts
 │       ├── summary_reconcile.ts    # summary Findings-table reconciler
 │       ├── agents_config.ts        # per-stage model/temperature (agents.yaml + BOOP_AGENT_* + BOOP_MODELS_JSON)
