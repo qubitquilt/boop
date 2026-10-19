@@ -125,6 +125,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
     [
       "checkpoint",
       "select",
+      "repo-context",
       "pr-narrative",
       "walkthrough",
       "code-graph",
@@ -3062,11 +3063,11 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-317: the sub-workflow now has
-  // seventeen sub-stages (checkpoint, select, pr-narrative,
-  // walkthrough, code-graph, learnings, classify, dispatch, gather,
-  // kill-filter, prior-findings, meta-review, adversary, narrate,
-  // ste-lint-mechanical, ste-lint-polisher, reflection). All seventeen
-  // are recorded in
+  // eighteen sub-stages (checkpoint, select, repo-context,
+  // pr-narrative, walkthrough, code-graph, learnings, classify,
+  // dispatch, gather, kill-filter, prior-findings, meta-review,
+  // adversary, narrate, ste-lint-mechanical, ste-lint-polisher,
+  // reflection). All eighteen are recorded in
   // state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
@@ -3074,6 +3075,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     sniff: [
       "checkpoint",
       "select",
+      "repo-context",
       "pr-narrative",
       "walkthrough",
       "code-graph",

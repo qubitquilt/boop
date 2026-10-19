@@ -659,6 +659,9 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     // changed files to constrain findings to, and that the rest were
     // skipped before any model call. Empty when selection was skipped.
     ctx.reviewScopeBlock ? [ctx.reviewScopeBlock, ""].join("\n") : "",
+    // BOOP-306: repository conventions (AGENTS.md + repo skills), as a
+    // DATA block. The block's own header is the containment rule.
+    ctx.repoContextBlock ? [ctx.repoContextBlock, ""].join("\n") : "",
     multiExpertMode
       ? [
           // When the walkthrough is the placeholder (LLM call failed,

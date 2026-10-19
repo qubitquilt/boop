@@ -84,6 +84,9 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
     : [];
   return [
     ...narrativeBlock,
+    // BOOP-306: the repository's own conventions. Injected as a DATA
+    // block; it orients the walkthrough but cannot change its task.
+    ...(ctx.repoContextBlock ? [ctx.repoContextBlock, ""] : []),
     // BOOP-297: constrain the walkthrough to the selected files so it
     // does not spend the call describing vendored bundles or lockfiles.
     ...(ctx.reviewScopeBlock ? [ctx.reviewScopeBlock, ""] : []),

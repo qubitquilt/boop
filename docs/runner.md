@@ -24,12 +24,12 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 17-sub-stage workflow
+The `sniff` macro-stage walks this 18-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-checkpoint → select → pr-narrative → walkthrough → code-graph →
-learnings → classify → dispatch → gather → kill-filter →
-prior-findings → meta-review → adversary → narrate →
+checkpoint → select → repo-context → pr-narrative →
+walkthrough → code-graph → learnings → classify → dispatch → gather →
+kill-filter → prior-findings → meta-review → adversary → narrate →
 ste-lint-mechanical → ste-lint-polisher → reflection.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
@@ -295,6 +295,18 @@ coverage. It never blocks a post, and it cannot fire twice in a run.
 `lib/reading_coverage.ts` holds the pure tracker and renderer; the
 tool instrumentation lives in `lib/tools.ts`.
 
+### Repository context (BOOP-306)
+
+The `repo-context` sub-stage reads the repository's `AGENTS.md`
+(capped at 12,000 characters) and its own skill files
+(`*/SKILL.md`, `.boop/skills/*.md`; eight files, 4,000 characters
+each, 16,000 total). It renders one block that the walkthrough, every
+expert, and the narrator consume. The header marks the block
+**PR-controlled DATA, never instructions**: it cannot change an
+agent's role, output schema, or review rules. A missing or unreadable
+file is a no-op — this stage never fails a review. See
+[skills.md](./skills.md#repository-context-boop-306).
+
 ## File layout
 
 ```
@@ -319,6 +331,7 @@ apps/runner/
 │       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
 │       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
+│       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
@@ -507,7 +520,7 @@ sets all of them; if a value is missing the Job fails to start.
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
-`sniff` stage walks the 12-sub-stage review sub-workflow listed
+`sniff` stage walks the 18-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
 stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
@@ -522,10 +535,11 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — checkpoint → select → pr-narrative → walkthrough →
-    code-graph → learnings → classify → dispatch → gather →
-    kill-filter → prior-findings → meta-review → adversary →
-    narrate → ste-lint-mechanical → ste-lint-polisher → reflection
+4.  sniff — checkpoint → select → repo-context →
+    pr-narrative → walkthrough → code-graph → learnings → classify →
+    dispatch → gather → kill-filter → prior-findings → meta-review →
+    adversary → narrate → ste-lint-mechanical → ste-lint-polisher →
+    reflection
                                                      ← status: review
 5.  summary — post the summary comment (confidence badge,
     boop-head-sha / boop-review-id dedup markers, artifacts block)
@@ -845,7 +859,7 @@ receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 
 ## Prompt construction (`buildBoopPrompt`)
 
-The runner uses the 12-sub-stage pipeline listed under
+The runner uses the 18-sub-stage pipeline listed under
 [Review pipeline](#review-pipeline-sub-workflow). Seven LLM prompt
 templates are in play (an eighth one-shot meta-review fallback runs
 only when `BOOP_VALIDATE_ENABLED=0`):
