@@ -325,21 +325,30 @@ export function postProcessRangeDiff(raw: string): string {
       inMetadata = true;
       continue;
     }
+    // A file section is `## <path> ##`; a hunk is `@@` or
+    // `@@ -a,b +c,d @@`. Matching a bare `## ` / `@@` prefix steals
+    // content lines that legitimately start with a Markdown heading or
+    // a hunk marker inside a one-sided section. The trailing shapes
+    // are what distinguish headers from context.
+    const isFileHeader =
+      /^ {4}(?:[-+] )?## .+ ##\s*$/.test(line) &&
+      !/^ {4}(?:[-+] )?## Commit message ##\s*$/.test(line);
+    // A hunk header has `@@` immediately after the optional outer
+    // marker (`    @@` or `    -@@ f.txt: one`). A context line that
+    // starts with `@@` has the inner context space first (`    - @@`),
+    // so it does not match.
+    const isHunkHeader = /^ {4}(?:[-+] ?)?@@/.test(line);
     if (inMetadata) {
       // The Metadata block ends where the first file section begins.
       // `## Commit message ##` is a metadata sub-header, not a file.
-      // A file section that exists on only one side carries an outer
-      // `-`/`+` marker before its `##` (`    - ## f.txt ##`), so the
-      // end test must allow that marker. Missing it swallowed the
-      // whole delta of a removed change.
-      if (!/^\s*[-+ ]\s*## (?!Commit message)/.test(line)) continue;
+      if (!isFileHeader) continue;
       inMetadata = false;
     }
     // File and hunk headers keep their own indent level; trim it so
     // the block reads as a normal patch. A one-sided section keeps
     // its file/hunk header but the outer marker is not part of the
     // path.
-    if (/^\s*[-+ ]?\s*## /.test(line) || /^\s*[-+ ]?\s*@@/.test(line)) {
+    if (isFileHeader || isHunkHeader) {
       out.push(line.replace(/^\s*[-+ ]?\s*(##|@@)/, "$1").trimStart());
       continue;
     }
