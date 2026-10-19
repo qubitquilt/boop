@@ -12,4 +12,7 @@ var runnerFeatureFlagKeys = []string{
 	"code_history",
 	"auto_fix",
 	"learnings",
+	"mined_rules",
+	"relevance_provenance",
+	"risk_areas",
 }

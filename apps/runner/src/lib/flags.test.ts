@@ -15,6 +15,9 @@ import {
   FLAG_CODE_GRAPH,
   FLAG_CODE_HISTORY,
   FLAG_LEARNINGS,
+  FLAG_MINED_RULES,
+  FLAG_RELEVANCE_PROVENANCE,
+  FLAG_RISK_AREAS,
   RUNNER_FEATURE_FLAG_KEYS,
   isEnabled,
   parseFeatureFlags,
@@ -269,12 +272,18 @@ describe("runner feature-flag keys", () => {
       "FLAG_CODE_HISTORY",
       "FLAG_AUTO_FIX",
       "FLAG_LEARNINGS",
+      "FLAG_MINED_RULES",
+      "FLAG_RELEVANCE_PROVENANCE",
+      "FLAG_RISK_AREAS",
     ];
     const IDENTIFIER_VALUE: Record<string, string> = {
       FLAG_CODE_GRAPH: FLAG_CODE_GRAPH,
       FLAG_CODE_HISTORY: FLAG_CODE_HISTORY,
       FLAG_AUTO_FIX: FLAG_AUTO_FIX,
       FLAG_LEARNINGS: FLAG_LEARNINGS,
+      FLAG_MINED_RULES: FLAG_MINED_RULES,
+      FLAG_RELEVANCE_PROVENANCE: FLAG_RELEVANCE_PROVENANCE,
+      FLAG_RISK_AREAS: FLAG_RISK_AREAS,
     };
     const declared = new Set(RUNNER_FEATURE_FLAG_KEYS);
     let gates = 0;
@@ -300,13 +309,13 @@ describe("runner feature-flag keys", () => {
     // future cleanup reads the two as redundant and drops this,
     // the scanner test above still passes while the walk silently
     // stops seeing the real gates.
-    assert.equal(gates, 6, "expected the six documented gate call sites");
+    assert.equal(gates, 12, "expected the twelve documented gate call sites");
   });
 
   it("declares every key exactly once in the key list", () => {
     assert.deepEqual(
       [...RUNNER_FEATURE_FLAG_KEYS].sort(),
-      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS].sort(),
+      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS].sort(),
     );
     // No duplicates — a repeated entry would mean the list drifted.
     assert.equal(
@@ -325,6 +334,9 @@ describe("runner feature-flag keys", () => {
     assert.equal(FLAG_CODE_HISTORY, "code_history");
     assert.equal(FLAG_AUTO_FIX, "auto_fix");
     assert.equal(FLAG_LEARNINGS, "learnings");
+    assert.equal(FLAG_MINED_RULES, "mined_rules");
+    assert.equal(FLAG_RELEVANCE_PROVENANCE, "relevance_provenance");
+    assert.equal(FLAG_RISK_AREAS, "risk_areas");
   });
 
   it("each declared key survives the env -> flags -> isEnabled round trip", () => {

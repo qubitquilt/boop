@@ -306,9 +306,14 @@ export async function fetchRunJson<T>(
   fallback: T,
   deps: DashboardDeps,
   label: string = suffix,
+  queryParams?: Record<string, string>,
 ): Promise<T> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return fallback;
-  const url = runUrl(ctx, suffix);
+  let url = runUrl(ctx, suffix);
+  if (queryParams && Object.keys(queryParams).length > 0) {
+    const params = new URLSearchParams(queryParams);
+    url += `?${params.toString()}`;
+  }
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
@@ -447,6 +452,169 @@ export async function postRunStats(
 
 function jobNameFromCtx(ctx: Ctx): string {
   return ctx.jobName || `${ctx.prOwner}-${ctx.prRepo}-${ctx.prNumber}-${(ctx.prHeadSha || "").slice(0, 7)}`;
+}
+
+/**
+ * postRunJson is the run-scoped write counterpart to fetchRunJson.
+ *
+ * It owns the two things every runner -> receiver write needs and
+ * that a call site must not get wrong: the URL (built from the run
+ * id via runUrl, so an unset BOOP_JOB_NAME cannot address
+ * `/api/runs//...`) and the job token.
+ *
+ * The response body comes back as a parsed object so a caller that
+ * needs the created row's id (the mined-rules POST answers 201 with
+ * the rule) can read it.
+ *
+ * The return value has exactly two shapes, and the difference
+ * between them is the whole point:
+ *
+ *   null  the write did NOT land. No credentials, a non-2xx, or
+ *         an exhausted retry. The caller must not report otherwise.
+ *   {}    the write DID land, and there is no answer to read. An
+ *         empty body, a body that is not JSON, a 2xx that is not
+ *         an object, or a 2xx whose id the caller did not need.
+ *
+ * A caller that reads an id off the result must treat a missing
+ * id as "the write landed, the id is unknown" — not as a failed
+ * write. Conflating the two makes a create endpoint's row look
+ * lost when it was written.
+ *
+ * It is its own retry loop rather than a wrapper over
+ * postWithRetry because postWithRetry reports success WITHOUT
+ * reading the body. Wrapping it would mean a second request to
+ * fetch what the first response already carried — and for a POST
+ * that second request would be a different method against a
+ * write-shaped URL.
+ *
+ * READING THE 2xx BODY IS OUTSIDE THE RETRY LOOP. A 2xx means the
+ * write LANDED; a body that then turns out to be unparseable must
+ * not be retried, because the mined-rules POST is a create and a
+ * retry would write a second rule. An unusable body resolves to an
+ * empty object — "the write landed, there is no answer to read".
+ */
+export async function postRunJson(
+  ctx: Ctx,
+  suffix: string,
+  body: unknown,
+  deps: DashboardDeps,
+  label: string = suffix,
+): Promise<Record<string, unknown> | null> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
+  const url = runUrl(ctx, suffix);
+  const payload = JSON.stringify(body);
+  let lastStatus = 0;
+  for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
+    try {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), POST_TIMEOUT_MS);
+      let res: { status: number; text: () => Promise<string> };
+      try {
+        res = await (deps.fetchImpl as FetchLike)(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-BOOP-Runner-Token": ctx.dashboardToken,
+          },
+          body: payload,
+          signal: ac.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      lastStatus = res.status;
+      if (res.status >= 200 && res.status < 300) {
+        // A 2xx with no body is still a landed write. The mined
+        // rules POST answers 201 with the rule; the provenance POST
+        // answers 200 with the record. Either way, "no body" means
+        // "nothing to read", not "nothing written" — so the caller
+        // gets an empty object rather than null.
+        //
+        // READING THE BODY IS OUTSIDE THE RETRY LOOP ON PURPOSE.
+        // A 2xx means the write LANDED. If the body then turns out
+        // to be unparseable, the write still landed and must not be
+        // retried: the mined-rules POST is a create, so a retry
+        // would write a second rule. A body that cannot be read is
+        // "the write landed, there is no answer to read", so the
+        // helper returns an empty object and the caller learns the
+        // row exists without learning its id.
+        return readPostedBody(res, deps, label, url);
+      }
+      if (res.status === 401) {
+        (deps.errlog || deps.log)(label, "auth rejected: check BOOP_DASHBOARD_TOKEN matches the receiver's secret", {
+          url,
+          status: 401,
+        });
+        return null;
+      }
+      if (res.status === 413) {
+        (deps.errlog || deps.log)(label, "post rejected: payload exceeds the receiver's cap", {
+          url,
+          bytes: Buffer.byteLength(payload),
+        });
+        return null;
+      }
+      if (res.status < 500 && res.status !== 202) {
+        deps.log(label, "post rejected", { url, status: res.status });
+        return null;
+      }
+      deps.log(label, "post failed", { url, status: res.status, attempt });
+    } catch (err) {
+      deps.log(label, "post error", { url, err: String(err instanceof Error ? err.message : err), attempt });
+    }
+    if (attempt < POST_RETRIES) {
+      await sleep(200 * (attempt + 1));
+    }
+  }
+  (deps.errlog || deps.log)(label, "post exhausted retries", { url, status: lastStatus });
+  return null;
+}
+
+/**
+ * readPostedBody reads the JSON answer of a landed POST.
+ *
+ * It NEVER throws and NEVER signals a retry. The caller has
+ * already established that the write landed (a 2xx); a body that
+ * cannot be read is "the write landed, there is no answer to
+ * read", not "the write failed". The two are different, and
+ * conflating them makes a create endpoint write a second row.
+ *
+ * An empty object is the answer for every unusable body: no body,
+ * a body that is not JSON, a body that is JSON but not an object,
+ * and a body that is a JSON array. The caller gets "the write
+ * landed" either way.
+ */
+async function readPostedBody(
+  res: { status: number; text: () => Promise<string> },
+  deps: DashboardDeps,
+  label: string,
+  url: string,
+): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (err) {
+    (deps.errlog || deps.log)(label, "response body unreadable; the write landed", {
+      url,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return {};
+  }
+  if (!text) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    (deps.errlog || deps.log)(label, "response body is not JSON; the write landed", {
+      url,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return {};
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {};
+  }
+  return parsed as Record<string, unknown>;
 }
 
 async function postWithRetry(

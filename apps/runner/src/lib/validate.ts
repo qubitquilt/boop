@@ -50,6 +50,10 @@ import type {
 } from "../types.ts";
 import { reviewRange } from "./security.ts";
 import { buildEvidencePack } from "./evidence.ts";
+import {
+  renderPriorVerdict,
+  type RelevanceProvenanceRecord,
+} from "./relevance_provenance.ts";
 import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
 import { clearsThreshold, isDecisionEnabled } from "./decisions/policy.ts";
 import type {
@@ -243,6 +247,11 @@ type ValidateState = {
     // extractor could not build a pack — the validator then judges from
     // the finding text and expert digests, exactly as it did before.
     groundTruth?: string;
+    // BOOP-325: the team's prior verdict on a semantically identical
+    // finding. Absent when the team has never seen this one. It is
+    // CONTEXT, not a verdict the validator must copy: the team may
+    // have been wrong, and the code may have changed since.
+    priorVerdict?: string;
   }>;
   evidence: Record<string, string>;
 };
@@ -251,10 +260,12 @@ function buildValidateState(
   findings: Finding[],
   evidence: Record<string, string>,
   groundTruth: Map<string, string>,
+  provenance: Record<string, RelevanceProvenanceRecord> = {},
 ): ValidateState {
   return {
     findings: findings.slice(0, VALIDATE_MAX_FINDINGS).map((f) => {
       const extracted = groundTruth.get(f.id);
+      const prior = provenance[f.id];
       return {
         id: f.id,
         expert: f.expert,
@@ -265,11 +276,21 @@ function buildValidateState(
         title: f.title,
         body: (f.body || "").slice(0, VALIDATE_MAX_BODY_CHARS),
         ...(extracted ? { groundTruth: extracted } : {}),
+        ...(prior ? { priorVerdict: renderPriorVerdict(prior) } : {}),
       };
     }),
     evidence,
   };
 }
+
+/**
+ * renderPriorVerdict renders the team's prior decision as one line
+ * the validator reads alongside the finding.
+ *
+ * The wording lives in lib/relevance_provenance.ts — that module
+ * owns the record-to-prose job, and a second copy here would let
+ * the two drift.
+ */
 
 /**
  * Three questions per finding, in one request.
@@ -340,7 +361,12 @@ async function llmPass(
   // by a batch the validator never sees.
   const batch = findings.slice(0, VALIDATE_MAX_FINDINGS);
   const groundTruth = await buildEvidencePack(batch, ctx, deps);
-  const state = buildValidateState(batch, evidence, groundTruth);
+  const state = buildValidateState(
+    batch,
+    evidence,
+    groundTruth,
+    ctx.provenanceByFindingId ?? {},
+  );
   if (state.findings.length === 0) return [];
 
   const decide = await resolveDecider(deps, {

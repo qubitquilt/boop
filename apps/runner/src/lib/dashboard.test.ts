@@ -8,6 +8,7 @@ import {
   postLensTelemetry,
   startHeartbeat,
   postPriorFindings,
+  postRunJson,
 } from "./dashboard.ts";
 
 // Captures the last call into a global so individual tests can
@@ -185,6 +186,79 @@ test("postStatus does NOT retry on 202 (run not yet persisted)", async () => {
   const fr = makeFetchRetry([202]);
   await postStatus("done", makeCtx(), { log: () => {}, fetchImpl: fr.fetch });
   assert.equal(fr.calls(), 1, "202 is not retryable — the runner will retry on the next stage");
+});
+
+// --- postRunJson (BOOP-324/325/326) -------------------------------------
+
+test("postRunJson POSTs to the run-scoped URL with the job token", async () => {
+  sent.length = 0;
+  const deps = { log: () => {}, errlog: () => {}, fetchImpl: makeFetchOK() };
+  await postRunJson(makeCtx(), "mined-rules", { rule_body: "x" }, deps);
+  assert.equal(sent.length, 1);
+  assert.equal(
+    sent[0].url,
+    "http://boop-receiver:8080/api/runs/boop-a-b-1-aaaaaaa/mined-rules",
+  );
+  assert.equal(sent[0].init.method, "POST");
+  assert.equal(sent[0].init.headers["X-BOOP-Runner-Token"], "secret");
+  assert.equal(sent[0].init.body, JSON.stringify({ rule_body: "x" }));
+});
+
+test("postRunJson returns the parsed answer of a 2xx", async () => {
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    fetchImpl: async () => ({ status: 201, text: async () => JSON.stringify({ id: 7 }) }),
+  };
+  const out = await postRunJson(makeCtx(), "mined-rules", {}, deps);
+  assert.deepEqual(out, { id: 7 });
+});
+
+test("postRunJson does NOT retry the POST when a 2xx body is not JSON", async () => {
+  // The mined-rules POST is a CREATE. A 2xx means the write
+  // landed; a body that cannot be parsed must not send the POST
+  // again, or the retry writes a second rule.
+  sent.length = 0;
+  let calls = 0;
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    fetchImpl: async (url, init) => {
+      calls++;
+      sent.push({ url, init });
+      return { status: 201, text: async () => "<html>not json</html>" };
+    },
+  };
+  const out = await postRunJson(makeCtx(), "mined-rules", {}, deps);
+  assert.equal(calls, 1, "the POST was sent exactly once");
+  assert.deepEqual(out, {}, "the write landed; there is no answer to read");
+});
+
+test("postRunJson does NOT retry the POST when a 2xx body is empty", async () => {
+  sent.length = 0;
+  let calls = 0;
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    fetchImpl: async (url, init) => {
+      calls++;
+      sent.push({ url, init });
+      return { status: 204, text: async () => "" };
+    },
+  };
+  const out = await postRunJson(makeCtx(), "mined-rules", {}, deps);
+  assert.equal(calls, 1, "the POST was sent exactly once");
+  assert.deepEqual(out, {});
+});
+
+test("postRunJson returns null when the write did not land", async () => {
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    fetchImpl: async () => ({ status: 500, text: async () => "" }),
+  };
+  const out = await postRunJson(makeCtx(), "mined-rules", {}, deps);
+  assert.equal(out, null, "a failed write is null, not an empty object");
 });
 
 test("postStatus surfaces 401 at error level so token-misconfig is visible (EH-007)", async () => {

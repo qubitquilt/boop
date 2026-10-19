@@ -715,6 +715,16 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
           ctx.learningsBlock
             ? [ctx.learningsBlock, ""].join("\n")
             : "",
+          // BOOP-324: rules mined from accepted fixes. The narrator
+          // reports on what the team already decided, so it needs
+          // them as much as the experts do.
+          ctx.minedRulesBlock
+            ? [ctx.minedRulesBlock, ""].join("\n")
+            : "",
+          // BOOP-326: known bug locations in this change.
+          ctx.riskAreasBlock
+            ? [ctx.riskAreasBlock, ""].join("\n")
+            : "",
           ctx.coverageGaps && ctx.coverageGaps.length > 0
             ? [
                 "## Coverage gaps (audit could not cover)",
