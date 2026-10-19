@@ -118,7 +118,9 @@ import { runNarrator as defaultRunNarrator } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
 import {
+  applyIgnoredSignal,
   classifyPriorFindings,
+  fetchAddressedSignal,
   fetchPriorFindings,
   readPriorFindingsFromMetaDir,
   renderPriorFindingsBlock,
@@ -2240,6 +2242,18 @@ export async function priorFindingsSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
+  // BOOP-318: deprioritize finding types this tenant has repeatedly
+  // left unaddressed. The signal is per tenant and fail-soft; a hard
+  // category stays at full severity regardless. Runs on every review,
+  // including the first, because the habit spans PRs.
+  const addressedSignal = await fetchAddressedSignal(ctx, deps);
+  if (addressedSignal.length > 0) {
+    const changed = applyIgnoredSignal(state.findings ?? [], addressedSignal);
+    deps.log("prior-findings", "applied addressed-detection signal", {
+      suppressedLenses: addressedSignal.map((s) => s.lens),
+      deprioritized: changed,
+    });
+  }
   if (ctx.reviewNumber <= 1) {
     // Local-review seeding (2026-09-16 retro, action item 1).
     // Local runs always carry reviewNumber=1 and no dashboard,

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 39
+const currentSchemaVersion = 40
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1035,6 +1035,18 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 39: %w", err)
 		}
 		v = 39
+	}
+	// v40 (BOOP-318) adds the addressed-detection counters to
+	// pr_findings. `addressed_count` / `ignored_count` accumulate the
+	// prior-findings classification's fixed / still-open verdicts per
+	// finding, and `hard_category` marks a finding whose lens, severity,
+	// or text puts it on the never-suppress list. The aggregate query
+	// reads those three columns; no existing row changes meaning.
+	if v < 40 {
+		if err := applyBlock(ctx, db, 40, "migrateV40", migrateV40); err != nil {
+			return fmt.Errorf("migration 40: %w", err)
+		}
+		v = 40
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2731,5 +2743,21 @@ func migrateV39(ctx context.Context, tx *sql.Tx) error {
 		requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
 		PRIMARY KEY (owner, repo, pr_number)
 	)`)
+	return m.migrationError()
+}
+
+// migrateV40 (BOOP-318) adds the addressed-detection counters to
+// pr_findings. A re-review that classifies a finding as fixed bumps
+// addressed_count; still-open bumps ignored_count. The aggregate is per
+// (tenant, lens): a type the team repeatedly leaves unaddressed is
+// deprioritized in later reviews, unless hard_category marks it as
+// security / crash / data-loss. Existing rows start at zero and false —
+// the next classifications fill them in.
+func migrateV40(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v40")
+	m.addColumn("pr_findings", "addressed_count", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("pr_findings", "ignored_count", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("pr_findings", "hard_category", "BOOLEAN NOT NULL DEFAULT false")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_tenant_lens ON pr_findings(tenant_id, lens)`)
 	return m.migrationError()
 }

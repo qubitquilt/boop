@@ -15,7 +15,9 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  applyIgnoredSignal,
   classifyPriorFindings,
+  isHardFinding,
   readPriorFindingsFromMetaDir,
 } from "./prior_findings.ts";
 
@@ -427,4 +429,71 @@ test("readPriorFindingsFromMetaDir: a readable but empty newest ledger wins (no 
     noopLog,
   );
   assert.deepEqual(seeded, []);
+});
+
+// --- BOOP-318: addressed-detection signal ------------------------------
+
+function finding(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "F1",
+    expert: "naming-clarity",
+    severity: "follow-up",
+    title: "rename the field",
+    body: "the name hides the unit",
+    path: "a.ts",
+    line: 4,
+    ...overrides,
+  } as never;
+}
+
+test("applyIgnoredSignal caps a suppressed lens at optional", () => {
+  const findings = [
+    finding({ id: "F1", severity: "blocking" }),
+    finding({ id: "F2", severity: "follow-up" }),
+    finding({ id: "F3", severity: "info" }),
+  ];
+  const changed = applyIgnoredSignal(findings as never, [
+    { lens: "naming-clarity", addressed: 0, ignored: 4 },
+  ]);
+  // blocking is a hard category and stays blocking; only the
+  // follow-up is capped.
+  assert.equal(changed, 1);
+  assert.equal(findings[0].severity, "blocking");
+  assert.equal(findings[1].severity, "optional");
+  assert.equal(findings[2].severity, "info");
+});
+
+test("applyIgnoredSignal never touches a hard category", () => {
+  const findings = [
+    finding({ id: "F1", expert: "security", severity: "follow-up", title: "x", body: "x" }),
+    finding({ id: "F2", severity: "follow-up", title: "leaks memory", body: "a memory leak" }),
+  ];
+  const changed = applyIgnoredSignal(findings as never, [
+    { lens: "security", addressed: 0, ignored: 20 },
+    { lens: "naming-clarity", addressed: 0, ignored: 20 },
+  ]);
+  assert.equal(changed, 0);
+  assert.equal(findings[0].severity, "follow-up");
+  assert.equal(findings[1].severity, "follow-up");
+});
+
+test("applyIgnoredSignal ignores other lenses and explicit non-suppression", () => {
+  const findings = [
+    finding({ id: "F1", expert: "magic-values", severity: "follow-up" }),
+    finding({ id: "F2", expert: "naming-clarity", severity: "follow-up" }),
+  ];
+  const changed = applyIgnoredSignal(findings as never, [
+    { lens: "naming-clarity", addressed: 4, ignored: 1, suppressed: false },
+  ]);
+  assert.equal(changed, 0);
+  assert.equal(findings[0].severity, "follow-up");
+  assert.equal(findings[1].severity, "follow-up");
+});
+
+test("isHardFinding mirrors the receiver's never-suppress list", () => {
+  assert.equal(isHardFinding(finding({ expert: "unhandled-failures" })), true);
+  assert.equal(isHardFinding(finding({ severity: "blocking" })), true);
+  assert.equal(isHardFinding(finding({ title: "nil pointer deref" })), true);
+  assert.equal(isHardFinding(finding({ body: "this can panic" })), true);
+  assert.equal(isHardFinding(finding()), false);
 });

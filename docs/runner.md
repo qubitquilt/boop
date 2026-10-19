@@ -224,6 +224,23 @@ Three pieces shape the multi-expert dispatch:
   crashed run leaves exactly one dangling row as evidence
   instead of a silent gap.
 
+- **Addressed detection (BOOP-318)** — before classifying, the
+  `prior-findings` stage reads
+  `GET /api/runs/{job}/addressed-signal`. The receiver aggregates
+  each `pr_findings` row's `addressed_count` / `ignored_count`
+  per `(tenant, lens)`: a lens with at least three ignored
+  verdicts and more ignores than resolves is "repeatedly left
+  unaddressed" for that tenant. New findings from a suppressed
+  lens are capped at `optional`; hard categories (a blocking
+  severity, the security / unhandled-failure / recovery /
+  cancellation / silent-fallback lenses, or security, memory,
+  nil-pointer, panic, and data-loss vocabulary) are never
+  touched. The signal is tenant-scoped and fail-soft: an old
+  receiver (404), a dashboard-less local run, or any error
+  yields an empty list and changes nothing. The receiver's
+  `store.IsHardFindingCategory` and the runner's `isHardFinding`
+  are mirrored lists; change them together.
+
 ### Deterministic file selection (BOOP-297)
 
 The `select` sub-stage decides, per changed file, whether the review

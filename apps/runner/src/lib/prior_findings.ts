@@ -57,6 +57,93 @@ export type PriorFindingsSummary = {
   notVerifiable: number;
 };
 
+// BOOP-318: one lens's addressed/ignored rollup, as the receiver
+// aggregates it for the run's tenant. `suppressed` means "repeatedly
+// left unaddressed"; the runner deprioritizes new findings from that
+// lens unless they are hard categories.
+export type FindingTypeSignal = {
+  lens: string;
+  addressed: number;
+  ignored: number;
+  suppressed?: boolean;
+};
+
+// Mirrors store.IsHardFindingCategory in the receiver. The two lists
+// must agree: a type the receiver marks hard is a type the runner must
+// not downgrade even if an older receiver still sends a suppression row
+// for it. Keep the text regex conservative — false negatives are
+// cheaper than hiding a real bug.
+export const NEVER_SUPPRESS_LENSES = new Set([
+  "security",
+  "unhandled-failures",
+  "error-categorization",
+  "recovery-resilience",
+  "threading-cancellation",
+  "silent-fallbacks",
+]);
+
+const HARD_FINDING_TEXT =
+  /\b(security|vulnerab\w*|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)\b/i;
+
+export function isHardFinding(f: Pick<Finding, "expert" | "severity" | "title" | "body">): boolean {
+  if (String(f.severity).toLowerCase() === "blocking") return true;
+  if (NEVER_SUPPRESS_LENSES.has(String(f.expert ?? "").toLowerCase().trim())) {
+    return true;
+  }
+  return HARD_FINDING_TEXT.test(`${f.title ?? ""} ${f.body ?? ""}`);
+}
+
+// fetchAddressedSignal reads the tenant's repeatedly-ignored lenses.
+// Empty on a first review with no dashboard, an old receiver (404), or
+// any error: the signal is a preference, never a gate.
+export async function fetchAddressedSignal(
+  ctx: Ctx,
+  deps: Deps,
+): Promise<FindingTypeSignal[]> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return [];
+  const parsed = await fetchRunJson<{ suppressed?: FindingTypeSignal[] }>(
+    ctx,
+    "addressed-signal",
+    {},
+    deps,
+    "addressed-signal",
+  );
+  const rows = Array.isArray(parsed.suppressed) ? parsed.suppressed : [];
+  return rows.filter(
+    (r): r is FindingTypeSignal =>
+      !!r && typeof r.lens === "string" && r.lens.trim() !== "",
+  );
+}
+
+// applyIgnoredSignal deprioritizes new findings from a lens the tenant
+// has repeatedly left unaddressed. "Deprioritized" is a cap at
+// `optional`: a blocking or follow-up finding from that lens is still
+// reported, just below the merge signal. Hard categories are untouched.
+// Returns the number of findings changed.
+export function applyIgnoredSignal(
+  findings: Finding[],
+  signals: FindingTypeSignal[],
+): number {
+  if (!Array.isArray(findings) || findings.length === 0) return 0;
+  const suppressed = new Set(
+    (signals ?? [])
+      .filter((s) => s && s.suppressed !== false && typeof s.lens === "string")
+      .map((s) => s.lens.toLowerCase()),
+  );
+  if (suppressed.size === 0) return 0;
+  let changed = 0;
+  for (const f of findings) {
+    const lens = String(f.expert ?? "").toLowerCase().trim();
+    if (!suppressed.has(lens)) continue;
+    if (isHardFinding(f)) continue;
+    if (f.severity === "blocking" || f.severity === "follow-up") {
+      f.severity = "optional";
+      changed += 1;
+    }
+  }
+  return changed;
+}
+
 // PriorFindingInput is the slice of the prior finding
 // the classifier needs. The receiver's prior-findings
 // endpoint returns rows shaped this way; the runner
