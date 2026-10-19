@@ -26,6 +26,10 @@ const ctx = {
   dashboardUrl: "http://receiver:8080",
   dashboardToken: "runner-token",
   jobName: "boop-acme-boop-7-abc1234",
+  prOwner: "qubitquilt",
+  prRepo: "boop",
+  prNumber: 42,
+  prHeadSha: "0123456789abcdef0123456789abcdef01234567",
 } as unknown as Ctx;
 
 type Call = { url: string; method: string; body?: string; headers?: Record<string, string> };
@@ -181,4 +185,33 @@ test("persistDurableStageState gives up on a rejected token", async () => {
 test("stageKey addresses a macro stage by its id and a sub-stage by macro/stage", () => {
   assert.equal(stageKey("", "handshake"), "handshake");
   assert.equal(stageKey("sniff", "classify"), "sniff/classify");
+});
+
+test("persistDurableStageState does not count a 202 as a committed write", async () => {
+  // The receiver answers 202 when the run row is not persisted yet
+  // and the runner should retry. Counting that as a write would tell
+  // the runner the store is holding the state when it is not.
+  const { deps, calls } = depsWith(() => ({ status: 202 }));
+
+  const ok = await persistDurableStageState(ctx, deps, {
+    passed: ["handshake"],
+    sub: {},
+  });
+
+  assert.equal(ok, false, "a 202 is not a committed write");
+  assert.ok(calls.length > 1, `calls = ${calls.length}, want the 202 to be retried`);
+});
+
+test("the durable state is addressed with the shared run URL", async () => {
+  // An unset BOOP_JOB_NAME must not address a different run than the
+  // other receiver calls: runUrl falls back to the derived id.
+  const { deps, calls } = depsWith(() => ({ status: 200, body: JSON.stringify({ state: [] }) }));
+  const bare = { ...ctx, jobName: null } as unknown as Ctx;
+
+  await fetchDurableStageState(bare, deps);
+
+  assert.equal(
+    calls[0]?.url,
+    "http://receiver:8080/api/runs/qubitquilt-boop-42-0123456/stage-state",
+  );
 });

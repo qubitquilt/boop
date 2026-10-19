@@ -1818,3 +1818,48 @@ test("run: a passed stage is written to the durable store (BOOP-370)", async () 
     "the status comment must keep carrying the state marker",
   );
 });
+
+test("run: a durable write that does not land sends the next pod back to the comment (BOOP-370)", async () => {
+  // The durable store is the source of truth while it answers. A
+  // write that did not land means the store is not holding the
+  // state, so the comment becomes the source of truth again — a pod
+  // that dies then resumes from the mirror instead of repeating
+  // every stage.
+  const octokit = statefulOctokit({ seedPassed: ["handshake", "fetch"] });
+  const calls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      calls.push({ url: String(url), method });
+      if (String(url).includes("/stage-state")) {
+        // The store answers, but the write never lands.
+        if (method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ run_id: "x", state: [] }),
+            text: async () => JSON.stringify({ run_id: "x", state: [] }),
+          };
+        }
+        return { ok: false, status: 500, json: async () => ({}), text: async () => "" };
+      }
+      if (String(url).includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  // The comment was read: the durable store answered with an empty
+  // state, but its write did not land, so the mirror is the source
+  // of truth.
+  assert.ok(
+    octokit.calls.getComment.length > 0,
+    "a durable write that did not land must send the runner back to the comment",
+  );
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /already passed/);
+});
