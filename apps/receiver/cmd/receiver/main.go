@@ -828,11 +828,15 @@ func main() {
 	// (checkJobToken inside), NOT the admin gate — the
 	// runner has no session (READ THE UNDERSCORE below).
 	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
+	// BOOP-318: the tenant's repeatedly-ignored finding types, read by
+	// the runner once per review to deprioritize them. Same job-token
+	// gate as every other runner read.
+	mux.HandleFunc("GET /api/runs/{id}/addressed-signal", enforceJSONAccept(h.AddressedSignal))
 	// BOOP-124: the PR's latest structured summary, as the narrate
 	// stage's prior context — the production replacement for the
 	// local prMetaDir narrative loop.
 	mux.HandleFunc("GET /api/runs/{id}/prior_summary", enforceJSONAccept(h.PriorSummaryGet))
-mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearningsGet))
+	mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearningsGet))
 	mux.HandleFunc("POST /api/runs/{id}/learnings", h.RepoLearningsPost)
 	// BOOP-144 sweep: the per-run reads of the findings
 	// family carry cross-tenant data with no caller outside
@@ -1082,6 +1086,7 @@ mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearnings
 //     plaintext never lands on disk.
 //   - Idempotent on re-run: an existing tenant is updated
 //     in place if the encrypted secret differs.
+//
 // seedGlobalFixtures seeds the fixtures that do not depend on a
 // tenant: the platform personas, the skills catalog, and the
 // per-PR-type expert pools. It runs unconditionally at boot —

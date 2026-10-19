@@ -125,6 +125,7 @@ place.
 | Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). **Platform-admin gated since BOOP-144** (session + `platform_admin` claim) — these URLs are aliases of the BOOP-132 admin surface's auth model. |
 | Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/stats` (BOOP-134: the end-of-run analysis-conditions report), `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
 | Repo learnings (BOOP-299) | GET/POST | `/api/runs/{id}/learnings` | The repo-scoped knowledge document (`repo_learnings`). One path, two methods — unlike `prior-findings` / `prior_findings` there is no underscore trap here. The `(tenant, owner, repo)` key is derived from the **run row**, not the body: the runner has no tenant id to send, and the job token already proves which run is speaking. GET 404s when the repo has no document yet (the normal state of a repo's first review). POST takes `{body, base_revision}`; an unknown field is 400, a body over 1 MiB is **413** (not "bad json" — it is well-formed), and a stale `base_revision` is 409 so a concurrent run's curation wins rather than being overwritten. An empty `body` is a legitimate write. |
+| Addressed signal (BOOP-318) | GET | `/api/runs/{id}/addressed-signal` | The tenant's repeatedly-ignored finding types, derived from the run row's tenant and the `pr_findings` counters. `{"suppressed":[{lens,addressed,ignored,suppressed}]}`; empty for a legacy run with no tenant. Job-token gated. The aggregate excludes hard categories and `blocking` severity, requires at least three ignores, and is scoped to one tenant. |
 | Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. **Platform-admin gated since BOOP-144** (session + `platform_admin` claim); both URLs are aliases of `/api/admin/runs/{id}/rerun[-preview]`. The legacy aliases keep the plain-text not-terminal 409 (the wire shape callers built against); the admin pair speaks the JSON `{reason, status}` conflict. The legacy `RUNNER_TOKEN` gate is gone. |
 
 Note: the `/api/admin/` prefix spans one auth model —
@@ -283,18 +284,37 @@ its `BOOP_DASHBOARD_TOKEN` receiver env are gone — the old
 dashboard* file names in `internal/webhook/` are now
 `jobtoken.go` / `runs_get.go` / `runs_post.go` / `loops.go`.
 
-| Endpoint                        | Purpose                                                                                                                                                                                                                                                                      |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/installations`        | One row per App installation: `id`, `account_login`, `account_type`, `repository_selection`, `installed_at`. Cached for 5 min; refreshed by a background poller so the GET is a cheap table read.                                                                            |
-| `GET /api/runs`                 | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `started_at`. Each row carries its telemetry (if recorded) inline so the runs page is a single fetch. |
-| `GET /api/runs/{id}`            | Single run by id. Returns the same `RunWithTelemetry` shape as each row in the list endpoint. 404 if the run does not exist.                                                                                                                                                 |
-| `GET /api/stats`                | Aggregations: `summary` (totals + p50/p95 duration + unique repos/installs), `buckets` (time series, day/hour/week), `by_repo` (leaderboard, top 50 by run count), `by_model` (cost + token breakdown). Query: `from`, `to`, `bucket`.                                       |
-| `POST /api/runs/{id}/telemetry` | Body: `{model, provider, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, step_count}`. Idempotent (REPLACE on conflict). 404 if the run does not exist.                                                                      |
-| `POST /api/runs/{id}/status`    | Body: `{stage: "running"                                                                                                                                                                                                                                                     | "succeeded" | "done" | "failed", ended_at?, duration_ms?, error?}`. 202 (not 404) if the run does not exist yet — the runner will retry on the next stage transition. |
+| Endpoint                        | Purpose                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/installations`        | One row per App installation: `id`, `account_login`, `account_type`, `repository_selection`, `installed_at`. Cached for 5 min; refreshed by a background poller so the GET is a cheap table read.                                                                                                                                                                     |
+| `GET /api/runs`                 | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `started_at`. Each row carries its telemetry (if recorded) inline so the runs page is a single fetch.                                                                                          |
+| `GET /api/runs/{id}`            | Single run by id. Returns the same `RunWithTelemetry` shape as each row in the list endpoint. 404 if the run does not exist.                                                                                                                                                                                                                                          |
+| `GET /api/stats`                | Aggregations: `summary` (totals + p50/p95 duration + unique repos/installs), `buckets` (time series, day/hour/week), `by_repo` (leaderboard, top 50 by run count), `by_model` (cost + token breakdown). Query: `from`, `to`, `bucket`.                                                                                                                                |
+| `POST /api/runs/{id}/telemetry` | Body: `{model, provider, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, step_count}`. Idempotent (REPLACE on conflict). 404 if the run does not exist.                                                                                                                                                               |
+| `POST /api/runs/{id}/status`    | Body: `{stage: "running" \| "succeeded" \| "done" \| "failed", ended_at?, duration_ms?, error?, latest_head_sha?}`. 202 (not 404) if the run does not exist yet — the runner will retry on the next stage transition. `latest_head_sha` is the BOOP-303 mid-run signal: on a terminal stage it records one coalesced follow-up when the PR head moved after checkout. |
 
 The data layer is enabled when `DB_PATH` is set and the file
 opens cleanly. When disabled, the new endpoints return 503; the
 webhook path and `/api/reviews` are unaffected.
+
+### Coalesced mid-run pushes (BOOP-303)
+
+`pr_pending_reviews` holds one row per PR: the newest head SHA that
+arrived while a review was in flight. A plain `synchronize` with no
+active Job submits a normal review; with an active Job it records the
+new head and acks `accepted` (`coalesced`) instead of starting a second
+Job. The runner's terminal status can add the same signal through
+`latest_head_sha`, so a missed webhook or a push after the receiver's
+active check is still covered.
+
+The terminal path — `RecordStatus` and the K8s reconciler — calls
+`dispatchPendingReview` once per tick. It is idempotent: it skips when
+the pending SHA is the run's own head, when a Job for that SHA is
+already active or succeeded, and its delete is guarded on the SHA it
+read so a newer push survives. A refused policy (allowlist, tenant
+mismatch) drops the row with a warning; a rate-limited submit keeps it
+for a later tick. Delivery-ID dedup is untouched — the follow-up is a
+new Job, not a replay.
 
 ## Configuration
 

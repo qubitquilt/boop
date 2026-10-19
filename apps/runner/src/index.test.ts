@@ -101,6 +101,7 @@ function fakeOctokit(handlers = {}) {
     listComments: [],
     createReviewComment: [],
     listReviewComments: [],
+    pullsGet: [],
   };
   return {
     calls,
@@ -147,6 +148,14 @@ function fakeOctokit(handlers = {}) {
           calls.listReviewComments.push(args);
           if (handlers.listReviewComments) return handlers.listReviewComments(args);
           return { data: [] };
+        },
+        // BOOP-303: fetchCurrentPRHead reads the PR's current head at
+        // the end of a run. The default has no `sha`, so the helper
+        // returns null and no latest_head_sha rides the status POST.
+        get: async (args) => {
+          calls.pullsGet.push(args);
+          if (handlers.pullsGet) return handlers.pullsGet(args);
+          return { data: { head: { ref: "feat" } } };
         },
       },
     },
@@ -724,6 +733,7 @@ function statefulOctokit({
     listComments: [],
     createReviewComment: [],
     listReviewComments: [],
+    pullsGet: [],
   };
   const STATUS_COMMENT_ID = 111;
   let body =
@@ -791,6 +801,10 @@ function statefulOctokit({
         listReviewComments: async (args) => {
           calls.listReviewComments.push(args);
           return { data: reviewComments };
+        },
+        get: async (args) => {
+          calls.pullsGet.push(args);
+          return { data: { head: { ref: "feat" } } };
         },
       },
     },
@@ -1314,6 +1328,47 @@ test("run: parseFailed (summary empty) posts telemetry + lens_telemetry (QUB-131
   );
   assert.ok(failedStatus, "expected dashboard status=failed post");
   assert.match(JSON.parse(failedStatus.opts.body).error, /summary parse failed/);
+});
+
+test("run: parseFailed still carries the moved head (BOOP-303)", async () => {
+  const fetch = recordingFetch();
+  const moved = "ddddddd444444444444444444444444444444444";
+  const overrides = standardOverrides({
+    fetchImpl: fetch,
+    makeOctokit: () =>
+      fakeOctokit({
+        pullsGet: async () => ({ data: { head: { ref: "feat", sha: moved } } }),
+      }),
+    runNarrator: async () => parseFailedReview(),
+  });
+  await run(dashboardEnv(), overrides);
+  const failed = fetch.calls.find(
+    (c) => c.url.includes("/status") && JSON.parse(c.opts.body).stage === "failed",
+  );
+  assert.ok(failed);
+  assert.equal(JSON.parse(failed.opts.body).latest_head_sha, moved);
+});
+
+test("run: terminal status carries latest_head_sha when the PR moved (BOOP-303)", async () => {
+  const fetch = recordingFetch();
+  const moved = "ccccccc333333333333333333333333333333333";
+  const overrides = standardOverrides({
+    fetchImpl: fetch,
+    makeOctokit: () =>
+      fakeOctokit({
+        pullsGet: async () => ({ data: { head: { ref: "feat", sha: moved } } }),
+      }),
+    runNarrator: async () => fakeReview(),
+  });
+  await run(dashboardEnv(), overrides);
+  const statusPosts = fetch.calls.filter((c) => c.url.includes("/status"));
+  const done = statusPosts.find((c) => JSON.parse(c.opts.body).stage === "done");
+  assert.ok(done, "expected a terminal done status POST");
+  assert.equal(
+    JSON.parse(done.opts.body).latest_head_sha,
+    moved,
+    "the terminal POST must carry the head that moved after checkout",
+  );
 });
 
 test("run: parseFailed without telemetry is a no-op for the telemetry POST (QUB-131)", async () => {

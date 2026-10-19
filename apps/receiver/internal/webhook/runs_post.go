@@ -148,6 +148,11 @@ type statusRequest struct {
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	DurationMS *int64     `json:"duration_ms,omitempty"`
 	Error      string     `json:"error,omitempty"`
+	// BOOP-303: the PR's head at the end of the run, when it differs
+	// from the SHA this run checked out. The receiver records it as a
+	// pending coalesced review so a push that arrived mid-run (or whose
+	// webhook was missed) is reviewed next.
+	LatestHeadSHA string `json:"latest_head_sha,omitempty"`
 }
 
 // RecordStatus handles POST /api/runs/:id/status. The runner
@@ -216,6 +221,12 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 	// transition); only the terminal outcomes increment.
 	if st == store.StatusSucceeded || st == store.StatusFailed {
 		h.CounterAccess().IncRun("orchestrator", string(st))
+		// BOOP-303: fold the runner's end-of-run head observation into
+		// the pending row, then try the follow-up. Both steps are
+		// best-effort; the reconciler retries a pending row until it is
+		// dispatched or deliberately refused.
+		h.recordPendingHead(r.Context(), id, body.LatestHeadSHA)
+		h.dispatchPendingReview(r.Context(), id)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

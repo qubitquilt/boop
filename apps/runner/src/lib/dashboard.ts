@@ -76,11 +76,19 @@ export async function postStatus(
   ctx: Ctx,
   deps: DashboardDeps,
   reason?: string,
+  latestHeadSha?: string,
 ): Promise<void> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
   const url = runUrl(ctx, "status");
-  const payload: { stage: string; error?: string } = { stage };
+  const payload: { stage: string; error?: string; latest_head_sha?: string } = { stage };
   if (reason) payload.error = reason;
+  // BOOP-303: a terminal POST names the PR's head at the end of the
+  // run when it moved after checkout. The receiver turns it into one
+  // coalesced follow-up. Omitted on every non-terminal stage and when
+  // the head did not move, so the common payload is unchanged.
+  if (latestHeadSha && latestHeadSha !== ctx.prHeadSha) {
+    payload.latest_head_sha = latestHeadSha;
+  }
   const body = JSON.stringify(payload);
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }

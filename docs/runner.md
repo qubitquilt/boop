@@ -65,6 +65,13 @@ post-processed delta drops the synthetic commit headers and Metadata
 block and keeps file/hunk headers plus changed lines, capped at
 `REVIEW_DELTA_MAX_CHARS` (60k).
 
+At the end of a run the runner reads the PR's current head once
+(`fetchCurrentPRHead`) and passes it as `latest_head_sha` on the
+terminal status POST when it differs from `PR_HEAD_SHA` (BOOP-303).
+That is the inline signal the receiver coalesces into one follow-up
+review; a failed read is an observation, not a review failure. The
+webhook path records the same signal from a mid-run `synchronize`.
+
 `select` (BOOP-297) is the deterministic file-selection gate; it
 runs before any LLM call, so a vendored bundle or a lockfile never
 reaches a model. See [Deterministic file selection](#deterministic-file-selection-boop-297).
@@ -216,6 +223,25 @@ Three pieces shape the multi-expert dispatch:
   `expertsCompleted`/`expertsFailed` on the final row), so a
   crashed run leaves exactly one dangling row as evidence
   instead of a silent gap.
+
+- **Addressed detection (BOOP-318)** — before classifying, the
+  `prior-findings` stage reads
+  `GET /api/runs/{job}/addressed-signal`. The receiver aggregates
+  each `pr_findings` row's `addressed_count` / `ignored_count`
+  per `(tenant, lens)`: a lens with at least three ignored
+  verdicts and more ignores than resolves is "repeatedly left
+  unaddressed" for that tenant. New findings from a suppressed
+  lens are capped at `optional`; hard categories (a blocking
+  severity, the security / unhandled-failure / recovery /
+  cancellation / silent-fallback lenses, or security, memory,
+  nil-pointer, panic, and data-loss vocabulary) are never
+  touched. The signal is tenant-scoped and fail-soft: an old
+  receiver (404), a dashboard-less local run, or any error
+  yields an empty list and changes nothing. Meta-review and the
+  adversary pass can merge or re-raise a finding, so the narrate
+  stage re-applies the cap before the findings are fixed. The
+  receiver's `store.IsHardFindingCategory` and the runner's
+  `isHardFinding` are mirrored lists; change them together.
 
 ### Deterministic file selection (BOOP-297)
 

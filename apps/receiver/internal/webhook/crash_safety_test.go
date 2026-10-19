@@ -82,6 +82,9 @@ type recordingOpts struct {
 	senderLogin  string // for issue_comment AppBotLogin / sender matching
 	priorReviews int
 	commentID    int64
+	// BOOP-303: make the current-head read fail so the fallback path
+	// is testable.
+	pullsErr bool
 }
 
 func newRecordingHandler(opts recordingOpts) *recordingRoundTripper {
@@ -93,6 +96,9 @@ func newRecordingHandler(opts recordingOpts) *recordingRoundTripper {
 		case req.URL.Path == fmt.Sprintf("/app/installations/%d/access_tokens", 12345):
 			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
 		case req.URL.Path == fmt.Sprintf("/repos/%s/%s/pulls/%d", opts.prOwner, opts.prRepo, opts.prNumber):
+			if opts.pullsErr {
+				return jsonResp(500, `{"message":"boom"}`), nil
+			}
 			return jsonResp(200, fmt.Sprintf(`{
 				"number": %d,
 				"head": {"sha": %q},

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 38
+const currentSchemaVersion = 40
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1023,6 +1023,30 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 38: %w", err)
 		}
 		v = 38
+	}
+	// v39 (BOOP-303) adds pr_pending_reviews: the coalesced mid-run
+	// push. A synchronize that arrives while a review Job is active
+	// records the newest head SHA here instead of starting a second
+	// Job; the terminal path consumes it once, after the in-flight
+	// run exits. One row per PR, so a burst of pushes collapses to
+	// the last SHA. See the v39 block below.
+	if v < 39 {
+		if err := applyBlock(ctx, db, 39, "migrateV39", migrateV39); err != nil {
+			return fmt.Errorf("migration 39: %w", err)
+		}
+		v = 39
+	}
+	// v40 (BOOP-318) adds the addressed-detection counters to
+	// pr_findings. `addressed_count` / `ignored_count` accumulate the
+	// prior-findings classification's fixed / still-open verdicts per
+	// finding, and `hard_category` marks a finding whose lens, severity,
+	// or text puts it on the never-suppress list. The aggregate query
+	// reads those three columns; no existing row changes meaning.
+	if v < 40 {
+		if err := applyBlock(ctx, db, 40, "migrateV40", migrateV40); err != nil {
+			return fmt.Errorf("migration 40: %w", err)
+		}
+		v = 40
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2696,4 +2720,68 @@ func migrateV38(ctx context.Context, tx *sql.Tx) error {
 	m.addColumn("findings", "adversary_verdict", "TEXT")
 	m.addColumn("findings", "adversary_reason", "TEXT")
 	return m.migrationError()
+}
+
+// migrateV39 (BOOP-303) adds pr_pending_reviews: the coalesced
+// mid-run push. The receiver records the NEWEST head SHA for a PR
+// while a review Job is still active, then dispatches exactly one
+// follow-up after that Job exits. The PK is (owner, repo, pr_number)
+// rather than the Job name because a burst of pushes is one pending
+// review, not a queue. tenant_id is provenance for the follow-up
+// submit; installation_id is needed to mint the Job env without a
+// second webhook delivery.
+func migrateV39(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v39")
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_pending_reviews (
+		tenant_id       TEXT NOT NULL DEFAULT '',
+		owner           TEXT NOT NULL,
+		repo            TEXT NOT NULL,
+		pr_number       BIGINT NOT NULL,
+		head_sha        TEXT NOT NULL,
+		base_ref        TEXT NOT NULL,
+		installation_id BIGINT NOT NULL,
+		requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (owner, repo, pr_number)
+	)`)
+	return m.migrationError()
+}
+
+// migrateV40 (BOOP-318) adds the addressed-detection counters to
+// pr_findings. A re-review that classifies a finding as fixed bumps
+// addressed_count; still-open bumps ignored_count. The aggregate is per
+// (tenant, lens): a type the team repeatedly leaves unaddressed is
+// deprioritized in later reviews, unless hard_category marks it as
+// security / crash / data-loss. Existing rows start at zero; the
+// migration backfills hard_category for rows the current predicate
+// already recognizes, and the next classifications fill the counters.
+func migrateV40(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v40")
+	m.addColumn("pr_findings", "addressed_count", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("pr_findings", "ignored_count", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("pr_findings", "hard_category", "BOOLEAN NOT NULL DEFAULT false")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_tenant_lens ON pr_findings(tenant_id, lens)`)
+	if err := m.migrationError(); err != nil {
+		return err
+	}
+	// Backfill legacy rows. The column defaults to false, so without
+	// this pass a security row that predates BOOP-318 would start
+	// feeding the suppression aggregate. The predicate is the SQL
+	// snapshot of IsHardFindingCategory at the moment this migration
+	// landed; later predicate changes apply to new rows through the
+	// upsert, and the conflict clause never rescinds a true.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE pr_findings SET hard_category = true
+		WHERE hard_category = false AND (
+			LOWER(severity) = 'blocking'
+			OR LOWER(lens) IN (
+				'security', 'unhandled-failures', 'error-categorization',
+				'recovery-resilience', 'threading-cancellation', 'silent-fallbacks'
+			)
+			OR headline ~* '(security|vulnerab|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)'
+			OR rationale ~* '(security|vulnerab|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)'
+		)
+	`); err != nil {
+		return fmt.Errorf("migration v40: backfill hard_category: %w", err)
+	}
+	return nil
 }
