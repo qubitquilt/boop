@@ -578,7 +578,9 @@ test("generateWalkthrough drops unresolved file pointers (BOOP-327)", async () =
     fs: {
       readFile: async (p: string) => {
         if (p === "/work/repo/src/lib/real.ts") return "export {};";
-        throw new Error(`ENOENT: ${p}`);
+        const e = new Error(`ENOENT: ${p}`) as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
       },
     },
     log: () => {},
@@ -586,4 +588,32 @@ test("generateWalkthrough drops unresolved file pointers (BOOP-327)", async () =
   const out = await generateWalkthrough(baseCtx, deps);
   assert.match(out.walkthrough, /real\.ts/);
   assert.doesNotMatch(out.walkthrough, /hallucinated/);
+});
+
+test("generateWalkthrough never falls back to all-hallucinated raw text (BOOP-327)", async () => {
+  const { fn } = recordingCallOpenRouter([
+    {
+      text: "# Walkthrough\n- `src/lib/hallucinated.ts` invents a parser.",
+    },
+  ]);
+  const deps = {
+    ...makeDeps(fn),
+    paths: { repoDir: "/work/repo", configSrc: "/fake/config" },
+    fs: {
+      stat: async () => {
+        const e = new Error("ENOENT") as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      },
+      readFile: async () => {
+        const e = new Error("ENOENT") as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      },
+    },
+    log: () => {},
+  };
+  const out = await generateWalkthrough(baseCtx, deps);
+  assert.doesNotMatch(out.walkthrough, /hallucinated/);
+  assert.match(out.walkthrough, /walkthrough unavailable/);
 });

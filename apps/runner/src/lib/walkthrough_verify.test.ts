@@ -17,11 +17,19 @@ function fakeFs(existing: string[]) {
   const set = new Set(existing);
   return {
     stat: async (p: string) => {
-      if (!set.has(p)) throw new Error(`ENOENT: ${p}`);
+      if (!set.has(p)) {
+        const e = new Error(`ENOENT: ${p}`) as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      }
       return { mtimeMs: 0, size: 1 };
     },
     readFile: async (p: string) => {
-      if (!set.has(p)) throw new Error(`ENOENT: ${p}`);
+      if (!set.has(p)) {
+        const e = new Error(`ENOENT: ${p}`) as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      }
       return "x";
     },
   };
@@ -72,21 +80,34 @@ test("a traversal-shaped reference is invalid", async () => {
   assert.equal(out.walkthrough, "");
 });
 
-test("verification is fail-open", async () => {
+test("a non-ENOENT stat failure keeps the reference (fail-open)", async () => {
   const text = "- `src/a.ts` changed.";
   const out = await verifyWalkthroughReferences(
     text,
     "/work/repo",
     {
       stat: async () => {
-        throw new Error("boom");
+        throw new Error("EACCES");
       },
     },
   );
-  // A stat failure is read as "does not resolve" (the file is not
-  // verifiably present), not as an exception. The fail-open rule
-  // covers the outer error path: no repo or no fs keeps the text.
-  assert.deepEqual(out.invalid, ["src/a.ts"]);
+  assert.deepEqual(out.invalid, []);
+  assert.equal(out.walkthrough, text);
   const untouched = await verifyWalkthroughReferences(text, null, null);
   assert.equal(untouched.walkthrough, text);
+});
+
+test("one invalid bare name does not drop a line citing a valid path", async () => {
+  const text = [
+    "- `docs/README.md` is the map.",
+    "- `README.md` is the root note.",
+  ].join("\n");
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs(["/work/repo/docs/README.md"]),
+  );
+  assert.match(out.walkthrough, /docs\/README\.md/);
+  assert.doesNotMatch(out.walkthrough, /- `README\.md`/);
+  assert.deepEqual(out.invalid, ["README.md"]);
 });

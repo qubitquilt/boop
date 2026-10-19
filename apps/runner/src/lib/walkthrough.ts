@@ -229,7 +229,22 @@ export async function generateWalkthrough(
     deps.fs,
     deps.log,
   );
-  const walkthrough = verified.walkthrough || rawWalkthrough;
+  // BOOP-327: if verification dropped every line, do NOT fall back to
+  // the raw text — that is the unfiltered walkthrough this step exists
+  // to reject. Use the placeholder so the experts read the diff
+  // directly. Fail-open (a verification error) returns the original
+  // text with an empty invalid list and still passes through here.
+  const usableText = verified.walkthrough
+    .replace(/^#{1,6}\s.*$/gm, "")
+    .trim();
+  const walkthrough =
+    verified.invalid.length > 0
+      ? usableText.length > 0
+        ? verified.walkthrough
+        : PLACEHOLDER_WALKTHROUGH
+      : verified.walkthrough.trim().length > 0
+        ? verified.walkthrough
+        : rawWalkthrough;
   if (!walkthrough) {
     deps.log?.("walkthrough", "empty response; using placeholder");
     return {

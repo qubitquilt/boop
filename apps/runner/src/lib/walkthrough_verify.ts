@@ -49,7 +49,7 @@ const BACKTICK_RE = /`([^`\n]+)`/g;
 export function extractReferenceCandidates(text: string): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
-  const add = (raw: string, allowBare = false): void => {
+  const add = (raw: string, allowFilename = false): void => {
     const token = raw.trim().replace(/^\.\//, "");
     if (!token || token.includes(" ") || token.includes("\0")) return;
     // Ranges, URLs, and line suffixes are not paths.
@@ -58,9 +58,9 @@ export function extractReferenceCandidates(text: string): string[] {
     const withoutFragment = token.replace(/[#:]\d+(?:-\d+)?$/, "");
     if (!FILE_EXT_RE.test(withoutFragment)) return;
     // A bare filename is ambiguous (could be prose); require a
-    // directory segment unless the token was backticked. Callers use
-    // the backtick form for file names; bare tokens must be paths.
-    if (!allowBare && !withoutFragment.includes("/")) return;
+    // directory segment unless the token was a backticked filename.
+    // Bare (non-backticked) tokens must be paths.
+    if (!allowFilename && !withoutFragment.includes("/")) return;
     if (seen.has(withoutFragment)) return;
     seen.add(withoutFragment);
     found.push(withoutFragment);
@@ -79,23 +79,36 @@ export function extractReferenceCandidates(text: string): string[] {
   return found;
 }
 
-async function pathExists(
+type PathState = "present" | "missing" | "unknown";
+
+async function pathState(
   fs: Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>,
   repoDir: string,
   rel: string,
-): Promise<boolean> {
+  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<PathState> {
   const abs = path.resolve(repoDir, rel);
   const root = repoDir.endsWith(path.sep) ? repoDir : repoDir + path.sep;
-  if (abs !== repoDir && !abs.startsWith(root)) return false;
+  // A traversal-shaped reference is definitively not a repo file.
+  if (abs !== repoDir && !abs.startsWith(root)) return "missing";
   try {
     if (typeof fs.stat === "function") {
       await fs.stat(abs);
-      return true;
+      return "present";
     }
     await fs.readFile(abs, "utf8");
-    return true;
-  } catch {
-    return false;
+    return "present";
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+    // A permission error, EMFILE, or an unexpected stat failure does
+    // not prove the file is absent. Keep the pointer (fail-open) and
+    // record why the check could not answer.
+    log?.("walkthrough", "walkthrough reference check failed open", {
+      path: rel,
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
+    return "unknown";
   }
 }
 
@@ -123,17 +136,18 @@ export async function verifyWalkthroughReferences(
     if (candidates.length === 0) return original;
     const invalid: string[] = [];
     for (const rel of candidates) {
-      if (!(await pathExists(fs, repoDir, rel))) invalid.push(rel);
+      if ((await pathState(fs, repoDir, rel, log)) === "missing") invalid.push(rel);
     }
     if (invalid.length === 0) return original;
     const invalidSet = new Set(invalid);
+    // Drop a line only when the line itself cites an unresolved path.
+    // A substring match would drop a line that cites `docs/README.md`
+    // because an unrelated bare `README.md` is invalid.
     const kept = walkthrough
       .split("\n")
       .filter((line) => {
-        for (const rel of invalidSet) {
-          if (line.includes(rel)) return false;
-        }
-        return true;
+        const refs = extractReferenceCandidates(line);
+        return !refs.some((rel) => invalidSet.has(rel));
       })
       .join("\n")
       .replace(/\n{3,}/g, "\n\n")
