@@ -78,8 +78,14 @@ import {
   FLAG_RELEVANCE_PROVENANCE,
   FLAG_RISK_AREAS,
   FLAG_CHUNKING,
+  FLAG_DIFF_SIZE_ROUTING,
   isEnabled,
 } from "./flags.ts";
+import {
+  routeByDiffSize,
+  routingLensRow,
+} from "./model_routing.ts";
+import { routingBandsFromEnv } from "./agents_config.ts";
 import {
   planChunks,
   chunkOptionsFromEnv,
@@ -110,7 +116,7 @@ import {
   capRiskAreas,
   recordRunRiskAreas,
 } from "./risk_areas.ts";
-
+import { changedLineRanges, countDiffHunks } from "./git.ts";
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -136,7 +142,6 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
-import { changedLineRanges } from "./git.ts";
 import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import {
@@ -1383,6 +1388,74 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     });
     state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
   }
+  // BOOP-309: pick the model for this run from the size of the
+  // diff. It happens here, in the fetch stage, for two reasons:
+  // the diff shape was just measured, and the routing has to land
+  // before the checkpoint gate (the first sub-stage of the review
+  // sub-workflow) — the gate's config fingerprint includes the
+  // model, so a model that changed after the gate would make every
+  // re-review a full review.
+  await routeModelByDiffSize(ctx, deps, state);
+}
+
+/**
+ * routeModelByDiffSize picks the run's model from the diff size.
+ *
+ * The decision is deterministic and cheap: the file and line counts
+ * come from the diff shape the fetch stage measured, and the hunk
+ * count comes from one local `git diff --unified=0`. No tokenizer
+ * runs over the diff, and no model is asked anything.
+ *
+ * Fail-soft in every direction: no bands configured, no range, an
+ * empty diff, a git failure, or a malformed table all leave the run
+ * with the model it was configured with.
+ */
+async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_DIFF_SIZE_ROUTING)) return;
+  const bands = routingBandsFromEnv(deps.env ?? {});
+  if (!bands) return;
+  const range = reviewRangeCandidates(ctx)[0];
+  if (!range) return;
+  const draft = state.runStatsDraft ?? {};
+  const files = draft.diffFiles ?? 0;
+  const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
+  if (files === 0 && changedLines === 0) {
+    // An empty diff has no size to route on.
+    return;
+  }
+  const hunks = await countDiffHunks(deps.execFile, deps.paths.repoDir, range);
+  const decision = routeByDiffSize({ files, hunks, changedLines }, bands);
+  if (!decision) return;
+  state.routingDecision = {
+    model: decision.model,
+    tier: decision.tier,
+    reason: decision.reason,
+    files,
+    hunks,
+    changedLines,
+  };
+  if (decision.model === ctx.openrouterModel) {
+    // The band names the model the run already uses. There is no
+    // routing to report — the choice is the deployment's default.
+    deps.log("clone", "model routing matched the configured model", {
+      tier: decision.tier,
+      model: decision.model,
+    });
+    return;
+  }
+  const previousModel = ctx.openrouterModel;
+  ctx.openrouterModel = decision.model;
+  deps.log("clone", "model routed by diff size", {
+    tier: decision.tier,
+    model: decision.model,
+    previous_model: previousModel,
+    files,
+    hunks,
+    changedLines,
+  });
+  // The choice is a lens row, on the same channel the Decisions API
+  // rows use: a routing decision is not a lens that ran.
+  deps.decideLensTelemetry?.push(routingLensRow(decision));
 }
 
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {

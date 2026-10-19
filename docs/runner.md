@@ -394,6 +394,77 @@ The budgets come from the environment: `BOOP_CHUNK_MAX_FILES`
 a chunked review; the files it cannot cover are named in the coverage
 block.
 
+### Diff-size model routing (BOOP-309)
+
+A review that reads a 40-file diff does not need the same model as a
+review that reads three lines. The runner picks the run's model from
+the size of the diff, using the size the provider reports — the file
+count, the hunk count, and the changed lines. **No tokenizer runs
+over the diff**; the numbers come from git.
+
+The bands are deployment configuration, not code. `BOOP_MODEL_ROUTING_JSON`
+carries a JSON array, ordered from the smallest band to the largest:
+
+```json
+[
+  {
+    "tier": "small",
+    "max_files": 5,
+    "max_hunks": 20,
+    "max_changed_lines": 200,
+    "model": "vendor/cheap-model"
+  },
+  {
+    "tier": "medium",
+    "max_files": 30,
+    "max_hunks": 120,
+    "max_changed_lines": 1200,
+    "model": "vendor/mid-model"
+  },
+  {
+    "tier": "large",
+    "max_files": 200,
+    "max_hunks": 800,
+    "max_changed_lines": 8000,
+    "model": "vendor/strong-model"
+  }
+]
+```
+
+A diff lands in the first band it fits under — all three limits at
+once. A diff larger than every band lands in the **last** band: that
+band is the ceiling, and the diff is served by the strongest model the
+table offers. There is no default table. Which model serves a small
+PR is a cost decision the deployment makes, and the runner is not the
+place where the model catalogue lives — the same reason `agents.yaml`
+is a ConfigMap. An absent, empty, or malformed table means no
+routing: the run keeps the model it was configured with, and nothing
+is reported as a routing decision because there was no decision.
+
+The routing runs in the **fetch stage**, right after the diff shape
+is measured. Two things make that the right place:
+
+- the file and line counts come from the diff shape the fetch stage
+  already collected, and the hunk count from one local
+  `git diff --unified=0`;
+- it has to land **before the checkpoint gate** (the first sub-stage
+  of the review sub-workflow). The gate's config fingerprint includes
+  the model, and the marker written at summary time includes it too. A
+  model that changed between the two would make every re-review a
+  full review, because the fingerprints would never match.
+
+An explicit per-stage or per-expert model (agents.yaml, the tenant's
+models document, `BOOP_AGENT_*_MODEL`) still wins over the routed
+model: a size-based default is the fallback, a pinned model is a
+decision. The fallback chain (`BOOP_OPENROUTER_MODEL_FALLBACKS`) is
+the deployment's and is not re-derived per band.
+
+The choice is reported as a lens row on the `decisions:` channel —
+`decisions:model_routing`, with the model it chose and zero cost. A
+routing decision is not a lens that ran, and the `decisions:` prefix
+is what keeps it out of the "lenses that ran" list. The feature is
+behind the `diff_size_routing` flag.
+
 ### Reading coverage (BOOP-308)
 
 The select stage creates a per-run read tracker. The agent tools mark
@@ -475,6 +546,7 @@ apps/runner/
 │       ├── reading_coverage.ts     # BOOP-308 per-run read tracker + one-time coverage nudge (generated files exempt)
 │       ├── chunking.ts             # BOOP-300 pure chunk planner (file/line budgets) + the chunk scope + coverage renderers
 │       ├── chunk_merge.ts          # BOOP-300 pure conservative merge reducer (union, worst-wins, failed chunks reported)
+│       ├── model_routing.ts        # BOOP-309 pure diff-size router (the size bands, the band match, the routing lens row)
 │       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
 │       ├── ci_artifact.ts          # BOOP-307 repo-relative CI artifact loader + untrusted prompt block
 │       ├── cochange.ts             # BOOP-323 bounded co-change edges mined from git history (advisory context)
@@ -660,6 +732,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_SELECT_MAX_LINES`                                                                                                                   | Job template (BOOP-297)                          | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped.                                                                                                                                                                                                                                                                                       |
 | `BOOP_CHUNK_TIME_BUDGET_MS`                                                                                                               | Job template (BOOP-300)                          | Wall-clock budget for one chunked dispatch (default `1200000` = 20 min). The chunks run in series and each runs the whole panel; a chunk that does not fit in what is left of the budget is not started, and its files are reported as unreached in the summary's chunk-coverage block.                                                                                                                                            |
 | `BOOP_CHUNK_MAX_FILES` / `BOOP_CHUNK_MAX_LINES` / `BOOP_CHUNK_MAX_CHUNKS`                                                                 | Job template (BOOP-300)                          | The chunk budgets for a large-PR review: files per chunk (default `20`), changed lines per chunk (default `800`), and chunks per run (default `6`). The chunk budget bounds the cost; the files it cannot cover are named in the summary's chunk-coverage block. Only read when the `chunking` feature flag is on.                                                                                                                 |
+| `BOOP_MODEL_ROUTING_JSON`                                                                                                                 | Job template (BOOP-309)                          | The diff-size routing bands: a JSON array of `{tier, max_files, max_hunks, max_changed_lines, model}`, ordered from the smallest band to the largest. Absent = no routing (the run keeps its configured model). Only read when the `diff_size_routing` feature flag is on.                                                                                                                                                         |
 | `BOOP_CI_ARTIFACT_PATH`                                                                                                                   | Job template (BOOP-307)                          | Repo-relative path to a CI artifact (build log, test report) the review may read. Forwarded by the receiver from its own optional env var of the same name. Injected as untrusted data; empty = no artifact. The runner never fetches a URL.                                                                                                                                                                                       |
 | `BOOP_INIT_MODE`                                                                                                                          | Job template                                     | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review).                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_DEBUG`                                                                                                                              | Job template                                     | Verbose/debug surfaces (e.g. reasoning capture in artifacts).                                                                                                                                                                                                                                                                                                                                                                      |
@@ -1791,6 +1864,8 @@ notable ones:
   planner and conservative merge reducer; `workflow.test.ts` carries
   the wiring (the split, the per-chunk scope, the failed chunk, the
   coverage block).
+- `model_routing.test.ts` — BOOP-309's pure router: the band order,
+  the ceiling, the table parser, and the routing lens row.
 - `prior_findings.test.ts`, `pr_narrative.test.ts`,
   `walkthrough.test.ts`, `classify.test.ts` — the pre-dispatch
   - pre-narrate stages.

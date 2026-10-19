@@ -451,6 +451,50 @@ export async function changedLineRanges(
 }
 
 /**
+ * countDiffHunks counts the hunks in a diff — the regions git
+ * reports as separate edits.
+ *
+ * `git diff --unified=0` emits one `@@` header per hunk and no
+ * context lines, so the headers are the count. This is the
+ * provider-reported size the model routing needs: a hunk count
+ * costs one local git call, and no tokenizer ever runs over the
+ * diff.
+ *
+ * Fail-soft: 0 on any git failure. A caller that cannot count the
+ * hunks has a diff it cannot size, and "no hunks" is the answer
+ * that never overstates the size.
+ */
+export async function countDiffHunks(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+): Promise<number> {
+  if (typeof range !== "string" || range.length === 0 || range.startsWith("-")) return 0;
+  let stdout: string;
+  try {
+    const res = await execFile(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--unified=0", range],
+      {
+        cwd: repoDir,
+        timeout: 20_000,
+        maxBuffer: 4 << 20,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) return 0;
+    stdout = String(res?.stdout ?? "");
+  } catch {
+    return 0;
+  }
+  let hunks = 0;
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("@@ ")) hunks++;
+  }
+  return hunks;
+}
+
+/**
  * normalizeRepoPath strips the leading "./" and the trailing slash
  * so two spellings of the same repository path compare equal. The
  * diff reports "src/lib/foo.ts"; a selection result or a

@@ -6388,6 +6388,126 @@ test("a failed chunk caps the review's confidence (BOOP-300)", async () => {
   assert.equal(state.review.confidence, "medium");
 });
 
+// --- BOOP-309: diff-size model routing --------------------------------
+
+const ROUTING_BANDS = JSON.stringify([
+  { tier: "small", max_files: 2, max_hunks: 10, max_changed_lines: 50, model: "cheap/model" },
+  { tier: "large", max_files: 100, max_hunks: 500, max_changed_lines: 5000, model: "strong/model" },
+]);
+
+test("the fetch stage routes the model by the diff size (BOOP-309)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    prBaseRef: "main",
+    diffRange: "main...head",
+    openrouterModel: "configured/model",
+    featureFlags: { diff_size_routing: true },
+  };
+  const deps = recordingDeps({
+    env: { BOOP_MODEL_ROUTING_JSON: ROUTING_BANDS },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        return { stdout: "3\t4\tsrc/a.ts\n1\t1\tsrc/b.ts\n", stderr: "", exitCode: 0 };
+      }
+      if (args.includes("--unified=0")) {
+        return {
+          stdout: "@@ -1,0 +2,3 @@\n+x\n@@ -9,0 +12,1 @@\n+y\n@@ -20,0 +24,1 @@\n+z\n",
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const state: any = {};
+  await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
+  // 2 files, 3 hunks, 9 changed lines — inside the small band.
+  assert.equal(ctx.openrouterModel, "cheap/model");
+  assert.equal(state.routingDecision?.tier, "small");
+  assert.equal(state.routingDecision?.files, 2);
+  assert.equal(state.routingDecision?.hunks, 3);
+  assert.equal(state.routingDecision?.changedLines, 9);
+});
+
+test("the routing choice is logged as a lens row (BOOP-309)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    prBaseRef: "main",
+    diffRange: "main...head",
+    openrouterModel: "configured/model",
+    featureFlags: { diff_size_routing: true },
+  };
+  const rows: any[] = [];
+  const deps = recordingDeps({
+    env: { BOOP_MODEL_ROUTING_JSON: ROUTING_BANDS },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        return { stdout: "3\t4\tsrc/a.ts\n", stderr: "", exitCode: 0 };
+      }
+      if (args.includes("--unified=0")) {
+        return { stdout: "@@ -1,0 +2,3 @@\n+x\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  deps.decideLensTelemetry = rows;
+  const state: any = {};
+  await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].lens, "decisions:model_routing");
+  assert.equal(rows[0].model, "cheap/model");
+  assert.equal(rows[0].costUsd, 0);
+});
+
+test("the routing flag off keeps the configured model (BOOP-309)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    prBaseRef: "main",
+    diffRange: "main...head",
+    openrouterModel: "configured/model",
+    featureFlags: {},
+  };
+  const deps = recordingDeps({
+    env: { BOOP_MODEL_ROUTING_JSON: ROUTING_BANDS },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        return { stdout: "3\t4\tsrc/a.ts\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const state: any = {};
+  await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
+  assert.equal(ctx.openrouterModel, "configured/model");
+  assert.equal(state.routingDecision, undefined);
+});
+
+test("no band table means no routing (BOOP-309)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    prBaseRef: "main",
+    diffRange: "main...head",
+    openrouterModel: "configured/model",
+    featureFlags: { diff_size_routing: true },
+  };
+  const deps = recordingDeps({
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        return { stdout: "3\t4\tsrc/a.ts\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const state: any = {};
+  await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
+  assert.equal(ctx.openrouterModel, "configured/model");
+  assert.equal(state.routingDecision, undefined);
+});
+
 test("each chunk gets its own dispatch snapshot (BOOP-300)", async () => {
   // The snapshot records which experts already finished so a
   // retried run resumes. With one snapshot for the whole
