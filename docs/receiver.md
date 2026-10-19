@@ -815,6 +815,18 @@ writer of the tenants table — onboarding, the homelab seed, the config
 API — stamps the same numbers. Unknown or empty plans fall back to
 Solo's limits, never to uncapped.
 
+The **review-depth ladder** (BOOP-329) is the other axis of the same
+table: a review runs at `base`, `plus` or `apex`, and each plan buys
+the depths up to its own (Solo → base, Power Solo → plus, Team and
+Enterprise → apex). The receiver forwards the plan's deepest depth
+on the Job as `BOOP_REVIEW_MAX_DEPTH`, and the runner holds its
+auto-selected depth at it — a plan that buys Base never runs an Apex
+review. `DepthSpecFor` resolves an unknown depth to base, the
+shallowest and cheapest review, so a typo degrades to less review
+rather than more. The money side — what a depth spends from the
+bundled allowance — is the pricing epic's, and its numbers are
+re-validated against `/api/stats` before publishing.
+
 ## Lease + onboarding controller (BOOP-14/BOOP-16)
 
 `OnboardTenantRepo` provisions a per-tenant-repo PVC (`RWX`), a Lease
