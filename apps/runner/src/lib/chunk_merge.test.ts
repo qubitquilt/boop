@@ -75,9 +75,17 @@ test("the same finding id in two chunks keeps both findings", () => {
 });
 
 test("the same id at two different anchors keeps both findings", () => {
+  // Both in one chunk: the chunk is the same, so the anchor is the
+  // only thing that tells them apart. Across two chunks the chunk
+  // would do it, and the test would pass with the anchor dropped
+  // from the key.
   const merged = mergeChunkOutcomes([
-    ok({ findings: [finding("f1", { path: "a.ts", line: 3 })] }),
-    ok({ chunk: chunk(1, "b.ts"), findings: [finding("f1", { path: "b.ts", line: 9 })] }),
+    ok({
+      findings: [
+        finding("f1", { path: "a.ts", line: 3 }),
+        finding("f1", { path: "a.ts", line: 9 }),
+      ],
+    }),
   ]);
   assert.equal(merged.findings.length, 2);
 });
@@ -95,11 +103,34 @@ test("a finding repeated inside one chunk is kept once", () => {
 
 test("a finding with no id is deduped on its shape", () => {
   const anonymous = { expert: "correctness", severity: "blocking", title: "T", body: "b" } as Finding;
+  // The same shape inside one chunk is one finding.
+  const same = mergeChunkOutcomes([
+    ok({ findings: [anonymous, { ...anonymous }] }),
+  ]);
+  assert.equal(same.findings.length, 1);
+  // Across two chunks it is two: the chunk is part of the key.
   const merged = mergeChunkOutcomes([
     ok({ findings: [anonymous] }),
     ok({ chunk: chunk(1, "b.ts"), findings: [{ ...anonymous }] }),
   ]);
   assert.equal(merged.findings.length, 2);
+});
+
+test("two id-less findings at one anchor get different ids (BOOP-300)", () => {
+  // The dedupe key folds in the title, so two id-less findings at
+  // one anchor survive the merge. They must not share an id: the
+  // validator, the ledger and the fix all key on it.
+  const merged = mergeChunkOutcomes([
+    ok({
+      findings: [
+        { expert: "correctness", severity: "blocking", title: "First", body: "b", path: "a.ts", line: 3 },
+        { expert: "correctness", severity: "blocking", title: "Second", body: "b", path: "a.ts", line: 3 },
+      ],
+    }),
+  ]);
+  assert.equal(merged.findings.length, 2);
+  const ids = new Set(merged.findings.map((f) => f.id));
+  assert.equal(ids.size, 2, "two findings must not share an id");
 });
 
 test("the confidence is the worst any chunk reported", () => {

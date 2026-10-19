@@ -122,9 +122,17 @@ function findingKey(f: Finding, chunkIndex: number): string {
  * that reach the narrator, the validator and the ledger must be
  * distinguishable, and two chunks can mint the same id — so the
  * merged id carries the chunk it came from.
+ *
+ * A finding with no id gets one from the same parts the dedupe
+ * key uses (expert, anchor, title). A shorter id would give two
+ * id-less findings at one anchor the same id, and every
+ * downstream consumer treats the id as a primary key: one of them
+ * would lose its verdict, its ledger row, or its fix.
  */
 function namespacedId(f: Finding, chunkIndex: number): string {
-  return f.id ? `${chunkIndex}:${f.id}` : `${chunkIndex}:${f.expert || "finding"}:${f.path || ""}:${f.line ?? ""}`;
+  if (f.id) return `${chunkIndex}:${f.id}`;
+  const title = (f.title || "").trim().toLowerCase();
+  return `${chunkIndex}:${f.expert || "finding"}:${f.path || ""}:${f.line ?? ""}:${title}`;
 }
 
 /**
@@ -132,7 +140,7 @@ function namespacedId(f: Finding, chunkIndex: number): string {
  *
  * The reducer never throws and never drops a chunk: an empty input
  * is an empty review, and a failed chunk is reported in
- * `failedChunks` with its paths in `uncoveredPaths`.
+ * `failedChunks` with its paths in `failedChunkPaths`.
  */
 export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChunkReview {
   const findings: Finding[] = [];

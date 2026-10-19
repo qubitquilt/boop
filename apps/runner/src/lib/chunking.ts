@@ -311,8 +311,13 @@ export type ChunkCoverage = {
    * with the files they would have covered.
    */
   unreachedChunks?: Array<{ index: number; paths: string[] }>;
-  /** Why the failed chunks failed. */
-  failedChunks: Array<{ index: number; error: string }>;
+  /**
+   * Why the failed chunks failed, and the files each one covered.
+   * The paths are the blast radius: a chunk that failed left its
+   * files unreviewed, exactly like a chunk the budget never
+   * reached.
+   */
+  failedChunks: Array<{ index: number; paths: string[]; error: string }>;
 };
 
 /** hasChunkCoverage reports whether a summary already carries the block. */
@@ -347,7 +352,11 @@ export function renderChunkCoverage(coverage: ChunkCoverage): string {
   if (coverage.failedChunks.length > 0) {
     lines.push(">");
     for (const f of coverage.failedChunks.slice(0, MAX_CHUNK_FILES_SHOWN)) {
-      lines.push(`> - chunk ${f.index + 1} failed: ${f.error}`);
+      const files = f.paths?.length ?? 0;
+      lines.push(
+        `> - chunk ${f.index + 1} failed: ${f.error}` +
+          (files > 0 ? ` (${files} file${files === 1 ? "" : "s"} left unreviewed)` : ""),
+      );
     }
     if (coverage.failedChunks.length > MAX_CHUNK_FILES_SHOWN) {
       lines.push(`> - …and ${coverage.failedChunks.length - MAX_CHUNK_FILES_SHOWN} more.`);

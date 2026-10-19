@@ -6502,6 +6502,11 @@ test("the chunk time budget does not skip the first chunk (BOOP-300)", async () 
   // measured against the timeout (15 minutes per expert) would
   // skip every chunk before the first one started, and an
   // enabled chunked review would return zero findings.
+  //
+  // The panel is three experts on purpose: a one-expert panel
+  // fits inside the 20-minute default budget even under the
+  // timeout projection, so the test would pass with the
+  // regression.
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -6515,7 +6520,7 @@ test("the chunk time budget does not skip the first chunk (BOOP-300)", async () 
     ctx,
     deps as never,
     {
-      pickExperts: () => ["correctness"],
+      pickExperts: () => ["correctness", "api-design", "readability"],
       runExperts: async () => {
         calls++;
         return { findings: [], lensTelemetry: [], failed: [] };

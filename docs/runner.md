@@ -328,7 +328,11 @@ id per response (`<expert>-<index>`), so two chunks produce the same
 id for two different findings — and the merge is exactly where that
 would collapse them. The reducer namespaces each finding's key (and
 its id) by the chunk it came from, so a caller cannot forget to
-apply it: the merged ids carry the chunk (`<chunk>:<id>`).
+apply it: the merged ids carry the chunk (`<chunk>:<id>`). A finding
+the parser gave no id at all gets one from the same parts the
+dedupe key uses (expert, anchor, title) — a shorter id would give
+two id-less findings at one anchor the same id, and the validator,
+the ledger and the fix all key on it.
 
 A file the selection never measured is reviewed **on its own**. The
 planner cannot say whether another file fits beside a file it cannot

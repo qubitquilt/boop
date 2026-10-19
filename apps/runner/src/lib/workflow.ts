@@ -2510,6 +2510,14 @@ function normalizeDispatchResult(result: unknown): {
  * chunkableFromSelection reads the per-file diff sizes the chunk
  * planner packs by. The selection stage measured them; a run
  * without a selection has none, and the planner is not used.
+ *
+ * A degraded selection (the collector failed) therefore skips the
+ * chunking entirely: without the per-file sizes there is nothing
+ * to pack, and without the paths there is nothing to scope a
+ * chunk to. The run says so — the summary carries the selection's
+ * degraded note — and the diff shape is still measured, so the
+ * model routing (BOOP-309) and the review depth (BOOP-329) still
+ * have a size to work from.
  */
 function chunkableFromSelection(
   selection: State["selection"],
@@ -2571,12 +2579,13 @@ async function dispatchChunked(
   // not the per-expert timeout. The timeout is a worst case (15
   // minutes per expert), and a budget measured against it would
   // skip every chunk before the first one started.
-  const observed: number[] = [];
+  const observedChunkMs: number[] = [];
   let unreached: ReviewChunk[] = [];
   for (const chunk of plan.chunks) {
     const elapsed = Date.now() - dispatchStartedAt;
-    if (observed.length > 0) {
-      const projected = observed.reduce((a, b) => a + b, 0) / observed.length;
+    if (observedChunkMs.length > 0) {
+      const projected =
+        observedChunkMs.reduce((a, b) => a + b, 0) / observedChunkMs.length;
       if (elapsed + projected > budgetMs) {
         unreached = plan.chunks.slice(plan.chunks.indexOf(chunk));
         deps.log("dispatch", "chunk time budget spent; the remaining chunks are not reviewed", {
@@ -2642,7 +2651,7 @@ async function dispatchChunked(
       failedExperts: failedNames,
       durationMs: Date.now() - chunkStartedAt,
     });
-    observed.push(Date.now() - chunkStartedAt);
+    observedChunkMs.push(Date.now() - chunkStartedAt);
   }
   const merged = mergeChunkOutcomes(outcomes);
   state.findings = merged.findings;
@@ -2666,6 +2675,7 @@ async function dispatchChunked(
     unreachedChunks: unreached.map((c) => ({ index: c.index, paths: c.paths })),
     failedChunks: merged.failedChunks.map((f) => ({
       index: f.index,
+      paths: f.paths,
       error: f.error,
     })),
   };
