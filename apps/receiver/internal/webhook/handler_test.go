@@ -379,6 +379,7 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	h := newSubmitCoreTestHandler(st, kube)
 	h.cfg.PublicBaseURL = "https://app.booppr.com"
+	h.cfg.CIArtifactPath = ".boop/ci/build.log"
 
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery:         "delivery-url-test",
@@ -416,6 +417,18 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 	want := "https://app.booppr.com/t/acme/prs/qubitquilt/boop/513"
 	if prURL != want {
 		t.Errorf("BOOP_PR_URL = %q, want %q", prURL, want)
+	}
+	// BOOP-307: the submit path must forward the receiver's configured
+	// artifact path. Set on the handler, read off the Job it created.
+	var artifactPath string
+	for _, e := range cont.Env {
+		if e.Name == "BOOP_CI_ARTIFACT_PATH" {
+			artifactPath = e.Value
+			break
+		}
+	}
+	if artifactPath != ".boop/ci/build.log" {
+		t.Errorf("BOOP_CI_ARTIFACT_PATH = %q, want %q", artifactPath, ".boop/ci/build.log")
 	}
 }
 
