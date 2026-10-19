@@ -368,7 +368,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "repo-context",
     statusStage: null,
     description:
-      "BOOP-306: read the repository's own AGENTS.md and repo skill files (*/SKILL.md, .boop/skills/*.md) and render a capped DATA block the walkthrough, experts, and narrator consume. A missing file is a no-op; prompt-injection containment is the block's explicit untrusted header.",
+      "BOOP-306: read the repository's own AGENTS.md and its skill files (nested SKILL.md files and the .boop skills directory) and render a capped DATA block the walkthrough, experts, and narrator consume. A missing file is a no-op; prompt-injection containment is the block's explicit untrusted header.",
     input: "deps.paths.repoDir, deps.fs, deps.execFile",
     output: "state.repoContext; ctx.repoContextBlock",
     idempotent: true,
