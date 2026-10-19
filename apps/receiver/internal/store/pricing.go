@@ -57,6 +57,87 @@ type PlanSpec struct {
 	// for several members (BOOP-41 members page). Solo
 	// tiers are single-seat; Team and up get invites.
 	MultiUser bool
+	// MaxReviewDepth is the deepest review depth the plan
+	// buys (BOOP-329). The depth ladder is the other axis
+	// of the pricing story: the plan says how much a review
+	// costs, the depth says how deep it goes. A plan buys
+	// every depth up to this one.
+	MaxReviewDepth ReviewDepth
+}
+
+// ReviewDepth is the depth tier one review runs at (BOOP-329).
+// The tiers are ordered: a deeper tier buys more review on the
+// same change set.
+type ReviewDepth string
+
+const (
+	// ReviewDepthBase is the shallowest tier: the panel the
+	// classifier picks, capped.
+	ReviewDepthBase ReviewDepth = "base"
+	// ReviewDepthPlus adds review breadth on top of base.
+	ReviewDepthPlus ReviewDepth = "plus"
+	// ReviewDepthApex is the deepest tier: the full panel and
+	// the extra passes.
+	ReviewDepthApex ReviewDepth = "apex"
+)
+
+// DepthSpec is one rung of the review-depth ladder.
+type DepthSpec struct {
+	// Depth is the wire value the runner reports.
+	Depth ReviewDepth
+	// DisplayName is the human tier name for the billing
+	// surface.
+	DisplayName string
+	// Rank orders the ladder: base < plus < apex. A plan buys
+	// every depth whose rank is at most its own.
+	Rank int
+}
+
+// depthLadder is the BOOP-329 depth table. The order is the
+// order the billing surface renders.
+var depthLadder = []DepthSpec{
+	{Depth: ReviewDepthBase, DisplayName: "Base", Rank: 1},
+	{Depth: ReviewDepthPlus, DisplayName: "Plus", Rank: 2},
+	{Depth: ReviewDepthApex, DisplayName: "Apex", Rank: 3},
+}
+
+// DepthLadder returns every rung in display order (Base → Apex).
+// The billing and admin surfaces render the ladder from this
+// slice so the UI never hardcodes a tier list.
+func DepthLadder() []DepthSpec {
+	out := make([]DepthSpec, len(depthLadder))
+	copy(out, depthLadder)
+	return out
+}
+
+// DepthSpecFor resolves the spec for a depth. An unknown or empty
+// value resolves to the base tier: the shallowest, cheapest review
+// is the safe answer for a value nobody recognises.
+func DepthSpecFor(depth ReviewDepth) DepthSpec {
+	for _, spec := range depthLadder {
+		if spec.Depth == depth {
+			return spec
+		}
+	}
+	return depthLadder[0]
+}
+
+// AllowsDepth reports whether the plan buys the depth. A plan buys
+// every depth up to its own.
+func (s PlanSpec) AllowsDepth(depth ReviewDepth) bool {
+	return DepthSpecFor(depth).Rank <= DepthSpecFor(s.MaxReviewDepth).Rank
+}
+
+// ReviewDepths returns the depths the plan buys, shallowest first.
+func (s PlanSpec) ReviewDepths() []ReviewDepth {
+	max := DepthSpecFor(s.MaxReviewDepth).Rank
+	out := make([]ReviewDepth, 0, len(depthLadder))
+	for _, spec := range depthLadder {
+		if spec.Rank <= max {
+			out = append(out, spec.Depth)
+		}
+	}
+	return out
 }
 
 // planLadder is the BOOP-26 tier table. The numbers are
@@ -73,6 +154,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		DailyReviewLimit:   5,
 		MonthlyReviewLimit: 0,
 		MultiUser:          false,
+		MaxReviewDepth:     ReviewDepthBase,
 	},
 	PlanPowerSolo: {
 		Plan:               PlanPowerSolo,
@@ -83,6 +165,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		DailyReviewLimit:   50,
 		MonthlyReviewLimit: 0,
 		MultiUser:          false,
+		MaxReviewDepth:     ReviewDepthPlus,
 	},
 	PlanTeam: {
 		Plan:               PlanTeam,
@@ -93,6 +176,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		DailyReviewLimit:   200,
 		MonthlyReviewLimit: 0,
 		MultiUser:          true,
+		MaxReviewDepth:     ReviewDepthApex,
 	},
 	PlanEnterprise: {
 		Plan:               PlanEnterprise,
@@ -103,6 +187,7 @@ var planLadder = map[TenantPlan]PlanSpec{
 		DailyReviewLimit:   0, // negotiated; 0 reads as uncapped
 		MonthlyReviewLimit: 0,
 		MultiUser:          true,
+		MaxReviewDepth:     ReviewDepthApex,
 	},
 }
 

@@ -6966,3 +6966,97 @@ test("a band that names the configured model routes nowhere (BOOP-309)", async (
   // there was no choice to record.
   assert.deepEqual(rows, []);
 });
+
+// --- BOOP-329: the review-depth tier ---------------------------------
+
+test("the classify stage picks the review depth (BOOP-329)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selection: { range: "main...x", rangeResolved: true, decisions: [], reviewedPaths: ["src/app.ts"], excludedDecisions: [] },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "base");
+  assert.equal(state.runStatsDraft.reviewDepth, "base");
+});
+
+test("a risky path raises the review depth (BOOP-329)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selection: { range: "main...x", rangeResolved: true, decisions: [], reviewedPaths: ["src/auth/session.ts"], excludedDecisions: [] },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "plus");
+  assert.match(state.reviewDepth?.reason ?? "", /risky path/);
+});
+
+test("the tenant's plan caps the review depth (BOOP-329)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "base",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 100, diffInsertions: 5000, diffDeletions: 100 },
+    selection: { range: "main...x", rangeResolved: true, decisions: [], reviewedPaths: ["src/app.ts"], excludedDecisions: [] },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "base");
+  assert.match(state.reviewDepth?.reason ?? "", /capped at base/);
+});
+
+test("the depth budget caps the dispatch panel (BOOP-329)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: {},
+  };
+  const deps = recordingDeps();
+  const state: any = { reviewDepth: { depth: "base", reason: "test" } };
+  let dispatched: string[] = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness", "api-design", "readability", "test-quality"],
+      runExperts: async (names: string[]) => {
+        dispatched = names;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(dispatched.length, 2, "the base budget allows two lenses");
+});

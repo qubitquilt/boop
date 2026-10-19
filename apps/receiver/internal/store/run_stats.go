@@ -27,20 +27,25 @@ var ErrUnknownRunStats = errors.New("store: unknown run stats")
 // is NOT NULL at the schema level (false = the graph was not in
 // play); the measured figures are nullable.
 type RunStats struct {
-	RunID                string    `json:"run_id"`
-	RepoSizeBytes        *int64    `json:"repo_size_bytes,omitempty"`
-	FileCount            *int64    `json:"file_count,omitempty"`
-	DiffFiles            *int64    `json:"diff_files,omitempty"`
-	DiffInsertions       *int64    `json:"diff_insertions,omitempty"`
-	DiffDeletions        *int64    `json:"diff_deletions,omitempty"`
-	CodeGraphInitialized bool      `json:"codegraph_initialized"`
-	CodeGraphFiles       *int64    `json:"codegraph_files,omitempty"`
-	CodeGraphNodes       *int64    `json:"codegraph_nodes,omitempty"`
-	CodeGraphEdges       *int64    `json:"codegraph_edges,omitempty"`
-	CodeGraphDBBytes     *int64    `json:"codegraph_db_bytes,omitempty"`
-	CodeGraphIndexMS     *int64    `json:"codegraph_index_ms,omitempty"`
-	CodeGraphError       string    `json:"codegraph_error,omitempty"`
-	RecordedAt           time.Time `json:"recorded_at"`
+	RunID                string `json:"run_id"`
+	RepoSizeBytes        *int64 `json:"repo_size_bytes,omitempty"`
+	FileCount            *int64 `json:"file_count,omitempty"`
+	DiffFiles            *int64 `json:"diff_files,omitempty"`
+	DiffInsertions       *int64 `json:"diff_insertions,omitempty"`
+	DiffDeletions        *int64 `json:"diff_deletions,omitempty"`
+	CodeGraphInitialized bool   `json:"codegraph_initialized"`
+	CodeGraphFiles       *int64 `json:"codegraph_files,omitempty"`
+	CodeGraphNodes       *int64 `json:"codegraph_nodes,omitempty"`
+	CodeGraphEdges       *int64 `json:"codegraph_edges,omitempty"`
+	CodeGraphDBBytes     *int64 `json:"codegraph_db_bytes,omitempty"`
+	CodeGraphIndexMS     *int64 `json:"codegraph_index_ms,omitempty"`
+	CodeGraphError       string `json:"codegraph_error,omitempty"`
+	// ReviewDepth is the depth tier the run was reviewed at
+	// (BOOP-329): base | plus | apex. NULL means the runner
+	// never reported one — the run predates the depth ladder,
+	// or its stats POST failed.
+	ReviewDepth *string   `json:"review_depth,omitempty"`
+	RecordedAt  time.Time `json:"recorded_at"`
 }
 
 // UpsertRunStats records (or re-records) the stats row for a
@@ -62,8 +67,9 @@ func (s *Store) UpsertRunStats(ctx context.Context, st RunStats) (RunStats, erro
 			codegraph_initialized,
 			codegraph_files, codegraph_nodes, codegraph_edges,
 			codegraph_db_bytes, codegraph_index_ms, codegraph_error,
+			review_depth,
 			recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (run_id) DO UPDATE SET
 			repo_size_bytes       = excluded.repo_size_bytes,
 			file_count            = excluded.file_count,
@@ -77,6 +83,7 @@ func (s *Store) UpsertRunStats(ctx context.Context, st RunStats) (RunStats, erro
 			codegraph_db_bytes    = excluded.codegraph_db_bytes,
 			codegraph_index_ms    = excluded.codegraph_index_ms,
 			codegraph_error       = excluded.codegraph_error,
+			review_depth          = excluded.review_depth,
 			recorded_at           = excluded.recorded_at
 	`,
 		st.RunID,
@@ -85,6 +92,7 @@ func (s *Store) UpsertRunStats(ctx context.Context, st RunStats) (RunStats, erro
 		st.CodeGraphInitialized,
 		nullInt64Ptr(st.CodeGraphFiles), nullInt64Ptr(st.CodeGraphNodes), nullInt64Ptr(st.CodeGraphEdges),
 		nullInt64Ptr(st.CodeGraphDBBytes), nullInt64Ptr(st.CodeGraphIndexMS), nullString(st.CodeGraphError),
+		nullStringPtr(st.ReviewDepth),
 		now,
 	)
 	if err != nil {
@@ -104,23 +112,25 @@ func (s *Store) GetRunStats(ctx context.Context, runID string) (RunStats, error)
 			codegraph_initialized,
 			codegraph_files, codegraph_nodes, codegraph_edges,
 			codegraph_db_bytes, codegraph_index_ms, codegraph_error,
+			review_depth,
 			recorded_at
 		FROM run_stats WHERE run_id = $1
 	`, runID)
 	var (
-		st         RunStats
-		repoSize   sql.NullInt64
-		fileCount  sql.NullInt64
-		diffFiles  sql.NullInt64
-		ins        sql.NullInt64
-		del        sql.NullInt64
-		cgFiles    sql.NullInt64
-		cgNodes    sql.NullInt64
-		cgEdges    sql.NullInt64
-		cgDBBytes  sql.NullInt64
-		cgIndexMS  sql.NullInt64
-		cgError    sql.NullString
-		recordedAt string
+		st          RunStats
+		repoSize    sql.NullInt64
+		fileCount   sql.NullInt64
+		diffFiles   sql.NullInt64
+		ins         sql.NullInt64
+		del         sql.NullInt64
+		cgFiles     sql.NullInt64
+		cgNodes     sql.NullInt64
+		cgEdges     sql.NullInt64
+		cgDBBytes   sql.NullInt64
+		cgIndexMS   sql.NullInt64
+		cgError     sql.NullString
+		reviewDepth sql.NullString
+		recordedAt  string
 	)
 	if err := row.Scan(
 		&st.RunID,
@@ -129,6 +139,7 @@ func (s *Store) GetRunStats(ctx context.Context, runID string) (RunStats, error)
 		&st.CodeGraphInitialized,
 		&cgFiles, &cgNodes, &cgEdges,
 		&cgDBBytes, &cgIndexMS, &cgError,
+		&reviewDepth,
 		&recordedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -147,6 +158,10 @@ func (s *Store) GetRunStats(ctx context.Context, runID string) (RunStats, error)
 	st.CodeGraphDBBytes = nullInt64From(cgDBBytes)
 	st.CodeGraphIndexMS = nullInt64From(cgIndexMS)
 	st.CodeGraphError = cgError.String
+	if reviewDepth.Valid {
+		v := reviewDepth.String
+		st.ReviewDepth = &v
+	}
 	if t, err := time.Parse(time.RFC3339Nano, recordedAt); err == nil {
 		st.RecordedAt = t
 	}

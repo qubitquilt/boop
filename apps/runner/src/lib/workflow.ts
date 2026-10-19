@@ -51,6 +51,7 @@ import path from "node:path";
 import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
 import { runAutoFixStage } from "./autofix.ts";
 import { defaultClassify } from "./classify.ts";
+import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import {
   defaultMetaReview,
   gather,
@@ -79,12 +80,19 @@ import {
   FLAG_RISK_AREAS,
   FLAG_CHUNKING,
   FLAG_DIFF_SIZE_ROUTING,
+  FLAG_REVIEW_DEPTH,
   isEnabled,
 } from "./flags.ts";
 import {
   routeByDiffSize,
   routingLensRow,
 } from "./model_routing.ts";
+import {
+  capDepth,
+  depthExpertBudget,
+  isRiskyPath,
+  selectReviewDepth,
+} from "./review_depth.ts";
 import { routingBandsFromEnv } from "./agents_config.ts";
 import {
   planChunks,
@@ -142,7 +150,6 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
-import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import {
   reconcileSummary,
@@ -2340,6 +2347,41 @@ async function learningsSubStage(
   });
 }
 
+/**
+ * selectReviewDepthForRun picks the depth tier the run is reviewed
+ * at (BOOP-329).
+ *
+ * The signals are the size of the change set and whether it
+ * touches a risky path. The tier the plan buys caps the choice:
+ * a plan that buys Base never runs an Apex review.
+ *
+ * Fail-soft: with the flag off, or with nothing to measure, the
+ * run carries no tier and the dispatch panel is unchanged.
+ */
+function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_REVIEW_DEPTH)) return;
+  const draft = state.runStatsDraft ?? {};
+  const reviewed = state.selection?.reviewedPaths ?? [];
+  const files = draft.diffFiles ?? reviewed.length;
+  const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
+  const riskyPath = reviewed.find((p) => isRiskyPath(p));
+  const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
+  const depth = capDepth(choice.depth, ctx.reviewMaxDepth ?? null);
+  const reason =
+    depth === choice.depth
+      ? choice.reason
+      : `${choice.reason}; capped at ${depth} by the tenant's plan`;
+  state.reviewDepth = { depth, reason };
+  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), reviewDepth: depth };
+  deps.log("classify", "review depth selected", {
+    depth,
+    files,
+    changed_lines: changedLines,
+    risky_path: riskyPath ?? null,
+    reason,
+  });
+}
+
 async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   if (!state.openrouterApiKey) {
     return { ok: false, reason: "no openrouter api key" };
@@ -2348,6 +2390,12 @@ async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateR
 }
 
 async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-329: the depth tier for this run. It is chosen here,
+  // before the classification, because the signals are the size
+  // of the change set and the paths it touches — not the PR
+  // type. It sits above the narrative short-circuit so both
+  // paths carry a tier.
+  selectReviewDepthForRun(ctx, deps, state);
   // BOOP-PR-META short-circuit: when the narrative is fresh
   // (authored against the current head SHA) and already carries
   // a classification, reuse it. Classification is a routing
@@ -2531,6 +2579,24 @@ if (
       dispatched: names,
       dropped,
     });
+  }
+  // BOOP-329: the depth tier's own budget. The tier quota says
+  // how many lenses a tenant may pay for; the depth says how many
+  // this change set earns. The effective panel is the smaller of
+  // the two — the quota cap above already ran, so a depth budget
+  // below it narrows further and never widens.
+  if (state.reviewDepth) {
+    const budget = depthExpertBudget(state.reviewDepth.depth);
+    if (names.length > budget) {
+      const dropped = names.slice(budget);
+      names = names.slice(0, budget);
+      deps.log("dispatch", "panel capped at the review depth budget", {
+        depth: state.reviewDepth.depth,
+        budget,
+        dispatched: names,
+        dropped,
+      });
+    }
   }
   // BOOP-342: an empty dispatch is not a clean pass. Before the
   // narrate placeholder can read it as "0 findings → approval",

@@ -320,6 +320,9 @@ export type Ctx = {
   // every flag then reads as disabled, which is the safe
   // default for optional behavior.
   featureFlags?: import("./lib/flags.ts").FeatureFlags;
+  // BOOP-329: the deepest review depth the tenant's plan buys.
+  // Null = no plan limit is known.
+  reviewMaxDepth?: import("./lib/review_depth.ts").ReviewDepth | null;
   // BOOP-30: per-tenant config docs delivered by the
   // receiver as inline Job env vars (BOOP_PERSONA_JSON,
   // BOOP_MODELS_JSON, BOOP_DEFAULT_SKILL_SET_JSON,
@@ -771,6 +774,14 @@ export type State = {
   // summary stage to append the chunk-coverage block, so a chunked
   // review never reads as a complete one.
   chunkCoverage?: import("./lib/chunking.ts").ChunkCoverage;
+
+  // BOOP-329: the depth tier this run was reviewed at, and why.
+  // Set by the classify sub-stage; read by the dispatch stage
+  // (the panel budget) and reported with the run stats.
+  reviewDepth?: {
+    depth: import("./lib/review_depth.ts").ReviewDepth;
+    reason: string;
+  };
 
   // BOOP-309: the model the run was routed to, and why. Set by the
   // fetch stage when the diff size selected a band; absent when

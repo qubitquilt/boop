@@ -1808,7 +1808,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// path) keeps the pre-BOOP-21 behaviour intact:
 	// no per-tenant PriorityClass, no tenant_id on the
 	// run row, no cap to enforce.
-	tenantID, priorityClass, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
+	tenantID, priorityClass, reviewMaxDepth, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
 
 	// BOOP-112: a delivery whose installation.id resolves to no
 	// tenant row is refused, not run unattributed. The old ("",
@@ -1878,6 +1878,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			h.logger.Warn("verified tenant lookup", "delivery", args.delivery, "tenant", args.verifiedTenantID, "err", err)
 		} else {
 			tenantID, priorityClass = t.ID, t.PriorityClass
+			reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
 		}
 	}
 
@@ -2052,6 +2053,10 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// EmptyDir work volume automatically.
 		PVCName:    pvcName,
 		PVCSubPath: pvcSubPath,
+		// BOOP-329: the plan's deepest review depth. Empty
+		// when the tenant could not be resolved, and then the
+		// runner applies no cap.
+		ReviewMaxDepth: reviewMaxDepth,
 		// BOOP-20: per-tenant PriorityClass. Empty
 		// when the tenant lookup fails (legacy single-
 		// tenant path) or the value is one we don't yet
@@ -2402,6 +2407,10 @@ type templateVars struct {
 	PVCName              string
 	PVCSubPath           string
 	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
+	// BOOP-329: the deepest review depth the tenant's plan buys,
+	// forwarded as BOOP_REVIEW_MAX_DEPTH. The runner caps its
+	// auto-selected depth with it. Empty = no cap.
+	ReviewMaxDepth string
 	// QUB-106: model id forwarded as OPENROUTER_MODEL. Sourced
 	// from the receiver's OPENROUTER_MODEL env var. The runner
 	// reads it via ctx.openrouterModel and calls the OpenRouter
@@ -3002,19 +3011,30 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //
 // A nil store (data layer disabled) returns ("", "", nil): the
 // legacy pre-BOOP-10 behaviour, unchanged.
-func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass string, err error) {
+func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass, reviewMaxDepth string, err error) {
 	if h.store == nil {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenant) {
-			return "", "", err
+			return "", "", "", err
 		}
 		h.logger.Warn("tenant lookup for submit failed (transient; proceeding unattributed)", "installation", installationID, "err", err)
-		return "", "", nil
+		return "", "", "", nil
 	}
-	return tenant.ID, tenant.PriorityClass, nil
+	return tenant.ID, tenant.PriorityClass, reviewMaxDepthForPlan(tenant.Plan), nil
+}
+
+// reviewMaxDepthForPlan is the deepest review depth the tenant's
+// plan buys (BOOP-329). The runner caps its auto-selected depth
+// with it, so a plan that buys Base never runs an Apex review.
+//
+// An unknown plan resolves through PlanSpecFor's documented
+// fallback — the cheapest tier — so a typo'd plan value degrades
+// to the shallowest review rather than the deepest.
+func reviewMaxDepthForPlan(plan store.TenantPlan) string {
+	return string(store.PlanSpecFor(plan).MaxReviewDepth)
 }
 
 // checkDailyCapWith enforces the BOOP-21 daily cap
