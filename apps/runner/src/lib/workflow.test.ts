@@ -5982,3 +5982,32 @@ test("narrate surfaces a configured-but-unreadable CI artifact (BOOP-307)", asyn
   assert.match(seen.coverageGaps.join("\n"), /CI artifact not injected:/);
 });
 
+
+// --- BOOP-307: the ci-artifact stage --------------------------------
+
+test("ci-artifact stage injects a readable artifact and reports a failed one", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "ci-artifact")!;
+  const ctx: any = { ...fakeCtx, ciArtifactPath: "ci.log" };
+  const deps = recordingDeps({
+    fs: {
+      readFile: async (p: string) => {
+        if (p === "/work/repo/ci.log") return "FAIL src/a.test.ts\n";
+        const e = new Error(`ENOENT: ${p}`) as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      },
+      realpath: async (p: string) => p,
+    },
+  });
+  const state: any = {};
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.ciArtifact.path, "ci.log");
+  assert.match(ctx.ciArtifactBlock, /UNTRUSTED DATA/);
+  assert.doesNotMatch(state.ciArtifactUnavailableReason ?? "", /not readable/);
+
+  const missingCtx: any = { ...fakeCtx, ciArtifactPath: "missing.log" };
+  const missingState: any = {};
+  await stage.run(missingCtx, deps as never, {} as never, missingState);
+  assert.equal(missingState.ciArtifact, null);
+  assert.match(missingState.ciArtifactUnavailableReason, /not readable/);
+});

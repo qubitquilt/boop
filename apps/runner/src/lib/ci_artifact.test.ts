@@ -93,12 +93,35 @@ test("the loader neutralizes markers before state carries the body", async () =>
 
 test("a hostile path cannot break the marker attribute", async () => {
   const artifact = await loadCiArtifact(
-    fakeFs({ "/work/repo/a'b.log": "ok" }),
+    fakeFs({ '/work/repo/a"b\nc.log': "ok" }),
     "/work/repo",
-    `a'b.log`,
+    'a"b\nc.log',
   );
   const block = renderCiArtifactBlock(artifact);
   const open = block.split("\n").find((l) => l.startsWith("<<<BOOP_CI_ARTIFACT"));
   assert.ok(open);
   assert.equal((open!.match(/"/g) ?? []).length, 2, "exactly one quoted attribute");
+  assert.doesNotMatch(open!, /a"b/);
+});
+
+test("the loader follows no symlink out of the checkout", async () => {
+  const artifact = await loadCiArtifact(
+    {
+      readFile: async () => "secret",
+      realpath: async (p: string) =>
+        p === "/work/repo" ? "/work/repo" : "/etc/passwd",
+    },
+    "/work/repo",
+    "ci.log",
+  );
+  assert.equal(artifact, null);
+});
+
+test("the gap note is empty without a reason and names one with it", async () => {
+  const { renderCiArtifactGapNote } = await import("./ci_artifact.ts");
+  assert.equal(renderCiArtifactGapNote(null), "");
+  assert.match(
+    renderCiArtifactGapNote("configured CI artifact 'ci.log' is not readable"),
+    /^> \*\*Coverage:\*\* CI artifact not injected/,
+  );
 });

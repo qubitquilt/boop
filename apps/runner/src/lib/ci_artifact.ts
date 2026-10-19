@@ -60,13 +60,27 @@ export function resolveCiArtifactPath(
  * absent or unreadable file returns null.
  */
 export async function loadCiArtifact(
-  fs: Pick<FsLike, "readFile">,
+  fs: Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "realpath">>,
   repoDir: string,
   configuredPath: string | null | undefined,
 ): Promise<CiArtifact | null> {
   if (!repoDir || !configuredPath) return null;
   const resolved = resolveCiArtifactPath(repoDir, configuredPath);
   if (!resolved) return null;
+  // A committed symlink can point outside the checkout even when the
+  // lexical path is inside it. Resolve the real path before reading.
+  if (typeof fs.realpath === "function") {
+    try {
+      const [realRoot, realTarget] = await Promise.all([
+        fs.realpath(repoDir),
+        fs.realpath(resolved),
+      ]);
+      const root = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+      if (realTarget !== realRoot && !realTarget.startsWith(root)) return null;
+    } catch {
+      return null;
+    }
+  }
   let raw: string | Buffer;
   try {
     raw = await fs.readFile(resolved, "utf8");
@@ -75,19 +89,19 @@ export async function loadCiArtifact(
   }
   const text = (Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw)).trim();
   if (!text) return null;
-  const truncated = text.length > CI_ARTIFACT_MAX_CHARS;
-  let body = text;
+  // Neutralize first, then cap, so the shipped body is both safe and
+  // inside the character budget. A second neutralize pass is a no-op.
+  const safe = neutralizeMarkers(text);
+  const truncated = safe.length > CI_ARTIFACT_MAX_CHARS;
+  let body = safe;
   if (truncated) {
     const note = `\n\n[truncated at ${CI_ARTIFACT_MAX_CHARS} chars]`;
     const sliceLen = Math.max(0, CI_ARTIFACT_MAX_CHARS - note.length);
-    body = `${text.slice(0, sliceLen)}${note}`;
+    body = `${safe.slice(0, sliceLen)}${note}`;
   }
   return {
     path: configuredPath.trim(),
-    // Neutralize at the source, not only in the renderer: state carries
-    // PR-controlled text, and a future log/summary reader must not get a
-    // shape that can close the untrusted block.
-    body: neutralizeMarkers(body),
+    body,
     truncated,
   };
 }
@@ -100,7 +114,9 @@ export async function loadCiArtifact(
 function neutralizeMarkers(body: string): string {
   return body
     .replace(/<<<END_BOOP_CI_ARTIFACT>>>/g, "<<<END_BOOP_CI_ARTIFACT (quoted)>>>")
-    .replace(/<<<BOOP_CI_ARTIFACT/g, "<<<BOOP_CI_ARTIFACT (quoted)");
+    // The negative lookahead makes the pass idempotent: text already
+    // quoted by the loader is not quoted a second time by the renderer.
+    .replace(/<<<BOOP_CI_ARTIFACT(?! \(quoted\))/g, "<<<BOOP_CI_ARTIFACT (quoted)");
 }
 
 /** Marker attributes are quoted; strip the characters that could
@@ -130,4 +146,17 @@ export function renderCiArtifactBlock(artifact: CiArtifact | null | undefined): 
     CLOSE_MARKER,
     "",
   ].join("\n");
+}
+
+
+/**
+ * renderCiArtifactGapNote is the summary-level disclosure. The narrator
+ * prompt sees the gap, but a zero-finding run takes the placeholder
+ * path and never reads that prompt. The summary stage appends this
+ * line mechanically so a configured-but-broken artifact can never look
+ * like "no artifact configured".
+ */
+export function renderCiArtifactGapNote(reason: string | null | undefined): string {
+  if (!reason) return "";
+  return `> **Coverage:** CI artifact not injected — ${reason}.`;
 }

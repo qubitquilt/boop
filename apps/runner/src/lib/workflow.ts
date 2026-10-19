@@ -153,6 +153,7 @@ import {
 import {
   loadCiArtifact,
   renderCiArtifactBlock,
+  renderCiArtifactGapNote,
   resolveCiArtifactPath,
 } from "./ci_artifact.ts";
 import {
@@ -1292,6 +1293,16 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // narrator prose containing the bare marker cannot suppress the real
   // footer.
   if (state.review.summary) {
+    // BOOP-307: the CI-artifact gap is mechanical, not narrator-owned:
+    // a zero-finding run takes the placeholder path and never sees the
+    // prompt that carries the coverage gap.
+    const ciNote = renderCiArtifactGapNote(state.ciArtifactUnavailableReason);
+    if (ciNote && !state.review.summary.includes("CI artifact not injected")) {
+      state.review = {
+        ...state.review,
+        summary: `${state.review.summary}\n\n${ciNote}`,
+      };
+    }
     const appendCoverage = (block: string): void => {
       if (hasSelectionFooter(state.review!.summary)) {
         deps.log("summary", "coverage footer already present; append skipped", {
@@ -1593,8 +1604,26 @@ async function ciArtifactSubStage(
   const configured = ctx.ciArtifactPath;
   if (!configured) return;
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
-  if (!repoDir || !deps.fs) return;
+  if (!repoDir || !deps.fs) {
+    state.ciArtifactUnavailableReason =
+      "configured CI artifact could not be read: no repo directory or filesystem is available";
+    deps.errlog("ci-artifact", "configured artifact skipped (no repo/fs)");
+    return;
+  }
   try {
+    if (!configured.trim()) {
+      state.ciArtifactUnavailableReason = "configured CI artifact path is blank";
+      deps.errlog("ci-artifact", "configured artifact path is blank");
+      return;
+    }
+    if (configured.includes("\0")) {
+      state.ciArtifactUnavailableReason =
+        "configured CI artifact path contains a NUL byte";
+      deps.errlog("ci-artifact", "configured artifact path contains a NUL byte", {
+        path: configured,
+      });
+      return;
+    }
     if (!resolveCiArtifactPath(repoDir, configured)) {
       state.ciArtifactUnavailableReason =
         `configured CI artifact '${configured}' escapes the work tree`;
@@ -1606,7 +1635,7 @@ async function ciArtifactSubStage(
     state.ciArtifact = await loadCiArtifact(deps.fs, repoDir, configured);
     if (!state.ciArtifact) {
       state.ciArtifactUnavailableReason =
-        `configured CI artifact '${configured}' is not readable`;
+        `configured CI artifact '${configured}' is not readable or resolves outside the work tree`;
       deps.log("ci-artifact", "configured artifact not readable; skipping", {
         path: configured,
       });
@@ -1619,8 +1648,11 @@ async function ciArtifactSubStage(
       truncated: state.ciArtifact.truncated,
     });
   } catch (err) {
+    const message = String(err instanceof Error ? err.message : err).slice(0, 200);
+    state.ciArtifactUnavailableReason =
+      `configured CI artifact could not be read: ${message}`;
     deps.errlog("ci-artifact", "CI artifact skipped (fail-soft)", {
-      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+      err: message,
     });
   }
 }

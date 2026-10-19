@@ -1526,6 +1526,10 @@ export type FsLike = {
   // Stats object the production wiring returns from
   // `fs.promises.stat`. Tests inject a fake.
   stat?: (path: string) => Promise<{ mtimeMs: number; size: number }>;
+  // BOOP-307: resolve a real path before reading a configured
+  // artifact. Production wires node:fs/promises.realpath; tests that
+  // omit it keep the lexical containment check only.
+  realpath?: (path: string) => Promise<string>;
 };
 
 export type ExecFileLike = (
