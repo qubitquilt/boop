@@ -917,6 +917,11 @@ test("reviewDelta reports a removed PR change as available, not empty (BOOP-302 
     assert.equal(delta.status, "available", delta.reason);
     assert.match(delta.text, /## f\.txt ##/);
     assert.match(delta.text, /^-four$/m);
+    // The one-sided section's inner context is still context: it must
+    // not be re-marked as a removal just because the file section only
+    // exists on the old side.
+    assert.match(delta.text, /^ one$/m);
+    assert.doesNotMatch(delta.text, /^-one$/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
