@@ -1,0 +1,258 @@
+import type { ReactNode } from "react";
+
+/**
+ * The stage timeline: the one rendering of a run's stages that both
+ * consoles use.
+ *
+ * BOOP-374 (admin) and BOOP-375 (tenant) ask for the same thing on
+ * two surfaces, and the contract says they match. A shared component
+ * is the only way to make "they match" true by construction rather
+ * than by review: the admin console and the tenant console render the
+ * same rows, with the same status, the same duration, the same
+ * artifacts, and the same telemetry.
+ *
+ * The component takes plain data, not the generated API types, so the
+ * admin projection (AdminRunWithDiagnostics) and the tenant
+ * projection (TenantRun) can both feed it without a cast.
+ */
+
+/** The stage's outcome. "unknown" means the runner reported none. */
+export type StageStatus =
+  | "unknown"
+  | "running"
+  | "passed"
+  | "failed"
+  | "retrying";
+
+/** One stage, as the timeline needs it. */
+export type StageTimelineStage = {
+  id: number;
+  /** The macro stage a sub-stage lives in; empty for a macro stage. */
+  scope?: string;
+  stage: string;
+  status?: StageStatus;
+  attempts?: number;
+  started_at: string;
+  ended_at?: string;
+  duration_ms?: number;
+  meta?: string;
+};
+
+/** One artifact, as the timeline needs it. */
+export type StageTimelineArtifact = {
+  id: number;
+  kind: string;
+  size_bytes: number;
+  /** The stage that produced it; empty for a run-level artifact. */
+  stage?: string;
+};
+
+/** One telemetry row, as the timeline needs it. */
+export type StageTimelineTelemetry = {
+  lens: string;
+  cost_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  /** The stage the row belongs to; empty for a run-level row. */
+  stage?: string;
+};
+
+export type StageTimelineProps = {
+  stages: StageTimelineStage[];
+  artifacts?: StageTimelineArtifact[];
+  telemetry?: StageTimelineTelemetry[];
+  /** The run's start, for the timeline's scale. */
+  startedAt: string;
+  /** The run's end, when it has one. */
+  endedAt?: string;
+  /** Show the artifacts each stage produced. */
+  showArtifacts?: boolean;
+  /** Show the telemetry each stage spent. */
+  showTelemetry?: boolean;
+  /** Show the metadata each stage recorded. */
+  showMeta?: boolean;
+};
+
+const LABEL_W = 150;
+const STATUS_W = 96;
+
+function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${Math.round(s - m * 60)}s`;
+}
+
+function stageMs(stage: StageTimelineStage): number | null {
+  if (typeof stage.duration_ms === "number") return stage.duration_ms;
+  const start = Date.parse(stage.started_at);
+  if (Number.isNaN(start)) return null;
+  const end = stage.ended_at ? Date.parse(stage.ended_at) : NaN;
+  if (Number.isNaN(end)) return null;
+  return end - start;
+}
+
+/** The status a stage shows, derived from what the runner reported. */
+export function stageStatusLabel(stage: StageTimelineStage): string {
+  switch (stage.status) {
+    case "passed":
+      return "passed";
+    case "failed":
+      return "failed";
+    case "running":
+      return "running";
+    case "retrying":
+      return "retrying";
+    default:
+      // A stage with no reported outcome that has not ended is still
+      // running; one that has ended without an outcome is unknown.
+      return stage.ended_at ? "unknown" : "running";
+  }
+}
+
+function statusColor(status: string): string {
+  switch (status) {
+    case "passed":
+      return "var(--boop-status-ok-fg, var(--boop-accent))";
+    case "failed":
+      return "var(--boop-status-error-fg, #e5484d)";
+    case "running":
+      return "var(--boop-status-pending-fg, #f5a524)";
+    default:
+      return "var(--boop-text-dim, #888)";
+  }
+}
+
+/**
+ * The stage's artifacts: the ones the stage link names, plus the
+ * run-level ones (no stage) when the stage has none of its own.
+ */
+function artifactsFor(
+  stage: StageTimelineStage,
+  artifacts: StageTimelineArtifact[],
+): StageTimelineArtifact[] {
+  const own = artifacts.filter((a) => a.stage === stage.stage);
+  if (own.length > 0) return own;
+  return artifacts.filter((a) => !a.stage);
+}
+
+/**
+ * The stage's telemetry: the rows the stage link names. The
+ * run-level rows (no stage) are the run's aggregate and belong to no
+ * stage, so they are not repeated on every row.
+ */
+function telemetryFor(
+  stage: StageTimelineStage,
+  telemetry: StageTimelineTelemetry[],
+): StageTimelineTelemetry[] {
+  return telemetry.filter((t) => t.stage === stage.stage);
+}
+
+export function StageTimeline({
+  stages,
+  artifacts = [],
+  telemetry = [],
+  startedAt,
+  endedAt,
+  showArtifacts = true,
+  showTelemetry = true,
+  showMeta = false,
+}: StageTimelineProps): ReactNode {
+  if (stages.length === 0) {
+    return <p data-testid="stage-timeline-empty">No stage rows recorded for this run.</p>;
+  }
+  const runStart = Date.parse(startedAt);
+  const runEnd = endedAt ? Date.parse(endedAt) : NaN;
+  const span = Number.isNaN(runEnd) || Number.isNaN(runStart) ? 0 : runEnd - runStart;
+
+  return (
+    <div data-testid="stage-timeline" style={{ display: "flex", flexDirection: "column" }}>
+      {stages.map((stage) => {
+        const status = stageStatusLabel(stage);
+        const ms = stageMs(stage);
+        const start = Date.parse(stage.started_at);
+        const left = span > 0 && !Number.isNaN(start) ? (start - runStart) / span : 0;
+        const width = span > 0 && ms !== null ? ms / span : 0;
+        const stageArtifacts = artifactsFor(stage, artifacts);
+        const stageTelemetry = telemetryFor(stage, telemetry);
+        const cost = stageTelemetry.reduce((sum, row) => sum + (row.cost_usd || 0), 0);
+        const tokens = stageTelemetry.reduce(
+          (sum, row) => sum + (row.input_tokens || 0) + (row.output_tokens || 0),
+          0,
+        );
+        return (
+          <div
+            key={stage.id}
+            data-testid={`stage-row-${stage.stage}`}
+            data-stage-status={status}
+            style={{
+              display: "grid",
+              gridTemplateColumns: `${LABEL_W}px 1fr ${STATUS_W}px`,
+              gap: 8,
+              alignItems: "center",
+              padding: "6px 0",
+              borderBottom: "1px solid var(--boop-border-soft)",
+            }}
+          >
+            <div
+              style={{
+                fontSize: 12,
+                color: "var(--boop-text-dim)",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {stage.scope ? `${stage.scope} · ${stage.stage}` : stage.stage}
+            </div>
+            <div style={{ position: "relative", height: 14, background: "var(--boop-border-soft)" }}>
+              <div
+                data-testid={`stage-bar-${stage.stage}`}
+                title={`${stage.stage} · ${ms === null ? "open" : fmtDuration(ms)}`}
+                style={{
+                  position: "absolute",
+                  left: `${Math.max(0, Math.min(1, left)) * 100}%`,
+                  width: `${Math.max(0, Math.min(1, width)) * 100}%`,
+                  height: "100%",
+                  background: statusColor(status),
+                  opacity: ms === null ? 0.6 : 0.9,
+                }}
+              />
+            </div>
+            <div style={{ fontSize: 12, textAlign: "right", color: statusColor(status) }}>
+              {status}
+              {typeof stage.attempts === "number" && stage.attempts > 1
+                ? ` · ${stage.attempts} tries`
+                : ""}
+            </div>
+            {showArtifacts && stageArtifacts.length > 0 ? (
+              <div
+                data-testid={`stage-artifacts-${stage.stage}`}
+                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-text-dim)" }}
+              >
+                {stageArtifacts.map((a) => a.kind).join(", ")}
+              </div>
+            ) : null}
+            {showTelemetry && stageTelemetry.length > 0 ? (
+              <div
+                data-testid={`stage-telemetry-${stage.stage}`}
+                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-text-dim)" }}
+              >
+                {stageTelemetry.length} lens rows · {tokens} tokens · ${cost.toFixed(4)}
+              </div>
+            ) : null}
+            {showMeta && stage.meta ? (
+              <div
+                data-testid={`stage-meta-${stage.stage}`}
+                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-text-dim)" }}
+              >
+                {stage.meta}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

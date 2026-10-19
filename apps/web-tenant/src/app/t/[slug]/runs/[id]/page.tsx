@@ -17,6 +17,7 @@ import { TelemetryTab } from "./telemetry-tab";
 import { ArtifactsTab } from "./artifacts-tab";
 import { FeedbackTab } from "./feedback-tab";
 import { HistoryTab } from "./history-tab";
+import { StagesTab } from "./stages-tab";
 import { RunTabsNav } from "./_run-tabs-nav";
 
 /**
@@ -29,6 +30,7 @@ import { RunTabsNav } from "./_run-tabs-nav";
 
 const TABS = [
   "summary",
+  "stages",
   "findings",
   "telemetry",
   "artifacts",
@@ -156,6 +158,9 @@ export default async function RunDetailPage(
             findings={findings.findings}
             telemetry={telemetry}
           />
+        ) : null}
+        {tab === "stages" ? (
+          <StagesTab run={run} artifacts={artifacts} />
         ) : null}
         {tab === "findings" ? (
           <FindingsTab run={run} findings={findings.findings} />

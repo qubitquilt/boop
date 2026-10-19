@@ -29,6 +29,9 @@ type Artifact struct {
 	SHA256    string    `json:"sha256"`
 	Uploaded  bool      `json:"uploaded"`
 	CreatedAt time.Time `json:"created_at"`
+	// BOOP-372: the stage that produced the artifact. Empty for a
+	// run-level artifact (the diff, the summary, the run log).
+	Stage string `json:"stage,omitempty"`
 }
 
 // RecordArtifact inserts (or updates, on re-POST) the
@@ -122,13 +125,23 @@ func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
 // run, ordered by (kind, created_at). The dashboard's
 // run-detail page (BOOP-38) renders this directly.
 func (s *Store) ListArtifacts(ctx context.Context, runID string) ([]Artifact, error) {
+	// BOOP-372: the LEFT JOIN carries the stage that produced the
+	// artifact. A run-level artifact (the diff, the summary, the
+	// run log) has no stage, and the join keeps it.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, run_id, kind, s3_key,
-			size_bytes, sha256,
-			uploaded_at, created_at
-		FROM artifacts
-		WHERE run_id = $1
-		ORDER BY kind ASC, created_at ASC
+		SELECT a.id, a.run_id, a.kind, a.s3_key,
+			a.size_bytes, a.sha256,
+			a.uploaded_at, a.created_at,
+			COALESCE((
+				SELECT sa.stage FROM run_stage_artifacts sa
+				WHERE sa.run_id = a.run_id
+				  AND sa.s3_key = a.s3_key
+				ORDER BY sa.created_at ASC
+				LIMIT 1
+			), '')
+		FROM artifacts a
+		WHERE a.run_id = $1
+		ORDER BY a.kind ASC, a.created_at ASC
 	`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list artifacts: %w", err)
@@ -141,7 +154,7 @@ func (s *Store) ListArtifacts(ctx context.Context, runID string) ([]Artifact, er
 		var createdAt string
 		if err := rows.Scan(&a.ID, &a.RunID, &a.Kind, &a.S3Key,
 			&a.SizeBytes, &a.SHA256,
-			&uploadedAt, &createdAt); err != nil {
+			&uploadedAt, &createdAt, &a.Stage); err != nil {
 			return nil, fmt.Errorf("store: scan artifact: %w", err)
 		}
 		a.Uploaded = uploadedAt.Valid

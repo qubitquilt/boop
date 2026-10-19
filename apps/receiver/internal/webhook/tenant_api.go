@@ -301,6 +301,10 @@ type TenantRunResponse struct {
 	TotalTokens  int64   `json:"total_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
 	StepCount    int     `json:"step_count"`
+	// BOOP-375: the run's stages, so the tenant console draws the
+	// same stage list the admin console does. Empty (never null)
+	// when the runner has not reported a stage yet.
+	Stages []store.RunStage `json:"stages"`
 }
 
 // newTenantRunResponse projects one joined row onto the
@@ -330,6 +334,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		TotalTokens: rt.Telemetry.TotalTokens,
 		CostUSD:     rt.Telemetry.CostUSD,
 		StepCount:   rt.Telemetry.StepCount,
+		Stages:      []store.RunStage{},
 	}
 }
 

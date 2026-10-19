@@ -205,7 +205,10 @@ state machine decided, the entity says what happened.
 
 The contract for the consoles is that they match — the admin console
 and the tenant console render the same stage list with the same
-fields, and a stage that exists in one exists in the other.
+fields, and a stage that exists in one exists in the other. The shared
+`StageTimeline` component in `packages/ui` is how that is true by
+construction: both consoles render the same component, so a stage one
+shows the other shows too.
 
 ## The conformance table
 
@@ -219,7 +222,7 @@ fields, and a stage that exists in one exists in the other.
 | C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                      |
 | C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts` (lands with BOOP-371)                                                                                       |
 | C8     | Full workflow failures stay rare: the closed set is small and fixed.                               | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | the web-admin and web-tenant test suites (land with BOOP-374, BOOP-375)                                                                                 |
+| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | `e2e-codecept/admin_test.js`, `e2e-codecept/tenant_pages_test.js`                                                                                       |
 
 A clause whose proof has not landed yet names the ticket that lands it.
 The proof column is not a promise that the file exists today.

@@ -148,6 +148,20 @@ Scenario("the summary tab names the PR and links to the GitHub thread", async ({
   I.seeNoConsoleErrors();
 });
 
+Scenario("the stages tab lists the run's stages with their outcome", async ({ I }) => {
+  // BOOP-375: the tenant console draws the stage list with the same
+  // component the admin console uses, so the two surfaces match.
+  await openTenant(I, { path: "/runs/run-99?tab=stages" });
+  I.waitForElement('[data-testid="stage-timeline"]', 20);
+  I.seeElement('[data-testid="stage-row-handshake"]');
+  I.seeElement('[data-testid="stage-row-fetch"]');
+  I.seeElement('[data-testid="stage-row-sniff"]');
+  // A sub-stage carries the macro stage it lives in.
+  I.seeElement('[data-testid="stage-row-narrate"]');
+  await seeTextLoose(I, "sniff · narrate");
+  I.seeNoConsoleErrors();
+});
+
 Scenario("the artifacts tab lists the upload from the run", async ({ I }) => {
   await openTenant(I, { path: "/runs/run-99?tab=artifacts" });
   await seeTextLoose(I, "Downloads mint a presigned URL at click time");

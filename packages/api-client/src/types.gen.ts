@@ -1792,6 +1792,8 @@ export interface components {
             total_tokens: number;
             cost_usd: number;
             step_count: number;
+            /** @description BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. */
+            stages?: components["schemas"]["RunStage"][];
         };
         TenantRunsResponse: {
             runs: components["schemas"]["TenantRun"][];
@@ -1979,6 +1981,7 @@ export interface components {
             /** @description queued (first review accepted), rerun (BOOP-126: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
             status?: string;
         };
+        /** @description One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). */
         ArtifactMeta: {
             id: number;
             run_id: string;
@@ -1989,6 +1992,8 @@ export interface components {
             uploaded: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description The stage that produced the artifact; empty for a run-level artifact. */
+            stage?: string;
         };
         /** @enum {string} */
         ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary";
@@ -2683,12 +2688,21 @@ export interface components {
             parent_run?: components["schemas"]["AdminRun"];
             superseded_by?: components["schemas"]["AdminRun"];
         };
-        /** @description One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). */
+        /** @description One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent. */
         RunStage: {
             /** Format: int64 */
             id: number;
             run_id: string;
+            /** @description The macro stage a sub-stage lives in; empty for a macro stage. */
+            scope?: string;
             stage: string;
+            /**
+             * @description The stage's outcome. "unknown" means the runner has not reported one.
+             * @enum {string}
+             */
+            status?: "unknown" | "running" | "passed" | "failed" | "retrying";
+            /** @description The retry budget the stage has spent. */
+            attempts?: number;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -2721,7 +2735,7 @@ export interface components {
             /** Format: date-time */
             recorded_at: string;
         };
-        /** @description One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. */
+        /** @description One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). */
         Artifact: {
             /** Format: int64 */
             id: number;
@@ -2734,6 +2748,8 @@ export interface components {
             uploaded: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description The stage that produced the artifact; empty for a run-level artifact. */
+            stage?: string;
         };
         /** @description The confirm + reason discipline (BOOP-143). The reason is what the audit row records. */
         AdminCancelRequest: {
