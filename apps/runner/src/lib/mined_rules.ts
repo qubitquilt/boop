@@ -142,7 +142,7 @@ export async function runMinedRulesMiner(
 	);
 	if (addressed.length === 0) return [];
 
-	const prompt = buildMinedRulesPrompt(addressed);
+	const _prompt = buildMinedRulesPrompt(addressed);
 	// TODO: call LLM to generate candidates
 	// For now, return empty — the full implementation needs the LLM call
 	return [];

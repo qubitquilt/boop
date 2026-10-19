@@ -61,7 +61,6 @@ import {
   runExperts,
   EXPERT_POOL,
 } from "./experts.ts";
-import { cloneRepo } from "./git.ts";
 import {
   buildCodeGraphBriefing,
   changedFilesInRange,
@@ -75,25 +74,22 @@ import {
   FLAG_AUTO_FIX,
   FLAG_CODE_GRAPH,
   FLAG_LEARNINGS,
+  FLAG_MINED_RULES,
+  FLAG_RELEVANCE_PROVENANCE,
+  FLAG_RISK_AREAS,
   isEnabled,
 } from "./flags.ts";
 import {
   fetchApprovedMinedRules,
   buildMinedRulesBlock,
   runMinedRulesMiner,
-  MINED_RULES_MAX_CANDIDATES,
 } from "./mined_rules.ts";
 import {
-  fetchRelevanceProvenance,
-  buildProvenanceBlock,
-  postRelevanceProvenance,
   recordRunProvenance,
 } from "./relevance_provenance.ts";
 import {
   fetchRiskAreasForRepo,
-  findRiskAreasTouching,
   buildRiskAreaBlock,
-  postRiskArea,
   recordRunRiskAreas,
 } from "./risk_areas.ts";
 import {
@@ -3737,7 +3733,7 @@ async function reflectionSubStage(
 
 // --- mined-rules sub-stage (BOOP-324) ------------------------------------
 
-async function minedRulesGate(): Promise<GateResult> {
+async function minedRulesGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
 
@@ -3747,7 +3743,7 @@ async function minedRulesSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  if (!isEnabled(ctx.featureFlags ?? {}, "mined_rules")) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_MINED_RULES)) {
     deps.log("mined-rules", "flag off; skipping");
     return;
   }
@@ -3763,7 +3759,7 @@ async function minedRulesSubStage(
 
 // --- risk-areas sub-stage (BOOP-326) ------------------------------------
 
-async function riskAreasGate(): Promise<GateResult> {
+async function riskAreasGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
 
@@ -3773,7 +3769,7 @@ async function riskAreasSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  if (!isEnabled(ctx.featureFlags ?? {}, "risk_areas")) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_RISK_AREAS)) {
     deps.log("risk-areas", "flag off; skipping");
     return;
   }
@@ -3801,7 +3797,7 @@ async function riskAreasSubStage(
 
 // --- relevance-provenance sub-stage (BOOP-325) ----------------------------
 
-async function relevanceProvenanceGate(): Promise<GateResult> {
+async function relevanceProvenanceGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
 
@@ -3811,7 +3807,7 @@ async function relevanceProvenanceSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  if (!isEnabled(ctx.featureFlags ?? {}, "relevance_provenance")) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_RELEVANCE_PROVENANCE)) {
     deps.log("relevance-provenance", "flag off; skipping");
     return;
   }
@@ -3826,7 +3822,7 @@ async function relevanceProvenanceSubStage(
 
 // --- mined-rules-miner sub-stage (BOOP-324 end-of-run) --------------------
 
-async function minedRulesMinerGate(): Promise<GateResult> {
+async function minedRulesMinerGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
 
@@ -3836,7 +3832,7 @@ async function minedRulesMinerSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  if (!isEnabled(ctx.featureFlags ?? {}, "mined_rules")) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_MINED_RULES)) {
     deps.log("mined-rules-miner", "flag off; skipping");
     return;
   }
@@ -3851,7 +3847,7 @@ async function minedRulesMinerSubStage(
 
 // --- record-provenance sub-stage (BOOP-325 end-of-run) --------------------
 
-async function recordProvenanceGate(): Promise<GateResult> {
+async function recordProvenanceGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
 
@@ -3861,7 +3857,7 @@ async function recordProvenanceSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  if (!isEnabled(ctx.featureFlags ?? {}, "relevance_provenance")) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_RELEVANCE_PROVENANCE)) {
     deps.log("record-provenance", "flag off; skipping");
     return;
   }
@@ -3874,7 +3870,7 @@ async function recordProvenanceSubStage(
 
 // --- record-risk-areas sub-stage (BOOP-326 end-of-run) --------------------
 
-async function recordRiskAreasGate(): Promise<GateResult> {
+async function recordRiskAreasGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
 
@@ -3884,7 +3880,7 @@ async function recordRiskAreasSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  if (!isEnabled(ctx.featureFlags ?? {}, "risk_areas")) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_RISK_AREAS)) {
     deps.log("record-risk-areas", "flag off; skipping");
     return;
   }
