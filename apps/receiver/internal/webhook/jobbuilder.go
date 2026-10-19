@@ -1048,6 +1048,12 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// tenant-less path; the runner then renders the PR label
 		// unlinked.
 		{Name: "BOOP_PR_URL", Value: v.PRURL},
+		// BOOP-307: the repo-relative CI artifact the review may
+		// read, from the receiver's optional BOOP_CI_ARTIFACT_PATH.
+		// Empty is the normal case and a no-op in the runner. The
+		// value is a path, never artifact content: nothing from CI
+		// rides the Job spec.
+		{Name: "BOOP_CI_ARTIFACT_PATH", Value: v.CIArtifactPath},
 	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses

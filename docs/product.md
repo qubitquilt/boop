@@ -292,8 +292,12 @@ status thread instead.
   PR head; production behavior is the author's responsibility.
 - Boop does not run tests or build the code. It reads the diff. A test
   suite that has not been run is out of scope.
-- Boop does not see CI results. The summary's "merge readiness" signal
-  reflects code review only.
+- Boop does not fetch CI results from GitHub. An operator can point
+  `BOOP_CI_ARTIFACT_PATH` at a repo-relative artifact (a build log or
+  test report committed or written into the checkout); the runner
+  injects it as **untrusted data**. The summary's "merge readiness"
+  signal still reflects code review plus that artifact, never a live
+  CI status check.
 - Boop does not see private comments, draft PRs, or PRs the App has not
   been installed on. Each tenant onboards its own GitHub App (BOOP-23);
   reviews only run in repos that tenant's App is installed on.
