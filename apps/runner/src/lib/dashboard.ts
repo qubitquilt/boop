@@ -464,10 +464,21 @@ function jobNameFromCtx(ctx: Ctx): string {
  *
  * The response body comes back as a parsed object so a caller that
  * needs the created row's id (the mined-rules POST answers 201 with
- * the rule) can read it. A failed write, a non-2xx, an
- * unparseable body, and a 2xx that is not an object all resolve to
- * null — the write did not land, and the caller must not report
- * otherwise.
+ * the rule) can read it.
+ *
+ * The return value has exactly two shapes, and the difference
+ * between them is the whole point:
+ *
+ *   null  the write did NOT land. No credentials, a non-2xx, or
+ *         an exhausted retry. The caller must not report otherwise.
+ *   {}    the write DID land, and there is no answer to read. An
+ *         empty body, a body that is not JSON, a 2xx that is not
+ *         an object, or a 2xx whose id the caller did not need.
+ *
+ * A caller that reads an id off the result must treat a missing
+ * id as "the write landed, the id is unknown" — not as a failed
+ * write. Conflating the two makes a create endpoint's row look
+ * lost when it was written.
  *
  * It is its own retry loop rather than a wrapper over
  * postWithRetry because postWithRetry reports success WITHOUT

@@ -422,18 +422,21 @@ export async function changedLineRanges(
   } catch {
     return out;
   }
-  let current: string | null = null;
+  // The path the hunks below this point belong to. A diff names
+  // the file once, in the +++ header, and the hunk headers that
+  // follow describe line numbers within it.
+  let currentPath: string | null = null;
   // @@ -old,oldCount +new,newCount @@
   const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
   const fileHeader = /^\+\+\+ b\/(.+)$/;
   for (const line of stdout.split("\n")) {
     const header = fileHeader.exec(line);
     if (header) {
-      current = normalizeRepoPath(header[1]!);
-      if (!out.has(current)) out.set(current, []);
+      currentPath = normalizeRepoPath(header[1]!);
+      if (!out.has(currentPath)) out.set(currentPath, []);
       continue;
     }
-    if (!current) continue;
+    if (!currentPath) continue;
     const m = hunk.exec(line);
     if (!m) continue;
     const start = Number.parseInt(m[1]!, 10);
@@ -442,7 +445,7 @@ export async function changedLineRanges(
     // has no lines there, so there is nothing to touch.
     const count = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
     if (!Number.isFinite(count) || count <= 0) continue;
-    out.get(current)!.push({ start, end: start + count - 1 });
+    out.get(currentPath)!.push({ start, end: start + count - 1 });
   }
   return out;
 }

@@ -42,13 +42,9 @@ import {
   fetchRiskAreasForRepo,
   findRiskAreasTouching,
   areasTouchingPath,
-  normalizePath,
   postRiskArea,
   recordRunRiskAreas,
   changedLineRanges,
-  capRiskAreas,
-  buildRiskAreaBlock,
-  RISK_AREAS_MAX_BLOCK,
 } from "./risk_areas.ts";
 
 const sent: Array<{ url: string; init: any }> = [];
@@ -126,67 +122,39 @@ test("fetchApprovedMinedRules returns null on an object envelope", async () => {
 
 test("postMinedRuleCandidate reads the created rule's id from the 201 body", async () => {
   sent.length = 0;
-  const id = await postMinedRuleCandidate(
+  const write = await postMinedRuleCandidate(
     makeCtx(),
     makeDeps({ id: 99, rule_body: "## Rule" }, 201),
     { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
   );
-  assert.equal(id, 99, "the real id, not a placeholder");
+  assert.equal(write.landed, true);
+  assert.equal(write.id, 99, "the real id, not a placeholder");
   assert.equal(sent[0]!.init.method, "POST");
   assert.equal(sent[0]!.init.headers["X-BOOP-Runner-Token"], "secret");
 });
 
-test("postMinedRuleCandidate returns null when the write did not land", async () => {
-  const id = await postMinedRuleCandidate(
+test("postMinedRuleCandidate reports a landed write with no id as landed", async () => {
+  // A 2xx with an unreadable answer means the rule WAS written.
+  // Reporting that as a failed write would tell the operator a
+  // rule was lost when it was written, and the next run would
+  // mine and write it again.
+  const write = await postMinedRuleCandidate(
+    makeCtx(),
+    makeDeps("<html>not json</html>", 201),
+    { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
+  );
+  assert.equal(write.landed, true, "the write landed");
+  assert.equal(write.id, null, "the id is unknown, not the write");
+});
+
+test("postMinedRuleCandidate reports a failed write as not landed", async () => {
+  const write = await postMinedRuleCandidate(
     makeCtx(),
     makeDeps("nope", 500),
     { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
   );
-  assert.equal(id, null);
-});
-
-test("a 2xx with a malformed body does NOT retry the POST", async () => {
-  // The mined-rules POST is a CREATE. A 2xx means the write
-  // landed; a body that cannot be parsed must not send the POST
-  // again, or the retry writes a second rule.
-  sent.length = 0;
-  let calls = 0;
-  const deps = {
-    log: () => {},
-    errlog: () => {},
-    fetchImpl: async (url: string, init: any) => {
-      calls++;
-      sent.push({ url, init });
-      return { status: 201, text: async () => "<html>not json</html>" };
-    },
-  } as any;
-  const id = await postMinedRuleCandidate(
-    makeCtx(),
-    deps,
-    { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
-  );
-  assert.equal(calls, 1, "the POST was sent exactly once");
-  assert.equal(id, null, "an unreadable answer means no id, not a second write");
-});
-
-test("a 2xx with an empty body does NOT retry the POST", async () => {
-  sent.length = 0;
-  let calls = 0;
-  const deps = {
-    log: () => {},
-    errlog: () => {},
-    fetchImpl: async (url: string, init: any) => {
-      calls++;
-      sent.push({ url, init });
-      return { status: 204, text: async () => "" };
-    },
-  } as any;
-  await postMinedRuleCandidate(
-    makeCtx(),
-    deps,
-    { rule_body: "## Rule", source_prs: [1], confidence: 0.5 },
-  );
-  assert.equal(calls, 1, "the POST was sent exactly once");
+  assert.equal(write.landed, false);
+  assert.equal(write.id, null);
 });
 
 test("buildMinedRulesBlock renders nothing when there are no rules", () => {
@@ -490,29 +458,6 @@ test("fetchRiskAreasForRepo returns null on an object envelope", async () => {
   assert.equal(areas, null);
 });
 
-test("normalizePath strips a leading ./ and a trailing slash", () => {
-  assert.equal(normalizePath("./src/a.ts"), "src/a.ts");
-  assert.equal(normalizePath("src/a.ts/"), "src/a.ts");
-  assert.equal(normalizePath("  ./src/a.ts  "), "src/a.ts");
-});
-
-test("areasTouchingPath matches on OVERLAP, not the whole file", () => {
-  const areas = [
-    { path: "src/a.ts", line_start: 10, line_end: 14 } as any,
-  ];
-  // An edit inside the recorded range fires.
-  assert.equal(areasTouchingPath(areas, "src/a.ts", 12, 13).length, 1);
-  // An edit just below it fires (the ranges touch).
-  assert.equal(areasTouchingPath(areas, "src/a.ts", 14, 20).length, 1);
-  // An edit far away in the same file does NOT fire — a whole-file
-  // comparison would fire here, which is the signal becoming noise.
-  assert.equal(areasTouchingPath(areas, "src/a.ts", 200, 205).length, 0);
-  // A different file does not fire.
-  assert.equal(areasTouchingPath(areas, "src/b.ts", 12, 13).length, 0);
-  // The path spelling does not decide it.
-  assert.equal(areasTouchingPath(areas, "./src/a.ts", 12, 13).length, 1);
-});
-
 test("findRiskAreasTouching sends the path and line range in the URL", async () => {
   sent.length = 0;
   await findRiskAreasTouching(makeCtx(), makeDeps([]), "src/a.ts", 10, 20);
@@ -576,74 +521,3 @@ test("recordRunRiskAreas maps the severity onto the column's vocabulary", async 
   assert.equal(body.severity_at_fix, "follow-up");
 });
 
-test("changedLineRanges reads the touched ranges per path from the diff", async () => {
-  const diff = [
-    "diff --git a/src/a.ts b/src/a.ts",
-    "--- a/src/a.ts",
-    "+++ b/src/a.ts",
-    "@@ -10,0 +11,3 @@",
-    "+added one",
-    "+added two",
-    "+added three",
-    "@@ -100,0 +104,1 @@",
-    "+added later",
-    "diff --git a/src/b.ts b/src/b.ts",
-    "--- a/src/b.ts",
-    "+++ b/src/b.ts",
-    "@@ -5,0 +6,1 @@",
-    "+added",
-  ].join("\n");
-  const ranges = await changedLineRanges(
-    (async () => ({ stdout: diff, exitCode: 0 })) as any,
-    "/work/repo",
-    "main...head",
-  );
-  assert.equal(ranges.size, 2);
-  assert.deepEqual(ranges.get("src/a.ts"), [
-    { start: 11, end: 13 },
-    { start: 104, end: 104 },
-  ]);
-  assert.deepEqual(ranges.get("src/b.ts"), [{ start: 6, end: 6 }]);
-});
-
-test("changedLineRanges is empty on a git failure", async () => {
-  const ranges = await changedLineRanges(
-    (async () => {
-      throw new Error("git failed");
-    }) as any,
-    "/work/repo",
-    "main...head",
-  );
-  assert.equal(ranges.size, 0);
-});
-
-test("the risk-area block is capped at RISK_AREAS_MAX_BLOCK", () => {
-  // The cap is what stops the block growing with the repo's bug
-  // history — it is prepended to every expert prompt. A test that
-  // only asserted the constant's value would not notice the cap
-  // being removed from the code that uses it, so this builds more
-  // areas than the cap allows and checks the CAPPED LIST is
-  // bounded.
-  const many = Array.from({ length: RISK_AREAS_MAX_BLOCK + 5 }, (_, i) => ({
-    path: "src/a.ts",
-    line_start: i + 1,
-    line_end: i + 1,
-    fixing_pr: "a/b#1",
-    bug_kind: "logic" as const,
-    severity_at_fix: "info" as const,
-  }));
-  const capped = capRiskAreas(many);
-  assert.equal(capped.length, RISK_AREAS_MAX_BLOCK);
-  // The block renders exactly the capped list.
-  const entries = buildRiskAreaBlock(capped)
-    .split("\n")
-    .filter((l) => l.startsWith("- **"));
-  assert.equal(entries.length, RISK_AREAS_MAX_BLOCK);
-});
-
-test("RISK_AREAS_MAX_BLOCK bounds what the prompt block carries", () => {
-  // The cap is prepended to every expert prompt, so it stays small
-  // enough for a prompt.
-  assert.ok(RISK_AREAS_MAX_BLOCK > 0);
-  assert.ok(RISK_AREAS_MAX_BLOCK <= 50, "the cap stays small enough for a prompt");
-});

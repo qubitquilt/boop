@@ -24,21 +24,6 @@ export type RiskAreaRecord = {
 };
 
 /**
- * normalizePath strips the leading "./" and the trailing slash so
- * two spellings of the same repository path compare equal.
- *
- * The diff reports "src/lib/foo.ts"; a selection result or a
- * hand-written config can carry "./src/lib/foo.ts". Without this
- * the comparison is exact string equality and the risk area is
- * silently dropped for one of the two spellings.
- *
- * The implementation lives in `lib/git.ts` (`normalizeRepoPath`)
- * — path normalization is a repository concern, and two copies of
- * it would drift.
- */
-export { normalizeRepoPath as normalizePath } from "./git.ts";
-
-/**
  * areasTouchingPath filters risk areas down to the ones whose line
  * range overlaps the changed range in one path.
  *
@@ -83,9 +68,10 @@ export const RISK_AREAS_MAX_BLOCK = 20;
  * The git invocation and the hunk parsing live in `lib/git.ts`
  * (`changedLineRanges` there) — git concerns belong with the rest
  * of the git code, not inside a feature module. This re-export
- * keeps the risk-area consumer's import list honest.
+ * keeps the risk-area consumer's import list honest; the element
+ * type travels with it.
  */
-export { changedLineRanges } from "./git.ts";
+export { changedLineRanges, type ChangedLineRange } from "./git.ts";
 
 /**
  * fetchRiskAreasForRepo reads all risk areas for a repository.

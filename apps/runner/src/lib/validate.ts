@@ -50,7 +50,10 @@ import type {
 } from "../types.ts";
 import { reviewRange } from "./security.ts";
 import { buildEvidencePack } from "./evidence.ts";
-import type { RelevanceProvenanceRecord } from "./relevance_provenance.ts";
+import {
+  VERDICT_LABELS,
+  type RelevanceProvenanceRecord,
+} from "./relevance_provenance.ts";
 import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
 import { clearsThreshold, isDecisionEnabled } from "./decisions/policy.ts";
 import type {
@@ -293,12 +296,7 @@ function renderPriorVerdict(record: RelevanceProvenanceRecord): string {
   const facts = record.finding_facts || {};
   const headline = typeof facts.headline === "string" ? facts.headline : "";
   const rationale = typeof facts.rationale === "string" ? facts.rationale : "";
-  const label =
-    record.verdict === "accepted"
-      ? "ACCEPTED"
-      : record.verdict === "rejected"
-        ? "REJECTED"
-        : "REVISED";
+  const label = VERDICT_LABELS[record.verdict];
   const parts = [
     `The team ${label} a semantically identical finding (${record.decided_by}, ${record.decided_at}).`,
   ];

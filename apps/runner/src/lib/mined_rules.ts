@@ -118,17 +118,35 @@ export function buildMinedRulesBlock(rules: ApprovedMinedRule[]): string {
 }
 
 /**
+ * MinedRuleWrite is the outcome of one candidate write.
+ *
+ * `landed` and `id` are SEPARATE facts. The receiver answers 201
+ * with the created rule, so a normal write learns the id. A write
+ * that landed with an unreadable answer knows the row exists but
+ * cannot name it — reporting that as a failure would tell the
+ * operator a rule was lost when it was written, and the next run
+ * would mine and write it again.
+ */
+export type MinedRuleWrite = {
+	/** The receiver accepted the write. */
+	landed: boolean;
+	/** The created rule's id, when the answer carried one. */
+	id: number | null;
+};
+
+/**
  * postMinedRuleCandidate sends a candidate rule to the receiver.
- * Returns the created rule's ID on success, null on failure.
  * Never throws.
  */
 export async function postMinedRuleCandidate(
 	ctx: Ctx,
 	deps: Deps,
 	candidate: MinedRuleCandidate,
-): Promise<number | null> {
-	if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-	if (candidate.rule_body.trim() === "" || candidate.source_prs.length === 0) return null;
+): Promise<MinedRuleWrite> {
+	if (!ctx.dashboardUrl || !ctx.dashboardToken) return { landed: false, id: null };
+	if (candidate.rule_body.trim() === "" || candidate.source_prs.length === 0) {
+		return { landed: false, id: null };
+	}
 
 	const result = await postRunJson(
 		ctx,
@@ -141,12 +159,13 @@ export async function postMinedRuleCandidate(
 		deps,
 		"mined-rules",
 	);
-	if (!result) return null;
-	// The receiver answers 201 with the created rule. A 2xx without
-	// a usable id means the caller cannot name the rule it just
-	// wrote, so it reports nothing rather than a made-up id.
-	if (typeof result.id !== "number") return null;
-	return result.id;
+	// A null result is a write that did not land. A non-null one
+	// landed — the helper resolves an unreadable 2xx body to an
+	// empty object rather than a null, precisely so the two are
+	// distinguishable here.
+	if (!result) return { landed: false, id: null };
+	const id = typeof result.id === "number" ? result.id : null;
+	return { landed: true, id };
 }
 
 /**

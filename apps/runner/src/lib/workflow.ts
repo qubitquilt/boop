@@ -3912,15 +3912,26 @@ async function minedRulesMinerSubStage(
   // Every candidate is proposed as a CANDIDATE. Approval is a
   // human decision (BOOP-324's decision: mined rules require
   // approval), so nothing here writes an approved rule.
+  //
+  // "landed" and "identified" are counted separately: a write the
+  // receiver accepted but whose answer was unreadable is a landed
+  // rule, not a failed one. Counting it as failed would tell the
+  // operator a rule was lost when it was written.
   let proposed = 0;
+  let unidentified = 0;
   let failed = 0;
   for (const candidate of candidates) {
-    const id = await postMinedRuleCandidate(ctx, deps, candidate);
-    if (id === null) failed++;
+    const write = await postMinedRuleCandidate(ctx, deps, candidate);
+    if (!write.landed) {
+      failed++;
+      continue;
+    }
+    if (write.id === null) unidentified++;
     else proposed++;
   }
   deps.log("mined-rules-miner", "candidates proposed", {
     proposed,
+    unidentified,
     failed,
     total: candidates.length,
   });

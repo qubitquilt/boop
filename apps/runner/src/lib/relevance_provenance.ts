@@ -8,20 +8,6 @@ import { fetchRunJson, postRunJson } from "./dashboard.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 
 /**
- * RelevanceProvenanceRecord is one provenance entry from the receiver.
- */
-export type RelevanceProvenanceRecord = {
-	tenant_id: string;
-	finding_key: string;
-	verdict: "accepted" | "rejected" | "revised";
-	/** The facts the team saw at decision time. An OBJECT on the
-	 *  wire — the receiver stores it in a JSONB column. */
-	finding_facts: Record<string, unknown>;
-	decided_by: string;
-	decided_at: string;
-};
-
-/**
  * The provenance verdict vocabulary, closed. The receiver's CHECK
  * constraint enforces the same three values at the database, and
  * the reader rejects anything outside them rather than casting it
@@ -31,15 +17,45 @@ export const PROVENANCE_VERDICTS = ["accepted", "rejected", "revised"] as const;
 export type ProvenanceVerdict = (typeof PROVENANCE_VERDICTS)[number];
 
 /**
- * VERDICT_LABELS renders each verdict for the prompt. A lookup, so
- * a value outside the vocabulary cannot fall through to a
- * neighbour's label.
+ * RelevanceProvenanceRecord is one provenance entry from the receiver.
  */
-const VERDICT_LABELS: Record<string, string> = {
+export type RelevanceProvenanceRecord = {
+	tenant_id: string;
+	finding_key: string;
+	verdict: ProvenanceVerdict;
+	/** The facts the team saw at decision time. An OBJECT on the
+	 *  wire — the receiver stores it in a JSONB column. */
+	finding_facts: Record<string, unknown>;
+	decided_by: string;
+	decided_at: string;
+};
+
+/**
+ * VERDICT_LABELS renders each verdict for the prompt.
+ *
+ * Typed over the closed vocabulary, so a missing label is a
+ * COMPILE error rather than a runtime "not recorded" fallback: the
+ * reader already rejects a verdict outside the vocabulary, so
+ * every record that exists has a label.
+ */
+export const VERDICT_LABELS: Record<ProvenanceVerdict, string> = {
 	accepted: "ACCEPTED",
 	rejected: "REJECTED",
 	revised: "REVISED",
 };
+
+/**
+ * isProvenanceVerdict narrows an unknown value to the closed
+ * vocabulary. The comparison is against the exported list, so the
+ * vocabulary has one spelling — the list, the type, and this
+ * guard cannot drift apart.
+ */
+export function isProvenanceVerdict(value: unknown): value is ProvenanceVerdict {
+	return (
+		typeof value === "string" &&
+		(PROVENANCE_VERDICTS as readonly string[]).includes(value)
+	);
+}
 
 /**
  * provenanceKey is the semantic identity a provenance row is keyed
@@ -100,7 +116,7 @@ export async function fetchRelevanceProvenance(
 	// the team never made. An unrecognised verdict yields no
 	// record.
 	const verdict = parsed.verdict;
-	if (verdict !== "accepted" && verdict !== "rejected" && verdict !== "revised") {
+	if (!isProvenanceVerdict(verdict)) {
 		return null;
 	}
 	// finding_facts is a JSON OBJECT on the wire. A string here
@@ -141,10 +157,10 @@ export function buildProvenanceBlock(record: RelevanceProvenanceRecord | null): 
 	const rationale = typeof facts.rationale === "string" ? facts.rationale : "";
 
 	// The verdict is a closed vocabulary, so the label is a lookup
-	// rather than a chain of conditionals. A value outside the
-	// vocabulary renders as "no verdict recorded" — the same
-	// silent fallback F2 removed on the read side, one layer up.
-	const verdictLabel = VERDICT_LABELS[record.verdict] ?? "not recorded";
+	// over that vocabulary rather than a chain of conditionals. A
+	// value outside the vocabulary has no label — and cannot reach
+	// this function, because the reader rejects it.
+	const verdictLabel = VERDICT_LABELS[record.verdict];
 
 	return [
 		"## Prior team verdict on this finding",
@@ -169,7 +185,7 @@ export async function postRelevanceProvenance(
 	ctx: Ctx,
 	deps: Deps,
 	findingKey: string,
-	verdict: "accepted" | "rejected" | "revised",
+	verdict: ProvenanceVerdict,
 	findingFacts: Record<string, unknown>,
 ): Promise<boolean> {
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return false;
@@ -206,7 +222,7 @@ export async function postRelevanceProvenance(
  * all. Recording that as "rejected" would put a rejection into the
  * table that the next review reads as the team's prior verdict.
  */
-export function verdictForFinding(finding: Finding): "accepted" | "rejected" | "revised" | null {
+export function verdictForFinding(finding: Finding): ProvenanceVerdict | null {
 	switch (finding.validatorVerdict) {
 		case "confirmed":
 			return "accepted";
