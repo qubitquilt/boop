@@ -245,3 +245,29 @@ func TestBOOP318_UpsertStampsHardCategoryAndNeverRescindsIt(t *testing.T) {
 		t.Fatalf("a reworded re-report rescinded hard_category")
 	}
 }
+
+func TestBOOP318_FingerprintPathNeverRescindsHardCategory(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedBOOP318Run(t, s, "boop-acme-boop-7-fp-hard", "acme")
+	fp := PRFindingFingerprint("security", "a.ts", 1, "x")
+	hard := func(severity string) PRFinding {
+		// Same fingerprint fields: lens, path, line, headline. Only the
+		// severity changes, and the fingerprint path must keep hard true.
+		return PRFinding{
+			TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+			Fingerprint: fp, Lens: "security", Severity: severity,
+			Path: "a.ts", Line: 1, Headline: "x", Rationale: "x",
+		}
+	}
+	if _, err := s.UpsertPRFinding(ctx, hard("blocking")); err != nil {
+		t.Fatalf("upsert blocking: %v", err)
+	}
+	got, err := s.UpsertPRFinding(ctx, hard("optional"))
+	if err != nil {
+		t.Fatalf("upsert reworded: %v", err)
+	}
+	if !got.HardCategory {
+		t.Fatalf("the fingerprint conflict path rescinded hard_category")
+	}
+}

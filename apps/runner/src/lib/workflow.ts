@@ -457,8 +457,10 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "On a re-review (reviewNumber > 1), fetch the prior run's findings from the receiver and classify each as fixed / still-open / not-verifiable by comparing path:line against the new HEAD. The narrator prepends the result to the summary so the author sees whether their fix was acknowledged.",
-    input: "ctx (reviewNumber, previousHeadSha), state.findings",
-    output: "state.priorFindings, state.priorFindingsSummary",
+    input:
+      "ctx (reviewNumber, previousHeadSha, dashboard URL/token), state.findings, GET /api/runs/{id}/addressed-signal",
+    output:
+      "state.priorFindings, state.priorFindingsSummary, state.addressedSignal (re-applied at narrate)",
     idempotent: true,
     retryable: true,
     gate: priorFindingsGate,
@@ -2760,17 +2762,23 @@ function applyDegradedReviewPresentation(
   }
 }
 
+// reapplyAddressedSignal is the narrate-stage half of BOOP-318:
+// meta-review and the adversary pass run after the prior-findings
+// stage and can merge or re-raise a finding, so the cap is applied
+// again at the last point before the findings are fixed. Exported for
+// its own test; idempotent because a capped finding is already
+// `optional`.
+export function reapplyAddressedSignal(state: Pick<State, "findings" | "addressedSignal">): number {
+  if (!state.addressedSignal || state.addressedSignal.length === 0) return 0;
+  return applyIgnoredSignal(state.findings ?? [], state.addressedSignal);
+}
+
 async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  // BOOP-318: meta-review and the adversary pass run after the
-  // prior-findings stage and can merge or re-raise a finding. Re-apply
-  // the cap here, the last point before the findings are fixed.
-  if (state.addressedSignal && state.addressedSignal.length > 0) {
-    const changed = applyIgnoredSignal(state.findings ?? [], state.addressedSignal);
-    if (changed > 0) {
-      deps.log("narrate", "re-applied addressed signal after adversary", {
-        deprioritized: changed,
-      });
-    }
+  const reapplied = reapplyAddressedSignal(state);
+  if (reapplied > 0) {
+    deps.log("narrate", "re-applied addressed signal after adversary", {
+      deprioritized: reapplied,
+    });
   }
   const findings = state.findings || [];
   const walkthrough = state.walkthrough || "";

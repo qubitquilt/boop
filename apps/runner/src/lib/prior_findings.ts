@@ -131,7 +131,7 @@ export function applyIgnoredSignal(
     // the receiver sends true on every row the aggregate returns.
     (signals ?? [])
       .filter((s) => s && s.suppressed === true && typeof s.lens === "string")
-      .map((s) => s.lens.toLowerCase()),
+      .map((s) => s.lens.trim().toLowerCase()),
   );
   if (suppressed.size === 0) return 0;
   let changed = 0;

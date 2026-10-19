@@ -562,3 +562,16 @@ test("the never-suppress lens list matches the receiver's Go mirror", async () =
     "the Go and TypeScript never-suppress lists must agree",
   );
 });
+
+test("the narrate-stage re-apply caps a finding merged after prior-findings", async () => {
+  const { reapplyAddressedSignal } = await import("./workflow.ts");
+  const state = {
+    findings: [finding({ id: "F2", expert: "naming-clarity", severity: "follow-up" })],
+    addressedSignal: [
+      { lens: "naming-clarity", addressed: 1, ignored: 4, suppressed: true },
+    ],
+  };
+  const changed = reapplyAddressedSignal(state as never);
+  assert.equal(changed, 1);
+  assert.equal(state.findings[0].severity, "optional");
+});
