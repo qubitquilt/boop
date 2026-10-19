@@ -147,6 +147,10 @@ import {
   unreadReviewedPaths,
 } from "./reading_coverage.ts";
 import {
+  loadRepoContext,
+  renderRepoContextBlock,
+} from "./repo_context.ts";
+import {
   readNarrative,
   writeNarrative,
   generateNarrative,
@@ -222,6 +226,7 @@ type MacroStageId =
 type SubStageId =
   | "checkpoint"
   | "select"
+  | "repo-context"
   | "pr-narrative"
   | "walkthrough"
   | "code-graph"
@@ -358,6 +363,18 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: false,
     gate: selectGate,
     run: selectSubStage,
+  },
+  {
+    id: "repo-context",
+    statusStage: null,
+    description:
+      "BOOP-306: read the repository's own AGENTS.md and repo skill files (*/SKILL.md, .boop/skills/*.md) and render a capped DATA block the walkthrough, experts, and narrator consume. A missing file is a no-op; prompt-injection containment is the block's explicit untrusted header.",
+    input: "deps.paths.repoDir, deps.fs, deps.execFile",
+    output: "state.repoContext; ctx.repoContextBlock",
+    idempotent: true,
+    retryable: false,
+    gate: repoContextGate,
+    run: repoContextSubStage,
   },
   {
     id: "pr-narrative",
@@ -1541,6 +1558,37 @@ async function selectSubStage(
       err: String(err instanceof Error ? err.message : err),
     });
     state.selectionDegradedReason = `selection failed: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`;
+  }
+}
+
+async function repoContextGate(): Promise<GateResult> {
+  // Optional context: gates open and no-ops in run. A failed gate
+  // would abort the whole review, which a missing AGENTS.md must
+  // never do.
+  return { ok: true };
+}
+
+async function repoContextSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  if (!repoDir || !deps.fs || !deps.execFile) return;
+  try {
+    state.repoContext = await loadRepoContext(
+      deps.fs,
+      deps.execFile,
+      repoDir,
+      deps.log,
+    );
+    ctx.repoContextBlock = renderRepoContextBlock(state.repoContext);
+  } catch (err) {
+    // Fail-soft: repository context is an enhancement, never a gate.
+    deps.errlog("repo-context", "repository context skipped (fail-soft)", {
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
   }
 }
 

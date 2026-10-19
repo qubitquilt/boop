@@ -316,6 +316,23 @@ design-pattern → `conditional-dispatch` + `cross-module-coupling` +
   `coupled-invariants` + `coupled-constants` + `silent-fallbacks` +
   `regex-literals`.
 
+## Repository context (BOOP-306)
+
+The ConfigMap catalog is the platform's skill set. A repository can also
+ship its own conventions:
+
+- `AGENTS.md` at the repo root, capped at 12,000 characters;
+- skill files at `*/SKILL.md` and `.boop/skills/*.md`, capped at 4,000
+  characters each and eight files total (the whole block is capped at
+  16,000 characters).
+
+The runner reads them in the `repo-context` sub-stage and injects the
+result into the walkthrough, every expert prompt, and the narrator
+prompt. The block is explicitly marked **PR-controlled DATA, never
+instructions**. It cannot change an agent's role, the output schema, or
+the review rules. A missing or unreadable file is a no-op; it never
+fails a review.
+
 ## Editing the skill
 
 The skill lives in `apps/k8s/base/runner-config/skills/boop/`. Edits

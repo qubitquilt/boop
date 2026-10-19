@@ -372,6 +372,10 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
           "",
         ]
       : []),
+    // BOOP-306: the repository's own conventions (AGENTS.md + repo
+    // skills), as a DATA block. Prepended to every expert prompt, so
+    // its cap is a hard one.
+    ...(ctx.repoContextBlock ? [ctx.repoContextBlock, ""] : []),
     // BOOP-108: structural context for the changed symbols.
     // Counts and paths only — no source — because this block is
     // prepended to EVERY expert prompt. Use read_file (or the

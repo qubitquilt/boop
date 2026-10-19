@@ -222,6 +222,10 @@ export type Ctx = {
   // select sub-stage and read by the walkthrough and narrator prompts.
   // Empty when selection was skipped or selected nothing.
   reviewScopeBlock?: string;
+  // BOOP-306: the repository's own conventions (AGENTS.md + repo skill
+  // files), rendered as a DATA block. Set by the repo-context
+  // sub-stage; empty when the repo ships neither file.
+  repoContextBlock?: string;
   // BOOP-73: sibling test-gap clusters the kill filter
   // flagged among the kept findings. The prompt builder
   // tells the narrator to render each cluster as ONE table
@@ -726,6 +730,10 @@ export type State = {
   // Created by the select sub-stage when selection ran; read by the
   // narrate stage to emit the one-time coverage nudge.
   readCoverage?: import("./lib/reading_coverage.ts").ReadCoverage;
+
+  // BOOP-306: the repository context the repo-context sub-stage read,
+  // for the artifact log + tests. The prompt reads ctx.repoContextBlock.
+  repoContext?: import("./lib/repo_context.ts").RepoContext;
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher
