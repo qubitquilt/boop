@@ -15,7 +15,7 @@
 
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
-import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike } from "../types.ts";
+import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike, ReviewDeltaStatus } from "../types.ts";
 
 export function createCleanupRegistry(opts: { errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void }): CleanupRegistry {
   const actions: Array<() => Promise<void> | void> = [];
@@ -262,6 +262,241 @@ export async function cloneRepo(
   );
 
   await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+}
+
+// BOOP-302: the re-review delta as a range-diff over synthetic squash
+// commits.
+//
+// A raw `previousHead...head` diff is fragile across the moves an
+// author actually makes on a PR branch: a rebase rewrites every commit
+// and pulls the base branch's new work into the comparison, a squash
+// changes the commit count, and either can make unchanged code look
+// new. PullFrog's approach (which this mirrors) builds one synthetic
+// squash commit per side with `git commit-tree`:
+//
+//   old: tree = previousHead^{tree}, parent = merge-base(base, previousHead)
+//   new: tree = head^{tree},         parent = merge-base(base, head)
+//
+// Neither commit gets a ref — they are unreachable objects that the
+// next gc collects. `git range-diff oldBase..oldSquash
+// newBase..newSquash` then compares the two *patches*, each anchored
+// at its own merge-base. Base-branch commits that landed between the
+// two reviews are not part of either patch, so they cannot appear in
+// the delta. A pure rebase or squash leaves the two patches identical
+// and the range-diff empty, which is the signal "there is nothing new
+// to review" rather than "git failed".
+//
+// The output is a diff-of-diffs. `postProcessRangeDiff` drops the
+// commit-mapping header and the Metadata block (the synthetic commits
+// carry no useful message) and keeps the file and hunk headers plus
+// the changed lines. Callers treat a non-empty body as "available",
+// an empty body as "empty", and any git failure as "unavailable" —
+// the three outcomes are deliberately distinct, because an unavailable
+// delta must fall back to the raw range while an empty one must not.
+
+export type ReviewDelta = {
+  status: ReviewDeltaStatus;
+  text: string;
+  reason?: string;
+};
+
+// A prompt block is not the place for a whole large-PR interdiff. The
+// cap is generous enough for a meaningful delta and small enough that
+// the block cannot dominate four expert prompts and the narrator's.
+export const REVIEW_DELTA_MAX_CHARS = 60_000;
+
+export function postProcessRangeDiff(raw: string): string {
+  const lines = String(raw).replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  let inMetadata = false;
+  for (const line of lines) {
+    if (!line.trim()) {
+      if (out.length > 0) out.push("");
+      continue;
+    }
+    // The commit-pair header ("1: abc123 ! 1: def456 subject") names
+    // synthetic objects the model cannot resolve and carries no
+    // review signal. The file/hunk body below it does.
+    if (/^\d+:\s/.test(line)) {
+      inMetadata = false;
+      continue;
+    }
+    if (/^\s+@@ Metadata\s*$/.test(line)) {
+      inMetadata = true;
+      continue;
+    }
+    // A file section is `## <path> ##`; a hunk is `@@` or
+    // `@@ -a,b +c,d @@`. Matching a bare `## ` / `@@` prefix steals
+    // content lines that legitimately start with a Markdown heading or
+    // a hunk marker inside a one-sided section. The trailing shapes
+    // are what distinguish headers from context.
+    const isFileHeader =
+      /^ {4}(?:[-+] )?## .+ ##\s*$/.test(line) &&
+      !/^ {4}(?:[-+] )?## Commit message ##\s*$/.test(line);
+    // A hunk header has `@@` immediately after the optional outer
+    // marker (`    @@` or `    -@@ f.txt: one`). A context line that
+    // starts with `@@` has the inner context space first (`    - @@`),
+    // so it does not match.
+    // A one-sided hunk header is `    -@@` (marker immediately before
+    // `@@`). A context line whose content starts with `@@` is
+    // `    - @@` — the inner context space separates them.
+    const isHunkHeader = /^ {4}(?:[-+]?@@)/.test(line);
+    if (inMetadata) {
+      // The Metadata block ends where the first file section begins.
+      // `## Commit message ##` is a metadata sub-header, not a file.
+      if (!isFileHeader) continue;
+      inMetadata = false;
+    }
+    // File and hunk headers keep their own indent level; trim it so
+    // the block reads as a normal patch. A one-sided section keeps
+    // its file/hunk header but the outer marker is not part of the
+    // path.
+    if (isFileHeader || isHunkHeader) {
+      out.push(line.replace(/^\s*[-+ ]?\s*(##|@@)/, "$1").trimStart());
+      continue;
+    }
+    // A diff-of-diffs line has a four-column status prefix and then
+    // either a doubled marker (`-+old-added-line`) or an extra
+    // alignment space. Collapse both to a normal patch marker so the
+    // model reads a delta, not git's column bookkeeping.
+    if (/^ {4}[-+][-+ ]/.test(line)) {
+      const outer = line[4] ?? " ";
+      const inner = line[5] ?? " ";
+      const rest = line.slice(6);
+      if (inner === "+") out.push((outer === "+" ? "+" : "-") + rest);
+      else if (inner === "-") out.push((outer === "+" ? "-" : "+") + rest);
+      // Inner context is unchanged code in both patches, even when
+      // the surrounding file section exists on only one side. It is
+      // context in the delta, not a removal.
+      else out.push(" " + rest);
+      continue;
+    }
+    if (/^ {5}/.test(line)) {
+      out.push(line.slice(5));
+      continue;
+    }
+    out.push(line.startsWith("    ") ? line.slice(4) : line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// reviewDelta computes the range-diff described above. It is
+// fail-soft and never throws: the caller is mid-re-review and a
+// missing delta must degrade to the raw range, not fail the run.
+export async function reviewDelta(
+  ctx: Pick<
+    Ctx,
+    "repoDir" | "prBaseRef" | "prHeadSha" | "previousHeadSha" | "checkpointAllowsNarrowing"
+  >,
+  execFile: ExecFileLike,
+  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<ReviewDelta> {
+  if (ctx.checkpointAllowsNarrowing !== true) {
+    return { status: "unavailable", text: "", reason: "narrowing not permitted" };
+  }
+  const previous = ctx.previousHeadSha;
+  if (!previous) {
+    return { status: "unavailable", text: "", reason: "no previous head" };
+  }
+  if (!ctx.repoDir) {
+    return { status: "unavailable", text: "", reason: "no repo directory" };
+  }
+  let baseRef: string;
+  let prevSafe: string;
+  let headSafe: string;
+  try {
+    baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
+    prevSafe = assertSafeSha("PR_PREVIOUS_HEAD_SHA", previous);
+    headSafe = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
+  } catch (err) {
+    return {
+      status: "unavailable",
+      text: "",
+      reason: `unsafe coordinate: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  const git = async (args: string[]): Promise<string> => {
+    const { stdout } = await execFile("git", args, {
+      cwd: ctx.repoDir,
+      // Same isolation as cloneRepo: the host's system gitconfig must
+      // not influence object creation or the range walk. These
+      // commands need no credentials, so an empty global config is
+      // enough.
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+      maxBuffer: 8 << 20,
+      timeout: 60_000,
+    });
+    return String(stdout ?? "");
+  };
+  try {
+    const oldBase = (await git(["merge-base", baseRef, prevSafe])).trim();
+    const newBase = (await git(["merge-base", baseRef, headSafe])).trim();
+    if (!oldBase || !newBase) {
+      return { status: "unavailable", text: "", reason: "merge-base unresolved" };
+    }
+    const oldTree = (await git(["rev-parse", `${prevSafe}^{tree}`])).trim();
+    const newTree = (await git(["rev-parse", `${headSafe}^{tree}`])).trim();
+    if (!oldTree || !newTree) {
+      return { status: "unavailable", text: "", reason: "tree unresolved" };
+    }
+    // Same subject on both sides: range-diff pairs commits by patch
+    // similarity, and a differing message can make two near-identical
+    // patches look unrelated on a small PR. The identity is pinned
+    // with -c so a runner pod with no gitconfig can still create the
+    // object (commit-tree refuses without an author).
+    const identity = [
+      "-c",
+      "user.name=boop-runner",
+      "-c",
+      "user.email=boop-runner@localhost",
+      "commit-tree",
+    ];
+    const oldSquash = (
+      await git([...identity, oldTree, "-p", oldBase, "-m", "boop-range-diff"])
+    ).trim();
+    const newSquash = (
+      await git([...identity, newTree, "-p", newBase, "-m", "boop-range-diff"])
+    ).trim();
+    if (!oldSquash || !newSquash) {
+      return { status: "unavailable", text: "", reason: "synthetic commit unresolved" };
+    }
+    const raw = await git([
+      "range-diff",
+      "--no-color",
+      // There is exactly one commit per side, and a small PR's patch
+      // can change enough that the default 60% creation factor calls
+      // the two sides unrelated (a one-line edit in a three-line
+      // patch). Forcing the pairing is the point: the pair is known.
+      "--creation-factor=999",
+      `${oldBase}..${oldSquash}`,
+      `${newBase}..${newSquash}`,
+    ]);
+    const text = postProcessRangeDiff(raw);
+    if (text.trim() === "") {
+      // An empty range-diff is a real answer: the two patches are
+      // identical (rebase/squash only). It is NOT "git failed".
+      return { status: "empty", text: "" };
+    }
+    if (text.length > REVIEW_DELTA_MAX_CHARS) {
+      return {
+        status: "available",
+        text:
+          text.slice(0, REVIEW_DELTA_MAX_CHARS) +
+          "\n… (range-diff truncated; use the review range for the full delta)",
+      };
+    }
+    return { status: "available", text };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    log?.("checkpoint", "range-diff unavailable; falling back to the review range", {
+      err: reason,
+    });
+    return { status: "unavailable", text: "", reason };
+  }
 }
 
 // tenantPVCFetchAndCheckout is the BOOP-15 cached path.

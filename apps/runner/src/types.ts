@@ -41,6 +41,13 @@ export type DedupeRecordEntry = {
   method: string;
 };
 
+// ReviewDeltaStatus is the three-way answer BOOP-302's range-diff can
+// give. The distinction is load-bearing: `empty` means the PR patch is
+// unchanged (rebase/squash only) and must NOT be read as a git failure,
+// while `unavailable` means the delta could not be built and the caller
+// falls back to the raw range.
+export type ReviewDeltaStatus = "available" | "empty" | "unavailable";
+
 /**
  * Ctx: the PR context threaded through every stage.
  *
@@ -229,6 +236,15 @@ export type Ctx = {
   // it is skipped) and the old-caller path, and neither may inherit a
   // delta whose gate did not run in this process.
   checkpointAllowsNarrowing?: boolean;
+  // BOOP-302: the re-review delta, computed as a range-diff over two
+  // synthetic squash commits (lib/git.ts reviewDelta). `available`
+  // carries the post-processed delta in reviewDeltaText; `empty` means
+  // the PR's patch is unchanged since the previous review (a rebase or
+  // squash only); `unavailable` means git could not build it and every
+  // consumer falls back to the raw review range. Unset on a first
+  // review.
+  reviewDeltaStatus?: ReviewDeltaStatus;
+  reviewDeltaText?: string;
   // Optional: PR title forwarded by the receiver (jobbuilder
   // // pulls it from the webhook payload). The classifier
   // // prompt uses it as the primary signal; when absent the

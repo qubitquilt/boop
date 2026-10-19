@@ -40,6 +40,7 @@ import {
 } from "./openrouter.ts";
 import { safeJsonParse } from "./json_shape.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
+import { renderReviewDeltaBlock } from "./openrouter/prompt.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { withStreamSink } from "./streams.ts";
 import {
@@ -354,6 +355,7 @@ export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
 
 export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): string {
   const toolsOn = toolsAvailable(ctx, deps);
+  const deltaBlock = renderReviewDeltaBlock(ctx);
   return [
     "# Task",
     "",
@@ -382,6 +384,11 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
     // `read_learnings` is what pulls a section out, so the cost of
     // this block does not grow with the document.
     ...(ctx.learningsBlock ? [ctx.learningsBlock, ""] : []),
+    // BOOP-302: the authoritative re-review delta (range-diff over
+    // synthetic squash commits). A rebase or squash leaves this block
+    // saying the patch is unchanged, so the expert does not re-flag
+    // findings the author already saw.
+    ...(deltaBlock ? [deltaBlock, ""] : []),
     "# Brief (facet handoff)",
     "",
     brief,

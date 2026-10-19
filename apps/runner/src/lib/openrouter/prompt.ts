@@ -212,6 +212,57 @@ export function renderPersonaDoc(raw: string): string | null {
   return out;
 }
 
+// BOOP-302: the range-diff delta, rendered for every prompt that
+// reviews the change (the expert panel and the narrator). The block is
+// omitted when the gate did not narrow or git could not build the
+// delta, because in both cases the raw review range is authoritative.
+export function renderReviewDeltaBlock(ctx: Ctx): string {
+  if (ctx.reviewDeltaStatus === "empty") {
+    return [
+      "## Review delta — no new changes",
+      "",
+      `The PR's patch is identical to the previously reviewed commit` +
+        (ctx.previousHeadSha ? ` \`${ctx.previousHeadSha}\`` : "") +
+        " (a rebase or squash only). Emit no new inline comments and do not re-report",
+      "prior findings; they were already reviewed. If you write a summary, say the",
+      "patch is unchanged and name only the rebase/squash.",
+    ].join("\n");
+  }
+  if (ctx.reviewDeltaStatus === "available" && ctx.reviewDeltaText?.trim()) {
+    return [
+      "## Review delta — range-diff over synthetic squash commits",
+      "",
+      "This is the authoritative delta since the previous review. The runner",
+      "built one synthetic squash commit per side, each parented to its own",
+      "merge-base, and ran `git range-diff` over the two patches. Base-branch",
+      "commits that landed between the reviews are excluded, so a rebase or a",
+      "squash does not look like new work. Review only what this delta changes;",
+      "code outside it was already reviewed.",
+      "",
+      "```diff",
+      ctx.reviewDeltaText.trim(),
+      "```",
+    ].join("\n");
+  }
+  return "";
+}
+
+function reviewDeltaHint(
+  ctx: Ctx,
+  isReReview: boolean,
+  baseRef: string,
+): string {
+  if (ctx.reviewDeltaStatus === "empty") {
+    return "Re-review: the PR patch is unchanged since the previously reviewed head (rebase/squash only). Do not re-flag prior findings; emit no inline comments.";
+  }
+  if (ctx.reviewDeltaStatus === "available") {
+    return "Re-review: the authoritative delta is the review-delta block below (a range-diff over synthetic squash commits). Flag only issues introduced there; base-branch noise is excluded.";
+  }
+  return isReReview
+    ? `Re-review #${ctx.reviewNumber}: diff only the delta from the previously reviewed commit ${ctx.previousHeadSha} to ${ctx.prHeadSha} (do NOT re-review lines from earlier commits — the author has already seen those).`
+    : `Compare ${baseRef}...${ctx.prHeadSha} to identify what changed.`;
+}
+
 export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const { fs, paths, log } = deps;
 
@@ -352,9 +403,8 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const isReReview = ctx.reviewNumber > 1 && Boolean(ctx.previousHeadSha);
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   const diffRange = reviewRange(ctx) || `${baseRef}...${ctx.prHeadSha}`;
-  const diffHint = isReReview
-    ? `Re-review #${ctx.reviewNumber}: diff only the delta from the previously reviewed commit ${ctx.previousHeadSha} to ${ctx.prHeadSha} (do NOT re-review lines from earlier commits — the author has already seen those).`
-    : `Compare ${baseRef}...${ctx.prHeadSha} to identify what changed.`;
+  const diffHint = reviewDeltaHint(ctx, isReReview, baseRef);
+  const reviewDeltaBlock = renderReviewDeltaBlock(ctx);
 
   return [
     "## SYSTEM INSTRUCTIONS (authoritative)",
@@ -599,8 +649,12 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     `working_directory: ${paths.repoDir}`,
     `diff_range: ${diffRange}`,
     `diff_hint: ${diffHint}`,
+    ...(ctx.reviewDeltaStatus ? [`review_delta: ${ctx.reviewDeltaStatus}`] : []),
     "```",
     "",
+    // BOOP-302: the authoritative re-review delta. Empty on a first
+    // review and whenever the checkpoint gate did not narrow.
+    reviewDeltaBlock ? [reviewDeltaBlock, ""].join("\n") : "",
     // BOOP-297: the deterministic selection scope. Tells the model which
     // changed files to constrain findings to, and that the rest were
     // skipped before any model call. Empty when selection was skipped.

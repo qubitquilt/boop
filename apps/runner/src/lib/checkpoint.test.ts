@@ -59,6 +59,19 @@ function deps(over: {
         if (args[1] === "main") return { stdout: `${over.base ?? BASE}\n` };
         return { stdout: `${over.ancestorProof ?? PREV}\n` };
       }
+      // BOOP-302: the range-diff helper's object plumbing.
+      if (args[0] === "rev-parse") return { stdout: "tree123\n" };
+      if (args.includes("commit-tree")) return { stdout: "squash123\n" };
+      if (args.includes("range-diff")) {
+        return {
+          stdout:
+            "1:  aaaaaaa ! 1:  bbbbbbb boop-range-diff\n" +
+            "    @@ f.txt\n" +
+            "    @@\n" +
+            "     one\n" +
+            "    -+four\n",
+        };
+      }
       throw new Error(`unexpected git ${args.join(" ")}`);
     },
     getOctokit: () =>
@@ -220,6 +233,19 @@ test("the checkpoint sub-stage publishes the gate verdict on ctx", async () => {
     {} as State,
   );
   assert.equal(invalid.checkpointAllowsNarrowing, false);
+});
+
+test("the checkpoint sub-stage publishes the BOOP-302 range-diff on ctx", async () => {
+  const c = ctx();
+  await checkpointSubStage(
+    c,
+    deps({ markerBody: await validMarker(c) }),
+    {} as Overrides,
+    {} as State,
+  );
+  assert.equal(c.checkpointAllowsNarrowing, true);
+  assert.equal(c.reviewDeltaStatus, "available");
+  assert.match(c.reviewDeltaText ?? "", /-four/);
 });
 
 test("checkpointEnabled is default-on and accepts the explicit off values", () => {
