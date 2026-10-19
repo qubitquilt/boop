@@ -2348,6 +2348,11 @@ const paths = {
 
 test("renderReviewDeltaBlock is empty when the delta is unavailable", async () => {
   const { renderReviewDeltaBlock } = await import("./openrouter/prompt.ts");
+  assert.equal(
+    renderReviewDeltaBlock({ ...baseCtx, reviewDeltaStatus: "unavailable" } as never),
+    "",
+  );
+  // Unset is the first-review arm and must also stay silent.
   assert.equal(renderReviewDeltaBlock({ ...baseCtx } as never), "");
 });
 
@@ -2541,6 +2546,7 @@ test("buildBoopPrompt carries the BOOP-302 review delta on a narrowed re-review"
   );
   assert.match(prompt, /Review delta — range-diff over synthetic squash commits/);
   assert.match(prompt, /review_delta: available/);
+  assert.match(prompt, /authoritative delta is the review-delta block below/);
   assert.match(prompt, /const y = 3/);
 });
 
@@ -2561,6 +2567,7 @@ test("buildBoopPrompt says the patch is unchanged when the BOOP-302 delta is emp
   );
   assert.match(prompt, /Review delta — no new changes/);
   assert.match(prompt, /review_delta: empty/);
+  assert.match(prompt, /PR patch is unchanged since the previously reviewed head/);
 });
 
 test("buildBoopPrompt uses baseRef on first reviews", async () => {

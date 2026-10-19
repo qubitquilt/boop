@@ -328,13 +328,19 @@ export function postProcessRangeDiff(raw: string): string {
     if (inMetadata) {
       // The Metadata block ends where the first file section begins.
       // `## Commit message ##` is a metadata sub-header, not a file.
-      if (!/^\s+## (?!Commit message)/.test(line)) continue;
+      // A file section that exists on only one side carries an outer
+      // `-`/`+` marker before its `##` (`    - ## f.txt ##`), so the
+      // end test must allow that marker. Missing it swallowed the
+      // whole delta of a removed change.
+      if (!/^\s*[-+ ]\s*## (?!Commit message)/.test(line)) continue;
       inMetadata = false;
     }
     // File and hunk headers keep their own indent level; trim it so
-    // the block reads as a normal patch.
-    if (/^\s+## /.test(line) || /^\s+@@/.test(line)) {
-      out.push(line.trimStart());
+    // the block reads as a normal patch. A one-sided section keeps
+    // its file/hunk header but the outer marker is not part of the
+    // path.
+    if (/^\s*[-+ ]?\s*## /.test(line) || /^\s*[-+ ]?\s*@@/.test(line)) {
+      out.push(line.replace(/^\s*[-+ ]?\s*(##|@@)/, "$1").trimStart());
       continue;
     }
     // A diff-of-diffs line has a four-column status prefix and then
@@ -347,7 +353,10 @@ export function postProcessRangeDiff(raw: string): string {
       const rest = line.slice(6);
       if (inner === "+") out.push((outer === "+" ? "+" : "-") + rest);
       else if (inner === "-") out.push((outer === "+" ? "-" : "+") + rest);
-      else out.push((outer === "-" ? "-" : outer === "+" ? "+" : " ") + rest);
+      // Inner context is unchanged code in both patches, even when
+      // the surrounding file section exists on only one side. It is
+      // context in the delta, not a removal.
+      else out.push(" " + rest);
       continue;
     }
     if (/^ {5}/.test(line)) {
@@ -397,6 +406,15 @@ export async function reviewDelta(
   const git = async (args: string[]): Promise<string> => {
     const { stdout } = await execFile("git", args, {
       cwd: ctx.repoDir,
+      // Same isolation as cloneRepo: the host's system gitconfig must
+      // not influence object creation or the range walk. These
+      // commands need no credentials, so an empty global config is
+      // enough.
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
       maxBuffer: 8 << 20,
       timeout: 60_000,
     });

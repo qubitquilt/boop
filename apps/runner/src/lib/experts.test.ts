@@ -13,6 +13,7 @@ import {
   placeholderNarrate,
   buildNarratorFailureReview,
   buildExpertBrief,
+  buildExpertPrompt,
   makeCustomExpert,
   selectSkills,
   _PLACEHOLDER_NARRATE_SUMMARY,
@@ -1847,4 +1848,44 @@ test("makeCustomExpert: a lens temperature of 0 is pinned, not treated as unset"
     0,
     "a lens temperature of 0 must be dispatched as 0, not fall back to the inherited 0.9",
   );
+});
+
+// --- BOOP-302: expert prompt range-diff block -------------------------
+
+test("buildExpertPrompt carries the BOOP-302 delta for every expert", () => {
+  const prompt = buildExpertPrompt(
+    "naming-clarity",
+    {
+      prOwner: "acme",
+      prRepo: "boop",
+      prNumber: 7,
+      prHeadSha: "bbbbbbb",
+      prBaseRef: "main",
+      reviewDeltaStatus: "available",
+      reviewDeltaText: "## f.txt ##\n@@\n-four",
+    } as never,
+    {} as never,
+    "brief",
+  );
+  assert.match(prompt, /Review delta — range-diff over synthetic squash commits/);
+  assert.match(prompt, /^-four$/m);
+});
+
+test("buildExpertPrompt tells an expert not to re-flag when the delta is empty", () => {
+  const prompt = buildExpertPrompt(
+    "naming-clarity",
+    {
+      prOwner: "acme",
+      prRepo: "boop",
+      prNumber: 7,
+      prHeadSha: "bbbbbbb",
+      prBaseRef: "main",
+      previousHeadSha: "aaaaaaa",
+      reviewDeltaStatus: "empty",
+    } as never,
+    {} as never,
+    "brief",
+  );
+  assert.match(prompt, /Review delta — no new changes/);
+  assert.match(prompt, /Emit no new inline comments/);
 });

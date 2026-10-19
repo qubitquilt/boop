@@ -404,6 +404,7 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   const diffRange = reviewRange(ctx) || `${baseRef}...${ctx.prHeadSha}`;
   const diffHint = reviewDeltaHint(ctx, isReReview, baseRef);
+  const reviewDeltaBlock = renderReviewDeltaBlock(ctx);
 
   return [
     "## SYSTEM INSTRUCTIONS (authoritative)",
@@ -653,9 +654,7 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     "",
     // BOOP-302: the authoritative re-review delta. Empty on a first
     // review and whenever the checkpoint gate did not narrow.
-    renderReviewDeltaBlock(ctx)
-      ? [renderReviewDeltaBlock(ctx), ""].join("\n")
-      : "",
+    reviewDeltaBlock ? [reviewDeltaBlock, ""].join("\n") : "",
     // BOOP-297: the deterministic selection scope. Tells the model which
     // changed files to constrain findings to, and that the rest were
     // skipped before any model call. Empty when selection was skipped.

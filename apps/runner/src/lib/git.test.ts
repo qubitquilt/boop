@@ -889,3 +889,35 @@ test("reviewDelta is unavailable when git cannot resolve the range", async () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("reviewDelta reports a removed PR change as available, not empty (BOOP-302 B1)", async () => {
+  const { dir, g } = rangeDiffRepo();
+  try {
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\nthree\n");
+    g("add", ".");
+    g("commit", "-qm", "base");
+    g("checkout", "-qb", "pr");
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\nthree\nfour\n");
+    g("commit", "-qam", "add");
+    const previous = g("rev-parse", "HEAD");
+    // The author reverts the whole change; the new patch is empty.
+    writeFileSync(join(dir, "f.txt"), "one\ntwo\nthree\n");
+    g("commit", "-qam", "remove");
+    const head = g("rev-parse", "HEAD");
+    const delta = await reviewDelta(
+      {
+        repoDir: dir,
+        prBaseRef: "main",
+        prHeadSha: head,
+        previousHeadSha: previous,
+        checkpointAllowsNarrowing: true,
+      },
+      reviewDeltaExec,
+    );
+    assert.equal(delta.status, "available", delta.reason);
+    assert.match(delta.text, /## f\.txt ##/);
+    assert.match(delta.text, /^-four$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
