@@ -75,3 +75,11 @@ test("the nudge is deterministic, bounded, and names the gap", () => {
   assert.equal(text, renderReadingCoverageNudge(paths));
   assert.equal(renderReadingCoverageNudge([]), "");
 });
+
+test("an absolute path returned by read_file still matches selection", () => {
+  const coverage = createReadCoverage();
+  markPathRead(coverage, "/work/repo/src/a.ts", "/work/repo");
+  markPathRead(coverage, "./src/b.ts");
+  markPathRead(coverage, "../secrets/key.ts");
+  assert.deepEqual(unreadReviewedPaths(coverage, ["src/a.ts", "src/b.ts"]), []);
+});

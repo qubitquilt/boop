@@ -1421,3 +1421,22 @@ test("read_file and git_diff mark the run's read coverage", async () => {
   await findTool(tools, "git_diff").execute({});
   assert.equal(coverage.readAll, true);
 });
+
+test("a truncated whole-range git_diff does not grant full coverage (BOOP-308)", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n" + "x".repeat(100), stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile,
+      fs: makeFsFake({}),
+      readCoverage: coverage,
+      caps: { gitDiff: { outputCapBytes: 4 } },
+    },
+  );
+  await findTool(tools, "git_diff").execute({});
+  assert.equal(coverage.readAll, false);
+});

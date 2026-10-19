@@ -797,7 +797,7 @@ export function buildAgentTools(
         // the runner has. Record the path before returning; the
         // narrate stage reads the gaps once.
         const out = await readRepoFile(fs, repoDir, p, caps.readFile.capBytes);
-        if (deps.readCoverage) markPathRead(deps.readCoverage, p);
+        if (deps.readCoverage) markPathRead(deps.readCoverage, p, repoDir);
         return out;
       },
     }),
@@ -837,8 +837,10 @@ export function buildAgentTools(
         // diff covers every selected file.
         if (!out.error) {
           if (deps.readCoverage) {
-            if (p) markPathRead(deps.readCoverage, p);
-            else markAllRead(deps.readCoverage);
+            if (p) markPathRead(deps.readCoverage, p, repoDir);
+            // A truncated whole-range diff did not show every hunk;
+            // it is not proof the model read the rest.
+            else if (!out.truncated) markAllRead(deps.readCoverage);
           }
         }
         // BOOP-19: capture the diff text on first read.

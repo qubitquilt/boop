@@ -182,6 +182,11 @@ test("select sub-stage records decisions and renders the scope block (BOOP-297)"
   assert.equal(state.selectionDegradedReason, undefined);
   assert.match(ctx.reviewScopeBlock, /## Review scope/);
   assert.match(ctx.reviewScopeBlock, /- src\/app\.ts/);
+  // BOOP-308: the select → tools handoff. The tools read the same
+  // tracker the narrate stage reads; a second object would make the
+  // nudge unable to see any read.
+  assert.ok(state.readCoverage);
+  assert.equal(deps.readCoverage, state.readCoverage);
 });
 
 test("select sub-stage is fail-soft when git refuses every candidate range (BOOP-297)", async () => {

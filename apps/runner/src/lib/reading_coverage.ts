@@ -23,6 +23,7 @@
 //      the narrator prompt as a coverage gap. It never blocks a post
 //      and it cannot fire twice in one run.
 
+import path from "node:path";
 import { matchGlobs } from "./selection.ts";
 
 /**
@@ -63,14 +64,30 @@ export function createReadCoverage(): ReadCoverage {
   return { readFiles: new Set<string>(), readAll: false };
 }
 
-/** Normalize a model-supplied path before recording it. */
-function normalizePath(p: string): string {
-  return p.replace(/^\.\//, "").replace(/^\/+/, "");
+/**
+ * Normalize a model-supplied path before recording it. `read_file`
+ * returns the resolved absolute path to the model, so a follow-up read
+ * with that exact string must still match the repo-relative selection
+ * key. Traversal is refused rather than recorded.
+ */
+function normalizePath(p: string, repoDir?: string): string {
+  let clean = p.trim().replace(/^\.\//, "");
+  if (repoDir) {
+    const root = repoDir.endsWith("/") ? repoDir : `${repoDir}/`;
+    if (clean.startsWith(root)) clean = clean.slice(root.length);
+  }
+  clean = path.posix.normalize(clean).replace(/^\.\//, "");
+  if (clean === ".." || clean.startsWith("../")) return "";
+  return clean.replace(/^\/+/, "");
 }
 
-export function markPathRead(coverage: ReadCoverage, p: string): void {
+export function markPathRead(
+  coverage: ReadCoverage,
+  p: string,
+  repoDir?: string,
+): void {
   if (typeof p !== "string") return;
-  const clean = normalizePath(p.trim());
+  const clean = normalizePath(p, repoDir);
   if (clean.length === 0) return;
   coverage.readFiles.add(clean);
 }
