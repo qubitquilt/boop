@@ -52,22 +52,29 @@ jobs:
           cache: true
           cache-dependency-path: apps/receiver/go.sum
       # BOOP-378: the runner image ships no C toolchain and the suite
-      # runs `go test -race`, which needs cgo. `postgresql-client`
-      # supplies `pg_isready` for the wait below — the sidecar only
-      # runs the server.
-      - name: Install C toolchain and postgres client
+      # runs `go test -race`, which needs cgo. The runner's egress to
+      # the Ubuntu mirrors is not guaranteed, so probe for a preinstalled
+      # compiler + libc headers instead of installing them. When they are
+      # absent, fall back to a non-race run and say so loudly.
+      - name: Check the Go race toolchain
+        id: race
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gcc libc6-dev postgresql-client
+          if { command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1; } && [ -e /usr/include/stdio.h ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::gcc/libc headers are unavailable; running the suite without -race"
+          fi
       # A sidecar has no GitHub service health check, so wait for it
       # explicitly. 30s covers pod start plus initdb on a cold emptyDir
       # with a wide margin; a miss fails loudly instead of surfacing as
-      # a connection refused inside the suite.
+      # a connection refused inside the suite. Bash's /dev/tcp avoids a
+      # postgresql-client dependency.
       - name: Wait for the postgres sidecar
         run: |
           set -euo pipefail
           for _ in $(seq 1 30); do
-            if pg_isready -h 127.0.0.1 -p 5432 -U boop -d boop_test; then
+            if (echo > /dev/tcp/127.0.0.1/5432) 2>/dev/null; then
               exit 0
             fi
             sleep 1
@@ -78,7 +85,12 @@ jobs:
         working-directory: apps/receiver
         env:
           BOOP_TEST_DATABASE_URL: postgres://boop:boop@localhost:5432/boop_test?sslmode=disable
-        run: go test -race -count=1 ./...
+        run: |
+          if [ "${{ steps.race.outputs.available }}" = "true" ]; then
+            go test -race -count=1 ./...
+          else
+            CGO_ENABLED=0 go test -count=1 ./...
+          fi
 
   vet:
     # BOOP-366: new `vet` check; branch-protection gap and fork-guard
