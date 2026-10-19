@@ -120,6 +120,15 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //     plateaus / exhausts the iteration budget).
   //   - reflection (BOOP-299): the end-of-run turn that edits
   //     the repository's learnings document in place.
+  //   - mined-rules (BOOP-324): the tenant's approved mined rules,
+  //     as a lens block for the experts and the narrator.
+  //   - risk-areas (BOOP-326): known bug locations overlapping the
+  //     changed lines, as a lens block.
+  //   - relevance-provenance (BOOP-325): the team's prior verdict
+  //     per finding, read BEFORE meta-review because the validator
+  //     is the consumer.
+  //   - mined-rules-miner / record-provenance / record-risk-areas:
+  //     the end-of-run writers for the three Wave 4 features.
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
@@ -131,17 +140,23 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "walkthrough",
       "code-graph",
       "learnings",
+      "mined-rules",
+      "risk-areas",
       "classify",
       "dispatch",
       "gather",
       "kill-filter",
       "prior-findings",
+      "relevance-provenance",
       "meta-review",
       "adversary",
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
       "reflection",
+      "mined-rules-miner",
+      "record-provenance",
+      "record-risk-areas",
     ],
   );
 });
@@ -3063,13 +3078,15 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     state,
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
-  // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317: the
-  // sub-workflow now has nineteen sub-stages (checkpoint, select,
-  // repo-context, ci-artifact, pr-narrative, walkthrough, code-graph,
-  // learnings, classify, dispatch, gather, kill-filter, prior-findings,
-  // meta-review, adversary, narrate, ste-lint-mechanical,
-  // ste-lint-polisher, reflection). All nineteen are recorded in
-  // state.sub.sniff on a clean run —
+  // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + the
+  // Wave 4 memory wave (BOOP-324/325/326): the sub-workflow now has
+  // twenty-five sub-stages (checkpoint, select, repo-context,
+  // ci-artifact, pr-narrative, walkthrough, code-graph, learnings,
+  // mined-rules, risk-areas, classify, dispatch, gather, kill-filter,
+  // prior-findings, relevance-provenance, meta-review, adversary,
+  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection,
+  // mined-rules-miner, record-provenance, record-risk-areas). All
+  // twenty-five are recorded in state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
@@ -3082,17 +3099,23 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "walkthrough",
       "code-graph",
       "learnings",
+      "mined-rules",
+      "risk-areas",
       "classify",
       "dispatch",
       "gather",
       "kill-filter",
       "prior-findings",
+      "relevance-provenance",
       "meta-review",
       "adversary",
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
       "reflection",
+      "mined-rules-miner",
+      "record-provenance",
+      "record-risk-areas",
     ],
   });
 });

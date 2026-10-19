@@ -19,27 +19,27 @@ import (
 const riskAreaMaxBytes = 1 << 18 // 256 KiB
 
 type riskAreaRequest struct {
-	Owner          string `json:"owner"`
-	Repo           string `json:"repo"`
-	Path           string `json:"path"`
-	LineStart      int64  `json:"line_start"`
-	LineEnd        int64  `json:"line_end"`
-	FixingPR       string `json:"fixing_pr"`
-	BugKind        string `json:"bug_kind"`        // memory-safety | concurrency | linkage | logic | security | performance | other
-	SeverityAtFix  string `json:"severity_at_fix"` // blocking | follow-up | optional | info
+	Owner         string `json:"owner"`
+	Repo          string `json:"repo"`
+	Path          string `json:"path"`
+	LineStart     int64  `json:"line_start"`
+	LineEnd       int64  `json:"line_end"`
+	FixingPR      string `json:"fixing_pr"`
+	BugKind       string `json:"bug_kind"`        // memory-safety | concurrency | linkage | logic | security | performance | other
+	SeverityAtFix string `json:"severity_at_fix"` // blocking | follow-up | optional | info
 }
 
 type riskAreaWire struct {
-	TenantID       string `json:"tenant_id"`
-	Owner          string `json:"owner"`
-	Repo           string `json:"repo"`
-	Path           string `json:"path"`
-	LineStart      int64  `json:"line_start"`
-	LineEnd        int64  `json:"line_end"`
-	FixingPR       string `json:"fixing_pr"`
-	BugKind        string `json:"bug_kind"`
-	SeverityAtFix  string `json:"severity_at_fix"`
-	CreatedAt      string `json:"created_at"`
+	TenantID      string `json:"tenant_id"`
+	Owner         string `json:"owner"`
+	Repo          string `json:"repo"`
+	Path          string `json:"path"`
+	LineStart     int64  `json:"line_start"`
+	LineEnd       int64  `json:"line_end"`
+	FixingPR      string `json:"fixing_pr"`
+	BugKind       string `json:"bug_kind"`
+	SeverityAtFix string `json:"severity_at_fix"`
+	CreatedAt     string `json:"created_at"`
 }
 
 func (h *Handler) riskAreaToWire(r store.RiskArea) riskAreaWire {

@@ -14,6 +14,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -21,12 +22,16 @@ import (
 
 // RelevanceProvenance is one provenance record.
 type RelevanceProvenance struct {
-	TenantID     string    `json:"tenant_id"`
-	FindingKey   string    `json:"finding_key"`
-	Verdict      string    `json:"verdict"`      // accepted | rejected | revised
-	FindingFacts string    `json:"finding_facts"` // JSON with headline, rationale
-	DecidedBy    string    `json:"decided_by"`    // GitHub login
-	DecidedAt    time.Time `json:"decided_at"`
+	TenantID   string `json:"tenant_id"`
+	FindingKey string `json:"finding_key"`
+	Verdict    string `json:"verdict"` // accepted | rejected | revised
+	// FindingFacts is the raw JSON the team saw at decision time —
+	// the headline, the rationale, the location. The column is
+	// JSONB, so the value is carried as raw JSON rather than a
+	// string every reader has to re-parse.
+	FindingFacts json.RawMessage `json:"finding_facts"`
+	DecidedBy    string          `json:"decided_by"` // GitHub login
+	DecidedAt    time.Time       `json:"decided_at"`
 }
 
 // ErrUnknownRelevanceProvenance means the finding_key has no provenance for the tenant.
@@ -35,12 +40,18 @@ var ErrUnknownRelevanceProvenance = errors.New("store: unknown relevance provena
 const relevanceProvenanceColumns = `tenant_id, finding_key, verdict, finding_facts, decided_by, decided_at`
 
 // scanRelevanceProvenance scans one row.
+//
+// finding_facts is a JSONB column and comes off the driver as
+// text; decided_at is RFC3339Nano text like every other time
+// column in the store.
 func scanRelevanceProvenance(row interface{ Scan(...any) error }) (RelevanceProvenance, error) {
 	var r RelevanceProvenance
+	var facts string
 	var decidedAt string
-	if err := row.Scan(&r.TenantID, &r.FindingKey, &r.Verdict, &r.FindingFacts, &r.DecidedBy, &decidedAt); err != nil {
+	if err := row.Scan(&r.TenantID, &r.FindingKey, &r.Verdict, &facts, &r.DecidedBy, &decidedAt); err != nil {
 		return RelevanceProvenance{}, err
 	}
+	r.FindingFacts = json.RawMessage(facts)
 	decided, err := parseTimeCol(decidedAt)
 	if err != nil {
 		return RelevanceProvenance{}, fmt.Errorf("decided_at: %w", err)
@@ -70,22 +81,30 @@ func (s *Store) GetRelevanceProvenance(ctx context.Context, tenantID, findingKey
 }
 
 // UpsertRelevanceProvenance inserts or updates a provenance record.
+//
+// finding_facts is written as JSONB. An empty document would be
+// invalid JSONB, so the empty case is normalized to `{}` here —
+// the same default the column carries.
 func (s *Store) UpsertRelevanceProvenance(ctx context.Context, r RelevanceProvenance) (RelevanceProvenance, error) {
 	if r.TenantID == "" || r.FindingKey == "" || r.Verdict == "" || r.DecidedBy == "" {
 		return RelevanceProvenance{}, errors.New("store: UpsertRelevanceProvenance: empty key")
+	}
+	facts := r.FindingFacts
+	if len(facts) == 0 {
+		facts = json.RawMessage("{}")
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	row := s.db.QueryRowContext(ctx, `
 		INSERT INTO relevance_provenance (
 			tenant_id, finding_key, verdict, finding_facts, decided_by, decided_at
-		) VALUES ($1, $2, $3, $4, $5, $6)
+		) VALUES ($1, $2, $3, $4::jsonb, $5, $6)
 		ON CONFLICT (tenant_id, finding_key) DO UPDATE SET
 			verdict       = excluded.verdict,
 			finding_facts = excluded.finding_facts,
 			decided_by    = excluded.decided_by,
 			decided_at    = excluded.decided_at
 		RETURNING `+relevanceProvenanceColumns,
-		r.TenantID, r.FindingKey, r.Verdict, r.FindingFacts, r.DecidedBy, now)
+		r.TenantID, r.FindingKey, r.Verdict, string(facts), r.DecidedBy, now)
 	saved, err := scanRelevanceProvenance(row)
 	if err != nil {
 		return RelevanceProvenance{}, fmt.Errorf("store: upsert relevance provenance: %w", err)

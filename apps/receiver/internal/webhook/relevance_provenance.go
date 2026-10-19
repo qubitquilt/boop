@@ -18,26 +18,37 @@ import (
 const relevanceProvenanceMaxBytes = 1 << 18 // 256 KiB
 
 type relevanceProvenanceRequest struct {
-	FindingKey   string `json:"finding_key"`
-	Verdict      string `json:"verdict"`      // accepted | rejected | revised
-	FindingFacts string `json:"finding_facts"` // JSON with headline, rationale
+	FindingKey string `json:"finding_key"`
+	Verdict    string `json:"verdict"` // accepted | rejected | revised
+	// FindingFacts is the JSON document the team saw at decision
+	// time — the headline, the rationale, the location. It is an
+	// OBJECT on the wire (not a JSON-encoded string) and lands in a
+	// JSONB column, so the runner sends an object and reads an
+	// object. The decoder is strict about unknown keys, so a
+	// malformed document is a 400 rather than a silently-dropped
+	// field.
+	FindingFacts json.RawMessage `json:"finding_facts"`
 }
 
 type relevanceProvenanceWire struct {
-	TenantID     string `json:"tenant_id"`
-	FindingKey   string `json:"finding_key"`
-	Verdict      string `json:"verdict"`
-	FindingFacts string `json:"finding_facts"`
-	DecidedBy    string `json:"decided_by"`
-	DecidedAt    string `json:"decided_at"`
+	TenantID     string          `json:"tenant_id"`
+	FindingKey   string          `json:"finding_key"`
+	Verdict      string          `json:"verdict"`
+	FindingFacts json.RawMessage `json:"finding_facts"`
+	DecidedBy    string          `json:"decided_by"`
+	DecidedAt    string          `json:"decided_at"`
 }
 
 func (h *Handler) relevanceProvenanceToWire(r store.RelevanceProvenance) relevanceProvenanceWire {
+	facts := r.FindingFacts
+	if len(facts) == 0 {
+		facts = json.RawMessage("{}")
+	}
 	return relevanceProvenanceWire{
 		TenantID:     r.TenantID,
 		FindingKey:   r.FindingKey,
 		Verdict:      r.Verdict,
-		FindingFacts: r.FindingFacts,
+		FindingFacts: facts,
 		DecidedBy:    r.DecidedBy,
 		DecidedAt:    r.DecidedAt.Format(http.TimeFormat),
 	}
@@ -171,6 +182,17 @@ func (h *Handler) RelevanceProvenancePost(w http.ResponseWriter, r *http.Request
 	}
 	if body.Verdict != "accepted" && body.Verdict != "rejected" && body.Verdict != "revised" {
 		http.Error(w, "verdict must be accepted, rejected, or revised", http.StatusBadRequest)
+		return
+	}
+	// The facts document is optional; an absent one is an empty
+	// object, which is what the column's default carries. A
+	// present-but-malformed one is a 400 — the caller sent
+	// something the column cannot hold.
+	if len(body.FindingFacts) == 0 {
+		body.FindingFacts = json.RawMessage("{}")
+	}
+	if !json.Valid(body.FindingFacts) {
+		http.Error(w, "finding_facts must be a JSON document", http.StatusBadRequest)
 		return
 	}
 

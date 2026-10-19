@@ -3,7 +3,8 @@
 // previously-addressed findings; the addressed-detection loop
 // (BOOP-318) writes provenance at end-of-run.
 
-import { fetchRunJson, postWithRetry, runUrl } from "./dashboard.ts";
+import { createHash } from "node:crypto";
+import { fetchRunJson, postRunJson } from "./dashboard.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 
 /**
@@ -13,10 +14,46 @@ export type RelevanceProvenanceRecord = {
 	tenant_id: string;
 	finding_key: string;
 	verdict: "accepted" | "rejected" | "revised";
+	/** The facts the team saw at decision time. An OBJECT on the
+	 *  wire — the receiver stores it in a JSONB column. */
 	finding_facts: Record<string, unknown>;
 	decided_by: string;
 	decided_at: string;
 };
+
+/**
+ * provenanceKey is the semantic identity a provenance row is keyed
+ * on: lens | path | normalized title.
+ *
+ * NOT the runner's per-run finding id. That id is a positional
+ * label ("B-1", "F-1") minted fresh each run, so keying the table
+ * on it means run two overwrites run one's row whether or not the
+ * two findings are related. The key here is stable across runs for
+ * the same underlying issue, which is what makes "the team already
+ * rejected this" a question that can be asked.
+ *
+ * The normalization mirrors the receiver's
+ * store.NormalizeFindingSnippet: whitespace-collapsed, marker-
+ * stripped, case-folded. A title that differs only in whitespace or
+ * case is the same title.
+ */
+export function provenanceKey(finding: {
+	expert?: string;
+	path?: string;
+	title?: string;
+}): string {
+	const lens = (finding.expert || "").trim().toLowerCase();
+	const path = (finding.path || "").trim().replace(/^\.\//, "").toLowerCase();
+	const title = (finding.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+	if (!path || !title) return "";
+	const h = createHash("sha256");
+	h.update(lens);
+	h.update("\x1f");
+	h.update(path);
+	h.update("\x1f");
+	h.update(title);
+	return "k3:" + h.digest("hex").slice(0, 32);
+}
 
 /**
  * fetchRelevanceProvenance reads the provenance for a finding key.
@@ -37,13 +74,30 @@ export async function fetchRelevanceProvenance(
 		{ finding_key: findingKey },
 	);
 	if (!parsed || typeof parsed.finding_key !== "string") return null;
+	// finding_facts is a JSON OBJECT on the wire. A string here
+	// means the shape drifted; parse it rather than treating a
+	// string as a record, which would render every field undefined.
+	let facts: Record<string, unknown> = {};
+	const raw = parsed.finding_facts;
+	if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+		facts = raw as Record<string, unknown>;
+	} else if (typeof raw === "string") {
+		try {
+			const decoded: unknown = JSON.parse(raw);
+			if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+				facts = decoded as Record<string, unknown>;
+			}
+		} catch {
+			facts = {};
+		}
+	}
 	return {
-		tenant_id: parsed.tenant_id as string,
-		finding_key: parsed.finding_key as string,
+		tenant_id: typeof parsed.tenant_id === "string" ? parsed.tenant_id : "",
+		finding_key: parsed.finding_key,
 		verdict: parsed.verdict as "accepted" | "rejected" | "revised",
-		finding_facts: (parsed.finding_facts as Record<string, unknown>) || {},
-		decided_by: parsed.decided_by as string,
-		decided_at: parsed.decided_at as string,
+		finding_facts: facts,
+		decided_by: typeof parsed.decided_by === "string" ? parsed.decided_by : "",
+		decided_at: typeof parsed.decided_at === "string" ? parsed.decided_at : "",
 	};
 }
 
@@ -89,52 +143,95 @@ export async function postRelevanceProvenance(
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return false;
 	if (!findingKey) return false;
 
-	const body = JSON.stringify({
-		finding_key: findingKey,
-		verdict,
-		finding_facts: findingFacts,
-	});
-
-	const url = runUrl(ctx, "relevance-provenance");
-	const ok = await postWithRetry(
-		url,
-		body,
-		ctx.dashboardToken,
+	const result = await postRunJson(
+		ctx,
+		"relevance-provenance",
+		{
+			finding_key: findingKey,
+			verdict,
+			finding_facts: findingFacts,
+		},
 		deps,
 		"relevance-provenance",
 	);
-	return ok;
+	return result !== null;
+}
+
+/**
+ * verdictForFinding maps a finding's validator verdict onto the
+ * provenance vocabulary.
+ *
+ * The four cases are distinct and collapsing them writes a decision
+ * nobody made:
+ *
+ *   confirmed -> accepted  (the validator upheld the finding)
+ *   revised   -> revised   (the validator upheld it at a new severity)
+ *   rejected  -> rejected  (the validator dropped it)
+ *   absent    -> null      (the validator never judged it; the
+ *                           fail-forward default is not a verdict)
+ *
+ * A finding the validator never saw carries no validatorVerdict at
+ * all. Recording that as "rejected" would put a rejection into the
+ * table that the next review reads as the team's prior verdict.
+ */
+export function verdictForFinding(finding: Finding): "accepted" | "rejected" | "revised" | null {
+	switch (finding.validatorVerdict) {
+		case "confirmed":
+			return "accepted";
+		case "revised":
+			return "revised";
+		case "rejected":
+			return "rejected";
+		case "unavailable":
+			return null;
+		default:
+			return null;
+	}
 }
 
 /**
  * recordRunProvenance writes provenance for all findings in a run
- * at end-of-run. Uses the classifier's verdicts (accepted/rejected).
+ * at end-of-run. Uses the validator's verdicts.
  * This feeds the addressed-detection learning loop (BOOP-318).
+ *
+ * Returns the counts the caller logs: how many records were
+ * written, how many were skipped (no semantic key, or no verdict),
+ * and how many writes failed. A count of "findings seen" would
+ * read as "records written" in the job log even when every write
+ * failed, which is exactly the dishonest log line this returns
+ * counts to prevent.
  */
 export async function recordRunProvenance(
 	ctx: Ctx,
 	deps: Deps,
 	findings: Finding[],
-): Promise<void> {
-	if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+): Promise<{ written: number; skipped: number; failed: number }> {
+	const counts = { written: 0, skipped: 0, failed: 0 };
+	if (!ctx.dashboardUrl || !ctx.dashboardToken) return counts;
 
 	for (const f of findings) {
-		// TypeScript Finding uses `title`, `expert`, `body`, `id`,
-		// `rejected_reason`, `validatorVerdict`, `path`, `line`.
-		const key = f.id || f.title || "";
-		if (!key) continue;
-		const verdict = f.rejected_reason
-			? "rejected"
-			: (f.validatorVerdict === "confirmed" ? "accepted" : "rejected");
+		const key = provenanceKey(f);
+		if (!key) {
+			counts.skipped++;
+			continue;
+		}
+		const verdict = verdictForFinding(f);
+		if (!verdict) {
+			counts.skipped++;
+			continue;
+		}
 
 		const facts = {
-			headline: f.title || "unknown finding",
+			headline: f.title || "",
 			rationale: f.body || "",
 			lens: f.expert || "",
 			path: f.path || "",
 			line: f.line ?? 0,
 		};
 
-		await postRelevanceProvenance(ctx, deps, key, verdict, facts);
+		const ok = await postRelevanceProvenance(ctx, deps, key, verdict, facts);
+		if (ok) counts.written++;
+		else counts.failed++;
 	}
+	return counts;
 }

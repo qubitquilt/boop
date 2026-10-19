@@ -13,6 +13,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -20,16 +21,25 @@ import (
 
 // MinedRule is one mined rule.
 type MinedRule struct {
-	ID          int64     `json:"id"`
-	TenantID    string    `json:"tenant_id"`
-	RuleBody    string    `json:"rule_body"`
-	SourcePRs   string    `json:"source_prs"` // JSON array of PR numbers
-	Confidence  float64   `json:"confidence"`
-	Approved    bool      `json:"approved"`
-	ApprovedBy  string    `json:"approved_by"`
-	ApprovedAt  time.Time `json:"approved_at"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID       int64  `json:"id"`
+	TenantID string `json:"tenant_id"`
+	RuleBody string `json:"rule_body"`
+	// SourcePRs is the JSON array of PR numbers the rule was mined
+	// from. The column is JSONB (the same shape as
+	// tenant_config.custom_skills), so the value is carried as raw
+	// JSON rather than a string that has to be re-parsed at every
+	// hop.
+	SourcePRs  json.RawMessage `json:"source_prs"`
+	Confidence float64         `json:"confidence"`
+	Approved   bool            `json:"approved"`
+	ApprovedBy string          `json:"approved_by"`
+	// ApprovedAt is the zero time when the rule is a candidate. The
+	// column is nullable and the row is scanned through a
+	// sql.NullString so "never approved" stays distinct from
+	// "approved at the epoch".
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // ErrUnknownMinedRule means the rule id does not exist for the tenant.
@@ -39,25 +49,36 @@ const minedRulesColumns = `id, tenant_id, rule_body, source_prs, confidence,
 	approved, approved_by, approved_at, created_at, updated_at`
 
 // scanMinedRule scans one row.
+//
+// source_prs and the timestamps come off the driver as strings: the
+// JSONB column is text on the wire, and the time columns are
+// RFC3339Nano text the way the rest of the store reads them
+// (parseTimeCol). The nullable approved_at is scanned through
+// sql.NullString so "never approved" is distinguishable from
+// "approved at the zero time".
 func scanMinedRule(row interface{ Scan(...any) error }) (MinedRule, error) {
 	var (
-		r         MinedRule
-		approved  int64
-		approvedAt string
+		r          MinedRule
+		sourcePRs  string
+		approved   int64
+		approvedBy sql.NullString
+		approvedAt sql.NullString
 		createdAt  string
 		updatedAt  string
 	)
-	if err := row.Scan(&r.ID, &r.TenantID, &r.RuleBody, &r.SourcePRs, &r.Confidence,
-		&approved, &r.ApprovedBy, &approvedAt, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&r.ID, &r.TenantID, &r.RuleBody, &sourcePRs, &r.Confidence,
+		&approved, &approvedBy, &approvedAt, &createdAt, &updatedAt); err != nil {
 		return MinedRule{}, err
 	}
 	r.Approved = approved == 1
-	if approvedAt != "" {
-		t, err := parseTimeCol(approvedAt)
+	r.ApprovedBy = approvedBy.String
+	r.SourcePRs = json.RawMessage(sourcePRs)
+	if approvedAt.Valid && approvedAt.String != "" {
+		t, err := parseTimeCol(approvedAt.String)
 		if err != nil {
 			return MinedRule{}, fmt.Errorf("approved_at: %w", err)
 		}
-		r.ApprovedAt = t
+		r.ApprovedAt = &t
 	}
 	created, err := parseTimeCol(createdAt)
 	if err != nil {
@@ -147,17 +168,26 @@ func (s *Store) GetMinedRule(ctx context.Context, tenantID string, id int64) (Mi
 }
 
 // CreateMinedRule inserts a new candidate rule and returns it.
+//
+// source_prs is written as JSONB, so the caller hands over the
+// marshalled array. An empty document would be invalid JSONB, so
+// the empty case is normalized to `[]` here rather than at the
+// call site — the column's default is the same shape.
 func (s *Store) CreateMinedRule(ctx context.Context, r MinedRule) (MinedRule, error) {
 	if r.TenantID == "" || r.RuleBody == "" {
 		return MinedRule{}, errors.New("store: CreateMinedRule: empty key or body")
+	}
+	sourcePRs := r.SourcePRs
+	if len(sourcePRs) == 0 {
+		sourcePRs = json.RawMessage("[]")
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	row := s.db.QueryRowContext(ctx, `
 		INSERT INTO mined_rules (
 			tenant_id, rule_body, source_prs, confidence, approved, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 0, $5, $5)
+		) VALUES ($1, $2, $3::jsonb, $4, 0, $5, $5)
 		RETURNING `+minedRulesColumns,
-		r.TenantID, r.RuleBody, r.SourcePRs, r.Confidence, now)
+		r.TenantID, r.RuleBody, string(sourcePRs), r.Confidence, now)
 	saved, err := scanMinedRule(row)
 	if err != nil {
 		return MinedRule{}, fmt.Errorf("store: create mined rule: %w", err)

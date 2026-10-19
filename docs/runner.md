@@ -24,13 +24,15 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 19-sub-stage workflow
+The `sniff` macro-stage walks this 25-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → select → repo-context → ci-artifact → pr-narrative →
-walkthrough → code-graph → learnings → classify → dispatch → gather →
-kill-filter → prior-findings → meta-review → adversary → narrate →
-ste-lint-mechanical → ste-lint-polisher → reflection.
+walkthrough → code-graph → learnings → mined-rules → risk-areas →
+classify → dispatch → gather → kill-filter → prior-findings →
+relevance-provenance → meta-review → adversary → narrate →
+ste-lint-mechanical → ste-lint-polisher → reflection →
+mined-rules-miner → record-provenance → record-risk-areas.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
@@ -366,6 +368,10 @@ apps/runner/
 │       ├── learnings.ts            # BOOP-299 the repo-learnings read adapter, heading-TOC renderer, seed + line-boundary cap (pure — no agent SDK)
 │       ├── learnings_tools.ts      # BOOP-299 the read/write tool PAIR (shared reader + reflection-only writer)
 │       ├── reflection.ts           # BOOP-299 the end-of-run curation turn (prompt + orchestration; tools live in learnings_tools.ts)
+│       ├── mined_rules.ts          # BOOP-324 the mined-rule reader + the end-of-run miner (approved rules as lenses)
+│       ├── mined_rules_prompt.ts   # BOOP-324 the miner's prompt (pure — no agent SDK)
+│       ├── relevance_provenance.ts # BOOP-325 the semantic finding key, the provenance reader/writer, the verdict map
+│       ├── risk_areas.ts           # BOOP-326 the risk-area reader/writer, the line-overlap rule, the changed-range collector
 │       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
 │       ├── decisions/              # BOOP-90 Decisions API (Jev) client
 │       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
@@ -565,10 +571,11 @@ feature flag, skipped with one log line when the flag is off.
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
 4.  sniff — checkpoint → select → repo-context → ci-artifact →
-    pr-narrative → walkthrough → code-graph → learnings → classify →
-    dispatch → gather → kill-filter → prior-findings → meta-review →
-    adversary → narrate → ste-lint-mechanical → ste-lint-polisher →
-    reflection
+    pr-narrative → walkthrough → code-graph → learnings → mined-rules →
+    risk-areas → classify → dispatch → gather → kill-filter →
+    prior-findings → relevance-provenance → meta-review → adversary →
+    narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
+    mined-rules-miner → record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence badge,
     boop-head-sha / boop-review-id dedup markers, artifacts block)
@@ -1309,6 +1316,113 @@ while every future run keeps paying to render its TOC.
 and a file inside the clone would show up in the diff and be
 reachable by the auto-fixer's commit.
 
+## Wave 4 memory (BOOP-324, BOOP-325, BOOP-326)
+
+Three features carry what earlier reviews learned into later ones.
+Each has its own feature flag (`mined_rules`, `relevance_provenance`,
+`risk_areas`); with a flag off the stage logs one skip line and the
+review text is byte-identical to a run without it.
+
+### Mined rules (`mined-rules` + `mined-rules-miner`, BOOP-324)
+
+Rules extracted from fixes the team accepted. **Approved** rules are
+lenses: `mined-rules` reads them from `GET
+/api/runs/{id}/mined-rules?approved=true` and renders
+`ctx.minedRulesBlock`, which every expert prompt and the narrator
+prompt carry.
+
+The receiver answers with a **bare JSON array**, not an object
+envelope. The reader checks for that shape explicitly: an envelope
+mismatch is invisible — the parse succeeds, the array check fails,
+and the feature reads as "no rules" while the receiver holds rows.
+
+`mined-rules-miner` runs at end-of-run. It analyzes the findings
+that were **posted** (no `rejected_reason`) and **confirmed** by the
+validator, asks the model for candidate rules, and POSTs each one.
+A candidate is a candidate: nothing here writes an approved rule,
+because approval is a human decision.
+
+The model's answer is parsed defensively
+(`parseMinedRuleCandidates`). A candidate with no body would render
+as an empty lens in every later review; one with no source PRs has
+no provenance; one with a confidence of 7 would sort above every
+real rule. All three are dropped rather than stored.
+
+The miner is fail-open: a failed model call, an unparseable answer,
+and a missing model all yield no candidates. A knowledge feature
+that can fail a review is not a knowledge feature.
+
+### Relevance provenance (`relevance-provenance` + `record-provenance`, BOOP-325)
+
+What the team decided on a semantically identical finding before.
+
+The **key is semantic**, not the runner's per-run finding id. That
+id is positional (`B-1`, `F-1`) and minted fresh each run, so
+keying the table on it would let run two overwrite run one's row
+whether or not the two findings are related. The key is
+`lens | path | normalized title`, hashed (`k3:` prefix) — a finding
+that moved down the file still matches the row the team decided on.
+
+`relevance-provenance` runs **before** `meta-review`, because the
+validator is the consumer: a finding the team already rejected must
+be challenged with that fact in hand, not after the verdict is in.
+The stage reads the provenance for each finding and hands the
+per-finding map to the validator, which renders it into the
+finding's `priorVerdict` field. The wording keeps it context
+rather than instruction — the code may have changed since, and the
+team may have been wrong.
+
+`record-provenance` runs at end-of-run and writes the verdict back.
+The four validator verdicts map to the table's three, and **absent
+maps to nothing**:
+
+| validator verdict      | provenance verdict |
+| ---------------------- | ------------------ |
+| `confirmed`            | `accepted`         |
+| `revised`              | `revised`          |
+| `rejected`             | `rejected`         |
+| `unavailable` / absent | _(not recorded)_   |
+
+A finding the validator never judged carries no verdict at all.
+Recording that as `rejected` would put a rejection into the table
+that the next review reads as the team's prior verdict.
+
+`finding_facts` is a JSON **object** on the wire (the column is
+JSONB), not a JSON-encoded string.
+
+### Risk areas (`risk-areas` + `record-risk-areas`, BOOP-326)
+
+Code locations where bugs were fixed before. `risk-areas` finds the
+risk areas whose line range **overlaps** a changed range and renders
+`ctx.riskAreasBlock`.
+
+The overlap is on **lines**, not on the path. An area recorded at
+lines 10-14 fires for an edit at line 12 and not for an edit at
+line 200 of the same file; a path-only comparison fires for both,
+which turns the signal into noise on every change to a file that
+ever had a bug. The changed ranges come from `git diff
+--unified=0` (`changedLineRanges`). Paths are normalized before
+comparison, so `./src/a.ts` and `src/a.ts` are the same path.
+
+With no diff range or no changed ranges the stage shows **nothing**.
+It fails closed rather than showing every risk area in every
+changed file.
+
+The block is prepended to every expert prompt, so it is capped
+(`RISK_AREAS_MAX_BLOCK`). An unbounded list would grow with the
+repo's bug history.
+
+`record-risk-areas` runs at end-of-run and records a risk area for
+each finding that was posted, confirmed by the validator, and
+located. The `bug_kind` comes from the finding's lens, title, and
+body, mapped onto the protected-subject vocabulary BOOP-310 uses.
+
+### The counts the logs report
+
+Both end-of-run writers return `{written, skipped, failed}` and the
+stage logs those. A count of "findings seen" would read as "records
+written" in the job log even when every write failed.
+
 ## Status thread (`postStatus`)
 
 The receiver pre-creates the status comment with a header like:
@@ -1691,6 +1805,8 @@ Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
 `prior-findings`, `meta-review`, `narrate`, `narrator` (the SDK
 call), `ste-lint-mechanical`, `ste-lint-polisher`, `ste-polisher`,
 `learnings`, `reflection`,
+`mined-rules`, `mined-rules-miner`, `risk-areas`,
+`record-provenance`, `record-risk-areas`, `relevance-provenance`,
 `openrouter`, `validate`, `status`, `review`, `inline`, `cleanup`,
 `dashboard`, `done`, `fatal` (plus `init` on the BOOP-14
 onboarding path and `artifacts` when artifact uploads run).

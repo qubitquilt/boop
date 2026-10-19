@@ -19,16 +19,16 @@ import (
 
 // RiskArea is one risk area record.
 type RiskArea struct {
-	TenantID       string    `json:"tenant_id"`
-	Owner          string    `json:"owner"`
-	Repo           string    `json:"repo"`
-	Path           string    `json:"path"`
-	LineStart      int64     `json:"line_start"`
-	LineEnd        int64     `json:"line_end"`
-	FixingPR       string    `json:"fixing_pr"`
-	BugKind        string    `json:"bug_kind"`        // memory-safety | concurrency | linkage | logic | security | performance | other
-	SeverityAtFix  string    `json:"severity_at_fix"` // blocking | follow-up | optional | info
-	CreatedAt      time.Time `json:"created_at"`
+	TenantID      string    `json:"tenant_id"`
+	Owner         string    `json:"owner"`
+	Repo          string    `json:"repo"`
+	Path          string    `json:"path"`
+	LineStart     int64     `json:"line_start"`
+	LineEnd       int64     `json:"line_end"`
+	FixingPR      string    `json:"fixing_pr"`
+	BugKind       string    `json:"bug_kind"`        // memory-safety | concurrency | linkage | logic | security | performance | other
+	SeverityAtFix string    `json:"severity_at_fix"` // blocking | follow-up | optional | info
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // ErrUnknownRiskArea means the risk area does not exist.

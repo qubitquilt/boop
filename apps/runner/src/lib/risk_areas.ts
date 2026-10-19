@@ -3,8 +3,8 @@
 // change touches a known bug location and can dispatch a "risk
 // area" lens for focused review.
 
-import { fetchRunJson, postWithRetry } from "./dashboard.ts";
-import type { Ctx, Deps } from "../types.ts";
+import { fetchRunJson, postRunJson } from "./dashboard.ts";
+import type { Ctx, Deps, ExecFileLike, Finding } from "../types.ts";
 
 /**
  * RiskAreaRecord is one risk area from the receiver.
@@ -23,45 +23,168 @@ export type RiskAreaRecord = {
 };
 
 /**
+ * normalizePath strips the leading "./" and the trailing slash so
+ * two spellings of the same repository path compare equal.
+ *
+ * The diff reports "src/lib/foo.ts"; a selection result or a
+ * hand-written config can carry "./src/lib/foo.ts". Without this
+ * the comparison is exact string equality and the risk area is
+ * silently dropped for one of the two spellings.
+ */
+export function normalizePath(path: string): string {
+	let p = (path || "").trim();
+	while (p.startsWith("./")) p = p.slice(2);
+	while (p.startsWith("/")) p = p.slice(1);
+	return p.replace(/\/+$/, "");
+}
+
+/**
+ * areasTouchingPath filters risk areas down to the ones whose line
+ * range overlaps the changed range in one path.
+ *
+ * Overlap, not equality: an area recorded at lines 10-14 fires for
+ * an edit at line 12, and an area at 10-14 does NOT fire for an
+ * edit at line 200 of the same file. A whole-file comparison would
+ * fire for both, which is the "known risk area" signal turning into
+ * noise on every change to a file that ever had a bug.
+ */
+export function areasTouchingPath(
+	areas: RiskAreaRecord[],
+	path: string,
+	lineStart: number,
+	lineEnd: number,
+): RiskAreaRecord[] {
+	const target = normalizePath(path);
+	if (!target) return [];
+	const from = lineStart > 0 ? lineStart : 1;
+	const to = lineEnd >= from ? lineEnd : from;
+	return areas.filter((a) => {
+		if (normalizePath(a.path) !== target) return false;
+		return a.line_end >= from && a.line_start <= to;
+	});
+}
+
+/**
+ * RISK_AREAS_MAX_BLOCK caps the risk areas rendered into a prompt
+ * block.
+ *
+ * The list is per-repo and unbounded in principle: a long-lived repo
+ * accumulates a risk area per bug ever fixed, and the block is
+ * prepended to every expert prompt. Without a cap the block's cost
+ * grows with the repo's history — the same reason learningsBlock
+ * renders a TOC instead of the body.
+ */
+export const RISK_AREAS_MAX_BLOCK = 20;
+
+/**
+ * changedLineRanges returns the new-side line ranges the review
+ * touches, per path.
+ *
+ * This is what makes the risk-area match a real overlap rather than
+ * a path comparison. `git diff --unified=0` emits one hunk header
+ * per changed region with no context, so the headers alone give the
+ * exact touched ranges.
+ *
+ * Empty on any failure: no ranges means no risk areas can be shown,
+ * which fails closed rather than showing every risk area in the
+ * file.
+ */
+export async function changedLineRanges(
+	execFile: ExecFileLike,
+	repoDir: string,
+	range: string,
+): Promise<Map<string, Array<{ start: number; end: number }>>> {
+	const out = new Map<string, Array<{ start: number; end: number }>>();
+	try {
+		const res = await execFile(
+			"git",
+			["-c", "core.quotePath=false", "diff", "--unified=0", range],
+			{
+				cwd: repoDir,
+				timeout: 20_000,
+				maxBuffer: 4 << 20,
+				stdio: ["ignore", "pipe", "pipe"],
+			},
+		);
+		if (typeof res?.exitCode === "number" && res.exitCode !== 0) return out;
+		let current: string | null = null;
+		// @@ -old,oldCount +new,newCount @@
+		const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+		const fileHeader = /^\+\+\+ b\/(.+)$/;
+		for (const line of String(res?.stdout ?? "").split("\n")) {
+			const header = fileHeader.exec(line);
+			if (header) {
+				current = normalizePath(header[1]!);
+				if (!out.has(current)) out.set(current, []);
+				continue;
+			}
+			if (!current) continue;
+			const m = hunk.exec(line);
+			if (!m) continue;
+			const start = Number.parseInt(m[1]!, 10);
+			if (Number.isNaN(start)) continue;
+			// A zero count means the hunk is a pure deletion; the new
+			// side has no lines there, so there is nothing to touch.
+			const count = m[2] === undefined ? 1 : Number.parseInt(m[2], 10);
+			if (!Number.isFinite(count) || count <= 0) continue;
+			out.get(current)!.push({ start, end: start + count - 1 });
+		}
+	} catch {
+		return out;
+	}
+	return out;
+}
+
+/**
  * fetchRiskAreasForRepo reads all risk areas for a repository.
  * Returns null on any failure.
+ *
+ * The receiver answers with a BARE ARRAY (a top-level JSON list),
+ * not an object envelope. The reader checks for that shape
+ * explicitly: an envelope mismatch here is invisible — the parse
+ * succeeds, the array check fails, and the feature reads as "no risk
+ * areas" while the receiver holds rows.
  */
 export async function fetchRiskAreasForRepo(
 	ctx: Ctx,
 	deps: Deps,
 ): Promise<RiskAreaRecord[] | null> {
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-	if (!ctx.repoOwner || !ctx.repoName) return null;
+	if (!ctx.prOwner || !ctx.prRepo) return null;
 
-	const parsed = await fetchRunJson<{ areas?: unknown }>(
+	const parsed = await fetchRunJson<unknown>(
 		ctx,
 		"risk-areas/repo",
-		{},
+		null,
 		deps,
 		"risk-areas",
-		{ owner: ctx.repoOwner, repo: ctx.repoName },
+		{ owner: ctx.prOwner, repo: ctx.prRepo },
 	);
-	if (!parsed.areas || !Array.isArray(parsed.areas)) return null;
+	if (!Array.isArray(parsed)) return null;
 
 	const areas: RiskAreaRecord[] = [];
-	for (const a of parsed.areas) {
-		if (typeof a === "object" && a !== null && "path" in a) {
-			const ra = a as Record<string, unknown>;
-			if (typeof ra.path === "string" && typeof ra.line_start === "number" && typeof ra.line_end === "number") {
-				areas.push({
-					tenant_id: ra.tenant_id as string,
-					owner: ra.owner as string,
-					repo: ra.repo as string,
-					path: ra.path as string,
-					line_start: ra.line_start as number,
-					line_end: ra.line_end as number,
-					fixing_pr: ra.fixing_pr as string,
-					bug_kind: ra.bug_kind as RiskAreaRecord["bug_kind"],
-					severity_at_fix: ra.severity_at_fix as RiskAreaRecord["severity_at_fix"],
-					created_at: ra.created_at as string,
-				});
-			}
+	for (const a of parsed) {
+		if (typeof a !== "object" || a === null) continue;
+		const ra = a as Record<string, unknown>;
+		if (
+			typeof ra.path !== "string" ||
+			typeof ra.line_start !== "number" ||
+			typeof ra.line_end !== "number"
+		) {
+			continue;
 		}
+		areas.push({
+			tenant_id: typeof ra.tenant_id === "string" ? ra.tenant_id : "",
+			owner: typeof ra.owner === "string" ? ra.owner : "",
+			repo: typeof ra.repo === "string" ? ra.repo : "",
+			path: ra.path,
+			line_start: ra.line_start,
+			line_end: ra.line_end,
+			fixing_pr: typeof ra.fixing_pr === "string" ? ra.fixing_pr : "",
+			bug_kind: ra.bug_kind as RiskAreaRecord["bug_kind"],
+			severity_at_fix: ra.severity_at_fix as RiskAreaRecord["severity_at_fix"],
+			created_at: typeof ra.created_at === "string" ? ra.created_at : "",
+		});
 	}
 	return areas;
 }
@@ -78,43 +201,47 @@ export async function findRiskAreasTouching(
 	lineEnd: number,
 ): Promise<RiskAreaRecord[] | null> {
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-	if (!ctx.repoOwner || !ctx.repoName) return null;
+	if (!ctx.prOwner || !ctx.prRepo) return null;
 
-	const parsed = await fetchRunJson<{ areas?: unknown }>(
+	const parsed = await fetchRunJson<unknown>(
 		ctx,
 		"risk-areas/find",
-		{},
+		null,
 		deps,
 		"risk-areas",
 		{
-			owner: ctx.repoOwner,
-			repo: ctx.repoName,
+			owner: ctx.prOwner,
+			repo: ctx.prRepo,
 			path,
 			line_start: String(lineStart),
 			line_end: String(lineEnd),
 		},
 	);
-	if (!parsed.areas || !Array.isArray(parsed.areas)) return null;
+	if (!Array.isArray(parsed)) return null;
 
 	const areas: RiskAreaRecord[] = [];
-	for (const a of parsed.areas) {
-		if (typeof a === "object" && a !== null && "path" in a) {
-			const ra = a as Record<string, unknown>;
-			if (typeof ra.path === "string" && typeof ra.line_start === "number" && typeof ra.line_end === "number") {
-				areas.push({
-					tenant_id: ra.tenant_id as string,
-					owner: ra.owner as string,
-					repo: ra.repo as string,
-					path: ra.path as string,
-					line_start: ra.line_start as number,
-					line_end: ra.line_end as number,
-					fixing_pr: ra.fixing_pr as string,
-					bug_kind: ra.bug_kind as RiskAreaRecord["bug_kind"],
-					severity_at_fix: ra.severity_at_fix as RiskAreaRecord["severity_at_fix"],
-					created_at: ra.created_at as string,
-				});
-			}
+	for (const a of parsed) {
+		if (typeof a !== "object" || a === null) continue;
+		const ra = a as Record<string, unknown>;
+		if (
+			typeof ra.path !== "string" ||
+			typeof ra.line_start !== "number" ||
+			typeof ra.line_end !== "number"
+		) {
+			continue;
 		}
+		areas.push({
+			tenant_id: typeof ra.tenant_id === "string" ? ra.tenant_id : "",
+			owner: typeof ra.owner === "string" ? ra.owner : "",
+			repo: typeof ra.repo === "string" ? ra.repo : "",
+			path: ra.path,
+			line_start: ra.line_start,
+			line_end: ra.line_end,
+			fixing_pr: typeof ra.fixing_pr === "string" ? ra.fixing_pr : "",
+			bug_kind: ra.bug_kind as RiskAreaRecord["bug_kind"],
+			severity_at_fix: ra.severity_at_fix as RiskAreaRecord["severity_at_fix"],
+			created_at: typeof ra.created_at === "string" ? ra.created_at : "",
+		});
 	}
 	return areas;
 }
@@ -164,21 +291,19 @@ export async function postRiskArea(
 ): Promise<boolean> {
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return false;
 
-	const body = JSON.stringify({
-		owner: area.owner,
-		repo: area.repo,
-		path: area.path,
-		line_start: area.line_start,
-		line_end: area.line_end,
-		fixing_pr: area.fixing_pr,
-		bug_kind: area.bug_kind,
-		severity_at_fix: area.severity_at_fix,
-	});
-
-	const result = await postWithRetry(
+	const result = await postRunJson(
 		ctx,
 		"risk-areas",
-		body,
+		{
+			owner: area.owner,
+			repo: area.repo,
+			path: area.path,
+			line_start: area.line_start,
+			line_end: area.line_end,
+			fixing_pr: area.fixing_pr,
+			bug_kind: area.bug_kind,
+			severity_at_fix: area.severity_at_fix,
+		},
 		deps,
 		"risk-areas",
 	);
@@ -188,43 +313,61 @@ export async function postRiskArea(
 /**
  * recordRunRiskAreas posts risk areas for all accepted+fixed
  * findings in a run at end-of-run.
+ *
+ * A finding is recorded when it was POSTED (no rejected_reason) and
+ * the validator CONFIRMED it. A rejected finding never reached the
+ * author, so it is not a bug that was ever fixed, and a finding the
+ * validator never judged carries no verdict at all.
+ *
+ * Returns the counts the caller logs: written, skipped, failed. A
+ * count of "findings seen" would read as "records written" in the
+ * job log even when every write failed.
  */
 export async function recordRunRiskAreas(
 	ctx: Ctx,
 	deps: Deps,
-	findings: import("../types.ts").Finding[],
-): Promise<void> {
-	if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
-	if (!ctx.repoOwner || !ctx.repoName) return;
+	findings: Finding[],
+): Promise<{ written: number; skipped: number; failed: number }> {
+	const counts = { written: 0, skipped: 0, failed: 0 };
+	if (!ctx.dashboardUrl || !ctx.dashboardToken) return counts;
+	if (!ctx.prOwner || !ctx.prRepo) return counts;
 
 	for (const f of findings) {
-		if (!f.posted || f.verdict !== "confirmed" || !f.fix_applied) continue;
-		if (!f.path || !f.line || f.line <= 0) continue;
+		if (f.rejected_reason || f.validatorVerdict !== "confirmed") {
+			counts.skipped++;
+			continue;
+		}
+		if (!f.path || !f.line || f.line <= 0) {
+			counts.skipped++;
+			continue;
+		}
 
-		// Determine bug_kind from the finding's lens and tags
 		const bugKind = inferBugKind(f);
 
-		await postRiskArea(ctx, deps, {
-			owner: ctx.repoOwner,
-			repo: ctx.repoName,
+		const ok = await postRiskArea(ctx, deps, {
+			owner: ctx.prOwner,
+			repo: ctx.prRepo,
 			path: f.path,
 			line_start: f.line,
-			line_end: f.line_end || f.line,
-			fixing_pr: `${ctx.repoOwner}/${ctx.repoName}#${ctx.prNumber}`,
+			line_end: f.line,
+			fixing_pr: `${ctx.prOwner}/${ctx.prRepo}#${ctx.prNumber}`,
 			bug_kind: bugKind,
 			severity_at_fix: f.severity || "follow-up",
 		});
+		if (ok) counts.written++;
+		else counts.failed++;
 	}
+	return counts;
 }
 
 /**
  * inferBugKind maps a finding's lens/tags to a bug_kind.
  * This mirrors the protected-subject veto vocabulary (BOOP-310).
  */
-function inferBugKind(f: import("../types.ts").Finding): RiskAreaRecord["bug_kind"] {
-	const lens = f.lens.toLowerCase();
-	const headline = f.headline.toLowerCase();
-	const rationale = f.rationale.toLowerCase();
+function inferBugKind(f: Finding): RiskAreaRecord["bug_kind"] {
+	const lens = f.expert.toLowerCase();
+	const headline = f.title.toLowerCase();
+	const rationale = f.body.toLowerCase();
 
 	if (lens.includes("memory") || headline.includes("buffer") || headline.includes("overflow") ||
 		rationale.includes("use-after-free") || rationale.includes("double-free")) {

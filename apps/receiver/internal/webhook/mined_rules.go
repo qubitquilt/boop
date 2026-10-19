@@ -19,9 +19,9 @@ import (
 const minedRuleMaxBytes = 1 << 20 // 1 MiB
 
 type minedRuleRequest struct {
-	RuleBody   string   `json:"rule_body"`
-	SourcePRs  []int    `json:"source_prs"`
-	Confidence float64  `json:"confidence"`
+	RuleBody   string  `json:"rule_body"`
+	SourcePRs  []int   `json:"source_prs"`
+	Confidence float64 `json:"confidence"`
 }
 
 type minedRuleApproveRequest struct {
@@ -29,16 +29,16 @@ type minedRuleApproveRequest struct {
 }
 
 type minedRuleWire struct {
-	ID          int64   `json:"id"`
-	TenantID    string  `json:"tenant_id"`
-	RuleBody    string  `json:"rule_body"`
-	SourcePRs   []int   `json:"source_prs"`
-	Confidence  float64 `json:"confidence"`
-	Approved    bool    `json:"approved"`
-	ApprovedBy  string  `json:"approved_by"`
-	ApprovedAt  string  `json:"approved_at"`
-	CreatedAt   string  `json:"created_at"`
-	UpdatedAt   string  `json:"updated_at"`
+	ID         int64   `json:"id"`
+	TenantID   string  `json:"tenant_id"`
+	RuleBody   string  `json:"rule_body"`
+	SourcePRs  []int   `json:"source_prs"`
+	Confidence float64 `json:"confidence"`
+	Approved   bool    `json:"approved"`
+	ApprovedBy string  `json:"approved_by"`
+	ApprovedAt string  `json:"approved_at,omitempty"`
+	CreatedAt  string  `json:"created_at"`
+	UpdatedAt  string  `json:"updated_at"`
 }
 
 func (h *Handler) minedRuleToWire(r store.MinedRule) minedRuleWire {
@@ -50,16 +50,25 @@ func (h *Handler) minedRuleToWire(r store.MinedRule) minedRuleWire {
 		Confidence: r.Confidence,
 		Approved:   r.Approved,
 		ApprovedBy: r.ApprovedBy,
-		ApprovedAt: r.ApprovedAt.Format(http.TimeFormat),
 		CreatedAt:  r.CreatedAt.Format(http.TimeFormat),
 		UpdatedAt:  r.UpdatedAt.Format(http.TimeFormat),
 	}
 }
 
-func parseSourcePRs(jsonStr string) []int {
+// parseSourcePRs decodes the JSONB source_prs column into the wire
+// array. A malformed document decodes to an empty array rather than
+// failing the read: the array is provenance, not the rule itself,
+// and a rule whose PR list cannot be read is still a usable rule.
+func parseSourcePRs(raw json.RawMessage) []int {
+	if len(raw) == 0 {
+		return []int{}
+	}
 	var prs []int
-	if jsonStr != "" && jsonStr != "[]" {
-		_ = json.Unmarshal([]byte(jsonStr), &prs)
+	if err := json.Unmarshal(raw, &prs); err != nil {
+		return []int{}
+	}
+	if prs == nil {
+		return []int{}
 	}
 	return prs
 }
@@ -158,11 +167,15 @@ func (h *Handler) MinedRulesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sourcePRsJSON, _ := json.Marshal(body.SourcePRs)
+	sourcePRsJSON, err := json.Marshal(body.SourcePRs)
+	if err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
 	created, err := h.store.CreateMinedRule(r.Context(), store.MinedRule{
 		TenantID:   run.TenantID,
 		RuleBody:   body.RuleBody,
-		SourcePRs:  string(sourcePRsJSON),
+		SourcePRs:  sourcePRsJSON,
 		Confidence: body.Confidence,
 	})
 	if err != nil {

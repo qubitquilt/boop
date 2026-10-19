@@ -5,7 +5,8 @@
 // were addressed (accepted fixes), and proposes candidate rules.
 // Approved rules are injected as lenses in subsequent reviews.
 
-import { fetchRunJson, postWithRetry, runUrl } from "./dashboard.ts";
+import { fetchRunJson, postRunJson } from "./dashboard.ts";
+import { callOpenRouter } from "./openrouter/sdk.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { buildMinedRulesPrompt } from "./mined_rules_prompt.ts";
 
@@ -20,6 +21,20 @@ export const MINED_RULES_MAX_LINES = 300;
  * run can propose.
  */
 export const MINED_RULES_MAX_CANDIDATES = 5;
+
+/**
+ * MINED_RULES_MAX_STEPS bounds the agent loop the miner runs in.
+ * The miner makes one JSON answer; a step budget of 1 is enough and
+ * a runaway loop is a cost bug.
+ */
+export const MINED_RULES_MAX_STEPS = 1;
+
+/**
+ * MINED_RULES_TIMEOUT_MS bounds the miner's model call. It is one
+ * request over a bounded prompt, so the ceiling is generous but
+ * finite: a hung call must not hold the Job open.
+ */
+export const MINED_RULES_TIMEOUT_MS = 120_000;
 
 /**
  * MinedRuleCandidate is a rule proposed by the miner.
@@ -45,35 +60,41 @@ export type ApprovedMinedRule = {
  * fetchApprovedMinedRules reads the tenant's approved rules from
  * the receiver. Returns null on any failure (no dashboard creds,
  * 404, network error) so the feature never fails a review.
+ *
+ * The receiver answers with a BARE ARRAY (a top-level JSON list),
+ * not an object envelope. The reader checks for that shape
+ * explicitly: an envelope mismatch here is invisible — the parse
+ * succeeds, the array check fails, and the feature reads as "no
+ * rules" while the receiver holds rows.
  */
 export async function fetchApprovedMinedRules(
 	ctx: Ctx,
 	deps: Deps,
 ): Promise<ApprovedMinedRule[] | null> {
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-	const parsed = await fetchRunJson<{ rules?: unknown }>(
+	const parsed = await fetchRunJson<unknown>(
 		ctx,
 		"mined-rules",
-		{},
+		null,
 		deps,
 		"mined-rules",
 		{ approved: "true" },
 	);
-	if (!parsed.rules || !Array.isArray(parsed.rules)) return null;
+	if (!Array.isArray(parsed)) return null;
 	const rules: ApprovedMinedRule[] = [];
-	for (const r of parsed.rules) {
-		if (typeof r === "object" && r !== null && "rule_body" in r) {
-			const rb = r as Record<string, unknown>;
-			if (typeof rb.rule_body === "string" && typeof rb.id === "number") {
-				rules.push({
-					id: rb.id as number,
-					tenant_id: rb.tenant_id as string,
-					rule_body: rb.rule_body as string,
-					source_prs: Array.isArray(rb.source_prs) ? (rb.source_prs as unknown[]).map((x) => Number(x)) : [],
-					confidence: typeof rb.confidence === "number" ? rb.confidence : 0,
-				});
-			}
-		}
+	for (const r of parsed) {
+		if (typeof r !== "object" || r === null) continue;
+		const rb = r as Record<string, unknown>;
+		if (typeof rb.rule_body !== "string" || typeof rb.id !== "number") continue;
+		rules.push({
+			id: rb.id,
+			tenant_id: typeof rb.tenant_id === "string" ? rb.tenant_id : "",
+			rule_body: rb.rule_body,
+			source_prs: Array.isArray(rb.source_prs)
+				? (rb.source_prs as unknown[]).map((x) => Number(x)).filter((n) => Number.isFinite(n))
+				: [],
+			confidence: typeof rb.confidence === "number" ? rb.confidence : 0,
+		});
 	}
 	return rules;
 }
@@ -109,26 +130,78 @@ export async function postMinedRuleCandidate(
 	if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
 	if (candidate.rule_body.trim() === "" || candidate.source_prs.length === 0) return null;
 
-	const body = JSON.stringify({
-		rule_body: candidate.rule_body,
-		source_prs: candidate.source_prs,
-		confidence: candidate.confidence,
-	});
-
-	const url = runUrl(ctx, "mined-rules");
-	const ok = await postWithRetry(
-		url,
-		body,
-		ctx.dashboardToken,
+	const result = await postRunJson(
+		ctx,
+		"mined-rules",
+		{
+			rule_body: candidate.rule_body,
+			source_prs: candidate.source_prs,
+			confidence: candidate.confidence,
+		},
 		deps,
 		"mined-rules",
 	);
-	return ok ? 1 : null;
+	if (!result) return null;
+	// The receiver answers 201 with the created rule. A 2xx without
+	// a usable id means the caller cannot name the rule it just
+	// wrote, so it reports nothing rather than a made-up id.
+	if (typeof result.id !== "number") return null;
+	return result.id;
+}
+
+/**
+ * parseMinedRuleCandidates decodes the miner's JSON answer.
+ *
+ * The answer is a model output, so it is parsed defensively: a
+ * malformed document, a missing key, a candidate without a rule
+ * body, and a confidence outside 0..1 all yield no candidate rather
+ * than a broken one. A rule with no body would render as an empty
+ * lens in every later review, and a confidence of 7 would sort
+ * above every real rule.
+ */
+export function parseMinedRuleCandidates(raw: string): MinedRuleCandidate[] {
+	const trimmed = (raw || "").trim();
+	if (!trimmed) return [];
+	// The model may wrap the JSON in a fenced block.
+	const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(trimmed);
+	const body = fenced ? fenced[1]! : trimmed;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(body);
+	} catch {
+		return [];
+	}
+	if (parsed === null || typeof parsed !== "object") return [];
+	const obj = parsed as Record<string, unknown>;
+	const list = Array.isArray(obj.candidates) ? obj.candidates : [];
+	const out: MinedRuleCandidate[] = [];
+	for (const raw of list) {
+		if (typeof raw !== "object" || raw === null) continue;
+		const c = raw as Record<string, unknown>;
+		const ruleBody = typeof c.rule_body === "string" ? c.rule_body.trim() : "";
+		if (!ruleBody) continue;
+		const lines = ruleBody.split("\n");
+		if (lines.length > MINED_RULES_MAX_LINES) continue;
+		const sourcePRs = Array.isArray(c.source_prs)
+			? (c.source_prs as unknown[])
+				.map((x) => Number(x))
+				.filter((n) => Number.isFinite(n) && n > 0)
+			: [];
+		if (sourcePRs.length === 0) continue;
+		const confidence = typeof c.confidence === "number" ? c.confidence : 0;
+		if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) continue;
+		out.push({ rule_body: ruleBody, source_prs: sourcePRs, confidence });
+	}
+	return out.slice(0, MINED_RULES_MAX_CANDIDATES);
 }
 
 /**
  * runMinedRulesMiner is the end-of-run stage that proposes rules
  * from addressed findings.
+ *
+ * Fail-open: a failed model call, an unparseable answer, and a
+ * missing model all yield no candidates. A knowledge feature that
+ * can fail a review is not a knowledge feature.
  */
 export async function runMinedRulesMiner(
 	ctx: Ctx,
@@ -145,8 +218,37 @@ export async function runMinedRulesMiner(
 	);
 	if (addressed.length === 0) return [];
 
-	const _prompt = buildMinedRulesPrompt(addressed);
-	// TODO: call LLM to generate candidates
-	// For now, return empty — the full implementation needs the LLM call
-	return [];
+	const model = ctx.openrouterModel;
+	if (!model) {
+	 deps.errlog?.("mined-rules", "OPENROUTER_MODEL is unset; skipping the miner", {});
+		return [];
+	}
+
+	// `deps.callOpenRouter` is a TEST SEAM — production never
+	// assigns it. Resolving it the way every other LLM stage does
+	// is what keeps this turn reachable at all.
+	const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+	let raw: string;
+	try {
+		const result = await callOpenRouterFn(buildMinedRulesPrompt(addressed), {
+			...deps,
+			model,
+			stage: "mined-rules",
+			stepCap: MINED_RULES_MAX_STEPS,
+			timeoutMs: MINED_RULES_TIMEOUT_MS,
+			reasoning: { effort: "low", exclude: true },
+		});
+		raw = String(result.text ?? "");
+	} catch (err) {
+		(deps.errlog || deps.log)("mined-rules", "the miner call failed; no candidates", {
+			err: String(err instanceof Error ? err.message : err),
+		});
+		return [];
+	}
+
+	const candidates = parseMinedRuleCandidates(raw);
+	deps.log?.("mined-rules", "the miner answered", {
+		candidates: candidates.length,
+	});
+	return candidates;
 }

@@ -223,10 +223,14 @@ export type Ctx = {
   // `mined-rules` sub-stage when the tenant has the flag on. Read
   // by experts and narrator.
   minedRulesBlock?: string;
-  // BOOP-325: pre-rendered relevance provenance block for a finding.
-  // Set by the `relevance-provenance` sub-stage when the validator
-  // finds a match. Read by the validator prompt.
-  provenanceBlock?: string;
+  // BOOP-325: the team's prior verdict per finding, keyed by the
+  // runner's per-run finding id. Set by the `relevance-provenance`
+  // sub-stage, which runs BEFORE meta-review because the validator
+  // is the consumer. The value is the record the receiver holds for
+  // the finding's semantic key (lens | path | normalized title), so
+  // a finding that moved down the file still matches the row the
+  // team decided on.
+  provenanceByFindingId?: Record<string, import("./lib/relevance_provenance.ts").RelevanceProvenanceRecord>;
   // BOOP-326: pre-rendered risk area block. Set by the `risk-areas`
   // sub-stage when the PR touches known bug locations. Read by
   // experts and narrator.
@@ -614,9 +618,10 @@ export type State = {
   learnings?: import("./lib/learnings.ts").RepoLearningsDoc;
   // BOOP-324: the approved mined rules read from the receiver.
   minedRules?: import("./lib/mined_rules.ts").ApprovedMinedRule[];
-  // BOOP-325: the relevance provenance record for a finding key.
-  // Populated by the `relevance-provenance` sub-stage.
-  provenance?: import("./lib/relevance_provenance.ts").RelevanceProvenanceRecord | null;
+  // BOOP-325: the team's prior verdict per finding, keyed by the
+  // runner's per-run finding id. Populated by the
+  // `relevance-provenance` sub-stage.
+  provenanceByFindingId?: Record<string, import("./lib/relevance_provenance.ts").RelevanceProvenanceRecord>;
   // BOOP-326: the risk areas touching the current change. Populated
   // by the `risk-areas` sub-stage.
   riskAreas?: import("./lib/risk_areas.ts").RiskAreaRecord[];

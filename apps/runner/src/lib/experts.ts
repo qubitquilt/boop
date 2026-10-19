@@ -393,6 +393,12 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
     // `read_learnings` is what pulls a section out, so the cost of
     // this block does not grow with the document.
     ...(ctx.learningsBlock ? [ctx.learningsBlock, ""] : []),
+    // BOOP-324: rules mined from fixes the team accepted. They are
+    // lenses like any other, so they ride the same prompt path.
+    ...(ctx.minedRulesBlock ? [ctx.minedRulesBlock, ""] : []),
+    // BOOP-326: code locations where bugs were fixed before. A
+    // bounded list; the overlap check is what keeps it small.
+    ...(ctx.riskAreasBlock ? [ctx.riskAreasBlock, ""] : []),
     // BOOP-302: the authoritative re-review delta (range-diff over
     // synthetic squash commits). A rebase or squash leaves this block
     // saying the patch is unchanged, so the expert does not re-flag
