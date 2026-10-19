@@ -6473,3 +6473,106 @@ test("a review where no chunk ran does not claim high confidence (BOOP-300)", as
   await stage.run(ctx, deps as never, {} as never, state);
   assert.equal(state.review.confidence, "low");
 });
+
+// --- BOOP-300 review round 2: the budget and the id namespace -------
+
+test("the chunk time budget does not skip the first chunk (BOOP-300)", async () => {
+  // The budget is measured against the *observed* cost of the
+  // chunks that ran, not the per-expert timeout. A budget
+  // measured against the timeout (15 minutes per expert) would
+  // skip every chunk before the first one started, and an
+  // enabled chunked review would return zero findings.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
+  let calls = 0;
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => {
+        calls++;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(calls, 2, "both chunks run under the default budget");
+  assert.equal(state.chunkCoverage?.chunksRun, 2);
+});
+
+test("the time budget stops the dispatch and reports the rest (BOOP-300)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  // A budget of one millisecond: the first chunk runs, and the
+  // second does not fit.
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2", BOOP_CHUNK_TIME_BUDGET_MS: "1" } });
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
+  let calls = 0;
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => {
+        calls++;
+        // Burn a millisecond so the projection exceeds the budget.
+        await new Promise((r) => setTimeout(r, 5));
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(calls, 1, "the second chunk does not fit in the budget");
+  assert.equal(state.chunkCoverage?.chunksRun, 1);
+  assert.equal(state.chunkCoverage?.unreachedChunks?.length, 1);
+  assert.deepEqual(state.chunkCoverage?.unreachedChunks?.[0]?.paths, ["c.ts", "d.ts"]);
+});
+
+test("two chunks with the same finding id keep both findings (BOOP-300)", async () => {
+  // The expert parser mints a synthetic id per response, so two
+  // chunks produce the same id. The merge must not collapse them.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => ({
+        findings: [
+          {
+            id: "correctness-0",
+            expert: "correctness",
+            severity: "follow-up",
+            title: "a finding",
+            body: "body",
+            path: "a.ts",
+            line: 3,
+          },
+        ],
+        lensTelemetry: [],
+        failed: [],
+      }),
+    } as never,
+    state,
+  );
+  assert.equal(state.findings.length, 2, "both chunks' findings survive the merge");
+  assert.deepEqual(state.findings.map((f: any) => f.id).sort(), ["0:correctness-0", "1:correctness-0"]);
+});

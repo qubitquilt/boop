@@ -71,8 +71,8 @@ export type MergedChunkReview = {
   failedChunks: Array<{ index: number; paths: string[]; error: string }>;
   /** Files the reviewed chunks covered. */
   coveredPaths: string[];
-  /** Files no reviewed chunk covered. */
-  uncoveredPaths: string[];
+  /** Files whose chunk failed — they were not covered. */
+  failedChunkPaths: string[];
   /** Experts that failed, across every chunk, with the reason. */
   failedExperts: Array<{ name: string; error: string }>;
 };
@@ -95,25 +95,36 @@ function worseSeverity(a: Finding["severity"], b: Finding["severity"]): Finding[
 }
 
 /**
- * findingKey is the dedupe key for a finding. The id is the
- * narrator's own identity and wins when present. A finding with no
- * id (a third-party expert that does not mint one) falls back to
- * the expert + anchor + title, which is the same key the kill
- * filter uses to drop duplicate candidates.
+ * findingKey is the dedupe key for a finding.
  *
- * The id alone is not enough across chunks: the expert parser
- * mints a synthetic id per response (`<expert>-<index>`), so two
- * chunks produce the same id for two different findings. The
- * dispatch namespaces each chunk's ids with the chunk index
- * before the merge, so the ids that reach the reducer are unique
- * across the run. The anchor is part of the key as well, so a
- * repeated id at two different places never collapses into one.
+ * The key is namespaced by the chunk the finding came from. The
+ * expert parser mints a synthetic id per response
+ * (`<expert>-<index>`), so two chunks produce the same id for two
+ * different findings — and the merge is exactly where that would
+ * collapse. The chunk is the namespace, and the reducer owns it:
+ * a caller cannot forget to apply it.
+ *
+ * The anchor is part of the key as well, so a repeated id at two
+ * different places never collapses into one. A finding with no id
+ * (a third-party expert that does not mint one) falls back to the
+ * expert + anchor + title, which is the same key the kill filter
+ * uses to drop duplicate candidates.
  */
-function findingKey(f: Finding): string {
+function findingKey(f: Finding, chunkIndex: number): string {
   const anchor = `${f.path || ""}|${f.line ?? ""}`;
-  if (f.id) return `id:${f.id}|${anchor}`;
+  if (f.id) return `c${chunkIndex}:id:${f.id}|${anchor}`;
   const title = (f.title || "").trim().toLowerCase();
-  return `shape:${f.expert || ""}|${anchor}|${title}`;
+  return `c${chunkIndex}:shape:${f.expert || ""}|${anchor}|${title}`;
+}
+
+/**
+ * namespacedId is the id a merged finding carries. The findings
+ * that reach the narrator, the validator and the ledger must be
+ * distinguishable, and two chunks can mint the same id — so the
+ * merged id carries the chunk it came from.
+ */
+function namespacedId(f: Finding, chunkIndex: number): string {
+  return f.id ? `${chunkIndex}:${f.id}` : `${chunkIndex}:${f.expert || "finding"}:${f.path || ""}:${f.line ?? ""}`;
 }
 
 /**
@@ -130,7 +141,7 @@ export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChu
   const failedExperts: MergedChunkReview["failedExperts"] = [];
   const failedChunks: MergedChunkReview["failedChunks"] = [];
   const coveredPaths: string[] = [];
-  const uncoveredPaths: string[] = [];
+  const failedChunkPaths: string[] = [];
 
   let confidence: ReviewConfidence = "high";
   let severity: Finding["severity"] = "info";
@@ -149,7 +160,7 @@ export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChu
         paths: [...paths],
         error: outcome.error || "chunk failed",
       });
-      uncoveredPaths.push(...paths);
+      failedChunkPaths.push(...paths);
       for (const name of outcome.failedExperts || []) {
         if (!failedExperts.some((f) => f.name === name)) {
           failedExperts.push({ name, error: outcome.error || "chunk failed" });
@@ -169,10 +180,10 @@ export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChu
     }
     for (const f of outcome.findings || []) {
       if (!f) continue;
-      const key = findingKey(f);
+      const key = findingKey(f, outcome.chunk.index);
       if (seen.has(key)) continue;
       seen.add(key);
-      findings.push(f);
+      findings.push({ ...f, id: namespacedId(f, outcome.chunk.index) });
       if (f.severity) severity = worseSeverity(severity, f.severity);
     }
     for (const row of outcome.telemetry || []) {
@@ -211,7 +222,7 @@ export function mergeChunkOutcomes(outcomes: readonly ChunkOutcome[]): MergedChu
     chunksFailed,
     failedChunks,
     coveredPaths,
-    uncoveredPaths,
+    failedChunkPaths,
     failedExperts,
   };
 }

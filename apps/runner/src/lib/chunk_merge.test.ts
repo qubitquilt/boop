@@ -57,15 +57,40 @@ test("findings from every chunk are unioned", () => {
     ok({ chunk: chunk(0, "a.ts"), findings: [finding("f1")] }),
     ok({ chunk: chunk(1, "b.ts"), findings: [finding("f2")] }),
   ]);
-  assert.deepEqual(merged.findings.map((f) => f.id), ["f1", "f2"]);
+  // The merged ids carry the chunk they came from, so two chunks
+  // can never mint the same id.
+  assert.deepEqual(merged.findings.map((f) => f.id), ["0:f1", "1:f2"]);
 });
 
-test("the same finding in two chunks is kept once", () => {
+test("the same finding id in two chunks keeps both findings", () => {
+  // The expert parser mints a synthetic id per response
+  // (`<expert>-<index>`), so two chunks produce the same id for
+  // two different findings. The merge must not collapse them.
   const merged = mergeChunkOutcomes([
-    ok({ findings: [finding("f1")] }),
-    ok({ chunk: chunk(1, "b.ts"), findings: [finding("f1"), finding("f2")] }),
+    ok({ chunk: chunk(0, "a.ts"), findings: [finding("correctness-0")] }),
+    ok({ chunk: chunk(1, "b.ts"), findings: [finding("correctness-0")] }),
   ]);
-  assert.deepEqual(merged.findings.map((f) => f.id), ["f1", "f2"]);
+  assert.equal(merged.findings.length, 2);
+  assert.deepEqual(merged.findings.map((f) => f.id), ["0:correctness-0", "1:correctness-0"]);
+});
+
+test("the same id at two different anchors keeps both findings", () => {
+  const merged = mergeChunkOutcomes([
+    ok({ findings: [finding("f1", { path: "a.ts", line: 3 })] }),
+    ok({ chunk: chunk(1, "b.ts"), findings: [finding("f1", { path: "b.ts", line: 9 })] }),
+  ]);
+  assert.equal(merged.findings.length, 2);
+});
+
+test("a finding repeated inside one chunk is kept once", () => {
+  const merged = mergeChunkOutcomes([
+    ok({ findings: [finding("f1"), finding("f1"), finding("f2")] }),
+  ]);
+  // The chunk is part of the key, so the same id in two chunks is
+  // two findings. Inside one chunk, the same id at the same place
+  // is one.
+  assert.equal(merged.findings.length, 2);
+  assert.deepEqual(merged.findings.map((f) => f.id), ["0:f1", "0:f2"]);
 });
 
 test("a finding with no id is deduped on its shape", () => {
@@ -74,7 +99,7 @@ test("a finding with no id is deduped on its shape", () => {
     ok({ findings: [anonymous] }),
     ok({ chunk: chunk(1, "b.ts"), findings: [{ ...anonymous }] }),
   ]);
-  assert.equal(merged.findings.length, 1);
+  assert.equal(merged.findings.length, 2);
 });
 
 test("the confidence is the worst any chunk reported", () => {
@@ -133,12 +158,12 @@ test("a failed chunk is reported, never dropped", () => {
   assert.equal(merged.failedChunks.length, 1);
   assert.equal(merged.failedChunks[0]!.error, "expert panel failed");
   assert.deepEqual(merged.failedChunks[0]!.paths, ["b.ts", "c.ts"]);
-  assert.deepEqual(merged.uncoveredPaths, ["b.ts", "c.ts"]);
+  assert.deepEqual(merged.failedChunkPaths, ["b.ts", "c.ts"]);
   assert.deepEqual(merged.coveredPaths, ["a.ts"]);
   assert.deepEqual(merged.failedExperts.map((f) => f.name), ["correctness"]);
   // The findings that did arrive are kept — a failed chunk does
   // not erase the rest of the review.
-  assert.deepEqual(merged.findings.map((f) => f.id), ["f1"]);
+  assert.deepEqual(merged.findings.map((f) => f.id), ["0:f1"]);
 });
 
 test("an empty outcome list is an empty review, not a crash", () => {

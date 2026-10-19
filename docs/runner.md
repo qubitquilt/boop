@@ -323,10 +323,12 @@ The chunks' lens telemetry is summed per lens before it is posted.
 The receiver's `lens_telemetry` table is `UNIQUE(run_id, lens)`: two
 rows for one lens would break the POST.
 
-The findings' ids carry the chunk index (`<chunk>:<id>`). The expert
-parser mints a synthetic id per response (`<expert>-<index>`), so two
-chunks produce the same id for two different findings; the prefix is
-what keeps the merge from collapsing them.
+The merge owns the id namespace. The expert parser mints a synthetic
+id per response (`<expert>-<index>`), so two chunks produce the same
+id for two different findings — and the merge is exactly where that
+would collapse them. The reducer namespaces each finding's key (and
+its id) by the chunk it came from, so a caller cannot forget to
+apply it: the merged ids carry the chunk (`<chunk>:<id>`).
 
 A file the selection never measured is reviewed **on its own**. The
 planner cannot say whether another file fits beside a file it cannot
@@ -355,7 +357,10 @@ approval" one.
 
 The chunks run in series and each one runs the whole panel, so the
 dispatch has a **time budget**: `BOOP_CHUNK_TIME_BUDGET_MS` (default
-20 minutes). A chunk that does not fit in what is left of the budget
+20 minutes). The projection is the _observed_ cost of the chunks that
+ran, not the per-expert timeout — the timeout is a worst case, and a
+budget measured against it would skip every chunk before the first
+one started. A chunk that does not fit in what is left of the budget
 is not started, and its files are reported as unreached. A Job killed
 by its deadline posts no review at all, which is worse than a partial
 one.

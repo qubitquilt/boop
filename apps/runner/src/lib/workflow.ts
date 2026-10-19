@@ -2566,26 +2566,34 @@ async function dispatchChunked(
   // chunk that does not fit in what is left is not started, and
   // its files are reported as unreached.
   const budgetMs = chunkTimeBudgetMs(deps.env ?? {});
-  const perChunkMs = Math.max(1, names.length) * (ctx.expertTimeoutMs ?? DEFAULT_EXPERT_TIMEOUT_MS);
-  const startedAt = Date.now();
+  const dispatchStartedAt = Date.now();
+  // The projection is the *observed* cost of the chunks that ran,
+  // not the per-expert timeout. The timeout is a worst case (15
+  // minutes per expert), and a budget measured against it would
+  // skip every chunk before the first one started.
+  const observed: number[] = [];
   let unreached: ReviewChunk[] = [];
   for (const chunk of plan.chunks) {
-    const elapsed = Date.now() - startedAt;
-    if (elapsed + perChunkMs > budgetMs) {
-      unreached = plan.chunks.slice(plan.chunks.indexOf(chunk));
-      deps.log("dispatch", "chunk time budget spent; the remaining chunks are not reviewed", {
-        budget_ms: budgetMs,
-        elapsed_ms: elapsed,
-        chunk_ms: perChunkMs,
-        unreached: unreached.length,
-      });
-      break;
+    const elapsed = Date.now() - dispatchStartedAt;
+    if (observed.length > 0) {
+      const projected = observed.reduce((a, b) => a + b, 0) / observed.length;
+      if (elapsed + projected > budgetMs) {
+        unreached = plan.chunks.slice(plan.chunks.indexOf(chunk));
+        deps.log("dispatch", "chunk time budget spent; the remaining chunks are not reviewed", {
+          budget_ms: budgetMs,
+          elapsed_ms: elapsed,
+          projected_chunk_ms: Math.round(projected),
+          unreached: unreached.length,
+        });
+        break;
+      }
     }
     let chunkResult: {
       findings: Finding[];
       lensTelemetry: LensTelemetry[];
       failed: Array<{ name: string; err: unknown }>;
     };
+    const chunkStartedAt = Date.now();
     try {
       chunkResult = normalizeDispatchResult(
         await run(names, ctx, chunkDispatchDeps(deps, chunk.index), {
@@ -2628,16 +2636,13 @@ async function dispatchChunked(
     outcomes.push({
       ok: true,
       chunk,
-      // B1: the expert parser mints a synthetic id per response
-      // (`<expert>-<index>`), so two chunks produce the same id
-      // for two different findings. The chunk index is part of
-      // the id here, so the merge cannot collapse them.
-      findings: chunkResult.findings.map((f) => ({ ...f, id: `${chunk.index}:${f.id}` })),
+      findings: chunkResult.findings,
       confidence: chunkResult.failed.length > 0 ? "low" : "high",
       telemetry: chunkResult.lensTelemetry,
       failedExperts: failedNames,
-      durationMs: Date.now() - startedAt,
+      durationMs: Date.now() - chunkStartedAt,
     });
+    observed.push(Date.now() - chunkStartedAt);
   }
   const merged = mergeChunkOutcomes(outcomes);
   state.findings = merged.findings;
@@ -2656,9 +2661,9 @@ async function dispatchChunked(
     // failed and a file the chunk budget never reached are
     // different facts, and the summary states them under their
     // own reason.
-    failedChunkPaths: merged.uncoveredPaths,
+    failedChunkPaths: merged.failedChunkPaths,
     uncoveredPaths: plan.uncovered,
-    unreachedChunks: unreached.map((c) => c.index),
+    unreachedChunks: unreached.map((c) => ({ index: c.index, paths: c.paths })),
     failedChunks: merged.failedChunks.map((f) => ({
       index: f.index,
       error: f.error,

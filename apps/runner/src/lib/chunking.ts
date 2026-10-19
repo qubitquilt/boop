@@ -92,7 +92,12 @@ function measuredLines(file: ChunkableFile): number {
   return Math.max(0, Math.floor(file.changedLines));
 }
 
-function positive(value: number | undefined, fallback: number): number {
+/**
+ * budgetOrDefault reads a budget value, falling back to the
+ * default when the value is absent or unusable. A typo in the
+ * deployment must not make every change set one enormous chunk.
+ */
+function budgetOrDefault(value: number | undefined, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   const rounded = Math.floor(value);
   return rounded > 0 ? rounded : fallback;
@@ -110,12 +115,12 @@ export function planChunks(
   options?: Partial<ChunkOptions>,
 ): ChunkPlan {
   const opts: ChunkOptions = {
-    maxFilesPerChunk: positive(options?.maxFilesPerChunk, DEFAULT_CHUNK_OPTIONS.maxFilesPerChunk),
-    maxChangedLinesPerChunk: positive(
+    maxFilesPerChunk: budgetOrDefault(options?.maxFilesPerChunk, DEFAULT_CHUNK_OPTIONS.maxFilesPerChunk),
+    maxChangedLinesPerChunk: budgetOrDefault(
       options?.maxChangedLinesPerChunk,
       DEFAULT_CHUNK_OPTIONS.maxChangedLinesPerChunk,
     ),
-    maxChunks: positive(options?.maxChunks, DEFAULT_CHUNK_OPTIONS.maxChunks),
+    maxChunks: budgetOrDefault(options?.maxChunks, DEFAULT_CHUNK_OPTIONS.maxChunks),
   };
 
   const usable = (files || []).filter(
@@ -301,8 +306,11 @@ export type ChunkCoverage = {
   uncoveredPaths: string[];
   /** Files whose chunk failed. */
   failedChunkPaths?: string[];
-  /** Chunks the dispatch never started (the time budget ran out). */
-  unreachedChunks?: number[];
+  /**
+   * Chunks the dispatch never started (the time budget ran out),
+   * with the files they would have covered.
+   */
+  unreachedChunks?: Array<{ index: number; paths: string[] }>;
   /** Why the failed chunks failed. */
   failedChunks: Array<{ index: number; error: string }>;
 };
@@ -352,6 +360,14 @@ export function renderChunkCoverage(coverage: ChunkCoverage): string {
       `> - ${unreached.length} chunk${unreached.length === 1 ? "" : "s"} ` +
         "were not reviewed (the per-run time budget ran out).",
     );
+    for (const c of unreached.slice(0, MAX_CHUNK_FILES_SHOWN)) {
+      lines.push(
+        `>   - chunk ${c.index + 1}: ${c.paths.length} file${c.paths.length === 1 ? "" : "s"}`,
+      );
+    }
+    if (unreached.length > MAX_CHUNK_FILES_SHOWN) {
+      lines.push(`>   - …and ${unreached.length - MAX_CHUNK_FILES_SHOWN} more.`);
+    }
   }
   const failedPaths = coverage.failedChunkPaths ?? [];
   if (failedPaths.length > 0) {

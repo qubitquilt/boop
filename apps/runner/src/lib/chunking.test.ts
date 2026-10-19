@@ -12,7 +12,9 @@ import { selectFiles, type SelectionInput } from "./selection.ts";
 import {
   CHUNK_COVERAGE_MARKER,
   DEFAULT_CHUNK_OPTIONS,
+  DEFAULT_CHUNK_TIME_BUDGET_MS,
   chunkOptionsFromEnv,
+  chunkTimeBudgetMs,
   hasChunkCoverage,
   needsChunking,
   planChunks,
@@ -255,4 +257,27 @@ test("the selection's decisions feed the planner without a gap (BOOP-300)", () =
   assert.deepEqual(plan.chunks[0]!.paths, ["src/a.ts", "src/b.ts"]);
   assert.deepEqual(plan.chunks[1]!.paths, ["src/c.ts"]);
   assert.equal(plan.chunks[0]!.changedLines, 85);
+});
+
+// --- BOOP-300 review round 2: the time budget -----------------------
+
+test("the chunk time budget comes from the environment (BOOP-300)", () => {
+  assert.equal(chunkTimeBudgetMs({ BOOP_CHUNK_TIME_BUDGET_MS: "5000" }), 5000);
+});
+
+test("an unusable time budget falls back to the default (BOOP-300)", () => {
+  const cases: Array<Record<string, string | undefined>> = [
+    {},
+    { BOOP_CHUNK_TIME_BUDGET_MS: "" },
+    { BOOP_CHUNK_TIME_BUDGET_MS: "ages" },
+    { BOOP_CHUNK_TIME_BUDGET_MS: "0" },
+    { BOOP_CHUNK_TIME_BUDGET_MS: "-1" },
+  ];
+  for (const env of cases) {
+    assert.equal(
+      chunkTimeBudgetMs(env),
+      DEFAULT_CHUNK_TIME_BUDGET_MS,
+      `env ${JSON.stringify(env)} must fall back to the default budget`,
+    );
+  }
 });
