@@ -421,3 +421,52 @@ func TestBOOP303_FailedHeadReadDoesNotMoveThePendingRowBackwards(t *testing.T) {
 		t.Errorf("pending head = %q, want the newer %q", pending.HeadSHA, coalesceNewSHA)
 	}
 }
+
+func TestBOOP303_BaseRefRefreshLandsOnTheJob(t *testing.T) {
+	// The event says `main`; the PR has been retargeted to `release`.
+	// The head is unchanged, so only the unconditional base-ref
+	// refresh can carry the new ref into the follow-up review.
+	h := newTestHandlerWithStoreAndKube(t)
+	seedCoalesceTenant(t, h)
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: "acme", prRepo: "boop", prNumber: 7,
+		prHeadSHA: coalesceNewSHA, prBaseRef: "release",
+	})
+	h.ghClient = mgr
+	w := httptest.NewRecorder()
+	h.handlePullRequest(context.Background(), w, "delivery-303-retarget", 12345, "acme",
+		[]byte(synchronizeBody(t, "alice")))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil || len(jobs.Items) != 1 {
+		t.Fatalf("list jobs: %v (items=%d)", err, len(jobs.Items))
+	}
+	if got := jobEnvValue(jobs.Items[0], "PR_BASE_REF"); got != "release" {
+		t.Errorf("PR_BASE_REF = %q, want the current release", got)
+	}
+}
+
+func TestBOOP303_RefusedFollowupDropsThePendingHead(t *testing.T) {
+	h := coalesceHandler(t)
+	run := seedCoalesceRun(t, h)
+	ctx := context.Background()
+	cfg := store.DefaultTenantConfig("acme")
+	cfg.AllowedRepos = []string{"other/repo"}
+	cfg.UpdatedBy = "test"
+	if _, err := h.store.UpsertTenantConfig(ctx, cfg); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	rec := postTerminalStatus(t, h, run.ID)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Errorf("a refused follow-up must drop the pending head")
+	}
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil || len(jobs.Items) != 0 {
+		t.Errorf("refused follow-up created jobs: %v (items=%d)", err, len(jobs.Items))
+	}
+}

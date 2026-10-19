@@ -347,8 +347,10 @@ the newest head SHA in `pr_pending_reviews` and acks `accepted` with a
 `coalesced` detail. Before recording, the receiver asks GitHub for the
 PR's current head; a late or retried delivery whose payload SHA is
 already superseded records the current head, so the row cannot move
-backwards. The row is one per PR, so a burst of pushes collapses to the
-last SHA.
+backwards. If the read fails and a row already exists, the existing
+head is kept; a failed presence read returns 500 so the delivery
+retries rather than writing a stale SHA through it. The row is one per
+PR, so a burst of pushes collapses to the last SHA.
 
 The follow-up is dispatched exactly once after the in-flight Job
 reaches a terminal state, from `RecordStatus` or the K8s reconciler.

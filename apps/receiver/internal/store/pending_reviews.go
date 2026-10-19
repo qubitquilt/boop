@@ -48,7 +48,9 @@ func validPendingReview(p PendingReview) error {
 		return ErrEmptyPendingReviewKey
 	}
 	if p.HeadSHA == "" || p.BaseRef == "" {
-		return errors.New("store: pending review: empty head_sha or base_ref")
+		// The same sentinel DeletePendingReview uses for an empty SHA;
+		// callers treat "missing coordinate" the same way on both paths.
+		return ErrEmptyPendingReviewKey
 	}
 	if p.InstallationID <= 0 {
 		return fmt.Errorf("store: pending review: invalid installation_id %d", p.InstallationID)
@@ -56,10 +58,14 @@ func validPendingReview(p PendingReview) error {
 	return nil
 }
 
-// UpsertPendingReview records (or replaces) the PR's pending head. The
-// newest push wins; an older delivery that arrives late must not move
-// the pending head backwards. `requested_at` is stamped now on insert
-// and on every replace.
+// UpsertPendingReview records (or replaces) the PR's pending head.
+// Last write wins BY DESIGN: the store does not compare SHAs. The
+// monotonicity guarantee lives in the callers, which resolve the PR's
+// current head from GitHub before writing, and in handleSynchronize's
+// refuse-to-write-through-an-unresolved-head guard. A caller that
+// passes a stale SHA can still move the row backwards; do not add a
+// third producer without the same resolve. `requested_at` is stamped
+// now on insert and on every replace.
 func (s *Store) UpsertPendingReview(ctx context.Context, p PendingReview) error {
 	if err := validPendingReview(p); err != nil {
 		return err

@@ -128,14 +128,22 @@ func (h *Handler) handleSynchronize(
 			return
 		}
 		if !headResolved {
-			// The read failed and the event SHA may be stale. If a
+			// The head is unresolved and the event SHA may be stale. If a
 			// pending row already exists, keep it: writing the event SHA
 			// here is exactly how an older redelivery moves the row
-			// backwards.
-			if existing, err := h.store.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && existing.HeadSHA != "" {
-				h.logger.Warn("coalesce: head read failed; keeping the existing pending head",
+			// backwards. A failed presence read is not "no row" — it is
+			// unknown, and writing through it re-arms the same overwrite.
+			existing, err := h.store.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
+			if err == nil && existing.HeadSHA != "" {
+				h.logger.Warn("coalesce: head unresolved; keeping the existing pending head",
 					"delivery", delivery, "pending_sha", existing.HeadSHA, "event_sha", pr.HeadSHA)
 				writeAck(w, "accepted", "coalesced; keeping the newer pending head", delivery)
+				return
+			}
+			if err != nil && !errors.Is(err, store.ErrUnknownPendingReview) {
+				// Fail closed: a retry is safer than a backwards write.
+				h.logger.Warn("coalesce: pending-head read failed", "delivery", delivery, "err", err)
+				http.Error(w, "store error", http.StatusInternalServerError)
 				return
 			}
 		}
