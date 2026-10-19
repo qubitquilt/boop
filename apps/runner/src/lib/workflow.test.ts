@@ -6386,3 +6386,90 @@ test("a failed chunk caps the review's confidence (BOOP-300)", async () => {
   await stage.run(ctx, deps as never, {} as never, state);
   assert.equal(state.review.confidence, "medium");
 });
+
+test("each chunk gets its own dispatch snapshot (BOOP-300)", async () => {
+  // The snapshot records which experts already finished so a
+  // retried run resumes. With one snapshot for the whole
+  // dispatch, the second chunk would find every expert "already
+  // completed" and skip the review entirely.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
+  deps.dispatchSnapshotPath = "/tmp/expert-progress.json";
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
+  const snapshotPaths: string[] = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async (_names: string[], _c: unknown, d: any) => {
+        snapshotPaths.push(d.dispatchSnapshotPath);
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(snapshotPaths.length, 2);
+  assert.notEqual(snapshotPaths[0], snapshotPaths[1], "the chunks must not share a snapshot");
+  assert.ok(String(snapshotPaths[0]).startsWith("/tmp/expert-progress.json"));
+  assert.ok(String(snapshotPaths[1]).startsWith("/tmp/expert-progress.json"));
+});
+
+test("every chunk failing reads as a failed review, not a clean one (BOOP-300)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
+  const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => {
+        throw new Error("the model call failed");
+      },
+    } as never,
+    state,
+  );
+  assert.equal(state.chunkCoverage?.chunksRun, 0);
+  assert.equal(state.chunkCoverage?.chunksFailed, 2);
+  // The experts are recorded as failed, so the narrator takes the
+  // partial-failure path instead of the clean "no findings means
+  // approval" one.
+  assert.deepEqual((state.failedExperts || []).map((f: any) => f.name), ["correctness"]);
+});
+
+test("a review where no chunk ran does not claim high confidence (BOOP-300)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: { ...fakeReview(), confidence: "high" },
+    chunkCoverage: {
+      chunkCount: 2,
+      chunksRun: 0,
+      chunksFailed: 2,
+      filesInScope: 10,
+      filesCovered: 0,
+      uncoveredPaths: [],
+      failedChunkPaths: ["a.ts", "b.ts"],
+      unreachedChunks: [],
+      failedChunks: [{ index: 0, error: "the model call failed" }],
+    },
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.review.confidence, "low");
+});
