@@ -460,16 +460,18 @@ export async function changedLineRanges(
  * costs one local git call, and no tokenizer ever runs over the
  * diff.
  *
- * Fail-soft: 0 on any git failure. A caller that cannot count the
- * hunks has a diff it cannot size, and "no hunks" is the answer
- * that never overstates the size.
+ * The count is `number | null`, and null means "not measured". A
+ * failed count must not read as zero: zero satisfies every
+ * band's hunk limit, so a diff whose count failed would land in
+ * the cheapest band — the opposite of what a failure should do.
+ * A caller that cannot measure the size has no size to route on.
  */
 export async function countDiffHunks(
   execFile: ExecFileLike,
   repoDir: string,
   range: string,
-): Promise<number> {
-  if (typeof range !== "string" || range.length === 0 || range.startsWith("-")) return 0;
+): Promise<number | null> {
+  if (typeof range !== "string" || range.length === 0 || range.startsWith("-")) return null;
   let stdout: string;
   try {
     const res = await execFile(
@@ -482,10 +484,10 @@ export async function countDiffHunks(
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
-    if (typeof res?.exitCode === "number" && res.exitCode !== 0) return 0;
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) return null;
     stdout = String(res?.stdout ?? "");
   } catch {
-    return 0;
+    return null;
   }
   let hunks = 0;
   for (const line of stdout.split("\n")) {

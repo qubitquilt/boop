@@ -36,8 +36,13 @@ export type DiffSize = {
  * band's limits.
  */
 export type RoutingBand = {
-  /** The band's name, carried into the decision and the log line. */
-  tier: string;
+  /**
+   * The band's name, carried into the decision and the log line.
+   * It is a *band*, not a tier: the runner already uses "tier" for
+   * the tenant's plan and for the skill tiers, and a third meaning
+   * is a trap for the next reader.
+   */
+  name: string;
   /** Most changed files this band serves. */
   maxFiles: number;
   /** Most hunks this band serves. */
@@ -53,11 +58,11 @@ export type RoutingDecision = {
   /** The model the run should use. */
   model: string;
   /** The band's name. */
-  tier: string;
+  band: string;
   /** A one-line explanation, for the log and the lens row. */
   reason: string;
   /** The band that matched. */
-  band: RoutingBand;
+  rule: RoutingBand;
 };
 
 function nonNegative(value: unknown): number | null {
@@ -67,6 +72,22 @@ function nonNegative(value: unknown): number | null {
 }
 
 /**
+ * The band table, and what was dropped from it.
+ */
+export type RoutingTable = {
+  /** The usable bands, smallest first. */
+  bands: RoutingBand[];
+  /**
+   * The bands that were dropped, with the reason. A dropped band
+   * is not a detail: the survivor becomes the ceiling for every
+   * oversized diff, so an operator whose top band was dropped
+   * would otherwise read a normal-looking ceiling message and
+   * assume the cap they wrote is in effect.
+   */
+  dropped: Array<{ index: number; reason: string }>;
+};
+
+/**
  * parseRoutingBands reads the band table from its JSON form.
  *
  * Returns null when there is nothing to route with: an absent,
@@ -74,7 +95,7 @@ function nonNegative(value: unknown): number | null {
  * unusable. A broken table must not fail a review — the run keeps
  * the model it was configured with.
  */
-export function parseRoutingBands(raw: string | undefined | null): RoutingBand[] | null {
+export function parseRoutingBands(raw: string | undefined | null): RoutingTable | null {
   if (typeof raw !== "string" || raw.trim() === "") return null;
   let parsed: unknown;
   try {
@@ -84,22 +105,38 @@ export function parseRoutingBands(raw: string | undefined | null): RoutingBand[]
   }
   if (!Array.isArray(parsed)) return null;
   const bands: RoutingBand[] = [];
-  for (const entry of parsed) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+  const dropped: RoutingTable["dropped"] = [];
+  for (const [index, entry] of parsed.entries()) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      dropped.push({ index, reason: "not a band object" });
+      continue;
+    }
     const row = entry as Record<string, unknown>;
     const model = typeof row.model === "string" ? row.model.trim() : "";
-    if (!model) continue;
+    if (!model) {
+      dropped.push({ index, reason: "no model" });
+      continue;
+    }
     const maxFiles = nonNegative(row.max_files);
     const maxHunks = nonNegative(row.max_hunks);
     const maxChangedLines = nonNegative(row.max_changed_lines);
     // A band with an unusable limit is dropped, not repaired: a
     // limit of "unlimited" is what an absent limit means, and
     // guessing a number would route on a fiction.
-    if (maxFiles === null || maxHunks === null || maxChangedLines === null) continue;
-    const tier = typeof row.tier === "string" && row.tier.trim() !== "" ? row.tier.trim() : model;
-    bands.push({ tier, maxFiles, maxHunks, maxChangedLines, model });
+    if (maxFiles === null || maxHunks === null || maxChangedLines === null) {
+      dropped.push({ index, reason: "an unusable limit" });
+      continue;
+    }
+    const name =
+      typeof row.band === "string" && row.band.trim() !== ""
+        ? row.band.trim()
+        : typeof row.tier === "string" && row.tier.trim() !== ""
+          ? row.tier.trim()
+          : model;
+    bands.push({ name, maxFiles, maxHunks, maxChangedLines, model });
   }
-  return bands.length > 0 ? bands : null;
+  if (bands.length === 0) return null;
+  return { bands, dropped };
 }
 
 /**
@@ -131,22 +168,22 @@ export function routeByDiffSize(
     ) {
       return {
         model: band.model,
-        tier: band.tier,
+        band: band.name,
         reason:
           `${measured.files} files, ${measured.hunks} hunks, ${measured.changedLines} changed lines` +
-          ` fit the ${band.tier} band`,
-        band,
+          ` fit the ${band.name} band`,
+        rule: band,
       };
     }
   }
   const ceiling = bands[bands.length - 1]!;
   return {
     model: ceiling.model,
-    tier: ceiling.tier,
+    band: ceiling.name,
     reason:
       `${measured.files} files, ${measured.hunks} hunks, ${measured.changedLines} changed lines` +
-      ` exceed every band; the ${ceiling.tier} band is the ceiling`,
-    band: ceiling,
+      ` exceed every band; the ${ceiling.name} band is the ceiling`,
+    rule: ceiling,
   };
 }
 

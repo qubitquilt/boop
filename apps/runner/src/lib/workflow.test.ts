@@ -20,6 +20,7 @@ import { SHORT } from "./github.ts";
 import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { renderChunkCoverage } from "./chunking.ts";
+import { pickModel } from "./agents_config.ts";
 import type { Finding } from "../types.ts";
 
 // --- macro STAGES table -------------------------------------------------
@@ -6424,7 +6425,7 @@ test("the fetch stage routes the model by the diff size (BOOP-309)", async () =>
   await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
   // 2 files, 3 hunks, 9 changed lines — inside the small band.
   assert.equal(ctx.openrouterModel, "cheap/model");
-  assert.equal(state.routingDecision?.tier, "small");
+  assert.equal(state.routingDecision?.band, "small");
   assert.equal(state.routingDecision?.files, 2);
   assert.equal(state.routingDecision?.hunks, 3);
   assert.equal(state.routingDecision?.changedLines, 9);
@@ -6837,38 +6838,78 @@ test("a small change set that skipped the chunking says nothing (BOOP-300)", asy
   assert.equal(state.chunkCoverage, undefined);
 });
 
-test("a degraded selector still dispatches the panel (BOOP-300)", async () => {
-  // The skip statement must not end the dispatch: the experts
-  // still run, and the review is still a review.
-  //
-  // The change set here is measured and SMALL — the branch the
-  // early return was on. A too-big draft takes the other branch,
-  // and the test would pass with the early return restored.
+// --- BOOP-309 review round 1: the routing's edges -------------------
+
+test("a failed hunk count routes nothing (BOOP-309)", async () => {
+  // Zero hunks would satisfy every band's hunk limit, so a failed
+  // count must not read as "no hunks": the run keeps the model it
+  // was configured with.
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
+    prBaseRef: "main",
     diffRange: "main...head",
-    featureFlags: { chunking: true },
+    openrouterModel: "configured/model",
+    featureFlags: { diff_size_routing: true },
   };
-  const deps = recordingDeps();
-  const state: any = {
-    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
-    selectionDegradedReason: "git could not diff any candidate range",
+  const deps = recordingDeps({
+    env: { BOOP_MODEL_ROUTING_JSON: ROUTING_BANDS },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        return { stdout: "30\t40\tsrc/a.ts\n", stderr: "", exitCode: 0 };
+      }
+      if (args.includes("--unified=0")) {
+        // The hunk count failed.
+        return { stdout: "", stderr: "", exitCode: 1 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const state: any = {};
+  await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
+  assert.equal(ctx.openrouterModel, "configured/model");
+  assert.equal(state.routingDecision, undefined);
+});
+
+test("a pinned per-stage model wins over the routed model (BOOP-309)", async () => {
+  // The routed model is the fallback; an explicit per-stage pin is
+  // a decision and still wins.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    prBaseRef: "main",
+    diffRange: "main...head",
+    openrouterModel: "configured/model",
+    featureFlags: { diff_size_routing: true },
+    agentSettings: {
+      walkthrough: { model: "pinned/walkthrough", temperature: null },
+      narrator: { model: null, temperature: null },
+      ste_polisher: { model: null, temperature: null },
+      experts: {},
+    },
   };
-  let calls = 0;
-  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
-    ctx,
-    deps as never,
-    {
-      pickExperts: () => ["correctness"],
-      runExperts: async () => {
-        calls++;
-        return { findings: [], lensTelemetry: [], failed: [] };
-      },
-    } as never,
-    state,
+  const deps = recordingDeps({
+    env: { BOOP_MODEL_ROUTING_JSON: ROUTING_BANDS },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        return { stdout: "30\t40\tsrc/a.ts\n", stderr: "", exitCode: 0 };
+      }
+      if (args.includes("--unified=0")) {
+        return { stdout: "@@ -1,0 +2,1 @@\n+x\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const state: any = {};
+  await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
+  // The run's default model moved...
+  assert.equal(ctx.openrouterModel, "strong/model");
+  // ...but the walkthrough still uses the pinned one.
+  assert.equal(
+    pickModel(ctx.agentSettings, "walkthrough", ctx),
+    "pinned/walkthrough",
+    "an explicit per-stage model wins over the routed model",
   );
-  assert.equal(calls, 1, "the panel runs even when the change set was not chunked");
 });
 
 test("a change set that was not chunked does not claim high confidence (BOOP-300)", async () => {

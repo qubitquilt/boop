@@ -957,7 +957,10 @@ test("countDiffHunks counts the hunk headers in the diff", async () => {
   assert.equal(hunks, 3);
 });
 
-test("countDiffHunks is zero on a git failure", async () => {
+test("countDiffHunks is null on a git failure", async () => {
+  // Null, not zero: zero satisfies every band's hunk limit, so a
+  // failed count read as "no hunks" would route a large diff to
+  // the cheapest band.
   const hunks = await countDiffHunks(
     (async () => {
       throw new Error("git failed");
@@ -965,7 +968,16 @@ test("countDiffHunks is zero on a git failure", async () => {
     "/work/repo",
     "main...head",
   );
-  assert.equal(hunks, 0);
+  assert.equal(hunks, null);
+});
+
+test("countDiffHunks is null on a non-zero exit", async () => {
+  const hunks = await countDiffHunks(
+    (async () => ({ stdout: "", exitCode: 1 })) as never,
+    "/work/repo",
+    "main...head",
+  );
+  assert.equal(hunks, null);
 });
 
 test("countDiffHunks refuses an unsafe range without spawning", async () => {
@@ -978,6 +990,6 @@ test("countDiffHunks refuses an unsafe range without spawning", async () => {
     "/work/repo",
     "--upload-pack=evil",
   );
-  assert.equal(hunks, 0);
+  assert.equal(hunks, null);
   assert.equal(spawned, false);
 });

@@ -1412,8 +1412,17 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
  */
 async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise<void> {
   if (!isEnabled(ctx.featureFlags ?? {}, FLAG_DIFF_SIZE_ROUTING)) return;
-  const bands = routingBandsFromEnv(deps.env ?? {});
-  if (!bands) return;
+  const table = routingBandsFromEnv(deps.env ?? {});
+  if (!table) return;
+  // A dropped band is not a detail: the survivor becomes the
+  // ceiling for every oversized diff, so the operator has to see
+  // that the cap they wrote is not the one in effect.
+  for (const dropped of table.dropped) {
+    deps.errlog("clone", "routing band dropped", {
+      index: dropped.index,
+      reason: dropped.reason,
+    });
+  }
   const range = reviewRangeCandidates(ctx)[0];
   if (!range) return;
   const draft = state.runStatsDraft ?? {};
@@ -1424,29 +1433,40 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
     return;
   }
   const hunks = await countDiffHunks(deps.execFile, deps.paths.repoDir, range);
-  const decision = routeByDiffSize({ files, hunks, changedLines }, bands);
+  if (hunks === null) {
+    // The hunk count failed. Zero would satisfy every band's
+    // hunk limit and route a large diff to the cheapest band, so
+    // an unmeasured size routes nowhere: the run keeps the model
+    // it was configured with.
+    deps.errlog("clone", "hunk count failed; the model is not routed by size", {
+      range,
+    });
+    return;
+  }
+  const decision = routeByDiffSize({ files, hunks, changedLines }, table.bands);
   if (!decision) return;
-  state.routingDecision = {
-    model: decision.model,
-    tier: decision.tier,
-    reason: decision.reason,
-    files,
-    hunks,
-    changedLines,
-  };
   if (decision.model === ctx.openrouterModel) {
     // The band names the model the run already uses. There is no
-    // routing to report — the choice is the deployment's default.
+    // routing to report — the choice is the deployment's default,
+    // and the run carries no routing decision.
     deps.log("clone", "model routing matched the configured model", {
-      tier: decision.tier,
+      band: decision.band,
       model: decision.model,
     });
     return;
   }
   const previousModel = ctx.openrouterModel;
   ctx.openrouterModel = decision.model;
+  state.routingDecision = {
+    model: decision.model,
+    band: decision.band,
+    reason: decision.reason,
+    files,
+    hunks,
+    changedLines,
+  };
   deps.log("clone", "model routed by diff size", {
-    tier: decision.tier,
+    band: decision.band,
     model: decision.model,
     previous_model: previousModel,
     files,

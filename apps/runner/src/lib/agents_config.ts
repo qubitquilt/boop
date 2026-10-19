@@ -55,7 +55,7 @@
 
 import type { Ctx, Deps } from "../types.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
-import { parseRoutingBands, type RoutingBand } from "./model_routing.ts";
+import { parseRoutingBands, type RoutingTable } from "./model_routing.ts";
 
 export type AgentOverrides = {
   walkthrough?: { model?: string; temperature?: number };
@@ -733,6 +733,6 @@ function countEnvOverrides(
 // decision — there was no decision.
 export function routingBandsFromEnv(
   env: Record<string, string | undefined> | null | undefined,
-): RoutingBand[] | null {
+): RoutingTable | null {
   return parseRoutingBands(env?.BOOP_MODEL_ROUTING_JSON);
 }

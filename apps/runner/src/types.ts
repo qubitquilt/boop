@@ -777,7 +777,7 @@ export type State = {
   // the run kept the model it was configured with.
   routingDecision?: {
     model: string;
-    tier: string;
+    band: string;
     reason: string;
     files: number;
     hunks: number;
