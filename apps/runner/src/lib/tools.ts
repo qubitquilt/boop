@@ -57,6 +57,7 @@ import { isSetupManifestPath } from "./setup.ts";
 import { codeGraphRelation } from "./codegraph.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
+import { markAllRead, markPathRead } from "./reading_coverage.ts";
 import { deniedFixPathReason } from "./autofix_select.ts";
 import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
 
@@ -791,8 +792,14 @@ export function buildAgentTools(
       // tests + its caller) without stacking.
       timeoutMs: 10_000,
       maxConcurrency: 4,
-      execute: async ({ path: p }: { path: string }) =>
-        readRepoFile(fs, repoDir, p, caps.readFile.capBytes),
+      execute: async ({ path: p }: { path: string }) => {
+        // BOOP-308: a read_file call is the clearest coverage signal
+        // the runner has. Record the path before returning; the
+        // narrate stage reads the gaps once.
+        const out = await readRepoFile(fs, repoDir, p, caps.readFile.capBytes);
+        if (deps.readCoverage) markPathRead(deps.readCoverage, p);
+        return out;
+      },
     }),
     tool({
       name: "git_diff",
@@ -826,6 +833,14 @@ export function buildAgentTools(
           };
         }
         const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff);
+        // BOOP-308: a path-scoped diff covers that file; a whole-range
+        // diff covers every selected file.
+        if (!out.error) {
+          if (deps.readCoverage) {
+            if (p) markPathRead(deps.readCoverage, p);
+            else markAllRead(deps.readCoverage);
+          }
+        }
         // BOOP-19: capture the diff text on first read.
         // The runtime's once-per-run guard skips subsequent
         // reads of the same diff. Truncated diffs are still

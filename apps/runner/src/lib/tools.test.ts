@@ -1397,3 +1397,27 @@ test("read_learnings is review-surface only (BOOP-299)", () => {
   // The default surface is review, so an unqualified build keeps it.
   assert.ok(hasTool(buildAgentTools(ctx, deps), "read_learnings"));
 });
+
+// --- BOOP-308: reading coverage ---------------------------------------
+
+test("read_file and git_diff mark the run's read coverage", async () => {
+  const coverage = { readFiles: new Set(), readAll: false };
+  const { fn: execFile } = makeExecFileFake({
+    result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    {
+      paths: { repoDir: "/work/repo" },
+      execFile,
+      fs: makeFsFake({ "/work/repo/src/a.ts": "export const a = 1;\n" }),
+      readCoverage: coverage,
+    },
+  );
+  await findTool(tools, "read_file").execute({ path: "src/a.ts" });
+  assert.deepEqual([...coverage.readFiles], ["src/a.ts"]);
+  await findTool(tools, "git_diff").execute({ path: "src/b.ts" });
+  assert.deepEqual([...coverage.readFiles].sort(), ["src/a.ts", "src/b.ts"]);
+  await findTool(tools, "git_diff").execute({});
+  assert.equal(coverage.readAll, true);
+});

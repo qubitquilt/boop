@@ -222,6 +222,11 @@ export type Ctx = {
   // select sub-stage and read by the walkthrough and narrator prompts.
   // Empty when selection was skipped or selected nothing.
   reviewScopeBlock?: string;
+  // BOOP-308: the one-time reading-coverage nudge. Computed at narrate
+  // time from the paths the read tools touched; empty when every
+  // selected file was read (or selection did not run). The narrator
+  // prompt renders it as a coverage gap, never as a blocking gate.
+  readingCoverageBlock?: string;
   // BOOP-73: sibling test-gap clusters the kill filter
   // flagged among the kept findings. The prompt builder
   // tells the narrator to render each cluster as ONE table
@@ -525,6 +530,11 @@ export type Deps = {
 
   // RTK adapter (QUB-85)
   rtk?: RtkAdapter;
+
+  // BOOP-308: the per-run read tracker the tools mark and the narrate
+  // stage reads. Absent on callers that do not run the select stage
+  // (tests, previews); tools then do not record and no nudge fires.
+  readCoverage?: import("./lib/reading_coverage.ts").ReadCoverage;
 };
 
 // --- State --------------------------------------------------------------
@@ -716,6 +726,11 @@ export type State = {
   // run can never read as a full-coverage one. Empty when selection
   // ran, and when the diff was legitimately empty.
   selectionDegradedReason?: string;
+
+  // BOOP-308: which selected paths a read tool touched this run.
+  // Created by the select sub-stage when selection ran; read by the
+  // narrate stage to emit the one-time coverage nudge.
+  readCoverage?: import("./lib/reading_coverage.ts").ReadCoverage;
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher
