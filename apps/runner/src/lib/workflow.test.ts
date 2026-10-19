@@ -5913,3 +5913,37 @@ test("the learnings block reaches the expert and narrator prompts (BOOP-299)", a
   const expertBare = buildExpertPrompt("mixed-responsibilities", bare as never, deps, "brief");
   assert.ok(!expertBare.includes("- Build & test (L1-L4)"), "no block, no claim");
 });
+
+// --- BOOP-308: reading-coverage nudge reaches the narrator ---------------
+
+test("narrate emits the reading-coverage nudge once (BOOP-308)", async () => {
+  let seen: any = null;
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    findings: [],
+    walkthrough: "(test fixture walkthrough)",
+    selection: {
+      range: "main...head",
+      decisions: [],
+      rangeResolved: true,
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [],
+    },
+    readCoverage: { readFiles: new Set<string>(), readAll: false },
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
+  await stage.run(
+    ctx,
+    recordingDeps() as never,
+    {
+      narrate: async (_findings: unknown, narrateCtx: any) => {
+        seen = narrateCtx;
+        return fakeReview();
+      },
+    } as never,
+    state,
+  );
+  assert.match(seen.coverageGaps.join("\n"), /reading coverage: 1 selected file/);
+  // The nudge is a gap, not a second prompt block or a blocking gate.
+  assert.equal(seen.coverageGaps.filter((g: string) => g.startsWith("reading coverage:")).length, 1);
+});

@@ -222,11 +222,6 @@ export type Ctx = {
   // select sub-stage and read by the walkthrough and narrator prompts.
   // Empty when selection was skipped or selected nothing.
   reviewScopeBlock?: string;
-  // BOOP-308: the one-time reading-coverage nudge. Computed at narrate
-  // time from the paths the read tools touched; empty when every
-  // selected file was read (or selection did not run). The narrator
-  // prompt renders it as a coverage gap, never as a blocking gate.
-  readingCoverageBlock?: string;
   // BOOP-73: sibling test-gap clusters the kill filter
   // flagged among the kept findings. The prompt builder
   // tells the narrator to render each cluster as ONE table

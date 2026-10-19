@@ -2783,15 +2783,14 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // touched during the run. Generated files are exempt inside the
   // helper. A selection-less run has no scope to measure, so it is
   // never nudged. This adds a coverage gap, never a blocking gate.
-  let readingCoverageBlock = "";
   if (state.selection && state.readCoverage) {
     const unread = unreadReviewedPaths(
       state.readCoverage,
       state.selection.reviewedPaths,
     );
-    readingCoverageBlock = renderReadingCoverageNudge(unread);
-    if (readingCoverageBlock) {
-      coverageGaps.push(readingCoverageBlock);
+    const nudge = renderReadingCoverageNudge(unread);
+    if (nudge) {
+      coverageGaps.push(nudge);
       deps.log("narrate", "reading-coverage nudge fired", {
         unread: unread.length,
         selected: state.selection.reviewedPaths.length,
@@ -2886,7 +2885,6 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     // findings — the narrator's prompt must see it, and a
     // mutation would leak it into stages that run later.
     codeGraphBlock: ctx.codeGraphBlock,
-    readingCoverageBlock,
   };
   if (typeof overrides.runNarrator === "function") {
     const skillFn = overrides.runNarrator;
