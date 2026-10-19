@@ -47,6 +47,8 @@ export {
   cleanupPriorReview,
 } from "./github/auth.ts";
 
+export { fetchCurrentPRHead } from "./github/head.ts";
+
 export {
   postStatus,
   renderInitialStatusBody,

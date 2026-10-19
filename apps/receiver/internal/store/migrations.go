@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 38
+const currentSchemaVersion = 39
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1023,6 +1023,18 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 38: %w", err)
 		}
 		v = 38
+	}
+	// v39 (BOOP-303) adds pr_pending_reviews: the coalesced mid-run
+	// push. A synchronize that arrives while a review Job is active
+	// records the newest head SHA here instead of starting a second
+	// Job; the terminal path consumes it once, after the in-flight
+	// run exits. One row per PR, so a burst of pushes collapses to
+	// the last SHA. See the v39 block below.
+	if v < 39 {
+		if err := applyBlock(ctx, db, 39, "migrateV39", migrateV39); err != nil {
+			return fmt.Errorf("migration 39: %w", err)
+		}
+		v = 39
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2695,5 +2707,29 @@ func migrateV38(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v38")
 	m.addColumn("findings", "adversary_verdict", "TEXT")
 	m.addColumn("findings", "adversary_reason", "TEXT")
+	return m.migrationError()
+}
+
+// migrateV39 (BOOP-303) adds pr_pending_reviews: the coalesced
+// mid-run push. The receiver records the NEWEST head SHA for a PR
+// while a review Job is still active, then dispatches exactly one
+// follow-up after that Job exits. The PK is (owner, repo, pr_number)
+// rather than the Job name because a burst of pushes is one pending
+// review, not a queue. tenant_id is provenance for the follow-up
+// submit; installation_id is needed to mint the Job env without a
+// second webhook delivery.
+func migrateV39(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v39")
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_pending_reviews (
+		tenant_id       TEXT NOT NULL DEFAULT '',
+		owner           TEXT NOT NULL,
+		repo            TEXT NOT NULL,
+		pr_number       BIGINT NOT NULL,
+		head_sha        TEXT NOT NULL,
+		base_ref        TEXT NOT NULL,
+		installation_id BIGINT NOT NULL,
+		requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (owner, repo, pr_number)
+	)`)
 	return m.migrationError()
 }

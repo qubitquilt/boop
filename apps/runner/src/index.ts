@@ -59,6 +59,7 @@ import {
   postFinalReaction,
   readWorkflowState,
   writeWorkflowState,
+  fetchCurrentPRHead,
 } from "./lib/github.ts";
 import {
   postStatus as postDashboardStatus,
@@ -591,7 +592,11 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     }
 
     await postRunnerTelemetryIfAny(state, ctx, deps);
-    await postDashboardStatus("done", ctx, { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl });
+    // BOOP-303: if the author pushed after checkout, name the new head
+    // on the terminal POST so the receiver can coalesce one follow-up.
+    // A failed read is an observation, not a review failure.
+    const latestHead = await fetchCurrentPRHead(ctx, deps);
+    await postDashboardStatus("done", ctx, { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl }, undefined, latestHead ?? undefined);
     await deps.postStatus("done");
     if (ctx.noStatusComment) {
       await postFinalReaction("done", ctx, deps);
@@ -600,11 +605,13 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log.errlog("review", "staged workflow failed", { error: String(err instanceof Error ? err.message : err) });
     await postRunnerTelemetryIfAny(state, ctx, deps);
     const reason = state.failureReason || String(err instanceof Error ? err.message : err);
+    const latestHead = await fetchCurrentPRHead(ctx, deps);
     await postDashboardStatus(
       "failed",
       ctx,
       { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl },
       reason,
+      latestHead ?? undefined,
     );
     await deps.postStatus("failed", reason);
     if (ctx.noStatusComment) {

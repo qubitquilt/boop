@@ -19,6 +19,8 @@ import (
 	"testing"
 
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -161,72 +163,101 @@ func TestBOOP413_CommitterFallbackTriggersWithoutSenderMatch(t *testing.T) {
 	}
 }
 
-func TestBOOP413_AuthorSynchronizeStaysIgnored(t *testing.T) {
+// newSynchronizeReviewFixture is the BOOP-303 shape: a store-backed
+// handler whose installation resolves to a tenant, so an ordinary push
+// can submit a review. BOOP-413's four "stays ignored" cases below used
+// to assert the pre-303 behavior; the carve-out now decides only whether
+// the push is an auto-fix re-review, not whether any review runs.
+func newSynchronizeReviewFixture(t *testing.T, stub *autofixGHStub) *Handler {
+	t.Helper()
+	h := newAutofixFixture(t, stub)
+	h.store = storetest.Open(t)
+	h.cfg.OpenRouterModel = "test-model"
+	installID := int64(12345)
+	if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
+		ID:                 "acme",
+		DisplayName:        "Acme",
+		Plan:               store.PlanSolo,
+		GitHubAppID:        &installID,
+		DailyReviewLimit:   100,
+		MonthlyReviewLimit: 100,
+		StorageQuotaGB:     5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	return h
+}
+
+func TestBOOP413_AuthorSynchronizeIsAReviewNotAnAutoFix(t *testing.T) {
 	stub := &autofixGHStub{
 		commitMessage:  "wip: the author's own push\n",
 		committerLogin: "alice",
 	}
-	h := newAutofixFixture(t, stub)
+	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "alice")))
-	if n := jobsCreated(t, h); n != 0 {
-		t.Fatalf("author pushes must stay ignored; got %d Jobs", n)
+	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
+		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 0 {
-		t.Fatalf("author pushes must stay ignored; got %d Jobs", n)
+	if n := jobsCreated(t, h); n != 1 {
+		t.Fatalf("an author push is a review; got %d Jobs", n)
 	}
 }
 
-func TestBOOP413_BotPushWithoutTrailerStaysIgnored(t *testing.T) {
+func TestBOOP413_BotPushWithoutTrailerIsAReviewNotAnAutoFix(t *testing.T) {
 	stub := &autofixGHStub{
 		commitMessage:  "feat: the bot pushed something else\n",
 		committerLogin: "booppr[bot]",
 	}
-	h := newAutofixFixture(t, stub)
+	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "booppr[bot]")))
-	// writeAck always answers 202; the ack's status field is the
-	// contract, not the code.
-	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"ignored"`) {
-		t.Fatalf("status = %d, body = %s; want a 202 acked-ignore", w.Code, w.Body.String())
+	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
+		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 0 {
-		t.Fatalf("a bot push without the trailer must stay ignored; got %d Jobs", n)
+	if n := jobsCreated(t, h); n != 1 {
+		t.Fatalf("a bot push without the trailer is still a review; got %d Jobs", n)
+	}
+	// The review's attribution is the sender, not the auto-fix copy:
+	// the trailer is what selects the carve-out, not bot authorship.
+	kube := h.kube.(*fake.Clientset)
+	jobs, _ := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if got := jobEnvValue(jobs.Items[0], "BOOP_SENDER_LOGIN"); got == autoFixTriggerCopy {
+		t.Errorf("BOOP_SENDER_LOGIN = %q, want a normal sender attribution", got)
 	}
 }
 
-func TestBOOP413_ProseTrailerMentionDoesNotTrigger(t *testing.T) {
+func TestBOOP413_ProseTrailerMentionIsAReviewNotAnAutoFix(t *testing.T) {
 	// The trailer is a whole line. A prose mention inside a sentence
-	// is not the wire format.
+	// is not the wire format; the push is an ordinary review.
 	stub := &autofixGHStub{
 		commitMessage:  "docs: see the Auto-fix: boop section for details\n",
 		committerLogin: "booppr[bot]",
 	}
-	h := newAutofixFixture(t, stub)
+	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "booppr[bot]")))
-	// writeAck always answers 202; the ack's status field is the
-	// contract, not the code.
-	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"ignored"`) {
-		t.Fatalf("status = %d, body = %s; want a 202 acked-ignore", w.Code, w.Body.String())
+	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
+		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 0 {
-		t.Fatalf("a prose mention must stay ignored; got %d Jobs", n)
+	if n := jobsCreated(t, h); n != 1 {
+		t.Fatalf("a prose mention is an ordinary review; got %d Jobs", n)
 	}
 }
 
-func TestBOOP413_CommitFetchErrorFailsClosed(t *testing.T) {
+func TestBOOP413_CommitFetchErrorFallsBackToANormalReview(t *testing.T) {
+	// The carve-out fails closed: an unreadable commit is not the
+	// auto-fix push. BOOP-303 then treats it as an ordinary push, so
+	// the commit is still reviewed.
 	stub := &autofixGHStub{commitErr: true}
-	h := newAutofixFixture(t, stub)
+	h := newSynchronizeReviewFixture(t, stub)
 	w := httptest.NewRecorder()
 	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(synchronizeBody(t, "booppr[bot]")))
-	// writeAck always answers 202; the ack's status field is the
-	// contract, not the code.
-	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"ignored"`) {
-		t.Fatalf("status = %d, body = %s; want a 202 acked-ignore", w.Code, w.Body.String())
+	if w.Code != 202 || !strings.Contains(w.Body.String(), `"status":"accepted"`) {
+		t.Fatalf("status = %d, body = %s; want a 202 accepted review", w.Code, w.Body.String())
 	}
-	if n := jobsCreated(t, h); n != 0 {
-		t.Fatalf("an unknown push never triggers; got %d Jobs", n)
+	if n := jobsCreated(t, h); n != 1 {
+		t.Fatalf("an unreadable commit is still reviewed; got %d Jobs", n)
 	}
 }
 

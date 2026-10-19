@@ -1446,7 +1446,9 @@ export type OctokitLike = {
       // before pushing (the clone may be a detached checkout at
       // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
       // missing method as an unresolved branch and fails soft.
-      get: (args: unknown) => Promise<{ data: { head?: { ref?: string } } }>;
+      // BOOP-303: `sha` is the terminal status signal for a push that
+      // landed mid-run.
+      get: (args: unknown) => Promise<{ data: { head?: { ref?: string; sha?: string } } }>;
     };
     reactions: {
       createForIssueComment: (args: unknown) => Promise<{ data: unknown }>;

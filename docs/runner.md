@@ -65,6 +65,13 @@ post-processed delta drops the synthetic commit headers and Metadata
 block and keeps file/hunk headers plus changed lines, capped at
 `REVIEW_DELTA_MAX_CHARS` (60k).
 
+At the end of a run the runner reads the PR's current head once
+(`fetchCurrentPRHead`) and passes it as `latest_head_sha` on the
+terminal status POST when it differs from `PR_HEAD_SHA` (BOOP-303).
+That is the inline signal the receiver coalesces into one follow-up
+review; a failed read is an observation, not a review failure. The
+webhook path records the same signal from a mid-run `synchronize`.
+
 `select` (BOOP-297) is the deterministic file-selection gate; it
 runs before any LLM call, so a vendored bundle or a lockfile never
 reaches a model. See [Deterministic file selection](#deterministic-file-selection-boop-297).
