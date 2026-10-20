@@ -2541,9 +2541,9 @@ function normalizeDispatchResult(result: unknown): {
  * measured in the fetch stage, but a run whose range was unknown
  * has no shape either, and the runner cannot claim the change set
  * was small when it does not know how big it was. So an
- * unmeasured size counts as too big, and the summary says the
- * change set could not be chunked rather than that it did not
- * need to be.
+ * unmeasured size counts as "the chunking was needed, or cannot
+ * be ruled out", and the summary says the change set's size was
+ * never measured rather than that it did not need to be.
  */
 function chunkBudgetState(
   draft: State["runStatsDraft"],

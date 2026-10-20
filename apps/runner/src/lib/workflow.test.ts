@@ -6622,16 +6622,23 @@ test("a change set that should have been chunked says so (BOOP-300)", async () =
     runStatsDraft: { diffFiles: 200, diffInsertions: 9000, diffDeletions: 100 },
     selectionDegradedReason: "git could not diff any candidate range",
   };
+  let calls = 0;
   await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
     ctx,
     deps as never,
     {
       pickExperts: () => ["correctness"],
-      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+      runExperts: async () => {
+        calls++;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
     } as never,
     state,
   );
   assert.equal(state.chunkCoverage?.skipped !== undefined, true);
+  // The skip record is written, and the panel still ran: an early
+  // return after the record would pass every other test.
+  assert.equal(calls, 1, "the panel runs even when the skip record was written");
   const block = renderChunkCoverage(state.chunkCoverage!);
   assert.match(block, /not chunked/);
   assert.match(block, /file selection did not run/);
