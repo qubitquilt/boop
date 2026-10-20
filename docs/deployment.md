@@ -155,7 +155,7 @@ image build is false on a pull request, `cache-to` stays empty, and
 `sync-image-digests` ignores a `workflow_run` sourced from a pull
 request. Three events do publish: a push to `main`, a push to a `v*`
 tag, and a manual `workflow_dispatch`. The dispatch is deliberate — the
-nightly self-heal calls `gh workflow run build-runner --ref main`
+nightly self-heal calls `gh workflow run build-runner.yaml --ref main`
 (QUB-122) — and it publishes from whichever ref it is dispatched on, so
 a dispatch aimed at a topic branch publishes that branch's image.
 
@@ -175,6 +175,11 @@ so a seven-deep stack queues seven matrices rather than one. The path
 filters keep each matrix to the workflow that owns the changed path, and
 the `concurrency` group cancels a superseded run for the same pull
 request, so the cost is the width of the stack rather than its depth.
+What the stack can carry at once depends on the size of the
+`boop-runner-set` pool and on the queue time behind it; a review that
+waits too long for a runner fails the way the Job's deadline says it
+should, and [operations.md](./operations.md) covers the queue-depth
+signal an operator watches.
 
 The image build steps also carry the fork guard:
 
