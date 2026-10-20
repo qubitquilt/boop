@@ -8,17 +8,11 @@ on:
       # the job it edits — every other workflow here watches its own
       # file for the same reason.
       - '.github/workflows/script-check.yaml'
-      # The guard script is watched here for the same reason: the
-      # ci-runner-guard workflow calls it, and a change to it has to
-      # run the contract test that proves it still catches a
-      # violation.
-      - '.github/scripts/ci-workflow-guard.sh'
   push:
     branches: [main]
     paths:
       - '.github/scripts/**'
       - '.github/workflows/script-check.yaml'
-      - '.github/scripts/ci-workflow-guard.sh'
 jobs:
   check:
     # BOOP-378: the pod runner ships no shellcheck, but it has

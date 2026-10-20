@@ -115,13 +115,20 @@ echo "ok: a workflow in a subdirectory is covered"
 # --- 6. A scan that cannot run is not a clean tree --------------------
 # An unreadable file makes grep fail. The guard has to report that
 # the scan broke, not that the tree is clean.
-make_fixture "${work}/unreadable"
-chmod 000 "${work}/unreadable/.github/workflows/clean.yaml"
-rc=0
-out="$(bash "$GUARD" "${work}/unreadable/.github/workflows" 2>&1)" || rc=$?
-chmod 644 "${work}/unreadable/.github/workflows/clean.yaml"
-[ "$rc" -eq 2 ] || fail "an unreadable workflow should exit 2, got ${rc}: ${out}"
-echo "${out}" | grep -q "could not run" || fail "the broken scan was not reported: ${out}"
-echo "ok: a scan that cannot run is reported, not passed"
+#
+# A root user reads the file whatever its mode says, so the case is
+# skipped there: the assertion would go red for the wrong reason.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip: the unreadable-file case cannot be set up as root"
+else
+  make_fixture "${work}/unreadable"
+  chmod 000 "${work}/unreadable/.github/workflows/clean.yaml"
+  rc=0
+  out="$(bash "$GUARD" "${work}/unreadable/.github/workflows" 2>&1)" || rc=$?
+  chmod 644 "${work}/unreadable/.github/workflows/clean.yaml"
+  [ "$rc" -eq 2 ] || fail "an unreadable workflow should exit 2, got ${rc}: ${out}"
+  echo "${out}" | grep -q "could not run" || fail "the broken scan was not reported: ${out}"
+  echo "ok: a scan that cannot run is reported, not passed"
+fi
 
 echo "all ci-workflow-guard tests passed"

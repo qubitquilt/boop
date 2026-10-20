@@ -36,7 +36,7 @@ scan_hosted_runners() {
   local pattern hits status
   pattern="^[[:space:]]*runs-on:[[:space:]]*[\"']?(ubuntu|windows|macos)-(latest|[0-9])"
   status=0
-  hits="$(grep -rInE "${pattern}" "${DIR}")" || status=$?
+  hits="$(grep -rIn --include='*.y*ml' -E "${pattern}" "${DIR}")" || status=$?
   if [ "${status}" -gt 1 ]; then
     echo "the hosted-runner scan failed (exit ${status})" >&2
     return 2

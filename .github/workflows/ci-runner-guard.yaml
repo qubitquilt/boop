@@ -31,10 +31,16 @@ on:
   pull_request:
     paths:
       - '.github/workflows/**'
+      # The guard's scans live in a script, so a change to that
+      # script has to run the guard. Without this, a script that
+      # stopped catching a violation would land without the guard
+      # ever looking.
+      - '.github/scripts/ci-workflow-guard.sh'
   push:
     branches: [main]
     paths:
       - '.github/workflows/**'
+      - '.github/scripts/ci-workflow-guard.sh'
 
 # BOOP-146: a superseded run only burns a runner slot.
 concurrency:
@@ -51,5 +57,5 @@ jobs:
     steps:
       - uses: actions/checkout@3d3d42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Fail on a hosted runner or a branch filter under pull_request
+      - name: Fail on a hosted runner, a pull_request branch filter, or a scan that could not run
         run: bash .github/scripts/ci-workflow-guard.sh .github/workflows
