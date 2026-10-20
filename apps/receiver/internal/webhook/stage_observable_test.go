@@ -324,16 +324,32 @@ func TestBOOP372_StageRowStoresANonTerminalOutcome(t *testing.T) {
 	}
 }
 
-// The rule has three parts: a terminal outcome replaces a terminal one,
-// a terminal outcome is never erased by a later "running", and a
-// non-terminal one replaces a non-terminal one. The first part was the
-// one with no test — nothing posted one terminal status after a
-// different one, so a rule that kept the first terminal outcome and a
-// rule that kept the last one both stayed green.
-//
-// Both directions are checked, on two stages of the same run. A rule
-// that only handled one direction would pass a test that checked the
-// other.
+func TestBOOP372_StageRowKeepsItsStatusWhenTheRunnerSaysNothing(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// The stage passes.
+	boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "passed", "attempts": 1,
+	})
+	// A post with no status carries no outcome: the runner has not
+	// reported one. It must not erase what the last post said.
+	boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "attempts": 2,
+	})
+
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != "passed" {
+		t.Errorf("status = %q, want %q (a post with no outcome leaves the stored one alone)", rows[0].Status, "passed")
+	}
+}
+
 func TestBOOP372_TerminalOutcomeReplacesTheEarlierTerminalOne(t *testing.T) {
 	srv, st := newBOOP372Fixture(t)
 	const runID = "boop-acme-boop-7-abc1234"
