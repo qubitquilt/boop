@@ -6635,6 +6635,11 @@ test("a change set that should have been chunked says so (BOOP-300)", async () =
   const block = renderChunkCoverage(state.chunkCoverage!);
   assert.match(block, /not chunked/);
   assert.match(block, /file selection did not run/);
+  // The measured branch and the unmeasured one say different
+  // things, and a test that cannot tell them apart proves
+  // nothing.
+  assert.match(block, /too large for one review pass/);
+  assert.equal(state.chunkCoverage.skipped.measured, true);
 
   // The statement has to reach the summary, not just the state:
   // the reader of the PR comment is the one it is for.
@@ -6673,7 +6678,8 @@ test("an unmeasured change set that skipped the chunking says so (BOOP-300)", as
   );
   assert.equal(state.chunkCoverage?.skipped !== undefined, true);
   const block = renderChunkCoverage(state.chunkCoverage!);
-  assert.match(block, /could not be chunked/);
+  assert.match(block, /never measured/);
+  assert.equal(state.chunkCoverage.skipped.measured, false);
 });
 
 test("a small change set that skipped the chunking says nothing (BOOP-300)", async () => {
@@ -6700,4 +6706,34 @@ test("a small change set that skipped the chunking says nothing (BOOP-300)", asy
   // A small change set that fit one pass needs no chunk coverage
   // block: nothing was skipped.
   assert.equal(state.chunkCoverage, undefined);
+});
+
+test("a degraded selector still dispatches the panel (BOOP-300)", async () => {
+  // The skip statement must not end the dispatch: the experts
+  // still run, and the review is still a review.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 200, diffInsertions: 9000, diffDeletions: 100 },
+    selectionDegradedReason: "git could not diff any candidate range",
+  };
+  let calls = 0;
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => {
+        calls++;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(calls, 1, "the panel runs even when the change set was not chunked");
 });

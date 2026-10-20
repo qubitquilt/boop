@@ -286,8 +286,17 @@ export function renderChunkScope(
   return lines.join("\n");
 }
 
-/** The coverage facts the summary's chunk block renders. */
-export type ChunkCoverage = {
+/**
+ * The coverage facts the summary's chunk block renders.
+ *
+ * A run that did not chunk at all is not a coverage record with
+ * zeros in it: it is its own shape, and the two are told apart by
+ * the `skipped` field.
+ */
+export type ChunkCoverage = ChunkCoverageRecord | ChunkSkippedRecord;
+
+/** A run that was reviewed in chunks. */
+export type ChunkCoverageRecord = {
   /** Chunks the plan produced. */
   chunkCount: number;
   /** Chunks that were reviewed. */
@@ -318,18 +327,22 @@ export type ChunkCoverage = {
    * reached.
    */
   failedChunks: Array<{ index: number; paths: string[]; error: string }>;
-  /**
-   * The change set was not chunked at all. Set when the chunking
-   * was on and there was nothing to pack — the file selection did
-   * not run — so the runner cannot say the change set was small
-   * either. A run that did not chunk must not read like one that
-   * did.
-   */
-  skipped?: {
+};
+
+/**
+ * A run that was not chunked at all: the chunking was on and there
+ * was nothing to pack — the file selection did not run — so the
+ * runner cannot say the change set was small either. A run that did
+ * not chunk must not read like one that did.
+ */
+export type ChunkSkippedRecord = {
+  skipped: {
     /** Why the change set was not chunked. */
     reason: string;
     /** The changed files the run knew about, when it knew any. */
     filesInScope: number;
+    /** Whether the diff's size was measured at all. */
+    measured: boolean;
   };
 };
 
@@ -349,16 +362,16 @@ function escapeRegExp(text: string): string {
  */
 export function renderChunkCoverage(coverage: ChunkCoverage): string {
   if (!coverage) return "";
-  if (!coverage.skipped && coverage.chunkCount <= 1) return "";
-  const failed = coverage.chunksFailed;
-  const parts: string[] = [];
-  if (coverage.skipped) {
+  if ("skipped" in coverage) {
     return [
       "---",
       "",
       `> ${CHUNK_COVERAGE_MARKER} the change set was not chunked: ${coverage.skipped.reason}.`,
     ].join("\n");
   }
+  if (coverage.chunkCount <= 1) return "";
+  const failed = coverage.chunksFailed;
+  const parts: string[] = [];
   parts.push(
     `the review ran in ${coverage.chunkCount} chunk${coverage.chunkCount === 1 ? "" : "s"}` +
       `; ${coverage.chunksRun} were reviewed` +

@@ -97,8 +97,8 @@ test("the same id at two different anchors keeps both findings", () => {
     }),
   ]);
   assert.equal(merged.findings.length, 3);
-  // Two findings, two ids: the validator, the ledger and the fix
-  // all key on the id, so a shared one loses one of them.
+  // Three findings, three ids: the validator, the ledger and the
+  // fix all key on the id, so a shared one loses one of them.
   const ids = new Set(merged.findings.map((f) => f.id));
   assert.equal(ids.size, 3, "the three findings must not share an id");
 });

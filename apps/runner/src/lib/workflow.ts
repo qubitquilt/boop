@@ -1451,19 +1451,21 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
           summary: `${state.review.summary}\n\n${chunkBlock}`,
         };
       }
-      // A chunk that failed entirely means part of the change set
-      // was never reviewed. The review must not claim the highest
-      // confidence with a hole in it — and when no chunk ran at
-      // all, the review is the partial-failure case: confidence
-      // low, the same contract the QUB-1 placeholder uses for a
-      // panel that failed outright.
-      if (state.chunkCoverage.chunksRun === 0 && state.review.confidence !== "low") {
-        state.review = { ...state.review, confidence: "low" };
-      } else if (
-        state.chunkCoverage.chunksFailed > 0 &&
-        state.review.confidence === "high"
-      ) {
-        state.review = { ...state.review, confidence: "medium" };
+      if (!("skipped" in state.chunkCoverage)) {
+        // A chunk that failed entirely means part of the change set
+        // was never reviewed. The review must not claim the highest
+        // confidence with a hole in it — and when no chunk ran at
+        // all, the review is the partial-failure case: confidence
+        // low, the same contract the QUB-1 placeholder uses for a
+        // panel that failed outright.
+        if (state.chunkCoverage.chunksRun === 0 && state.review.confidence !== "low") {
+          state.review = { ...state.review, confidence: "low" };
+        } else if (
+          state.chunkCoverage.chunksFailed > 0 &&
+          state.review.confidence === "high"
+        ) {
+          state.review = { ...state.review, confidence: "medium" };
+        }
       }
     }
   }
@@ -2461,29 +2463,22 @@ deps.log("dispatch", "picked experts", { names });
     // The selector did not run, so there was nothing to pack and
     // the change set was not chunked. The summary says so: a
     // review that did not chunk must not read like one that did.
+    //
+    // A measured change set that fits one pass needs no statement:
+    // the run did not need chunks, and there is nothing to say.
+    // The dispatch carries on either way — the experts still run.
     const budget = chunkBudgetState(state.runStatsDraft, chunkOptions);
-    if (!budget.tooBig) {
-      // The change set was measured and it fits one pass: the run
-      // did not need chunks, and there is nothing to say.
-      return;
+    if (budget.tooBig) {
+      state.chunkCoverage = {
+        skipped: {
+          reason: budget.measured
+            ? "the change set was too large for one review pass, and the file selection did not run"
+            : "the file selection did not run, and the change set's size was never measured",
+          filesInScope: budget.files,
+          measured: budget.measured,
+        },
+      };
     }
-    state.chunkCoverage = {
-      chunkCount: 0,
-      chunksRun: 0,
-      chunksFailed: 0,
-      filesInScope: budget.files,
-      filesCovered: 0,
-      uncoveredPaths: [],
-      failedChunkPaths: [],
-      unreachedChunks: [],
-      failedChunks: [],
-      skipped: {
-        reason: budget.measured
-          ? "the change set was too large for one review pass, and the file selection did not run"
-          : "the file selection did not run, and the change set's size was never measured, so it could not be chunked",
-        filesInScope: budget.files,
-      },
-    };
   }
   // runExperts is a partial-failure-tolerant dispatch: a single
   // expert throwing (missing lens file, LLM 5xx, parse failure)
