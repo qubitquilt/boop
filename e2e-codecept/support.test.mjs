@@ -117,12 +117,23 @@ test("seeKpi rejects two cards matching one label", async () => {
   );
 });
 
+/**
+ * How long the fake takes to reveal the value.
+ *
+ * It has to sit far beyond the 30ms budget these tests use. At 100ms the
+ * test only passed because one loop iteration finished inside 100ms,
+ * and under CI load it does not — the value appeared before the budget
+ * ran out and the helper resolved instead of rejecting. The budget is
+ * what is under test, not the scheduler.
+ */
+const FLIP_MS = 3000;
+
 test("seeKpi honors the positional timeout", async () => {
   const start = Date.now();
   const card = {
     count: async () => 1,
     getByTestId: () => ({
-      innerText: async () => (Date.now() - start >= 100 ? "7" : "—"),
+      innerText: async () => (Date.now() - start >= FLIP_MS ? "7" : "—"),
     }),
   };
   const page = {
@@ -132,7 +143,7 @@ test("seeKpi honors the positional timeout", async () => {
     },
   };
   const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
-  // The value appears at 100ms. A 30ms positional budget must reject;
+  // The value appears at FLIP_MS. A 30ms positional budget must reject;
   // reverting the normalization to the 15s default would resolve.
   await assert.rejects(
     () => seeKpi(I, "Reviews today", "7", 30),
@@ -145,7 +156,7 @@ test("seeKpi accepts a timeout key", async () => {
   const card = {
     count: async () => 1,
     getByTestId: () => ({
-      innerText: async () => (Date.now() - start >= 100 ? "7" : "—"),
+      innerText: async () => (Date.now() - start >= FLIP_MS ? "7" : "—"),
     }),
   };
   const page = {
