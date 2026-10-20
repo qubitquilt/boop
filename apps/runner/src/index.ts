@@ -581,11 +581,11 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       //
       // The attempt budget rides in the same payload, so a store
       // that fails at pass-time can reset the budget silently. The
-      // run says so, the same way the unreadable store does.
+      // writer owns that fact: it sets the flag and logs it, the
+      // same way the unreadable store does.
       if (durableUsable) {
         log.log("state", "durable store write did not land; the status comment is the source of truth");
       }
-      state.retryBudgetWriteFailed = true;
       durableUsable = false;
     } else if (outcome === "written") {
       // A write landed, so the store is holding the state again. The

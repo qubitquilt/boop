@@ -1862,6 +1862,12 @@ test("run: a durable write that does not land sends the next pod back to the com
   );
   assert.equal(state.parseFailed, true);
   assert.match(String(state.failureReason), /already passed/);
+  // The write that did not land is its own fact, and the run records
+  // it: the count is in this pod's memory and nowhere else, so a pod
+  // death would reset the budget. The store answered the read, so
+  // this is not the unreadable store's flag.
+  assert.equal(state.retryBudgetWriteFailed, true);
+  assert.equal(state.retryBudgetDegraded, undefined);
 });
 
 test("run: a spent attempt reaches the durable store before the backoff (BOOP-373)", async () => {

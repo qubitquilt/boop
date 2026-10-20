@@ -116,4 +116,14 @@ test("the summary carries the two degraded-budget facts apart", async () => {
   const healthy = await buildSummaryArtifact({} as never, makeCtx(), makeDeps());
   assert.equal(healthy.retry_budget_degraded, undefined);
   assert.equal(healthy.retry_budget_write_failed, undefined);
+
+  // The two facts are independent: one run can set both, because an
+  // unreadable store and a later failed write happen in the same pod.
+  const both = await buildSummaryArtifact(
+    { retryBudgetDegraded: true, retryBudgetWriteFailed: true } as never,
+    makeCtx(),
+    makeDeps(),
+  );
+  assert.equal(both.retry_budget_degraded, true);
+  assert.equal(both.retry_budget_write_failed, true);
 });

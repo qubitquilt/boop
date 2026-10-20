@@ -1252,22 +1252,10 @@ async function spendAttempt(
 ): Promise<void> {
   state.stageAttempts = state.stageAttempts || {};
   state.stageAttempts[key] = attempt;
-  const outcome = await writeDurableStageState(ctx, deps, state);
-  if (outcome === "failed") {
-    // The count is in this pod's memory and nowhere else. A pod
-    // that dies now hands the next one a fresh budget, so the
-    // degradation has to be on the record.
-    //
-    // It is the write's own fact, not the unreadable store's: the
-    // unreadable store sets `retryBudgetDegraded`, and the two
-    // mean different things to an operator.
-    state.retryBudgetWriteFailed = true;
-    deps.errlog("budget", "the retry budget could not be persisted; a pod death would reset it", {
-      stage: stage.id,
-      key,
-      attempt,
-    });
-  }
+  // The wrapper owns what a failed write means: it sets the flag and
+  // logs the fact, so both writers of the durable state behave the
+  // same way.
+  await writeDurableStageState(ctx, deps, state);
   // "unconfigured" is not a failure: there is no store to write to,
   // so nothing was lost and nothing reset.
 }
