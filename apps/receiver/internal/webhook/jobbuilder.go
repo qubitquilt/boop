@@ -982,6 +982,11 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		{Name: "BOOP_SENDER_LOGIN", Value: v.TriggeredBy},
 		{Name: "BOOP_BOT_LOGIN", Value: v.BotLogin},
 		{Name: "BOOP_SKIP_SKILL", Value: "0"},
+		// BOOP-329: the deepest review depth the tenant's plan
+		// buys. The runner caps its auto-selected depth with it,
+		// so a plan that buys Base never runs an Apex review.
+		// Empty = no cap (the runner's own choice stands).
+		{Name: "BOOP_REVIEW_MAX_DEPTH", Value: v.ReviewMaxDepth},
 		// QUB-94 / QUB-98: cluster-wide SDK flag. The
 		// runner's only invocation path is the in-process
 		// OpenRouter SDK, so the flag no longer selects

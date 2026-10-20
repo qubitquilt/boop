@@ -51,6 +51,7 @@ import path from "node:path";
 import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
 import { runAutoFixStage } from "./autofix.ts";
 import { defaultClassify } from "./classify.ts";
+import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import {
   defaultMetaReview,
   gather,
@@ -79,12 +80,19 @@ import {
   FLAG_RISK_AREAS,
   FLAG_CHUNKING,
   FLAG_DIFF_SIZE_ROUTING,
+  FLAG_REVIEW_DEPTH,
   isEnabled,
 } from "./flags.ts";
 import {
   routeByDiffSize,
   routingLensRow,
 } from "./model_routing.ts";
+import {
+  capDepth,
+  depthExpertBudget,
+  isRiskyPath,
+  selectReviewDepth,
+} from "./review_depth.ts";
 import { routingBandsFromEnv } from "./agents_config.ts";
 import {
   planChunks,
@@ -142,7 +150,6 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
-import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import {
   reconcileSummary,
@@ -1440,16 +1447,22 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
   const range = reviewRangeCandidates(ctx)[0];
   if (!range) return;
   const draft = state.runStatsDraft ?? {};
-  const files = draft.diffFiles ?? 0;
-  const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
-  if (files === 0 && changedLines === 0) {
+  // The raw fields, not a coalesced zero: a measurement that was
+  // never taken must reach the router as "unmeasured" and be
+  // rejected there, not as a zero that fits the cheapest band.
+  const files = draft.diffFiles;
+  const insertions = draft.diffInsertions;
+  const deletions = draft.diffDeletions;
+  const changedLines =
+    insertions === undefined || deletions === undefined ? undefined : insertions + deletions;
+  if ((files ?? 0) === 0 && (changedLines ?? 0) === 0) {
     // An empty diff has no size to route on. The log line says so:
     // a measurement that failed and a diff with nothing in it are
     // the same input to the router, and an operator chasing "why
     // did nothing route" has to see which one it was.
     deps.log("clone", "the diff is empty; the model is not routed by size", {
-      files,
-      changed_lines: changedLines,
+      files: files ?? 0,
+      changed_lines: changedLines ?? 0,
     });
     return;
   }
@@ -1465,7 +1478,15 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
     return;
   }
   const decision = routeByDiffSize({ files, hunks, changedLines }, table.bands);
-  if (!decision) return;
+  if (!decision) {
+    // The size was not fully measured. The router rejects it
+    // rather than routing on a fiction.
+    deps.errlog("clone", "the diff size was not fully measured; the model is not routed by size", {
+      files: files ?? null,
+      changed_lines: changedLines ?? null,
+    });
+    return;
+  }
   if (decision.model === ctx.openrouterModel) {
     // The band names the model the run already uses. There is no
     // routing to report — the choice is the deployment's default,
@@ -1482,9 +1503,9 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
     model: decision.model,
     band: decision.band,
     reason: decision.reason,
-    files,
+    files: files ?? 0,
     hunks,
-    changedLines,
+    changedLines: changedLines ?? 0,
   };
   deps.log("clone", "model routed by diff size", {
     band: decision.band,
@@ -2340,6 +2361,84 @@ async function learningsSubStage(
   });
 }
 
+/**
+ * selectReviewDepthForRun picks the depth tier the run is reviewed
+ * at (BOOP-329).
+ *
+ * The signals are the size of the change set and whether it
+ * touches a risky path. The tier the plan buys caps the choice:
+ * a plan that buys Base never runs an Apex review.
+ *
+ * Fail-soft: with the flag off, or with nothing to measure, the
+ * run carries no tier and the dispatch panel is unchanged.
+ */
+function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_REVIEW_DEPTH)) return;
+  const draft = state.runStatsDraft ?? {};
+  // The risk floor reads every changed file, not only the ones the
+  // selector kept: a migration or a key file is often excluded
+  // from the review, and it is exactly the file that must raise
+  // the floor.
+  const changedPaths = (state.selection?.decisions ?? []).map((d) => d.path);
+  // The raw figures, not a coalesced zero: a measurement that was
+  // never taken must not read as a small change set.
+  const files = draft.diffFiles;
+  const insertions = draft.diffInsertions;
+  const deletions = draft.diffDeletions;
+  // A tier is a decision about a change set somebody measured. A
+  // half-measured change set has no size to act on, and an
+  // unmeasured diff is not a small diff: it would be pinned at the
+  // shallowest tier and its panel cut to two lenses.
+  if (files === undefined || insertions === undefined || deletions === undefined) {
+    deps.log("classify", "review depth not selected: the change set was not measured", {
+      files: files ?? null,
+      changed_lines:
+        insertions === undefined || deletions === undefined
+          ? null
+          : insertions + deletions,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  const changedLines = insertions + deletions;
+  if (files === 0 && changedLines === 0) {
+    deps.log("classify", "review depth not selected: the diff is empty", {
+      files,
+      changed_lines: changedLines,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  // The changed paths are a separate matter. When the selector
+  // soft-failed, the size is still measured — the diff shape came
+  // from the fetch stage — so the tier is chosen from the size.
+  // The risk floor cannot be evaluated without the paths, and a
+  // floor that might have raised the tier must not quietly narrow
+  // the panel: the tier is recorded, but the panel budget is not
+  // applied. The reason says so.
+  const pathsKnown = changedPaths.length > 0;
+  const riskyPath = pathsKnown ? changedPaths.find((p) => isRiskyPath(p)) : undefined;
+  const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
+  const depth = capDepth(choice.depth, ctx.reviewMaxDepth);
+  const sizeReason = pathsKnown
+    ? choice.reason
+    : `${choice.reason}; the changed paths are unknown, so the risk floor did not apply`;
+  const reason =
+    depth === choice.depth
+      ? sizeReason
+      : `${sizeReason}; capped at ${depth} by the tenant's plan`;
+  state.reviewDepth = { depth, reason, panelNarrowed: pathsKnown };
+  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), reviewDepth: depth };
+  deps.log("classify", "review depth selected", {
+    depth,
+    files,
+    changed_lines: changedLines,
+    risky_path: riskyPath ?? null,
+    paths_known: pathsKnown,
+    reason,
+  });
+}
+
 async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   if (!state.openrouterApiKey) {
     return { ok: false, reason: "no openrouter api key" };
@@ -2348,6 +2447,12 @@ async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateR
 }
 
 async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-329: the depth tier for this run. It is chosen here,
+  // before the classification, because the signals are the size
+  // of the change set and the paths it touches — not the PR
+  // type. It sits above the narrative short-circuit so both
+  // paths carry a tier.
+  selectReviewDepthForRun(ctx, deps, state);
   // BOOP-PR-META short-circuit: when the narrative is fresh
   // (authored against the current head SHA) and already carries
   // a classification, reuse it. Classification is a routing
@@ -2531,6 +2636,24 @@ if (
       dispatched: names,
       dropped,
     });
+  }
+  // BOOP-329: the depth tier's own budget. The tier quota says
+  // how many lenses a tenant may pay for; the depth says how many
+  // this change set earns. The effective panel is the smaller of
+  // the two — the quota cap above already ran, so a depth budget
+  // below it narrows further and never widens.
+  if (state.reviewDepth && state.reviewDepth.panelNarrowed !== false) {
+    const budget = depthExpertBudget(state.reviewDepth.depth);
+    if (names.length > budget) {
+      const dropped = names.slice(budget);
+      names = names.slice(0, budget);
+      deps.log("dispatch", "panel capped at the review depth budget", {
+        depth: state.reviewDepth.depth,
+        budget,
+        dispatched: names,
+        dropped,
+      });
+    }
   }
   // BOOP-342: an empty dispatch is not a clean pass. Before the
   // narrate placeholder can read it as "0 findings → approval",

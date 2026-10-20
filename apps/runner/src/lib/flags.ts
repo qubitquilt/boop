@@ -107,6 +107,12 @@ export const FLAG_CHUNKING = "chunking";
 // deployment configured. Flag off → the run keeps the model it was
 // configured with.
 export const FLAG_DIFF_SIZE_ROUTING = "diff_size_routing";
+// BOOP-329: review-depth tiers. Flag on → the runner picks the
+// depth tier (base | plus | apex) from the size and risk of the
+// change set, caps it at the depth the tenant's plan buys, and
+// reviews the run at that depth. Flag off → the run carries no
+// tier and the panel is unchanged.
+export const FLAG_REVIEW_DEPTH = "review_depth";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -119,4 +125,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_RISK_AREAS,
   FLAG_CHUNKING,
   FLAG_DIFF_SIZE_ROUTING,
+  FLAG_REVIEW_DEPTH,
 ];

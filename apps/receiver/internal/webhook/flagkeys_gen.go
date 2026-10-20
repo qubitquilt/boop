@@ -17,4 +17,5 @@ var runnerFeatureFlagKeys = []string{
 	"risk_areas",
 	"chunking",
 	"diff_size_routing",
+	"review_depth",
 }

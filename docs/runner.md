@@ -480,6 +480,69 @@ routing decision is not a lens that ran, and the `decisions:` prefix
 is what keeps it out of the "lenses that ran" list. The feature is
 behind the `diff_size_routing` flag.
 
+### Review-depth tiers (BOOP-329)
+
+A review's **depth** is how deep it goes: base, plus or apex. The
+runner picks the tier per run from the size and the risk of the
+change set, and the tier caps the expert panel the run dispatches.
+The feature is behind the `review_depth` flag; with the flag off
+the run carries no tier and the panel is unchanged.
+
+The tier is not the tenant's plan and not the plan's quota. The
+quota (BOOP-341) caps how many lenses a tenant may pay for; the
+depth says how much review this change set earns. The effective
+panel is the smaller of the two: the quota cap runs first, and the
+depth budget narrows it further.
+
+`lib/review_depth.ts` owns the choice, and it is pure:
+
+- **Size decides first.** A change set past the large band (30
+  files or 1200 changed lines) earns `apex`; one past the small
+  band (5 files or 200 lines) earns `plus`; a small one earns
+  `base`. These bands are the depth's own — the diff-size model
+  routing (BOOP-309) has its own, configured by the deployment, and
+  the two tables are independent. They carry the same numbers
+  today, and a deployment that retunes the routing table has to
+  retune these too if it wants the two to agree.
+- **A change set nobody measured gets no tier.** The tier needs the
+  diff shape, fully: a half-measured change set (the file count
+  without the line counts) has no size to act on, so it carries no
+  tier and its panel is not cut on the strength of a measurement
+  nobody took. The changed paths are a separate matter: when the
+  selector soft-failed, the size is still measured (the diff shape
+  came from the fetch stage), so the tier is chosen from the size.
+  The **risk floor** cannot be evaluated without the paths, and a
+  floor that might have raised the tier must not quietly narrow
+  the panel: the tier is recorded, but the panel budget is not
+  applied. The reason says which happened.
+- **Risk raises the floor.** A change set that touches
+  authentication, credentials, a schema migration, a CI workflow
+  or a key file is never reviewed at `base`, however small it is.
+  The risk list is short and legible on purpose: a reader of the
+  summary can see why the run went deep. The floor reads every
+  changed file, not only the ones the selector kept: a migration
+  or a key file is often excluded from the review, and it is
+  exactly the file that must raise the floor.
+- **The plan caps the tier.** The receiver forwards the deepest
+  depth the tenant's plan buys as `BOOP_REVIEW_MAX_DEPTH`, and the
+  runner holds its choice at that depth. A plan that buys Base
+  never runs an Apex review. The tiers and the plan mapping live in
+  the receiver's pricing ladder (`internal/store/pricing.go`).
+  An absent or unrecognized `BOOP_REVIEW_MAX_DEPTH` caps at
+  **base**, not at "no cap": a cap that could not be read must
+  tighten the review, not lift it. The receiver resolves an unknown
+  depth the same way, and the rerun path resolves the tenant's plan
+  so a rerun carries the same cap as the review it repeats.
+
+The tier is chosen in the classify sub-stage — before the
+classification, because the signals are the size of the change set
+and the paths it touches, not the PR type — and it is reported with
+the run's stats (`review_depth`), so the tier is a fact about the
+run rather than a value that vanished with the process.
+
+The tier's expert budget is 2 lenses for `base`, 4 for `plus` and 6
+for `apex`.
+
 ### Reading coverage (BOOP-308)
 
 The select stage creates a per-run read tracker. The agent tools mark
@@ -562,6 +625,7 @@ apps/runner/
 │       ├── chunking.ts             # BOOP-300 pure chunk planner (file/line budgets) + the chunk scope + coverage renderers
 │       ├── chunk_merge.ts          # BOOP-300 pure conservative merge reducer (union, worst-wins, failed chunks reported)
 │       ├── model_routing.ts        # BOOP-309 pure diff-size router (the size bands, the band match, the routing lens row)
+│       ├── review_depth.ts         # BOOP-329 pure depth picker (the size bands, the risk list, the plan cap, the expert budget)
 │       ├── repo_context.ts         # BOOP-306 AGENTS.md + repo skill loader, capped DATA block for every prompt
 │       ├── ci_artifact.ts          # BOOP-307 repo-relative CI artifact loader + untrusted prompt block
 │       ├── cochange.ts             # BOOP-323 bounded co-change edges mined from git history (advisory context)
@@ -747,6 +811,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_SELECT_MAX_LINES`                                                                                                                   | Job template (BOOP-297)                          | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_CHUNK_TIME_BUDGET_MS`                                                                                                               | Job template (BOOP-300)                          | Wall-clock budget for one chunked dispatch (default `1200000` = 20 min). The chunks run in series and each runs the whole panel; a chunk that does not fit in what is left of the budget is not started, and its files are reported as unreached in the summary's chunk-coverage block.                                                                                                                                                                                                                                                                                                                                                                                 |
 | `BOOP_CHUNK_MAX_FILES` / `BOOP_CHUNK_MAX_LINES` / `BOOP_CHUNK_MAX_CHUNKS`                                                                 | Job template (BOOP-300)                          | The chunk budgets for a large-PR review: files per chunk (default `20`), changed lines per chunk (default `800`), and chunks per run (default `6`). The chunk budget bounds the cost; the files it cannot cover are named in the summary's chunk-coverage block. Only read when the `chunking` feature flag is on.                                                                                                                                                                                                                                                                                                                                                      |
+| `BOOP_REVIEW_MAX_DEPTH`                                                                                                                   | Job template (BOOP-329)                          | The deepest review depth the tenant's plan buys (base, plus or apex), forwarded by the receiver from the pricing ladder. The runner holds its auto-selected depth at this tier. Empty or unrecognized = base, the tight end of the ladder: a cap that could not be read must tighten the review, not lift it.                                                                                                                                                                                                                                                                                                                                                           |
 | `BOOP_MODEL_ROUTING_JSON`                                                                                                                 | Job template (BOOP-309)                          | The diff-size routing bands: a JSON array of `{band, max_files, max_hunks, max_changed_lines, model}`. The bands are sorted smallest-first when the table is parsed, so the order in the JSON does not decide which model serves which diff. A band that cannot be read is dropped and logged — the survivor becomes the ceiling, so the operator has to see that the cap they wrote is not the one in effect. Forwarded by the receiver from its own optional env var of the same name; without it on the Job, turning the flag on routes nothing. Empty = no routing (the run keeps its configured model). Only read when the `diff_size_routing` feature flag is on. |
 | `BOOP_CI_ARTIFACT_PATH`                                                                                                                   | Job template (BOOP-307)                          | Repo-relative path to a CI artifact (build log, test report) the review may read. Forwarded by the receiver from its own optional env var of the same name. Injected as untrusted data; empty = no artifact. The runner never fetches a URL.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_INIT_MODE`                                                                                                                          | Job template                                     | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |

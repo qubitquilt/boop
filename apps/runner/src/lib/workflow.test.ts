@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, after as t_after } from "node:test";
 import assert from "node:assert/strict";
 
 import {
@@ -17,7 +17,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
-import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
+import { SKILL_NAMES, configureDispatchCeiling, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { renderChunkCoverage } from "./chunking.ts";
 import { pickModel } from "./agents_config.ts";
@@ -6965,4 +6965,277 @@ test("a band that names the configured model routes nowhere (BOOP-309)", async (
   // No routing, no row: the row is the record of a choice, and
   // there was no choice to record.
   assert.deepEqual(rows, []);
+});
+
+// --- BOOP-329: the review-depth tier ---------------------------------
+
+test("the classify stage picks the review depth (BOOP-329)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/app.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "base");
+  assert.equal(state.runStatsDraft.reviewDepth, "base");
+});
+
+test("an unmeasured change set gets no review depth (BOOP-329)", async () => {
+  // A tier is a decision about a change set somebody measured. A
+  // run with no diff shape and no changed paths has no
+  // measurement, and an unmeasured diff is not a small diff: it
+  // would be pinned at base and its panel cut to two lenses.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+  };
+  const deps = recordingDeps();
+  const state: any = { runStatsDraft: {} };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth, undefined);
+  assert.equal(state.runStatsDraft.reviewDepth, undefined);
+});
+
+test("an excluded risky path still raises the review depth (BOOP-329)", async () => {
+  // The risk floor reads every changed file, not only the ones the
+  // selector kept: a migration is often excluded from the review,
+  // and it is exactly the file that must raise the floor.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [
+        { path: "src/app.ts", willReview: true, reason: "review" },
+        { path: "db/migrations/0042.sql", willReview: false, reason: "unsupported_ext" },
+      ],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [{ path: "db/migrations/0042.sql", willReview: false, reason: "unsupported_ext" }],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "plus");
+  assert.match(state.reviewDepth?.reason ?? "", /risky path/);
+});
+
+test("a risky path raises the review depth (BOOP-329)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    // The plan buys the deepest tier, so the picker's choice is
+    // the one that lands.
+    reviewMaxDepth: "apex",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/auth/session.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/auth/session.ts"],
+      excludedDecisions: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "plus");
+  assert.match(state.reviewDepth?.reason ?? "", /risky path/);
+});
+
+test("the tenant's plan caps the review depth (BOOP-329)", async () => {
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "base",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 100, diffInsertions: 5000, diffDeletions: 100 },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/app.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "base");
+  assert.match(state.reviewDepth?.reason ?? "", /capped at base/);
+});
+
+test("the depth budget caps the dispatch panel (BOOP-329)", async () => {
+  // The complexity ceiling is module-level state: a ceiling left
+  // behind by another test would narrow the panel to the same two
+  // lenses, and the test would pass with the depth block deleted.
+  // Reset it, and assert the names that survive, not the count.
+  configureDispatchCeiling(null);
+  t_after(() => configureDispatchCeiling(null));
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: {},
+  };
+  const deps = recordingDeps();
+  const state: any = { reviewDepth: { depth: "base", reason: "test" } };
+  let dispatched: string[] = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness", "api-design", "readability", "test-quality"],
+      runExperts: async (names: string[]) => {
+        dispatched = names;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.deepEqual(dispatched, ["correctness", "api-design"], "the base budget keeps the first two lenses");
+});
+
+test("the depth budget never widens the panel past the quota (BOOP-329)", async () => {
+  configureDispatchCeiling(null);
+  t_after(() => configureDispatchCeiling(null));
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: {},
+  };
+  const deps = recordingDeps();
+  // The apex budget is six lenses, the tenant quota is three: the
+  // effective panel is the smaller of the two.
+  const state: any = { reviewDepth: { depth: "apex", reason: "test" } };
+  let dispatched: string[] = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness", "api-design", "readability", "test-quality", "error-handling", "regression-hunter"],
+      runExperts: async (names: string[]) => {
+        dispatched = names;
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.deepEqual(
+    dispatched,
+    ["correctness", "api-design", "readability"],
+    "the tier quota caps the panel before the depth budget runs",
+  );
+});
+
+test("a half-measured change set gets no review depth (BOOP-329)", async () => {
+  // The size must be fully measured. A half-measured change set
+  // would otherwise read as a small one, be pinned at base, and
+  // have its panel cut to two lenses.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    // The file count is known; the line counts are not.
+    runStatsDraft: { diffFiles: 2 },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/app.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth, undefined);
+});
+
+test("unknown changed paths do not narrow the panel (BOOP-329)", async () => {
+  // The risk floor raises the tier for a risky change set. When
+  // the paths are unknown, the floor cannot be evaluated, and a
+  // floor that might have raised the tier must not quietly narrow
+  // the panel.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selectionDegradedReason: "git could not diff any candidate range",
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "base");
+  assert.equal(state.reviewDepth?.panelNarrowed, false);
+  assert.match(state.reviewDepth?.reason ?? "", /risk floor did not apply/);
 });
