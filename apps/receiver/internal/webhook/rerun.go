@@ -472,6 +472,17 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// every rerun requeue has been silently
 		// broken since.
 		OpenRouterModel: h.cfg.OpenRouterModel,
+		// BOOP-309: the diff-size routing table. The rerun
+		// path builds its own Job spec, so without this the
+		// table would be missing from every rerun and the
+		// `diff_size_routing` flag would route nothing.
+		ModelRoutingJSON: h.cfg.ModelRoutingJSON,
+		// BOOP-329: the deepest review depth the tenant's plan
+		// buys. Without it the rerun Job carries an empty
+		// BOOP_REVIEW_MAX_DEPTH, and the runner reads that as no
+		// cap: a Base-plan rerun could select apex and record
+		// apex on the stats row.
+		ReviewMaxDepth: h.reviewMaxDepthForTenant(ctx, prior.TenantID),
 		// App identity forwarded onto the rerun Job so the
 		// runner's sdk.ts can build the OpenRouter client
 		// with the BoopPr HTTP-Referer / X-OpenRouter-Title /

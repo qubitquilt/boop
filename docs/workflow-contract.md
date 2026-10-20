@@ -254,7 +254,7 @@ apart. Edit both in the same commit.
   "failureModes": ["closed", "forward"],
   "preconditions": {
     "always": {
-      "subject": "No pre-condition",
+      "subject": null,
       "requires": []
     },
     "openrouter-key": {

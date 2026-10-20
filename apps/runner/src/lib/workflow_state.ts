@@ -192,11 +192,16 @@ function parseStateResponse(text: string): DurableStageState | null {
  * between two stages costs the run the stage that was in flight and
  * nothing more.
  *
- * A failed write is logged and reported as false, never thrown. The
- * review must not fail because a state write did not land — the
+ * A failed write is logged and reported, never thrown. The review
+ * must not fail because a state write did not land — the
  * status-comment mirror still carries the state, and the next stage's
- * write carries it again. The caller treats a false return as "the
- * store is not holding the state" and falls back to the comment.
+ * write carries it again.
+ *
+ * The answer is three-way: "failed" means the store is not holding
+ * the state and the caller falls back to the comment; "unconfigured"
+ * means there was no store to write to, so nothing was lost and
+ * nothing is demoted. A caller that reads it as a boolean gets it
+ * wrong: all three answers are truthy.
  */
 export async function persistDurableStageState(
   ctx: Ctx,
