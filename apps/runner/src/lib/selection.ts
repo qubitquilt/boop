@@ -75,6 +75,15 @@ export type FileDecision = {
   reason: SelectionReason;
   /** The matched glob / secret rule, when a glob decided the file. */
   detail?: string;
+  // BOOP-300: the file's added + deleted lines. The chunk planner
+  // packs files by size, and this is where it learns a file's
+  // size — the decision itself is unchanged.
+  //
+  // Optional on purpose: a decision built by hand (a fixture, a
+  // caller that never measured the file) has no size, and saying
+  // "0 lines" would let an unsized file be packed into a chunk
+  // with others. The planner reviews an unsized file on its own.
+  changedLines?: number;
 };
 
 export type SelectionOptions = {
@@ -239,7 +248,7 @@ export function selectFiles(
   const defaults = options.defaultExclude ?? DEFAULT_EXCLUDE_GLOBS;
   const maxLines = options.maxLinesPerFile ?? DEFAULT_MAX_LINES_PER_FILE;
 
-  return inputs.map((input): FileDecision => {
+  const decisions = inputs.map((input): Omit<FileDecision, "changedLines"> => {
     const p = input.path;
     // 1. Binary — cheapest and most certain; a binary diff is unusable.
     if (input.binary) {
@@ -287,6 +296,15 @@ export function selectFiles(
       return { path: p, willReview: false, reason: "too_large" };
     }
     return { path: p, willReview: true, reason: "review" };
+  });
+
+  // BOOP-300: stamp each decision with the file's diff size. The
+  // gates above do not care about it; the chunk planner does.
+  return decisions.map((decision, i) => {
+    const input = inputs[i];
+    const added = input && Number.isFinite(input.added) ? Math.max(0, input.added) : 0;
+    const deleted = input && Number.isFinite(input.deleted) ? Math.max(0, input.deleted) : 0;
+    return { ...decision, changedLines: added + deleted };
   });
 }
 

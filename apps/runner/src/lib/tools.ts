@@ -468,6 +468,7 @@ async function runGitDiff(
   range: string,
   p: string | null | undefined,
   caps: { timeoutMs: number; outputCapBytes: number },
+  scope: readonly string[] | null | undefined,
 ): Promise<{ diff: string; truncated: boolean; totalBytes: number; error: string | null; errorName: string | null }> {
   if (typeof range !== "string" || range.length === 0 || range.startsWith("-")) {
     return {
@@ -479,7 +480,25 @@ async function runGitDiff(
     };
   }
   const args: string[] = ["diff", range];
-  if (p) {
+  // BOOP-300: a chunked review scopes the diff to the chunk's
+  // files. Without the scope the model would read the whole range
+  // in every chunk, and the chunking would bound nothing.
+  const paths = scopePaths(scope, p);
+  if (paths && paths.length === 0) {
+    // The model asked for a path outside this chunk. An explicit
+    // error beats an empty diff the model reads as "no changes".
+    return {
+      diff: "",
+      truncated: false,
+      totalBytes: 0,
+      error: "path is outside this review chunk",
+      errorName: "out_of_scope",
+    };
+  }
+  if (paths && paths.length > 0) {
+    for (const path of paths) resolveInsideRepo(repoDir, path);
+    args.push("--", ...paths);
+  } else if (p) {
     resolveInsideRepo(repoDir, p);
     args.push("--", p);
   }
@@ -507,6 +526,39 @@ async function runGitDiff(
       errorName: e?.code || e?.name || "error",
     };
   }
+}
+
+/**
+ * scopePaths resolves the pathspecs a `git diff` call may use.
+ *
+ * `null` means "no scope": the call behaves exactly as it did
+ * before the chunking feature. A scope is a list of repo-relative
+ * paths; a requested path narrows it to the scope entries it
+ * overlaps.
+ *
+ * The overlap test is git's own pathspec semantics, in both
+ * directions: a scope entry "src" covers "src/a.ts" under it, and
+ * a scope entry "src/a.ts" is covered by a request for "src". A
+ * request that overlaps nothing in the scope is out of scope —
+ * the model asked for a file this chunk does not review.
+ */
+function scopePaths(
+  scope: readonly string[] | null | undefined,
+  requested: string | null | undefined,
+): string[] | null {
+  if (!Array.isArray(scope) || scope.length === 0) return null;
+  const clean = scope.filter((s) => typeof s === "string" && s.length > 0);
+  if (clean.length === 0) return null;
+  if (!requested) return [...clean];
+  const wanted = requested.replace(/\/+$/, "");
+  return clean.filter((s) => {
+    const candidate = s.replace(/\/+$/, "");
+    if (candidate === wanted) return true;
+    // The request is a directory holding the scope entry.
+    if (candidate.startsWith(`${wanted}/`)) return true;
+    // The scope entry is a directory holding the request.
+    return wanted.startsWith(`${candidate}/`);
+  });
 }
 
 type RunCommandCaps = { timeoutMs: number; outputCapBytes: number };
@@ -699,7 +751,7 @@ function editFileTool(
 export function buildAgentTools(
   ctx: Partial<Ctx> | null | undefined,
   deps: Partial<Deps> & { paths?: { repoDir: string }; execFile?: ExecFileLike; fs?: FsLike; caps?: unknown; diffRange?: string },
-  opts: { surface?: ToolSurface } = {},
+  opts: { surface?: ToolSurface; pathScope?: readonly string[] } = {},
 ): unknown[] {
   if (!toolsAvailable(ctx, deps)) {
     return [];
@@ -709,6 +761,14 @@ export function buildAgentTools(
   // deny to allow (read-only plumbing only — see
   // assertFixerGitSurface).
   const surface: ToolSurface = opts.surface ?? "review";
+  // BOOP-300: a chunked review passes the chunk's files as the
+  // scope, so the diff the model reads is the chunk's diff. Absent
+  // scope = today's behavior (the whole range). An empty scope is
+  // normalized to no scope: the diff is unscoped, and the
+  // read-coverage marking must agree with that rather than
+  // treating the empty list as "a scope with nothing in it".
+  const pathScope =
+    Array.isArray(opts.pathScope) && opts.pathScope.length > 0 ? opts.pathScope : null;
   const repoDir = deps.paths!.repoDir;
   const execFile = deps.execFile!;
   const fs = deps.fs!;
@@ -836,7 +896,7 @@ export function buildAgentTools(
             errorName: "no_range",
           };
         }
-        const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff);
+        const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff, pathScope);
         // BOOP-308: a path-scoped diff covers that file; a whole-range
         // diff covers every selected file.
         if (!out.error) {
@@ -845,7 +905,14 @@ export function buildAgentTools(
             // proof the model read the file or the rest of the range.
             if (!out.truncated) {
               if (p) markPathRead(deps.readCoverage, p, repoDir);
-              else markAllRead(deps.readCoverage);
+              // BOOP-300: a chunk-scoped diff covers the chunk's
+              // files, not every selected file. Marking them all
+              // read would claim coverage the review never had.
+              else if (pathScope) {
+                for (const scoped of pathScope) {
+                  markPathRead(deps.readCoverage, scoped, repoDir);
+                }
+              } else markAllRead(deps.readCoverage);
             }
           }
         }
