@@ -53,7 +53,14 @@ permissions:
 
 jobs:
   guard:
-    name: workflow file guards
+    # The check name is a CI contract, not documentation. It was
+    # "no GitHub-hosted runners" before the branch-filter scan joined
+    # this job, and a required status check pinned to the old string
+    # would never be satisfied under a new name. The branch protection
+    # config is not readable from this repository's token, so the name
+    # stays. The job now runs both scans; the step below says what
+    # they are.
+    name: no GitHub-hosted runners
     runs-on: boop-runner-set
     timeout-minutes: 5
     steps:

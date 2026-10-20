@@ -38,16 +38,19 @@ guard_dir_is_readable() {
   [ -d "$1" ] && [ -r "$1" ]
 }
 
-# Turn a `file:line:text` hit into a GitHub annotation.
+# Turn a `file:line:text` hit into a GitHub annotation. The matched
+# text is carried in the message so the operator can see which filter
+# it was, not only where it is.
 annotate_hits() {
   local message="$1"
   local hits="$2"
-  local hit file rest line
+  local hit file rest line text
   while IFS= read -r hit; do
     file="${hit%%:*}"
     rest="${hit#*:}"
     line="${rest%%:*}"
-    echo "::error file=${file},line=${line}::${message}"
+    text="${rest#*:}"
+    echo "::error file=${file},line=${line}::${message} (${text})"
   done <<< "${hits}"
 }
 
@@ -79,10 +82,14 @@ scan_hosted_runners() {
 
 # --- 2. A branch filter under a pull_request trigger --------------------
 #
-# The pattern walks from each `pull_request:` key to the next key at
-# the same indent level and looks for a `branches:` between them. A
-# `branches:` under a `push:` trigger is not a violation: that is how
-# an image stays main-only.
+# The rule: the `pull_request:` trigger selects on paths only. A
+# `branches:` or a `branches-ignore:` filter under it is a violation.
+# GitHub matches both against the pull request's BASE branch, so
+# either one can exclude the base a stacked pull request targets:
+# `branches: [main]` excludes every topic branch, and
+# `branches-ignore: [main]` excludes main itself. A `branches:` filter
+# under a `push:` trigger is not a violation — that is how an image
+# stays main-only.
 #
 # `grep -r` is used rather than a file list so the scan covers a
 # workflow in a subdirectory, and so it needs no `find` — the runner
@@ -118,6 +125,10 @@ scan_pull_request_branch_filter() {
     fi
     return 2
   fi
+  # The `pull_request:` anchor matches the key at two spaces with
+  # anything after the colon, so a trailing comment on the key does
+  # not make the block invisible. The block ends at the next key at
+  # the same two-space indent; a deeper line is still inside it.
   hits="$(awk '
     {
       first = index($0, ":")
@@ -126,9 +137,9 @@ scan_pull_request_branch_filter() {
       second = index(rest, ":")
       line = substr(rest, 1, second - 1)
       text = substr(rest, second + 1)
-      if (text ~ /^  pull_request:[[:space:]]*$/){ in_pr = 1; next }
+      if (text ~ /^  pull_request:/){ in_pr = 1; next }
       if (in_pr && text ~ /^  [a-zA-Z_-]+:/){ in_pr = 0 }
-      if (in_pr && text ~ /^[[:space:]]+branches:/){ print file ":" line ": " text }
+      if (in_pr && text ~ /^[[:space:]]+branches(-ignore)?:/){ print file ":" line ": " text }
     }
   ' "${list}")" || awk_status=$?
   rm -f "${list}"

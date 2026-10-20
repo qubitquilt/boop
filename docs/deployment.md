@@ -221,7 +221,12 @@ Both guards live in
 and are proven by a contract test against fixtures, so the scans are
 shown to catch a violation and not only that they run. A scan that cannot
 run is reported as a failure, so a broken scan never reads as a clean
-tree.
+tree. The rule is that a `pull_request:` trigger selects on paths only:
+a `branches:` or a `branches-ignore:` filter under it is a violation,
+because GitHub matches both against the pull request's base branch. The
+check's name is unchanged from when it only guarded hosted runners,
+because a required status check pinned to the old name would never be
+satisfied under a new one.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits

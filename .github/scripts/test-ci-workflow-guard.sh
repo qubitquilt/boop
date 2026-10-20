@@ -273,6 +273,83 @@ echo "${out}" | grep -qE "::error file=.*clean\.yaml,line=[0-9]+::a branch filte
   || fail "the annotation did not name the file and the line: ${out}"
 echo "ok: the annotation names the file and the line"
 
+# --- 15. A branches-ignore filter is a violation too -------------------
+# GitHub matches `branches-ignore` against the pull request's base
+# branch the same way it matches `branches`, so it can exclude the
+# base a stacked pull request targets. `branches-ignore: [main]`
+# excludes main itself. A guard that only knew `branches:` would let
+# either one through.
+mkdir -p "${work}/ignore/.github/workflows"
+cat > "${work}/ignore/.github/workflows/ignored.yaml" <<'YAML'
+name: ignored
+on:
+  pull_request:
+    branches-ignore: [main]
+    paths:
+      - 'apps/thing/**'
+jobs:
+  build:
+    runs-on: boop-runner-set
+    steps:
+      - run: echo hello
+YAML
+rc=0
+out="$(bash "$GUARD" "${work}/ignore/.github/workflows" 2>&1)" || rc=$?
+[ "$rc" -eq 1 ] || fail "a branches-ignore filter should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "branches-ignore" || fail "the filter was not named: ${out}"
+echo "ok: a branches-ignore filter is a violation too"
+
+# --- 16. The block ends at the next key in the same file --------------
+# The parser resets on the next key at the same two-space indent. The
+# earlier case relied on the file traversal order to reach that reset;
+# here the reset is inside one file: `pull_request:` comes first and
+# the `push:` block that follows carries a `branches:` filter, which is
+# not a violation.
+mkdir -p "${work}/reset/.github/workflows"
+cat > "${work}/reset/.github/workflows/reset.yaml" <<'YAML'
+name: reset
+on:
+  pull_request:
+    paths:
+      - 'apps/thing/**'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/thing/**'
+jobs:
+  build:
+    runs-on: boop-runner-set
+    steps:
+      - run: echo hello
+YAML
+rc=0
+out="$(bash "$GUARD" "${work}/reset/.github/workflows" 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "a push filter after a pull_request block should be clean, got ${rc}: ${out}"
+echo "ok: the block ends at the next key in the same file"
+
+# --- 17. A trailing comment on the key does not hide the block -------
+# The `pull_request:` anchor matches the key with anything after the
+# colon, so a comment on the key does not make the block invisible to
+# the scan.
+mkdir -p "${work}/comment/.github/workflows"
+cat > "${work}/comment/.github/workflows/commented.yaml" <<'YAML'
+name: commented
+on:
+  pull_request:  # the only trigger
+    branches: [main]
+    paths:
+      - 'apps/thing/**'
+jobs:
+  build:
+    runs-on: boop-runner-set
+    steps:
+      - run: echo hello
+YAML
+rc=0
+out="$(bash "$GUARD" "${work}/comment/.github/workflows" 2>&1)" || rc=$?
+[ "$rc" -eq 1 ] || fail "a filter under a commented key should exit 1, got ${rc}: ${out}"
+echo "ok: a trailing comment on the key does not hide the block"
+
 # --- 10. shellcheck ----------------------------------------------------
 # The static check runs last, so a behavioural regression is reported
 # as the behaviour it broke and not as a lint failure. A variable that
