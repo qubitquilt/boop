@@ -1155,6 +1155,10 @@ async function walkStages(
       continue;
     }
     await onStart(stage);
+    // The run's parseFailed flag is sticky: it stays set for the rest
+    // of the run. The stage's own outcome is whether THIS stage
+    // failed, so the flag is sampled before and after the stage.
+    const failedBefore = state.parseFailed === true;
     let stageOk = true;
     let stageErr: unknown;
     try {
@@ -1164,7 +1168,10 @@ async function walkStages(
       stageErr = err;
       throw err;
     } finally {
-      await onEnd(stage, stageOk, stageErr);
+      // "This stage turned the flag on" — not a snapshot of the
+      // flag, which stays on for the rest of the run.
+      const newlyFailed = state.parseFailed === true && !failedBefore;
+      await onEnd(stage, stageOk && !newlyFailed, stageErr);
     }
     if (state.parseFailed) return { parseFailed: true };
     await onPass(stage);
@@ -1193,6 +1200,11 @@ export async function runStages(
   // timing.json (materialized from this array by the
   // artifact writer) gives a per-stage wall-time breakdown.
   state.stageTiming = [];
+  // BOOP-372: a macro stage's scope is empty — the scope is what
+  // tells a sub-stage apart from a macro stage, and a macro stage
+  // has no host. A sub-stage's scope names the macro stage it lives
+  // in.
+  const stageScope = "";
   // BOOP-368 / BOOP-369: the retrigger. A retrigger that names a
   // macro stage cascades from that stage; a retrigger that names a
   // sub-stage cascades from the macro stage that hosts it, so the
@@ -1232,6 +1244,12 @@ export async function runStages(
       return { aborted: true, reason };
     },
     onStart: (stage) => {
+      // BOOP-372: the artifacts captured from here on belong to
+      // this stage, and the post carries the same scope. One post:
+      // the stage row is fire-and-forget, and two writes to the
+      // same endpoint per stage is a cost with no reader.
+      deps.artifacts?.setStage(stage.id, stageScope);
+      void postStage(stage.id, ctx, deps, { status: "running", scope: stageScope });
       state.stageTiming?.push({
         stage: stage.id,
         startedAt: new Date().toISOString(),
@@ -1244,9 +1262,13 @@ export async function runStages(
       // timeout * N stages on the critical path of every review;
       // dropping the promise keeps the waterfall non-blocking. The
       // dashboard helper absorbs its own errors (O2 on PR #198).
-      void postStage(stage.id, ctx, deps);
     },
     onEnd: (stage, ok, err) => {
+      // BOOP-372: the stage is over, so the artifacts captured from
+      // here on belong to the run, not to this stage. The summary,
+      // the run log, and the telemetry batch are uploaded after the
+      // walk, and they are run-level artifacts.
+      deps.artifacts?.setStage(null);
       const endedAt = new Date().toISOString();
       const last = state.stageTiming?.[state.stageTiming.length - 1];
       if (last && last.stage === stage.id && last.endedAt === null) {
@@ -1267,7 +1289,16 @@ export async function runStages(
           ...(err ? { error: String(err instanceof Error ? err.message : err) } : {}),
         });
       }
-      void postStage(stage.id, ctx, deps, { ended: true });
+      // BOOP-372: the stage's outcome is part of the row, so the
+      // consoles can show what happened without reading the logs.
+      // The walk hands over the stage's own outcome: a stage whose
+      // gate rejected the result never ran, and the row must not
+      // say it passed.
+      void postStage(stage.id, ctx, deps, {
+        ended: true,
+        status: ok ? "passed" : "failed",
+        scope: stageScope,
+      });
     },
     onPass: async (stage) => {
       state.passed = state.passed || [];
@@ -1289,6 +1320,7 @@ export async function runSubWorkflow(
   state: State,
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
+  const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
   // BOOP-369: a retrigger that names a sub-stage cascades from that
   // sub-stage. A retrigger that names a macro stage leaves the
   // sub-workflow's own skip alone: the macro stage re-runs, and the
@@ -1322,6 +1354,26 @@ export async function runSubWorkflow(
     // the sub-stages before it skipped: the cascade's scope is
     // accurate, and the stages before it are enrichment.
     rebuildInherited: subCascadeFrom === undefined && macroCascadeFrom !== undefined,
+    onStart: (stage) => {
+      // BOOP-372: a sub-stage's artifacts belong to that sub-stage,
+      // inside the macro stage that hosts it. The sub-stage also
+      // gets its own row, with the macro stage as its scope, so the
+      // console can draw the sub-stages under the stage that hosts
+      // them.
+      deps.artifacts?.setStage(stage.id, macroId ?? "");
+      void postStage(stage.id, ctx, deps, { status: "running", scope: macroId ?? "" });
+    },
+    onEnd: (stage, ok) => {
+      // The sub-stage is over, but the macro stage that hosts it is
+      // still running: anything it captures from here on belongs to
+      // it, not to the run.
+      deps.artifacts?.setStage(macroId ?? null, "");
+      void postStage(stage.id, ctx, deps, {
+        ended: true,
+        status: ok ? "passed" : "failed",
+        scope: macroId ?? "",
+      });
+    },
     onSkip: (stage, sub) => {
       deps.log("resume", `sub-stage ${stage.id} already passed; skipping`, {
         sub,

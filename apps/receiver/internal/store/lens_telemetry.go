@@ -37,6 +37,10 @@ type LensTelemetry struct {
 	ID               int64     `json:"id"`
 	RunID            string    `json:"run_id"`
 	Lens             string    `json:"lens"`
+	// BOOP-372: the stage the lens row belongs to. Empty means the
+	// run as a whole. The row grain is (run, lens, stage) so the
+	// spend can be read per stage and not only per run.
+	Stage            string    `json:"stage,omitempty"`
 	Model            string    `json:"model,omitempty"`
 	Provider         string    `json:"provider,omitempty"`
 	InputTokens      int64     `json:"input_tokens"`
@@ -74,11 +78,11 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 	}
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO lens_telemetry (
-			run_id, lens, model, provider,
+			run_id, lens, stage, model, provider,
 			input_tokens, output_tokens, reasoning_tokens,
 			cache_read_tokens, cache_write_tokens,
 			cost_usd, step_count, recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 	`)
 	if err != nil {
 		return fmt.Errorf("store: prepare lens tel: %w", err)
@@ -87,7 +91,7 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, r := range rows {
 		if _, err := stmt.ExecContext(ctx,
-			r.RunID, r.Lens, nullString(r.Model), nullString(r.Provider),
+			r.RunID, r.Lens, r.Stage, nullString(r.Model), nullString(r.Provider),
 			r.InputTokens, r.OutputTokens, r.ReasoningTokens,
 			r.CacheReadTokens, r.CacheWriteTokens,
 			r.CostUSD, r.StepCount, now,
@@ -106,7 +110,7 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 // page can show the dominant lens first.
 func (s *Store) ListLensTelemetry(ctx context.Context, runID string) ([]LensTelemetry, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, run_id, lens,
+		SELECT id, run_id, lens, stage,
 			COALESCE(model, ''), COALESCE(provider, ''),
 			COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
 			COALESCE(reasoning_tokens, 0), COALESCE(cache_read_tokens, 0),
@@ -127,7 +131,7 @@ func (s *Store) ListLensTelemetry(ctx context.Context, runID string) ([]LensTele
 			recAt string
 		)
 		if err := rows.Scan(
-			&lt.ID, &lt.RunID, &lt.Lens,
+			&lt.ID, &lt.RunID, &lt.Lens, &lt.Stage,
 			&lt.Model, &lt.Provider,
 			&lt.InputTokens, &lt.OutputTokens,
 			&lt.ReasoningTokens, &lt.CacheReadTokens,

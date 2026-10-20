@@ -7238,6 +7238,48 @@ test("unknown changed paths do not narrow the panel (BOOP-329)", async () => {
   assert.equal(state.reviewDepth?.depth, "base");
   assert.equal(state.reviewDepth?.panelNarrowed, false);
   assert.match(state.reviewDepth?.reason ?? "", /risk floor did not apply/);
+
+});
+test("a stage whose gate rejects the result is recorded as failed (BOOP-372)", async () => {
+  // A gate failure does not throw: withRetry returns after recording
+  // the failure. The stage's own outcome is therefore the conjunction
+  // of "the stage ran" and "the run is still healthy" — and a stage
+  // that never ran must not be recorded as passed.
+  const posted: Array<{ stage: string; status?: string }> = [];
+  const deps = recordingDeps({
+    postStage: async (
+      stage: string,
+      _ctx: unknown,
+      _deps: unknown,
+      opts: { status?: string } = {},
+    ) => {
+      posted.push({ stage, status: opts.status });
+    },
+  });
+  const gated = {
+    id: "gated",
+    statusStage: null,
+    description: "a stage whose gate never opens",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: false, reason: "the gate says no" }),
+    run: async () => {
+      throw new Error("the gated stage must not run");
+    },
+  };
+  const state: any = {};
+
+  await runSubWorkflow([gated] as never, fakeCtx, deps, {} as never, state);
+
+  const end = posted.find((p) => p.status === "failed");
+  assert.ok(end, `the gate rejection must be recorded as failed: ${JSON.stringify(posted)}`);
+  assert.ok(
+    !posted.some((p) => p.status === "passed"),
+    `a stage that never ran must not be recorded as passed: ${JSON.stringify(posted)}`,
+  );
 });
 // --- BOOP-368 / BOOP-369: the retrigger cascade -------------------------
 //

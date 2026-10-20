@@ -251,8 +251,16 @@ func parseRunStage(s string) (store.RunStatus, bool) {
 // for both started_at and ended_at.
 type stageRequest struct {
 	Stage string `json:"stage"`
-	Ended bool   `json:"ended,omitempty"`
-	Meta  string `json:"meta,omitempty"`
+	// BOOP-372: the scope, the outcome, and the attempt count. The
+	// scope is empty for a macro stage and names the macro stage
+	// for a sub-stage. The status is the stage's outcome
+	// ('running', 'passed', 'failed', 'retrying'); 'unknown' leaves
+	// the stored status alone.
+	Scope    string `json:"scope,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Attempts int    `json:"attempts,omitempty"`
+	Ended    bool   `json:"ended,omitempty"`
+	Meta     string `json:"meta,omitempty"`
 }
 
 // RecordStage handles POST /api/runs/:id/stages. The runner
@@ -296,9 +304,24 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	stage := store.RunStage{
 		RunID:     id,
+		Scope:     body.Scope,
 		Stage:     body.Stage,
 		StartedAt: now,
 	}
+	if body.Status != "" {
+		// The vocabulary is closed. A status outside it is a bad
+		// request, not a store failure: the CHECK constraint would
+		// reject it with a 500 and the runner would retry a write
+		// that can never land.
+		switch body.Status {
+		case "unknown", "running", "passed", "failed", "retrying":
+			stage.Status = body.Status
+		default:
+			http.Error(w, "status must be unknown, running, passed, failed, or retrying", http.StatusBadRequest)
+			return
+		}
+	}
+	stage.Attempts = body.Attempts
 	if body.Ended {
 		// QUB-113 / EH-003: do NOT stamp duration_ms.
 		// The previous shape set dur := int64(0) and
@@ -387,7 +410,11 @@ func (h *Handler) RecordHeartbeat(w http.ResponseWriter, r *http.Request) {
 // contribution; the aggregate telemetry row stores the
 // total.
 type lensTelemetryRequest struct {
-	Lens             string  `json:"lens"`
+	Lens string `json:"lens"`
+	// BOOP-372: the stage the row belongs to. Empty means the run
+	// as a whole, which is how a row looked before the stage scope
+	// existed.
+	Stage            string  `json:"stage,omitempty"`
 	Model            string  `json:"model,omitempty"`
 	Provider         string  `json:"provider,omitempty"`
 	InputTokens      int64   `json:"input_tokens"`
@@ -449,6 +476,7 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, store.LensTelemetry{
 			RunID:            id,
 			Lens:             l.Lens,
+			Stage:            l.Stage,
 			Model:            l.Model,
 			Provider:         l.Provider,
 			InputTokens:      l.InputTokens,

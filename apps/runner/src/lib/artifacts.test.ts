@@ -297,3 +297,36 @@ test("runtime recordSummary ignores a non-object payload", () => {
   rt.recordSummary(undefined as unknown as Record<string, unknown>);
   assert.equal(rt.indexEntries().length, 0);
 });
+
+// --- BOOP-372: the stage an artifact belongs to --------------------------
+
+test("an artifact carries the stage that produced it (BOOP-372)", async () => {
+  // The receiver links an artifact to its stage, so a stage's
+  // artifacts can be read on their own and as part of the run.
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.setStage("narrate", "sniff");
+  rt.recordPromptResponse({
+    stage: "narrate",
+    prompt: "you are",
+    response: "hi",
+    tokenUsage: { input: 1 },
+  });
+  await rt.flush();
+  const index = calls.find((c) => c.url.includes("/artifacts/index"));
+  assert.ok(index, "the artifact must be indexed");
+  const body = JSON.parse(index.body || "{}") as Record<string, unknown>;
+  assert.equal(body.stage, "narrate");
+  assert.equal(body.scope, "sniff");
+});
+
+test("an artifact captured outside a stage belongs to the run (BOOP-372)", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordDiff("x".repeat(10));
+  await rt.flush();
+  const index = calls.find((c) => c.url.includes("/artifacts/index"));
+  assert.ok(index, "the diff must be indexed");
+  const body = JSON.parse(index.body || "{}") as Record<string, unknown>;
+  assert.ok(!("stage" in body), "a run-level artifact links to no stage");
+});

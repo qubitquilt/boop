@@ -142,6 +142,12 @@ type artifactsIndexRequest struct {
 	SizeBytes int64           `json:"size_bytes"`
 	SHA256    string          `json:"sha256"`
 	Summary   json.RawMessage `json:"summary,omitempty"`
+	// BOOP-372: the stage the artifact belongs to. The scope is
+	// empty for a macro stage and names the macro stage for a
+	// sub-stage. An artifact with no stage is a run-level artifact
+	// (the diff, the summary, the run log) and links to no stage.
+	Scope string `json:"scope,omitempty"`
+	Stage string `json:"stage,omitempty"`
 }
 
 // artifactRow is the row shape recorded in the
@@ -278,14 +284,28 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := h.store.RecordArtifact(r.Context(), store.Artifact{
+	// BOOP-372: the artifact row and the link to the stage that
+	// produced it land in one transaction, so a stage's artifacts can
+	// never read back as empty because the link write failed on its
+	// own.
+	var stageLink *store.RunStageArtifact
+	if req.Stage != "" {
+		stageLink = &store.RunStageArtifact{
+			RunID: jobName,
+			Scope: req.Scope,
+			Stage: req.Stage,
+			Kind:  req.Kind,
+			S3Key: key,
+		}
+	}
+	if err := h.store.RecordArtifactForStage(r.Context(), store.Artifact{
 		RunID:     jobName,
 		Kind:      req.Kind,
 		S3Key:     key,
 		SizeBytes: req.SizeBytes,
 		SHA256:    req.SHA256,
 		Uploaded:  true,
-	}); err != nil {
+	}, stageLink); err != nil {
 		http.Error(w, "record: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

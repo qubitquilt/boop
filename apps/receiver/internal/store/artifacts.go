@@ -118,6 +118,70 @@ func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
 	return nil
 }
 
+// RecordArtifactForStage records an artifact and links it to the
+// stage that produced it, in one transaction.
+//
+// BOOP-372: the link is what makes a stage's artifacts readable as
+// the stage's. Writing the two rows separately leaves a window where
+// the artifact exists and the link does not, and a stage that did
+// produce artifacts then reads back as an empty list. One transaction
+// closes the window.
+func (s *Store) RecordArtifactForStage(ctx context.Context, a Artifact, stage *RunStageArtifact) error {
+	if stage == nil {
+		return s.RecordArtifact(ctx, a)
+	}
+	if a.RunID == "" {
+		return errors.New("store: RecordArtifactForStage: empty run_id")
+	}
+	if a.Kind == "" {
+		return errors.New("store: RecordArtifactForStage: empty kind")
+	}
+	if a.S3Key == "" {
+		return errors.New("store: RecordArtifactForStage: empty s3_key")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin artifact tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after a successful commit
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var uploadedAt sql.NullString
+	if a.Uploaded {
+		uploadedAt.String = now
+		uploadedAt.Valid = true
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO artifacts (
+			run_id, kind, s3_key,
+			size_bytes, sha256,
+			created_at, uploaded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT(run_id, kind, s3_key) DO UPDATE SET
+			size_bytes  = excluded.size_bytes,
+			sha256      = excluded.sha256,
+			uploaded_at = excluded.uploaded_at
+	`,
+		a.RunID, a.Kind, a.S3Key,
+		a.SizeBytes, a.SHA256,
+		now, uploadedAt,
+	); err != nil {
+		return fmt.Errorf("store: record artifact: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO run_stage_artifacts (run_id, scope, stage, kind, s3_key, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT(run_id, scope, stage, kind, s3_key) DO NOTHING
+	`,
+		stage.RunID, stage.Scope, stage.Stage, stage.Kind, stage.S3Key, now,
+	); err != nil {
+		return fmt.Errorf("store: link stage artifact: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit artifact: %w", err)
+	}
+	return nil
+}
+
 // ListArtifacts returns every artifact row for a
 // run, ordered by (kind, created_at). The dashboard's
 // run-detail page (BOOP-38) renders this directly.
