@@ -976,8 +976,10 @@ async function walkStages(
       stageErr = err;
       throw err;
     } finally {
-      const failedNow = state.parseFailed === true && !failedBefore;
-      await onEnd(stage, stageOk && !failedNow, stageErr);
+      // "This stage turned the flag on" — not a snapshot of the
+      // flag, which stays on for the rest of the run.
+      const newlyFailed = state.parseFailed === true && !failedBefore;
+      await onEnd(stage, stageOk && !newlyFailed, stageErr);
     }
     if (state.parseFailed) return { parseFailed: true };
     await onPass(stage);
@@ -1026,7 +1028,9 @@ export async function runStages(
     },
     onStart: (stage) => {
       // BOOP-372: the artifacts captured from here on belong to
-      // this stage, and the post carries the same scope.
+      // this stage, and the post carries the same scope. One post:
+      // the stage row is fire-and-forget, and two writes to the
+      // same endpoint per stage is a cost with no reader.
       deps.artifacts?.setStage(stage.id, stageScope);
       void postStage(stage.id, ctx, deps, { status: "running", scope: stageScope });
       state.stageTiming?.push({
@@ -1041,7 +1045,6 @@ export async function runStages(
       // timeout * N stages on the critical path of every review;
       // dropping the promise keeps the waterfall non-blocking. The
       // dashboard helper absorbs its own errors (O2 on PR #198).
-      void postStage(stage.id, ctx, deps, { status: "running" });
     },
     onEnd: (stage, ok, err) => {
       // BOOP-372: the stage is over, so the artifacts captured from
