@@ -72,15 +72,29 @@ jobs:
       # above is: the runner pod ships no YAML library. The pattern
       # walks from each `pull_request:` key to the next key at the same
       # indent level and looks for a `branches:` between them.
+      #
+      # The hits come out of awk's output, not its exit status, so the
+      # status means one thing only: whether the scan could run at all.
+      # A scan that broke must not read as a clean tree.
       - name: Fail on a branch filter under pull_request
         run: |
           set -euo pipefail
+          workflow_files="$(find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) | sort)"
+          if [ -z "${workflow_files}" ]; then
+            echo "::error::no workflow files found; the guard cannot vouch for them"
+            exit 1
+          fi
+          scan_status=0
           hits="$(awk '
             /^  pull_request:[[:space:]]*$/ { in_pr = 1; next }
             in_pr && /^  [a-zA-Z_-]+:/ { in_pr = 0 }
-            in_pr && /^[[:space:]]+branches:/ { print FILENAME ":" FNR ": " $0; found = 1 }
-            END { exit found ? 1 : 0 }
-          ' .github/workflows/*.y*ml || true)"
+            in_pr && /^[[:space:]]+branches:/ { print FILENAME ":" FNR ": " $0 }
+          ' ${workflow_files})" || scan_status=$?
+
+          if [ "${scan_status}" -ne 0 ]; then
+            echo "::error::the branch-filter scan failed (awk exit ${scan_status}); the guard cannot vouch for the workflows"
+            exit 1
+          fi
 
           if [ -n "${hits}" ]; then
             while IFS= read -r hit; do

@@ -107,12 +107,12 @@ stage of the chain.
 | `build-web-site`         | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-site` + `packages/**`)                                             | yes (on push) | builds the marketing site image; same unguarded `checks` job                                                                                                       |
 | `build-web-tenant`       | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-tenant` + `packages/**`)                                           | yes (on push) | builds the tenant console image; same unguarded `checks` job                                                                                                       |
 | `e2e`                    | `push` to `main` and `pull_request` (scoped to the three web apps, `packages/ui`, `e2e/**`, `e2e-codecept/**`)                             | no            | the CodeceptJS suite; its `codecept` job is fork-guarded, so a fork PR skips it                                                                                    |
-| `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                               | no            | calls `gh workflow run build-runner --ref main`, then `sync-image-digests`                                                                                         |
+| `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                               | no            | calls `gh workflow run build-runner.yaml --ref main`, then `sync-image-digests`                                                                                    |
 | `rebuild-runner-nightly` | `workflow_dispatch`                                                                                                                        | no            | manual run of the same chain                                                                                                                                       |
 | `sync-image-digests`     | `workflow_run` of either build, on `success`, not from a `pull_request`                                                                    | n/a           | runs after a successful non-PR build; a PR build cannot move `:stable`, so it had nothing to sync (BOOP-378)                                                       |
 | `sync-image-digests`     | `workflow_dispatch`                                                                                                                        | n/a           | manual re-run from the Actions tab                                                                                                                                 |
 | `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
-| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378)                                                                                    |
+| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378), and when a `pull_request` trigger carries a `branches:` filter (BOOP-388)         |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
 caches moved to the CI cache server (BOOP-347, see
@@ -211,7 +211,12 @@ containers cannot start on a pod runner. The sidecar shares the pod
 network, so the job keeps `localhost:5432` (HI-29 in
 `homelab-infra` owns the manifest). `ci-runner-guard` fails any
 workflow change that adds a hosted `runs-on`, so the bill cannot
-creep back in unnoticed.
+creep back in unnoticed. It has a second guard for the branch filter
+described above: a `branches:` filter under a `pull_request:` trigger
+skips every stacked pull request, and the comments in the seven
+workflows that carried one say why it is gone. The guard's own scan
+fails loudly when it cannot run, so a scan that broke never reads as a
+clean tree.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits
