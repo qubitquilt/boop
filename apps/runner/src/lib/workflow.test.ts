@@ -6975,6 +6975,7 @@ test("the classify stage picks the review depth (BOOP-329)", async () => {
     paths: { repoDir: "/work/repo" },
     diffRange: "main...head",
     featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
   };
   const deps = recordingDeps();
   const state: any = {
@@ -7029,6 +7030,7 @@ test("an excluded risky path still raises the review depth (BOOP-329)", async ()
     paths: { repoDir: "/work/repo" },
     diffRange: "main...head",
     featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
   };
   const deps = recordingDeps();
   const state: any = {
@@ -7060,6 +7062,9 @@ test("a risky path raises the review depth (BOOP-329)", async () => {
     paths: { repoDir: "/work/repo" },
     diffRange: "main...head",
     featureFlags: { review_depth: true },
+    // The plan buys the deepest tier, so the picker's choice is
+    // the one that lands.
+    reviewMaxDepth: "apex",
   };
   const deps = recordingDeps();
   const state: any = {

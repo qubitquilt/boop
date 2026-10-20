@@ -110,12 +110,13 @@ export function selectReviewDepth(signals: DepthSignals): DepthChoice {
  * plan buys. A plan that buys Base never runs an Apex review, so
  * the runner cannot spend what the plan does not include.
  *
- * An absent cap means no plan limit is known, and the chosen tier
- * stands.
+ * An absent cap means the tight end, not no cap: a cap that could
+ * not be read must tighten the review, not lift it. The receiver
+ * resolves an unknown depth the same way.
  */
 export function capDepth(depth: ReviewDepth, max: ReviewDepth | null | undefined): ReviewDepth {
-  if (!max) return depth;
-  return REVIEW_DEPTHS.indexOf(depth) <= REVIEW_DEPTHS.indexOf(max) ? depth : max;
+  const ceiling = max ?? "base";
+  return REVIEW_DEPTHS.indexOf(depth) <= REVIEW_DEPTHS.indexOf(ceiling) ? depth : ceiling;
 }
 
 /**

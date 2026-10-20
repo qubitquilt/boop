@@ -62,9 +62,6 @@ test("the plan caps the chosen depth", () => {
   assert.equal(capDepth("apex", "plus"), "plus");
   assert.equal(capDepth("base", "apex"), "base");
   assert.equal(capDepth("plus", "plus"), "plus");
-  // No cap known: the choice stands.
-  assert.equal(capDepth("apex", null), "apex");
-  assert.equal(capDepth("apex", undefined), "apex");
 });
 
 test("the risk list names the paths that deserve a deeper review", () => {
@@ -91,4 +88,36 @@ test("each tier has an expert budget, and a deeper tier allows more", () => {
   assert.equal(depthExpertBudget("apex"), DEPTH_EXPERT_BUDGET.apex);
   assert.ok(DEPTH_EXPERT_BUDGET.base < DEPTH_EXPERT_BUDGET.plus);
   assert.ok(DEPTH_EXPERT_BUDGET.plus < DEPTH_EXPERT_BUDGET.apex);
+});
+
+// --- BOOP-329 review round 3: the size bands and the cap's contract ---
+
+test("the line band binds when the files are few (BOOP-329)", () => {
+  // Two files, 400 changed lines: the file count is inside the
+  // small band, and the line count is not. The line clause is what
+  // decides.
+  const choice = selectReviewDepth({ files: 2, changedLines: 400, risky: false });
+  assert.equal(choice.depth, "plus");
+  assert.match(choice.reason, /changed lines/);
+});
+
+test("the file band binds when the lines are few (BOOP-329)", () => {
+  // 30 files, 10 changed lines: the line count is inside the small
+  // band, and the file count is not.
+  const choice = selectReviewDepth({ files: 30, changedLines: 10, risky: false });
+  assert.equal(choice.depth, "plus");
+  assert.match(choice.reason, /files/);
+});
+
+test("a change set past both bands is apex (BOOP-329)", () => {
+  const choice = selectReviewDepth({ files: 40, changedLines: 2000, risky: false });
+  assert.equal(choice.depth, "apex");
+});
+
+test("an unreadable cap tightens the review to base (BOOP-329)", () => {
+  // A cap that could not be read must tighten the review, not lift
+  // it: the receiver resolves an unknown depth the same way.
+  assert.equal(capDepth("apex", null), "base");
+  assert.equal(capDepth("apex", undefined), "base");
+  assert.equal(capDepth("plus", null), "base");
 });

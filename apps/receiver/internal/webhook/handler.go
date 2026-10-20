@@ -2055,7 +2055,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		PVCSubPath: pvcSubPath,
 		// BOOP-329: the plan's deepest review depth. Empty
 		// when the tenant could not be resolved, and then the
-		// runner applies no cap.
+		// runner applies the base tier — the tight end.
 		ReviewMaxDepth: reviewMaxDepth,
 		// BOOP-20: per-tenant PriorityClass. Empty
 		// when the tenant lookup fails (legacy single-
@@ -2409,7 +2409,9 @@ type templateVars struct {
 	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
 	// BOOP-329: the deepest review depth the tenant's plan buys,
 	// forwarded as BOOP_REVIEW_MAX_DEPTH. The runner caps its
-	// auto-selected depth with it. Empty = no cap.
+	// auto-selected depth with it. Empty = base, the tight end:
+	// a cap that could not be read must tighten the review, not
+	// lift it.
 	ReviewMaxDepth string
 	// QUB-106: model id forwarded as OPENROUTER_MODEL. Sourced
 	// from the receiver's OPENROUTER_MODEL env var. The runner

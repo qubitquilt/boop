@@ -321,8 +321,9 @@ export type Ctx = {
   // default for optional behavior.
   featureFlags?: import("./lib/flags.ts").FeatureFlags;
   // BOOP-329: the deepest review depth the tenant's plan buys.
-  // Null = no plan limit is known.
-  reviewMaxDepth?: import("./lib/review_depth.ts").ReviewDepth | null;
+  // Absent = the base tier, the tight end of the ladder: a cap
+  // that could not be read must tighten the review, not lift it.
+  reviewMaxDepth?: import("./lib/review_depth.ts").ReviewDepth;
   // BOOP-30: per-tenant config docs delivered by the
   // receiver as inline Job env vars (BOOP_PERSONA_JSON,
   // BOOP_MODELS_JSON, BOOP_DEFAULT_SKILL_SET_JSON,

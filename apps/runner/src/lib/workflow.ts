@@ -1447,16 +1447,22 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
   const range = reviewRangeCandidates(ctx)[0];
   if (!range) return;
   const draft = state.runStatsDraft ?? {};
-  const files = draft.diffFiles ?? 0;
-  const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
-  if (files === 0 && changedLines === 0) {
+  // The raw fields, not a coalesced zero: a measurement that was
+  // never taken must reach the router as "unmeasured" and be
+  // rejected there, not as a zero that fits the cheapest band.
+  const files = draft.diffFiles;
+  const insertions = draft.diffInsertions;
+  const deletions = draft.diffDeletions;
+  const changedLines =
+    insertions === undefined || deletions === undefined ? undefined : insertions + deletions;
+  if ((files ?? 0) === 0 && (changedLines ?? 0) === 0) {
     // An empty diff has no size to route on. The log line says so:
     // a measurement that failed and a diff with nothing in it are
     // the same input to the router, and an operator chasing "why
     // did nothing route" has to see which one it was.
     deps.log("clone", "the diff is empty; the model is not routed by size", {
-      files,
-      changed_lines: changedLines,
+      files: files ?? 0,
+      changed_lines: changedLines ?? 0,
     });
     return;
   }
@@ -1472,7 +1478,15 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
     return;
   }
   const decision = routeByDiffSize({ files, hunks, changedLines }, table.bands);
-  if (!decision) return;
+  if (!decision) {
+    // The size was not fully measured. The router rejects it
+    // rather than routing on a fiction.
+    deps.errlog("clone", "the diff size was not fully measured; the model is not routed by size", {
+      files: files ?? null,
+      changed_lines: changedLines ?? null,
+    });
+    return;
+  }
   if (decision.model === ctx.openrouterModel) {
     // The band names the model the run already uses. There is no
     // routing to report — the choice is the deployment's default,
@@ -1489,9 +1503,9 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
     model: decision.model,
     band: decision.band,
     reason: decision.reason,
-    files,
+    files: files ?? 0,
     hunks,
-    changedLines,
+    changedLines: changedLines ?? 0,
   };
   deps.log("clone", "model routed by diff size", {
     band: decision.band,
@@ -2389,7 +2403,7 @@ function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
   const pathsKnown = changedPaths.length > 0;
   const riskyPath = pathsKnown ? changedPaths.find((p) => isRiskyPath(p)) : undefined;
   const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
-  const depth = capDepth(choice.depth, ctx.reviewMaxDepth ?? null);
+  const depth = capDepth(choice.depth, ctx.reviewMaxDepth);
   const sizeReason = pathsKnown
     ? choice.reason
     : `${choice.reason}; the changed paths are unknown, so the risk floor did not apply`;
