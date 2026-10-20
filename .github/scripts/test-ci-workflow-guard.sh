@@ -7,7 +7,6 @@
 # to run. Each fixture is a small workflow tree, and each assertion
 # is about the exit code and what the guard says.
 set -euo pipefail
-SOURCE=".github/scripts/ci-workflow-guard.sh"
 GUARD=".github/scripts/ci-workflow-guard.sh"
 
 work=$(mktemp -d)
@@ -349,17 +348,5 @@ rc=0
 out="$(bash "$GUARD" "${work}/comment/.github/workflows" 2>&1)" || rc=$?
 [ "$rc" -eq 1 ] || fail "a filter under a commented key should exit 1, got ${rc}: ${out}"
 echo "ok: a trailing comment on the key does not hide the block"
-
-# --- 10. shellcheck ----------------------------------------------------
-# The static check runs last, so a behavioural regression is reported
-# as the behaviour it broke and not as a lint failure. A variable that
-# only existed to be read by the check we removed would otherwise
-# mask it.
-if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck "$SOURCE" "$GUARD" || { echo "shellcheck failed"; exit 1; }
-else
-  echo "shellcheck not installed; skipping static check"
-fi
-echo "ok: shellcheck is clean"
 
 echo "all ci-workflow-guard tests passed"

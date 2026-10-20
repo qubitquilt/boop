@@ -21,12 +21,16 @@ jobs:
     runs-on: boop-runner-set
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The contract tests run before the lint. A behavioural
+      # regression should be reported as the behaviour it broke and
+      # not as a lint failure about the check that would have caught
+      # it.
+      - name: contract test
+        run: bash .github/scripts/test-gh-with-retry.sh
+      - name: ci-workflow-guard contract test
+        run: bash .github/scripts/test-ci-workflow-guard.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
           shellcheck .github/scripts/gh-with-retry.sh .github/scripts/test-gh-with-retry.sh
           shellcheck .github/scripts/ci-workflow-guard.sh .github/scripts/test-ci-workflow-guard.sh
-      - name: contract test
-        run: bash .github/scripts/test-gh-with-retry.sh
-      - name: ci-workflow-guard contract test
-        run: bash .github/scripts/test-ci-workflow-guard.sh

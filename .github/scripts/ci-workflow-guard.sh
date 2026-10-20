@@ -91,6 +91,13 @@ scan_hosted_runners() {
 # under a `push:` trigger is not a violation — that is how an image
 # stays main-only.
 #
+# The scope is the `pull_request:` trigger, and that is every trigger
+# in this repository that carries a base-branch filter: `pull_request`
+# is the only one used, and `pull_request_target` — which GitHub also
+# matches against the base branch — appears in no workflow here. A
+# workflow that adopted `pull_request_target` would need this scan to
+# cover it too, and the reset below would have to change with it.
+#
 # `grep -r` is used rather than a file list so the scan covers a
 # workflow in a subdirectory, and so it needs no `find` — the runner
 # image is a slimmed Ubuntu that does not ship it.
