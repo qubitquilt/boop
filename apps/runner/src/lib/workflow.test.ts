@@ -6343,7 +6343,10 @@ test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (B
       ran.push(id);
     },
   });
-  const stages = [stage("first"), stage("second"), stage("third")];
+  // The ids are the runner's real sub-stage ids: the retrigger is
+  // resolved against the real list, so a name the runner does not
+  // know starts no cascade.
+  const stages = [stage("classify"), stage("dispatch"), stage("gather")];
   const deps = recordingDeps();
   // A prior pod passed the first two sub-stages. The retrigger names
   // the second one, so the second and the third run again and the
@@ -6351,15 +6354,15 @@ test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (B
   const state = {
     passed: [],
     inheritedPassed: [],
-    sub: { sniff: ["first", "second"] },
-    inheritedSub: { sniff: ["first", "second"] },
+    sub: { sniff: ["classify", "dispatch"] },
+    inheritedSub: { sniff: ["classify", "dispatch"] },
     _subWorkflowOf: "sniff",
   };
-  const ctx = { ...fakeCtx, retriggerStage: "second", retriggerScope: "sniff" };
+  const ctx = { ...fakeCtx, retriggerStage: "dispatch", retriggerScope: "sniff" };
 
   await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
 
-  assert.deepEqual(ran, ["second", "third"]);
+  assert.deepEqual(ran, ["dispatch", "gather"]);
 });
 
 test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-369)", async () => {
@@ -6378,20 +6381,20 @@ test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-3
       ran.push(id);
     },
   });
-  const stages = [stage("first"), stage("second"), stage("third")];
+  const stages = [stage("classify"), stage("dispatch"), stage("gather")];
   const deps = recordingDeps();
   const state = {
     passed: [],
     inheritedPassed: [],
-    sub: { sniff: ["first", "second"] },
-    inheritedSub: { sniff: ["first", "second"] },
+    sub: { sniff: ["classify", "dispatch"] },
+    inheritedSub: { sniff: ["classify", "dispatch"] },
     _subWorkflowOf: "sniff",
   };
   const ctx = { ...fakeCtx, retriggerStage: null, retriggerScope: null };
 
   await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
 
-  assert.deepEqual(ran, ["third"]);
+  assert.deepEqual(ran, ["gather"]);
 });
 
 test("a retrigger that names a stage the runner does not know changes nothing (BOOP-368)", async () => {
@@ -6410,13 +6413,13 @@ test("a retrigger that names a stage the runner does not know changes nothing (B
       ran.push(id);
     },
   });
-  const stages = [stage("first"), stage("second")];
+  const stages = [stage("classify"), stage("dispatch")];
   const deps = recordingDeps();
   const state = {
     passed: [],
     inheritedPassed: [],
-    sub: { sniff: ["first"] },
-    inheritedSub: { sniff: ["first"] },
+    sub: { sniff: ["classify"] },
+    inheritedSub: { sniff: ["classify"] },
     _subWorkflowOf: "sniff",
   };
   const ctx = { ...fakeCtx, retriggerStage: "no-such-stage", retriggerScope: "sniff" };
@@ -6425,5 +6428,40 @@ test("a retrigger that names a stage the runner does not know changes nothing (B
 
   // The unknown name starts the cascade nowhere: the walk behaves
   // as if no retrigger had been asked for.
-  assert.deepEqual(ran, ["second"]);
+  assert.deepEqual(ran, ["dispatch"]);
+});
+
+test("a retrigger whose scope the runner does not know starts no cascade (BOOP-368)", async () => {
+  // The request is resolved as a whole. An unknown scope must not
+  // escalate a sub-stage retrigger into a macro one: the cascade
+  // would move in the opposite direction from the request.
+  const ran = [];
+  const stage = (id: string) => ({
+    id,
+    statusStage: null,
+    description: id,
+    input: "",
+    output: "",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      ran.push(id);
+    },
+  });
+  const stages = [stage("classify"), stage("dispatch")];
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    inheritedPassed: [],
+    sub: { sniff: ["classify"] },
+    inheritedSub: { sniff: ["classify"] },
+    _subWorkflowOf: "sniff",
+  };
+  const ctx = { ...fakeCtx, retriggerStage: "dispatch", retriggerScope: "no-such-scope" };
+
+  await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
+
+  assert.deepEqual(ran, ["dispatch"]);
 });

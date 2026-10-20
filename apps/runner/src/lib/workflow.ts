@@ -717,24 +717,46 @@ export function statusStageFor(id: string): string | null {
 }
 
 /**
- * retriggerTarget is the stage the macro cascade starts at.
+ * ResolvedRetrigger is where a retrigger's cascade starts.
+ *
+ * `macro` is the macro stage the cascade starts at, `sub` the
+ * sub-stage inside it. Both are undefined when there is no retrigger
+ * or when the request names a stage the runner does not know.
+ */
+export type ResolvedRetrigger = {
+  macro?: string;
+  sub?: string;
+};
+
+/**
+ * resolveRetrigger works out where a retrigger's cascade starts.
  *
  * A retrigger that names a macro stage cascades from that stage. A
  * retrigger that names a sub-stage cascades from the macro stage that
  * hosts it, so the sub-workflow runs again and does its own cascade
  * inside.
  *
- * Undefined means no retrigger: the walk keeps the behavior it had.
- * A retrigger that names a stage this list does not have starts
- * nowhere — the runner owns the stage vocabulary, so a name the
- * runner does not know must not move the cascade.
+ * The request is resolved as a whole. A scope the runner does not
+ * know, or a stage name that is not in the scope's list, starts
+ * nowhere: the runner owns the stage vocabulary, and a name it does
+ * not recognize must not move the cascade. Resolving the two halves
+ * separately is how an unknown scope ended up escalating a sub-stage
+ * retrigger into a macro one.
  */
-export function retriggerTarget(ctx: Ctx, stages: readonly Stage[]): string | undefined {
+export function resolveRetrigger(ctx: Ctx): ResolvedRetrigger {
   const stage = ctx.retriggerStage;
-  if (!stage) return undefined;
+  if (!stage) return {};
   const scope = ctx.retriggerScope ?? "";
-  const target = scope || stage;
-  return stages.some((s) => s.id === target) ? target : undefined;
+  if (!scope) {
+    // A macro-stage retrigger.
+    if (!STAGES.some((s) => s.id === stage)) return {};
+    return { macro: stage };
+  }
+  // A sub-stage retrigger: the host macro stage has to exist, and
+  // the sub-stage has to be one of its sub-stages.
+  if (!STAGES.some((s) => s.id === scope)) return {};
+  if (!REVIEW_SUB_STAGES.some((s) => s.id === stage)) return {};
+  return { macro: scope, sub: stage };
 }
 
 // --- status-comment checklist --------------------------------------------
@@ -1088,7 +1110,8 @@ export async function runStages(
   // macro stage cascades from that stage; a retrigger that names a
   // sub-stage cascades from the macro stage that hosts it, so the
   // sub-workflow runs again and does its own cascade inside.
-  const macroCascadeFrom = retriggerTarget(ctx, STAGES);
+  const retrigger = resolveRetrigger(ctx);
+  const macroCascadeFrom = retrigger.macro;
   await walkStages(STAGES, ctx, deps, overrides, state, {
     skipList: async () => state.passed || [],
     inheritedList: () => state.inheritedPassed || [],
@@ -1176,13 +1199,15 @@ export async function runSubWorkflow(
   // sub-stage. A retrigger that names a macro stage leaves the
   // sub-workflow's own skip alone: the macro stage re-runs, and the
   // sub-stages it skipped stay skipped.
+  // The retrigger is resolved once: the cascade starts at the macro
+  // stage it names, and the sub-stage it names cascades inside that
+  // macro stage.
+  const retrigger = resolveRetrigger(ctx);
   const subCascadeFrom =
-    ctx.retriggerScope && ctx.retriggerScope === macroId
-      ? ctx.retriggerStage ?? undefined
-      : undefined;
+    retrigger.sub && retrigger.macro === macroId ? retrigger.sub : undefined;
   // The macro cascade is what tells the sub-workflow that the review
   // is being rebuilt from scratch rather than resumed.
-  const macroCascade = retriggerTarget(ctx, STAGES);
+  const macroCascade = retrigger.macro;
   await walkStages(stages, ctx, deps, overrides, state, {
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {

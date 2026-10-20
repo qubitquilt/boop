@@ -3763,10 +3763,19 @@ components:
     AdminRerunRequest:
       type: object
       required: [confirm, reason]
-      description: The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it.
+      description: >-
+        The confirm + reason discipline (BOOP-142). The reason is
+        load-bearing — the audit row records it. BOOP-368 / BOOP-369: the
+        retrigger names the stage to run again. `stage` is the stage id and
+        `scope` names the macro stage a sub-stage lives in (empty for a
+        macro stage). A re-run with no stage resumes; a re-run with a stage
+        re-runs that stage and every stage after it. The runner owns the
+        stage vocabulary, so a stage it does not know starts no cascade.
       properties:
         confirm: { type: boolean, description: Must be true — defense against a CSRF or a stale tab. }
         reason: { type: string }
+        stage: { type: string, description: The stage to run again. }
+        scope: { type: string, description: The macro stage a sub-stage lives in; empty for a macro stage. }
     AdminRerunResponse:
       type: object
       required: [new_run_id, prior_run_id, parent_run_id]

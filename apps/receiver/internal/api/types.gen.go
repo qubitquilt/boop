@@ -398,11 +398,17 @@ type AdminRerunConflict struct {
 // AdminRerunConflictReason defines model for AdminRerunConflict.Reason.
 type AdminRerunConflictReason string
 
-// AdminRerunRequest The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it.
+// AdminRerunRequest The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. BOOP-368 / BOOP-369: the retrigger names the stage to run again. `stage` is the stage id and `scope` names the macro stage a sub-stage lives in (empty for a macro stage). A re-run with no stage resumes; a re-run with a stage re-runs that stage and every stage after it. The runner owns the stage vocabulary, so a stage it does not know starts no cascade.
 type AdminRerunRequest struct {
 	// Confirm Must be true — defense against a CSRF or a stale tab.
 	Confirm bool   `json:"confirm"`
 	Reason  string `json:"reason"`
+
+	// Scope The macro stage a sub-stage lives in; empty for a macro stage.
+	Scope *string `json:"scope,omitempty"`
+
+	// Stage The stage to run again.
+	Stage *string `json:"stage,omitempty"`
 }
 
 // AdminRerunResponse defines model for AdminRerunResponse.
