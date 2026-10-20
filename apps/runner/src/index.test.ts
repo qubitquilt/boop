@@ -1864,14 +1864,20 @@ test("run: a durable write that does not land sends the next pod back to the com
   assert.match(String(state.failureReason), /already passed/);
 });
 
-test("run: a spent attempt reaches the durable store (BOOP-373)", async () => {
+test("run: a spent attempt reaches the durable store before the backoff (BOOP-373)", async () => {
   // The retry budget is durable: the count of the attempts a stage
   // spent has to reach the store, or a pod that dies between two
   // attempts comes back with a fresh budget.
-  const writes: string[] = [];
+  //
+  // Every write is collected, and the backoff pushes a marker into
+  // the same list, so the order is pinned: the count is written
+  // BEFORE the pod sleeps, not after it.
+  const events: string[] = [];
   const overrides = standardOverrides({
     stageMaxAttempts: 2,
-    sleep: async () => {},
+    sleep: async () => {
+      events.push("backoff");
+    },
     cloneRepo: async () => {
       throw new Error("clone failed");
     },
@@ -1886,7 +1892,10 @@ test("run: a spent attempt reaches the durable store (BOOP-373)", async () => {
             text: async () => JSON.stringify({ run_id: "x", state: [] }),
           };
         }
-        if (typeof init.body === "string") writes.push(init.body);
+        if (typeof init.body === "string") {
+          const body = JSON.parse(init.body) as { attempts?: Record<string, number> };
+          events.push(`write:${body.attempts?.fetch ?? 0}`);
+        }
         return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
       }
       if (String(url).includes("/access_tokens")) {
@@ -1898,13 +1907,38 @@ test("run: a spent attempt reaches the durable store (BOOP-373)", async () => {
 
   await assert.rejects(() => run(durableEnv, overrides), /clone failed/);
 
-  assert.ok(writes.length > 0, "the attempt count must reach the durable store");
-  const last = JSON.parse(writes[writes.length - 1]) as {
-    attempts?: Record<string, number>;
-  };
+  // The first write is the handshake's state write (no attempt
+  // spent yet). Then the first failure spends the first attempt and
+  // the write lands before the backoff.
+  assert.deepEqual(events, ["write:0", "write:1", "backoff", "write:2"]);
+});
+
+test("run: a durable store that cannot be read says the budget reset (BOOP-373)", async () => {
+  // Without the durable state the runner does not know what a stage
+  // has already spent, so every stage starts with a fresh budget.
+  // That is the pre-BOOP-373 behavior, and it has to be visible:
+  // an operator must be able to tell a budget that held from a
+  // budget that reset.
+  const overrides = standardOverrides({
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      if (String(url).includes("/stage-state")) {
+        if (method === "GET") {
+          return { ok: false, status: 503, json: async () => ({}), text: async () => "" };
+        }
+        return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+      }
+      if (String(url).includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+  const state = await run(durableEnv, overrides);
+
   assert.equal(
-    last.attempts?.fetch,
-    2,
-    `the spent attempts must be in the durable write: ${writes[writes.length - 1]}`,
+    state.retryBudgetDegraded,
+    true,
+    "the reset has to be on the record: an operator must be able to tell a budget that held from a budget that reset",
   );
 });

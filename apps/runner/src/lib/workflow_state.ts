@@ -202,26 +202,13 @@ export async function persistDurableStageState(
 }
 
 /**
- * persistRunnerStageState writes the runner's stage state to the
- * durable store.
- *
- * The runner's state carries more than the passed list — it also
- * carries the retry budget each stage has spent (BOOP-373) — so the
- * two are written together. One write, one transaction on the
- * receiver's side, one version of the truth.
+ * The durable state on the wire. The runner's own `State` spells the
+ * attempt counts `stageAttempts`, and the wire spells them `attempts`.
+ * Keeping the two apart is deliberate: a caller that passed the
+ * wrong one would typecheck and silently drop the retry budget.
  */
-export async function persistRunnerStageState(
-  ctx: Ctx,
-  deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
-  state: {
-    passed?: string[];
-    sub?: Record<string, string[]>;
-    stageAttempts?: Record<string, number>;
-  },
-): Promise<boolean> {
-  return persistDurableStageState(ctx, deps, {
-    passed: state.passed || [],
-    sub: state.sub || {},
-    attempts: state.stageAttempts || {},
-  });
-}
+export type DurableStageStateWire = {
+  passed: string[];
+  sub: Record<string, string[]>;
+  attempts: Record<string, number>;
+};

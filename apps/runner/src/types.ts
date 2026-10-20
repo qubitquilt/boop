@@ -819,6 +819,12 @@ export type State = {
   // travels with the state instead of living in the pod.
   stageAttempts?: Record<string, number>;
 
+  // BOOP-373: the durable store could not be read, so the runner
+  // does not know what a stage has already spent and every stage
+  // starts with a fresh budget. The flag is how an operator tells a
+  // budget that held from a budget that reset.
+  retryBudgetDegraded?: boolean;
+
   // Marker set by the sniff macro-stage so the sub-executor
   // knows which per-macro skip list to apply.
   _subWorkflowOf?: string;

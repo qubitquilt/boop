@@ -6266,3 +6266,77 @@ test("a stage that spent its whole budget fails closed (BOOP-373)", async () => 
   assert.ok(failed, "expected a failed status post");
   assert.match(failed.detail, /already spent its retry budget/);
 });
+
+test("a gate failure spends an attempt too (BOOP-373)", async () => {
+  // The attempt is spent whether it failed at the gate or in the
+  // run. A gate that keeps rejecting must not buy the stage a fresh
+  // budget on every pod.
+  const events: string[] = [];
+  const stage = {
+    id: "gated",
+    statusStage: null,
+    description: "a stage whose gate never opens",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: false, reason: "the gate says no" }),
+    run: async () => {
+      events.push("run");
+    },
+  };
+  const deps = recordingDeps({
+    stageMaxAttempts: 2,
+    sleep: async () => {
+      events.push("backoff");
+    },
+  });
+  const state: any = { stageAttempts: {} };
+
+  await runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, state);
+
+  // The stage never ran, and the gate failure spent the first
+  // attempt before the backoff.
+  assert.deepEqual(events, ["backoff"]);
+  assert.equal(state.stageAttempts["gated"], 2, "both attempts were spent");
+});
+
+test("a sub-stage's attempt count is keyed by the macro stage it lives in (BOOP-373)", async () => {
+  // The scope is threaded into the retry, not read off a marker: a
+  // sub-stage that ran without the marker would land its count on
+  // the macro stage's key and its own key would stay 0.
+  const events: string[] = [];
+  const stage = {
+    id: "narrate",
+    statusStage: null,
+    description: "a sub-stage",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      throw new Error("narrator failed");
+    },
+  };
+  const deps = recordingDeps({
+    stageMaxAttempts: 2,
+    sleep: async () => {
+      events.push("backoff");
+    },
+  });
+  const state: any = { stageAttempts: { "sniff/narrate": 1 }, _subWorkflowOf: "sniff" };
+
+  await assert.rejects(
+    () => runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, state),
+    /narrator failed/,
+  );
+
+  // The one attempt that was left was used, and the last attempt
+  // does not back off.
+  assert.deepEqual(events, []);
+  assert.equal(state.stageAttempts["sniff/narrate"], 2, "the count is keyed by the macro stage");
+  assert.equal(state.stageAttempts["narrate"], undefined, "the bare id is not the key");
+});

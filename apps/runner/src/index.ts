@@ -62,7 +62,7 @@ import {
 } from "./lib/github.ts";
 import {
   fetchDurableStageState,
-  persistRunnerStageState,
+  persistDurableStageState,
 } from "./lib/workflow_state.ts";
 import {
   postStatus as postDashboardStatus,
@@ -548,7 +548,15 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       });
     }
   } else {
-    log.log("state", "durable store unreachable; the status comment is the fallback");
+    // BOOP-373: without the durable state the runner does not know
+    // what a stage has already spent, so every stage starts with a
+    // fresh budget. That is the pre-BOOP-373 behavior, and it has
+    // to be visible: an operator must be able to tell a budget that
+    // held from a budget that reset.
+    log.errlog("state", "durable store unreachable; the retry budget starts fresh for this pod", {
+      run: ctx.jobName,
+    });
+    state.retryBudgetDegraded = true;
   }
 
   // stateInitialized flips once the prior state has been read from
@@ -565,7 +573,11 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     const liveCtx = deps.currentCtx();
     // The durable write comes first: it is the source of truth, and
     // a pod death must not lose a stage that already passed.
-    const written = await persistRunnerStageState(liveCtx, deps, state);
+    const written = await persistDurableStageState(liveCtx, deps, {
+      passed: state.passed || [],
+      sub: state.sub || {},
+      attempts: state.stageAttempts || {},
+    });
     if (!written) {
       // The store is not holding the state. The comment is the
       // mirror, and it becomes the source of truth: a pod that dies

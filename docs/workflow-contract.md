@@ -138,6 +138,12 @@ next pod continues from that count: it gets the attempts that are
 left, and no more. A stage that keeps retrying forever is the full
 workflow failure the budget exists to prevent.
 
+When the durable state cannot be read, the runner does not know what a
+stage has already spent, and every stage starts with a fresh budget.
+That is a degraded run, and it says so: the run records that the
+budget reset, so an operator can tell a budget that held from a budget
+that did not.
+
 The budget is per stage and per run. A retrigger starts a fresh budget
 for the stages it re-runs, because a retrigger is a new request.
 

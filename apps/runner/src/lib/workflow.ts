@@ -121,7 +121,7 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
-import { persistRunnerStageState, stageKey } from "./workflow_state.ts";
+import { persistDurableStageState, stageKey } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -935,6 +935,9 @@ type WalkStagesConfig = {
     err?: unknown,
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
+  // BOOP-373: the scope the attempt count is keyed by. Empty for a
+  // macro stage, the macro stage's id for a sub-stage.
+  scope?: string;
 };
 
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
@@ -953,6 +956,7 @@ async function walkStages(
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
+    scope = "",
   } = config;
   for (const stage of stages) {
     const passed = await skipList();
@@ -967,7 +971,7 @@ async function walkStages(
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(stage, ctx, deps, overrides, state);
+      await withRetry(stage, ctx, deps, overrides, state, scope);
     } catch (err) {
       stageOk = false;
       stageErr = err;
@@ -1003,6 +1007,9 @@ export async function runStages(
   // artifact writer) gives a per-stage wall-time breakdown.
   state.stageTiming = [];
   await walkStages(STAGES, ctx, deps, overrides, state, {
+    // BOOP-373: a macro stage's attempt count is keyed by its own
+    // id; the scope is empty.
+    scope: "",
     skipList: async () => state.passed || [],
     onSkip: async (stage, passed) => {
       const reason = `another pod already passed [${passed.join(", ")}]; refusing to duplicate the review`;
@@ -1074,6 +1081,9 @@ export async function runSubWorkflow(
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
   await walkStages(stages, ctx, deps, overrides, state, {
+    // BOOP-373: a sub-stage's attempt count is keyed by the macro
+    // stage it lives in, the same key the durable state uses.
+    scope: macroId ?? "",
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
         return [];
@@ -1107,6 +1117,11 @@ async function withRetry(
   deps: Deps,
   overrides: Overrides,
   state: State,
+  // BOOP-373: the scope the attempt count is keyed by. It is
+  // threaded in rather than read off a marker: a sub-stage that ran
+  // without the marker would otherwise land its count on the macro
+  // stage's key.
+  scope: string,
 ): Promise<void> {
   const maxAttempts =
     typeof deps.stageMaxAttempts === "number"
@@ -1128,7 +1143,6 @@ async function withRetry(
   // death between two attempts does not hand the stage a fresh
   // budget: the next pod picks the budget up where the last one left
   // it.
-  const scope = state._subWorkflowOf ?? "";
   const key = stageKey(scope, stage.id);
   const spent = state.stageAttempts?.[key] ?? 0;
   if (spent >= attempts) {
@@ -1137,7 +1151,10 @@ async function withRetry(
     // is the "full workflow failure" the budget exists to prevent.
     const reason = `${stage.id} already spent its retry budget (${spent} of ${attempts} attempts)`;
     deps.errlog("retry", reason, { stage: stage.id, spent, max: attempts });
-    await onGateFailure(stage.id, reason, state, deps);
+    // The run still ends the way a gate failure ends it, but the
+    // log line says which of the two it was: anyone grepping the
+    // "gate" channel must not pick up a budget exhaustion.
+    await onGateFailure(stage.id, reason, state, deps, "retry");
     return;
   }
   let lastGateReason: string | null = null;
@@ -1211,7 +1228,21 @@ async function spendAttempt(
 ): Promise<void> {
   state.stageAttempts = state.stageAttempts || {};
   state.stageAttempts[key] = attempt;
-  await persistRunnerStageState(ctx, deps, state);
+  const written = await persistDurableStageState(ctx, deps, {
+    passed: state.passed || [],
+    sub: state.sub || {},
+    attempts: state.stageAttempts,
+  });
+  if (!written) {
+    // The count is in this pod's memory and nowhere else. A pod
+    // that dies now hands the next one a fresh budget, so the
+    // degradation has to be on the record.
+    deps.errlog("retry", "the retry budget could not be persisted; a pod death would reset it", {
+      stage: stage.id,
+      key,
+      attempt,
+    });
+  }
 }
 
 function backoff(attempt: number, baseMs: number, capMs: number): number {
@@ -1219,8 +1250,14 @@ function backoff(attempt: number, baseMs: number, capMs: number): number {
   return Math.min(ms, capMs);
 }
 
-async function onGateFailure(stageId: string, reason: string, state: State, deps: Deps): Promise<void> {
-  deps.log("gate", `${stageId} gate failed`, { reason });
+async function onGateFailure(
+  stageId: string,
+  reason: string,
+  state: State,
+  deps: Deps,
+  kind: "gate" | "retry" = "gate",
+): Promise<void> {
+  deps.log(kind, kind === "gate" ? `${stageId} gate failed` : `${stageId} failed`, { reason });
   await deps.postStatus("failed", reason);
   state.parseFailed = true;
   state.failureReason = reason;
