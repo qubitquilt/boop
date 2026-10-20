@@ -1258,11 +1258,11 @@ type RunStage struct {
 	Stage     string    `json:"stage"`
 	StartedAt time.Time `json:"started_at"`
 
-	// Status The stage's outcome. "unknown" means the runner has not reported one.
+	// Status A stage's outcome. "unknown" means the runner has not reported one.
 	Status *RunStageStatus `json:"status,omitempty"`
 }
 
-// RunStageStatus The stage's outcome. "unknown" means the runner has not reported one.
+// RunStageStatus A stage's outcome. "unknown" means the runner has not reported one.
 type RunStageStatus string
 
 // RunStats One run's analysis-conditions row (BOOP-134), the

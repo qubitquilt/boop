@@ -981,6 +981,11 @@ export type PostStageOpts = {
   ended?: boolean;
   meta?: Record<string, unknown>;
   scope?: string;
+  // The outcome vocabulary. The spec names it `RunStageStatus`
+  // (apps/api/openapi.yaml) and the receiver enforces it; the
+  // runner does not depend on the generated client, so the union is
+  // spelled here and a new outcome is a compile error in the runner
+  // and a 400 from the receiver.
   status?: "unknown" | "running" | "passed" | "failed" | "retrying";
   attempts?: number;
 };

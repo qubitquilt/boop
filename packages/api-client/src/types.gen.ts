@@ -2688,6 +2688,11 @@ export interface components {
             parent_run?: components["schemas"]["AdminRun"];
             superseded_by?: components["schemas"]["AdminRun"];
         };
+        /**
+         * @description A stage's outcome. "unknown" means the runner has not reported one.
+         * @enum {string}
+         */
+        RunStageStatus: "unknown" | "running" | "passed" | "failed" | "retrying";
         /** @description One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent. */
         RunStage: {
             /** Format: int64 */
@@ -2696,11 +2701,7 @@ export interface components {
             /** @description The macro stage a sub-stage lives in; empty for a macro stage. */
             scope?: string;
             stage: string;
-            /**
-             * @description The stage's outcome. "unknown" means the runner has not reported one.
-             * @enum {string}
-             */
-            status?: "unknown" | "running" | "passed" | "failed" | "retrying";
+            status?: components["schemas"]["RunStageStatus"];
             /** @description The retry budget the stage has spent. */
             attempts?: number;
             /** Format: date-time */

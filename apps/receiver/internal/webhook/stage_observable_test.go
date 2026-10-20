@@ -283,7 +283,7 @@ func TestBOOP372_StageRowStoresANonTerminalOutcome(t *testing.T) {
 	res := boop372Post(t, srv, runID, "/stages", map[string]any{
 		"stage": "narrate", "status": "running",
 	})
-	if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusNoContent {
+	if res.StatusCode != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204", res.StatusCode)
 	}
 	boop372Post(t, srv, runID, "/stages", map[string]any{

@@ -3713,6 +3713,10 @@ components:
         stats: { $ref: "#/components/schemas/RunStats" }
         parent_run: { $ref: "#/components/schemas/AdminRun" }
         superseded_by: { $ref: "#/components/schemas/AdminRun" }
+    RunStageStatus:
+      type: string
+      enum: [unknown, running, passed, failed, retrying]
+      description: A stage's outcome. "unknown" means the runner has not reported one.
     RunStage:
       type: object
       required: [id, run_id, stage, started_at]
@@ -3727,9 +3731,7 @@ components:
         scope: { type: string, description: The macro stage a sub-stage lives in; empty for a macro stage. }
         stage: { type: string }
         status:
-          type: string
-          enum: [unknown, running, passed, failed, retrying]
-          description: The stage's outcome. "unknown" means the runner has not reported one.
+          $ref: "#/components/schemas/RunStageStatus"
         attempts: { type: integer, description: The retry budget the stage has spent. }
         started_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }

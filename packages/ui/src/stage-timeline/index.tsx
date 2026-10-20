@@ -45,6 +45,8 @@ export type StageTimelineArtifact = {
   size_bytes: number;
   /** The stage that produced it; empty for a run-level artifact. */
   stage?: string;
+  /** The macro stage the stage lives in; empty for a macro stage. */
+  scope?: string;
 };
 
 /** One telemetry row, as the timeline needs it. */
@@ -135,10 +137,14 @@ function artifactsFor(
   stage: StageTimelineStage,
   artifacts: StageTimelineArtifact[],
 ): StageTimelineArtifact[] {
-  // Only the artifacts the stage produced. The run-level ones (the
-  // diff, the summary, the run log) belong to the run, and showing
-  // them on every stage says each stage produced them.
-  return artifacts.filter((a) => a.stage === stage.stage);
+  // Only the artifacts the stage produced, matched on the stage AND
+  // its scope: a sub-stage shares its id with a macro stage, and
+  // matching on the id alone would give both rows the sub-stage's
+  // artifacts. The run-level ones (the diff, the summary, the run
+  // log) belong to the run, and showing them on every stage says
+  // each stage produced them.
+  const scope = stage.scope ?? "";
+  return artifacts.filter((a) => a.stage === stage.stage && (a.scope ?? "") === scope);
 }
 
 /**
@@ -167,21 +173,9 @@ export function StageTimeline({
     return <p data-testid="stage-timeline-empty">No stage rows recorded for this run.</p>;
   }
   const runStart = Date.parse(startedAt);
-  // A run that has not ended has no end to scale against. The axis
-  // then runs to the last stage's start, so a live run still shows
-  // where its stages are instead of an empty column.
-  const lastStart = stages.reduce(
-    (latest, stage) => {
-      const at = Date.parse(stage.started_at);
-      return Number.isNaN(at) ? latest : Math.max(latest, at);
-    },
-    Number.NaN,
-  );
-  const runEnd = endedAt
-    ? Date.parse(endedAt)
-    : Number.isNaN(lastStart)
-      ? Number.NaN
-      : lastStart;
+  // A run that has not ended is scaled to now, so the stage in
+  // flight has a bar instead of an empty column.
+  const runEnd = endedAt ? Date.parse(endedAt) : Date.now();
   const span = Number.isNaN(runEnd) || Number.isNaN(runStart) ? 0 : runEnd - runStart;
 
   return (
