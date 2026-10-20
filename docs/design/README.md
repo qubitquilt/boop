@@ -6,7 +6,8 @@
 
 Status: **active, and shipping.** The three surfaces were ticketed as
 BOOP-34 through BOOP-44 and the dark + lavender redesign landed
-across all of them in October 2026. `packages/ui` carries the tokens
+across all of them in October 2026. The violet + mint rebrand onto
+Tailwind v4 + shadcn/ui is landing now, under BOOP-417. `packages/ui` carries the tokens
 and the primitives; `apps/web-site`, `apps/web-tenant`, and
 `apps/web-admin` consume them. This directory is the design contract
 and the shipped apps are the implementation — where the two disagree,

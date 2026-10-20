@@ -77,6 +77,30 @@ for (const [name, url, pagePath] of SURFACES_UNDER_TEST) {
       "the body text uses Atkinson Hyperlegible",
     ]);
 
+    // A declaration the browser drops leaves no trace: the page
+    // still renders, one element just loses its fill. The primary
+    // CTA is the one element that must never be transparent.
+    if (name === "public site") {
+      await I.usePlaywrightTo("the primary CTA paints", async ({ page }) => {
+        const fill = await page
+          .locator("a.btn.btn-dark")
+          .first()
+          .evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return {
+              image: cs.backgroundImage,
+              color: cs.backgroundColor,
+            };
+          });
+        const painted =
+          fill.image !== "none" ||
+          !/rgba\(0,\s*0,\s*0,\s*0\)/.test(fill.color);
+        if (!painted) {
+          throw new Error(`the primary CTA has no fill: ${JSON.stringify(fill)}`);
+        }
+      });
+    }
+
     I.seeNoConsoleErrors();
   });
 

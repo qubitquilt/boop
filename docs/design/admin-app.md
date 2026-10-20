@@ -5,13 +5,15 @@
 > override, offboard). Implements BOOP-36, BOOP-43, BOOP-44.
 > Read-heavy by default; every write is deliberate and audited.
 >
-> **Revision 3** adopts the dark + lavender `AppShell` (234px sidebar
->
-> - main pane). The prior light chrome is gone. `AdminShell` in
->   [`apps/web-admin/src/app/_components/admin-shell.tsx`] mounts
->   `AppShell` from
->   [`packages/ui/src/app-shell/`](../../packages/ui/src/app-shell/)
->   at the root layout, with `AdminTopbar` in the main pane.
+> **Revision 4** adopts the `AppShell` (234px sidebar + main pane) on
+> the violet + mint identity, in both themes. The prior light chrome
+> is gone. `AdminShell` in
+> [`apps/web-admin/src/app/_components/admin-shell.tsx`] mounts
+> `AppShell` from
+> [`packages/ui/src/app-shell/`](../../packages/ui/src/app-shell/)
+> at the root layout, with `AdminTopbar` in the main pane. The theme
+> toggle is in the topbar; dark is the default and the choice
+> persists.
 
 ## Audience and auth
 

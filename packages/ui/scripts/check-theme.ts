@@ -172,7 +172,51 @@ for (const app of APPS) {
   }
 }
 
-// ── 4. Every palette entry is reachable ─────────────────────────────
+// ── 4. The stylesheets are well-formed ──────────────────────────────
+
+console.log("checking that the stylesheets parse cleanly…");
+
+/**
+ * A `var()` reference has to be balanced, and nothing may follow its
+ * closing paren.
+ *
+ * PostCSS is lenient — it parses `background: var(--x));` without a
+ * word, and the browser drops the whole declaration. The button loses
+ * its fill and the page still renders, so the failure is silent and
+ * only a screenshot catches it. A stray `)` after a `var()` is the
+ * signature of a bad text substitution, and this is where it gets
+ * caught instead.
+ */
+function checkVarBalance(label: string, css: string): void {
+  const pattern = /var\(--[a-z0-9-]+/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(css)) !== null) {
+    let i = match.index + match[0].length;
+    let depth = 1;
+    while (i < css.length && depth > 0) {
+      if (css[i] === "(") depth += 1;
+      else if (css[i] === ")") depth -= 1;
+      i += 1;
+    }
+    if (depth !== 0) {
+      fail(`${label}: the var() at offset ${match.index} is never closed`);
+      continue;
+    }
+    if (css[i] === ")") {
+      const line = css.slice(0, match.index).split("\n").length;
+      fail(`${label}:${line}: a stray ")" follows a var() — the declaration will be dropped`);
+    }
+  }
+}
+
+for (const app of APPS) {
+  const entry = join(repoRoot, app.dir, "src/app/globals.css");
+  if (!existsSync(entry)) continue;
+  checkVarBalance(`${app.name}/globals.css`, readFileSync(entry, "utf8"));
+}
+checkVarBalance("packages/ui/tokens.css", readFileSync(join(pkgRoot, TOKENS_CSS_PATH), "utf8"));
+
+// ── 5. Every palette entry is reachable ─────────────────────────────
 
 console.log("checking that every palette entry has a Tailwind mapping…");
 const tokensCss = readFileSync(join(pkgRoot, TOKENS_CSS_PATH), "utf8");
