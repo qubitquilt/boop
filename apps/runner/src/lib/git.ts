@@ -193,61 +193,78 @@ async function ensureLocalBaseRef(
       throw err;
     }
   };
-  try {
-    // The commit the fetch landed for the base. Without it there is
-    // nothing to point a local ref at, and the base was never
-    // fetched.
-    const target = await revParse(`refs/remotes/origin/${baseRef}`);
-    if (!target) {
-      log("clone", "base ref was not fetched; the diff may degrade", { baseRef });
-      return;
-    }
-    // The bare name already resolves to the base commit: nothing to
-    // do. The default branch is in this case, so the common path
-    // costs one rev-parse and writes nothing.
-    if ((await revParse(`${baseRef}^{commit}`)) === target) {
-      log("clone", "base ref already resolves under its bare name", { baseRef });
-      return;
-    }
-    // The base ref is the branch the working tree sits on. Moving it
-    // would desync the working tree from HEAD, so it is left alone.
-    // The runner's own `boop-review` branch is the one that reaches
-    // this: it points at the PR head, not at the base.
-    //
-    // `--symbolic-full-name HEAD` answers with the fully qualified
-    // ref — `refs/heads/<branch>` — or the literal `HEAD` when the
-    // tree is detached, so the two cases are told apart by the answer
-    // rather than by a failure. The full name matters: a short name
-    // is ambiguous when a tag carries the same name as the branch.
-    // If HEAD cannot be read at all the state is unknown, and the
-    // write is skipped: a write that lands on the wrong branch is
-    // worse than a diff that degrades.
-    let headRef: string;
-    try {
-      headRef = await git(["rev-parse", "--symbolic-full-name", "HEAD"]);
-    } catch (err) {
-      log("clone", "could not read HEAD; the diff may degrade", {
-        baseRef,
-        err: String(err instanceof Error ? err.message : err),
-      });
-      return;
-    }
-    if (headRef === `refs/heads/${baseRef}`) {
-      log("clone", "base ref is the checked-out branch; leaving it alone", {
-        baseRef,
-      });
-      return;
-    }
-    await git(["update-ref", `refs/heads/${baseRef}`, target]);
-    log("clone", "base ref resolved under its local name", { baseRef });
-  } catch (err) {
-    // Not fatal. A PR based on the default branch already resolves,
-    // and every consumer degrades exactly the way it did before this
-    // call existed. A review is never failed over a missing ref.
-    log("clone", "could not create a local base ref; the diff may degrade", {
+  const fail = (msg: string, err: unknown): void => {
+    log("clone", msg, {
       baseRef,
       err: String(err instanceof Error ? err.message : err),
     });
+  };
+
+  // The commit the fetch landed for the base. Without it there is
+  // nothing to point a local ref at.
+  let target: string | null;
+  try {
+    target = await revParse(`refs/remotes/origin/${baseRef}`);
+  } catch (err) {
+    fail("could not read the fetched base ref; the diff may degrade", err);
+    return;
+  }
+  if (!target) {
+    log("clone", "base ref was not fetched; the diff may degrade", { baseRef });
+    return;
+  }
+
+  // The bare name already resolves to the base commit: nothing to do.
+  // The default branch is in this case, so the common path costs one
+  // rev-parse and writes nothing.
+  let bare: string | null;
+  try {
+    bare = await revParse(`${baseRef}^{commit}`);
+  } catch (err) {
+    fail("could not read the base ref; the diff may degrade", err);
+    return;
+  }
+  if (bare === target) {
+    log("clone", "base ref already resolves under its bare name", { baseRef });
+    return;
+  }
+
+  // The base ref is the branch the working tree sits on. Moving it
+  // would desync the working tree from HEAD, so it is left alone. The
+  // runner's own `boop-review` branch is the one that reaches this:
+  // it points at the PR head, not at the base.
+  //
+  // `--symbolic-full-name HEAD` answers with the fully qualified ref
+  // — `refs/heads/<branch>` — or the literal `HEAD` when the tree is
+  // detached, so the two cases are told apart by the answer rather
+  // than by a failure. The full name matters: a short name is
+  // ambiguous when a tag carries the same name as the branch. If HEAD
+  // cannot be read at all the state is unknown, and the write is
+  // skipped: a write that lands on the wrong branch is worse than a
+  // diff that degrades.
+  let headRef: string;
+  try {
+    headRef = await git(["rev-parse", "--symbolic-full-name", "HEAD"]);
+  } catch (err) {
+    fail("could not read HEAD; the diff may degrade", err);
+    return;
+  }
+  if (headRef === `refs/heads/${baseRef}`) {
+    log("clone", "base ref is the checked-out branch; leaving it alone", {
+      baseRef,
+    });
+    return;
+  }
+
+  // The write itself. A failure here is not fatal: a PR based on the
+  // default branch already resolves, and every consumer degrades
+  // exactly the way it did before this helper existed. A review is
+  // never failed over a missing ref.
+  try {
+    await git(["update-ref", `refs/heads/${baseRef}`, target]);
+    log("clone", "base ref resolved under its local name", { baseRef });
+  } catch (err) {
+    fail("could not create a local base ref; the diff may degrade", err);
   }
 }
 

@@ -732,9 +732,11 @@ const BASE_SHA = "1111111111111111111111111111111111111111";
 function makeBaseRefExec(
   overrides: {
     bareResolvesTo?: string;
-    checkedOut?: string;
+    /** The fully qualified ref of the checked-out branch. */
+    checkedOutRef?: string;
     headUnreadable?: boolean;
     baseProbeFails?: boolean;
+    baseAbsent?: boolean;
   } = {},
 ) {
   const calls: Array<[string, string[], unknown?]> = [];
@@ -749,17 +751,32 @@ function makeBaseRefExec(
       }
       if (rev.startsWith("refs/remotes/origin/")) {
         if (overrides.baseProbeFails) {
-          // git itself failed, not "the ref is not there".
-          throw Object.assign(new Error("fatal: unable to read tree"), { code: 128 });
+          // A timeout, not an exit code. The old classification
+          // rethrew only a numeric code, so a fixture with a numeric
+          // one would have passed under both the old and the new
+          // code and proved nothing.
+          throw Object.assign(new Error("spawn ETIMEDOUT"), { code: "ETIMEDOUT" });
+        }
+        if (overrides.baseAbsent) {
+          // The ref is not there: `rev-parse --verify` exits 1.
+          throw Object.assign(new Error("fatal: ambiguous argument"), { code: 1 });
         }
         return { stdout: BASE_SHA, stderr: "" };
       }
       if (rev === "HEAD") {
-        // `rev-parse --symbolic-full-name HEAD`
+        // `rev-parse --symbolic-full-name HEAD` answers with the
+        // fully qualified ref; `--abbrev-ref HEAD` with the short
+        // name. The two are answered differently on purpose: a
+        // fixture that answered both the same way could not tell a
+        // revert of one to the other.
         if (overrides.headUnreadable) {
           throw new Error("fatal: not a git repository");
         }
-        return { stdout: overrides.checkedOut ?? "HEAD", stderr: "" };
+        const full = overrides.checkedOutRef ?? "HEAD";
+        if (a[1] === "--abbrev-ref") {
+          return { stdout: full.replace(/^refs\/heads\//, ""), stderr: "" };
+        }
+        return { stdout: full, stderr: "" };
       }
       if (overrides.bareResolvesTo) {
         return { stdout: overrides.bareResolvesTo, stderr: "" };
@@ -839,7 +856,7 @@ test("cloneRepo leaves the base ref alone when it is the checked-out branch (BOO
   // short-circuit and the checked-out check has to.
   const execFile = makeBaseRefExec({
     bareResolvesTo: "2222222222222222222222222222222222222222",
-    checkedOut: "refs/heads/boop-review",
+    checkedOutRef: "refs/heads/boop-review",
   });
   const deps = makeDeps({ execFile });
   const ctx = makeCtx({ prBaseRef: "boop-review" });
@@ -891,8 +908,40 @@ test("cloneRepo names the real cause when the base probe fails (BOOP-385)", asyn
     `the probe did not fail, so that message must not appear: ${JSON.stringify(logs)}`,
   );
   assert.ok(
-    logs.some((l) => l.stage === "clone" && /could not create a local base ref/.test(l.msg)),
-    `expected a "could not create a local base ref" log line, got ${JSON.stringify(logs)}`,
+    logs.some(
+      (l) => l.stage === "clone" && /could not read the fetched base ref/.test(l.msg),
+    ),
+    `expected a "could not read the fetched base ref" log line, got ${JSON.stringify(logs)}`,
+  );
+  // No write was attempted, so the message must not claim one was.
+  assert.ok(
+    !logs.some((l) => /could not create a local base ref/.test(l.msg)),
+    `no write was attempted, so that message must not appear: ${JSON.stringify(logs)}`,
+  );
+});
+
+test("cloneRepo says so when the base ref was never fetched (BOOP-385)", async () => {
+  // The ref is simply not there: exit code 1 from `rev-parse
+  // --verify`. That is a different fact from a failure, and the log
+  // has to tell them apart.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const execFile = makeBaseRefExec({ baseAbsent: true });
+  const deps = makeDeps({
+    execFile,
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
+  const ctx = makeCtx({ prBaseRef: "topic" });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.ok(
+    logs.some(
+      (l) => l.stage === "clone" && /base ref was not fetched/.test(l.msg),
+    ),
+    `expected a "base ref was not fetched" log line, got ${JSON.stringify(logs)}`,
+  );
+  assert.equal(
+    execFile.calls.filter((c) => c[1][0] === "update-ref").length,
+    0,
+    "expected no `git update-ref` when the base was never fetched",
   );
 });
 
@@ -901,7 +950,7 @@ test("cloneRepo points a local ref at the fetched base commit on the tenant-PVC 
   // on purpose, so it needs the write too. The working tree sits on
   // the runner's own `boop-review` branch, which is not the base, so
   // the write goes ahead.
-  const execFile = makeBaseRefExec({ checkedOut: "refs/heads/boop-review" });
+  const execFile = makeBaseRefExec({ checkedOutRef: "refs/heads/boop-review" });
   const deps = makeDeps({ execFile });
   const ctx = makeCtx({
     prBaseRef: "topic",
@@ -941,7 +990,7 @@ test("cloneRepo leaves the base ref alone on the tenant-PVC path when it is the 
   // rather than to the base, and the branch is checked out.
   const execFile = makeBaseRefExec({
     bareResolvesTo: "2222222222222222222222222222222222222222",
-    checkedOut: "refs/heads/boop-review",
+    checkedOutRef: "refs/heads/boop-review",
   });
   const deps = makeDeps({ execFile });
   const ctx = makeCtx({

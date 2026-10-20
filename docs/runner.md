@@ -951,20 +951,25 @@ those consumers at once.
 
 The helper skips the write in three cases, and each is logged. When
 the bare name already resolves to the fetched base commit — the default
-branch does — there is nothing to do. When the base ref is the branch
+branch does — there is nothing to do, and the log says "base ref
+already resolves under its bare name". When the base ref is the branch
 the working tree sits on, moving it would desync the working tree from
-HEAD, so it is left alone; the runner's own `boop-review` branch is the
-one that reaches this on the tenant-PVC path, because it points at the
-PR head rather than at the base. And when HEAD cannot be read at all
-the state is unknown, so the write is skipped: a write that lands on
-the wrong branch is worse than a diff that degrades.
+HEAD, so it is left alone, and the log says "base ref is the
+checked-out branch"; the runner's own `boop-review` branch is the one
+that reaches this on the tenant-PVC path, because it points at the PR
+head rather than at the base. And when HEAD cannot be read at all the
+state is unknown, so the write is skipped and the log says "could not
+read HEAD": a write that lands on the wrong branch is worse than a
+diff that degrades.
 
-The log line names the cause it established, not one it assumed. "the
-base ref was not fetched" means the ref was absent, and only git's
-exit code 1 means that; a git failure, a timeout or a spawn error
-while looking for it is reported as a failure, because that line is
-the only signal the run gives that the diff may be wrong. A failure to
-create the ref is logged and does not fail the review.
+Each failure names the cause it established, not one it assumed, and
+no two of them share a line. "base ref was not fetched" means the ref
+was absent, and only git's exit code 1 means that. A git failure, a
+timeout or a spawn error while looking for it is "could not read the
+fetched base ref". A failure on the write itself is "could not create
+a local base ref" — and only that line claims a write was attempted.
+These lines are the only signal the run gives that the diff may be
+wrong, and none of them fails the review.
 
 **BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the
