@@ -929,7 +929,7 @@ No persistence; the token lives for the lifetime of the pod.
 git clone --depth 200 --no-single-branch https://x-access-token:${token}@github.com/${owner}/${repo}.git /work/repo
 git fetch --depth 200 origin ${baseRef} ${headSHA}
 git checkout ${headSHA}
-git branch -f ${baseRef} refs/remotes/origin/${baseRef}
+git update-ref refs/heads/${baseRef} refs/remotes/origin/${baseRef}
 ```
 
 Shallow clone (200 commits, all branches), then a deep-enough fetch of the
@@ -946,13 +946,17 @@ remote-tracking namespace alone, so for a PR based on any other branch
 `ambiguous argument`, the file selector read no diff, the classifier got
 no file list and fell back to the tier-default panel, and the checkpoint
 could not compute a merge base, so no re-review ever narrowed. The last
-command points a local branch at the fetched base commit, which fixes all
-of those consumers at once. It runs after the checkout, so HEAD is
-detached and moving a local branch is safe; `git branch -f` refuses to
-move the branch that is checked out, so a PR whose base branch carries
-the same name as the runner's own `boop-review` branch cannot desync the
-working tree. A failure to create the ref is logged and does not fail the
-review — a PR based on the default branch already resolves.
+command points a local ref at the fetched base commit, which fixes all of
+those consumers at once.
+
+The helper skips the write in two cases, and both are silent. When the
+bare name already resolves to the fetched base commit — the default
+branch does — there is nothing to do. When the base ref is the branch the
+working tree sits on, moving it would desync the working tree from HEAD,
+so it is left alone; the runner's own `boop-review` branch is the one
+that reaches this on the tenant-PVC path, because it points at the PR
+head rather than at the base. A failure to create the ref is logged and
+does not fail the review.
 
 **BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the

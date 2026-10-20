@@ -151,14 +151,16 @@ export const REVIEW_CLONE_DEPTH = 200;
  * panel instead of a panel tailored to the PR, and the checkpoint
  * cannot compute a merge base, so no re-review ever narrows.
  *
- * Pointing a local branch at the fetched base commit fixes every one
- * of those consumers at once, and changes no string that appears in a
+ * Pointing a local ref at the fetched base commit fixes every one of
+ * those consumers at once, and changes no string that appears in a
  * review prompt or a checkpoint marker.
  *
- * `git branch -f` rather than `git update-ref`: it refuses to move
- * the branch that is checked out, so a PR whose base branch carries
- * the same name as the runner's own `boop-review` branch cannot
- * desync the working tree from HEAD.
+ * `git update-ref` rather than `git branch -f`: `branch -f` refuses
+ * to move the branch that is checked out, and it refuses a name that
+ * is a path prefix of an existing local branch (`feature` when
+ * `feature/x` exists), and either refusal leaves the degradation in
+ * place. `update-ref` writes exactly the ref it is given, so the two
+ * cases the caller has to avoid are checked here instead.
  */
 async function ensureLocalBaseRef(
   repoDir: string,
@@ -167,12 +169,55 @@ async function ensureLocalBaseRef(
   execFile: ExecFileLike,
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
 ): Promise<void> {
+  const git = async (args: string[]): Promise<string> => {
+    const { stdout } = await execFile("git", args, {
+      env: gitEnv,
+      cwd: repoDir,
+      timeout: 10_000,
+    });
+    return String(stdout ?? "").trim();
+  };
+  // A ref that does not exist is not an error here: `rev-parse
+  // --verify` exits non-zero, and "it does not exist" is the answer.
+  const revParse = async (rev: string): Promise<string | null> => {
+    try {
+      return await git(["rev-parse", "--verify", "--quiet", rev]);
+    } catch {
+      return null;
+    }
+  };
   try {
-    await execFile(
-      "git",
-      ["branch", "-f", baseRef, `refs/remotes/origin/${baseRef}`],
-      { env: gitEnv, cwd: repoDir, timeout: 10_000 },
-    );
+    // The commit the fetch landed for the base. Without it there is
+    // nothing to point a local ref at, and the base was never
+    // fetched.
+    const target = await revParse(`refs/remotes/origin/${baseRef}`);
+    if (!target) {
+      log("clone", "base ref was not fetched; the diff may degrade", { baseRef });
+      return;
+    }
+    // The bare name already resolves to the base commit: nothing to
+    // do. The default branch is in this case, so the common path
+    // costs one rev-parse and writes nothing.
+    if ((await revParse(`${baseRef}^{commit}`)) === target) {
+      return;
+    }
+    // The base ref is the branch the working tree sits on. Moving it
+    // would desync the working tree from HEAD, so it is left alone.
+    // The runner's own `boop-review` branch is the one that reaches
+    // this: it points at the PR head, not at the base.
+    try {
+      const checkedOut = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+      if (checkedOut === baseRef) {
+        log("clone", "base ref is the checked-out branch; leaving it alone", {
+          baseRef,
+        });
+        return;
+      }
+    } catch {
+      // Detached HEAD: nothing is checked out, so nothing can be
+      // desynced.
+    }
+    await git(["update-ref", `refs/heads/${baseRef}`, target]);
     log("clone", "base ref resolved under its local name", { baseRef });
   } catch (err) {
     // Not fatal. A PR based on the default branch already resolves,
@@ -192,6 +237,12 @@ type CloneRepoDeps = {
   cleanup: CleanupRegistry;
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   postStatus?: (stage: string) => Promise<void>;
+  /**
+   * Where to clone from. Defaults to the PR's GitHub repository.
+   * The seam exists so a test can point the real clone at a local
+   * bare origin and exercise this path end to end.
+   */
+  repoUrl?: string;
 };
 
 export async function cloneRepo(
@@ -214,6 +265,7 @@ export async function cloneRepo(
 
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   const headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
+  const repoUrl = deps.repoUrl ?? `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`;
 
   // BOOP-15: tenant-PVC checkout. When the receiver has
   // provisioned a per-tenant PVC (BOOP-14), the .git/
@@ -231,7 +283,7 @@ export async function cloneRepo(
       mount: ctx.repoMountPath,
       dir: paths.repoDir,
     });
-    await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+    await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, repoUrl, gitEnv, execFile, log);
     if (postStatus) {
       await postStatus("clone");
     }
@@ -249,7 +301,7 @@ export async function cloneRepo(
       // See REVIEW_CLONE_DEPTH for the measurements behind 200.
       "--depth", String(REVIEW_CLONE_DEPTH),
       "--no-single-branch",
-      `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+      repoUrl,
       paths.repoDir,
     ],
     { env: gitEnv, timeout: 5 * 60 * 1000 },
@@ -713,6 +765,7 @@ async function tenantPVCFetchAndCheckout(
   ctx: Ctx,
   baseRef: string,
   headSha: string,
+  repoUrl: string,
   gitEnv: NodeJS.ProcessEnv,
   execFile: ExecFileLike,
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
@@ -743,7 +796,7 @@ async function tenantPVCFetchAndCheckout(
         "-c", "protocol.version=2",
         "clone",
         "--no-checkout",
-        `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+        repoUrl,
         repoDir,
       ],
       { env: gitEnv, timeout: 5 * 60 * 1000 },
@@ -783,7 +836,7 @@ async function tenantPVCFetchAndCheckout(
       "remote",
       "set-url",
       "origin",
-      `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+      repoUrl,
     ],
     { env: gitEnv, cwd: repoDir, timeout: 30_000 },
   );

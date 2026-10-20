@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -14,6 +15,7 @@ import {
   reviewDelta,
   REVIEW_CLONE_DEPTH,
 } from "./git.ts";
+import type { ExecFileLike } from "../types.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -140,9 +142,8 @@ test("cloneRepo runs clone, lfs install, fetch, and checkout (BOOP-7: scoped pul
   assert.ok(op(2).includes("fetch"));
   assert.ok(op(3).includes("checkout"));
   // BOOP-385: the local base ref lands after the checkout, which
-  // detached HEAD, so moving a local branch is safe.
-  assert.ok(op(4).includes("branch"));
-  assert.ok(op(4).includes("-f"));
+  // detached HEAD, so moving a local ref is safe there.
+  assert.ok(op(4).includes("rev-parse"));
 });
 
 test("cloneRepo uses `git fetch origin -- <refs>` (positional refs after `--`)", async () => {
@@ -600,10 +601,11 @@ test("cloneRepo takes the cached path when ctx.tenantRepo is set", async () => {
     "0123456789abcdef0123456789abcdef01234567",
   ]);
   // BOOP-385: the refspec above keeps the base in the
-  // remote-tracking namespace, so a local branch has to point at
-  // it for the bare base name to resolve.
+  // remote-tracking namespace, so a local ref has to point at it for
+  // the bare base name to resolve.
   assert.deepEqual(op(4), [
-    "branch", "-f", "main", "refs/remotes/origin/main",
+    "rev-parse", "--verify", "--quiet",
+    "refs/remotes/origin/main",
   ]);
 });
 
@@ -652,7 +654,8 @@ test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
   assert.deepEqual(calls[2][1], ["lfs", "install", "--local"]);
   // Index 3 is the local base ref (BOOP-385).
   assert.deepEqual(calls[3][1], [
-    "branch", "-f", "main", "refs/remotes/origin/main",
+    "rev-parse", "--verify", "--quiet",
+    "refs/remotes/origin/main",
   ]);
 });
 
@@ -714,27 +717,104 @@ test("cloneRepo uses cwd locked to repoDir for the cached branch", async () => {
 
 // --- BOOP-385: a stacked PR's base ref must resolve under its bare name
 
-test("cloneRepo points a local branch at the fetched base ref (BOOP-385)", async () => {
+// The commit the fake git reports for the fetched base.
+const BASE_SHA = "1111111111111111111111111111111111111111";
+
+// A fake git that answers the calls `ensureLocalBaseRef` makes the way
+// a real one does for a stacked PR: the fetched base resolves, the
+// bare name does not, and HEAD is detached.
+function makeBaseRefExec(overrides: { bareResolvesTo?: string; checkedOut?: string } = {}) {
+  const calls: Array<[string, string[], unknown?]> = [];
+  const fn = async (bin: string, args: string[], opts?: unknown) => {
+    calls.push([bin, args, opts]);
+    const a = args;
+    if (a[0] === "rev-parse") {
+      const rev = a[a.length - 1]!;
+      if (rev.startsWith("refs/remotes/origin/")) {
+        return { stdout: BASE_SHA, stderr: "" };
+      }
+      if (overrides.bareResolvesTo) {
+        return { stdout: overrides.bareResolvesTo, stderr: "" };
+      }
+      // The bare name does not resolve yet.
+      throw new Error("fatal: ambiguous argument");
+    }
+    if (a[0] === "symbolic-ref") {
+      if (overrides.checkedOut) {
+        return { stdout: overrides.checkedOut, stderr: "" };
+      }
+      // Detached HEAD.
+      throw new Error("fatal: ref HEAD is not a symbolic ref");
+    }
+    return { stdout: "", stderr: "" };
+  };
+  fn.calls = calls;
+  return fn;
+}
+
+test("cloneRepo points a local ref at the fetched base commit (BOOP-385)", async () => {
   // A PR based on a topic branch — every stacked PR — needs the bare
   // base name to resolve, because every diff and merge-base in the
   // pipeline names it bare. The clone writes the base into the
-  // remote-tracking namespace only, so a local branch has to point at
-  // it.
-  const deps = makeDeps();
+  // remote-tracking namespace only, so a local ref has to point at
+  // the same commit.
+  const execFile = makeBaseRefExec();
+  const deps = makeDeps({ execFile });
   const ctx = makeCtx({ prBaseRef: "wave-b/durable-state" });
   await cloneRepo(ctx.installationToken, ctx, deps);
-  const branchCall = deps.execFile.calls.find((c) => (c[1] as string[])[0] === "branch");
-  assert.ok(branchCall, "expected a `git branch` call");
-  assert.deepEqual(branchCall[1], [
-    "branch",
-    "-f",
-    "wave-b/durable-state",
-    "refs/remotes/origin/wave-b/durable-state",
+  const updateRef = execFile.calls.find((c) => c[1][0] === "update-ref");
+  assert.ok(updateRef, "expected a `git update-ref` call");
+  assert.deepEqual(updateRef[1], [
+    "update-ref",
+    "refs/heads/wave-b/durable-state",
+    BASE_SHA,
   ]);
   // It runs inside the repo, with the clone's env, so the credential
   // config and HOME stay wired.
-  assert.equal((branchCall[2] as { cwd?: string }).cwd, PATHS.repoDir);
-  assert.equal((branchCall[2] as { env: Record<string, string> }).env.GIT_CONFIG_GLOBAL, PATHS.gitconfig);
+  assert.equal((updateRef[2] as { cwd?: string }).cwd, PATHS.repoDir);
+  assert.equal(
+    (updateRef[2] as { env: Record<string, string> }).env.GIT_CONFIG_GLOBAL,
+    PATHS.gitconfig,
+  );
+});
+
+test("cloneRepo leaves the base ref alone when the bare name already resolves (BOOP-385)", async () => {
+  // The default branch resolves on its own: `git clone` creates a
+  // local branch for it. Writing one would be a no-op at best, and on
+  // the empty-PVC path it would fail, because the working tree sits
+  // on that branch.
+  const execFile = makeBaseRefExec({ bareResolvesTo: BASE_SHA });
+  const deps = makeDeps({ execFile });
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.equal(
+    execFile.calls.filter((c) => c[1][0] === "update-ref").length,
+    0,
+    "expected no `git update-ref` when the bare name already resolves",
+  );
+});
+
+test("cloneRepo leaves the base ref alone when it is the checked-out branch (BOOP-385)", async () => {
+  // The runner's own `boop-review` branch is checked out on the
+  // tenant-PVC path, and on the empty-PVC fallback the working tree
+  // sits on the clone's default branch. Moving either would desync
+  // the working tree from HEAD.
+  //
+  // The bare name resolves here, but to a different commit — the PR
+  // head, not the base — so the "already resolves" check does not
+  // short-circuit and the checked-out check has to.
+  const execFile = makeBaseRefExec({
+    bareResolvesTo: "2222222222222222222222222222222222222222",
+    checkedOut: "boop-review",
+  });
+  const deps = makeDeps({ execFile });
+  const ctx = makeCtx({ prBaseRef: "boop-review" });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.equal(
+    execFile.calls.filter((c) => c[1][0] === "update-ref").length,
+    0,
+    "expected no `git update-ref` for the checked-out branch",
+  );
 });
 
 test("cloneRepo survives a failure to create the local base ref (BOOP-385)", async () => {
@@ -742,22 +822,20 @@ test("cloneRepo survives a failure to create the local base ref (BOOP-385)", asy
   // default branch already resolves, and a review must never fail
   // over a missing local ref.
   const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const baseRefExec = makeBaseRefExec();
+  const failingExec = async (bin: string, args: string[], opts?: unknown) => {
+    if (args[0] === "update-ref") {
+      baseRefExec.calls.push([bin, args, opts]);
+      throw new Error("fatal: cannot lock ref 'refs/heads/topic'");
+    }
+    return baseRefExec(bin, args, opts);
+  };
+  failingExec.calls = baseRefExec.calls;
   const deps = makeDeps({
+    execFile: failingExec,
     log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
   });
-  const ctx = makeCtx();
-  const origExec = deps.execFile;
-  let callIdx = 0;
-  const failingBranchExec = async (...args) => {
-    const i = callIdx++;
-    if (i === 4) {
-      origExec.calls.push(args);
-      throw new Error("fatal: cannot force update the branch 'main' that is checked out");
-    }
-    return origExec(...args);
-  };
-  failingBranchExec.calls = origExec.calls;
-  deps.execFile = failingBranchExec;
+  const ctx = makeCtx({ prBaseRef: "topic" });
   // Must NOT throw.
   await cloneRepo(ctx.installationToken, ctx, deps);
   assert.ok(
@@ -767,7 +845,10 @@ test("cloneRepo survives a failure to create the local base ref (BOOP-385)", asy
     `expected a "could not create a local base ref" log line, got ${JSON.stringify(logs)}`,
   );
   // The clone still got as far as the LFS diff enumeration.
-  assert.equal(deps.execFile.calls.length, 6);
+  assert.ok(
+    baseRefExec.calls.some((c) => c[1][0] === "diff"),
+    "expected the LFS diff enumeration to still run",
+  );
 });
 
 // A repo whose base branch is not the default branch, cloned the way
@@ -813,59 +894,42 @@ function stackedBaseRepo() {
   g("add", ".");
   g("commit", "-qm", "pr work");
   const head = g("rev-parse", "HEAD");
+  const baseTip = g("rev-parse", "topic");
   g("checkout", "-q", "main");
   g("push", "-q", origin, "main", "topic", "pr-branch");
-  return { root, origin, head };
+  return { root, origin, head, baseTip };
 }
 
-test("a stacked PR's base ref resolves under its bare name after the clone sequence (BOOP-385)", async (t) => {
-  const { root, origin, head } = stackedBaseRepo();
+test("a stacked PR's base ref resolves under its bare name after the real clone (BOOP-385)", async (t) => {
+  const { root, origin, head, baseTip } = stackedBaseRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const cloneDir = join(root, "clone");
+  const repoDir = join(root, "clone");
   const c = (...args: string[]): string =>
-    execFileSync("git", args, {
-      cwd: cloneDir,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "t",
-        GIT_AUTHOR_EMAIL: "t@example.com",
-        GIT_COMMITTER_NAME: "t",
-        GIT_COMMITTER_EMAIL: "t@example.com",
-      },
-    }).trim();
+    execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }).trim();
 
-  // The runner's clone sequence, verbatim.
-  execFileSync("git", [
-    "-c", "protocol.version=2",
-    "clone",
-    "--depth", String(REVIEW_CLONE_DEPTH),
-    "--no-single-branch",
-    `file://${origin}`,
-    cloneDir,
-  ]);
-  c("fetch", "--depth", "200", "origin", "--", "topic", head);
-  c("checkout", head);
+  // The real `cloneRepo`, against a local bare origin. The `repoUrl`
+  // seam is what makes this possible: without it the clone would
+  // reach for github.com.
+  const deps = {
+    fs: fsPromises,
+    execFile: execFileAsync as unknown as ExecFileLike,
+    paths: { repoDir, netrc: join(root, "netrc"), gitconfig: join(root, "gitconfig") },
+    cleanup: createCleanupRegistry({ errlog: () => {} }),
+    log: () => {},
+    repoUrl: `file://${origin}`,
+  };
+  const ctx = { ...makeCtx(), prBaseRef: "topic", prHeadSha: head, home: root };
+  await cloneRepo(ctx.installationToken, ctx, deps);
 
-  // The bug this pins: `git clone` creates a local branch only for
-  // the remote's default branch, and the fetch above writes the base
-  // into the remote-tracking namespace only. A bare name resolves
-  // against `refs/heads/` first, so every diff and merge-base against
-  // a stacked PR's base failed with "ambiguous argument".
-  assert.throws(
-    () => c("diff", "--name-only", "topic...HEAD"),
-    /ambiguous argument|unknown revision/,
-    "the bare base name must not resolve before the local ref exists",
-  );
-
-  // The fix: point a local branch at the fetched base commit.
-  c("branch", "-f", "topic", "refs/remotes/origin/topic");
-
-  // Now the bare name resolves, and the range means what the pipeline
-  // needs it to mean: the change this PR made.
+  // The bare base name now resolves, and the range means what the
+  // pipeline needs it to mean: the change this PR made.
   assert.equal(c("diff", "--name-only", "topic...HEAD"), "f.txt");
-  assert.match(c("merge-base", "topic", head), /^[0-9a-f]{40}$/);
+  // The merge base is the base branch's tip, not some other commit.
+  assert.equal(c("merge-base", "topic", head), baseTip);
+  // And the local ref points at exactly the fetched base commit.
+  assert.equal(c("rev-parse", "topic"), baseTip);
 });
+
 
 // --- BOOP-302: range-diff over synthetic squash commits ----------------
 
