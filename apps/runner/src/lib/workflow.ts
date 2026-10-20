@@ -2457,27 +2457,32 @@ deps.log("dispatch", "picked experts", { names });
     await dispatchChunked(names, ctx, deps, run, shared, chunkPlan, state);
     return;
   }
-  if (
-    chunking &&
-    state.selectionDegradedReason &&
-    exceedsChunkBudget(state.runStatsDraft, chunkOptions)
-  ) {
-    // The change set was big enough to need chunks, and the
-    // selector did not run, so there was nothing to pack. The
-    // summary says so: a review that did not chunk must not read
-    // like one that did.
+  if (chunking && state.selectionDegradedReason) {
+    // The selector did not run, so there was nothing to pack and
+    // the change set was not chunked. The summary says so: a
+    // review that did not chunk must not read like one that did.
+    const budget = chunkBudgetState(state.runStatsDraft, chunkOptions);
+    if (!budget.tooBig) {
+      // The change set was measured and it fits one pass: the run
+      // did not need chunks, and there is nothing to say.
+      return;
+    }
     state.chunkCoverage = {
       chunkCount: 0,
       chunksRun: 0,
       chunksFailed: 0,
-      filesInScope: state.runStatsDraft?.diffFiles ?? 0,
+      filesInScope: budget.files,
       filesCovered: 0,
       uncoveredPaths: [],
       failedChunkPaths: [],
       unreachedChunks: [],
       failedChunks: [],
-      skippedReason:
-        "the change set was too large for one review pass, and the file selection did not run, so it was not chunked",
+      skipped: {
+        reason: budget.measured
+          ? "the change set was too large for one review pass, and the file selection did not run"
+          : "the file selection did not run, and the change set's size was never measured, so it could not be chunked",
+        filesInScope: budget.files,
+      },
     };
   }
   // runExperts is a partial-failure-tolerant dispatch: a single
@@ -2529,21 +2534,33 @@ function normalizeDispatchResult(result: unknown): {
 }
 
 /**
- * exceedsChunkBudget reports whether the diff is bigger than one
- * chunk's budget. The diff shape is measured in the fetch stage,
- * so it is known even when the selector soft-failed — which is
- * what lets the summary say the change set *should* have been
- * chunked.
+ * chunkBudgetState reads the diff against one chunk's budget.
+ *
+ * An unmeasured size is NOT a small one: the diff shape is
+ * measured in the fetch stage, but a run whose range was unknown
+ * has no shape either, and the runner cannot claim the change set
+ * was small when it does not know how big it was. So an
+ * unmeasured size counts as too big, and the summary says the
+ * change set could not be chunked rather than that it did not
+ * need to be.
  */
-function exceedsChunkBudget(
+function chunkBudgetState(
   draft: State["runStatsDraft"],
   options: { maxFilesPerChunk: number; maxChangedLinesPerChunk: number },
-): boolean {
-  const files = draft?.diffFiles ?? 0;
-  const changedLines = (draft?.diffInsertions ?? 0) + (draft?.diffDeletions ?? 0);
-  return (
-    files > options.maxFilesPerChunk || changedLines > options.maxChangedLinesPerChunk
-  );
+): { files: number; measured: boolean; tooBig: boolean } {
+  const files = draft?.diffFiles;
+  const insertions = draft?.diffInsertions;
+  const deletions = draft?.diffDeletions;
+  if (files === undefined || insertions === undefined || deletions === undefined) {
+    return { files: 0, measured: false, tooBig: true };
+  }
+  const changedLines = insertions + deletions;
+  return {
+    files,
+    measured: true,
+    tooBig:
+      files > options.maxFilesPerChunk || changedLines > options.maxChangedLinesPerChunk,
+  };
 }
 
 /**

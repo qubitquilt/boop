@@ -319,12 +319,18 @@ export type ChunkCoverage = {
    */
   failedChunks: Array<{ index: number; paths: string[]; error: string }>;
   /**
-   * Why the change set was not chunked at all. Set when the
-   * chunking was on and the change set should have been split,
-   * but there was nothing to pack: a run that did not chunk must
-   * not read like one that did.
+   * The change set was not chunked at all. Set when the chunking
+   * was on and there was nothing to pack — the file selection did
+   * not run — so the runner cannot say the change set was small
+   * either. A run that did not chunk must not read like one that
+   * did.
    */
-  skippedReason?: string;
+  skipped?: {
+    /** Why the change set was not chunked. */
+    reason: string;
+    /** The changed files the run knew about, when it knew any. */
+    filesInScope: number;
+  };
 };
 
 /** hasChunkCoverage reports whether a summary already carries the block. */
@@ -343,12 +349,15 @@ function escapeRegExp(text: string): string {
  */
 export function renderChunkCoverage(coverage: ChunkCoverage): string {
   if (!coverage) return "";
-  if (!coverage.skippedReason && coverage.chunkCount <= 1) return "";
+  if (!coverage.skipped && coverage.chunkCount <= 1) return "";
   const failed = coverage.chunksFailed;
   const parts: string[] = [];
-  if (coverage.skippedReason) {
-    parts.push(`the change set was not chunked: ${coverage.skippedReason}.`);
-    return ["---", "", `> ${CHUNK_COVERAGE_MARKER} ${parts.join(" ")}`].join("\n");
+  if (coverage.skipped) {
+    return [
+      "---",
+      "",
+      `> ${CHUNK_COVERAGE_MARKER} the change set was not chunked: ${coverage.skipped.reason}.`,
+    ].join("\n");
   }
   parts.push(
     `the review ran in ${coverage.chunkCount} chunk${coverage.chunkCount === 1 ? "" : "s"}` +

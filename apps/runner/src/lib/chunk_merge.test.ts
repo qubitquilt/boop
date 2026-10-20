@@ -92,14 +92,15 @@ test("the same id at two different anchors keeps both findings", () => {
       findings: [
         finding("f1", { path: "a.ts", line: 3 }),
         finding("f1", { path: "a.ts", line: 9 }),
+        finding("f1", { path: "b.ts", line: 3 }),
       ],
     }),
   ]);
-  assert.equal(merged.findings.length, 2);
+  assert.equal(merged.findings.length, 3);
   // Two findings, two ids: the validator, the ledger and the fix
   // all key on the id, so a shared one loses one of them.
   const ids = new Set(merged.findings.map((f) => f.id));
-  assert.equal(ids.size, 2, "the two findings must not share an id");
+  assert.equal(ids.size, 3, "the three findings must not share an id");
 });
 
 test("a finding repeated inside one chunk is kept once", () => {

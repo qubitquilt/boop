@@ -313,8 +313,11 @@ paths there is nothing to scope a chunk to. The diff shape is still
 measured, so the runner can tell that the change set _should_ have
 been chunked — and when it was too big for one pass, the summary
 says the change set was not chunked. A review that did not chunk
-must not read like one that did. The model routing (BOOP-309) and
-the review depth (BOOP-329) still have a size to work from.
+must not read like one that did. An **unmeasured** size is not a
+small one: when the shape is missing too, the summary says the
+change set could not be chunked rather than that it did not need to
+be. The model routing (BOOP-309) and the review depth (BOOP-329)
+still have a size to work from.
 
 Each chunk's expert pass gets:
 

@@ -6631,10 +6631,49 @@ test("a change set that should have been chunked says so (BOOP-300)", async () =
     } as never,
     state,
   );
-  assert.equal(state.chunkCoverage?.skippedReason !== undefined, true);
+  assert.equal(state.chunkCoverage?.skipped !== undefined, true);
   const block = renderChunkCoverage(state.chunkCoverage!);
   assert.match(block, /not chunked/);
   assert.match(block, /file selection did not run/);
+
+  // The statement has to reach the summary, not just the state:
+  // the reader of the PR comment is the one it is for.
+  const octo = fakeOctokit();
+  const summaryState = { ...state, octokit: octo, review: { ...fakeReview() } };
+  await STAGES.find((s) => s.id === "summary")!.run(
+    { ...fakeCtx },
+    recordingDeps() as never,
+    {} as never,
+    summaryState,
+  );
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /\*\*Chunk coverage:\*\*/);
+  assert.match(body, /not chunked/);
+});
+
+test("an unmeasured change set that skipped the chunking says so (BOOP-300)", async () => {
+  // An unmeasured size is not a small one: the runner cannot claim
+  // the change set was small when it does not know how big it was.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { chunking: true },
+  };
+  const deps = recordingDeps();
+  const state: any = { selectionDegradedReason: "git could not diff any candidate range" };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    } as never,
+    state,
+  );
+  assert.equal(state.chunkCoverage?.skipped !== undefined, true);
+  const block = renderChunkCoverage(state.chunkCoverage!);
+  assert.match(block, /could not be chunked/);
 });
 
 test("a small change set that skipped the chunking says nothing (BOOP-300)", async () => {
