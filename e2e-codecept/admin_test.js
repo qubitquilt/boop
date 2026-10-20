@@ -115,15 +115,38 @@ Scenario("the status filter narrows server-side through the URL", async ({ I }) 
   I.dontSee("qubitquilt/boop#357");
 });
 
-Scenario("row click opens run detail with the stage waterfall", async ({ I }) => {
+Scenario("a row click previews the run, and the inspector opens the detail", async ({ I }) => {
   await openAdmin(I, "/runs");
+
+  // Clicking a row selects it for the inspector beside the table.
+  // The split view is for comparing runs without losing your place,
+  // so the click previews and the link navigates.
+  await I.usePlaywrightTo("click the run row until the inspector shows it", async ({ page }) => {
+    const deadline = Date.now() + 30000;
+    for (;;) {
+      const shown = await page.locator('[data-testid="run-inspector"]').count();
+      if (shown > 0) {
+        const text = await page.locator('[data-testid="run-inspector"]').innerText();
+        if (text.includes("#357")) return;
+      }
+      try {
+        await page.locator('tr:has-text("#357")').first().locator("td").nth(3).click({ timeout: 5000 });
+      } catch {
+        // hydration race
+      }
+      if (Date.now() > deadline) throw new Error("the inspector did not show the run");
+    }
+  });
+  await seeTextLoose(I, "Boop review verdict");
+
+  // And the inspector's link leads to the full trace.
   const detail = /\/runs\/run-staged-1$/;
-  await I.usePlaywrightTo("click the run row until detail opens", async ({ page }) => {
+  await I.usePlaywrightTo("open the run from the inspector", async ({ page }) => {
     const deadline = Date.now() + 30000;
     for (;;) {
       if (detail.test(page.url())) break;
       try {
-        await page.locator('tr:has-text("#357")').first().locator("td").nth(3).click({ timeout: 5000 });
+        await page.locator('[data-testid="run-inspector-open"]').first().click({ timeout: 5000 });
       } catch {
         // hydration race
       }

@@ -1,9 +1,7 @@
-import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { AdminRunsResponse, AdminTenantEntry } from "@boop/api-client/admin";
 import { adminRunsList, listAdminTenants } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
-import { RunsFilters } from "./runs-filters";
-import { RunsTable } from "./runs-table";
+import { RunsView } from "./runs-view";
 
 // BOOP-133: the global runs list — every run from every
 // tenant over BOOP-132's endpoints. Filters ride the URL
@@ -12,10 +10,13 @@ import { RunsTable } from "./runs-table";
 
 export const dynamic = "force-dynamic";
 
+/** How many rows the page asks for. The KPI strip's "of N fetched" reads it. */
+const LIMIT = 200;
+
 export default async function RunsPage(
   props: {
     searchParams?: Promise<Record<string, string | string[] | undefined>>;
-  }
+  },
 ) {
   const searchParams = await props.searchParams;
   const sp = searchParams ?? {};
@@ -27,7 +28,7 @@ export default async function RunsPage(
     const v = pick(key);
     if (v) params.set(key, v);
   }
-  params.set("limit", "200");
+  params.set("limit", String(LIMIT));
 
   const api = await adminApi();
   let data: AdminRunsResponse | null = null;
@@ -47,37 +48,19 @@ export default async function RunsPage(
   }
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        // Full-bleed like the tenant runs view: the sidebar anchors the
-        // left edge, so a centered 1280px column left a dead gap and
-        // pinched the table at wide viewports.
-        margin: 0,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
+    <RunsView
+      runs={data?.runs ?? []}
+      tenants={tenants}
+      limit={LIMIT}
+      error={error}
+      filters={{
+        status: pick("status") ?? "",
+        tenant: pick("tenant") ?? "",
+        owner: pick("owner") ?? "",
+        repo: pick("repo") ?? "",
+        from: pick("from") ?? "",
+        to: pick("to") ?? "",
       }}
-    >
-      <RunsFilters
-        status={pick("status") ?? ""}
-        tenant={pick("tenant") ?? ""}
-        owner={pick("owner") ?? ""}
-        repo={pick("repo") ?? ""}
-        from={pick("from") ?? ""}
-        to={pick("to") ?? ""}
-        tenants={tenants}
-      />
-      <Surface
-        header={
-          <SurfaceHeaderTitle
-            title="Runs"
-            subtitle={error ? `Failed to load: ${error}` : `${data?.runs.length ?? 0} runs`}
-          />
-        }
-      >
-        <RunsTable runs={data?.runs ?? []} />
-      </Surface>
-    </div>
+    />
   );
 }

@@ -50,6 +50,11 @@ export type DataTableProps<T> = {
   /** Whole-row click (e.g. navigate to the detail page). */
   onRowClick?: (row: T) => void;
   /**
+   * Marks a row as the selected one — a split view's table, where a
+   * panel beside the table shows what the selected row is.
+   */
+  isRowSelected?: (row: T) => boolean;
+  /**
    * Column the table opens sorted by. Defaults to the first column.
    * The runs list wants newest-first (`started_at` desc), which a
    * keyset feed cannot express through column order alone.
@@ -77,6 +82,7 @@ export function DataTable<T>({
   csvFilename = "export.csv",
   onExportCsv,
   onRowClick,
+  isRowSelected,
   defaultSortKey,
   defaultSortDir = "asc",
 }: DataTableProps<T>) {
@@ -215,10 +221,11 @@ export function DataTable<T>({
       <div
         data-boop-scroll-x
         className={cn(
-          "overflow-hidden rounded-lg border border-border bg-card",
-          // The responsive layer adds overflow-x below 900px so a
-          // dense table scrolls inside its own box instead of pushing
-          // the page sideways.
+          "overflow-x-auto rounded-lg border border-border bg-card",
+          // The table scrolls inside its own box at every width. A
+          // dense table in a split view does not fit, and clipping
+          // the last columns is worse than a scrollbar: the reader
+          // cannot tell that the data is there.
         )}
       >
         <Table className="w-full text-[length:var(--boop-font-size)]">
@@ -246,7 +253,10 @@ export function DataTable<T>({
               <TableRow
                 key={rowKey(row)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={cn(onRowClick && "cursor-pointer hover:bg-accent")}
+                className={cn(
+                  onRowClick && "cursor-pointer hover:bg-accent",
+                  isRowSelected?.(row) && "bg-accent",
+                )}
               >
                 {tableColumns.map((c) => (
                   <TableCell

@@ -28,6 +28,8 @@ export type SurfaceProps = {
   /** Override the wrapper style. */
   style?: CSSProperties;
   className?: string;
+  /** Anything else lands on the card element — `data-testid` among it. */
+  [key: `data-${string}`]: string | undefined;
 };
 
 export function Surface({
@@ -37,12 +39,14 @@ export function Surface({
   padding,
   style,
   className,
+  ...rest
 }: SurfaceProps): ReactNode {
   return (
     <Card
       data-testid="boop-surface"
       className={cn("gap-0 py-0 overflow-hidden", className)}
       style={style}
+      {...rest}
     >
       {header ? (
         <CardHeader className="min-h-16 flex-row items-center justify-between gap-3 border-b py-0 px-4">

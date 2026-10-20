@@ -326,6 +326,24 @@ ${themeBlock()}
 `;
 }
 
+/**
+ * The copyable theme snippet.
+ *
+ * The brand kit shows this and the registry item (BOOP-424) publishes
+ * it, so both are generated from the same source as the CSS. A
+ * copy-pasted snippet that has drifted from the running app is worse
+ * than no snippet.
+ */
+export function buildThemeSnippet(): string {
+  return `:root {
+${colorBlock("light")}
+}
+
+.dark {
+${colorBlock("dark")}
+}`;
+}
+
 export function buildPaletteTs(): string {
   const entries = swatches.map((s) => {
     const light = normalizeHex(colors.light[s.key]);

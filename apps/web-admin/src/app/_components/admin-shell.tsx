@@ -31,6 +31,7 @@ const SECTIONS: SectionDef[] = [
       { key: "feature-flags", label: "Feature flags", href: "/settings/feature-flags" },
       { key: "secret-rotation", label: "Secret rotation", href: "/settings/secret-rotation" },
       { key: "persona-preview", label: "Persona preview", href: "/settings/persona-preview" },
+      { key: "brand", label: "Brand kit", href: "/settings/brand" },
       { key: "retrospectives", label: "Retrospectives", href: "/retrospectives" },
     ],
   },
@@ -48,6 +49,7 @@ function activeKeyFor(path: string): string {
   if (path.startsWith("/settings/feature-flags")) return "feature-flags";
   if (path.startsWith("/settings/secret-rotation")) return "secret-rotation";
   if (path.startsWith("/settings/persona-preview")) return "persona-preview";
+  if (path.startsWith("/settings/brand")) return "brand";
   if (path.startsWith("/settings")) return "settings";
   return "tenants";
 }
