@@ -1426,6 +1426,11 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
       reason: dropped.reason,
     });
   }
+  if (table.error) {
+    deps.errlog("clone", "the routing table could not be read", {
+      reason: table.error,
+    });
+  }
   if (table.bands.length === 0) {
     deps.errlog("clone", "no usable routing band; the model is not routed by size", {
       dropped: table.dropped.length,

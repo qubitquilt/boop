@@ -84,6 +84,12 @@ export type RoutingTable = {
   /** The usable bands, smallest first. */
   bands: RoutingBand[];
   /**
+   * Why the table itself could not be read. Set when the value is
+   * not a table at all, so the caller can say "the table is
+   * malformed" instead of routing nothing in silence.
+   */
+  error?: string;
+  /**
    * The bands that were dropped, with the reason. A dropped band
    * is not a detail: the survivor becomes the ceiling for every
    * oversized diff, so an operator whose top band was dropped
@@ -96,13 +102,14 @@ export type RoutingTable = {
 /**
  * parseRoutingBands reads the band table from its JSON form.
  *
- * Returns null when there is nothing to route with: an absent,
- * empty, or malformed value. A table whose every band is unusable
- * comes back with no bands and the reasons, so the caller can
- * report them — a table written with `maxFiles` instead of
- * `max_files` must not look like "routing is off". A broken table
- * must not fail a review: the run keeps the model it was
- * configured with.
+ * Returns null when there is nothing to route with: an absent or
+ * empty value — no table is configured, and there is nothing to
+ * report. A value that is there but unusable comes back with no
+ * bands and the reason, so the caller can say so: a table written
+ * with `maxFiles` instead of `max_files`, or one that is not JSON
+ * at all, must not look like "routing is off". A broken table must
+ * not fail a review: the run keeps the model it was configured
+ * with.
  */
 export function parseRoutingBands(raw: string | undefined | null): RoutingTable | null {
   if (typeof raw !== "string" || raw.trim() === "") return null;
@@ -110,9 +117,11 @@ export function parseRoutingBands(raw: string | undefined | null): RoutingTable 
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return null;
+    return { bands: [], dropped: [], error: "the table is not valid JSON" };
   }
-  if (!Array.isArray(parsed)) return null;
+  if (!Array.isArray(parsed)) {
+    return { bands: [], dropped: [], error: "the table is not an array of bands" };
+  }
   const bands: RoutingBand[] = [];
   const dropped: RoutingTable["dropped"] = [];
   for (const [index, entry] of parsed.entries()) {

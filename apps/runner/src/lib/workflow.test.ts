@@ -6957,7 +6957,12 @@ test("a band that names the configured model routes nowhere (BOOP-309)", async (
     },
   });
   const state: any = {};
+  const rows: any[] = [];
+  deps.decideLensTelemetry = rows;
   await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
   assert.equal(ctx.openrouterModel, "cheap/model");
   assert.equal(state.routingDecision, undefined);
+  // No routing, no row: the row is the record of a choice, and
+  // there was no choice to record.
+  assert.deepEqual(rows, []);
 });

@@ -67,8 +67,15 @@ test("the band table parses from its JSON form", () => {
 test("a malformed or unusable table routes nothing", () => {
   assert.equal(parseRoutingBands(undefined), null);
   assert.equal(parseRoutingBands(""), null);
-  assert.equal(parseRoutingBands("{not json"), null);
-  assert.equal(parseRoutingBands("{}"), null);
+  // A table that is there but unusable comes back with the reason,
+  // so the caller can report it: a malformed table must not look
+  // like "routing is off".
+  const malformed = parseRoutingBands("{not json");
+  assert.equal(malformed?.bands.length, 0);
+  assert.match(malformed?.error ?? "", /JSON/);
+  const notATable = parseRoutingBands("{}");
+  assert.equal(notATable?.bands.length, 0);
+  assert.match(notATable?.error ?? "", /array/);
   assert.equal(parseRoutingBands("[]")?.bands.length, 0);
   // A band without a model cannot name a model to route to.
   // A table whose every band is unusable is not "no table": it is a
