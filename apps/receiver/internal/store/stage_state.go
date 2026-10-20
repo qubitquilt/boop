@@ -223,6 +223,54 @@ func (s *Store) ListRunStageState(ctx context.Context, runID string) ([]RunStage
 	return out, nil
 }
 
+// CopyRunStageState copies a run's stage state onto another run.
+//
+// A re-run starts a new run — a new Job name, a new row — but it
+// continues the same review: the stages the prior run passed are
+// still passed, and the stages it never reached still have to run.
+// Copying the state is what makes the new run a resume instead of a
+// fresh review that repeats work the prior run already paid for.
+//
+// The copy replaces the destination: the destination's rows are
+// dropped first, so copying twice leaves the same state rather than
+// doubling it. One transaction, so a reader never sees half a copy.
+func (s *Store) CopyRunStageState(ctx context.Context, fromRunID, toRunID string) (int, error) {
+	if fromRunID == "" || toRunID == "" {
+		return 0, fmt.Errorf("store: CopyRunStageState: empty run id")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("store: begin stage state copy tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after a successful commit
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_stage_state WHERE run_id = $1`, toRunID); err != nil {
+		return 0, fmt.Errorf("store: clear stage state copy target: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO run_stage_state (run_id, scope, stage, status, attempts, updated_at)
+		SELECT $1, scope, stage, status, attempts, $3
+		FROM run_stage_state
+		WHERE run_id = $2
+		ON CONFLICT(run_id, scope, stage) DO UPDATE SET
+			status     = excluded.status,
+			attempts   = excluded.attempts,
+			updated_at = excluded.updated_at
+	`, toRunID, fromRunID, time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return 0, fmt.Errorf("store: copy run stage state: %w", err)
+	}
+	copied := 0
+	if res != nil {
+		if n, err := res.RowsAffected(); err == nil {
+			copied = int(n)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("store: commit stage state copy: %w", err)
+	}
+	return copied, nil
+}
+
 func scanRunStageState(r rowScanner) (RunStageState, error) {
 	var (
 		st       RunStageState
