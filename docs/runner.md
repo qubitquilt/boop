@@ -605,7 +605,10 @@ in flight, not every stage that already passed.
 The store is only the source of truth while it answers. A write that
 does not land — the receiver's 202, a 5xx, a dropped connection —
 switches the run back to the comment, and the next pod resumes from
-the mirror instead of repeating every stage. The contract is
+the mirror instead of repeating every stage. The decision is per
+write: a write that lands makes the store the source of truth again,
+and a deployment with no store at all is never demoted, because
+nothing failed. The contract is
 [workflow-contract.md](./workflow-contract.md) (clause C4).
 
 **BOOP-135: the analysis-conditions POST.** One
