@@ -728,7 +728,7 @@ export function statusStageFor(id: string): string | null {
  */
 export type ResolvedRetrigger =
   | { kind: "none" }
-  | { kind: "unknown"; name: string }
+  | { kind: "unknown"; field: "stage" | "scope"; name: string }
   | { kind: "macro"; macro: string }
   | { kind: "sub"; macro: string; sub: string };
 
@@ -774,15 +774,19 @@ export function resolveRetrigger(ctx: Ctx): ResolvedRetrigger {
   const scope = ctx.retriggerScope ?? "";
   if (!scope) {
     // A macro-stage retrigger.
-    if (!STAGES.some((s) => s.id === stage)) return { kind: "unknown", name: stage };
+    if (!STAGES.some((s) => s.id === stage)) {
+      return { kind: "unknown", field: "stage", name: stage };
+    }
     return { kind: "macro", macro: stage };
   }
   // A sub-stage retrigger: the host macro stage has to exist, and
   // the sub-stage has to be one of the sub-stages that host owns.
-  if (!STAGES.some((s) => s.id === scope)) return { kind: "unknown", name: scope };
+  if (!STAGES.some((s) => s.id === scope)) {
+    return { kind: "unknown", field: "scope", name: scope };
+  }
   const subStages = subStagesFor(scope);
   if (!subStages || !subStages.some((s) => s.id === stage)) {
-    return { kind: "unknown", name: stage };
+    return { kind: "unknown", field: "stage", name: stage };
   }
   return { kind: "sub", macro: scope, sub: stage };
 }
@@ -1143,8 +1147,11 @@ export async function runStages(
     // The request names a stage this runner does not have. The run
     // says so instead of reading the request as "no retrigger" and
     // then refusing to review because a prior pod passed a stage.
-    const reason = `the retrigger names a stage this runner does not know: ${retrigger.name}`;
-    deps.errlog("retrigger", reason, { name: retrigger.name });
+    const reason =
+      retrigger.field === "scope"
+        ? `the retrigger names a scope this runner does not know: ${retrigger.name}`
+        : `the retrigger names a stage this runner does not know: ${retrigger.name}`;
+    deps.errlog("retrigger", reason, { field: retrigger.field, name: retrigger.name });
     state.failureReason = reason;
     state.parseFailed = true;
     await deps.postStatus("failed", reason);
@@ -1242,6 +1249,19 @@ export async function runSubWorkflow(
   // stage it names, and the sub-stage it names cascades inside that
   // macro stage.
   const retrigger = resolveRetrigger(ctx);
+  if (retrigger.kind === "unknown") {
+    // The same failure as on the macro path: a request that names a
+    // stage this runner does not have is not a resume.
+    const reason =
+      retrigger.field === "scope"
+        ? `the retrigger names a scope this runner does not know: ${retrigger.name}`
+        : `the retrigger names a stage this runner does not know: ${retrigger.name}`;
+    deps.errlog("retrigger", reason, { field: retrigger.field, name: retrigger.name });
+    state.failureReason = reason;
+    state.parseFailed = true;
+    await deps.postStatus("failed", reason);
+    return;
+  }
   const subCascadeFrom =
     retrigger.kind === "sub" && retrigger.macro === macroId ? retrigger.sub : undefined;
   // The macro cascade is what tells the sub-workflow that the review

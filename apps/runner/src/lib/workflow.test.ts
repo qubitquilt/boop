@@ -6397,7 +6397,7 @@ test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-3
   assert.deepEqual(ran, ["gather"]);
 });
 
-test("a retrigger that names a stage the runner does not know changes nothing (BOOP-368)", async () => {
+test("a retrigger that names a stage the runner does not know fails the run (BOOP-368)", async () => {
   const ran = [];
   const stage = (id: string) => ({
     id,
@@ -6426,12 +6426,17 @@ test("a retrigger that names a stage the runner does not know changes nothing (B
 
   await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
 
-  // The unknown name starts the cascade nowhere: the walk behaves
-  // as if no retrigger had been asked for.
-  assert.deepEqual(ran, ["dispatch"]);
+  // The unknown name starts the cascade nowhere, and the run says
+  // so instead of reading the request as "no retrigger".
+  assert.deepEqual(ran, [], "no stage may run on an unknown retrigger");
+  assert.equal(state.parseFailed, true);
+  assert.match(
+    String(state.failureReason),
+    /the retrigger names a stage this runner does not know: no-such-stage/,
+  );
 });
 
-test("a retrigger whose scope the runner does not know starts no cascade (BOOP-368)", async () => {
+test("a retrigger whose scope the runner does not know fails the run (BOOP-368)", async () => {
   // The request is resolved as a whole. An unknown scope must not
   // escalate a sub-stage retrigger into a macro one: the cascade
   // would move in the opposite direction from the request.
@@ -6463,7 +6468,14 @@ test("a retrigger whose scope the runner does not know starts no cascade (BOOP-3
 
   await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
 
-  assert.deepEqual(ran, ["dispatch"]);
+  // The message names the field that was wrong: the stage was fine,
+  // the scope was not.
+  assert.deepEqual(ran, [], "no stage may run on an unknown scope");
+  assert.equal(state.parseFailed, true);
+  assert.match(
+    String(state.failureReason),
+    /the retrigger names a scope this runner does not know: no-such-scope/,
+  );
 });
 
 test("a retrigger that names a stage the runner does not know fails the run (BOOP-368)", async () => {
