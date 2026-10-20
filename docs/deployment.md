@@ -92,23 +92,27 @@ stage of the chain.
 
 ### Workflow triggers
 
-| Workflow                 | Trigger                                                                                                                                | Pushes image? | Runs when                                                                                                                                                          |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `build-receiver`         | `push` to `main` (scoped to `apps/receiver`)                                                                                           | yes           | every commit that touches receiver code                                                                                                                            |
-| `build-receiver`         | `push` to `v*` tag                                                                                                                     | yes           | each release tag                                                                                                                                                   |
-| `build-receiver`         | `pull_request` to `main` (scoped to `apps/receiver`)                                                                                   | no            | PR builds; fork PRs skipped                                                                                                                                        |
-| `build-runner`           | `push` to `main` (scoped to `apps/runner`)                                                                                             | yes           | every commit that touches runner code                                                                                                                              |
-| `build-runner`           | `push` to `v*` tag                                                                                                                     | yes           | each release tag                                                                                                                                                   |
-| `build-runner`           | `pull_request` to `main` (scoped to `apps/runner`)                                                                                     | no            | PR builds; fork PRs skipped                                                                                                                                        |
-| `build-runner`           | `workflow_dispatch`                                                                                                                    | yes           | manual re-run from the Actions tab; also fired by the nightly schedule                                                                                             |
-| `api-spec-drift`         | `push`/`pull_request` scoped to `apps/api`, `apps/receiver/internal/api`, `packages/api-client`                                        | n/a           | regenerates the Go + TS types from `openapi.yaml` and fails on drift; also runs `redocly lint`                                                                     |
-| `build-cli`              | `push`/`pull_request` to `main` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
-| `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                           | no            | calls `gh workflow run build-runner --ref main`, then `sync-image-digests`                                                                                         |
-| `rebuild-runner-nightly` | `workflow_dispatch`                                                                                                                    | no            | manual run of the same chain                                                                                                                                       |
-| `sync-image-digests`     | `workflow_run` of either build, on `success`, not from a `pull_request`                                                                | n/a           | runs after a successful non-PR build; a PR build cannot move `:stable`, so it had nothing to sync (BOOP-378)                                                       |
-| `sync-image-digests`     | `workflow_dispatch`                                                                                                                    | n/a           | manual re-run from the Actions tab                                                                                                                                 |
-| `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                 | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
-| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                 | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378)                                                                                    |
+| Workflow                 | Trigger                                                                                                                                    | Pushes image? | Runs when                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `build-receiver`         | `push` to `main` (scoped to `apps/receiver`)                                                                                               | yes           | every commit that touches receiver code                                                                                                                            |
+| `build-receiver`         | `push` to `v*` tag                                                                                                                         | yes           | each release tag                                                                                                                                                   |
+| `build-receiver`         | `pull_request` (scoped to `apps/receiver`)                                                                                                 | no            | PR builds, whatever branch the PR targets; fork PRs skipped                                                                                                        |
+| `build-runner`           | `push` to `main` (scoped to `apps/runner`)                                                                                                 | yes           | every commit that touches runner code                                                                                                                              |
+| `build-runner`           | `push` to `v*` tag                                                                                                                         | yes           | each release tag                                                                                                                                                   |
+| `build-runner`           | `pull_request` (scoped to `apps/runner`)                                                                                                   | no            | PR builds, whatever branch the PR targets; fork PRs skipped                                                                                                        |
+| `build-runner`           | `workflow_dispatch`                                                                                                                        | yes           | manual re-run from the Actions tab; also fired by the nightly schedule                                                                                             |
+| `api-spec-drift`         | `push`/`pull_request` scoped to `apps/api`, `apps/receiver/internal/api`, `packages/api-client`                                            | n/a           | regenerates the Go + TS types from `openapi.yaml` and fails on drift; also runs `redocly lint`                                                                     |
+| `build-cli`              | `push` to `main` and `pull_request` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
+| `build-web-admin`        | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-admin` + `packages/**`)                                            | yes (on push) | builds the admin console image; the `checks` job (turbo lint / typecheck / test) runs unguarded, so a fork PR is still checked                                     |
+| `build-web-site`         | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-site` + `packages/**`)                                             | yes (on push) | builds the marketing site image; same unguarded `checks` job                                                                                                       |
+| `build-web-tenant`       | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-tenant` + `packages/**`)                                           | yes (on push) | builds the tenant console image; same unguarded `checks` job                                                                                                       |
+| `e2e`                    | `push` to `main` and `pull_request` (scoped to the three web apps, `packages/ui`, `packages/api-client`, `e2e/**`, `e2e-codecept/**`)      | no            | the CodeceptJS suite; its `codecept` job is fork-guarded, so a fork PR skips it                                                                                    |
+| `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                               | no            | calls `gh workflow run build-runner.yaml --ref main`, then `sync-image-digests`                                                                                    |
+| `rebuild-runner-nightly` | `workflow_dispatch`                                                                                                                        | no            | manual run of the same chain                                                                                                                                       |
+| `sync-image-digests`     | `workflow_run` of either build, on `success`, not from a `pull_request`                                                                    | n/a           | runs after a successful non-PR build; a PR build cannot move `:stable`, so it had nothing to sync (BOOP-378)                                                       |
+| `sync-image-digests`     | `workflow_dispatch`                                                                                                                        | n/a           | manual re-run from the Actions tab                                                                                                                                 |
+| `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
+| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378)                                                                                    |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
 caches moved to the CI cache server (BOOP-347, see
@@ -133,6 +137,51 @@ The two image workflows are independently scoped via `on.push.paths:`
   same way (`apps/api/**`, `apps/receiver/internal/api/**`,
   `packages/api-client/**`, its own workflow file); it previously
   had no path filter at all and ran on every push and PR.
+
+**The pull-request trigger is not scoped to a branch (BOOP-388).** GitHub
+matches a workflow's `on.pull_request.branches` filter against the pull
+request's **base** branch, so a filter of `[main]` meant that a pull
+request whose base was a topic branch — every stacked pull request —
+never queued a build, a test or a vet job. Only the workflows without a
+branch filter ran on those, so such a pull request showed `docs-format`
+green and no other signal. The `pull_request:` trigger now carries no
+branch filter; the `paths:` filters above already decide which workflow
+runs, and every non-`main` branch in this repository is a topic branch
+whose pull request needs the build. The `push:` triggers are unchanged.
+
+**What still publishes an image.** A pull request never does: the build
+jobs gate on `event_name != 'pull_request'`, the `push:` step of the
+image build is false on a pull request, `cache-to` stays empty, and
+`sync-image-digests` ignores a `workflow_run` sourced from a pull
+request. Three events do publish: a push to `main`, a push to a `v*`
+tag, and a manual `workflow_dispatch`. The dispatch is deliberate — the
+nightly self-heal calls `gh workflow run build-runner.yaml --ref main`
+(QUB-122) — and it publishes from whichever ref it is dispatched on, so
+a dispatch aimed at a topic branch publishes that branch's image.
+
+**What a fork pull request gets.** The fork guard below skips the
+guarded job on a fork pull request.
+
+- The guarded jobs are the image build in every workflow that has one,
+  the receiver's `test` and `vet` jobs, and the `e2e` suite.
+- The unguarded jobs — the runner's `test`, the CLI's `test`, and the
+  web apps' `checks` — still run, deliberately (QUB-136): a fork cannot
+  use `packages: write`, so it cannot ship a green image, but it can
+  carry a typecheck regression.
+- A skipped job reports as skipped rather than passed, so a fork pull
+  request never shows a green board it did not earn.
+
+**The cost of dropping the branch filter.** Every pull request in a
+stack now queues the full build matrix for the paths its diff touches,
+so a seven-deep stack queues seven matrices rather than one. The path
+filters keep each matrix to the workflow that owns the changed path, and
+the `concurrency` group cancels a superseded run for the same pull
+request, so the cost is the width of the stack rather than its depth.
+What the stack can carry at once depends on the size of the
+`boop-runner-set` pool and on the queue time behind it; a review that
+waits too long for a runner fails the way the Job's deadline says it
+should, and [operations.md](./operations.md) covers the queue-depth
+signal an operator watches.
 
 The image build steps also carry the fork guard:
 
@@ -164,7 +213,8 @@ containers cannot start on a pod runner. The sidecar shares the pod
 network, so the job keeps `localhost:5432` (HI-29 in
 `homelab-infra` owns the manifest). `ci-runner-guard` fails any
 workflow change that adds a hosted `runs-on`, so the bill cannot
-creep back in unnoticed.
+creep back in unnoticed. The comments in the seven workflows that
+carried a `branches:` filter say why it is gone.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits

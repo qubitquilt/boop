@@ -143,3 +143,43 @@ func TestRunStats_Rollups(t *testing.T) {
 		t.Errorf("empty window rollup = %+v, want zero values", empty)
 	}
 }
+
+// TestRunStats_ReviewDepthRoundTrip pins the BOOP-329 depth on the
+// run's stats row: a reported depth round-trips, and an unreported
+// one stays NULL — absence is information, never a default.
+func TestRunStats_ReviewDepthRoundTrip(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if _, err := st.UpsertRun(ctx, Run{
+		ID: "boop-a-b-2-bbbbbbb", Owner: "a", Repo: "b", PRNumber: 2,
+		CommitSHA: "bbbbbbb", Status: StatusSucceeded, StartedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	depth := string(ReviewDepthApex)
+	first, err := st.UpsertRunStats(ctx, RunStats{
+		RunID:       "boop-a-b-2-bbbbbbb",
+		ReviewDepth: &depth,
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if first.ReviewDepth == nil || *first.ReviewDepth != "apex" {
+		t.Errorf("review_depth = %v, want apex", first.ReviewDepth)
+	}
+
+	// A re-record that omits the depth clears it: the row
+	// reflects the latest POST, not a merge.
+	second, err := st.UpsertRunStats(ctx, RunStats{
+		RunID: "boop-a-b-2-bbbbbbb",
+	})
+	if err != nil {
+		t.Fatalf("re-upsert: %v", err)
+	}
+	if second.ReviewDepth != nil {
+		// The value, not the pointer: printing the pointer shows
+		// an address, which says nothing about what was stored.
+		t.Errorf("review_depth = %v, want NULL", *second.ReviewDepth)
+	}
+}

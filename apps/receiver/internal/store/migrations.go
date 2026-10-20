@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 41
+const currentSchemaVersion = 42
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1072,6 +1072,19 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 41: %w", err)
 		}
 		v = 41
+	}
+	// v42 (BOOP-329) adds the review_depth column to run_stats:
+	// the depth tier the run was reviewed at (base | plus | apex).
+	// NULL means the runner never reported one — every run before
+	// BOOP-329, and any run whose stats POST failed. Absence is
+	// information, so there is no backfill and no default: the
+	// pricing surfaces read NULL as "this run predates the depth
+	// ladder".
+	if v < 42 {
+		if err := applyBlock(ctx, db, 42, "migrateV42", migrateV42); err != nil {
+			return fmt.Errorf("migration 42: %w", err)
+		}
+		v = 42
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2828,5 +2841,20 @@ func migrateV41(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_risk_areas_tenant ON risk_areas(tenant_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_risk_areas_repo ON risk_areas(tenant_id, owner, repo)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_risk_areas_path ON risk_areas(tenant_id, owner, repo, path)`)
+	return m.migrationError()
+}
+
+// migrateV42 (BOOP-329) adds the review_depth column to run_stats:
+// the depth tier the run was reviewed at (base | plus | apex).
+// The runner picks the depth from the size and risk of the change
+// set and reports it at end-of-run; the column makes the tier a
+// fact about the run, which is what the pricing ladder reads.
+//
+// NULL means the runner never reported one — every run before
+// BOOP-329, and any run whose stats POST failed. Absence is
+// information: there is no backfill and no default.
+func migrateV42(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v42")
+	m.addColumn("run_stats", "review_depth", "TEXT")
 	return m.migrationError()
 }

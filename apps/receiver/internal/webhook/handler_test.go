@@ -2054,3 +2054,97 @@ func TestBuildJobForwardsCIArtifactPath(t *testing.T) {
 		t.Fatalf("BOOP_CI_ARTIFACT_PATH not present in container env")
 	}
 }
+
+func TestBuildJobForwardsModelRoutingJSON(t *testing.T) {
+	// BOOP-309: the receiver's optional BOOP_MODEL_ROUTING_JSON
+	// reaches the runner as the same env var. Without it on the
+	// Job, turning the `diff_size_routing` flag on would route
+	// nothing — the runner has no table to match the diff
+	// against, and the failure is silent.
+	const table = `[{"band":"small","max_files":5,"max_hunks":20,"max_changed_lines":200,"model":"vendor/cheap"}]`
+	job, err := buildJob(templateVars{
+		Owner:            "o",
+		Repo:             "r",
+		Number:           "1",
+		SHA:              "0123456789abcdef",
+		SHA7:             "0123456",
+		BaseRef:          "main",
+		Image:            "img",
+		InstallationID:   "1",
+		ModelRoutingJSON: table,
+		JobTokenSecret:   "test-job-token-secret",
+	})
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	env := job.Spec.Template.Spec.Containers[0].Env
+	var found bool
+	for _, e := range env {
+		if e.Name == "BOOP_MODEL_ROUTING_JSON" {
+			found = true
+			if e.Value != table {
+				t.Errorf("BOOP_MODEL_ROUTING_JSON = %q, want %q", e.Value, table)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("BOOP_MODEL_ROUTING_JSON not present in container env")
+	}
+}
+
+func TestSubmitJobCoreForwardsModelRoutingJSON(t *testing.T) {
+	// BOOP-309: the submit path must forward the receiver's
+	// routing table. The Config field, the template var and the Job
+	// env entry are not enough on their own: the value has to be
+	// copied into the template var the Job is built from, and a
+	// missing copy is silent — the Job ships an empty table, the
+	// runner routes nothing, and turning the flag on looks broken.
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	const table = `[{"band":"small","max_files":5,"max_hunks":20,"max_changed_lines":200,"model":"vendor/cheap"}]`
+	h.cfg.ModelRoutingJSON = table
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-url-routing",
+		owner:            "qubitquilt",
+		repo:             "boop",
+		number:           514,
+		headSHA:          "f0674163ec69aefa32f4f0e85778bea42fd4df67",
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("submitJobCore outcome = %d, want success", res.Outcome)
+	}
+
+	jobName := store.BuildJobName("qubitquilt", "boop", 514, "f0674163ec69aefa32f4f0e85778bea42fd4df67")
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	var got string
+	var found bool
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "BOOP_MODEL_ROUTING_JSON" {
+			got = e.Value
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("BOOP_MODEL_ROUTING_JSON not present in container env")
+	}
+	if got != table {
+		t.Errorf("BOOP_MODEL_ROUTING_JSON = %q, want %q", got, table)
+	}
+}

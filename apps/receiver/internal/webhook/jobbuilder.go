@@ -982,6 +982,11 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		{Name: "BOOP_SENDER_LOGIN", Value: v.TriggeredBy},
 		{Name: "BOOP_BOT_LOGIN", Value: v.BotLogin},
 		{Name: "BOOP_SKIP_SKILL", Value: "0"},
+		// BOOP-329: the deepest review depth the tenant's plan
+		// buys. The runner caps its auto-selected depth with it,
+		// so a plan that buys Base never runs an Apex review.
+		// Empty = no cap (the runner's own choice stands).
+		{Name: "BOOP_REVIEW_MAX_DEPTH", Value: v.ReviewMaxDepth},
 		// QUB-94 / QUB-98: cluster-wide SDK flag. The
 		// runner's only invocation path is the in-process
 		// OpenRouter SDK, so the flag no longer selects
@@ -1054,6 +1059,11 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// value is a path, never artifact content: nothing from CI
 		// rides the Job spec.
 		{Name: "BOOP_CI_ARTIFACT_PATH", Value: v.CIArtifactPath},
+		// BOOP-309: the diff-size routing table. The runner
+		// matches the diff's size against it to pick the run's
+		// model, when the `diff_size_routing` flag is on. Empty
+		// means no table: the run keeps its configured model.
+		{Name: "BOOP_MODEL_ROUTING_JSON", Value: v.ModelRoutingJSON},
 	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses

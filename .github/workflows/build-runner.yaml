@@ -8,7 +8,11 @@ on:
       - 'apps/runner/**'
       - '.github/workflows/build-runner.yaml'
   pull_request:
-    branches: [main]
+    # BOOP-388: no branch filter. A `branches:` filter is matched
+    # against the pull request's BASE branch, so `[main]` meant a
+    # stacked pull request never queued this workflow at all. The
+    # `paths:` filter below already decides which files it runs on.
+    # Do not add a branch filter back without reading that ticket.
     paths:
       - 'apps/runner/**'
       - '.github/workflows/build-runner.yaml'
