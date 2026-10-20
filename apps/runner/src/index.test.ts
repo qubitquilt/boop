@@ -1688,3 +1688,237 @@ test("buildOrchestratorLensRow takes model/provider from any source, including t
   };
   assert.equal(buildOrchestratorLensRow(mixed).model, "vendor/walk-1");
 });
+
+// --- BOOP-370: the durable workflow stage state -------------------------
+//
+// The runner's passed-stage list used to live only in the GitHub
+// status comment. A status-comment PATCH is best-effort, so a pod
+// death between two PATCHes lost the state of the stages that already
+// passed. The durable store is the source of truth now; the status
+// comment is the user-visible mirror and the fallback when the store
+// cannot be reached.
+
+const durableEnv = {
+  ...env,
+  BOOP_DASHBOARD_URL: "http://receiver:8080",
+  BOOP_DASHBOARD_TOKEN: "runner-token",
+  BOOP_JOB_NAME: "boop-qubitquilt-boop-42-0123456",
+};
+
+// durableFetch answers the durable-state read with the given rows and
+// records every call. Anything else gets the token fetch's answer.
+function durableFetch(rows, calls = []) {
+  return async (url, init = {}) => {
+    const method = String(init.method || "GET");
+    calls.push({ url: String(url), method, body: init.body });
+    if (String(url).includes("/stage-state")) {
+      if (method === "GET") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ run_id: "boop-qubitquilt-boop-42-0123456", state: rows }),
+          text: async () =>
+            JSON.stringify({ run_id: "boop-qubitquilt-boop-42-0123456", state: rows }),
+        };
+      }
+      return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+    }
+    if (String(url).includes("/access_tokens")) {
+      return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+  };
+}
+
+test("run: the durable store seeds the passed list, and the comment is not read (BOOP-370)", async () => {
+  const octokit = statefulOctokit();
+  const calls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: durableFetch(
+      [{ scope: "", stage: "handshake", status: "passed", attempts: 0 }],
+      calls,
+    ),
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  // The store was read on start.
+  const read = calls.find((c) => c.method === "GET" && c.url.includes("/stage-state"));
+  assert.ok(read, "the runner must read the durable store on start");
+
+  // The durable state seeded the passed list, so the run refused to
+  // repeat a stage that already passed.
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /already passed/);
+
+  // The store answered, so the status comment was not consulted.
+  assert.equal(
+    octokit.calls.getComment.length,
+    0,
+    "the comment is the fallback, not the source of truth",
+  );
+});
+
+test("run: the status comment is the fallback when the durable store is unreachable (BOOP-370)", async () => {
+  // The comment is read on the first stage that passes, so the seed
+  // names a stage the pod has not run yet — the same shape the
+  // QUB-102 duplicate-post guard relies on.
+  const octokit = statefulOctokit({ seedPassed: ["handshake", "fetch"] });
+  const calls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      calls.push({ url: String(url), method, body: init.body });
+      if (String(url).includes("/stage-state") && method === "GET") {
+        return { ok: false, status: 503, json: async () => ({}), text: async () => "" };
+      }
+      if (String(url).includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  // The store could not be reached, so the comment was read and its
+  // state used — the behaviour the runner had before the durable
+  // store existed.
+  assert.ok(
+    octokit.calls.getComment.length > 0,
+    "an unreachable store must fall back to the status comment",
+  );
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /already passed/);
+});
+
+test("run: a passed stage is written to the durable store (BOOP-370)", async () => {
+  const octokit = statefulOctokit();
+  const calls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: durableFetch([], calls),
+  });
+
+  await run(durableEnv, overrides);
+
+  const writes = calls.filter((c) => c.method === "POST" && c.url.includes("/stage-state"));
+  assert.ok(writes.length > 0, "the runner must write the state after a stage passes");
+  const last = writes[writes.length - 1];
+  const body = JSON.parse(String(last.body));
+  assert.ok(
+    body.passed.includes("handshake"),
+    `the last write must carry the passed stages: ${JSON.stringify(body)}`,
+  );
+  // The mirror is still written: the status thread does not change.
+  assert.ok(
+    octokit.calls.updateComment.some((c) => String(c.body).includes("boop-state:")),
+    "the status comment must keep carrying the state marker",
+  );
+});
+
+test("run: a durable write that does not land sends the next pod back to the comment (BOOP-370)", async () => {
+  // The durable store is the source of truth while it answers. A
+  // write that did not land means the store is not holding the
+  // state, so the comment becomes the source of truth again — a pod
+  // that dies then resumes from the mirror instead of repeating
+  // every stage.
+  const octokit = statefulOctokit({ seedPassed: ["handshake", "fetch"] });
+  const calls = [];
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      calls.push({ url: String(url), method });
+      if (String(url).includes("/stage-state")) {
+        // The store answers, but the write never lands.
+        if (method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ run_id: "x", state: [] }),
+            text: async () => JSON.stringify({ run_id: "x", state: [] }),
+          };
+        }
+        return { ok: false, status: 500, json: async () => ({}), text: async () => "" };
+      }
+      if (String(url).includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  // The comment was read: the durable store answered with an empty
+  // state, but its write did not land, so the mirror is the source
+  // of truth.
+  assert.ok(
+    octokit.calls.getComment.length > 0,
+    "a durable write that did not land must send the runner back to the comment",
+  );
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /already passed/);
+});
+
+test("run: a durable write that lands after a failure makes the store the source again (BOOP-370)", async () => {
+  // The decision is per write: a write that lands makes the store
+  // the source of truth again, so the run stops reading the status
+  // comment for the stages that follow.
+  // The comment carries no prior state: the run has to continue for
+  // the recovery to be observable.
+  const octokit = statefulOctokit();
+  let writes = 0;
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      if (String(url).includes("/stage-state")) {
+        if (method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ run_id: "x", state: [] }),
+            text: async () => JSON.stringify({ run_id: "x", state: [] }),
+          };
+        }
+        writes += 1;
+        // The first stage's write fails, both the attempt and its
+        // retry. Every write after it lands.
+        if (writes <= 2) {
+          return { ok: false, status: 500, json: async () => ({}), text: async () => "" };
+        }
+        return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+      }
+      if (String(url).includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  // The mirror writes read the comment too, so the fallback reads
+  // are the getComment calls the mirror writes do not account for.
+  const mirrorWrites = octokit.calls.updateComment.length;
+  const fallbackReads = octokit.calls.getComment.length - mirrorWrites;
+  // The injected failure happened: the first stage's write did not
+  // land, and the ones after it did.
+  assert.ok(writes > 2, `the first write must have failed: ${writes} writes`);
+  // One fallback read: the one after the first write failed. The
+  // count carries the summary post's own read of the comment, so the
+  // bound is the fallback read plus one. Without the recovery the
+  // comment would be read on every stage.
+  assert.ok(
+    fallbackReads >= 1 && fallbackReads <= 2,
+    `the comment was read ${fallbackReads} times; the next write landed, so the store is the source again`,
+  );
+  // The run carried on: the fallback read found no prior state, and
+  // the store took over again.
+  assert.equal(state.parseFailed, undefined);
+  assert.ok(state.passed?.includes("cleanup"), "the run finished its stages");
+});

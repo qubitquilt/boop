@@ -66,7 +66,7 @@ type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 // every write in the same run, which is why the read helpers route
 // through it too (via fetchRunJson). Not exported: nothing outside
 // this module needs it.
-function runUrl(ctx: Ctx, suffix: string): string {
+export function runUrl(ctx: Ctx, suffix: string): string {
   const name = ctx.jobName || jobNameFromCtx(ctx);
   return `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(name)}/${suffix}`;
 }
@@ -617,12 +617,23 @@ async function readPostedBody(
   return parsed as Record<string, unknown>;
 }
 
-async function postWithRetry(
+export type PostRetryOptions = {
+  /**
+   * The write has to be IN for the caller to be told it landed. The
+   * receiver answers 202 when the run row is not persisted yet; most
+   * callers accept that and let the next stage carry the same state,
+   * and a caller that cannot sets this.
+   */
+  requiresCommittedWrite?: boolean;
+};
+
+export async function postWithRetry(
   url: string,
   body: string,
   token: string,
   deps: DashboardDeps,
   label: string = "dashboard",
+  opts: PostRetryOptions = {},
 ): Promise<boolean> {
   let lastStatus = 0;
   for (let attempt = 0; attempt <= POST_RETRIES; attempt++) {
@@ -639,7 +650,16 @@ async function postWithRetry(
         signal: ac.signal,
       });
       clearTimeout(timer);
-      if (res.status >= 200 && res.status < 300) return true;
+      // A 202 is the receiver saying "the run row is not persisted
+      // yet; try again on the next stage". Most callers accept it:
+      // the next stage's post carries the same state. A caller that
+      // needs the write to be IN says so, and the 202 is then
+      // retried and, if it stays, reported as a failure.
+      const committed =
+        res.status >= 200 &&
+        res.status < 300 &&
+        !(res.status === 202 && opts.requiresCommittedWrite);
+      if (committed) return true;
       lastStatus = res.status;
       if (res.status === 401) {
         const emit = deps.errlog || deps.log;

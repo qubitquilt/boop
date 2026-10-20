@@ -61,6 +61,10 @@ import {
   writeWorkflowState,
 } from "./lib/github.ts";
 import {
+  fetchDurableStageState,
+  persistDurableStageState,
+} from "./lib/workflow_state.ts";
+import {
   postStatus as postDashboardStatus,
   postTelemetry,
   postLensTelemetry,
@@ -525,42 +529,97 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
 
   const state: State = { passed: [], sub: {} };
 
-  let stateInitialized = false;
-  const onStagePassed = async (stageId: string): Promise<void> => {
-    const octokit = deps.getOctokit();
-    if (!octokit) return;
-    const liveCtx = deps.currentCtx();
-    if (!liveCtx.statusCommentId) return;
-    if (!stateInitialized) {
-      const prior = await readWorkflowState(octokit, liveCtx, {
-        log: deps.log,
-        errlog: deps.errlog,
+  // BOOP-370: the durable store is the source of truth for the
+  // passed-stage list. The GitHub status comment carries the same
+  // state in a hidden marker, but a status-comment PATCH is
+  // best-effort, so a pod death between two PATCHes used to lose
+  // the state of the stages that already passed. The comment stays
+  // the user-visible mirror and the fallback when the store cannot
+  // be reached.
+  const durableState = await fetchDurableStageState(ctx, deps);
+  if (durableState) {
+    state.passed = [...durableState.passed];
+    state.sub = { ...durableState.sub };
+    state.stageAttempts = { ...durableState.attempts };
+    if (durableState.passed.length > 0 || Object.keys(durableState.sub).length > 0) {
+      log.log("state", "resuming from the durable store", {
+        passed: durableState.passed,
+        sub: durableState.sub,
       });
-      if (prior.passed && prior.passed.length > 0) {
-        state.passed = [
-          ...prior.passed.filter((id) => !(state.passed || []).includes(id)),
-          ...(state.passed || []),
-        ];
+    }
+  } else {
+    log.log("state", "durable store unreachable; the status comment is the fallback");
+  }
+
+  // stateInitialized flips once the prior state has been read from
+  // somewhere. A durable read already did it, so the status comment
+  // is only read when the store could not be reached.
+  let stateInitialized = durableState !== null;
+  // The durable store is only usable while it answers. A write that
+  // did not land means the store is not holding the state, so the
+  // comment becomes the source of truth again: a pod that dies then
+  // resumes from the mirror instead of repeating every stage.
+  let durableUsable = durableState !== null;
+  const onStagePassed = async (_stageId: string): Promise<void> => {
+    const octokit = deps.getOctokit();
+    const liveCtx = deps.currentCtx();
+    // The durable write comes first: it is the source of truth, and
+    // a pod death must not lose a stage that already passed.
+    const outcome = await persistDurableStageState(liveCtx, deps, {
+      passed: state.passed || [],
+      sub: state.sub || {},
+      attempts: state.stageAttempts || {},
+    });
+    if (outcome === "failed") {
+      // The store is not holding the state. The comment is the
+      // mirror, and it becomes the source of truth: a pod that dies
+      // resumes from it instead of repeating every stage.
+      if (durableUsable) {
+        log.log("state", "durable store write did not land; the status comment is the source of truth");
       }
-      if (prior.sub && Object.keys(prior.sub).length > 0) {
-        for (const [macroId, subs] of Object.entries(prior.sub)) {
-          const subArr = subs as string[];
-          state.sub = state.sub || {};
-          const existing = state.sub[macroId] || [];
-          state.sub[macroId] = [
-            ...subArr.filter((id) => !existing.includes(id)),
-            ...existing,
+      durableUsable = false;
+    } else if (outcome === "written") {
+      // A write landed, so the store is holding the state again. The
+      // decision is per write: one failed write on an early stage
+      // must not send every later stage through the comment read
+      // when the store is working again.
+      durableUsable = true;
+    }
+    if (!stateInitialized || !durableUsable) {
+      if (octokit && liveCtx.statusCommentId) {
+        const prior = await readWorkflowState(octokit, liveCtx, {
+          log: deps.log,
+          errlog: deps.errlog,
+        });
+        if (prior.passed && prior.passed.length > 0) {
+          state.passed = [
+            ...prior.passed.filter((id) => !(state.passed || []).includes(id)),
+            ...(state.passed || []),
           ];
         }
-      }
-      if ((state.passed || []).length > 0 || Object.keys(state.sub || {}).length > 0) {
-        log.log("state", "resuming from prior run", {
-          passed: state.passed,
-          sub: state.sub,
-        });
+        if (prior.sub && Object.keys(prior.sub).length > 0) {
+          for (const [macroId, subs] of Object.entries(prior.sub)) {
+            const subArr = subs as string[];
+            state.sub = state.sub || {};
+            const existing = state.sub[macroId] || [];
+            state.sub[macroId] = [
+              ...subArr.filter((id) => !existing.includes(id)),
+              ...existing,
+            ];
+          }
+        }
+        if ((state.passed || []).length > 0 || Object.keys(state.sub || {}).length > 0) {
+          log.log("state", "resuming from prior run", {
+            passed: state.passed,
+            sub: state.sub,
+          });
+        }
       }
       stateInitialized = true;
     }
+    // The status comment is written after the durable state, as the
+    // mirror.
+    if (!octokit || !liveCtx.statusCommentId) return;
     await writeWorkflowState(
       octokit,
       liveCtx,
