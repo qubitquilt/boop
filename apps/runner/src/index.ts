@@ -571,12 +571,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     const liveCtx = deps.currentCtx();
     // The durable write comes first: it is the source of truth, and
     // a pod death must not lose a stage that already passed.
-    const written = await persistDurableStageState(liveCtx, deps, {
+    const outcome = await persistDurableStageState(liveCtx, deps, {
       passed: state.passed || [],
       sub: state.sub || {},
       attempts: state.stageAttempts || {},
     });
-    if (!written) {
+    if (outcome === "failed") {
       // The store is not holding the state. The comment is the
       // mirror, and it becomes the source of truth: a pod that dies
       // resumes from it instead of repeating every stage.
@@ -584,6 +584,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
         log.log("state", "durable store write did not land; the status comment is the source of truth");
       }
       durableUsable = false;
+    } else if (outcome === "written") {
+      // A write landed, so the store is holding the state again. The
+      // decision is per write: one failed write on an early stage
+      // must not send every later stage through the comment read
+      // when the store is working again.
+      durableUsable = true;
     }
     if (!stateInitialized || !durableUsable) {
       if (octokit && liveCtx.statusCommentId) {
