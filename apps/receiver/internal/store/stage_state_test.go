@@ -262,15 +262,19 @@ func TestBOOP368_CopyRunStageStateInheritsThePriorRunsRows(t *testing.T) {
 	if !ok {
 		t.Fatalf("the macro stage was not inherited: %+v", rows)
 	}
-	if macro.Status != StageStatePassed || macro.Attempts != 1 {
-		t.Errorf("macro stage = %q/%d, want %q/1", macro.Status, macro.Attempts, StageStatePassed)
+	// The status comes across; the attempt count does not. The budget
+	// is per stage and per run (the contract, clause C5), so the new
+	// run starts with a fresh budget: a stage that spent its whole
+	// budget in the prior run runs again in this one.
+	if macro.Status != StageStatePassed || macro.Attempts != 0 {
+		t.Errorf("macro stage = %q/%d, want %q/0", macro.Status, macro.Attempts, StageStatePassed)
 	}
 	sub, ok := byKey["sniff/narrate"]
 	if !ok {
 		t.Fatalf("the sub-stage was not inherited: %+v", rows)
 	}
-	if sub.Status != StageStateRunning || sub.Attempts != 2 {
-		t.Errorf("sub-stage = %q/%d, want %q/2", sub.Status, sub.Attempts, StageStateRunning)
+	if sub.Status != StageStateRunning || sub.Attempts != 0 {
+		t.Errorf("sub-stage = %q/%d, want %q/0", sub.Status, sub.Attempts, StageStateRunning)
 	}
 	if _, ok := byKey["/stale"]; ok {
 		t.Errorf("the stale row survived the copy: %+v", rows)
