@@ -7413,3 +7413,314 @@ test("a sub-stage's attempt count is keyed by the macro stage it lives in (BOOP-
   assert.deepEqual(events, []);
   assert.equal(state.stageAttempts["sniff/narrate"], 2, "the count is keyed by the macro stage");
   assert.equal(state.stageAttempts["narrate"], undefined, "the bare id is not the key");});
+// --- BOOP-368 / BOOP-369: the retrigger cascade -------------------------
+//
+// A retrigger names one stage. The named stage and every stage after
+// it re-run, even the ones a prior pod passed. The stages before it
+// keep their passed state, except the ones the rest of the pipeline
+// needs (handshake, fetch, sniff): a pod that starts fresh has to
+// rebuild them.
+//
+// Without a retrigger the walk keeps the behavior it had: a macro
+// stage a prior pod passed stops the run, and a sub-stage a prior pod
+// passed is skipped silently.
+
+test("a macro retrigger re-runs the named stage and every stage after it (BOOP-368)", async () => {
+  const sequence = [];
+  const octokit = {
+    calls: { createComment: [], createReviewComment: [] },
+    rest: {
+      issues: {
+        createComment: async (args) => {
+          octokit.calls.createComment.push(args);
+          sequence.push("createComment");
+          return { data: { id: 1, body: args.body } };
+        },
+      },
+      pulls: {
+        createReviewComment: async (args) => {
+          octokit.calls.createReviewComment.push(args);
+          sequence.push("createReviewComment");
+          return { data: { id: 1 } };
+        },
+      },
+    },
+  };
+  const deps = recordingDeps({
+    postStatus: async (stage) => sequence.push(`postStatus(${stage})`),
+    setOctokit: () => sequence.push("setOctokit"),
+    cloneRepo: async (_token, _ctx, d) => {
+      sequence.push("cloneRepo");
+      await d.postStatus("clone");
+    },
+  });
+  const overrides = {
+    makeOctokit: () => octokit,
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
+      await d.postStatus("review");
+      return fakeReview();
+    },
+  };
+  // A prior pod got as far as the review. The retrigger names the
+  // summary stage, so the summary and the stages after it run again.
+  const state = {
+    passed: ["handshake", "fetch", "sniff"],
+    inheritedPassed: ["handshake", "fetch", "sniff"],
+    sub: { sniff: ["classify"] },
+    inheritedSub: { sniff: ["classify"] },
+  };
+  const ctx = { ...fakeCtx, retriggerStage: "summary", retriggerScope: null };
+
+  await runStages(ctx as never, deps, overrides as never, state as never);
+
+  // The run did not abort: the retrigger replaced the duplicate
+  // detection.
+  assert.equal(state.parseFailed, undefined);
+  assert.ok(
+    !deps.calls.errlog.some((c) => c.stage === "abort"),
+    "a retrigger must not abort the run",
+  );
+  // The stages the pipeline needs were rebuilt, and the retriggered
+  // stage and the ones after it ran.
+  assert.ok(sequence.includes("setOctokit"), "handshake re-ran");
+  assert.ok(sequence.includes("cloneRepo"), "fetch re-ran");
+  assert.ok(sequence.includes("runNarrator"), "the review was rebuilt");
+  assert.ok(sequence.includes("createComment"), "the summary re-ran");
+  assert.ok(sequence.includes("createReviewComment"), "the inlines re-ran");
+});
+
+test("a macro retrigger keeps the stages before it that the pipeline does not need (BOOP-368)", async () => {
+  const sequence = [];
+  const octokit = {
+    calls: { createComment: [], createReviewComment: [] },
+    rest: {
+      issues: {
+        createComment: async (args) => {
+          octokit.calls.createComment.push(args);
+          sequence.push("createComment");
+          return { data: { id: 1, body: args.body } };
+        },
+      },
+      pulls: {
+        createReviewComment: async (args) => {
+          octokit.calls.createReviewComment.push(args);
+          sequence.push("createReviewComment");
+          return { data: { id: 1 } };
+        },
+      },
+    },
+  };
+  const deps = recordingDeps({
+    postStatus: async (stage) => sequence.push(`postStatus(${stage})`),
+    cloneRepo: async (_token, _ctx, d) => {
+      sequence.push("cloneRepo");
+      await d.postStatus("clone");
+    },
+  });
+  const overrides = {
+    makeOctokit: () => octokit,
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
+      await d.postStatus("review");
+      return fakeReview();
+    },
+  };
+  // A prior pod posted the summary. The retrigger names the inlines
+  // stage, so the summary keeps its posted state and only the
+  // inlines (and the stages after them) run again.
+  const state = {
+    passed: ["handshake", "fetch", "sniff", "summary"],
+    inheritedPassed: ["handshake", "fetch", "sniff", "summary"],
+    sub: { sniff: ["classify"] },
+    inheritedSub: { sniff: ["classify"] },
+  };
+  const ctx = { ...fakeCtx, retriggerStage: "inlines", retriggerScope: null };
+
+  await runStages(ctx as never, deps, overrides as never, state as never);
+
+  assert.equal(state.parseFailed, undefined);
+  assert.ok(sequence.includes("runNarrator"), "the review was rebuilt");
+  assert.ok(
+    !sequence.includes("createComment"),
+    "the summary was posted before; the cascade starts after it",
+  );
+  assert.ok(sequence.includes("createReviewComment"), "the inlines re-ran");
+});
+
+test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (BOOP-369)", async () => {
+  const ran = [];
+  const stage = (id: string) => ({
+    id,
+    statusStage: null,
+    description: id,
+    input: "",
+    output: "",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      ran.push(id);
+    },
+  });
+  // The ids are the runner's real sub-stage ids: the retrigger is
+  // resolved against the real list, so a name the runner does not
+  // know starts no cascade.
+  const stages = [stage("classify"), stage("dispatch"), stage("gather")];
+  const deps = recordingDeps();
+  // A prior pod passed the first two sub-stages. The retrigger names
+  // the second one, so the second and the third run again and the
+  // first keeps its passed state.
+  const state = {
+    passed: [],
+    inheritedPassed: [],
+    sub: { sniff: ["classify", "dispatch"] },
+    inheritedSub: { sniff: ["classify", "dispatch"] },
+    _subWorkflowOf: "sniff",
+  };
+  const ctx = { ...fakeCtx, retriggerStage: "dispatch", retriggerScope: "sniff" };
+
+  await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
+
+  assert.deepEqual(ran, ["dispatch", "gather"]);
+});
+
+test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-369)", async () => {
+  const ran = [];
+  const stage = (id: string) => ({
+    id,
+    statusStage: null,
+    description: id,
+    input: "",
+    output: "",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      ran.push(id);
+    },
+  });
+  const stages = [stage("classify"), stage("dispatch"), stage("gather")];
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    inheritedPassed: [],
+    sub: { sniff: ["classify", "dispatch"] },
+    inheritedSub: { sniff: ["classify", "dispatch"] },
+    _subWorkflowOf: "sniff",
+  };
+  const ctx = { ...fakeCtx, retriggerStage: null, retriggerScope: null };
+
+  await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
+
+  assert.deepEqual(ran, ["gather"]);
+});
+
+test("a retrigger that names a stage the runner does not know fails the run (BOOP-368)", async () => {
+  const ran = [];
+  const stage = (id: string) => ({
+    id,
+    statusStage: null,
+    description: id,
+    input: "",
+    output: "",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      ran.push(id);
+    },
+  });
+  const stages = [stage("classify"), stage("dispatch")];
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    inheritedPassed: [],
+    sub: { sniff: ["classify"] },
+    inheritedSub: { sniff: ["classify"] },
+    _subWorkflowOf: "sniff",
+  };
+  const ctx = { ...fakeCtx, retriggerStage: "no-such-stage", retriggerScope: "sniff" };
+
+  await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
+
+  // The unknown name starts the cascade nowhere, and the run says
+  // so instead of reading the request as "no retrigger".
+  assert.deepEqual(ran, [], "no stage may run on an unknown retrigger");
+  assert.equal(state.parseFailed, true);
+  assert.match(
+    String(state.failureReason),
+    /the retrigger names a stage this runner does not know: no-such-stage/,
+  );
+});
+
+test("a retrigger whose scope the runner does not know fails the run (BOOP-368)", async () => {
+  // The request is resolved as a whole. An unknown scope must not
+  // escalate a sub-stage retrigger into a macro one: the cascade
+  // would move in the opposite direction from the request.
+  const ran = [];
+  const stage = (id: string) => ({
+    id,
+    statusStage: null,
+    description: id,
+    input: "",
+    output: "",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      ran.push(id);
+    },
+  });
+  const stages = [stage("classify"), stage("dispatch")];
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    inheritedPassed: [],
+    sub: { sniff: ["classify"] },
+    inheritedSub: { sniff: ["classify"] },
+    _subWorkflowOf: "sniff",
+  };
+  const ctx = { ...fakeCtx, retriggerStage: "dispatch", retriggerScope: "no-such-scope" };
+
+  await runSubWorkflow(stages as never, ctx as never, deps, {} as never, state as never);
+
+  // The message names the field that was wrong: the stage was fine,
+  // the scope was not.
+  assert.deepEqual(ran, [], "no stage may run on an unknown scope");
+  assert.equal(state.parseFailed, true);
+  assert.match(
+    String(state.failureReason),
+    /the retrigger names a scope this runner does not know: no-such-scope/,
+  );
+});
+
+test("a retrigger that names a stage the runner does not know fails the run on the macro path (BOOP-368)", async () => {
+  // The request names a stage this runner does not have. The run
+  // says so. Reading the request as "no retrigger" instead would
+  // find the prior pod's state and post the duplicate-detection
+  // abort — a message about another pod for a request that named a
+  // stage that does not exist.
+  const deps = recordingDeps({
+    postStatus: async (stage, detail) => {
+      deps.calls.postStatus.push({ stage, detail });
+    },
+  });
+  const state: any = { passed: ["handshake", "fetch"], inheritedPassed: ["handshake", "fetch"] };
+  const ctx = { ...fakeCtx, retriggerStage: "no-such-stage", retriggerScope: null };
+
+  const result = await runStages(ctx as never, deps, {} as never, state as never);
+
+  assert.equal(result.parseFailed, true);
+  assert.match(
+    String(result.failureReason),
+    /the retrigger names a stage this runner does not know: no-such-stage/,
+  );
+  const failed = deps.calls.postStatus.find((c) => c.stage === "failed");
+  assert.ok(failed, "expected a failed status post");
+  assert.match(failed.detail, /does not know/);
+  assert.doesNotMatch(failed.detail, /another pod already passed/);});

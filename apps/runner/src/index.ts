@@ -541,6 +541,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     state.passed = [...durableState.passed];
     state.sub = { ...durableState.sub };
     state.stageAttempts = { ...durableState.attempts };
+    // BOOP-368 / BOOP-369: the stages a prior pod passed. The
+    // cascade turns on the difference between "a prior pod passed
+    // this" and "this pod passed this": a prior pod's output is
+    // gone, so a fresh pod has to rebuild it.
+    state.inheritedPassed = [...durableState.passed];
+    state.inheritedSub = { ...durableState.sub };
     if (durableState.passed.length > 0 || Object.keys(durableState.sub).length > 0) {
       log.log("state", "resuming from the durable store", {
         passed: durableState.passed,
@@ -617,6 +623,10 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
             ];
           }
         }
+        // BOOP-368 / BOOP-369: the stages a prior pod passed, as
+        // opposed to the ones this pod passed.
+        state.inheritedPassed = [...(state.passed || [])];
+        state.inheritedSub = { ...(state.sub || {}) };
         if ((state.passed || []).length > 0 || Object.keys(state.sub || {}).length > 0) {
           log.log("state", "resuming from prior run", {
             passed: state.passed,
