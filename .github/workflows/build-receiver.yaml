@@ -8,15 +8,11 @@ on:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'
   pull_request:
-    # BOOP-388: no branch filter. GitHub matches a `branches:`
-    # filter against the pull request's base branch, so
-    # `branches: [main]` meant a pull request based on a topic
-    # branch — every stacked pull request — never queued this
-    # workflow at all. The `paths:` filter below already decides
-    # which files it runs on, and every non-`main` branch in this
-    # repository is a topic branch whose pull request needs the
-    # build. Do not add a branch filter back without reading that
-    # ticket.
+    # BOOP-388: no branch filter. A `branches:` filter is matched
+    # against the pull request's BASE branch, so `[main]` meant a
+    # stacked pull request never queued this workflow at all. The
+    # `paths:` filter below already decides which files it runs on.
+    # Do not add a branch filter back without reading that ticket.
     paths:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'

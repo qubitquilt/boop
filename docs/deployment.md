@@ -162,12 +162,12 @@ a dispatch aimed at a topic branch publishes that branch's image.
 **What a fork pull request gets.** The fork guard below skips the
 guarded job on a fork pull request. It sits on the image build in every
 workflow that has one, on the receiver's `test` and `vet` jobs, and on
-the `e2e` suite. The runner's `test` job and the web apps' `checks` job
-are not guarded and still run, deliberately (QUB-136): a fork cannot use
-`packages: write`, so it cannot ship a green image, but it can carry a
-typecheck regression. The skipped jobs report as skipped rather than
-passed, so a fork pull request never shows a green board it did not
-earn.
+the `e2e` suite. The runner's `test` job, the CLI's `test` job and the
+web apps' `checks` job are not guarded and still run, deliberately
+(QUB-136): a fork cannot use `packages: write`, so it cannot ship a
+green image, but it can carry a typecheck regression. The skipped jobs
+report as skipped rather than passed, so a fork pull request never
+shows a green board it did not earn.
 
 **The cost of dropping the branch filter.** Every pull request in a
 stack now queues the full build matrix for the paths its diff touches,
@@ -211,10 +211,8 @@ containers cannot start on a pod runner. The sidecar shares the pod
 network, so the job keeps `localhost:5432` (HI-29 in
 `homelab-infra` owns the manifest). `ci-runner-guard` fails any
 workflow change that adds a hosted `runs-on`, so the bill cannot
-creep back in unnoticed. It has a second guard for the branch filter
-described above: a `branches:` filter under a `pull_request:` trigger
-skips every stacked pull request, and the comments in the seven
-workflows that carried one say why it is gone.
+creep back in unnoticed. The comments in the seven workflows that
+carried a `branches:` filter say why it is gone.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits
