@@ -34,13 +34,15 @@ on:
       # The guard's scans live in a script, so a change to that
       # script has to run the guard. Without this, a script that
       # stopped catching a violation would land without the guard
-      # ever looking.
-      - '.github/scripts/ci-workflow-guard.sh'
+      # ever looking. The whole directory is watched rather than the
+      # one file, so a second helper does not have to be added here
+      # to be covered.
+      - '.github/scripts/**'
   push:
     branches: [main]
     paths:
       - '.github/workflows/**'
-      - '.github/scripts/ci-workflow-guard.sh'
+      - '.github/scripts/**'
 
 # BOOP-146: a superseded run only burns a runner slot.
 concurrency:

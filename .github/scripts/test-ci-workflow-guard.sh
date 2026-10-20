@@ -126,4 +126,19 @@ out="$(bash "$GUARD" "${work}/no-such-directory" 2>&1)" || rc=$?
 echo "${out}" | grep -q "could not run" || fail "the broken scan was not reported: ${out}"
 echo "ok: a scan that cannot run is reported, not passed"
 
+# --- 7. Each scan fails closed on its own -----------------------------
+# The two scans are independent, and the case above only proves the
+# first one failed closed — the second never ran. Driving each one
+# directly is what pins the second one's fail-closed path: without
+# this, reverting it would leave the suite green.
+#
+# shellcheck source=.github/scripts/ci-workflow-guard.sh
+source "$GUARD"
+for scan in scan_hosted_runners scan_pull_request_branch_filter; do
+  rc=0
+  "${scan}" "${work}/no-such-directory" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "${scan} should exit 2 on a missing directory, got ${rc}"
+done
+echo "ok: each scan fails closed on its own"
+
 echo "all ci-workflow-guard tests passed"
