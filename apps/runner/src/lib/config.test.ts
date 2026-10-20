@@ -598,3 +598,20 @@ test("loadConfig reads BOOP_CI_ARTIFACT_PATH (BOOP-307)", () => {
     ".boop/ci/build.log",
   );
 });
+
+// --- BOOP-329: the review-depth cap ---------------------------------
+
+test("loadConfig parses BOOP_REVIEW_MAX_DEPTH into reviewMaxDepth", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_REVIEW_MAX_DEPTH: "plus" });
+  assert.equal(ctx.reviewMaxDepth, "plus");
+});
+
+test("an unreadable review depth tightens the review to base", () => {
+  // A cap that could not be read must tighten the review, not lift
+  // it: the receiver resolves an unknown depth the same way, and a
+  // transient tenant-lookup failure must not hand the run the
+  // deepest review.
+  assert.equal(loadConfig(validEnv).reviewMaxDepth, "base");
+  assert.equal(loadConfig({ ...validEnv, BOOP_REVIEW_MAX_DEPTH: "" }).reviewMaxDepth, "base");
+  assert.equal(loadConfig({ ...validEnv, BOOP_REVIEW_MAX_DEPTH: "apexx" }).reviewMaxDepth, "base");
+});

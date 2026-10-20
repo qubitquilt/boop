@@ -131,6 +131,143 @@ export async function writeGitconfig(
  */
 export const REVIEW_CLONE_DEPTH = 200;
 
+/**
+ * BOOP-385: make the PR's base ref resolvable under the bare name the
+ * diff uses.
+ *
+ * `git clone` creates a local branch only for the remote's default
+ * branch, and both fetch paths write the base into the remote-tracking
+ * namespace alone (`refs/remotes/origin/<base>`). Every diff and
+ * merge-base in the pipeline then names the base bare --
+ * `<base>...<head>` from `reviewRangeCandidates`, `git merge-base
+ * <base> <sha>` from the checkpoint and the range-diff -- and git
+ * resolves a bare name against `refs/heads/<name>` first.
+ *
+ * For a PR based on `main` that works, because `main` is the default
+ * branch. For a PR based on any other branch -- every stacked PR --
+ * git fails with "ambiguous argument", and the run degrades in three
+ * places at once: the file selector cannot read the diff, the
+ * classifier gets no file list and falls back to the tier-default
+ * panel instead of a panel tailored to the PR, and the checkpoint
+ * cannot compute a merge base, so no re-review ever narrows.
+ *
+ * Pointing a local ref at the fetched base commit fixes every one of
+ * those consumers at once, and changes no string that appears in a
+ * review prompt or a checkpoint marker.
+ *
+ * `git update-ref` rather than `git branch -f`: `branch -f` refuses
+ * to move the branch that is checked out, and it refuses a name that
+ * is a path prefix of an existing local branch (`feature` when
+ * `feature/x` exists), and either refusal leaves the degradation in
+ * place. `update-ref` writes exactly the ref it is given, so the two
+ * cases the caller has to avoid are checked here instead.
+ */
+async function ensureLocalBaseRef(
+  repoDir: string,
+  baseRef: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<void> {
+  const git = async (args: string[]): Promise<string> => {
+    const { stdout } = await execFile("git", args, {
+      env: gitEnv,
+      cwd: repoDir,
+      timeout: 10_000,
+    });
+    return String(stdout ?? "").trim();
+  };
+  // A ref that does not exist is not an error here: `rev-parse
+  // --verify` exits 1 when the revision is absent, and anything else
+  // — 128 for a git failure, a timeout, a spawn error — is a real
+  // failure. Only the exit code 1 means "it is not there", because
+  // this log line is the only signal the run gives that the diff may
+  // be wrong.
+  const revParse = async (rev: string): Promise<string | null> => {
+    try {
+      return await git(["rev-parse", "--verify", "--quiet", rev]);
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 1) {
+        return null;
+      }
+      throw err;
+    }
+  };
+  const fail = (msg: string, err: unknown): void => {
+    log("clone", msg, {
+      baseRef,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  };
+
+  // The commit the fetch landed for the base. Without it there is
+  // nothing to point a local ref at.
+  let target: string | null;
+  try {
+    target = await revParse(`refs/remotes/origin/${baseRef}`);
+  } catch (err) {
+    fail("could not read the fetched base ref; the diff may degrade", err);
+    return;
+  }
+  if (!target) {
+    log("clone", "base ref was not fetched; the diff may degrade", { baseRef });
+    return;
+  }
+
+  // The bare name already resolves to the base commit: nothing to do.
+  // The default branch is in this case, so the common path costs one
+  // rev-parse and writes nothing.
+  let bare: string | null;
+  try {
+    bare = await revParse(`${baseRef}^{commit}`);
+  } catch (err) {
+    fail("could not read the base ref; the diff may degrade", err);
+    return;
+  }
+  if (bare === target) {
+    log("clone", "base ref already resolves under its bare name", { baseRef });
+    return;
+  }
+
+  // The base ref is the branch the working tree sits on. Moving it
+  // would desync the working tree from HEAD, so it is left alone. The
+  // runner's own `boop-review` branch is the one that reaches this:
+  // it points at the PR head, not at the base.
+  //
+  // `--symbolic-full-name HEAD` answers with the fully qualified ref
+  // — `refs/heads/<branch>` — or the literal `HEAD` when the tree is
+  // detached, so the two cases are told apart by the answer rather
+  // than by a failure. The full name matters: a short name is
+  // ambiguous when a tag carries the same name as the branch. If HEAD
+  // cannot be read at all the state is unknown, and the write is
+  // skipped: a write that lands on the wrong branch is worse than a
+  // diff that degrades.
+  let headRef: string;
+  try {
+    headRef = await git(["rev-parse", "--symbolic-full-name", "HEAD"]);
+  } catch (err) {
+    fail("could not read HEAD; the diff may degrade", err);
+    return;
+  }
+  if (headRef === `refs/heads/${baseRef}`) {
+    log("clone", "base ref is the checked-out branch; leaving it alone", {
+      baseRef,
+    });
+    return;
+  }
+
+  // The write itself. A failure here is not fatal: a PR based on the
+  // default branch already resolves, and every consumer degrades
+  // exactly the way it did before this helper existed. A review is
+  // never failed over a missing ref.
+  try {
+    await git(["update-ref", `refs/heads/${baseRef}`, target]);
+    log("clone", "base ref resolved under its local name", { baseRef });
+  } catch (err) {
+    fail("could not create a local base ref; the diff may degrade", err);
+  }
+}
+
 type CloneRepoDeps = {
   fs: FsLike;
   execFile: ExecFileLike;
@@ -138,6 +275,15 @@ type CloneRepoDeps = {
   cleanup: CleanupRegistry;
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   postStatus?: (stage: string) => Promise<void>;
+  /**
+   * Where the repository lives. Defaults to the PR's GitHub
+   * repository. It is also the URL the tenant-PVC path re-binds
+   * `origin` to, so on a shared PVC the remote follows it.
+   *
+   * The seam exists so a test can point the real clone at a local
+   * bare origin and exercise this path end to end.
+   */
+  repoUrl?: string;
 };
 
 export async function cloneRepo(
@@ -160,6 +306,7 @@ export async function cloneRepo(
 
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   const headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
+  const repoUrl = deps.repoUrl ?? `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`;
 
   // BOOP-15: tenant-PVC checkout. When the receiver has
   // provisioned a per-tenant PVC (BOOP-14), the .git/
@@ -177,7 +324,7 @@ export async function cloneRepo(
       mount: ctx.repoMountPath,
       dir: paths.repoDir,
     });
-    await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+    await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, repoUrl, gitEnv, execFile, log);
     if (postStatus) {
       await postStatus("clone");
     }
@@ -195,7 +342,7 @@ export async function cloneRepo(
       // See REVIEW_CLONE_DEPTH for the measurements behind 200.
       "--depth", String(REVIEW_CLONE_DEPTH),
       "--no-single-branch",
-      `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+      repoUrl,
       paths.repoDir,
     ],
     { env: gitEnv, timeout: 5 * 60 * 1000 },
@@ -260,6 +407,12 @@ export async function cloneRepo(
     ],
     { env: gitEnv, cwd: paths.repoDir },
   );
+
+  // BOOP-385: the fetch above left the base in the remote-tracking
+  // namespace only. Point a local ref at it so the bare base name
+  // resolves for every diff and merge-base downstream. The checkout
+  // detached HEAD first, so no local branch is checked out here.
+  await ensureLocalBaseRef(paths.repoDir, baseRef, gitEnv, execFile, log);
 
   await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
 }
@@ -451,6 +604,52 @@ export async function changedLineRanges(
 }
 
 /**
+ * countDiffHunks counts the hunks in a diff — the regions git
+ * reports as separate edits.
+ *
+ * `git diff --unified=0` emits one `@@` header per hunk and no
+ * context lines, so the headers are the count. This is the
+ * provider-reported size the model routing needs: a hunk count
+ * costs one local git call, and no tokenizer ever runs over the
+ * diff.
+ *
+ * The count is `number | null`, and null means "not measured". A
+ * failed count must not read as zero: zero satisfies every
+ * band's hunk limit, so a diff whose count failed would land in
+ * the cheapest band — the opposite of what a failure should do.
+ * A caller that cannot measure the size has no size to route on.
+ */
+export async function countDiffHunks(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+): Promise<number | null> {
+  if (typeof range !== "string" || range.length === 0 || range.startsWith("-")) return null;
+  let stdout: string;
+  try {
+    const res = await execFile(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--unified=0", range],
+      {
+        cwd: repoDir,
+        timeout: 20_000,
+        maxBuffer: 4 << 20,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) return null;
+    stdout = String(res?.stdout ?? "");
+  } catch {
+    return null;
+  }
+  let hunks = 0;
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("@@ ")) hunks++;
+  }
+  return hunks;
+}
+
+/**
  * normalizeRepoPath strips the leading "./" and the trailing slash
  * so two spellings of the same repository path compare equal. The
  * diff reports "src/lib/foo.ts"; a selection result or a
@@ -607,6 +806,7 @@ async function tenantPVCFetchAndCheckout(
   ctx: Ctx,
   baseRef: string,
   headSha: string,
+  repoUrl: string,
   gitEnv: NodeJS.ProcessEnv,
   execFile: ExecFileLike,
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
@@ -637,7 +837,7 @@ async function tenantPVCFetchAndCheckout(
         "-c", "protocol.version=2",
         "clone",
         "--no-checkout",
-        `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+        repoUrl,
         repoDir,
       ],
       { env: gitEnv, timeout: 5 * 60 * 1000 },
@@ -655,6 +855,12 @@ async function tenantPVCFetchAndCheckout(
       // non-fatal condition; the LFS scoped pull has
       // its own try/catch for the same reason.
     }
+    // BOOP-385: the fallback clone is a full clone, so every
+    // remote-tracking ref is already there — but the base still
+    // has no local ref, so the bare name still does not resolve.
+    // The helper skips the write when the bare name already
+    // resolves, and the clone's default branch is checked out here.
+    await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
     return;
   }
 
@@ -670,7 +876,7 @@ async function tenantPVCFetchAndCheckout(
       "remote",
       "set-url",
       "origin",
-      `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+      repoUrl,
     ],
     { env: gitEnv, cwd: repoDir, timeout: 30_000 },
   );
@@ -720,6 +926,14 @@ async function tenantPVCFetchAndCheckout(
     ["checkout", "-B", "boop-review", headSha],
     { env: gitEnv, cwd: repoDir, timeout: 60_000 },
   );
+
+  // BOOP-385: the refspec above deliberately keeps the base in the
+  // remote-tracking namespace, so the bare base name still does not
+  // resolve. Point a local ref at it for the same reason the
+  // fresh-clone path does. The working tree sits on the runner's own
+  // `boop-review` branch here, and the helper leaves the checked-out
+  // branch alone.
+  await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
 }
 
 // runLfsScopedPull is the shared BOOP-7 scoped-pull

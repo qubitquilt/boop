@@ -3928,6 +3928,13 @@ components:
         codegraph_db_bytes: { type: integer, format: int64 }
         codegraph_index_ms: { type: integer, format: int64 }
         codegraph_error: { type: string }
+        review_depth:
+          type: string
+          enum: [base, plus, apex]
+          description: |
+            The depth tier the run was reviewed at (BOOP-329).
+            Absent when the runner never reported one — the run
+            predates the depth ladder, or its stats POST failed.
         recorded_at: { type: string, format: date-time }
   responses:
     Unauthorized:

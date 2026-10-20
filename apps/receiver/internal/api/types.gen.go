@@ -120,6 +120,13 @@ const (
 	ReviewFeedbackCategoryWrong    ReviewFeedbackCategory = "wrong"
 )
 
+// Defines values for RunStatsReviewDepth.
+const (
+	Apex RunStatsReviewDepth = "apex"
+	Base RunStatsReviewDepth = "base"
+	Plus RunStatsReviewDepth = "plus"
+)
+
 // Defines values for RunStatus.
 const (
 	RunStatusCanceled  RunStatus = "canceled"
@@ -1265,8 +1272,18 @@ type RunStats struct {
 	FileCount            *int64    `json:"file_count,omitempty"`
 	RecordedAt           time.Time `json:"recorded_at"`
 	RepoSizeBytes        *int64    `json:"repo_size_bytes,omitempty"`
-	RunId                string    `json:"run_id"`
+
+	// ReviewDepth The depth tier the run was reviewed at (BOOP-329).
+	// Absent when the runner never reported one — the run
+	// predates the depth ladder, or its stats POST failed.
+	ReviewDepth *RunStatsReviewDepth `json:"review_depth,omitempty"`
+	RunId       string               `json:"run_id"`
 }
+
+// RunStatsReviewDepth The depth tier the run was reviewed at (BOOP-329).
+// Absent when the runner never reported one — the run
+// predates the depth ladder, or its stats POST failed.
+type RunStatsReviewDepth string
 
 // RunStatus defines model for RunStatus.
 type RunStatus string

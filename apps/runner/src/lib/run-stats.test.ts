@@ -126,3 +126,34 @@ test("buildRunStatsBody parses against the mirrored BOOP-134 schema", () => {
   const parsed = runStatsWireSchema.parse(body);
   assert.equal(parsed.codegraph_initialized, true);
 });
+
+// --- BOOP-329: the review depth on the run's stats -------------------
+
+test("the review depth rides the run's stats (BOOP-329)", () => {
+  const body = buildRunStatsBody({ reviewDepth: "plus" }, null);
+  assert.equal(body.review_depth, "plus");
+  // The body must parse against the receiver's schema: the runner
+  // half of the handoff is verified here, not only on the receiver
+  // side.
+  assert.equal(runStatsWireSchema.safeParse(body).success, true);
+});
+
+test("a run with no depth reports no depth (BOOP-329)", () => {
+  const body = buildRunStatsBody({}, null);
+  assert.equal("review_depth" in body, false);
+});
+
+test("the stats schema accepts only the three depth tiers (BOOP-329)", () => {
+  for (const tier of ["base", "plus", "apex"]) {
+    const parsed = runStatsWireSchema.safeParse({
+      codegraph_initialized: false,
+      review_depth: tier,
+    });
+    assert.equal(parsed.success, true, `${tier} must be a valid depth`);
+  }
+  const bad = runStatsWireSchema.safeParse({
+    codegraph_initialized: false,
+    review_depth: "apexx",
+  });
+  assert.equal(bad.success, false, "an unknown depth must not pass the schema");
+});

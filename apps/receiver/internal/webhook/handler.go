@@ -151,6 +151,13 @@ type Config struct {
 	// cloned tree and injects it as untrusted data (BOOP-307).
 	// Empty is the normal case: no CI artifact, no prompt block.
 	CIArtifactPath string
+	// ModelRoutingJSON, when set (BOOP_MODEL_ROUTING_JSON), is
+	// the diff-size routing table stamped onto every review Job
+	// under the same name (BOOP-309). The runner picks the run's
+	// model from the size of the diff when the
+	// `diff_size_routing` flag is on. Empty is the normal case:
+	// no table, no routing, the run keeps its configured model.
+	ModelRoutingJSON string
 	// Free-signup PoC (BOOP-23 legacy onboarding): the
 	// platform App's own OAuth surface, stamped onto every
 	// legacy-onboarded tenant row. Stock GitHub never
@@ -1801,7 +1808,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// path) keeps the pre-BOOP-21 behaviour intact:
 	// no per-tenant PriorityClass, no tenant_id on the
 	// run row, no cap to enforce.
-	tenantID, priorityClass, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
+	tenantID, priorityClass, reviewMaxDepth, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
 
 	// BOOP-112: a delivery whose installation.id resolves to no
 	// tenant row is refused, not run unattributed. The old ("",
@@ -1871,6 +1878,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			h.logger.Warn("verified tenant lookup", "delivery", args.delivery, "tenant", args.verifiedTenantID, "err", err)
 		} else {
 			tenantID, priorityClass = t.ID, t.PriorityClass
+			reviewMaxDepth = reviewMaxDepthForPlan(t.Plan)
 		}
 	}
 
@@ -2035,12 +2043,20 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// BOOP-307: forwarded into the Job env as
 		// BOOP_CI_ARTIFACT_PATH. Empty = no CI artifact.
 		CIArtifactPath: h.cfg.CIArtifactPath,
+		// BOOP-309: the diff-size routing table. Without it on
+		// the Job, turning the flag on would route nothing — the
+		// runner has no table to match the diff against.
+		ModelRoutingJSON: h.cfg.ModelRoutingJSON,
 		// BOOP-15: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
 		// the buildJob helper swaps in the legacy
 		// EmptyDir work volume automatically.
 		PVCName:    pvcName,
 		PVCSubPath: pvcSubPath,
+		// BOOP-329: the plan's deepest review depth. Empty
+		// when the tenant could not be resolved, and then the
+		// runner applies the base tier — the tight end.
+		ReviewMaxDepth: reviewMaxDepth,
 		// BOOP-20: per-tenant PriorityClass. Empty
 		// when the tenant lookup fails (legacy single-
 		// tenant path) or the value is one we don't yet
@@ -2398,6 +2414,12 @@ type templateVars struct {
 	PVCName              string
 	PVCSubPath           string
 	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
+	// BOOP-329: the deepest review depth the tenant's plan buys,
+	// forwarded as BOOP_REVIEW_MAX_DEPTH. The runner caps its
+	// auto-selected depth with it. Empty = base, the tight end:
+	// a cap that could not be read must tighten the review, not
+	// lift it.
+	ReviewMaxDepth string
 	// QUB-106: model id forwarded as OPENROUTER_MODEL. Sourced
 	// from the receiver's OPENROUTER_MODEL env var. The runner
 	// reads it via ctx.openrouterModel and calls the OpenRouter
@@ -2479,6 +2501,10 @@ type templateVars struct {
 	// BOOP-307: repo-relative CI artifact path forwarded to the
 	// runner as BOOP_CI_ARTIFACT_PATH. Empty = no artifact.
 	CIArtifactPath string
+	// BOOP-309: the diff-size routing table forwarded to the
+	// runner as BOOP_MODEL_ROUTING_JSON. Empty = no table, no
+	// routing.
+	ModelRoutingJSON string
 	// BOOP-30 (pod spec, never env): the runner image and
 	// resource envelope the tenant tuned. buildJob parses the
 	// documents and overrides the Job's container image /
@@ -2994,19 +3020,50 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //
 // A nil store (data layer disabled) returns ("", "", nil): the
 // legacy pre-BOOP-10 behaviour, unchanged.
-func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass string, err error) {
+func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass, reviewMaxDepth string, err error) {
 	if h.store == nil {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenant) {
-			return "", "", err
+			return "", "", "", err
 		}
 		h.logger.Warn("tenant lookup for submit failed (transient; proceeding unattributed)", "installation", installationID, "err", err)
-		return "", "", nil
+		return "", "", "", nil
 	}
-	return tenant.ID, tenant.PriorityClass, nil
+	return tenant.ID, tenant.PriorityClass, reviewMaxDepthForPlan(tenant.Plan), nil
+}
+
+// reviewMaxDepthForPlan is the deepest review depth the tenant's
+// plan buys (BOOP-329). The runner caps its auto-selected depth
+// with it, so a plan that buys Base never runs an Apex review.
+//
+// An unknown plan resolves through PlanSpecFor's documented
+// fallback — the cheapest tier — so a typo'd plan value degrades
+// to the shallowest review rather than the deepest.
+func reviewMaxDepthForPlan(plan store.TenantPlan) string {
+	return string(store.PlanSpecFor(plan).MaxReviewDepth)
+}
+
+// reviewMaxDepthForTenant resolves the tenant's max depth, for the
+// paths that build a Job from a stored run rather than from a
+// webhook (the rerun path).
+//
+// A lookup failure resolves to base, the tight end of the ladder:
+// a cap that cannot be resolved must tighten the review, not lift
+// it. The same reasoning is why the runner treats an empty
+// BOOP_REVIEW_MAX_DEPTH as base rather than as "no cap".
+func (h *Handler) reviewMaxDepthForTenant(ctx context.Context, tenantID string) string {
+	if h.store == nil || tenantID == "" {
+		return string(store.ReviewDepthBase)
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("tenant lookup for the review depth failed; the depth is base", "tenant", tenantID, "err", err)
+		return string(store.ReviewDepthBase)
+	}
+	return reviewMaxDepthForPlan(tenant.Plan)
 }
 
 // checkDailyCapWith enforces the BOOP-21 daily cap

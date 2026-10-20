@@ -2897,6 +2897,13 @@ export interface components {
             /** Format: int64 */
             codegraph_index_ms?: number;
             codegraph_error?: string;
+            /**
+             * @description The depth tier the run was reviewed at (BOOP-329).
+             *     Absent when the runner never reported one — the run
+             *     predates the depth ladder, or its stats POST failed.
+             * @enum {string}
+             */
+            review_depth?: "base" | "plus" | "apex";
             /** Format: date-time */
             recorded_at: string;
         };

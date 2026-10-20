@@ -1,5 +1,6 @@
 import type { ProviderPreferences } from "../types.ts";
 import { parseFeatureFlags } from "./flags.ts";
+import { isReviewDepth } from "./review_depth.ts";
 
 // Path constants, defaults, and `loadConfig` for the runner.
 //
@@ -267,6 +268,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // here so a malformed stamp is visible at config load rather
   // than silently varying mid-run. Empty = every flag off.
   featureFlags: import("./flags.ts").FeatureFlags;
+  // BOOP-329: the deepest review depth the tenant's plan buys,
+  // forwarded by the receiver as BOOP_REVIEW_MAX_DEPTH.
+  //
+  // An absent or unrecognized value resolves to base, the tight
+  // end of the ladder — not to "no cap". A cap that could not be
+  // read must tighten the review, not lift it: the receiver
+  // resolves an unknown depth the same way, and a transient
+  // tenant-lookup failure must not hand the run the deepest
+  // review. The feature is behind a flag, so a receiver too old
+  // to send the value never turns the flag on.
+  reviewMaxDepth: import("./review_depth.ts").ReviewDepth;
   debug: boolean;
   home: string;
   cwd: string;
@@ -462,6 +474,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // vary mid-run. BOOP-108's graph briefing and BOOP-111's
     // history depth are the first consumers.
     featureFlags: parseFeatureFlags(env.BOOP_FEATURE_FLAGS_JSON),
+    // BOOP-329: an unknown value tightens the review to base
+    // rather than lifting the cap.
+    reviewMaxDepth: isReviewDepth(env.BOOP_REVIEW_MAX_DEPTH)
+      ? env.BOOP_REVIEW_MAX_DEPTH
+      : "base",
     debug: !!env.BOOP_DEBUG,
     home: env.HOME || "/home/runner",
     cwd: env.CWD || "/app",
