@@ -2751,9 +2751,15 @@ export interface components {
             /** @description Must be true — defense against a CSRF or a stale tab. */
             confirm: boolean;
             reason: string;
-            /** @description The stage to run again. */
+            /**
+             * @description The stage to run again.
+             * @example sniff
+             */
             stage?: string;
-            /** @description The macro stage a sub-stage lives in; empty for a macro stage. */
+            /**
+             * @description The macro stage a sub-stage lives in; empty for a macro stage.
+             * @example sniff
+             */
             scope?: string;
         };
         AdminRerunResponse: {

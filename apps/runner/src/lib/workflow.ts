@@ -719,14 +719,41 @@ export function statusStageFor(id: string): string | null {
 /**
  * ResolvedRetrigger is where a retrigger's cascade starts.
  *
- * `macro` is the macro stage the cascade starts at, `sub` the
- * sub-stage inside it. Both are undefined when there is no retrigger
- * or when the request names a stage the runner does not know.
+ * The four answers are distinct on purpose. "none" is no retrigger
+ * at all, and "unknown" is a retrigger that names a stage this
+ * runner does not have. Collapsing the second into the first is how a
+ * typo ended up posting the duplicate-detection abort: the run read
+ * the request as "no retrigger", found the prior pod's state, and
+ * refused to review.
  */
-export type ResolvedRetrigger = {
-  macro?: string;
-  sub?: string;
-};
+export type ResolvedRetrigger =
+  | { kind: "none" }
+  | { kind: "unknown"; name: string }
+  | { kind: "macro"; macro: string }
+  | { kind: "sub"; macro: string; sub: string };
+
+/**
+ * macroCascadeStage is the macro stage a resolved retrigger cascades
+ * from, or undefined when there is no retrigger.
+ */
+export function macroCascadeStage(retrigger: ResolvedRetrigger): string | undefined {
+  return retrigger.kind === "none" || retrigger.kind === "unknown"
+    ? undefined
+    : retrigger.macro;
+}
+
+/**
+ * subStagesFor returns the sub-stages a macro stage hosts, or null
+ * when the macro stage has no sub-workflow.
+ *
+ * The only sub-workflow today is the one inside "sniff". The lookup
+ * is a function so a second sub-workflow has one place to say which
+ * list it owns — a name from the wrong scope has to read as unknown,
+ * not as a stage in a list it does not belong to.
+ */
+export function subStagesFor(scope: string): readonly Stage[] | null {
+  return scope === "sniff" ? REVIEW_SUB_STAGES : null;
+}
 
 /**
  * resolveRetrigger works out where a retrigger's cascade starts.
@@ -737,26 +764,27 @@ export type ResolvedRetrigger = {
  * inside.
  *
  * The request is resolved as a whole. A scope the runner does not
- * know, or a stage name that is not in the scope's list, starts
- * nowhere: the runner owns the stage vocabulary, and a name it does
- * not recognize must not move the cascade. Resolving the two halves
- * separately is how an unknown scope ended up escalating a sub-stage
- * retrigger into a macro one.
+ * know, or a stage name that is not in the scope's own list, is
+ * "unknown": the runner owns the stage vocabulary, and a name it does
+ * not recognize must not move the cascade.
  */
 export function resolveRetrigger(ctx: Ctx): ResolvedRetrigger {
   const stage = ctx.retriggerStage;
-  if (!stage) return {};
+  if (!stage) return { kind: "none" };
   const scope = ctx.retriggerScope ?? "";
   if (!scope) {
     // A macro-stage retrigger.
-    if (!STAGES.some((s) => s.id === stage)) return {};
-    return { macro: stage };
+    if (!STAGES.some((s) => s.id === stage)) return { kind: "unknown", name: stage };
+    return { kind: "macro", macro: stage };
   }
   // A sub-stage retrigger: the host macro stage has to exist, and
-  // the sub-stage has to be one of its sub-stages.
-  if (!STAGES.some((s) => s.id === scope)) return {};
-  if (!REVIEW_SUB_STAGES.some((s) => s.id === stage)) return {};
-  return { macro: scope, sub: stage };
+  // the sub-stage has to be one of the sub-stages that host owns.
+  if (!STAGES.some((s) => s.id === scope)) return { kind: "unknown", name: scope };
+  const subStages = subStagesFor(scope);
+  if (!subStages || !subStages.some((s) => s.id === stage)) {
+    return { kind: "unknown", name: stage };
+  }
+  return { kind: "sub", macro: scope, sub: stage };
 }
 
 // --- status-comment checklist --------------------------------------------
@@ -1111,7 +1139,18 @@ export async function runStages(
   // sub-stage cascades from the macro stage that hosts it, so the
   // sub-workflow runs again and does its own cascade inside.
   const retrigger = resolveRetrigger(ctx);
-  const macroCascadeFrom = retrigger.macro;
+  if (retrigger.kind === "unknown") {
+    // The request names a stage this runner does not have. The run
+    // says so instead of reading the request as "no retrigger" and
+    // then refusing to review because a prior pod passed a stage.
+    const reason = `the retrigger names a stage this runner does not know: ${retrigger.name}`;
+    deps.errlog("retrigger", reason, { name: retrigger.name });
+    state.failureReason = reason;
+    state.parseFailed = true;
+    await deps.postStatus("failed", reason);
+    return state;
+  }
+  const macroCascadeFrom = macroCascadeStage(retrigger);
   await walkStages(STAGES, ctx, deps, overrides, state, {
     skipList: async () => state.passed || [],
     inheritedList: () => state.inheritedPassed || [],
@@ -1204,10 +1243,10 @@ export async function runSubWorkflow(
   // macro stage.
   const retrigger = resolveRetrigger(ctx);
   const subCascadeFrom =
-    retrigger.sub && retrigger.macro === macroId ? retrigger.sub : undefined;
+    retrigger.kind === "sub" && retrigger.macro === macroId ? retrigger.sub : undefined;
   // The macro cascade is what tells the sub-workflow that the review
   // is being rebuilt from scratch rather than resumed.
-  const macroCascade = retrigger.macro;
+  const macroCascadeFrom = macroCascadeStage(retrigger);
   await walkStages(stages, ctx, deps, overrides, state, {
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
@@ -1221,7 +1260,7 @@ export async function runSubWorkflow(
     // review is rebuilt from scratch. A sub-stage retrigger keeps
     // the sub-stages before it skipped: the cascade's scope is
     // accurate, and the stages before it are enrichment.
-    rebuildInherited: subCascadeFrom === undefined && macroCascade !== undefined,
+    rebuildInherited: subCascadeFrom === undefined && macroCascadeFrom !== undefined,
     onSkip: (stage, sub) => {
       deps.log("resume", `sub-stage ${stage.id} already passed; skipping`, {
         sub,

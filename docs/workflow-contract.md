@@ -97,13 +97,15 @@ contract:
   sub-stages after it, and does **not** re-run the macro stages.
   Retriggering the macro stage `sniff` re-runs `sniff` and the macro
   stages after it.
-- A retrigger that names a stage the runner does not know starts
-  nowhere. The request is resolved as a whole: a scope the runner
-  does not know, or a stage name that is not in that scope's list,
-  starts no cascade at all. The runner owns the stage vocabulary; a
-  name it does not recognize must not move the cascade, and an
-  unknown scope must not turn a sub-stage retrigger into a macro
-  one.
+- A retrigger that names a stage the runner does not know **fails
+  the run** with that name in the reason. The request is resolved as
+  a whole: a scope the runner does not know, or a stage name that is
+  not in that scope's own list, is unknown. The runner owns the stage
+  vocabulary, so a name it does not recognize must not move the
+  cascade — and it must not be read as "no retrigger was asked for",
+  which would find the prior pod's state and post the
+  duplicate-detection abort: a message about another pod for a
+  request that named a stage that does not exist.
 - **Without a retrigger the run keeps the behavior it has.** A macro
   stage a prior pod passed stops the run, and a sub-stage a prior pod
   passed is skipped silently.

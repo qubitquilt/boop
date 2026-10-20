@@ -6465,3 +6465,30 @@ test("a retrigger whose scope the runner does not know starts no cascade (BOOP-3
 
   assert.deepEqual(ran, ["dispatch"]);
 });
+
+test("a retrigger that names a stage the runner does not know fails the run (BOOP-368)", async () => {
+  // The request names a stage this runner does not have. The run
+  // says so. Reading the request as "no retrigger" instead would
+  // find the prior pod's state and post the duplicate-detection
+  // abort — a message about another pod for a request that named a
+  // stage that does not exist.
+  const deps = recordingDeps({
+    postStatus: async (stage, detail) => {
+      deps.calls.postStatus.push({ stage, detail });
+    },
+  });
+  const state: any = { passed: ["handshake", "fetch"], inheritedPassed: ["handshake", "fetch"] };
+  const ctx = { ...fakeCtx, retriggerStage: "no-such-stage", retriggerScope: null };
+
+  const result = await runStages(ctx as never, deps, {} as never, state as never);
+
+  assert.equal(result.parseFailed, true);
+  assert.match(
+    String(result.failureReason),
+    /the retrigger names a stage this runner does not know: no-such-stage/,
+  );
+  const failed = deps.calls.postStatus.find((c) => c.stage === "failed");
+  assert.ok(failed, "expected a failed status post");
+  assert.match(failed.detail, /does not know/);
+  assert.doesNotMatch(failed.detail, /another pod already passed/);
+});

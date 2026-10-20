@@ -311,10 +311,12 @@ export class BoopApiClient {
   // BOOP-142: the session-gated rerun (confirm + reason).
   // BOOP-368 / BOOP-369: the body may name the stage to run again
   // (the retrigger). The scope names the macro stage a sub-stage
-  // lives in; empty for a macro stage.
+  // lives in; empty for a macro stage. The body type is the
+  // generated one, so a field added to the schema reaches the
+  // callers instead of leaving a copy behind.
   async adminRerunRun(
     id: string,
-    body: { confirm: boolean; reason: string; stage?: string; scope?: string },
+    body: components["schemas"]["AdminRerunRequest"],
   ): Promise<components["schemas"]["AdminRerunResponse"]> {
     return (await this.post(`/api/admin/runs/${encodeURIComponent(id)}/rerun`, body)) as components["schemas"]["AdminRerunResponse"];
   }
