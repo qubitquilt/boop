@@ -138,7 +138,7 @@ test("persistDurableStageState posts the whole state", async () => {
     attempts: { fetch: 2 },
   });
 
-  assert.equal(ok, true);
+  assert.equal(ok, "written");
   assert.equal(calls.length, 1);
   assert.equal(calls[0]?.method, "POST");
   assert.deepEqual(JSON.parse(calls[0]?.body || "{}"), {
@@ -165,7 +165,7 @@ test("persistDurableStageState reports a failed write without throwing", async (
     sub: {},
   });
 
-  assert.equal(ok, false);
+  assert.equal(ok, "failed");
   // The write is retried before it is given up on.
   assert.ok(calls.length > 1, `calls = ${calls.length}, want more than one attempt`);
 });
@@ -178,13 +178,28 @@ test("persistDurableStageState gives up on a rejected token", async () => {
     sub: {},
   });
 
-  assert.equal(ok, false);
+  assert.equal(ok, "failed");
   assert.equal(calls.length, 1, "a rejected token is not worth retrying");
 });
 
 test("stageKey addresses a macro stage by its id and a sub-stage by macro/stage", () => {
   assert.equal(stageKey("", "handshake"), "handshake");
   assert.equal(stageKey("sniff", "classify"), "sniff/classify");
+});
+
+test("persistDurableStageState reports an unconfigured store as unconfigured", async () => {
+  // There is no store to write to. Nothing failed, so the caller
+  // must not demote a store that was never there.
+  const bare = { jobName: "boop-acme-boop-7-abc1234" } as unknown as Ctx;
+  const { deps, calls } = depsWith(() => ({ status: 204 }));
+
+  const outcome = await persistDurableStageState(bare, deps, {
+    passed: ["handshake"],
+    sub: {},
+  });
+
+  assert.equal(outcome, "unconfigured");
+  assert.equal(calls.length, 0, "no receiver, no request");
 });
 
 test("persistDurableStageState does not count a 202 as a committed write", async () => {
@@ -198,8 +213,22 @@ test("persistDurableStageState does not count a 202 as a committed write", async
     sub: {},
   });
 
-  assert.equal(ok, false, "a 202 is not a committed write");
+  assert.equal(ok, "failed", "a 202 is not a committed write");
   assert.ok(calls.length > 1, `calls = ${calls.length}, want the 202 to be retried`);
+});
+
+test("the durable write is addressed with the shared run URL", async () => {
+  // An unset BOOP_JOB_NAME must not address a different run than the
+  // read does: runUrl falls back to the derived id.
+  const { deps, calls } = depsWith(() => ({ status: 204 }));
+  const bare = { ...ctx, jobName: null } as unknown as Ctx;
+
+  await persistDurableStageState(bare, deps, { passed: ["handshake"], sub: {} });
+
+  assert.equal(
+    calls[0]?.url,
+    "http://receiver:8080/api/runs/qubitquilt-boop-42-0123456/stage-state",
+  );
 });
 
 test("the durable state is addressed with the shared run URL", async () => {

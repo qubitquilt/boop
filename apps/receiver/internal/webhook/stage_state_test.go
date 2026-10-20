@@ -305,3 +305,79 @@ func TestBOOP370_StageStateStoresAnInFlightStage(t *testing.T) {
 		t.Fatalf("rows = %d, want 3", len(rows))
 	}
 }
+
+func TestBOOP370_StageStateKeepsTheTerminalOutcome(t *testing.T) {
+	srv, st := newBOOP370Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// A stage that is in flight: a count with no stage in the passed
+	// list. The row says "running".
+	res := boop370Post(t, srv, runID, boop370Token(t, runID), map[string]any{
+		"attempts": map[string]int{"sniff": 2},
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	// The stage passes. The row says "passed" and keeps the count.
+	res = boop370Post(t, srv, runID, boop370Token(t, runID), map[string]any{
+		"passed":   []string{"sniff"},
+		"attempts": map[string]int{"sniff": 2},
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("second status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListRunStageState(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != store.StageStatePassed {
+		t.Errorf("status = %q, want %q", rows[0].Status, store.StageStatePassed)
+	}
+	if rows[0].Attempts != 2 {
+		t.Errorf("attempts = %d, want 2 (the count survives the outcome)", rows[0].Attempts)
+	}
+}
+
+func TestBOOP370_StageStateKeepsAFailedOutcome(t *testing.T) {
+	srv, st := newBOOP370Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// A stage that failed, with the count it spent.
+	three := 3
+	if _, err := st.UpsertRunStageState(context.Background(), runID, store.StageStateUpdate{
+		Stage:    "sniff",
+		Status:   store.StageStateFailed,
+		Attempts: &three,
+	}); err != nil {
+		t.Fatalf("seed a failed stage: %v", err)
+	}
+
+	// A later write that only reports an attempt count must not flip
+	// the failure back to "running": the stage failed, and the next
+	// attempt starting does not make that go away.
+	res := boop370Post(t, srv, runID, boop370Token(t, runID), map[string]any{
+		"attempts": map[string]int{"sniff": 4},
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListRunStageState(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != store.StageStateFailed {
+		t.Errorf("status = %q, want %q", rows[0].Status, store.StageStateFailed)
+	}
+	if rows[0].Attempts != 4 {
+		t.Errorf("attempts = %d, want 4", rows[0].Attempts)
+	}
+}
