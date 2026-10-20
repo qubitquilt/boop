@@ -34,7 +34,7 @@ apps/receiver/
 │   │   └── envelope.go           # Encrypt/Decrypt provider contract
 │   ├── artifacts/                # BOOP-18: presign request/response helpers + artifact kinds
 │   ├── tenantconfig/             # BOOP-30: tenant config schema, field validation, diffing
-│   ├── store/                    # Postgres data layer (schema v44; pgx/v5 via database/sql)
+│   ├── store/                    # Postgres data layer (schema v45; pgx/v5 via database/sql)
 │   │   ├── migrations.go         # v1..v44 DDL
 │   │   ├── prs.go                # the PR entity (BOOP-29, promoted by BOOP-119)
 │   │   ├── pr_findings.go        # PR-scoped findings + summaries (BOOP-120)
