@@ -31,7 +31,7 @@ export default function TenantAppError({
     <div style={shell} role="alert">
       <CornerThemeToggle />
       <strong style={{ fontSize: "1.1rem" }}>Something went sideways loading this page</strong>
-      <p style={{ color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem", textAlign: "center", maxWidth: 420 }}>
+      <p style={{ color: "var(--boop-fg-muted)", fontSize: "0.875rem", textAlign: "center", maxWidth: 420 }}>
         The receiver answered with an error the page could not render. This is usually temporary — retry, and if it
         keeps failing the audit log screen will show recent receiver activity.
         {error.digest ? <span style={{ display: "block", marginTop: "0.35rem" }}>ref: {error.digest}</span> : null}
@@ -40,10 +40,10 @@ export default function TenantAppError({
         onClick={reset}
         style={{
           padding: "0.45rem 0.9rem",
-          border: "1px solid var(--boop-color-border)",
+          border: "1px solid var(--boop-border)",
           borderRadius: "var(--boop-radius-md, 8px)",
-          background: "var(--boop-color-fg)",
-          color: "var(--boop-color-bg, #fff)",
+          background: "var(--boop-fg)",
+          color: "var(--boop-bg)",
           cursor: "pointer",
         }}
       >

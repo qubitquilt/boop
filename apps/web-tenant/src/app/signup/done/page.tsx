@@ -36,7 +36,7 @@ const page: React.CSSProperties = {
 };
 
 const card: React.CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
   padding: "2rem",
   maxWidth: 420,
@@ -50,15 +50,15 @@ const button: React.CSSProperties = {
   display: "inline-block",
   padding: "0.6rem 1.2rem",
   borderRadius: "var(--boop-radius-md, 8px)",
-  background: "var(--boop-color-fg)",
-  color: "var(--boop-color-bg, #fff)",
+  background: "var(--boop-fg)",
+  color: "var(--boop-bg)",
   textDecoration: "none",
   fontWeight: 600,
 };
 
 const muted: React.CSSProperties = {
   fontSize: "0.875rem",
-  color: "var(--boop-color-fg-muted, #666)",
+  color: "var(--boop-fg-muted)",
 };
 
 type Status =

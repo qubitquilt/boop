@@ -3,6 +3,7 @@
 import { useEffect, useState, use } from "react";
 import { runnerImageSchema, runnerResourcesSchema, type RunnerImageDoc, type RunnerResourcesDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
+import { PageContainer } from "@boop/ui";
 
 /**
  * BOOP-40 / D2: the runner screen. Image source
@@ -14,7 +15,7 @@ import { BoopApiError, tenantApi } from "@/lib/client-api";
  * submit time; the screen never does a live digest lookup.
  */
 
-const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "2rem", maxWidth: 640 };
+
 const label: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.25rem", fontSize: "0.875rem" };
 // auto-fit, not 1fr 1fr: two fixed tracks overflow a phone pane.
 // minmax(min(100%, …)) floors each track at its share of the
@@ -26,22 +27,22 @@ const grid2: React.CSSProperties = {
 };
 const input: React.CSSProperties = {
   padding: "0.35rem 0.5rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
+  background: "var(--boop-bg)",
+  color: "var(--boop-fg)",
 };
 const button: React.CSSProperties = {
   padding: "0.4rem 0.9rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-fg)",
-  color: "var(--boop-color-bg, #fff)",
+  background: "var(--boop-fg)",
+  color: "var(--boop-bg)",
   cursor: "pointer",
 };
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
 
 export default function RunnerSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
@@ -113,7 +114,7 @@ export default function RunnerSettingsPage(props: { params: Promise<{ slug: stri
   }
 
   return (
-    <div style={page}>
+    <PageContainer gap="gap-8" maxWidth={640}>
       {loadError ? <p role="alert">{loadError}</p> : null}
 
       <section style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
@@ -201,6 +202,6 @@ export default function RunnerSettingsPage(props: { params: Promise<{ slug: stri
           {resStatus ? <span style={resStatus.kind === "ok" ? ok : err}>{resStatus.text}</span> : null}
         </div>
       </section>
-    </div>
+    </PageContainer>
   );
 }

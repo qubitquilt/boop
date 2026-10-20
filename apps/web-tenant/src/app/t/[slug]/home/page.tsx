@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { KpiCard, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtDuration, runDurationMs } from "@/lib/client-api";
 
@@ -56,14 +56,7 @@ export default async function TenantHome(props: {
       : "";
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
+    <PageContainer gap="gap-6">
       <header>
         <h1
           style={{
@@ -209,6 +202,6 @@ export default async function TenantHome(props: {
         </div>
         </div>
       </Surface>
-    </div>
+    </PageContainer>
   );
 }

@@ -1,14 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import {
-  BarSeriesChart,
-  Button,
-  Surface,
-  SurfaceHeaderTitle,
-  TimeRangePicker,
-  TimeSeriesChart,
-} from "@boop/ui";
+import { BarSeriesChart, Button, PageContainer, Surface, SurfaceHeaderTitle, TimeRangePicker, TimeSeriesChart } from "@boop/ui";
 
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 
@@ -281,15 +274,7 @@ export default function TenantReportsPage(props: {
   }, []);
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1280,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
-    >
+    <PageContainer gap="gap-4" maxWidth={1280}>
       <div
         style={{
           display: "flex",
@@ -313,6 +298,6 @@ export default function TenantReportsPage(props: {
         </div>
       </div>
       <DimensionCard slug={slug} dim={dim} range={range} />
-    </div>
+    </PageContainer>
   );
 }

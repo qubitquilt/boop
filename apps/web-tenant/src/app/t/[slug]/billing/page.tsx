@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtUSD } from "@/lib/client-api";
-import { SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { PageContainer, SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantKpi, TenantSummary } from "@boop/api-client/tenant";
 
 /**
@@ -46,15 +46,7 @@ export default async function TenantBillingPage(props: {
     kpis.daily_review_limit > 0 ? kpis.reviews_today / kpis.daily_review_limit : 0;
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 980,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
+    <PageContainer gap="gap-6" maxWidth={980}>
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -211,6 +203,6 @@ export default async function TenantBillingPage(props: {
           follow-up lands).
         </p>
       </Surface>
-    </div>
+    </PageContainer>
   );
 }

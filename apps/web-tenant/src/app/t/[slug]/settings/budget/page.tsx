@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, use } from "react";
-import { Button, Input, SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Button, Input, PageContainer, SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import {
   budgetSchema,
   ON_CAP_BEHAVIORS,
@@ -130,15 +130,7 @@ export default function BudgetSettingsPage(props: {
   }
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 640,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
+    <PageContainer gap="gap-6" maxWidth={640}>
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -273,6 +265,6 @@ export default function BudgetSettingsPage(props: {
           ) : null}
         </div>
       </Surface>
-    </div>
+    </PageContainer>
   );
 }

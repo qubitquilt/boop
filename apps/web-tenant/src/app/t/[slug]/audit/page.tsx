@@ -1,13 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import {
-  Button,
-  Input,
-  Surface,
-  SurfaceHeaderTitle,
-  TimeRangePicker,
-} from "@boop/ui";
+import { Button, Input, PageContainer, Surface, SurfaceHeaderTitle, TimeRangePicker } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
@@ -109,14 +103,7 @@ export default function TenantAuditPage(props: {
   }
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
-    >
+    <PageContainer gap="gap-4">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -369,6 +356,6 @@ export default function TenantAuditPage(props: {
           </div>
         </div>
       ) : null}
-    </div>
+    </PageContainer>
   );
 }

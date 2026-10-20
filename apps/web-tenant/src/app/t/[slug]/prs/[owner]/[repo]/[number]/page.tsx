@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { PrStatusBadge } from "@boop/ui";
+import { PageContainer, PrStatusBadge } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
 import { PRDetailTables } from "./_pr-tables";
@@ -46,14 +46,7 @@ export default async function PRDetailPage(props: {
   };
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
-    >
+    <PageContainer gap="gap-4">
       <header
         style={{
           display: "flex",
@@ -165,6 +158,6 @@ export default async function PRDetailPage(props: {
         number={number}
         detail={pr}
       />
-    </div>
+    </PageContainer>
   );
 }
