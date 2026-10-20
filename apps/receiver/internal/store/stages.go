@@ -85,6 +85,11 @@ func (s *Store) UpsertRunStage(ctx context.Context, st RunStage) (RunStage, erro
 			-- stored. The durable stage state has the same
 			-- rule, and the two tables must agree.
 			status      = CASE
+				-- "unknown" means the runner has not reported
+				-- an outcome, so it leaves the stored one
+				-- alone: a post that says nothing must not
+				-- erase what the last one said.
+				WHEN excluded.status = 'unknown' THEN run_stages.status
 				WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
 				WHEN run_stages.status IN ('passed', 'failed') THEN run_stages.status
 				ELSE excluded.status
