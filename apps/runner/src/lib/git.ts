@@ -178,19 +178,19 @@ async function ensureLocalBaseRef(
     return String(stdout ?? "").trim();
   };
   // A ref that does not exist is not an error here: `rev-parse
-  // --verify` exits 1 when the revision is absent, and 128 when git
-  // itself failed. Only the first is "it is not there"; the second is
-  // a real failure and is reported as one, because this log line is
-  // the only signal the run gives that the diff may be wrong.
+  // --verify` exits 1 when the revision is absent, and anything else
+  // — 128 for a git failure, a timeout, a spawn error — is a real
+  // failure. Only the exit code 1 means "it is not there", because
+  // this log line is the only signal the run gives that the diff may
+  // be wrong.
   const revParse = async (rev: string): Promise<string | null> => {
     try {
       return await git(["rev-parse", "--verify", "--quiet", rev]);
     } catch (err) {
-      const code = (err as { code?: unknown }).code;
-      if (typeof code === "number" && code !== 1) {
-        throw err;
+      if ((err as { code?: unknown }).code === 1) {
+        return null;
       }
-      return null;
+      throw err;
     }
   };
   try {
@@ -206,6 +206,7 @@ async function ensureLocalBaseRef(
     // do. The default branch is in this case, so the common path
     // costs one rev-parse and writes nothing.
     if ((await revParse(`${baseRef}^{commit}`)) === target) {
+      log("clone", "base ref already resolves under its bare name", { baseRef });
       return;
     }
     // The base ref is the branch the working tree sits on. Moving it
@@ -213,15 +214,17 @@ async function ensureLocalBaseRef(
     // The runner's own `boop-review` branch is the one that reaches
     // this: it points at the PR head, not at the base.
     //
-    // `--abbrev-ref HEAD` names the checked-out branch and returns the
-    // literal `HEAD` when the tree is detached, so the two cases are
-    // told apart by the answer rather than by a failure. If HEAD
-    // cannot be read at all the state is unknown, and the write is
-    // skipped: a write that lands on the wrong branch is worse than a
-    // diff that degrades.
-    let checkedOut: string;
+    // `--symbolic-full-name HEAD` answers with the fully qualified
+    // ref — `refs/heads/<branch>` — or the literal `HEAD` when the
+    // tree is detached, so the two cases are told apart by the answer
+    // rather than by a failure. The full name matters: a short name
+    // is ambiguous when a tag carries the same name as the branch.
+    // If HEAD cannot be read at all the state is unknown, and the
+    // write is skipped: a write that lands on the wrong branch is
+    // worse than a diff that degrades.
+    let headRef: string;
     try {
-      checkedOut = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
+      headRef = await git(["rev-parse", "--symbolic-full-name", "HEAD"]);
     } catch (err) {
       log("clone", "could not read HEAD; the diff may degrade", {
         baseRef,
@@ -229,7 +232,7 @@ async function ensureLocalBaseRef(
       });
       return;
     }
-    if (checkedOut === baseRef) {
+    if (headRef === `refs/heads/${baseRef}`) {
       log("clone", "base ref is the checked-out branch; leaving it alone", {
         baseRef,
       });

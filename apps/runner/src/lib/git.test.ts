@@ -723,12 +723,18 @@ const BASE_SHA = "1111111111111111111111111111111111111111";
 // A fake git that answers the calls `ensureLocalBaseRef` makes the way
 // a real one does for a stacked PR: the fetched base resolves, the
 // bare name does not, and HEAD is detached.
+//
+// It also answers the tenant-PVC cache probe. The probe asks
+// `git rev-parse --git-dir`, and a failure there sends the cached path
+// down the empty-PVC fallback instead — which is a different call site
+// entirely, so a test that claims to cover the cached path has to
+// answer it.
 function makeBaseRefExec(
   overrides: {
     bareResolvesTo?: string;
     checkedOut?: string;
     headUnreadable?: boolean;
-    probeFails?: boolean;
+    baseProbeFails?: boolean;
   } = {},
 ) {
   const calls: Array<[string, string[], unknown?]> = [];
@@ -737,15 +743,19 @@ function makeBaseRefExec(
     const a = args;
     if (a[0] === "rev-parse") {
       const rev = a[a.length - 1]!;
+      if (rev === "--git-dir") {
+        // The tenant-PVC cache probe: the .git/ directory is there.
+        return { stdout: ".git", stderr: "" };
+      }
       if (rev.startsWith("refs/remotes/origin/")) {
-        if (overrides.probeFails) {
+        if (overrides.baseProbeFails) {
           // git itself failed, not "the ref is not there".
           throw Object.assign(new Error("fatal: unable to read tree"), { code: 128 });
         }
         return { stdout: BASE_SHA, stderr: "" };
       }
       if (rev === "HEAD") {
-        // `rev-parse --abbrev-ref HEAD`
+        // `rev-parse --symbolic-full-name HEAD`
         if (overrides.headUnreadable) {
           throw new Error("fatal: not a git repository");
         }
@@ -795,14 +805,26 @@ test("cloneRepo leaves the base ref alone when the bare name already resolves (B
   // local branch for it. Writing one would be a no-op at best, and on
   // the empty-PVC path it would fail, because the working tree sits
   // on that branch.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
   const execFile = makeBaseRefExec({ bareResolvesTo: BASE_SHA });
-  const deps = makeDeps({ execFile });
+  const deps = makeDeps({
+    execFile,
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
   assert.equal(
     execFile.calls.filter((c) => c[1][0] === "update-ref").length,
     0,
     "expected no `git update-ref` when the bare name already resolves",
+  );
+  // The skip says so, so an operator reading the log can tell that
+  // the base resolved and no write was needed.
+  assert.ok(
+    logs.some(
+      (l) => l.stage === "clone" && /already resolves under its bare name/.test(l.msg),
+    ),
+    `expected an "already resolves" log line, got ${JSON.stringify(logs)}`,
   );
 });
 
@@ -817,7 +839,7 @@ test("cloneRepo leaves the base ref alone when it is the checked-out branch (BOO
   // short-circuit and the checked-out check has to.
   const execFile = makeBaseRefExec({
     bareResolvesTo: "2222222222222222222222222222222222222222",
-    checkedOut: "boop-review",
+    checkedOut: "refs/heads/boop-review",
   });
   const deps = makeDeps({ execFile });
   const ctx = makeCtx({ prBaseRef: "boop-review" });
@@ -857,7 +879,7 @@ test("cloneRepo names the real cause when the base probe fails (BOOP-385)", asyn
   // different facts, and this log line is the only signal the run
   // gives that the diff may be wrong.
   const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
-  const execFile = makeBaseRefExec({ probeFails: true });
+  const execFile = makeBaseRefExec({ baseProbeFails: true });
   const deps = makeDeps({
     execFile,
     log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
@@ -879,7 +901,7 @@ test("cloneRepo points a local ref at the fetched base commit on the tenant-PVC 
   // on purpose, so it needs the write too. The working tree sits on
   // the runner's own `boop-review` branch, which is not the base, so
   // the write goes ahead.
-  const execFile = makeBaseRefExec({ checkedOut: "boop-review" });
+  const execFile = makeBaseRefExec({ checkedOut: "refs/heads/boop-review" });
   const deps = makeDeps({ execFile });
   const ctx = makeCtx({
     prBaseRef: "topic",
@@ -887,6 +909,13 @@ test("cloneRepo points a local ref at the fetched base commit on the tenant-PVC 
     repoMountPath: "/work",
   });
   await cloneRepo(ctx.installationToken, ctx, deps);
+  // The cached path is the one that re-binds the remote URL; the
+  // empty-PVC fallback does not. Without this the test would pass
+  // while driving the other call site.
+  assert.ok(
+    execFile.calls.some((c) => c[1][0] === "remote" && c[1][1] === "set-url"),
+    "expected the cached path's `git remote set-url` call",
+  );
   const updateRef = execFile.calls.find((c) => c[1][0] === "update-ref");
   assert.ok(updateRef, "expected a `git update-ref` call on the tenant-PVC path");
   assert.deepEqual(updateRef[1], [
@@ -894,6 +923,16 @@ test("cloneRepo points a local ref at the fetched base commit on the tenant-PVC 
     "refs/heads/topic",
     BASE_SHA,
   ]);
+  // The write comes after the checkout of the head SHA, so it is the
+  // cached path's own call and not the fallback's.
+  const checkoutIdx = execFile.calls.findIndex(
+    (c) => c[1][0] === "checkout" && c[1][1] === "-B",
+  );
+  const updateIdx = execFile.calls.findIndex((c) => c[1][0] === "update-ref");
+  assert.ok(
+    checkoutIdx > -1 && updateIdx > checkoutIdx,
+    `expected the update-ref after the checkout, got checkout at ${checkoutIdx} and update-ref at ${updateIdx}`,
+  );
 });
 
 test("cloneRepo leaves the base ref alone on the tenant-PVC path when it is the checked-out branch (BOOP-385)", async () => {
@@ -902,7 +941,7 @@ test("cloneRepo leaves the base ref alone on the tenant-PVC path when it is the 
   // rather than to the base, and the branch is checked out.
   const execFile = makeBaseRefExec({
     bareResolvesTo: "2222222222222222222222222222222222222222",
-    checkedOut: "boop-review",
+    checkedOut: "refs/heads/boop-review",
   });
   const deps = makeDeps({ execFile });
   const ctx = makeCtx({

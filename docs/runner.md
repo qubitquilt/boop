@@ -960,10 +960,11 @@ the state is unknown, so the write is skipped: a write that lands on
 the wrong branch is worse than a diff that degrades.
 
 The log line names the cause it established, not one it assumed. "the
-base ref was not fetched" means the ref was absent; a git failure while
-looking for it is reported as a failure, because that line is the only
-signal the run gives that the diff may be wrong. A failure to create
-the ref is logged and does not fail the review.
+base ref was not fetched" means the ref was absent, and only git's
+exit code 1 means that; a git failure, a timeout or a spawn error
+while looking for it is reported as a failure, because that line is
+the only signal the run gives that the diff may be wrong. A failure to
+create the ref is logged and does not fail the review.
 
 **BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the
