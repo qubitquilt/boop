@@ -214,9 +214,14 @@ workflow change that adds a hosted `runs-on`, so the bill cannot
 creep back in unnoticed. It has a second guard for the branch filter
 described above: a `branches:` filter under a `pull_request:` trigger
 skips every stacked pull request, and the comments in the seven
-workflows that carried one say why it is gone. The guard's own scan
-fails loudly when it cannot run, so a scan that broke never reads as a
-clean tree.
+workflows that carried one say why it is gone.
+
+Both guards live in
+[`.github/scripts/ci-workflow-guard.sh`](../.github/scripts/ci-workflow-guard.sh)
+and are proven by a contract test against fixtures, so the scans are
+shown to catch a violation and not only to run. A scan that cannot
+run is reported as a failure, so a broken scan never reads as a clean
+tree.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits
