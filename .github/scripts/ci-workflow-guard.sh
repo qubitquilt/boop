@@ -26,8 +26,30 @@
 #
 # The script is also sourceable. The contract test sources it to
 # drive one scan at a time, so a fail-closed path that the other
-# scan would have masked is still exercised.
+# scan would have masked is still exercised. Each scan captures the
+# exit status of every command it runs itself, so its behaviour does
+# not depend on the shell options it happens to inherit.
 set -euo pipefail
+
+# A directory the scans can read. `grep` exits 1 both when it found
+# nothing and when the path is not there, so the path is checked
+# before the scan rather than after it.
+guard_dir_is_readable() {
+  [ -d "$1" ] && [ -r "$1" ]
+}
+
+# Turn a `file:line:text` hit into a GitHub annotation.
+annotate_hits() {
+  local message="$1"
+  local hits="$2"
+  local hit file rest line
+  while IFS= read -r hit; do
+    file="${hit%%:*}"
+    rest="${hit#*:}"
+    line="${rest%%:*}"
+    echo "::error file=${file},line=${line}::${message}"
+  done <<< "${hits}"
+}
 
 # --- 1. GitHub-hosted runners -------------------------------------------
 #
@@ -37,11 +59,7 @@ set -euo pipefail
 scan_hosted_runners() {
   local dir="$1"
   local pattern hits status
-  # `grep` exits 1 both when it found nothing and when the directory
-  # is not there, so the directory is checked first. A missing or
-  # unreadable directory has to read as a failure, not as a clean
-  # tree.
-  if [ ! -d "${dir}" ] || [ ! -r "${dir}" ]; then
+  if ! guard_dir_is_readable "${dir}"; then
     echo "the hosted-runner scan failed (${dir} is not a readable directory)" >&2
     return 2
   fi
@@ -49,7 +67,7 @@ scan_hosted_runners() {
   status=0
   hits="$(grep -rIn --include='*.y*ml' -E "${pattern}" "${dir}")" || status=$?
   if [ "${status}" -gt 1 ]; then
-    echo "the hosted-runner scan failed (exit ${status})" >&2
+    echo "the hosted-runner scan failed (grep exit ${status})" >&2
     return 2
   fi
   if [ -n "${hits}" ]; then
@@ -69,11 +87,26 @@ scan_hosted_runners() {
 # `grep -r` is used rather than a file list so the scan covers a
 # workflow in a subdirectory, and so it needs no `find` — the runner
 # image is a slimmed Ubuntu that does not ship it.
+#
+# The grep and the awk are two steps rather than a pipeline, so each
+# one's exit status is the command's own and not the pipeline's. The
+# guard's fail-closed behaviour then does not depend on `pipefail`
+# being set in whatever shell runs it.
 scan_pull_request_branch_filter() {
   local dir="$1"
-  local hits status
-  status=0
-  hits="$(grep -rIn --include='*.y*ml' '' "${dir}" | awk '
+  local list hits grep_status=0 awk_status=0
+  if ! guard_dir_is_readable "${dir}"; then
+    echo "the branch-filter scan failed (${dir} is not a readable directory)" >&2
+    return 2
+  fi
+  list="$(mktemp)"
+  grep -rIn --include='*.y*ml' '' "${dir}" > "${list}" || grep_status=$?
+  if [ "${grep_status}" -gt 1 ]; then
+    rm -f "${list}"
+    echo "the branch-filter scan failed (grep exit ${grep_status})" >&2
+    return 2
+  fi
+  hits="$(awk '
     {
       first = index($0, ":")
       file = substr($0, 1, first - 1)
@@ -85,9 +118,10 @@ scan_pull_request_branch_filter() {
       if (in_pr && text ~ /^  [a-zA-Z_-]+:/){ in_pr = 0 }
       if (in_pr && text ~ /^[[:space:]]+branches:/){ print file ":" line ": " text }
     }
-  ')" || status=$?
-  if [ "${status}" -ne 0 ]; then
-    echo "the branch-filter scan failed (exit ${status})" >&2
+  ' "${list}")" || awk_status=$?
+  rm -f "${list}"
+  if [ "${awk_status}" -ne 0 ]; then
+    echo "the branch-filter scan failed (awk exit ${awk_status})" >&2
     return 2
   fi
   if [ -n "${hits}" ]; then
@@ -111,12 +145,7 @@ main() {
   rc=0
   hits="$(scan_hosted_runners "${dir}")" || rc=$?
   if [ "${rc}" -eq 1 ]; then
-    while IFS= read -r hit; do
-      local file="${hit%%:*}"
-      local rest="${hit#*:}"
-      local line="${rest%%:*}"
-      echo "::error file=${file},line=${line}::GitHub-hosted runner; use boop-runner-set (BOOP-378)"
-    done <<< "${hits}"
+    annotate_hits "GitHub-hosted runner; use boop-runner-set (BOOP-378)" "${hits}"
     overall=1
   elif [ "${rc}" -eq 2 ]; then
     echo "::error::the hosted-runner scan could not run; the guard cannot vouch for the workflows"
@@ -126,12 +155,7 @@ main() {
   rc=0
   hits="$(scan_pull_request_branch_filter "${dir}")" || rc=$?
   if [ "${rc}" -eq 1 ]; then
-    while IFS= read -r hit; do
-      local file="${hit%%:*}"
-      local rest="${hit#*:}"
-      local line="${rest%%:*}"
-      echo "::error file=${file},line=${line}::a branch filter under pull_request skips stacked PRs; see BOOP-388"
-    done <<< "${hits}"
+    annotate_hits "a branch filter under pull_request skips stacked PRs; see BOOP-388" "${hits}"
     overall=1
   elif [ "${rc}" -eq 2 ]; then
     echo "::error::the branch-filter scan could not run; the guard cannot vouch for the workflows"

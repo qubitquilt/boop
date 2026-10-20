@@ -10,12 +10,6 @@ set -euo pipefail
 SOURCE=".github/scripts/ci-workflow-guard.sh"
 GUARD=".github/scripts/ci-workflow-guard.sh"
 
-if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck "$SOURCE" "$GUARD" || { echo "shellcheck failed"; exit 1; }
-else
-  echo "shellcheck not installed; skipping static check"
-fi
-
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -127,10 +121,15 @@ echo "${out}" | grep -q "could not run" || fail "the broken scan was not reporte
 echo "ok: a scan that cannot run is reported, not passed"
 
 # --- 7. Each scan fails closed on its own -----------------------------
-# The two scans are independent, and the case above only proves the
-# first one failed closed — the second never ran. Driving each one
-# directly is what pins the second one's fail-closed path: without
-# this, reverting it would leave the suite green.
+# The two scans are independent, and the case above only reaches the
+# first scan's fail-closed path — the second never ran. Driving each
+# one directly is what pins the second one's fail-closed path.
+#
+# The script is sourced, so the harness's shell options are in
+# effect. The scans capture every exit status themselves, so their
+# behaviour does not depend on those options, and this case pins
+# that: it is the guard's own fail-closed path being exercised, not
+# the harness's.
 #
 # shellcheck source=.github/scripts/ci-workflow-guard.sh
 source "$GUARD"
@@ -140,5 +139,71 @@ for scan in scan_hosted_runners scan_pull_request_branch_filter; do
   [ "$rc" -eq 2 ] || fail "${scan} should exit 2 on a missing directory, got ${rc}"
 done
 echo "ok: each scan fails closed on its own"
+
+# --- 8. A path that is not a directory fails closed too ----------------
+# The scans take a directory. A path that is a file, or a directory
+# that cannot be read, is not a tree the guard can vouch for.
+printf 'not a directory\n' > "${work}/a-file"
+for scan in scan_hosted_runners scan_pull_request_branch_filter; do
+  rc=0
+  "${scan}" "${work}/a-file" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "${scan} should exit 2 on a non-directory, got ${rc}"
+done
+rc=0
+out="$(bash "$GUARD" "${work}/a-file" 2>&1)" || rc=$?
+[ "$rc" -eq 2 ] || fail "the guard should exit 2 on a non-directory, got ${rc}: ${out}"
+echo "ok: a path that is not a directory fails closed"
+
+# --- 9. A tool that is not there fails closed -------------------------
+# Each scan runs a tool the runner image is not guaranteed to have:
+# the hosted scan needs grep, the branch-filter scan needs awk. The
+# directory here is fine, so the directory check does not fire and
+# the missing tool is the only thing that can.
+#
+# The bin directory is built by symlinking everything except the one
+# tool under test, so only that one is missing.
+make_bin_without() {
+  local missing="$1"
+  local dir="$2"
+  local cmd tool
+  mkdir -p "${dir}"
+  for cmd in grep mktemp cat rm awk; do
+    [ "${cmd}" = "${missing}" ] && continue
+    tool="$(command -v "${cmd}" 2>/dev/null || true)"
+    [ -n "${tool}" ] && ln -sf "${tool}" "${dir}/${cmd}"
+  done
+}
+
+make_fixture "${work}/withbin"
+make_bin_without awk "${work}/bin-no-awk"
+rc=0
+(
+  PATH="${work}/bin-no-awk"
+  export PATH
+  scan_pull_request_branch_filter "${work}/withbin/.github/workflows" >/dev/null 2>&1
+) || rc=$?
+[ "$rc" -eq 2 ] || fail "the branch-filter scan should exit 2 without awk, got ${rc}"
+
+make_bin_without grep "${work}/bin-no-grep"
+rc=0
+(
+  PATH="${work}/bin-no-grep"
+  export PATH
+  scan_hosted_runners "${work}/withbin/.github/workflows" >/dev/null 2>&1
+) || rc=$?
+[ "$rc" -eq 2 ] || fail "the hosted-runner scan should exit 2 without grep, got ${rc}"
+echo "ok: a tool that is not there fails closed"
+
+# --- 10. shellcheck ----------------------------------------------------
+# The static check runs last, so a behavioural regression is reported
+# as the behaviour it broke and not as a lint failure. A variable that
+# only existed to be read by the check we removed would otherwise
+# mask it.
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck "$SOURCE" "$GUARD" || { echo "shellcheck failed"; exit 1; }
+else
+  echo "shellcheck not installed; skipping static check"
+fi
+echo "ok: shellcheck is clean"
 
 echo "all ci-workflow-guard tests passed"
