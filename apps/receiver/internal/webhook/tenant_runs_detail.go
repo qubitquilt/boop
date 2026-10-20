@@ -74,7 +74,20 @@ func (h *Handler) TenantRunGet(w http.ResponseWriter, r *http.Request) {
 		}
 		telemetry = store.Telemetry{}
 	}
-	writeJSON(w, http.StatusOK, newTenantRunResponse(store.RunWithTelemetry{Run: run, Telemetry: telemetry}))
+	resp := newTenantRunResponse(store.RunWithTelemetry{Run: run, Telemetry: telemetry})
+	// BOOP-375: the stages, so the tenant console can draw the same
+	// stage list the admin console does. A run whose runner has not
+	// reported a stage yet has none.
+	stages, err := h.store.ListRunStages(ctx, runID)
+	if err != nil {
+		h.logger.Warn("tenant run get stages", "tenant", id, "run", runID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if stages != nil {
+		resp.Stages = stages
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // TenantFinding is the member-facing projection of one

@@ -480,7 +480,7 @@ export type Deps = {
     stageName: string,
     ctx: Ctx,
     deps: Deps,
-    opts?: { ended?: boolean; meta?: Record<string, unknown> },
+    opts?: PostStageOpts,
   ) => void | Promise<void>;
   // Per-read retry overrides for the SKILL / lens loaders.
   // The default values live in prompt.ts; tests inject lower
@@ -952,7 +952,12 @@ export type Overrides = {
     deps: Deps,
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   cleanupPriorReview?: (token: string, ctx: Ctx, deps: Deps) => Promise<CleanupResult>;
-  postStage?: (stageName: string, ctx: Ctx, deps: Deps, opts?: { ended?: boolean; meta?: Record<string, unknown> }) => void;
+  postStage?: (
+    stageName: string,
+    ctx: Ctx,
+    deps: Deps,
+    opts?: PostStageOpts,
+  ) => void;
   // STE polisher loop override. Tests inject a canned
   // runSteLint that returns a fixed Review + telemetry so
   // they can drive the workflow's ste-lint-polisher sub-stage
@@ -1008,6 +1013,26 @@ export type Overrides = {
  * (docs/workflow-contract.md, clause C8).
  */
 export type StageFailureMode = "closed" | "forward";
+
+/**
+ * PostStageOpts is what a stage POST carries.
+ *
+ * The scope is empty for a macro stage and names the macro stage a
+ * sub-stage lives in. The status is the stage's outcome, and the
+ * attempts are the retry budget it spent.
+ */
+export type PostStageOpts = {
+  ended?: boolean;
+  meta?: Record<string, unknown>;
+  scope?: string;
+  // The outcome vocabulary. The spec names it `RunStageStatus`
+  // (apps/api/openapi.yaml) and the receiver enforces it; the
+  // runner does not depend on the generated client, so the union is
+  // spelled here and a new outcome is a compile error in the runner
+  // and a 400 from the receiver.
+  status?: "unknown" | "running" | "passed" | "failed" | "retrying";
+  attempts?: number;
+};
 
 /**
  * Stage<Id>: the macro + sub contract. Each stage is a data

@@ -39,6 +39,9 @@ export * from "./donut-large";
 export * from "./topbar";
 export * from "./input";
 export * from "./app-shell";
+// BOOP-374 / BOOP-375: the stage timeline. Both consoles render a
+// run's stages with it, so the two surfaces match by construction.
+export * from "./stage-timeline";
 
 /**
  * Chart surface guide — two pairs ship, one per job:

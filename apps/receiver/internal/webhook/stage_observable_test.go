@@ -349,3 +349,54 @@ func TestBOOP372_StageRowKeepsItsStatusWhenTheRunnerSaysNothing(t *testing.T) {
 		t.Errorf("status = %q, want %q (a post with no outcome leaves the stored one alone)", rows[0].Status, "passed")
 	}
 }
+
+func TestBOOP372_TerminalOutcomeReplacesTheEarlierTerminalOne(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// A stage that passed and then failed.
+	res := boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "scope": "sniff", "status": "passed",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+	res = boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "scope": "sniff", "status": "failed",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("second status = %d, want 204", res.StatusCode)
+	}
+
+	// A stage that failed and then passed — the other direction.
+	res = boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "summarize", "scope": "sniff", "status": "failed",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("third status = %d, want 204", res.StatusCode)
+	}
+	res = boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "summarize", "scope": "sniff", "status": "passed",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("fourth status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	got := map[string]string{}
+	for _, row := range rows {
+		got[row.Stage] = row.Status
+	}
+	if got["narrate"] != "failed" {
+		t.Errorf("narrate status = %q, want %q (a later terminal outcome replaces the earlier one)", got["narrate"], "failed")
+	}
+	if got["summarize"] != "passed" {
+		t.Errorf("summarize status = %q, want %q (a later terminal outcome replaces the earlier one)", got["summarize"], "passed")
+	}
+}
