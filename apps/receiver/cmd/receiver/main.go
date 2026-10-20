@@ -207,6 +207,10 @@ func main() {
 		// onto every review Job. Empty (the default) means no
 		// artifact is injected.
 		CIArtifactPath: os.Getenv("BOOP_CI_ARTIFACT_PATH"),
+		// BOOP-309: the diff-size routing table the runner picks
+		// the run's model from. Empty (the default) means no
+		// routing: the run keeps its configured model.
+		ModelRoutingJSON: os.Getenv("BOOP_MODEL_ROUTING_JSON"),
 		// Free-signup PoC: the platform App's OAuth surface for
 		// legacy-onboarded tenants (see handler.go Config).
 		PlatformOAuthClientID:     os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_ID"),

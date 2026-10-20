@@ -55,6 +55,7 @@
 
 import type { Ctx, Deps } from "../types.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
+import { parseRoutingBands, type RoutingTable } from "./model_routing.ts";
 
 export type AgentOverrides = {
   walkthrough?: { model?: string; temperature?: number };
@@ -717,4 +718,21 @@ function countEnvOverrides(
     if (m.temperature !== f.temperature) n++;
   }
   return n;
+}
+
+// BOOP-309: the diff-size routing bands.
+//
+// The bands live here, with the other model configuration, because
+// they are the same kind of decision: which model serves a review.
+// The table is env-supplied (`BOOP_MODEL_ROUTING_JSON`) and there
+// is no default: the model catalogue is a deployment choice, and a
+// hard-coded model id in the runner would put it there.
+//
+// Absent, empty, or malformed table = no routing. The run keeps the
+// model it was configured with, and nothing is logged as a routing
+// decision — there was no decision.
+export function routingBandsFromEnv(
+  env: Record<string, string | undefined> | null | undefined,
+): RoutingTable | null {
+  return parseRoutingBands(env?.BOOP_MODEL_ROUTING_JSON);
 }

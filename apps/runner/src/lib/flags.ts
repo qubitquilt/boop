@@ -96,6 +96,23 @@ export const FLAG_RELEVANCE_PROVENANCE = "relevance_provenance";
 // sub-stage loads overlapping risk areas as a lens, and the
 // `record-risk-areas` end-of-run stage writes them.
 export const FLAG_RISK_AREAS = "risk_areas";
+// BOOP-300: large-PR chunking. Flag on → a change set that does
+// not fit one review pass is split into chunks, each chunk is
+// reviewed on its own, and the results are merged conservatively.
+// Flag off → the dispatch reviews the whole change set in one
+// pass, as it always has.
+export const FLAG_CHUNKING = "chunking";
+// BOOP-309: diff-size model routing. Flag on → the runner picks the
+// run's model from the size of the diff, using the bands the
+// deployment configured. Flag off → the run keeps the model it was
+// configured with.
+export const FLAG_DIFF_SIZE_ROUTING = "diff_size_routing";
+// BOOP-329: review-depth tiers. Flag on → the runner picks the
+// depth tier (base | plus | apex) from the size and risk of the
+// change set, caps it at the depth the tenant's plan buys, and
+// reviews the run at that depth. Flag off → the run carries no
+// tier and the panel is unchanged.
+export const FLAG_REVIEW_DEPTH = "review_depth";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -106,4 +123,7 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_MINED_RULES,
   FLAG_RELEVANCE_PROVENANCE,
   FLAG_RISK_AREAS,
+  FLAG_CHUNKING,
+  FLAG_DIFF_SIZE_ROUTING,
+  FLAG_REVIEW_DEPTH,
 ];
