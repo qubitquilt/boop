@@ -889,10 +889,11 @@ The local gate answer is the default: the stage ran and its gate
 accepted the result, so the verdict is "complete". The
 `stage_verdict` decision — behind `BOOP_DECISION_STAGE_VERDICT`,
 **default off** — can record a different one. A `choice` question has
-a conservative direction, so a verdict below the threshold reads as
-"complete", the same as the gate's answer: the verdict only changes
-when the decision is confident that the stage did not finish. The
-recorded verdicts live on `state.stageVerdicts`. The contract is
+no conservative direction, so a verdict below the threshold carries no
+usable signal: the decision answers nothing, the stage keeps the
+gate's verdict, and `state.stageVerdicts` has no entry for that stage.
+The verdict only changes when the decision is confident that the stage
+did not finish. The recorded verdicts live on `state.stageVerdicts`. The contract is
 [workflow-contract.md](./workflow-contract.md) (clause C7).
 
 **Operational shape.**

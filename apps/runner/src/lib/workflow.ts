@@ -120,7 +120,7 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
-import { macroStageKey, stageKey } from "./workflow_state.ts";
+import { stageKey, verdictKey } from "./workflow_state.ts";
 import { decideStageVerdict } from "./decisions/new.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
@@ -727,15 +727,15 @@ async function recordStageVerdict(
   ctx: Ctx,
   deps: Deps,
   state: State,
-  // The macro stage the verdict is keyed under. The caller holds it,
-  // so the key is checkable at the call site instead of read back
-  // off a field only one caller sets.
-  macroScope: string,
+  // The macro stage the verdict is keyed under, or null for a macro
+  // stage. The caller holds it, so the key is checkable at the call
+  // site instead of read back off a field only one caller sets.
+  macroId: string | null,
 ): Promise<void> {
   const verdict = await decideStageVerdict(
     {
       stageId: stage.id,
-      intent: stage.description,
+      intent: intentLine(stage),
       outcome: stageOutcome(stage, state, ctx),
     },
     ctx,
@@ -745,9 +745,25 @@ async function recordStageVerdict(
   // The key convention is the one the attempt map uses: a macro stage
   // by its id, a sub-stage by the macro stage it lives in. Two maps on
   // the same state must not use two conventions.
-  const key = macroScope ? stageKey(macroScope, stage.id) : macroStageKey(stage.id);
+  const key = verdictKey(stage.id, macroId);
   state.stageVerdicts = state.stageVerdicts || {};
   state.stageVerdicts[key] = verdict;
+}
+
+/**
+ * intentLine is what the stage was asked to do, in one line.
+ *
+ * A stage's description is a specification of three to six sentences.
+ * The prompt splices the intent into "was asked to ${intent}.", so a
+ * paragraph there is a paragraph the model reads before it answers.
+ * The first sentence is the ask.
+ */
+function intentLine(stage: Stage): string {
+  // A stage in the test seam can carry no description at all.
+  const description = (stage.description || "").trim();
+  if (!description) return stage.id;
+  const sentence = description.split(/(?<=\.)\s+/)[0] ?? description;
+  return sentence.length > 0 ? sentence : stage.id;
 }
 
 /**
@@ -802,12 +818,6 @@ function stageOutcome(stage: Stage, state: State, ctx: Ctx): string {
         : "no walkthrough was produced";
     case "reflection":
       return state.learnings ? "the learnings document was updated" : "no learnings document was updated";
-    case "summary":
-      return state.review ? "a summary comment was posted" : "no summary was posted";
-    case "inlines":
-      return state.review
-        ? `${state.review.inlineComments?.length ?? 0} inline comments were posted`
-        : "no inline comments were posted";
     case "cleanup":
       return state.cleanup
         ? `${state.cleanup.resolved ?? 0} prior artifacts were resolved, ${state.cleanup.minimized ?? 0} minimized`
@@ -815,7 +825,8 @@ function stageOutcome(stage: Stage, state: State, ctx: Ctx): string {
     default:
       // The stage ran and the runner keeps nothing the decision can
       // read. Saying so is the truth; claiming it produced no
-      // output would not be.
+      // output would not be, and neither would claiming a side
+      // effect the runner never checks.
       return `the stage ran; its output is not kept on the run's state${degraded}`;
   }
 }
@@ -1168,7 +1179,7 @@ export async function runStages(
       // answer is the default; the decisions API can record a
       // different one when the switch is on. With the switch off no
       // request is issued and nothing changes.
-      await recordStageVerdict(stage, ctx, deps, state, "");
+      await recordStageVerdict(stage, ctx, deps, state, null);
       // Fire-and-forget checklist update — the status comment's
       // task list moves as stages pass (see checklistUpdatesForStage).
       updateChecklistForStage(ctx, deps, state, stage.id);
@@ -1209,7 +1220,7 @@ export async function runSubWorkflow(
       }
       // BOOP-371: the stage's completion is a verdict, for the
       // sub-stages too.
-      await recordStageVerdict(stage, ctx, deps, state, macroId ?? "");
+      await recordStageVerdict(stage, ctx, deps, state, macroId ?? null);
       // Fire-and-forget checklist update for the sniff
       // sub-workflow stages (dispatch, kill-filter, narrate, …).
       updateChecklistForStage(ctx, deps, state, stage.id);

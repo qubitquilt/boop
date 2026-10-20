@@ -6311,3 +6311,53 @@ test("the stage verdict issues no request when its switch is off (BOOP-371)", as
   assert.equal(called, 0, "the decision ships dark");
   assert.equal(state.stageVerdicts, undefined, "no verdict is recorded when the switch is off");
 });
+
+test("the checkpoint's own answer is what the decision reads (BOOP-371)", async () => {
+  // The checkpoint is the narrowing decision: the review covers the
+  // whole diff, or only the delta. The decision has to be told that
+  // answer, or it is told nothing it can judge.
+  const states: Array<{ stage?: string; outcome?: string }> = [];
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
+    decide: async (req) => {
+      const questions = (req as { questions: Record<string, unknown> }).questions;
+      states.push((req as { state?: { stage?: string; outcome?: string } }).state!);
+      return {
+        answers: {
+          stage_verdict: { type: "choice", choice: "complete", confidence: 0.9 },
+        },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
+  });
+  const checkpoint = {
+    id: "checkpoint",
+    statusStage: null,
+    description: "Decide whether the review covers the whole diff. The checkpoint answers with the diff itself.",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {},
+  };
+  const state: any = { _subWorkflowOf: "sniff" };
+
+  await runSubWorkflow(
+    [checkpoint] as never,
+    { ...fakeCtx, checkpointAllowsNarrowing: true } as never,
+    deps,
+    {} as never,
+    state,
+  );
+
+  const asked = states.find((s) => s.stage === "checkpoint");
+  assert.ok(asked, "the checkpoint must be judged");
+  assert.match(
+    String(asked.outcome),
+    /the review covers the delta since the previous head/,
+    `the outcome must carry the checkpoint's own answer: ${JSON.stringify(asked)}`,
+  );
+  assert.doesNotMatch(String(asked.outcome), /complete|incomplete/);
+});

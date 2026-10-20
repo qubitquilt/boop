@@ -82,17 +82,15 @@ export function stageKey(scope: string, stage: string): string {
 }
 
 /**
- * macroStageKey is the key a macro stage's count is stored under:
- * the stage's own id.
+ * verdictKey is the key a stage's verdict is booked under: the macro
+ * stage's own id for a macro stage, the host's key for a sub-stage.
  *
- * The scope of a macro stage is empty, and an empty string passed
- * around reads as "the scope happens to be empty" rather than "this
- * is a macro stage". The helper says which one it is — and it is not
- * the same helper as `stageKey` with an empty scope, because that one
- * answers for a sub-stage.
+ * The host is null for a macro stage. A null says which kind of stage
+ * this is; an empty string would say "the scope happens to be empty",
+ * which reads the same as a sub-stage that lost its host.
  */
-export function macroStageKey(stage: string): string {
-  return stage;
+export function verdictKey(stage: string, macroId: string | null): string {
+  return macroId === null ? stage : stageKey(macroId, stage);
 }
 
 /**
