@@ -470,7 +470,15 @@ export type Deps = {
     stageName: string,
     ctx: Ctx,
     deps: Deps,
-    opts?: { ended?: boolean; meta?: Record<string, unknown> },
+    opts?: {
+      ended?: boolean;
+      meta?: Record<string, unknown>;
+      // BOOP-372: the stage's scope (empty for a macro stage, the
+      // macro stage's id for a sub-stage) and its outcome.
+      scope?: string;
+      status?: "unknown" | "running" | "passed" | "failed" | "retrying";
+      attempts?: number;
+    },
   ) => void | Promise<void>;
   // Per-read retry overrides for the SKILL / lens loaders.
   // The default values live in prompt.ts; tests inject lower
@@ -908,7 +916,19 @@ export type Overrides = {
     deps: Deps,
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   cleanupPriorReview?: (token: string, ctx: Ctx, deps: Deps) => Promise<CleanupResult>;
-  postStage?: (stageName: string, ctx: Ctx, deps: Deps, opts?: { ended?: boolean; meta?: Record<string, unknown> }) => void;
+  postStage?: (
+    stageName: string,
+    ctx: Ctx,
+    deps: Deps,
+    opts?: {
+      ended?: boolean;
+      meta?: Record<string, unknown>;
+      // BOOP-372: the stage's scope and its outcome.
+      scope?: string;
+      status?: "unknown" | "running" | "passed" | "failed" | "retrying";
+      attempts?: number;
+    },
+  ) => void;
   // STE polisher loop override. Tests inject a canned
   // runSteLint that returns a fixed Review + telemetry so
   // they can drive the workflow's ste-lint-polisher sub-stage

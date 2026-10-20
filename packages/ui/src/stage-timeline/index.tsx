@@ -105,22 +105,25 @@ export function stageStatusLabel(stage: StageTimelineStage): string {
     case "retrying":
       return "retrying";
     default:
-      // A stage with no reported outcome that has not ended is still
-      // running; one that has ended without an outcome is unknown.
-      return stage.ended_at ? "unknown" : "running";
+      // The runner reports the outcome itself, so a stage with none
+      // is one the runner never told us about. Reading a missing
+      // end as "running" would claim a stage is in flight when the
+      // runner may never have started it.
+      return "unknown";
   }
 }
 
 function statusColor(status: string): string {
   switch (status) {
     case "passed":
-      return "var(--boop-status-ok-fg, var(--boop-accent))";
+      return "var(--boop-status-succeeded-fg)";
     case "failed":
-      return "var(--boop-status-error-fg, #e5484d)";
+      return "var(--boop-status-failed-fg)";
     case "running":
-      return "var(--boop-status-pending-fg, #f5a524)";
+    case "retrying":
+      return "var(--boop-status-running-fg)";
     default:
-      return "var(--boop-text-dim, #888)";
+      return "var(--boop-status-pending-fg)";
   }
 }
 
@@ -132,9 +135,10 @@ function artifactsFor(
   stage: StageTimelineStage,
   artifacts: StageTimelineArtifact[],
 ): StageTimelineArtifact[] {
-  const own = artifacts.filter((a) => a.stage === stage.stage);
-  if (own.length > 0) return own;
-  return artifacts.filter((a) => !a.stage);
+  // Only the artifacts the stage produced. The run-level ones (the
+  // diff, the summary, the run log) belong to the run, and showing
+  // them on every stage says each stage produced them.
+  return artifacts.filter((a) => a.stage === stage.stage);
 }
 
 /**

@@ -108,10 +108,13 @@ func (s *Store) UpsertRunStageState(ctx context.Context, runID string, upd Stage
 			-- A terminal outcome is never erased by a later
 			-- "running": the stage failed, and the next attempt
 			-- starting does not make that go away. A terminal
-			-- outcome always replaces the previous one.
+			-- outcome always replaces the previous one, and a
+			-- non-terminal one ("running", "retrying") replaces
+			-- a non-terminal one — so every value the vocabulary
+			-- names can be stored.
 			status     = CASE
-				WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
-				ELSE run_stage_state.status
+				WHEN run_stage_state.status IN ('passed', 'failed') THEN run_stage_state.status
+				ELSE excluded.status
 			END,
 			attempts   = COALESCE($5, run_stage_state.attempts),
 			updated_at = excluded.updated_at
@@ -172,8 +175,8 @@ func (s *Store) UpsertRunStageStates(ctx context.Context, runID string, upds []S
 				-- "running": the stage failed, and the next
 				-- attempt starting does not make that go away.
 				status     = CASE
-					WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
-					ELSE run_stage_state.status
+					WHEN run_stage_state.status IN ('passed', 'failed') THEN run_stage_state.status
+					ELSE excluded.status
 				END,
 				attempts   = COALESCE($5, run_stage_state.attempts),
 				updated_at = excluded.updated_at
