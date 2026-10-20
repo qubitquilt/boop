@@ -185,11 +185,15 @@ function parseStateResponse(text: string): DurableStageState | null {
  * between two stages costs the run the stage that was in flight and
  * nothing more.
  *
- * A failed write is logged and reported as false, never thrown. The
- * review must not fail because a state write did not land — the
+ * A failed write is logged and reported, never thrown. The review
+ * must not fail because a state write did not land — the
  * status-comment mirror still carries the state, and the next stage's
- * write carries it again. The caller treats a false return as "the
- * store is not holding the state" and falls back to the comment.
+ * write carries it again.
+ *
+ * The answer is three-way: "failed" means the store is not holding
+ * the state and the caller falls back to the comment; "unconfigured"
+ * means there was no store to write to, so nothing was lost and
+ * nothing is demoted.
  */
 export async function persistDurableStageState(
   ctx: Ctx,
@@ -219,3 +223,28 @@ export async function persistDurableStageState(
   return written ? "written" : "failed";
 }
 
+
+/**
+ * writeDurableStageState writes the run's stage state and reports
+ * what the write did.
+ *
+ * Both writers of the durable state — the pass-time write in
+ * `index.ts` and the attempt spend in the workflow — go through here,
+ * so a new durable field is one edit and one place reads the
+ * outcome.
+ */
+export async function writeDurableStageState(
+  ctx: Ctx,
+  deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
+  state: {
+    passed?: string[];
+    sub?: Record<string, string[]>;
+    stageAttempts?: Record<string, number>;
+  },
+): Promise<DurableWriteOutcome> {
+  return persistDurableStageState(ctx, deps, {
+    passed: state.passed || [],
+    sub: state.sub || {},
+    attempts: state.stageAttempts || {},
+  });
+}

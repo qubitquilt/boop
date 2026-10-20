@@ -121,7 +121,7 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
-import { persistDurableStageState, stageKey } from "./workflow_state.ts";
+import { stageKey, writeDurableStageState } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -944,6 +944,17 @@ type WalkStagesConfig = {
 
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
 
+/**
+ * UNSCOPED is the scope a sub-stage's attempts are booked under when
+ * the sub-workflow ran without its host.
+ *
+ * It is a named value rather than the empty string, because the empty
+ * string is the macro stage's scope: booking a sub-stage's attempts
+ * under the bare stage id would collide with a macro stage's own
+ * count.
+ */
+const UNSCOPED = "unscoped";
+
 async function walkStages(
   stages: readonly Stage[],
   ctx: Ctx,
@@ -1095,7 +1106,7 @@ export async function runSubWorkflow(
     // BOOP-373: a sub-stage's attempt count is keyed by the macro
     // stage it lives in, the same key the durable state uses. A
     // missing host is logged above and keys under the bare id.
-    macroScope: macroId ?? "",
+    macroScope: macroId ?? UNSCOPED,
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
         return [];
@@ -1241,18 +1252,17 @@ async function spendAttempt(
 ): Promise<void> {
   state.stageAttempts = state.stageAttempts || {};
   state.stageAttempts[key] = attempt;
-  const outcome = await persistDurableStageState(ctx, deps, {
-    passed: state.passed || [],
-    sub: state.sub || {},
-    attempts: state.stageAttempts,
-  });
+  const outcome = await writeDurableStageState(ctx, deps, state);
   if (outcome === "failed") {
     // The count is in this pod's memory and nowhere else. A pod
     // that dies now hands the next one a fresh budget, so the
-    // degradation has to be on the record — the same flag the
-    // unreadable store sets.
+    // degradation has to be on the record.
+    //
+    // It is the write's own fact, not the unreadable store's: the
+    // unreadable store sets `retryBudgetDegraded`, and the two
+    // mean different things to an operator.
     state.retryBudgetWriteFailed = true;
-    deps.errlog("retry", "the retry budget could not be persisted; a pod death would reset it", {
+    deps.errlog("budget", "the retry budget could not be persisted; a pod death would reset it", {
       stage: stage.id,
       key,
       attempt,
@@ -1267,6 +1277,13 @@ function backoff(attempt: number, baseMs: number, capMs: number): number {
   return Math.min(ms, capMs);
 }
 
+// FAILURE_MESSAGES says what each failure was. A map, not a ternary:
+// a third source would be a compile error rather than a wrong line.
+const FAILURE_MESSAGES: Record<"gate" | "budget", string> = {
+  gate: "gate failed",
+  budget: "spent its retry budget",
+};
+
 async function onStageFailure(
   stageId: string,
   reason: string,
@@ -1274,7 +1291,7 @@ async function onStageFailure(
   deps: Deps,
   source: "gate" | "budget",
 ): Promise<void> {
-  deps.log(source, `${stageId} ${source === "gate" ? "gate failed" : "spent its retry budget"}`, { reason });
+  deps.log(source, `${stageId} ${FAILURE_MESSAGES[source]}`, { reason });
   await deps.postStatus("failed", reason);
   state.parseFailed = true;
   state.failureReason = reason;
