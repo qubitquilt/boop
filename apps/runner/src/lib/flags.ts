@@ -102,6 +102,11 @@ export const FLAG_RISK_AREAS = "risk_areas";
 // Flag off → the dispatch reviews the whole change set in one
 // pass, as it always has.
 export const FLAG_CHUNKING = "chunking";
+// BOOP-309: diff-size model routing. Flag on → the runner picks the
+// run's model from the size of the diff, using the bands the
+// deployment configured. Flag off → the run keeps the model it was
+// configured with.
+export const FLAG_DIFF_SIZE_ROUTING = "diff_size_routing";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -113,4 +118,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_RELEVANCE_PROVENANCE,
   FLAG_RISK_AREAS,
   FLAG_CHUNKING,
+  FLAG_DIFF_SIZE_ROUTING,
 ];

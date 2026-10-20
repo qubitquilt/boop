@@ -151,6 +151,13 @@ type Config struct {
 	// cloned tree and injects it as untrusted data (BOOP-307).
 	// Empty is the normal case: no CI artifact, no prompt block.
 	CIArtifactPath string
+	// ModelRoutingJSON, when set (BOOP_MODEL_ROUTING_JSON), is
+	// the diff-size routing table stamped onto every review Job
+	// under the same name (BOOP-309). The runner picks the run's
+	// model from the size of the diff when the
+	// `diff_size_routing` flag is on. Empty is the normal case:
+	// no table, no routing, the run keeps its configured model.
+	ModelRoutingJSON string
 	// Free-signup PoC (BOOP-23 legacy onboarding): the
 	// platform App's own OAuth surface, stamped onto every
 	// legacy-onboarded tenant row. Stock GitHub never
@@ -2035,6 +2042,10 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// BOOP-307: forwarded into the Job env as
 		// BOOP_CI_ARTIFACT_PATH. Empty = no CI artifact.
 		CIArtifactPath: h.cfg.CIArtifactPath,
+		// BOOP-309: the diff-size routing table. Without it on
+		// the Job, turning the flag on would route nothing — the
+		// runner has no table to match the diff against.
+		ModelRoutingJSON: h.cfg.ModelRoutingJSON,
 		// BOOP-15: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
 		// the buildJob helper swaps in the legacy
@@ -2472,6 +2483,10 @@ type templateVars struct {
 	// BOOP-307: repo-relative CI artifact path forwarded to the
 	// runner as BOOP_CI_ARTIFACT_PATH. Empty = no artifact.
 	CIArtifactPath string
+	// BOOP-309: the diff-size routing table forwarded to the
+	// runner as BOOP_MODEL_ROUTING_JSON. Empty = no table, no
+	// routing.
+	ModelRoutingJSON string
 	// BOOP-30 (pod spec, never env): the runner image and
 	// resource envelope the tenant tuned. buildJob parses the
 	// documents and overrides the Job's container image /

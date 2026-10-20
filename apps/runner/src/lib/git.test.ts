@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import {
   createCleanupRegistry,
   cloneRepo,
+  countDiffHunks,
   postProcessRangeDiff,
   reviewDelta,
   REVIEW_CLONE_DEPTH,
@@ -929,4 +930,66 @@ test("reviewDelta reports a removed PR change as available, not empty (BOOP-302 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// --- countDiffHunks (BOOP-309) ----------------------------------------
+
+test("countDiffHunks counts the hunk headers in the diff", async () => {
+  const diff = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -10,0 +11,3 @@",
+    "+added one",
+    "@@ -100,0 +104,1 @@",
+    "+added later",
+    "diff --git a/src/b.ts b/src/b.ts",
+    "--- a/src/b.ts",
+    "+++ b/src/b.ts",
+    "@@ -5,0 +6,1 @@",
+    "+added",
+  ].join("\n");
+  const hunks = await countDiffHunks(
+    (async () => ({ stdout: diff, exitCode: 0 })) as never,
+    "/work/repo",
+    "main...head",
+  );
+  assert.equal(hunks, 3);
+});
+
+test("countDiffHunks is null on a git failure", async () => {
+  // Null, not zero: zero satisfies every band's hunk limit, so a
+  // failed count read as "no hunks" would route a large diff to
+  // the cheapest band.
+  const hunks = await countDiffHunks(
+    (async () => {
+      throw new Error("git failed");
+    }) as never,
+    "/work/repo",
+    "main...head",
+  );
+  assert.equal(hunks, null);
+});
+
+test("countDiffHunks is null on a non-zero exit", async () => {
+  const hunks = await countDiffHunks(
+    (async () => ({ stdout: "", exitCode: 1 })) as never,
+    "/work/repo",
+    "main...head",
+  );
+  assert.equal(hunks, null);
+});
+
+test("countDiffHunks refuses an unsafe range without spawning", async () => {
+  let spawned = false;
+  const hunks = await countDiffHunks(
+    (async () => {
+      spawned = true;
+      return { stdout: "", exitCode: 0 };
+    }) as never,
+    "/work/repo",
+    "--upload-pack=evil",
+  );
+  assert.equal(hunks, null);
+  assert.equal(spawned, false);
 });

@@ -772,6 +772,13 @@ export type State = {
   // review never reads as a complete one.
   chunkCoverage?: import("./lib/chunking.ts").ChunkCoverage;
 
+  // BOOP-309: the model the run was routed to, and why. Set by the
+  // fetch stage when the diff size selected a band; absent when
+  // the run kept the model it was configured with. The shape
+  // derives from the router's own type, so a rename there cannot
+  // leave this copy behind.
+  routingDecision?: import("./lib/model_routing.ts").RoutingRecord;
+
   // BOOP-306: the repository context the repo-context sub-stage read,
   // for the artifact log + tests. The prompt reads ctx.repoContextBlock.
   repoContext?: import("./lib/repo_context.ts").RepoContext;

@@ -451,6 +451,52 @@ export async function changedLineRanges(
 }
 
 /**
+ * countDiffHunks counts the hunks in a diff — the regions git
+ * reports as separate edits.
+ *
+ * `git diff --unified=0` emits one `@@` header per hunk and no
+ * context lines, so the headers are the count. This is the
+ * provider-reported size the model routing needs: a hunk count
+ * costs one local git call, and no tokenizer ever runs over the
+ * diff.
+ *
+ * The count is `number | null`, and null means "not measured". A
+ * failed count must not read as zero: zero satisfies every
+ * band's hunk limit, so a diff whose count failed would land in
+ * the cheapest band — the opposite of what a failure should do.
+ * A caller that cannot measure the size has no size to route on.
+ */
+export async function countDiffHunks(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+): Promise<number | null> {
+  if (typeof range !== "string" || range.length === 0 || range.startsWith("-")) return null;
+  let stdout: string;
+  try {
+    const res = await execFile(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--unified=0", range],
+      {
+        cwd: repoDir,
+        timeout: 20_000,
+        maxBuffer: 4 << 20,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (typeof res?.exitCode === "number" && res.exitCode !== 0) return null;
+    stdout = String(res?.stdout ?? "");
+  } catch {
+    return null;
+  }
+  let hunks = 0;
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("@@ ")) hunks++;
+  }
+  return hunks;
+}
+
+/**
  * normalizeRepoPath strips the leading "./" and the trailing slash
  * so two spellings of the same repository path compare equal. The
  * diff reports "src/lib/foo.ts"; a selection result or a

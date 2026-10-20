@@ -1054,6 +1054,11 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// value is a path, never artifact content: nothing from CI
 		// rides the Job spec.
 		{Name: "BOOP_CI_ARTIFACT_PATH", Value: v.CIArtifactPath},
+		// BOOP-309: the diff-size routing table. The runner
+		// matches the diff's size against it to pick the run's
+		// model, when the `diff_size_routing` flag is on. Empty
+		// means no table: the run keeps its configured model.
+		{Name: "BOOP_MODEL_ROUTING_JSON", Value: v.ModelRoutingJSON},
 	}
 	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses
