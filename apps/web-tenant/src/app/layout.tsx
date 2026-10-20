@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
-import { HydrationSignal, ThemeProvider } from "@boop/ui";
+import { AppProviders, HydrationSignal } from "@boop/ui";
 import "./globals.css";
 
 // Root shell: html/body only. The /t/[slug] segment wraps
@@ -70,10 +70,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           WebkitFontSmoothing: "antialiased",
         }}
       >
-        <ThemeProvider>
+        <AppProviders>
           <HydrationSignal />
           {children}
-        </ThemeProvider>
+        </AppProviders>
       </body>
     </html>
   );

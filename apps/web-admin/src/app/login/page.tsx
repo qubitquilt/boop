@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { BoopMascot, Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 // BOOP-87: the admin sign-in entry page. The receiver owns
 // the GitHub OAuth flow (no Next auth callback here): this
@@ -54,21 +54,12 @@ export default async function LoginPage(
               width: 36,
               height: 36,
               borderRadius: "var(--boop-radius-md)",
-              // The brand disc behind the transparent mark. A token,
-              // so the sign-in card follows the rebrand with the apps.
-              background: "var(--boop-brand-mark)",
-              boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.12)",
+              overflow: "hidden",
               display: "grid",
               placeItems: "center",
             }}
           >
-            <img
-              src="/boop-mark.png"
-              alt=""
-              width={46}
-              height={46}
-              style={{ width: 46, height: 46, objectFit: "contain" }}
-            />
+            <BoopMascot variant="head" size={36} />
           </span>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <strong

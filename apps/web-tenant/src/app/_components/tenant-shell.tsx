@@ -186,7 +186,6 @@ export function TenantShell({
       workspace={{
         name: workspaceName,
         subtitle: workspaceSubtitle,
-        markSrc: "/boop-mark.png",
       }}
       primary={items}
       sections={sections}

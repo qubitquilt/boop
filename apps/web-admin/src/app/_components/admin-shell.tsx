@@ -183,7 +183,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
       workspace={{
         name: "boop admin",
         subtitle: "Platform",
-        markSrc: "/boop-mark.png",
       }}
       primary={items}
       sections={sections}

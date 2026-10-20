@@ -2,10 +2,16 @@
 
 import { useState, type ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+
 /**
  * The 29×17 pill switch. Mirrors the prototype's `<Toggle>`.
  * Used for the "Review draft PRs" / "Post positive feedback"
  * settings, repo enable/disable, and the 5 review-rule toggles.
+ *
+ * The shape is BoopPr's own — the shadcn `Switch` is a 44×24 track
+ * with a different thumb, and the consoles are dense on purpose. The
+ * shadcn component is in the registry for the surfaces that want it.
  *
  * Two modes:
  *  - uncontrolled — pass `initial` (and optionally `onChange`);
@@ -25,6 +31,7 @@ export type ToggleProps = {
   onChange?(on: boolean): void;
   disabled?: boolean;
   "aria-label"?: string;
+  className?: string;
 };
 
 export function Toggle({
@@ -33,6 +40,7 @@ export function Toggle({
   onChange,
   disabled = false,
   "aria-label": label,
+  className,
 }: ToggleProps): ReactNode {
   const [internalOn, setInternalOn] = useState(initial);
   const isControlled = controlledOn !== undefined;
@@ -53,28 +61,19 @@ export function Toggle({
       aria-label={label ?? (on ? "Disable" : "Enable")}
       onClick={handle}
       data-testid={`boop-toggle-${on ? "on" : "off"}`}
-      style={{
-        width: 29,
-        height: 17,
-        padding: 2,
-        border: 0,
-        borderRadius: "var(--boop-radius-pill)",
-        background: on ? "var(--boop-accent)" : "var(--boop-surface-3)",
-        cursor: disabled ? "default" : "pointer",
-        opacity: disabled ? 0.5 : 1,
-        transition: "background 0.18s ease",
-      }}
+      className={cn(
+        "w-[29px] shrink-0 cursor-pointer border-0 p-0.5 transition-colors",
+        on ? "bg-primary" : "bg-muted",
+        disabled && "cursor-default opacity-50",
+        className,
+      )}
+      style={{ height: 17, borderRadius: "var(--boop-radius-pill)" }}
     >
       <span
-        style={{
-          display: "block",
-          width: 13,
-          height: 13,
-          borderRadius: "50%",
-          background: on ? "var(--boop-accent-ink)" : "var(--boop-fg-muted)",
-          transform: on ? "translateX(12px)" : "translateX(0)",
-          transition: "transform 0.18s ease, background 0.18s ease",
-        }}
+        className={cn(
+          "block h-[13px] w-[13px] rounded-full transition-[transform,background] duration-200",
+          on ? "translate-x-[12px] bg-primary-foreground" : "translate-x-0 bg-muted-foreground",
+        )}
       />
     </button>
   );

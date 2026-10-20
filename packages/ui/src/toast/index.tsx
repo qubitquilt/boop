@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+
 /**
- * The bottom-right toast. 310×62, dark surface, accent-tinted
+ * The bottom-right toast. 310×62, a raised surface, accent-tinted
  * icon, "Dismiss" link on the right. Used after a save, an
  * action confirmation, an invite.
+ *
+ * The component is BoopPr's own — the shadcn set uses `sonner`, which
+ * is in the registry for the surfaces that want a toast stack. This
+ * one is a single surface the caller renders and dismisses.
  */
 export type ToastProps = {
   title: string;
@@ -13,10 +19,10 @@ export type ToastProps = {
   tone?: "success" | "info" | "error";
 };
 
-const tones: Record<NonNullable<ToastProps["tone"]>, { bg: string; fg: string }> = {
-  success: { bg: "var(--boop-optional-bg)", fg: "var(--boop-optional)" },
-  info: { bg: "var(--boop-status-running-bg)", fg: "var(--boop-info)" },
-  error: { bg: "var(--boop-blocking-bg)", fg: "var(--boop-blocking)" },
+const tones: Record<NonNullable<ToastProps["tone"]>, string> = {
+  success: "bg-tier-optional-bg text-tier-optional",
+  info: "bg-status-running-bg text-tier-info",
+  error: "bg-tier-blocking-bg text-tier-blocking",
 };
 
 export function Toast({
@@ -26,67 +32,27 @@ export function Toast({
   icon,
   tone = "success",
 }: ToastProps): ReactNode {
-  const t = tones[tone];
   return (
     <div
       role="status"
       data-testid="boop-toast"
-      style={{
-        position: "fixed",
-        bottom: 20,
-        right: 22,
-        zIndex: 30,
-        width: 310,
-        minHeight: 62,
-        border: "1px solid var(--boop-border)",
-        background: "var(--boop-surface-3)",
-        borderRadius: "var(--boop-radius-md)",
-        boxShadow: "var(--boop-shadow-toast)",
-        padding: 11,
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-      }}
+      className="fixed bottom-5 right-5 z-30 flex w-[310px] items-center gap-2.5 rounded-lg border border-border bg-popover p-2.5 shadow-[var(--boop-shadow-toast)]"
+      style={{ minHeight: 62 }}
     >
       <span
-        style={{
-          width: 30,
-          height: 30,
-          display: "grid",
-          placeItems: "center",
-          borderRadius: "var(--boop-radius)",
-          background: t.bg,
-          color: t.fg,
-          flexShrink: 0,
-        }}
+        className={cn(
+          "grid h-[30px] w-[30px] shrink-0 place-items-center rounded-md",
+          tones[tone],
+        )}
       >
         {icon}
       </span>
-      <div
-        style={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          minWidth: 0,
-        }}
-      >
-        <strong
-          style={{
-            color: "var(--boop-fg)",
-            fontSize: "var(--boop-font-size-sm)",
-            fontWeight: 550,
-          }}
-        >
+      <div className="flex min-w-0 flex-1 flex-col">
+        <strong className="text-[length:var(--boop-font-size-sm)] font-semibold text-foreground">
           {title}
         </strong>
         {description ? (
-          <span
-            style={{
-              color: "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-2xs)",
-              marginTop: 3,
-            }}
-          >
+          <span className="mt-0.5 text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
             {description}
           </span>
         ) : null}
@@ -94,15 +60,7 @@ export function Toast({
       <button
         type="button"
         onClick={onDismiss}
-        style={{
-          border: 0,
-          background: "transparent",
-          color: "var(--boop-accent)",
-          fontSize: "var(--boop-font-size-2xs)",
-          cursor: "pointer",
-          padding: 4,
-          fontFamily: "inherit",
-        }}
+        className="cursor-pointer border-0 bg-transparent p-1 text-[length:var(--boop-font-size-2xs)] text-primary hover:underline"
       >
         Dismiss
       </button>

@@ -1,20 +1,30 @@
-"use client";
+import type { MouseEvent, ReactNode } from "react";
 
-import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import { cn } from "../lib/utils";
+import { buttonVariants } from "../components/ui/button";
 
 /**
- * The BoopPr button. Mirrors the prototype's `.btn`:
- *  - `primary` — gradient purple, used once per region
- *  - `secondary` — quiet dark, the workhorse
- *  - `danger` — red border + fill, destructive
- *  - `ghost` — no chrome, just text + icon (for inline actions)
+ * The BoopPr button.
  *
- * Icons: pass any `ReactNode` and it'll be rendered before the label.
+ * The class string comes from the shadcn registry's `buttonVariants`,
+ * so the button is the same component the shadcn set uses — only the
+ * variant names and the two extra props are Boop's.
  *
- * `onClick` receives the DOM event, so a Button inside a form can
- * call `preventDefault()` / `stopPropagation()` — the common case
- * is a submit-adjacent button that must not submit. `aria-label`
- * and `title` pass through for icon-only / tooltip use.
+ *  - `primary`   — the one primary action per screen
+ *  - `secondary` — the quiet workhorse
+ *  - `danger`    — destructive
+ *  - `ghost`     — no chrome, just text and icon
+ *
+ * Icons: pass any `ReactNode` and it renders before the label.
+ *
+ * `onClick` receives the DOM event, so a Button inside a form can call
+ * `preventDefault()` / `stopPropagation()` — the common case is a
+ * submit-adjacent button that must not submit. `aria-label` and
+ * `title` pass through for icon-only / tooltip use.
+ *
+ * There is no "use client" here, so the button renders inside a Server
+ * Component. A caller that needs `onClick` lives in a client component
+ * already — the same rule the old inline-styled button had.
  */
 export type ButtonProps = {
   variant?: "primary" | "secondary" | "danger" | "ghost";
@@ -27,52 +37,17 @@ export type ButtonProps = {
   fullWidth?: boolean;
   title?: string;
   "aria-label"?: string;
+  className?: string;
   /** Override the default `boop-button-<variant>` test id. */
   testId?: string;
 };
 
-const baseStyle: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 7,
-  borderRadius: "var(--boop-radius)",
-  fontWeight: 500,
-  cursor: "pointer",
-  whiteSpace: "nowrap",
-  fontFamily: "inherit",
-};
-
-const sizeStyle: Record<NonNullable<ButtonProps["size"]>, CSSProperties> = {
-  sm: { height: 26, padding: "0 9px", fontSize: "var(--boop-font-size-2xs)" },
-  md: { height: 30, padding: "0 11px", fontSize: "var(--boop-font-size-xs)" },
-};
-
-const variantStyle: Record<
-  NonNullable<ButtonProps["variant"]>,
-  CSSProperties
-> = {
-  primary: {
-    background: "var(--boop-gradient-button)",
-    border: "1px solid var(--boop-accent-strong)",
-    color: "var(--boop-accent-ink)",
-    boxShadow: "var(--boop-shadow-sm), inset 0 1px rgba(255,255,255,0.14)",
-  },
-  secondary: {
-    background: "var(--boop-surface-3)",
-    border: "1px solid var(--boop-border-strong)",
-    color: "var(--boop-fg-soft)",
-    boxShadow: "inset 0 1px rgba(255,255,255,0.03)",
-  },
-  danger: {
-    background: "#2c1c1a",
-    border: "1px solid #5a3530",
-    color: "var(--boop-blocking)",
-  },
-  ghost: {
-    background: "transparent",
-    border: "1px solid transparent",
-    color: "var(--boop-fg-soft)",
-  },
+/** The Boop variant names mapped onto the shadcn ones. */
+const VARIANT: Record<NonNullable<ButtonProps["variant"]>, string> = {
+  primary: "default",
+  secondary: "secondary",
+  danger: "destructive",
+  ghost: "ghost",
 };
 
 export function Button({
@@ -86,6 +61,7 @@ export function Button({
   fullWidth = false,
   title,
   "aria-label": ariaLabel,
+  className,
   testId,
 }: ButtonProps): ReactNode {
   return (
@@ -96,15 +72,14 @@ export function Button({
       data-testid={testId ?? `boop-button-${variant}`}
       title={title}
       aria-label={ariaLabel}
-      style={{
-        ...baseStyle,
-        ...sizeStyle[size],
-        ...variantStyle[variant],
-        opacity: disabled ? 0.5 : 1,
-        cursor: disabled ? "default" : "pointer",
-        width: fullWidth ? "100%" : undefined,
-        justifyContent: fullWidth ? "center" : undefined,
-      }}
+      className={cn(
+        buttonVariants({
+          variant: VARIANT[variant] as "default",
+          size: size === "sm" ? "sm" : "default",
+        }),
+        fullWidth && "w-full",
+        className,
+      )}
     >
       {icon}
       {children}

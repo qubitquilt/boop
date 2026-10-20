@@ -66,6 +66,19 @@ export const colors = {
     link: "#6D28D9",
     brand: "#8B5CF6",
 
+    /* ── The sidebar (shadcn's `sidebar` block) ───────────────
+     * The console sidebar. It carries its own slot set so the
+     * registry component can paint an active nav item in the brand
+     * colour without the sidebar reading as a second card. */
+    sidebar: "#FFFFFF",
+    "sidebar-foreground": "#18112B",
+    "sidebar-primary": "#7C3AED",
+    "sidebar-primary-foreground": "#FFFFFF",
+    "sidebar-accent": "#EDE9FE",
+    "sidebar-accent-foreground": "#4C1D95",
+    "sidebar-border": "#E4DDF7",
+    "sidebar-ring": "#8B5CF6",
+
     /* ── Boop extension ───────────────────────────────────────── */
     "border-soft": "#EFEAF9",
     "text-soft": "#453C68",
@@ -122,6 +135,16 @@ export const colors = {
     ring: "#A78BFA",
     link: "#A78BFA",
     brand: "#8B5CF6",
+
+    /* ── The sidebar (shadcn's `sidebar` block) ─────────────── */
+    sidebar: "#130F24",
+    "sidebar-foreground": "#F3F0FF",
+    "sidebar-primary": "#7C3AED",
+    "sidebar-primary-foreground": "#FFFFFF",
+    "sidebar-accent": "#241E3D",
+    "sidebar-accent-foreground": "#C4B5FD",
+    "sidebar-border": "#261E42",
+    "sidebar-ring": "#A78BFA",
 
     /* ── Boop extension ───────────────────────────────────────── */
     "border-soft": "#1F1A35",
@@ -329,6 +352,7 @@ export const tokens = {
    * values here and let the media queries at the bottom of tokens.css
    * override them — do not hardcode a second width in a component. */
   "--boop-sidebar-width": "234px",
+  "--boop-sidebar-width-icon": "60px",
   "--boop-topbar-height": "59px",
   "--boop-tabbar-height": "40px",
   "--boop-gutter": "24px",

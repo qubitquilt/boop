@@ -3,6 +3,7 @@
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 
 import { Avatar } from "../avatar";
+import { BoopMascot } from "../brand/mascot";
 import { IconButton } from "../icon-button";
 import { SpendingBar } from "../spending-bar";
 
@@ -44,8 +45,13 @@ export type AppShellSection = {
 };
 
 export type AppShellProps = {
-  /** Workspace switcher — brand mark + tenant / org name. */
-  workspace: { name: string; subtitle?: string; markSrc?: string };
+  /**
+   * Workspace switcher — the brand mark + the tenant / org name.
+   *
+   * The mark is the vector pug. The raster `boop-mark.png` is gone:
+   * it could not theme, and the vector is legible at 29px.
+   */
+  workspace: { name: string; subtitle?: string };
   /** Top-level nav. */
   primary: AppShellNavItem[];
   /** Sections under the "Workspace" header (Members, Settings, etc.). */
@@ -127,11 +133,9 @@ const navLabel: CSSProperties = {
 function WorkspaceSwitcher({
   name,
   subtitle,
-  markSrc,
 }: {
   name: string;
   subtitle?: string;
-  markSrc?: string;
 }): ReactNode {
   return (
     <button
@@ -158,32 +162,13 @@ function WorkspaceSwitcher({
           width: 29,
           height: 29,
           borderRadius: "var(--boop-radius)",
-          background: "var(--boop-brand-mark)",
           overflow: "hidden",
           display: "grid",
           placeItems: "center",
-          boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.12)",
+          flexShrink: 0,
         }}
       >
-        {markSrc ? (
-          <img
-            src={markSrc}
-            alt=""
-            width={37}
-            height={37}
-            style={{ width: 37, height: 37, objectFit: "contain" }}
-          />
-        ) : (
-          <span
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              color: "#1c1917",
-            }}
-          >
-            {name.slice(0, 1).toUpperCase()}
-          </span>
-        )}
+        <BoopMascot variant="head" size={29} />
       </span>
       <span
         data-boop-rail-hide
@@ -470,7 +455,6 @@ export function AppShell({
         <WorkspaceSwitcher
           name={workspace.name}
           subtitle={workspace.subtitle}
-          markSrc={workspace.markSrc}
         />
         <nav
           aria-label="Primary"

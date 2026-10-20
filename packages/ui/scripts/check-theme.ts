@@ -164,8 +164,8 @@ for (const app of APPS) {
     continue;
   }
   const source = readFileSync(layout, "utf8");
-  if (!source.includes("<ThemeProvider>")) {
-    fail(`${app.name}: the root layout does not mount <ThemeProvider>`);
+  if (!source.includes("<AppProviders>")) {
+    fail(`${app.name}: the root layout does not mount <AppProviders>`);
   }
   if (!source.includes("Atkinson_Hyperlegible_Next")) {
     fail(`${app.name}: the root layout does not load Atkinson Hyperlegible Next`);

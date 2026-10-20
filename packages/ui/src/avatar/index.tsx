@@ -1,5 +1,12 @@
 import type { ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+import {
+  Avatar as ShadcnAvatar,
+  AvatarFallback,
+  AvatarImage,
+} from "../components/ui/avatar";
+
 /**
  * The avatar primitive — used in the sidebar user row, the member
  * list, the PR-metadata chip, the review summary card. Two modes:
@@ -44,47 +51,24 @@ export function Avatar({
   alt,
 }: AvatarProps): ReactNode {
   const fontSize = sizeFontMap[size];
-  if (imageSrc) {
-    return (
-      <span
-        style={{
-          width: size,
-          height: size,
-          minWidth: size,
-          borderRadius: "50%",
-          display: "inline-block",
-          overflow: "hidden",
-          background: "var(--boop-surface-3)",
-        }}
-      >
-        <img
-          src={imageSrc}
-          alt={alt ?? ""}
-          width={size}
-          height={size}
-          style={{ width: "100%", height: "100%", objectFit: "cover" }}
-        />
-      </span>
-    );
-  }
   return (
-    <span
-      aria-hidden
-      style={{
-        width: size,
-        height: size,
-        minWidth: size,
-        borderRadius: "50%",
-        display: "grid",
-        placeItems: "center",
-        background: tones[tone],
-        color: "var(--boop-fg)",
-        fontSize,
-        fontWeight: 600,
-        fontFamily: "inherit",
-      }}
+    <ShadcnAvatar
+      style={{ width: size, height: size, minWidth: size }}
+      className="overflow-hidden"
     >
-      {initials}
-    </span>
+      {imageSrc ? <AvatarImage src={imageSrc} alt={alt ?? ""} /> : null}
+      <AvatarFallback
+        aria-hidden
+        style={{
+          fontSize,
+          fontWeight: 600,
+          background: tones[tone],
+          color: "var(--boop-fg)",
+        }}
+        className={cn("rounded-full")}
+      >
+        {initials}
+      </AvatarFallback>
+    </ShadcnAvatar>
   );
 }

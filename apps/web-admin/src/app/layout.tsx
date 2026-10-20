@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
-import { HydrationSignal, ThemeProvider } from "@boop/ui";
+import { AppProviders, HydrationSignal } from "@boop/ui";
 import "./globals.css";
 
 import { AdminShell } from "./_components/admin-shell";
@@ -74,7 +74,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           WebkitFontSmoothing: "antialiased",
         }}
       >
-        <ThemeProvider>
+        <AppProviders>
           <HydrationSignal />
           <AdminShell>
             <AdminTopbar />
@@ -93,7 +93,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               {children}
             </div>
           </AdminShell>
-        </ThemeProvider>
+        </AppProviders>
       </body>
     </html>
   );

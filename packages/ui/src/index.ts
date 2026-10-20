@@ -45,14 +45,17 @@ export * from "./stage-timeline";
 
 // BOOP-419: the theme layer and the class utility.
 //
-// `ThemeProvider` is the next-themes wrapper every root layout mounts.
-// `ThemeToggle` is the control that flips it. `cn` is the shadcn
-// class utility — clsx plus tailwind-merge, so a `className` prop
+// `AppProviders` is what every root layout mounts: the next-themes
+// wrapper plus shadcn's tooltip provider. `ThemeToggle` is the
+// control that flips the theme. `cn` is the shadcn class utility —
+// it merges conflicting Tailwind classes, so a `className` prop
 // beats the component's own classes instead of competing with them.
 export * from "./theme";
 export * from "./theme-toggle";
+export * from "./providers";
 export * from "./lib/utils";
 export { swatches, type Swatch } from "./brand/palette";
+export { BoopMascot, type MascotProps, type MascotVariant } from "./brand/mascot";
 
 /**
  * Chart surface guide — two pairs ship, one per job:

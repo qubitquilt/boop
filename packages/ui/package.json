@@ -13,7 +13,8 @@
     "./theme-toggle": "./src/theme-toggle.tsx",
     "./lib/utils": "./src/lib/utils.ts",
     "./lib/color": "./src/lib/color.ts",
-    "./brand/palette": "./src/brand/palette.ts"
+    "./brand/palette": "./src/brand/palette.ts",
+    "./brand/mascot": "./src/brand/mascot.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -27,9 +28,12 @@
     "react-dom": "^19.3.1"
   },
   "dependencies": {
-    "clsx": "2.1.1",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.0",
+    "lucide-react": "^1.59.0",
     "next-themes": "0.4.6",
-    "tailwind-merge": "3.7.0",
+    "radix-ui": "^1.8.1",
+    "sonner": "^2.0.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {

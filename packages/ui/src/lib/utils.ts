@@ -1,16 +1,15 @@
 /**
- * The `cn` class utility — clsx plus tailwind-merge.
+ * The `cn` class utility.
  *
- * clsx flattens the conditional class arguments. tailwind-merge
- * resolves conflicts so a `className` prop beats the component's own
- * classes: `cn("bg-primary", "bg-red-500")` is `bg-red-500`, not two
- * competing background utilities where the winner depends on the
- * stylesheet order.
+ * shadcn/ui now ships `cn` as a compiled package — a drop-in for
+ * `twMerge(clsx(...))` — and the registry components import it by
+ * name. Re-exporting it here keeps one implementation and one import
+ * path: the registry components resolve `@/lib/utils`, the apps resolve
+ * `@boop/ui`, and both land on the same function.
+ *
+ * `cn` merges conflicting Tailwind classes rather than letting them
+ * compete, so a `className` prop beats the component's own classes
+ * instead of depending on the stylesheet order.
  */
 
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
-
-export function cn(...inputs: ClassValue[]): string {
-  return twMerge(clsx(inputs));
-}
+export { cn, clsx, twMerge } from "cn";

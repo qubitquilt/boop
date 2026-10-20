@@ -1,9 +1,12 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
+
+import { cn } from "../lib/utils";
+import { buttonVariants } from "../components/ui/button";
 
 /**
- * The 28×28 quiet icon button. The most common control after
- * the `Button` — used in the detail panel header, the toolbar,
- * the list-row trailing slot, the table-row actions.
+ * The quiet icon button. The most common control after the `Button` —
+ * used in the detail panel header, the toolbar, the list-row trailing
+ * slot, the table-row actions.
  */
 export type IconButtonProps = {
   children: ReactNode;
@@ -12,26 +15,8 @@ export type IconButtonProps = {
   disabled?: boolean;
   size?: "sm" | "md";
   active?: boolean;
+  className?: string;
 };
-
-const sizeMap: Record<NonNullable<IconButtonProps["size"]>, number> = {
-  sm: 25,
-  md: 28,
-};
-
-const baseStyle = (size: number): CSSProperties => ({
-  width: size,
-  height: size,
-  border: "1px solid var(--boop-border-strong)",
-  background: "var(--boop-surface-3)",
-  borderRadius: "var(--boop-radius)",
-  display: "grid",
-  placeItems: "center",
-  color: "var(--boop-fg-muted)",
-  cursor: "pointer",
-  padding: 0,
-  fontFamily: "inherit",
-});
 
 export function IconButton({
   children,
@@ -40,8 +25,8 @@ export function IconButton({
   disabled = false,
   size = "md",
   active = false,
+  className,
 }: IconButtonProps): ReactNode {
-  const s = sizeMap[size];
   return (
     <button
       type="button"
@@ -49,14 +34,12 @@ export function IconButton({
       onClick={onClick}
       disabled={disabled}
       data-testid="boop-icon-button"
-      style={{
-        ...baseStyle(s),
-        color: active ? "var(--boop-fg)" : "var(--boop-fg-muted)",
-        background: active ? "var(--boop-surface-2)" : "var(--boop-surface-3)",
-        borderColor: active ? "var(--boop-border-strong)" : "var(--boop-border-strong)",
-        opacity: disabled ? 0.5 : 1,
-        cursor: disabled ? "default" : "pointer",
-      }}
+      className={cn(
+        buttonVariants({ variant: "ghost", size: size === "sm" ? "icon-xs" : "icon-sm" }),
+        "rounded-md border border-input bg-muted text-muted-foreground",
+        active && "bg-accent text-accent-foreground",
+        className,
+      )}
     >
       {children}
     </button>

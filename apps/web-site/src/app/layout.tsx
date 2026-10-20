@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
-import { HydrationSignal, ThemeProvider } from "@boop/ui";
+import { AppProviders, HydrationSignal } from "@boop/ui";
 import "./globals.css";
 
 // next/font downloads at build time and self-hosts; no runtime
@@ -70,10 +70,10 @@ export default function RootLayout({
       }
     >
       <body>
-        <ThemeProvider>
+        <AppProviders>
           <HydrationSignal />
           {children}
-        </ThemeProvider>
+        </AppProviders>
       </body>
     </html>
   );

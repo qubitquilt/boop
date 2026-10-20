@@ -14,6 +14,8 @@
 
 import type { ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+
 export type TagProps = {
   value: string;
   /** Toggle state; undefined means the tag is display-only. */
@@ -33,31 +35,19 @@ export function Tag({ value, selected, count, onClick }: TagProps): ReactNode {
       disabled={!interactive}
       data-testid={`boop-tag-${value}`}
       aria-pressed={interactive ? active : undefined}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        padding: "2px 10px",
-        borderRadius: 999,
-        border: `1px solid ${active ? "var(--boop-accent-on-soft)" : "var(--boop-border-strong)"}`,
-        background: active ? "var(--boop-accent-soft, rgba(139,124,246,0.16))" : "transparent",
-        color: active ? "var(--boop-fg)" : "var(--boop-fg-soft)",
-        fontSize: "var(--boop-font-size-2xs)",
-        fontFamily: "inherit",
-        cursor: interactive ? "pointer" : "default",
-        whiteSpace: "nowrap",
-      }}
+      className={cn(
+        "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5",
+        "text-[length:var(--boop-font-size-2xs)] font-medium whitespace-nowrap",
+        "transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "disabled:cursor-default disabled:opacity-100",
+        active
+          ? "border-accent-foreground/30 bg-accent text-foreground"
+          : "border-input bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+      )}
     >
       {value}
       {typeof count === "number" ? (
-        <span
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {count}
-        </span>
+        <span className="text-muted-foreground tabular-nums">{count}</span>
       ) : null}
     </button>
   );
@@ -83,12 +73,7 @@ export function TagFilter({ values, selected, counts, onChange }: TagFilterProps
   return (
     <div
       data-testid={`boop-tagfilter-${values.join("|") || "empty"}`}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "var(--boop-spacing-xs, 6px)",
-        flexWrap: "wrap",
-      }}
+      className="flex flex-wrap items-center gap-1.5"
     >
       {values.map((v) => (
         <Tag
@@ -104,15 +89,7 @@ export function TagFilter({ values, selected, counts, onChange }: TagFilterProps
           type="button"
           onClick={() => onChange([])}
           data-testid="boop-tagfilter-clear"
-          style={{
-            background: "transparent",
-            border: 0,
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-2xs)",
-            cursor: "pointer",
-            fontFamily: "inherit",
-            padding: "2px 4px",
-          }}
+          className="cursor-pointer px-1 py-0.5 text-[length:var(--boop-font-size-2xs)] text-muted-foreground hover:text-foreground"
         >
           clear
         </button>

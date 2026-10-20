@@ -14,7 +14,21 @@ consoles (`@boop/web-admin`, `@boop/web-tenant`, `@boop/web-site`).
   from. A component used by one console only does not belong here; it
   lives in that console.
 - `src/components/ui/` — the shadcn/ui registry components the
-  primitives are built on.
+  primitives are built on. Vendored, not a dependency: shadcn is
+  source you own. `cn` is the `cn` package from the shadcn org — a
+  compiled drop-in for `twMerge(clsx(...))`.
+- `src/brand/` — the vector Boop and the brand-kit swatches.
+
+## The two layers
+
+The registry components are stock shadcn, restyled only through the
+token layer. The domain primitives are BoopPr's own — the sortable
+table with its CSV export, the run and PR status badges, the stage
+timeline, the cost table — and they are built on the registry.
+
+**A domain primitive keeps its name, its props, and its `data-testid`
+across a restyle.** The e2e suite asserts on those ids as if they were
+API. A visual change is not allowed to move a test id.
 
 ## The theme layer
 

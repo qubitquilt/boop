@@ -1,5 +1,8 @@
 import type { components } from "@boop/api-client";
 
+import { cn } from "../lib/utils";
+import { Badge } from "../components/ui/badge";
+
 // The OpenAPI schema is named TrackedPRReviewStatus in the api-client
 // (the badge is the consumer of that status). The spec values are
 //   "none" | "in_flight" | "reviewed" | "skipped" | "failed"
@@ -10,44 +13,44 @@ export type PrStatusBadgeProps = {
   status: PrStatus;
 };
 
-// BOOP-35 278b: fixed color + glyph pair per state. The marketing copy
+// BOOP-35 278b: fixed colour + glyph pair per state. The marketing copy
 // in PrStatusBadge stays short — it sits inside a row, not a hero.
 const states: Record<
   PrStatus,
   { fg: string; bg: string; border: string; glyph: string; label: string }
 > = {
   none: {
-    fg: "var(--boop-fg-muted)",
-    bg: "transparent",
-    border: "var(--boop-border)",
+    fg: "text-muted-foreground",
+    bg: "bg-transparent",
+    border: "border-border",
     glyph: "○",
     label: "Not reviewed",
   },
   in_flight: {
-    fg: "var(--boop-status-running-fg)",
-    bg: "var(--boop-status-running-bg)",
-    border: "transparent",
+    fg: "text-status-running-fg",
+    bg: "bg-status-running-bg",
+    border: "border-transparent",
     glyph: "●",
     label: "In flight",
   },
   reviewed: {
-    fg: "var(--boop-status-succeeded-fg)",
-    bg: "var(--boop-status-succeeded-bg)",
-    border: "transparent",
+    fg: "text-status-succeeded-fg",
+    bg: "bg-status-succeeded-bg",
+    border: "border-transparent",
     glyph: "✓",
     label: "Reviewed",
   },
   skipped: {
-    fg: "var(--boop-fg-faint)",
-    bg: "transparent",
-    border: "var(--boop-border)",
+    fg: "text-text-faint",
+    bg: "bg-transparent",
+    border: "border-border",
     glyph: "—",
     label: "Skipped",
   },
   failed: {
-    fg: "var(--boop-status-failed-fg)",
-    bg: "var(--boop-status-failed-bg)",
-    border: "transparent",
+    fg: "text-status-failed-fg",
+    bg: "bg-status-failed-bg",
+    border: "border-transparent",
     glyph: "✕",
     label: "Failed",
   },
@@ -56,33 +59,23 @@ const states: Record<
 export function PrStatusBadge({ status }: PrStatusBadgeProps) {
   const s = states[status] ?? states.none;
   return (
-    <span
+    <Badge
+      variant="outline"
       data-testid={`pr-status-${status.replace(/_/g, "-")}`}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        padding: "1px 7px",
-        borderRadius: "var(--boop-radius-sm)",
-        border: `1px solid ${s.border}`,
-        fontSize: "var(--boop-font-size-xs)",
-        fontWeight: 550,
-        color: s.fg,
-        background: s.bg,
-        whiteSpace: "nowrap",
-      }}
+      className={cn(
+        "gap-1.5 rounded-sm px-1.5 py-0 font-medium",
+        s.fg,
+        s.bg,
+        s.border,
+      )}
     >
       <span
         aria-hidden
-        style={
-          status === "in_flight"
-            ? { animation: "boop-pulse 1.2s infinite" }
-            : undefined
-        }
+        className={cn(status === "in_flight" && "animate-[boop-pulse_1.2s_infinite]")}
       >
         {s.glyph}
       </span>
       {s.label}
-    </span>
+    </Badge>
   );
 }
