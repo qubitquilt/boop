@@ -1682,13 +1682,29 @@ type TenantRun struct {
 	Repo         string     `json:"repo"`
 	ReviewNumber int        `json:"review_number"`
 
-	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match.
-	Stages      *[]RunStage `json:"stages,omitempty"`
-	StartedAt   time.Time   `json:"started_at"`
-	Status      RunStatus   `json:"status"`
-	StepCount   int         `json:"step_count"`
-	TenantId    *string     `json:"tenant_id,omitempty"`
-	TotalTokens int         `json:"total_tokens"`
+	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
+	Stages      *[]TenantRunStage `json:"stages,omitempty"`
+	StartedAt   time.Time         `json:"started_at"`
+	Status      RunStatus         `json:"status"`
+	StepCount   int               `json:"step_count"`
+	TenantId    *string           `json:"tenant_id,omitempty"`
+	TotalTokens int               `json:"total_tokens"`
+}
+
+// TenantRunStage One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads.
+type TenantRunStage struct {
+	// Attempts The retry budget the stage spent. Zero is a real answer — the stage did not retry — so the field is always present.
+	Attempts   int        `json:"attempts"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// Scope The macro stage a sub-stage lives in; empty for a macro stage.
+	Scope     *string   `json:"scope,omitempty"`
+	Stage     string    `json:"stage"`
+	StartedAt time.Time `json:"started_at"`
+
+	// Status A stage's outcome. "unknown" means the runner has not reported one.
+	Status *RunStageStatus `json:"status,omitempty"`
 }
 
 // TenantRunTelemetryResponse The run's aggregate telemetry (the telemetry store

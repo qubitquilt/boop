@@ -125,7 +125,11 @@ type TenantRunStage struct {
 	Scope    string `json:"scope,omitempty"`
 	Stage    string `json:"stage"`
 	Status   string `json:"status,omitempty"`
-	Attempts int    `json:"attempts,omitempty"`
+	// The retry budget the stage spent. Zero is a real answer — the
+	// stage did not retry — so the field is always present: a
+	// consumer that cannot tell "no retries" from "never reported"
+	// reads a missing key as the first.
+	Attempts int `json:"attempts"`
 	// The receiver's clock, not the runner's.
 	StartedAt  time.Time  `json:"started_at"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`

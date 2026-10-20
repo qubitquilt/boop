@@ -2585,8 +2585,10 @@ components:
           type: array
           description: >-
             BOOP-375: the run's stages. The tenant console draws the same
-            stage list the admin console does, so the two match.
-          items: { $ref: "#/components/schemas/RunStage" }
+            stage list the admin console does, so the two match. The
+            member-facing shape, not the store's row: the persistence
+            `meta` blob does not belong on this surface.
+          items: { $ref: "#/components/schemas/TenantRunStage" }
     TenantRunsResponse:
       type: object
       required: [runs]
@@ -2596,6 +2598,29 @@ components:
           items: { $ref: "#/components/schemas/TenantRun" }
         next_cursor:
           type: string
+    TenantRunStage:
+      type: object
+      description: >-
+        One stage of a run, as the member-facing surface draws it. The
+        store's row carries a persistence `meta` blob and every column
+        the table has; this shape carries the fields the console
+        reads.
+      required: [stage, started_at, attempts]
+      properties:
+        scope:
+          type: string
+          description: The macro stage a sub-stage lives in; empty for a macro stage.
+        stage: { type: string }
+        status:
+          $ref: "#/components/schemas/RunStageStatus"
+        attempts:
+          type: integer
+          description: >-
+            The retry budget the stage spent. Zero is a real answer —
+            the stage did not retry — so the field is always present.
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
     TenantFinding:
       type: object
       required: [pk, id, run_id, lens, severity, headline, rationale, posted, recorded_at]

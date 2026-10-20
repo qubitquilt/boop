@@ -598,8 +598,8 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       //
       // The attempt budget rides in the same payload, so a store
       // that fails at pass-time can reset the budget silently. The
-      // writer owns that fact: it sets the flag and logs it, the
-      // same way the unreadable store does.
+      // writer logs the fact; the run records it, the same way the
+      // unreadable store does.
       if (durableUsable) {
         log.log("state", "durable store write did not land; the status comment is the source of truth");
       }

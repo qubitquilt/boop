@@ -33,7 +33,12 @@ export type StageStatus =
 
 /** One stage, as the timeline needs it. */
 export type StageTimelineStage = {
-  id: number;
+  /**
+   * The store's row id. The member-facing projection does not carry
+   * it, so it is absent there — the key falls back to the stage's own
+   * (scope, name) pair.
+   */
+  id?: number;
   /** The macro stage a sub-stage lives in; empty for a macro stage. */
   scope?: string;
   stage: string;
@@ -214,7 +219,7 @@ export function StageTimeline({
         );
         return (
           <div
-            key={stage.id}
+            key={stage.id ?? `${stage.scope ?? ""}/${stage.stage}`}
             data-testid={`stage-row-${stage.stage}`}
             data-stage-status={status}
             style={{

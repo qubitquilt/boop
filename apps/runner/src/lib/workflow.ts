@@ -1539,7 +1539,11 @@ export async function runSubWorkflow(
       // console can draw the sub-stages under the stage that hosts
       // them.
       deps.artifacts?.setStage(stage.id, macroId ?? "");
-      void postStage(stage.id, ctx, deps, { status: "running", scope: macroId ?? "" });
+      // The scope the row carries is the scope the budget is keyed
+      // under, so the next pod re-keys the count the same way. A
+      // sub-workflow without its host books under the unscoped
+      // marker, and the row has to say so.
+      void postStage(stage.id, ctx, deps, { status: "running", scope: macroId ?? UNSCOPED });
     },
     onEnd: (stage, ok) => {
       // The sub-stage is over, but the macro stage that hosts it is
@@ -1549,7 +1553,7 @@ export async function runSubWorkflow(
       void postStage(stage.id, ctx, deps, {
         ended: true,
         status: ok ? "passed" : "failed",
-        scope: macroId ?? "",
+        scope: macroId ?? UNSCOPED,
         // BOOP-373: the budget the stage spent, keyed the same
         // way the durable state keys it — the walk's macro scope,
         // which is the host or the unscoped marker.
@@ -1704,7 +1708,7 @@ async function spendAttempt(
   const write = await writeDurableStageState(ctx, deps, {
     passed: state.passed || [],
     sub: state.sub || {},
-    stageAttempts: state.stageAttempts || [],
+    stageAttempts: state.stageAttempts || {},
   });
   if (write.budgetNotPersisted) {
     // The count is in this pod's memory and nowhere else. A pod
@@ -2088,9 +2092,9 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   state._subWorkflowOf = "sniff";
   try {
-    // The sub-stages this stage hosts, from the same map the
+    // The sub-stages this stage hosts, from the same lookup the
     // retrigger resolver reads.
-    await runSubWorkflow(SUB_STAGE_HOSTS["sniff"] ?? [], ctx, deps, overrides, state);
+    await runSubWorkflow(subStagesFor("sniff"), ctx, deps, overrides, state);
   } finally {
     delete state._subWorkflowOf;
   }

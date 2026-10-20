@@ -712,11 +712,11 @@ func TestCreateRerunJob_WithoutRetrigger(t *testing.T) {
 	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "")
 }
 
-// TestRerunPost_RetriggerScopeWithoutStage drops the scope: a scope
-// without a stage names nothing, and treating it as a macro
-// retrigger would make the runner re-run from the start of a list
-// the operator never named.
-func TestRerunPost_RetriggerScopeWithoutStage(t *testing.T) {
+// TestRerunPost_RetriggerStageAndScope pins the pair the runner's
+// resolver reads: a stage and the scope it lives in travel to the
+// Job as the two env vars, together. Half a pair is a request the
+// runner cannot resolve.
+func TestRerunPost_RetriggerStageAndScope(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	prior := seedTestRun(t, h, store.StatusSucceeded)
 	mux := http.NewServeMux()
@@ -726,7 +726,8 @@ func TestRerunPost_RetriggerScopeWithoutStage(t *testing.T) {
 
 	body, _ := json.Marshal(map[string]any{
 		"confirm": true,
-		"reason":  "scope without a stage",
+		"reason":  "re-run a sub-stage",
+		"stage":   "narrate",
 		"scope":   "sniff",
 	})
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/admin/runs/"+prior.ID+"/rerun", strings.NewReader(string(body)))
@@ -744,8 +745,8 @@ func TestRerunPost_RetriggerScopeWithoutStage(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	job := jobByName(t, h, out.NewRunID)
-	assertJobEnv(t, job, "BOOP_RETRIGGER_STAGE", "")
-	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "")
+	assertJobEnv(t, job, "BOOP_RETRIGGER_STAGE", "narrate")
+	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "sniff")
 }
 
 
@@ -835,5 +836,17 @@ func TestAdminRerun_ScopeWithoutAStageIsRejected(t *testing.T) {
 	h.AdminRerun(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s, want 400", rr.Code, rr.Body.String())
+	}
+	// The spec documents a 400 on both rerun operations as the
+	// param-error shape, and a generated client decodes that shape.
+	var pe struct {
+		Field   string `json:"field"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &pe); err != nil {
+		t.Fatalf("decode the param error: %v (body=%s)", err, rr.Body.String())
+	}
+	if pe.Field != "scope" {
+		t.Errorf("field = %q, want %q", pe.Field, "scope")
 	}
 }

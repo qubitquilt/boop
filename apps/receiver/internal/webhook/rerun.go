@@ -336,7 +336,10 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 		// request names something the runner cannot use, and a
 		// 400 says so.
 		h.logger.Info("rerun scope without a stage rejected", "scope", target.Scope)
-		http.Error(w, "a scope without a stage names no stage; send the stage to run again", http.StatusBadRequest)
+		// The spec documents a 400 on both rerun operations as the
+		// param-error shape, and a generated client decodes that
+		// shape. A plain-text body would fail the decode.
+		writeParamError(w, "scope", "a scope without a stage names no stage; send the stage to run again")
 		return
 	}
 	newID, err := h.rerunCore(r.Context(), prior, sessionActor(r), "admin", body.Reason, target)

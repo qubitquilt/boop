@@ -8001,3 +8001,47 @@ test("the sub-stage host list is one map (BOOP-368)", async () => {
   // null that reads as "the scope is unknown".
   assert.deepEqual(subStagesFor("no-such-scope"), []);
 });
+
+
+test("a sub-workflow without a host posts the scope its budget is keyed under (BOOP-373)", async () => {
+  // The sub-workflow always runs under its host, so this is a guard
+  // on the invariant. The row still has to agree with the budget:
+  // the scope it posts is the scope the count is booked under, or
+  // the next pod re-keys the count under a different scope and
+  // hands the stage a fresh budget.
+  const posted: Array<{ stage: string; status?: string; attempts?: number; scope?: string }> = [];
+  const deps = recordingDeps({
+    postStage: async (
+      stage: string,
+      _ctx: unknown,
+      _deps: unknown,
+      opts: { status?: string; attempts?: number; scope?: string } = {},
+    ) => {
+      posted.push({ stage, status: opts.status, attempts: opts.attempts, scope: opts.scope });
+    },
+  });
+  const stage = {
+    id: "orphan",
+    statusStage: null,
+    description: "a sub-stage with no host",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {},
+  };
+  // No _subWorkflowOf: the sub-workflow ran without its host.
+  const state: any = { stageAttempts: {} };
+
+  await runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, state);
+
+  const ended = posted.find((p) => p.status === "passed");
+  assert.ok(ended, `the stage must post its end: ${JSON.stringify(posted)}`);
+  assert.equal(
+    ended.scope,
+    "unscoped",
+    "the row must carry the scope the budget is booked under",
+  );
+});

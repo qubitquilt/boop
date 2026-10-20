@@ -1792,12 +1792,27 @@ export interface components {
             total_tokens: number;
             cost_usd: number;
             step_count: number;
-            /** @description BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. */
-            stages?: components["schemas"]["RunStage"][];
+            /** @description BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface. */
+            stages?: components["schemas"]["TenantRunStage"][];
         };
         TenantRunsResponse: {
             runs: components["schemas"]["TenantRun"][];
             next_cursor?: string;
+        };
+        /** @description One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads. */
+        TenantRunStage: {
+            /** @description The macro stage a sub-stage lives in; empty for a macro stage. */
+            scope?: string;
+            stage: string;
+            status?: components["schemas"]["RunStageStatus"];
+            /** @description The retry budget the stage spent. Zero is a real answer — the stage did not retry — so the field is always present. */
+            attempts: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
         };
         /** @description One findings row (BOOP-38). Columns mirror the findings store table. */
         TenantFinding: {
