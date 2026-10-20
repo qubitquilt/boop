@@ -505,13 +505,16 @@ depth budget narrows it further.
   today, and a deployment that retunes the routing table has to
   retune these too if it wants the two to agree.
 - **A change set nobody measured gets no tier.** The tier needs the
-  diff shape. A run with no diff shape at all — the range was
-  unknown — carries no tier, so its panel is not cut on the
-  strength of a measurement nobody took. The changed paths are a
-  separate matter: when the selector soft-failed, the size is
-  still measured (the diff shape came from the fetch stage), so
-  the tier is chosen from the size and only the **risk floor** is
-  skipped. The reason says which happened.
+  diff shape, fully: a half-measured change set (the file count
+  without the line counts) has no size to act on, so it carries no
+  tier and its panel is not cut on the strength of a measurement
+  nobody took. The changed paths are a separate matter: when the
+  selector soft-failed, the size is still measured (the diff shape
+  came from the fetch stage), so the tier is chosen from the size.
+  The **risk floor** cannot be evaluated without the paths, and a
+  floor that might have raised the tier must not quietly narrow
+  the panel: the tier is recorded, but the panel budget is not
+  applied. The reason says which happened.
 - **Risk raises the floor.** A change set that touches
   authentication, credentials, a schema migration, a CI workflow
   or a key file is never reviewed at `base`, however small it is.

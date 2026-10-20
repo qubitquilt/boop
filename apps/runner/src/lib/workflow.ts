@@ -2380,26 +2380,42 @@ function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
   // from the review, and it is exactly the file that must raise
   // the floor.
   const changedPaths = (state.selection?.decisions ?? []).map((d) => d.path);
-  const files = draft.diffFiles ?? 0;
-  const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
+  // The raw figures, not a coalesced zero: a measurement that was
+  // never taken must not read as a small change set.
+  const files = draft.diffFiles;
+  const insertions = draft.diffInsertions;
+  const deletions = draft.diffDeletions;
   // A tier is a decision about a change set somebody measured. A
-  // run with no diff shape at all (the range was unknown) has no
-  // measurement to act on, and an unmeasured diff is not a small
-  // diff: it would be pinned at the shallowest tier and its panel
-  // cut to two lenses.
-  //
-  // The changed paths are a separate matter. When the selector
-  // soft-failed, the size is still measured — the diff shape came
-  // from the fetch stage — so the tier is chosen from the size and
-  // only the risk floor is skipped. The reason says so.
-  if (files === 0 && changedLines === 0) {
+  // half-measured change set has no size to act on, and an
+  // unmeasured diff is not a small diff: it would be pinned at the
+  // shallowest tier and its panel cut to two lenses.
+  if (files === undefined || insertions === undefined || deletions === undefined) {
     deps.log("classify", "review depth not selected: the change set was not measured", {
+      files: files ?? null,
+      changed_lines:
+        insertions === undefined || deletions === undefined
+          ? null
+          : insertions + deletions,
+      paths: changedPaths.length,
+    });
+    return;
+  }
+  const changedLines = insertions + deletions;
+  if (files === 0 && changedLines === 0) {
+    deps.log("classify", "review depth not selected: the diff is empty", {
       files,
       changed_lines: changedLines,
       paths: changedPaths.length,
     });
     return;
   }
+  // The changed paths are a separate matter. When the selector
+  // soft-failed, the size is still measured — the diff shape came
+  // from the fetch stage — so the tier is chosen from the size.
+  // The risk floor cannot be evaluated without the paths, and a
+  // floor that might have raised the tier must not quietly narrow
+  // the panel: the tier is recorded, but the panel budget is not
+  // applied. The reason says so.
   const pathsKnown = changedPaths.length > 0;
   const riskyPath = pathsKnown ? changedPaths.find((p) => isRiskyPath(p)) : undefined;
   const choice = selectReviewDepth({ files, changedLines, risky: Boolean(riskyPath) });
@@ -2411,7 +2427,7 @@ function selectReviewDepthForRun(ctx: Ctx, deps: Deps, state: State): void {
     depth === choice.depth
       ? sizeReason
       : `${sizeReason}; capped at ${depth} by the tenant's plan`;
-  state.reviewDepth = { depth, reason };
+  state.reviewDepth = { depth, reason, panelNarrowed: pathsKnown };
   state.runStatsDraft = { ...(state.runStatsDraft ?? {}), reviewDepth: depth };
   deps.log("classify", "review depth selected", {
     depth,
@@ -2626,7 +2642,7 @@ if (
   // this change set earns. The effective panel is the smaller of
   // the two — the quota cap above already ran, so a depth budget
   // below it narrows further and never widens.
-  if (state.reviewDepth) {
+  if (state.reviewDepth && state.reviewDepth.panelNarrowed !== false) {
     const budget = depthExpertBudget(state.reviewDepth.depth);
     if (names.length > budget) {
       const dropped = names.slice(budget);

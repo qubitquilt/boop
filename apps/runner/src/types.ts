@@ -782,6 +782,11 @@ export type State = {
   reviewDepth?: {
     depth: import("./lib/review_depth.ts").ReviewDepth;
     reason: string;
+    // Whether the depth's panel budget applies. False when the
+    // changed paths were unknown, so the risk floor could not be
+    // evaluated: a floor that might have raised the tier must not
+    // quietly narrow the panel.
+    panelNarrowed?: boolean;
   };
 
   // BOOP-309: the model the run was routed to, and why. Set by the

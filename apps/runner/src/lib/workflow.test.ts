@@ -7179,3 +7179,63 @@ test("the depth budget never widens the panel past the quota (BOOP-329)", async 
     "the tier quota caps the panel before the depth budget runs",
   );
 });
+
+test("a half-measured change set gets no review depth (BOOP-329)", async () => {
+  // The size must be fully measured. A half-measured change set
+  // would otherwise read as a small one, be pinned at base, and
+  // have its panel cut to two lenses.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    // The file count is known; the line counts are not.
+    runStatsDraft: { diffFiles: 2 },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [{ path: "src/app.ts", willReview: true, reason: "review" }],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [],
+    },
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth, undefined);
+});
+
+test("unknown changed paths do not narrow the panel (BOOP-329)", async () => {
+  // The risk floor raises the tier for a risky change set. When
+  // the paths are unknown, the floor cannot be evaluated, and a
+  // floor that might have raised the tier must not quietly narrow
+  // the panel.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...head",
+    featureFlags: { review_depth: true },
+    reviewMaxDepth: "apex",
+  };
+  const deps = recordingDeps();
+  const state: any = {
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
+    selectionDegradedReason: "git could not diff any candidate range",
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps as never,
+    { classify: async () => ({ type: "feature", confidence: "high" }) } as never,
+    state,
+  );
+  assert.equal(state.reviewDepth?.depth, "base");
+  assert.equal(state.reviewDepth?.panelNarrowed, false);
+  assert.match(state.reviewDepth?.reason ?? "", /risk floor did not apply/);
+});
