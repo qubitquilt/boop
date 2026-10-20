@@ -925,7 +925,10 @@ func TestTenantRunDetail_StageWithoutAScopeOmitsIt(t *testing.T) {
 	if got.Stages[0].Scope != nil {
 		t.Errorf("scope = %v, want it absent", *got.Stages[0].Scope)
 	}
-	if strings.Contains(body, `"scope":""`) {
-		t.Errorf("the response carries an empty scope: %s", body)
+	// No scope key at all: an empty string and a null both decode
+	// into the same absent pointer, so the key itself is what the
+	// assertion has to look for.
+	if strings.Contains(body, `"scope"`) {
+		t.Errorf("the response carries a scope key: %s", body)
 	}
 }

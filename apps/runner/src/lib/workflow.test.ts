@@ -8065,11 +8065,11 @@ test("a hostless sub-stage's artifacts carry the unscoped scope (BOOP-372)", asy
   // The row and the artifacts have to agree about the scope. A row
   // that says "unscoped" and artifacts that say "" leave the timeline
   // with no artifacts for the row.
-  const scoped: Array<{ stage: string | null; scope?: string }> = [];
+  const setStageCalls: Array<{ stage: string | null; scope?: string }> = [];
   const deps = recordingDeps({
     artifacts: {
       setStage: (stage: string | null, scope?: string) => {
-        scoped.push({ stage, scope });
+        setStageCalls.push({ stage, scope });
       },
     } as never,
   });
@@ -8086,10 +8086,37 @@ test("a hostless sub-stage's artifacts carry the unscoped scope (BOOP-372)", asy
     run: async () => {},
   };
 
-  await runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, { stageAttempts: {} });
+  // The empty string is the input that tells the two guard forms
+  // apart: a truthiness guard reads it as "no host" and a null check
+  // reads it as a host. The state never carries an empty host, so
+  // this is the only way to pin which one the code does.
+  const errlogged: string[] = [];
+  const depsWithLog = recordingDeps({
+    errlog: (kind: string) => {
+      errlogged.push(kind);
+    },
+    artifacts: {
+      setStage: (stage: string | null, scope?: string) => {
+        setStageCalls.push({ stage, scope });
+      },
+    } as never,
+  });
 
-  const captured = scoped.find((s) => s.stage === "orphan");
-  assert.ok(captured, `the stage's artifacts must be scoped: ${JSON.stringify(scoped)}`);
+  await runSubWorkflow([stage] as never, fakeCtx, depsWithLog, {} as never, {
+    stageAttempts: {},
+    _subWorkflowOf: "",
+  });
+
+  // The empty-string host is no host: the run says so, and the
+  // counts are booked under the unscoped marker rather than under
+  // the bare stage id, which is the collision the marker exists to
+  // prevent.
+  assert.ok(
+    errlogged.length > 0,
+    "an empty-string host is no host, and the run has to say so",
+  );
+  const captured = setStageCalls.find((s) => s.stage === "orphan");
+  assert.ok(captured, `the stage's artifacts must be scoped: ${JSON.stringify(setStageCalls)}`);
   assert.equal(
     captured.scope,
     "unscoped",
