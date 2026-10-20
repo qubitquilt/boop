@@ -21,7 +21,6 @@ name: e2e
 
 on:
   pull_request:
-    branches: [main]
     paths:
       - 'apps/web-site/**'
       - 'apps/web-admin/**'

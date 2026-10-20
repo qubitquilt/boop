@@ -22,7 +22,6 @@ on:
       - 'tsconfig.base.json'
       - '.github/workflows/build-web-admin.yaml'
   pull_request:
-    branches: [main]
     paths:
       - 'apps/web-admin/**'
       - 'packages/**'

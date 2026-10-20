@@ -22,7 +22,6 @@ on:
       - 'tsconfig.base.json'
       - '.github/workflows/build-web-tenant.yaml'
   pull_request:
-    branches: [main]
     paths:
       - 'apps/web-tenant/**'
       - 'packages/**'

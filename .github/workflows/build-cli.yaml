@@ -19,7 +19,6 @@ on:
       - 'apps/api/**'
       - '.github/workflows/build-cli.yaml'
   pull_request:
-    branches: [main]
     paths:
       - 'apps/cli/**'
       - 'apps/api/**'

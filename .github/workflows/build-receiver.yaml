@@ -8,7 +8,6 @@ on:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'
   pull_request:
-    branches: [main]
     paths:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'
