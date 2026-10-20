@@ -87,6 +87,18 @@ export function stageKey(scope: string, stage: string): string {
 }
 
 /**
+ * verdictKey is the key a stage's verdict is booked under: the macro
+ * stage's own id for a macro stage, the host's key for a sub-stage.
+ *
+ * The host is null for a macro stage. A null says which kind of stage
+ * this is; an empty string would say "the scope happens to be empty",
+ * which reads the same as a sub-stage that lost its host.
+ */
+export function verdictKey(stage: string, macroId: string | null): string {
+  return macroId === null ? stage : stageKey(macroId, stage);
+}
+
+/**
  * fetchDurableStageState reads the durable state of this run.
  *
  * Returns null when the durable store could not be reached — the

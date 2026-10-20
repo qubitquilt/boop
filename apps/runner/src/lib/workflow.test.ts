@@ -7766,3 +7766,172 @@ test("a retrigger that names a stage the runner does not know fails the run on t
   assert.ok(failed, "expected a failed status post");
   assert.match(failed.detail, /does not know/);
   assert.doesNotMatch(failed.detail, /another pod already passed/);});
+
+// --- BOOP-371: the stage-completion verdict -------------------------------
+
+test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
+  // The gate's answer is the default: the stage ran and the gate
+  // accepted it. With the decision on, the decisions API can record
+  // a different one.
+  const asked: string[] = [];
+  const states: unknown[] = [];
+  const instructions: string[] = [];
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
+    decide: async (req) => {
+      const questions = (req as { questions: Record<string, { instructions?: string }> }).questions;
+      asked.push(Object.keys(questions)[0] || "");
+      instructions.push(String(questions.stage_verdict?.instructions ?? ""));
+      states.push((req as { state?: unknown }).state);
+      return {
+        answers: {
+          stage_verdict: { type: "choice", choice: "incomplete", confidence: 0.9 },
+        },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
+  });
+  const octokit = fakeOctokit();
+  const state: any = {};
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      runNarrator: async () => ({
+        summary: "## TL;DR\nLooks good.",
+        inlineComments: [],
+        confidence: "high",
+      }),
+    },
+    state,
+  );
+  assert.ok(
+    asked.includes("stage_verdict"),
+    `the stage verdict must reach the decisions API: ${JSON.stringify(asked)}`,
+  );
+  assert.equal(state.stageVerdicts?.["sniff/narrate"], "incomplete");
+  // The decision is told what the stage produced, never the answer.
+  const narrate = states.find(
+    (s) => (s as { stage?: string })?.stage === "narrate",
+  ) as { outcome?: string } | undefined;
+  assert.ok(narrate, "the narrate stage must be judged on what it produced");
+  assert.match(String(narrate.outcome), /a review of \d+ characters/);
+  assert.doesNotMatch(String(narrate.outcome), /complete|incomplete/);
+  // The model reads the instructions, so the outcome has to be in
+  // them: a request that carried the outcome only in the state
+  // would ask the model to judge nothing.
+  const narratePrompt = instructions.find((text) =>
+    text.startsWith('The workflow stage "narrate"'),
+  );
+  assert.ok(narratePrompt, "the narrate stage must be asked about");
+  assert.match(narratePrompt, /a review of \d+ characters/);
+});
+
+test("a macro stage's verdict is keyed by its own id (BOOP-371)", async () => {
+  // The key convention: a macro stage by its bare id, a sub-stage by
+  // the macro stage it lives in. A drop of the convention for one of
+  // them would book the verdict on the wrong row.
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
+    decide: async () => ({
+      answers: {
+        stage_verdict: { type: "choice", choice: "complete", confidence: 0.9 },
+      },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const octokit = fakeOctokit();
+  const state: any = {};
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      runNarrator: async () => ({
+        summary: "## TL;DR\nLooks good.",
+        inlineComments: [],
+        confidence: "high",
+      }),
+    },
+    state,
+  );
+  assert.equal(state.stageVerdicts?.handshake, "complete");
+});
+
+test("the stage verdict issues no request when its switch is off (BOOP-371)", async () => {
+  let called = 0;
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key" },
+    decide: async () => {
+      called += 1;
+      return { answers: {}, usage: { input_tokens: 1, output_tokens: 1 } };
+    },
+  });
+  const octokit = fakeOctokit();
+  const state: any = {};
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      runNarrator: async () => ({
+        summary: "## TL;DR\nLooks good.",
+        inlineComments: [],
+        confidence: "high",
+      }),
+    },
+    state,
+  );
+  assert.equal(called, 0, "the decision ships dark");
+  assert.equal(state.stageVerdicts, undefined, "no verdict is recorded when the switch is off");
+});
+
+test("the checkpoint's own answer is what the decision reads (BOOP-371)", async () => {
+  // The checkpoint is the narrowing decision: the review covers the
+  // whole diff, or only the delta. The decision has to be told that
+  // answer, or it is told nothing it can judge.
+  const states: Array<{ stage?: string; outcome?: string }> = [];
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
+    decide: async (req) => {
+      const questions = (req as { questions: Record<string, unknown> }).questions;
+      states.push((req as { state?: { stage?: string; outcome?: string } }).state!);
+      return {
+        answers: {
+          stage_verdict: { type: "choice", choice: "complete", confidence: 0.9 },
+        },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
+  });
+  const checkpoint = {
+    id: "checkpoint",
+    statusStage: null,
+    description: "Decide whether the review covers the whole diff. The checkpoint answers with the diff itself.",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {},
+  };
+  const state: any = { _subWorkflowOf: "sniff" };
+
+  await runSubWorkflow(
+    [checkpoint] as never,
+    { ...fakeCtx, checkpointAllowsNarrowing: true } as never,
+    deps,
+    {} as never,
+    state,
+  );
+
+  const asked = states.find((s) => s.stage === "checkpoint");
+  assert.ok(asked, "the checkpoint must be judged");
+  assert.match(
+    String(asked.outcome),
+    /the review covers the delta since the previous head/,
+    `the outcome must carry the checkpoint's own answer: ${JSON.stringify(asked)}`,
+  );
+  assert.doesNotMatch(String(asked.outcome), /complete|incomplete/);});

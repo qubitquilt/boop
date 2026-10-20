@@ -53,7 +53,9 @@ export type DecisionName =
   | "secret_guardrail"
   | "ste_meaning"
   | "prior_findings_credit"
-  | "summary_attribution";
+  | "summary_attribution"
+  // BOOP-371 — the stage-completion verdict. Default-off.
+  | "stage_verdict";
 
 export type DecisionPolicy = {
   /** Whether the decision issues a request when nothing overrides it. */
@@ -97,6 +99,11 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   ste_meaning: { enabled: false, minConfidence: 0.7 },
   prior_findings_credit: { enabled: false, minConfidence: 0.5 },
   summary_attribution: { enabled: false, minConfidence: 0.6 },
+  // BOOP-371: the stage-completion verdict. It adds a decision the
+  // pipeline did not make before, so it ships dark: with the switch
+  // off, no request is issued and every stage keeps the verdict its
+  // gate gave it.
+  stage_verdict: { enabled: false, minConfidence: 0.5 },
 };
 
 /** `pr_type` → `BOOP_DECISION_PR_TYPE`. */

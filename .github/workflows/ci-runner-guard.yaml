@@ -6,24 +6,43 @@ name: ci-runner-guard
 # `runs-on` is a regression. This guard fails a workflow change
 # that reintroduces one.
 #
-# Path-filtered to `.github/workflows/**` because a job can only
-# acquire a hosted runner by editing a workflow file; there is no
-# other surface to watch.
+# BOOP-388: a `branches:` filter under `pull_request:` is matched
+# against the pull request's BASE branch. A filter of `[main]`
+# therefore meant that a pull request based on a topic branch — every
+# stacked pull request — never queued the workflow at all. Seven
+# workflows carried that filter, and the wave-b stack went seven deep
+# without a build, a test or a vet on four of its pull requests. The
+# comments in those files say why the filter is gone; this guard is
+# what stops it coming back silently.
 #
-# The scan is textual, not a YAML parse: the runner pod ships no
-# YAML library, and `grep` over a fixed, anchored pattern is
-# enough. Known blind spot: `runs-on: ${{ matrix.os }}` with a
-# hosted label in the matrix. This repo does not use that shape.
-# If it ever does, extend this guard rather than dropping it.
+# Path-filtered to `.github/workflows/**` because a job can only
+# acquire a hosted runner by editing a workflow file, and a trigger
+# can only be changed by editing one; there is no other surface to
+# watch.
+#
+# The scans live in `.github/scripts/ci-workflow-guard.sh` rather than
+# inline here, so the contract test can drive them against fixtures
+# and prove they catch a violation rather than only that they run.
+# Both are textual, not a YAML parse: the runner pod ships no YAML
+# library, and `grep` over a fixed, anchored pattern is enough. The
+# known blind spots are documented beside each scan in the script.
 
 on:
   pull_request:
     paths:
       - '.github/workflows/**'
+      # The guard's scans live in a script, so a change to that
+      # script has to run the guard. Without this, a script that
+      # stopped catching a violation would land without the guard
+      # ever looking. The whole directory is watched rather than the
+      # one file, so a second helper does not have to be added here
+      # to be covered.
+      - '.github/scripts/**'
   push:
     branches: [main]
     paths:
       - '.github/workflows/**'
+      - '.github/scripts/**'
 
 # BOOP-146: a superseded run only burns a runner slot.
 concurrency:
@@ -34,27 +53,18 @@ permissions:
 
 jobs:
   guard:
+    # The check name is a CI contract, not documentation. It was
+    # "no GitHub-hosted runners" before the branch-filter scan joined
+    # this job, and a required status check pinned to the old string
+    # would never be satisfied under a new name. The branch protection
+    # config is not readable from this repository's token, so the name
+    # stays. The job now runs both scans; the step below says what
+    # they are.
     name: no GitHub-hosted runners
     runs-on: boop-runner-set
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Fail on any hosted runs-on
-        run: |
-          set -euo pipefail
-          pattern="^[[:space:]]*runs-on:[[:space:]]*[\"']?(ubuntu|windows|macos)-(latest|[0-9])"
-          hits="$(grep -rInE "${pattern}" .github/workflows || true)"
-          hits="$(printf '%s\n' "${hits}" | grep -v '^$' || true)"
-
-          if [ -n "${hits}" ]; then
-            while IFS= read -r hit; do
-              file="${hit%%:*}"
-              rest="${hit#*:}"
-              line="${rest%%:*}"
-              echo "::error file=${file},line=${line}::GitHub-hosted runner; use boop-runner-set (BOOP-378)"
-            done <<< "${hits}"
-            exit 1
-          fi
-
-          echo "No GitHub-hosted runners."
+      - name: Fail on a hosted runner, a pull_request branch filter, or a scan that could not run
+        run: bash .github/scripts/ci-workflow-guard.sh .github/workflows

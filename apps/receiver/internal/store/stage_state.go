@@ -270,7 +270,6 @@ func (s *Store) CopyRunStageState(ctx context.Context, fromRunID, toRunID string
 	}
 	return copied, nil
 }
-
 func scanRunStageState(r rowScanner) (RunStageState, error) {
 	var (
 		st       RunStageState

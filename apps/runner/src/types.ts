@@ -873,6 +873,11 @@ export type State = {
   inheritedPassed?: string[];
   inheritedSub?: Record<string, string[]>;
 
+  // BOOP-371: the verdict each stage's completion got. The gate's
+  // answer is the default ("complete"); the decisions API can record
+  // a different one when its switch is on.
+  stageVerdicts?: Record<string, import("./lib/decisions/new.ts").StageVerdict>;
+
   // Marker set by the sniff macro-stage so the sub-executor
   // knows which per-macro skip list to apply.
   _subWorkflowOf?: string;
