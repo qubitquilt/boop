@@ -638,11 +638,13 @@ async function readPostedBody(
 }
 
 export type PostRetryOptions = {
-  // The receiver answers 202 when the run row is not persisted yet
-  // and the caller should retry. A caller that needs a committed
-  // write sets this to false: the 202 is then retried and, if it
-  // stays, reported as a failure.
-  acceptedIsSuccess?: boolean;
+  /**
+   * The write has to be IN for the caller to be told it landed. The
+   * receiver answers 202 when the run row is not persisted yet; most
+   * callers accept that and let the next stage carry the same state,
+   * and a caller that cannot sets this.
+   */
+  requiresCommittedWrite?: boolean;
 };
 
 export async function postWithRetry(
@@ -668,10 +670,15 @@ export async function postWithRetry(
         signal: ac.signal,
       });
       clearTimeout(timer);
+      // A 202 is the receiver saying "the run row is not persisted
+      // yet; try again on the next stage". Most callers accept it:
+      // the next stage's post carries the same state. A caller that
+      // needs the write to be IN says so, and the 202 is then
+      // retried and, if it stays, reported as a failure.
       const committed =
         res.status >= 200 &&
         res.status < 300 &&
-        !(res.status === 202 && opts.acceptedIsSuccess === false);
+        !(res.status === 202 && opts.requiresCommittedWrite);
       if (committed) return true;
       lastStatus = res.status;
       if (res.status === 401) {
