@@ -289,6 +289,21 @@ func TestBOOP372_StageRowStoresANonTerminalOutcome(t *testing.T) {
 	boop372Post(t, srv, runID, "/stages", map[string]any{
 		"stage": "narrate", "status": "retrying",
 	})
+
+	// The row is read back here: a non-terminal outcome has to
+	// replace the non-terminal one before it, or the vocabulary
+	// names a value nothing can store.
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != "retrying" {
+		t.Errorf("status = %q, want %q", rows[0].Status, "retrying")
+	}
+
 	boop372Post(t, srv, runID, "/stages", map[string]any{
 		"stage": "narrate", "status": "passed",
 	})
@@ -297,9 +312,9 @@ func TestBOOP372_StageRowStoresANonTerminalOutcome(t *testing.T) {
 		"stage": "narrate", "status": "running",
 	})
 
-	rows, err := st.ListRunStages(context.Background(), runID)
+	rows, err = st.ListRunStages(context.Background(), runID)
 	if err != nil {
-		t.Fatalf("list: %v", err)
+		t.Fatalf("list again: %v", err)
 	}
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d, want 1", len(rows))

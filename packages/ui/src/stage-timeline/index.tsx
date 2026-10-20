@@ -128,8 +128,8 @@ function statusColor(status: string): string {
 }
 
 /**
- * The stage's artifacts: the ones the stage link names, plus the
- * run-level ones (no stage) when the stage has none of its own.
+ * The stage's artifacts: the ones the stage link names. A run-level
+ * artifact (no stage) belongs to the run, not to a stage.
  */
 function artifactsFor(
   stage: StageTimelineStage,
@@ -167,7 +167,21 @@ export function StageTimeline({
     return <p data-testid="stage-timeline-empty">No stage rows recorded for this run.</p>;
   }
   const runStart = Date.parse(startedAt);
-  const runEnd = endedAt ? Date.parse(endedAt) : NaN;
+  // A run that has not ended has no end to scale against. The axis
+  // then runs to the last stage's start, so a live run still shows
+  // where its stages are instead of an empty column.
+  const lastStart = stages.reduce(
+    (latest, stage) => {
+      const at = Date.parse(stage.started_at);
+      return Number.isNaN(at) ? latest : Math.max(latest, at);
+    },
+    Number.NaN,
+  );
+  const runEnd = endedAt
+    ? Date.parse(endedAt)
+    : Number.isNaN(lastStart)
+      ? Number.NaN
+      : lastStart;
   const span = Number.isNaN(runEnd) || Number.isNaN(runStart) ? 0 : runEnd - runStart;
 
   return (

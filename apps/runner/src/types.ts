@@ -470,15 +470,7 @@ export type Deps = {
     stageName: string,
     ctx: Ctx,
     deps: Deps,
-    opts?: {
-      ended?: boolean;
-      meta?: Record<string, unknown>;
-      // BOOP-372: the stage's scope (empty for a macro stage, the
-      // macro stage's id for a sub-stage) and its outcome.
-      scope?: string;
-      status?: "unknown" | "running" | "passed" | "failed" | "retrying";
-      attempts?: number;
-    },
+    opts?: PostStageOpts,
   ) => void | Promise<void>;
   // Per-read retry overrides for the SKILL / lens loaders.
   // The default values live in prompt.ts; tests inject lower
@@ -920,14 +912,7 @@ export type Overrides = {
     stageName: string,
     ctx: Ctx,
     deps: Deps,
-    opts?: {
-      ended?: boolean;
-      meta?: Record<string, unknown>;
-      // BOOP-372: the stage's scope and its outcome.
-      scope?: string;
-      status?: "unknown" | "running" | "passed" | "failed" | "retrying";
-      attempts?: number;
-    },
+    opts?: PostStageOpts,
   ) => void;
   // STE polisher loop override. Tests inject a canned
   // runSteLint that returns a fixed Review + telemetry so
@@ -984,6 +969,21 @@ export type Overrides = {
  * (docs/workflow-contract.md, clause C8).
  */
 export type StageFailureMode = "closed" | "forward";
+
+/**
+ * PostStageOpts is what a stage POST carries.
+ *
+ * The scope is empty for a macro stage and names the macro stage a
+ * sub-stage lives in. The status is the stage's outcome, and the
+ * attempts are the retry budget it spent.
+ */
+export type PostStageOpts = {
+  ended?: boolean;
+  meta?: Record<string, unknown>;
+  scope?: string;
+  status?: "unknown" | "running" | "passed" | "failed" | "retrying";
+  attempts?: number;
+};
 
 /**
  * Stage<Id>: the macro + sub contract. Each stage is a data
