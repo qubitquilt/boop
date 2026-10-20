@@ -4,9 +4,11 @@ name: e2e
 # — the same command a developer uses — plus a mock receiver, so it
 # needs no cluster, no Postgres, and no GitHub OAuth.
 #
-# Triggers on the three apps, the shared UI package, and the suite
-# itself. packages/ui changes are the ones that break the most here:
-# every surface reads its tokens and primitives from there.
+# Triggers on the three apps, the shared UI package, the API client,
+# and the suite itself. packages/ui changes are the ones that break
+# the most here: every surface reads its tokens and primitives from
+# there. packages/api-client is in the list because the three apps
+# call it and the suite drives them.
 #
 # Runs on boop-runner-set like every other workflow in this repo.
 # That runner is a k8s pod on arm64 with an ubuntu base and git only,

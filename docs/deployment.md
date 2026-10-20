@@ -106,7 +106,7 @@ stage of the chain.
 | `build-web-admin`        | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-admin` + `packages/**`)                                            | yes (on push) | builds the admin console image; the `checks` job (turbo lint / typecheck / test) runs unguarded, so a fork PR is still checked                                     |
 | `build-web-site`         | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-site` + `packages/**`)                                             | yes (on push) | builds the marketing site image; same unguarded `checks` job                                                                                                       |
 | `build-web-tenant`       | `push` to `main` and `v*` tags, and `pull_request` (scoped to `apps/web-tenant` + `packages/**`)                                           | yes (on push) | builds the tenant console image; same unguarded `checks` job                                                                                                       |
-| `e2e`                    | `push` to `main` and `pull_request` (scoped to the three web apps, `packages/ui`, `e2e/**`, `e2e-codecept/**`)                             | no            | the CodeceptJS suite; its `codecept` job is fork-guarded, so a fork PR skips it                                                                                    |
+| `e2e`                    | `push` to `main` and `pull_request` (scoped to the three web apps, `packages/ui`, `packages/api-client`, `e2e/**`, `e2e-codecept/**`)      | no            | the CodeceptJS suite; its `codecept` job is fork-guarded, so a fork PR skips it                                                                                    |
 | `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC)                                                                                                               | no            | calls `gh workflow run build-runner.yaml --ref main`, then `sync-image-digests`                                                                                    |
 | `rebuild-runner-nightly` | `workflow_dispatch`                                                                                                                        | no            | manual run of the same chain                                                                                                                                       |
 | `sync-image-digests`     | `workflow_run` of either build, on `success`, not from a `pull_request`                                                                    | n/a           | runs after a successful non-PR build; a PR build cannot move `:stable`, so it had nothing to sync (BOOP-378)                                                       |
@@ -160,14 +160,16 @@ nightly self-heal calls `gh workflow run build-runner.yaml --ref main`
 a dispatch aimed at a topic branch publishes that branch's image.
 
 **What a fork pull request gets.** The fork guard below skips the
-guarded job on a fork pull request. It sits on the image build in every
-workflow that has one, on the receiver's `test` and `vet` jobs, and on
-the `e2e` suite. The runner's `test` job, the CLI's `test` job and the
-web apps' `checks` job are not guarded and still run, deliberately
-(QUB-136): a fork cannot use `packages: write`, so it cannot ship a
-green image, but it can carry a typecheck regression. The skipped jobs
-report as skipped rather than passed, so a fork pull request never
-shows a green board it did not earn.
+guarded job on a fork pull request.
+
+- The guarded jobs are the image build in every workflow that has one,
+  the receiver's `test` and `vet` jobs, and the `e2e` suite.
+- The unguarded jobs — the runner's `test`, the CLI's `test`, and the
+  web apps' `checks` — still run, deliberately (QUB-136): a fork cannot
+  use `packages: write`, so it cannot ship a green image, but it can
+  carry a typecheck regression.
+- A skipped job reports as skipped rather than passed, so a fork pull
+  request never shows a green board it did not earn.
 
 **The cost of dropping the branch filter.** Every pull request in a
 stack now queues the full build matrix for the paths its diff touches,
