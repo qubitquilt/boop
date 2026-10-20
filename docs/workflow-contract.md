@@ -168,6 +168,13 @@ recorded verdict is always one the decision was confident about. The
 verdict only changes when the decision is confident that the stage did
 not finish.
 
+The verdict is the run's record for the pod that produced it. It lives
+on the run's state and it does not survive a pod death: the next pod
+resumes the run, skips the stages that passed, and never asks about
+them again. A verdict that has to outlive the pod belongs in the
+durable stage state (BOOP-370), which is where the stage's outcome
+already lives.
+
 ### C8 — The failure budget
 
 A _full workflow failure_ is a run that ends with status `failed` and

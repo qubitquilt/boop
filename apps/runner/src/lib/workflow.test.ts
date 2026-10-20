@@ -6199,10 +6199,12 @@ test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
   // accepted it. With the decision on, the decisions API can record
   // a different one.
   const asked: string[] = [];
+  const states: unknown[] = [];
   const deps = recordingDeps({
     env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
     decide: async (req) => {
       asked.push(Object.keys(req.questions)[0] || "");
+      states.push((req as { state?: unknown }).state);
       return {
         answers: {
           stage_verdict: { type: "choice", choice: "incomplete", confidence: 0.9 },
@@ -6231,6 +6233,45 @@ test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
     `the stage verdict must reach the decisions API: ${JSON.stringify(asked)}`,
   );
   assert.equal(state.stageVerdicts?.["sniff/narrate"], "incomplete");
+  // The decision is told what the stage produced, never the answer.
+  const narrate = states.find(
+    (s) => (s as { stage?: string })?.stage === "narrate",
+  ) as { outcome?: string } | undefined;
+  assert.ok(narrate, "the narrate stage must be judged on what it produced");
+  assert.match(String(narrate.outcome), /a review of \d+ characters/);
+  assert.doesNotMatch(String(narrate.outcome), /complete|incomplete/);
+});
+
+test("a macro stage's verdict is keyed by its own id (BOOP-371)", async () => {
+  // The key convention: a macro stage by its bare id, a sub-stage by
+  // the macro stage it lives in. A drop of the convention for one of
+  // them would book the verdict on the wrong row.
+  const deps = recordingDeps({
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
+    decide: async () => ({
+      answers: {
+        stage_verdict: { type: "choice", choice: "complete", confidence: 0.9 },
+      },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const octokit = fakeOctokit();
+  const state: any = {};
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => octokit,
+      runNarrator: async () => ({
+        summary: "## TL;DR\nLooks good.",
+        inlineComments: [],
+        confidence: "high",
+      }),
+    },
+    state,
+  );
+  assert.equal(state.stageVerdicts?.handshake, "complete");
+  assert.equal(state.stageVerdicts?.["sniff/handshake"], undefined);
 });
 
 test("the stage verdict issues no request when its switch is off (BOOP-371)", async () => {

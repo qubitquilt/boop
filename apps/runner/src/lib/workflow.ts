@@ -120,7 +120,7 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
-import { stageKey } from "./workflow_state.ts";
+import { macroStageKey, stageKey } from "./workflow_state.ts";
 import { decideStageVerdict } from "./decisions/new.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
@@ -741,7 +741,9 @@ async function recordStageVerdict(
   // The key convention is the one the attempt map uses: a macro stage
   // by its id, a sub-stage by the macro stage it lives in. Two maps on
   // the same state must not use two conventions.
-  const key = stageKey(state._subWorkflowOf ?? "", stage.id);
+  const key = state._subWorkflowOf
+    ? stageKey(state._subWorkflowOf, stage.id)
+    : macroStageKey(stage.id);
   state.stageVerdicts = state.stageVerdicts || {};
   state.stageVerdicts[key] = verdict;
 }
@@ -755,23 +757,50 @@ async function recordStageVerdict(
 function stageOutcome(stage: Stage, state: State): string {
   // The line states what the stage produced, never the answer: a
   // decision that is told the answer is not judging the stage.
+  //
+  // The stages that write something say what they wrote. The stages
+  // that write nothing say that, which is the fact the decision
+  // needs: a stage that passed its gate and produced nothing is a
+  // different stage from one that produced a review.
   const failedExperts = state.failedExperts?.length ?? 0;
-  if (stage.id === "narrate" && state.review) {
-    const summary = state.review.summary ?? "";
-    const inlines = state.review.inlineComments?.length ?? 0;
-    return `a review of ${summary.length} characters with ${inlines} inline comments`;
+  const degraded = failedExperts > 0 ? ` with ${failedExperts} failed experts upstream` : "";
+  switch (stage.id) {
+    case "narrate": {
+      const review = state.review;
+      if (!review) return "no review was produced";
+      return `a review of ${(review.summary ?? "").length} characters with ${review.inlineComments?.length ?? 0} inline comments${degraded}`;
+    }
+    case "dispatch": {
+      const findings = state.findings?.length ?? 0;
+      return failedExperts > 0
+        ? `${findings} findings from ${failedExperts} failed experts`
+        : `${findings} findings`;
+    }
+    case "gather":
+      return `${state.findings?.length ?? 0} findings after de-duplication`;
+    case "kill-filter":
+      return `${state.findings?.length ?? 0} findings kept, ${state.rejectedFindings?.length ?? 0} rejected`;
+    case "meta-review":
+      return `${state.findings?.length ?? 0} findings after the challenge loop`;
+    case "adversary":
+      return `${state.findings?.length ?? 0} findings after the adversarial pass`;
+    case "checkpoint":
+      return state.selection?.excludedDecisions
+        ? `the review covers the diff${degraded}`
+        : `the review covers the diff`;
+    case "select":
+      return state.selection
+        ? `${state.selection.reviewedPaths?.length ?? 0} files reviewed, ${state.selection.excludedDecisions?.length ?? 0} excluded`
+        : "no file selection was recorded";
+    case "walkthrough":
+      return state.walkthrough
+        ? `a walkthrough of ${state.walkthrough.length} characters`
+        : "no walkthrough was produced";
+    case "reflection":
+      return state.learnings ? "the learnings document was updated" : "no learnings document was updated";
+    default:
+      return `the stage produced no output${degraded}`;
   }
-  if (stage.id === "dispatch" && state.findings) {
-    return failedExperts > 0
-      ? `${state.findings.length} findings from ${failedExperts} failed experts`
-      : `${state.findings.length} findings`;
-  }
-  if (failedExperts > 0) {
-    // The stage ran with a degraded input: the experts that failed
-    // upstream are part of what the stage actually saw.
-    return `the stage ran to completion with ${failedExperts} failed experts upstream`;
-  }
-  return "the stage ran to completion";
 }
 
 export function statusStageFor(id: string): string | null {

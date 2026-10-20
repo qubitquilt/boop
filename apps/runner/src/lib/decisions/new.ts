@@ -1,7 +1,7 @@
 // New decisions, all default-off (BOOP-94).
 //
 // BOOP-90 through BOOP-93 replace parsing — like-for-like, the
-// same questions asked through a cheaper transport. These six are
+// same questions asked through a cheaper transport. These seven are
 // different: each adds behaviour that did not exist, and each has
 // a new failure mode. So each ships dark behind its own
 // `BOOP_DECISION_<NAME>` switch, the same posture
@@ -11,7 +11,7 @@
 // today's behaviour byte for byte. That is the property
 // `every decision defaults off` in decisions.test.ts pins.
 //
-// Two of the six have a measured justification:
+// Two of the seven have a measured justification:
 //   - Meaning drift is the real risk of a text-rewriting
 //     polisher, and nothing checked it. The 2026-09-17 canon#5 run
 //     shipped a two-iteration small-drift loop that ended where it
@@ -23,7 +23,7 @@
 //     "this fix does not address the finding it claims to fix".
 //
 // One convention for "unavailable", spelled the same way in all
-// six so a reader does not have to learn it per entry:
+// seven so a reader does not have to learn it per entry:
 //
 //   - A scalar answer (`decideComplexityTier`, `isBotBump`,
 //     `hasSameClaims`) has an arm for "no answer": `null` for the
@@ -37,6 +37,11 @@
 //     arm reserved. A `score` has no conservative direction to
 //     fall back to, so `decideComplexityTier` returns `null` for
 //     both.
+//   - A `choice` is the third case: below the threshold it carries
+//     no usable signal, so `stageVerdict` answers `null` and the
+//     caller keeps the gate's answer. `prior_findings_credit` and
+//     `summary_attribution` treat a below-threshold answer the same
+//     way.
 //   - A collection answer (`scanForSecrets`, `creditNotVerifiable`,
 //     `checkAttribution`) returns its input unchanged — no
 //     redactions, no upgrades, no misattributions — which is the

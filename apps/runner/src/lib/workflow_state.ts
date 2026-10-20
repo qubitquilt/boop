@@ -70,6 +70,18 @@ export function stageKey(scope: string, stage: string): string {
 }
 
 /**
+ * macroStageKey is the key a macro stage's attempt count is stored
+ * under: the stage's own id.
+ *
+ * The scope of a macro stage is empty, and an empty string passed
+ * around reads as "the scope happens to be empty" rather than "this
+ * is a macro stage". The helper says which one it is.
+ */
+export function macroStageKey(stage: string): string {
+  return stage;
+}
+
+/**
  * fetchDurableStageState reads the durable state of this run.
  *
  * Returns null when the durable store could not be reached — the
