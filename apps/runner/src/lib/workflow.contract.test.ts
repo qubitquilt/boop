@@ -48,7 +48,7 @@ type Precondition = {
 
 type Contract = {
   contractVersion: number;
-  failureModes: FailureMode[];
+  failureModes: StageFailureMode[];
   preconditions: Record<string, Precondition>;
   macroStages: ContractStage[];
   subStages: ContractStage[];
@@ -58,11 +58,14 @@ type Contract = {
 const contractMarkdown = readFileSync(CONTRACT_PATH, "utf8");
 
 /**
- * The phrase the contract uses for a stage with no pre-condition.
- * It is the only magic string in the test: a precondition that
- * checks nothing has no subject to name, so the phrase is the one
- * thing the criterion of such a stage has to carry.
+ * The id of the precondition that checks nothing, and the phrase the
+ * contract uses for a stage with no pre-condition.
+ *
+ * The id is the branch, not the length of the requirements list: a
+ * precondition that names a fact and forgets to require it would
+ * otherwise read as one that requires nothing.
  */
+const NO_PRECONDITION_ID = "always";
 const NO_PRECONDITION_PHRASE = "No pre-condition";
 
 function extractContract(): Contract {
@@ -206,7 +209,7 @@ test("every stage's criterion names the fact its precondition checks", () => {
     .filter((s): s is string => s !== null);
   for (const stage of [...contract.macroStages, ...contract.subStages]) {
     const precondition = contract.preconditions[stage.precondition];
-    if (precondition.requires.length === 0) {
+    if (stage.precondition === NO_PRECONDITION_ID) {
       // A stage with no pre-condition must not claim one. The
       // criterion says so in the contract's own words, and names no
       // fact from another precondition.
@@ -222,8 +225,14 @@ test("every stage's criterion names the fact its precondition checks", () => {
       }
       continue;
     }
+    // A precondition that requires a fact has to name it, and the
+    // criterion has to name it too.
     assert.ok(
-      stage.criterion.includes(precondition.subject ?? ""),
+      precondition.subject !== null,
+      `${stage.id}: the precondition "${stage.precondition}" requires ${precondition.requires.join(", ")} and must name the fact it checks`,
+    );
+    assert.ok(
+      stage.criterion.includes(precondition.subject as string),
       `${stage.id}: the criterion must mention "${precondition.subject}"`,
     );
   }
@@ -241,6 +250,15 @@ test("every gate matches its documented precondition", async () => {
     const entry = entryFor(stage.id);
     const precondition = contract.preconditions[entry.precondition];
     assert.ok(precondition, `${stage.id}: unknown precondition`);
+    if (entry.precondition === NO_PRECONDITION_ID) {
+      // The precondition that checks nothing requires nothing, and
+      // the gate is open for any state.
+      assert.equal(
+        precondition.requires.length,
+        0,
+        `${stage.id}: the "${NO_PRECONDITION_ID}" precondition must require nothing`,
+      );
+    }
 
     for (const requirement of precondition.requires) {
       const missing: GateResult = await stage.gate(
