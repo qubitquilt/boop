@@ -935,11 +935,11 @@ type WalkStagesConfig = {
     err?: unknown,
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
-  // BOOP-373: the scope the attempt count is keyed by. Empty for a
-  // macro stage, the macro stage's id for a sub-stage. It is
+  // BOOP-373: the macro scope the attempt count is keyed by. Empty
+  // for a macro stage, the macro stage's id for a sub-stage. It is
   // required: a caller that omitted it would book a sub-stage's
   // attempts under the bare macro id, with no signal that it did.
-  scope: string;
+  macroScope: string;
 };
 
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
@@ -958,7 +958,7 @@ async function walkStages(
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
-    scope,
+    macroScope,
   } = config;
   for (const stage of stages) {
     const passed = await skipList();
@@ -973,7 +973,7 @@ async function walkStages(
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(stage, ctx, deps, overrides, state, scope);
+      await withRetry(stage, ctx, deps, overrides, state, macroScope);
     } catch (err) {
       stageOk = false;
       stageErr = err;
@@ -1011,7 +1011,7 @@ export async function runStages(
   await walkStages(STAGES, ctx, deps, overrides, state, {
     // BOOP-373: a macro stage's attempt count is keyed by its own
     // id; the scope is empty.
-    scope: "",
+    macroScope: "",
     skipList: async () => state.passed || [],
     onSkip: async (stage, passed) => {
       const reason = `another pod already passed [${passed.join(", ")}]; refusing to duplicate the review`;
@@ -1082,10 +1082,20 @@ export async function runSubWorkflow(
   state: State,
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
+  if (!macroId) {
+    // The sub-workflow ran without its host. The attempts of these
+    // sub-stages land under the bare stage id, where the next pod
+    // — which has the host — will not look, so their budget does
+    // not survive. Only the sniff stage runs a sub-workflow and it
+    // always sets the host, so this is a guard on the invariant,
+    // not a branch the pipeline takes.
+    deps.errlog("workflow", "the sub-workflow ran without a host stage; its attempt budget will not survive", {});
+  }
   await walkStages(stages, ctx, deps, overrides, state, {
     // BOOP-373: a sub-stage's attempt count is keyed by the macro
-    // stage it lives in, the same key the durable state uses.
-    scope: macroId ?? "",
+    // stage it lives in, the same key the durable state uses. A
+    // missing host is logged above and keys under the bare id.
+    macroScope: macroId ?? "",
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
         return [];
@@ -1119,12 +1129,13 @@ async function withRetry(
   deps: Deps,
   overrides: Overrides,
   state: State,
-  // BOOP-373: the scope the attempt count is keyed by. It is
-  // threaded in rather than read off a marker: a sub-stage that ran
-  // without the marker would otherwise land its count on the macro
-  // stage's key. The key is computed here, from the scope and the
-  // stage, so the two can never disagree.
-  scope: string,
+  // BOOP-373: the macro scope the attempt count is keyed by. It is
+  // threaded in rather than read off a marker, so the key and the
+  // scope cannot disagree. A sub-workflow that runs without its host
+  // passes an empty scope, and its counts land under the bare stage
+  // id — the run logs that, because the next pod looks under the
+  // host's key.
+  macroScope: string,
 ): Promise<void> {
   const maxAttempts =
     typeof deps.stageMaxAttempts === "number"
@@ -1146,18 +1157,18 @@ async function withRetry(
   // death between two attempts does not hand the stage a fresh
   // budget: the next pod picks the budget up where the last one left
   // it.
-  const key = stageKey(scope, stage.id);
+  const key = stageKey(macroScope, stage.id);
   const spent = state.stageAttempts?.[key] ?? 0;
   if (spent >= attempts) {
     // The stage already spent its whole budget. It fails closed
     // without retrying again — a stage that keeps retrying forever
     // is the "full workflow failure" the budget exists to prevent.
     const reason = `${stage.id} already spent its retry budget (${spent} of ${attempts} attempts)`;
-    deps.errlog("retry", reason, { stage: stage.id, spent, max: attempts });
+    deps.errlog("budget", reason, { stage: stage.id, spent, max: attempts });
     // The run still ends the way a gate failure ends it, but the
     // log line says which of the two it was: anyone grepping the
     // "gate" channel must not pick up a budget exhaustion.
-    await onStageFailure(stage.id, reason, state, deps, "retry");
+    await onStageFailure(stage.id, reason, state, deps, "budget");
     return;
   }
   let lastGateReason: string | null = null;
@@ -1230,23 +1241,25 @@ async function spendAttempt(
 ): Promise<void> {
   state.stageAttempts = state.stageAttempts || {};
   state.stageAttempts[key] = attempt;
-  const written = await persistDurableStageState(ctx, deps, {
+  const outcome = await persistDurableStageState(ctx, deps, {
     passed: state.passed || [],
     sub: state.sub || {},
     attempts: state.stageAttempts,
   });
-  if (!written) {
+  if (outcome === "failed") {
     // The count is in this pod's memory and nowhere else. A pod
     // that dies now hands the next one a fresh budget, so the
     // degradation has to be on the record — the same flag the
     // unreadable store sets.
-    state.retryBudgetDegraded = true;
+    state.retryBudgetWriteFailed = true;
     deps.errlog("retry", "the retry budget could not be persisted; a pod death would reset it", {
       stage: stage.id,
       key,
       attempt,
     });
   }
+  // "unconfigured" is not a failure: there is no store to write to,
+  // so nothing was lost and nothing reset.
 }
 
 function backoff(attempt: number, baseMs: number, capMs: number): number {
@@ -1259,7 +1272,7 @@ async function onStageFailure(
   reason: string,
   state: State,
   deps: Deps,
-  source: "gate" | "retry",
+  source: "gate" | "budget",
 ): Promise<void> {
   deps.log(source, `${stageId} ${source === "gate" ? "gate failed" : "spent its retry budget"}`, { reason });
   await deps.postStatus("failed", reason);

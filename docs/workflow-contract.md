@@ -144,6 +144,11 @@ That is a degraded run, and it says so: the run records that the
 budget reset, so an operator can tell a budget that held from a budget
 that did not.
 
+A budget _write_ that does not land is a different fact. The pod still
+holds the count, and the budget only resets if the pod dies. The run
+records that separately, because an operator reading "the budget reset"
+when the write merely failed would look for the wrong thing.
+
 The budget is per stage and per run. A retrigger starts a fresh budget
 for the stages it re-runs, because a retrigger is a new request.
 

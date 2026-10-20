@@ -825,6 +825,11 @@ export type State = {
   // budget that held from a budget that reset.
   retryBudgetDegraded?: boolean;
 
+  // BOOP-373: a budget write did not land. This pod still holds
+  // the count; the budget only resets if the pod dies. The summary
+  // carries it apart from the unreadable store's flag.
+  retryBudgetWriteFailed?: boolean;
+
   // Marker set by the sniff macro-stage so the sub-executor
   // knows which per-macro skip list to apply.
   _subWorkflowOf?: string;

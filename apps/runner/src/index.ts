@@ -582,9 +582,14 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       // The store is not holding the state. The comment is the
       // mirror, and it becomes the source of truth: a pod that dies
       // resumes from it instead of repeating every stage.
+      //
+      // The attempt budget rides in the same payload, so a store
+      // that fails at pass-time can reset the budget silently. The
+      // run says so, the same way the unreadable store does.
       if (durableUsable) {
         log.log("state", "durable store write did not land; the status comment is the source of truth");
       }
+      state.retryBudgetWriteFailed = true;
       durableUsable = false;
     } else if (outcome === "written") {
       // A write landed, so the store is holding the state again. The

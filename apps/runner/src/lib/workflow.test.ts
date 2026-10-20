@@ -6308,14 +6308,16 @@ test("a gate failure spends an attempt too, before the backoff (BOOP-373)", asyn
         }
         if (typeof init.body === "string") {
           const body = JSON.parse(init.body) as { attempts?: Record<string, number> };
-          events.push(`write:${body.attempts?.gated ?? 0}`);
+          events.push(`write:${body.attempts?.["sniff/gated"] ?? 0}`);
         }
         return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
       }
       return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
     },
   });
-  const state: any = { stageAttempts: {} };
+  // The sub-workflow runs under its host, and the host is what
+  // scopes the attempt count.
+  const state: any = { stageAttempts: {}, _subWorkflowOf: "sniff" };
   // The durable write needs a receiver to talk to.
   const ctx = { ...fakeCtx, dashboardUrl: "http://receiver:8080", dashboardToken: "tok" };
 
@@ -6324,7 +6326,7 @@ test("a gate failure spends an attempt too, before the backoff (BOOP-373)", asyn
   // The stage never ran, and the gate failure spent the first
   // attempt before the backoff.
   assert.deepEqual(events, ["write:1", "backoff", "write:2"]);
-  assert.equal(state.stageAttempts["gated"], 2, "both attempts were spent");
+  assert.equal(state.stageAttempts["sniff/gated"], 2, "both attempts were spent");
 });
 
 test("a sub-stage's attempt count is keyed by the macro stage it lives in (BOOP-373)", async () => {
