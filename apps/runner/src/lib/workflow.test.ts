@@ -6932,3 +6932,32 @@ test("a change set that was not chunked does not claim high confidence (BOOP-300
   await stage.run(ctx, deps as never, {} as never, state);
   assert.equal(state.review.confidence, "medium");
 });
+
+test("a band that names the configured model routes nowhere (BOOP-309)", async () => {
+  // The band picked the model the run already uses: there is no
+  // routing to report, so the run carries no routing decision.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    prBaseRef: "main",
+    diffRange: "main...head",
+    openrouterModel: "cheap/model",
+    featureFlags: { diff_size_routing: true },
+  };
+  const deps = recordingDeps({
+    env: { BOOP_MODEL_ROUTING_JSON: ROUTING_BANDS },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        return { stdout: "1\t1\tsrc/a.ts\n", stderr: "", exitCode: 0 };
+      }
+      if (args.includes("--unified=0")) {
+        return { stdout: "@@ -1,0 +2,1 @@\n+x\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const state: any = {};
+  await STAGES.find((s) => s.id === "fetch")!.run(ctx, deps as never, {} as never, state);
+  assert.equal(ctx.openrouterModel, "cheap/model");
+  assert.equal(state.routingDecision, undefined);
+});

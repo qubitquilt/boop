@@ -97,9 +97,12 @@ export type RoutingTable = {
  * parseRoutingBands reads the band table from its JSON form.
  *
  * Returns null when there is nothing to route with: an absent,
- * empty, or malformed value, or a table whose every band is
- * unusable. A broken table must not fail a review — the run keeps
- * the model it was configured with.
+ * empty, or malformed value. A table whose every band is unusable
+ * comes back with no bands and the reasons, so the caller can
+ * report them — a table written with `maxFiles` instead of
+ * `max_files` must not look like "routing is off". A broken table
+ * must not fail a review: the run keeps the model it was
+ * configured with.
  */
 export function parseRoutingBands(raw: string | undefined | null): RoutingTable | null {
   if (typeof raw !== "string" || raw.trim() === "") return null;
@@ -133,6 +136,8 @@ export function parseRoutingBands(raw: string | undefined | null): RoutingTable 
       dropped.push({ index, reason: "an unusable limit" });
       continue;
     }
+    // A band with no name is named after its model: the name is a
+    // label, and the model id is the one label the band always has.
     const name = typeof row.band === "string" && row.band.trim() !== "" ? row.band.trim() : model;
     bands.push({ name, maxFiles, maxHunks, maxChangedLines, model });
   }
