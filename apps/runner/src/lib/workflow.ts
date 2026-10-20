@@ -1001,6 +1001,11 @@ export async function runStages(
   // timing.json (materialized from this array by the
   // artifact writer) gives a per-stage wall-time breakdown.
   state.stageTiming = [];
+  // BOOP-372: a macro stage's scope is empty; a sub-stage's scope
+  // names the macro stage it lives in. The scope is part of the
+  // stage row, so the receiver can key a sub-stage and a macro
+  // stage apart.
+  const stageScope = "";
   await walkStages(STAGES, ctx, deps, overrides, state, {
     skipList: async () => state.passed || [],
     onSkip: async (stage, passed) => {
@@ -1017,7 +1022,7 @@ export async function runStages(
     onStart: (stage) => {
       // BOOP-372: the artifacts captured from here on belong to
       // this stage.
-      deps.artifacts?.setStage(stage.id, "");
+      deps.artifacts?.setStage(stage.id, stageScope);
       state.stageTiming?.push({
         stage: stage.id,
         startedAt: new Date().toISOString(),
@@ -1033,6 +1038,11 @@ export async function runStages(
       void postStage(stage.id, ctx, deps, { status: "running" });
     },
     onEnd: (stage, ok, err) => {
+      // BOOP-372: the stage is over, so the artifacts captured from
+      // here on belong to the run, not to this stage. The summary,
+      // the run log, and the telemetry batch are uploaded after the
+      // walk, and they are run-level artifacts.
+      deps.artifacts?.setStage(null);
       const endedAt = new Date().toISOString();
       const last = state.stageTiming?.[state.stageTiming.length - 1];
       if (last && last.stage === stage.id && last.endedAt === null) {
@@ -1055,9 +1065,17 @@ export async function runStages(
       }
       // BOOP-372: the stage's outcome is part of the row, so the
       // consoles can show what happened without reading the logs.
+      //
+      // A gate failure does not throw: withRetry returns after
+      // recording the failure, so the walk's own `ok` is still
+      // true. The stage's outcome is therefore the conjunction of
+      // the two: the stage ran, and the run is still healthy. A
+      // stage whose gate rejected the result never ran, and the
+      // row must not say it passed.
       void postStage(stage.id, ctx, deps, {
         ended: true,
-        status: ok ? "passed" : "failed",
+        status: ok && !state.parseFailed ? "passed" : "failed",
+        scope: stageScope,
       });
     },
     onPass: async (stage) => {
@@ -1080,12 +1098,32 @@ export async function runSubWorkflow(
   state: State,
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
+  const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
   await walkStages(stages, ctx, deps, overrides, state, {
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
         return [];
       }
       return state.sub[macroId] as string[];
+    },
+    onStart: (stage) => {
+      // BOOP-372: a sub-stage's artifacts belong to that sub-stage,
+      // inside the macro stage that hosts it. The sub-stage also
+      // gets its own row, with the macro stage as its scope, so the
+      // console can draw the sub-stages under the stage that hosts
+      // them.
+      deps.artifacts?.setStage(stage.id, macroId ?? "");
+      void postStage(stage.id, ctx, deps, { status: "running", scope: macroId ?? "" });
+    },
+    onEnd: (stage, ok) => {
+      // The stage is over, so the artifacts captured from here on
+      // belong to the run, not to this stage.
+      deps.artifacts?.setStage(null);
+      void postStage(stage.id, ctx, deps, {
+        ended: true,
+        status: ok && !state.parseFailed ? "passed" : "failed",
+        scope: macroId ?? "",
+      });
     },
     onSkip: (stage, sub) => {
       deps.log("resume", `sub-stage ${stage.id} already passed; skipping`, {

@@ -120,6 +120,13 @@ export async function postTelemetry(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
+/**
+ * The stage outcome vocabulary. It is the same list the receiver's
+ * CHECK constraint enforces, so a typo is a TypeScript error rather
+ * than a 500 the runner retries.
+ */
+export type StageStatus = "unknown" | "running" | "passed" | "failed" | "retrying";
+
 export function postStage(
   stageName: string,
   ctx: Ctx,
@@ -130,7 +137,7 @@ export function postStage(
     // BOOP-372: the stage's scope (empty for a macro stage, the
     // macro stage's id for a sub-stage) and its outcome.
     scope?: string;
-    status?: string;
+    status?: StageStatus;
     attempts?: number;
   } = {},
 ): Promise<void> | undefined {
