@@ -2042,6 +2042,10 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// BOOP-307: forwarded into the Job env as
 		// BOOP_CI_ARTIFACT_PATH. Empty = no CI artifact.
 		CIArtifactPath: h.cfg.CIArtifactPath,
+		// BOOP-309: the diff-size routing table. Without it on
+		// the Job, turning the flag on would route nothing — the
+		// runner has no table to match the diff against.
+		ModelRoutingJSON: h.cfg.ModelRoutingJSON,
 		// BOOP-15: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
 		// the buildJob helper swaps in the legacy

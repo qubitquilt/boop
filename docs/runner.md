@@ -442,6 +442,9 @@ routing: the run keeps the model it was configured with, and nothing
 is reported as a routing decision because there was no decision.
 
 A band that cannot be read is **dropped and logged**, not repaired.
+A table whose _every_ band is unusable says so too: the run logs
+that no band was usable, so "routing is off" and "your table is
+wrong" do not look the same from the run.
 The survivor then becomes the ceiling for every oversized diff, so
 an operator whose top band was dropped would otherwise read a
 normal-looking ceiling message and assume the cap they wrote is in

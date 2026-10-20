@@ -14,6 +14,13 @@
 // nothing about quality — only which band a size falls into. The
 // caller supplies the size it measured and applies the result.
 //
+// It also owns the routing row's shape — the `decisions:` channel
+// name, and the model and provider the row records — because the
+// row is part of the same decision. The provider comes from the
+// model id (`openrouter/vendor/model` → "openrouter"), which is
+// what the row builder in `openrouter/telemetry.ts` records for
+// the rows beside it.
+//
 // The bands are deployment configuration, not code: which model
 // serves a small PR is a cost decision the deployment makes, and the
 // runner is not the place where the model catalogue lives. See
@@ -129,7 +136,14 @@ export function parseRoutingBands(raw: string | undefined | null): RoutingTable 
     const name = typeof row.band === "string" && row.band.trim() !== "" ? row.band.trim() : model;
     bands.push({ name, maxFiles, maxHunks, maxChangedLines, model });
   }
-  if (bands.length === 0) return null;
+  if (bands.length === 0) {
+    // Every band was unusable. The table is still returned, with
+    // the reasons: a table written with `maxFiles` instead of
+    // `max_files` drops every band, and the operator has to see
+    // why — a bare null says nothing, and "routing is off" and
+    // "your table is wrong" look the same from the run.
+    return { bands, dropped };
+  }
   // The bands are sorted smallest-first, so the table's order in
   // the JSON does not decide which model serves which diff. An
   // operator who writes the table largest-first would otherwise
@@ -163,6 +177,11 @@ export function routeByDiffSize(
   bands: readonly RoutingBand[] | null | undefined,
 ): RoutingDecision | null {
   if (!Array.isArray(bands) || bands.length === 0) return null;
+  // The bands are sorted here, not only in the parser: the
+  // function's result (the first match, the last as the ceiling)
+  // depends on the order, and nothing in the signature says the
+  // caller sorted it. Sorting again is idempotent and cheap.
+  const ordered = [...bands].sort((a, b) => bandSize(a) - bandSize(b));
   // A size nobody measured is not a size of zero. Zero satisfies
   // every band's limits, so an unmeasured diff would land in the
   // cheapest band — the opposite of what a failure should do. The
@@ -172,7 +191,7 @@ export function routeByDiffSize(
   const changedLines = nonNegative(size?.changedLines);
   if (files === null || hunks === null || changedLines === null) return null;
   const measured = { files, hunks, changedLines };
-  for (const band of bands) {
+  for (const band of ordered) {
     if (
       measured.files <= band.maxFiles &&
       measured.hunks <= band.maxHunks &&
@@ -187,7 +206,7 @@ export function routeByDiffSize(
       };
     }
   }
-  const ceiling = bands[bands.length - 1]!;
+  const ceiling = ordered[ordered.length - 1]!;
   return {
     model: ceiling.model,
     band: ceiling.name,

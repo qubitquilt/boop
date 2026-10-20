@@ -1416,12 +1416,21 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
   if (!table) return;
   // A dropped band is not a detail: the survivor becomes the
   // ceiling for every oversized diff, so the operator has to see
-  // that the cap they wrote is not the one in effect.
+  // that the cap they wrote is not the one in effect. A table
+  // whose every band was dropped is the same story with a
+  // louder ending: nothing routes, and the operator has to know
+  // that their table is the reason.
   for (const dropped of table.dropped) {
     deps.errlog("clone", "routing band dropped", {
       index: dropped.index,
       reason: dropped.reason,
     });
+  }
+  if (table.bands.length === 0) {
+    deps.errlog("clone", "no usable routing band; the model is not routed by size", {
+      dropped: table.dropped.length,
+    });
+    return;
   }
   const range = reviewRangeCandidates(ctx)[0];
   if (!range) return;
@@ -1429,7 +1438,14 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
   const files = draft.diffFiles ?? 0;
   const changedLines = (draft.diffInsertions ?? 0) + (draft.diffDeletions ?? 0);
   if (files === 0 && changedLines === 0) {
-    // An empty diff has no size to route on.
+    // An empty diff has no size to route on. The log line says so:
+    // a measurement that failed and a diff with nothing in it are
+    // the same input to the router, and an operator chasing "why
+    // did nothing route" has to see which one it was.
+    deps.log("clone", "the diff is empty; the model is not routed by size", {
+      files,
+      changed_lines: changedLines,
+    });
     return;
   }
   const hunks = await countDiffHunks(deps.execFile, deps.paths.repoDir, range);
