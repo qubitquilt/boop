@@ -317,7 +317,9 @@ must not read like one that did. An **unmeasured** size is not a
 small one: when the shape is missing too, the summary says the
 change set's size was never measured rather than that it did not
 need to be. The dispatch carries on either way — the experts still
-run; only the coverage statement is skipped. The model routing
+run; only the coverage statement is skipped, and the review's
+confidence is capped, because the change set did not get the
+coverage a chunked review would have had. The model routing
 (BOOP-309) and the review depth (BOOP-329) still have a size to
 work from.
 

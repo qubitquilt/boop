@@ -1451,7 +1451,14 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
           summary: `${state.review.summary}\n\n${chunkBlock}`,
         };
       }
-      if (!("skipped" in state.chunkCoverage)) {
+      if ("skipped" in state.chunkCoverage) {
+        // The change set was not chunked, so the review did not
+        // get the coverage a chunked review would have had. It
+        // must not claim the highest confidence.
+        if (state.review.confidence === "high") {
+          state.review = { ...state.review, confidence: "medium" };
+        }
+      } else {
         // A chunk that failed entirely means part of the change set
         // was never reviewed. The review must not claim the highest
         // confidence with a hole in it — and when no chunk ran at
@@ -2468,14 +2475,13 @@ deps.log("dispatch", "picked experts", { names });
     // the run did not need chunks, and there is nothing to say.
     // The dispatch carries on either way — the experts still run.
     const budget = chunkBudgetState(state.runStatsDraft, chunkOptions);
-    if (budget.tooBig) {
+    if (budget.needed) {
       state.chunkCoverage = {
         skipped: {
           reason: budget.measured
             ? "the change set was too large for one review pass, and the file selection did not run"
             : "the file selection did not run, and the change set's size was never measured",
-          filesInScope: budget.files,
-          measured: budget.measured,
+          filesInScope: budget.measured ? budget.files : null,
         },
       };
     }
@@ -2542,18 +2548,18 @@ function normalizeDispatchResult(result: unknown): {
 function chunkBudgetState(
   draft: State["runStatsDraft"],
   options: { maxFilesPerChunk: number; maxChangedLinesPerChunk: number },
-): { files: number; measured: boolean; tooBig: boolean } {
+): { files: number; measured: boolean; needed: boolean } {
   const files = draft?.diffFiles;
   const insertions = draft?.diffInsertions;
   const deletions = draft?.diffDeletions;
   if (files === undefined || insertions === undefined || deletions === undefined) {
-    return { files: 0, measured: false, tooBig: true };
+    return { files: 0, measured: false, needed: true };
   }
   const changedLines = insertions + deletions;
   return {
     files,
     measured: true,
-    tooBig:
+    needed:
       files > options.maxFilesPerChunk || changedLines > options.maxChangedLinesPerChunk,
   };
 }

@@ -6639,7 +6639,7 @@ test("a change set that should have been chunked says so (BOOP-300)", async () =
   // things, and a test that cannot tell them apart proves
   // nothing.
   assert.match(block, /too large for one review pass/);
-  assert.equal(state.chunkCoverage.skipped.measured, true);
+  assert.equal(state.chunkCoverage.skipped.filesInScope, 200);
 
   // The statement has to reach the summary, not just the state:
   // the reader of the PR comment is the one it is for.
@@ -6679,7 +6679,9 @@ test("an unmeasured change set that skipped the chunking says so (BOOP-300)", as
   assert.equal(state.chunkCoverage?.skipped !== undefined, true);
   const block = renderChunkCoverage(state.chunkCoverage!);
   assert.match(block, /never measured/);
-  assert.equal(state.chunkCoverage.skipped.measured, false);
+  // Zero would read as "the change set was empty", which is a
+  // different fact.
+  assert.equal(state.chunkCoverage.skipped.filesInScope, null);
 });
 
 test("a small change set that skipped the chunking says nothing (BOOP-300)", async () => {
@@ -6711,6 +6713,10 @@ test("a small change set that skipped the chunking says nothing (BOOP-300)", asy
 test("a degraded selector still dispatches the panel (BOOP-300)", async () => {
   // The skip statement must not end the dispatch: the experts
   // still run, and the review is still a review.
+  //
+  // The change set here is measured and SMALL — the branch the
+  // early return was on. A too-big draft takes the other branch,
+  // and the test would pass with the early return restored.
   const ctx: any = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -6719,7 +6725,7 @@ test("a degraded selector still dispatches the panel (BOOP-300)", async () => {
   };
   const deps = recordingDeps();
   const state: any = {
-    runStatsDraft: { diffFiles: 200, diffInsertions: 9000, diffDeletions: 100 },
+    runStatsDraft: { diffFiles: 2, diffInsertions: 30, diffDeletions: 10 },
     selectionDegradedReason: "git could not diff any candidate range",
   };
   let calls = 0;
@@ -6736,4 +6742,25 @@ test("a degraded selector still dispatches the panel (BOOP-300)", async () => {
     state,
   );
   assert.equal(calls, 1, "the panel runs even when the change set was not chunked");
+});
+
+test("a change set that was not chunked does not claim high confidence (BOOP-300)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: { ...fakeReview(), confidence: "high" },
+    chunkCoverage: {
+      skipped: {
+        reason: "the change set was too large for one review pass, and the file selection did not run",
+        filesInScope: 200,
+      },
+    },
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.review.confidence, "medium");
 });

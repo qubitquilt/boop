@@ -339,10 +339,12 @@ export type ChunkSkippedRecord = {
   skipped: {
     /** Why the change set was not chunked. */
     reason: string;
-    /** The changed files the run knew about, when it knew any. */
-    filesInScope: number;
-    /** Whether the diff's size was measured at all. */
-    measured: boolean;
+    /**
+     * The changed files the run knew about. Null when the size was
+     * never measured: zero would read as "the change set was
+     * empty", which is a different fact.
+     */
+    filesInScope: number | null;
   };
 };
 
