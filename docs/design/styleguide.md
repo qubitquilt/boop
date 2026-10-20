@@ -4,30 +4,54 @@
 > surfaces consumes from this page and nothing else. When a
 > screen needs a value that is not here, add it here first.
 >
-> **Revision 3** drops the old light/cream split. The October 2026
-> redesign settled on a single dark + lavender (`#8977df`) direction;
-> this is the default for every BoopPr surface (booppr.com,
-> app.booppr.com, admin.booppr.com). The marketing site carries the
-> photographic pug mascots on this canvas; the apps carry the square
-> brand mark.
+> **Revision 4** is the rebrand onto Tailwind CSS v4 + shadcn/ui. Two
+> themes — Alabaster Light and Obsidian Dark — both live on every
+> BoopPr surface (booppr.com, app.booppr.com, admin.booppr.com). The
+> identity is Boop Violet `#8B5CF6` plus PR Pass Mint `#10B981`. The
+> marketing site carries the photographic pug mascots; the apps carry
+> the vector pug.
+>
+> The token table in §3 is **generated**, not typed. `packages/ui/src/tokens.source.ts`
+> is the only place a colour is written by hand; `packages/ui/scripts/gen-theme.ts`
+> emits `packages/ui/src/tokens.css`, the brand-kit palette, and the
+> shadcn registry item from it. If a value here disagrees with the CSS,
+> the CSS is right and this page is stale.
 
 ## 0. Design direction
 
-One source: [`packages/ui/src/tokens.css`](../../packages/ui/src/tokens.css).
-The apps and the marketing site both load it and nothing else.
-Anything new must fit the dark + lavender + dense system below.
+Two themes, one identity. The source is
+[`packages/ui/src/tokens.source.ts`](../../packages/ui/src/tokens.source.ts);
+the CSS it generates is
+[`packages/ui/src/tokens.css`](../../packages/ui/src/tokens.css). The apps
+and the marketing site both load the generated CSS and nothing else.
 
-| Surface                       | Theme           | Notes                                  |
-| ----------------------------- | --------------- | -------------------------------------- |
-| `booppr.com` (marketing)      | Dark + lavender | Same canvas as the apps. Mascots stay. |
-| `app.booppr.com` (tenant)     | Dark + lavender |                                        |
-| `admin.booppr.com` (platform) | Dark + lavender |                                        |
+| Surface                       | Theme         | Notes                                  |
+| ----------------------------- | ------------- | -------------------------------------- |
+| `booppr.com` (marketing)      | Light or Dark | Same canvas as the apps. Mascots stay. |
+| `app.booppr.com` (tenant)     | Light or Dark |                                        |
+| `admin.booppr.com` (platform) | Light or Dark |                                        |
+
+The theme follows the reader's system preference and can be overridden per
+surface; the choice persists. **Dark is the default** — the product shipped
+dark for two years, and a reader who never touches the toggle keeps what
+they had.
 
 The apps are dense on purpose: developers live here, density beats
-decoration. The marketing site breathes, but on the same dark canvas.
-The voice (booppr.com/styleguide.md §2) and the brand mark
-(booppr.com/styleguide.md §1) stay the same as before — only the
-visual language changed.
+decoration. The marketing site breathes, but on the same canvas. The voice
+(booppr.com/styleguide.md §2) stays the same — only the visual language
+changed.
+
+### 0.1 The implementation layer
+
+Tailwind CSS v4 and shadcn/ui. The shadcn registry components live in
+`packages/ui/src/components/ui/` and the domain primitives are built on top
+of them. Two rules keep the layer honest:
+
+- **The token file is the contract.** A component reads a CSS variable; it
+  does not hardcode a colour. Tailwind utilities (`bg-primary`,
+  `text-muted-foreground`) resolve to those variables.
+- **The generated token file is the only source.** A hex written by hand
+  anywhere else is a bug, and the drift check in CI fails the build on it.
 
 ## 1. Brand
 
@@ -45,10 +69,26 @@ Qodo's lesson is that a drawn character carries "lightness" better
 than any adjective. BoopPr has the best mascot on the market — own
 it, with rules.
 
-- **Style:** flat vector sticker illustration — cream-fawn coat,
-  chocolate-brown floppy ears and muzzle mask, thick navy outlines,
-  big glossy eyes, chibi proportions. `assets/boop-default.jpeg` is
-  the character reference for every variation.
+There are **two Boops**, and which one appears where is a rule, not a
+preference.
+
+- **The photographic pug** — flat vector sticker illustration, cream-fawn
+  coat, chocolate-brown floppy ears and muzzle mask, thick navy outlines,
+  big glossy eyes, chibi proportions. `assets/boop-default.jpeg` is the
+  character reference for every variation. It lives on the **marketing
+  site only**.
+- **The vector pug** — geometric, resolution-independent, themeable. It is
+  the **app** Boop: the workspace switcher mark, the nav lockup, the empty
+  states, the brand kit. It ships as
+  [`packages/ui/src/brand/mascot.tsx`](../../packages/ui/src/brand/mascot.tsx),
+  not as a file.
+
+Why the split: the photographic set is baked JPEG with a white plate, which
+cannot sit on a light canvas without a matte and cannot theme at all. The
+vector has neither problem. The marketing site keeps the pug people already
+recognise; the consoles get one that is legible at 29px and correct in both
+themes.
+
 - **Asset registry** — canonical file per state (alternates live in
   [`assets/`](./assets/)):
 
@@ -72,16 +112,16 @@ states join this table explicitly — no ad-hoc art.
 
 What ships today: `boop-default.jpeg` and `boop-popup-3.jpeg` are
 the only two copied into `apps/web-site/public/assets/`. The rest
-are registered for future states. Both apps use `boop-mark.png`
+are registered for future states. Both apps use the **vector** pug
 instead (below).
 
-- **Backgrounds:** the set ships as JPEG with a baked white
+- **Backgrounds:** the photographic set ships as JPEG with a baked white
   background. Blend modes do not fix a baked white plate on a dark
   canvas — `multiply` swallows the pug, `screen` keeps the plate — so
   the marketing site frames each mascot in `.mascot-wrap`, a warm
   cream (`#faf7f2`) matte that reads as a deliberate photo card
   (`apps/web-site/src/app/globals.css`). The apps do not use these
-  JPEGs at all; they use the transparent square mark below.
+  JPEGs at all; they use the vector pug below.
 - **Usage caps:** hero gets one mascot. Each app view gets at
   most one, in empty/error/loading states. Mascot never appears inside
   tables, findings, forms, or next to pricing.
@@ -90,8 +130,14 @@ instead (below).
 - **Wordmark:** the hero art carries the "Boop" wordmark; every other
   state omits it. In app chrome, pair the mark with `BoopPr` in
   display weight.
-- **Square brand mark (`boop-mark.png`)** — a transparent 906×906 PNG
-  on the fawn disc (`--boop-brand-mark`). It is the mark in the
+- **The vector pug** — three variants, all from one component:
+  `head` (the square app mark, 29–48px), `full` (the body with the PR
+  checklist card, 180–310px, for empty states and the brand kit), and
+  `outline` (the monoline blueprint, for the brand kit only). Its
+  gradient ids are scoped with `useId()` — two instances on one page
+  must not collide.
+- **Square brand mark** — the vector `head` variant replaces
+  `boop-mark.png`. It is the mark in the
   `AppShell` workspace switcher on both apps, in the tenant login
   card, and in the marketing nav lockup. The same file ships from
   `apps/web-admin/public/boop-mark.png`,
@@ -142,94 +188,137 @@ applies to all public copy. Site-specific rules:
 
 ## 3. Color
 
-One theme: **Dark + lavender.** Tokens are the source of truth — see
-[`packages/ui/src/tokens.css`](../../packages/ui/src/tokens.css).
-Every surface consumes them; the marketing site no longer ships its
-own `:root` block (it imports the package tokens).
+Two themes: **Alabaster Light** and **Obsidian Dark.** Both are generated
+from [`packages/ui/src/tokens.source.ts`](../../packages/ui/src/tokens.source.ts)
+into [`packages/ui/src/tokens.css`](../../packages/ui/src/tokens.css) as
+shadcn/ui CSS variables. Every surface consumes them; the marketing site
+imports the package tokens and no longer ships its own `:root` block.
 
-### Dark surface (every surface)
+### 3.1 The roles
 
-| Token                   | Value     | Use                                              |
-| ----------------------- | --------- | ------------------------------------------------ |
-| `--boop-bg`             | `#111113` | page background — near-black                     |
-| `--boop-surface`        | `#161618` | cards, tables, modals                            |
-| `--boop-surface-2`      | `#1b1b1e` | raised cards, usage card, banners                |
-| `--boop-surface-3`      | `#1e1e21` | inputs, hover, search trigger                    |
-| `--boop-surface-hover`  | `#19191c` | table-row and list-row hover                     |
-| `--boop-border`         | `#29292d` | default 1px border                               |
-| `--boop-border-strong`  | `#303035` | inset border on active nav, icon buttons         |
-| `--boop-border-soft`    | `#252529` | row separators inside surfaces                   |
-| `--boop-fg`             | `#f4f4f5` | primary text                                     |
-| `--boop-fg-strong`      | `#efeff1` | h1/h2                                            |
-| `--boop-fg-soft`        | `#d7d7db` | secondary text                                   |
-| `--boop-fg-muted`       | `#93939b` | tertiary, breadcrumbs, nav labels                |
-| `--boop-fg-faint`       | `#6f6f76` | timestamps, placeholders                         |
-| `--boop-fg-disabled`    | `#55555c` | disabled controls                                |
-| `--boop-accent`         | `#8977df` | primary accent — lavender                        |
-| `--boop-accent-strong`  | `#7869c2` | gradient stop for primary buttons                |
-| `--boop-accent-softer`  | `#6759ae` | gradient stop for primary buttons                |
-| `--boop-accent-ink`     | `#faf9ff` | text on accent                                   |
-| `--boop-accent-soft`    | `#211f2a` | selected row wash                                |
-| `--boop-accent-wash`    | `#2d2c33` | banner/header gradient border                    |
-| `--boop-accent-on-soft` | `#a59beb` | accent text on accent-soft                       |
-| `--boop-brand-mark`     | `#f2c27d` | fawn disc behind the transparent `boop-mark.png` |
-| `--boop-blocking`       | `#c76f58` | 🔴 blocking finding / failed run                 |
-| `--boop-followup`       | `#d0ae5c` | 🟡 follow-up / warning                           |
-| `--boop-optional`       | `#6cc393` | 🟢 optional / succeeded                          |
-| `--boop-info`           | `#6c98e0` | running, neutral notice                          |
+The shadcn names are canonical. A component reads them; a Tailwind utility
+(`bg-primary`, `text-muted-foreground`) resolves to them.
 
-Status mapping (runs): `pending` → `--boop-fg-muted`, `running` →
-`--boop-info`, `succeeded` → `--boop-optional`, `failed` →
-`--boop-blocking`, `canceled` → `--boop-fg-soft`.
+| shadcn token               | Light      | Dark       | Use                                     |
+| -------------------------- | ---------- | ---------- | --------------------------------------- |
+| `--background`             | `#F8F7FC`  | `#0B0914`  | page background                         |
+| `--foreground`             | `#18112B`  | `#F3F0FF`  | primary text                            |
+| `--card`                   | `#FFFFFF`  | `#130F24`  | cards, tables, modals                   |
+| `--card-foreground`        | `#18112B`  | `#F3F0FF`  | text on a card                          |
+| `--popover`                | `#FFFFFF`  | `#100D1D`  | popovers, dropdowns, tooltips           |
+| `--primary`                | `#7C3AED`  | `#7C3AED`  | the one primary action per screen       |
+| `--primary-foreground`     | `#FFFFFF`  | `#FFFFFF`  | text on primary                         |
+| `--secondary`              | `#F2EFFB`  | `#1D1736`  | raised surfaces, quiet buttons          |
+| `--secondary-foreground`   | `#5B21B6`  | `#C4B5FD`  | text on secondary                       |
+| `--muted`                  | `#F4F1FC`  | `#18132B`  | inputs, table headers                   |
+| `--muted-foreground`       | `#5E547A`  | `#9CA3AF`  | tertiary text, nav labels, placeholders |
+| `--accent`                 | `#EDE9FE`  | `#241E3D`  | hover and selected surfaces             |
+| `--accent-foreground`      | `#4C1D95`  | `#C4B5FD`  | text on accent                          |
+| `--success`                | `#10B981`  | `#10B981`  | PR Pass Mint — merged, passed, healthy  |
+| `--success-foreground`     | `#047857`  | `#34D399`  | text on a success surface               |
+| `--destructive`            | `#DC2626`  | `#F87171`  | failed runs, destructive actions        |
+| `--destructive-foreground` | `#FFFFFF`  | `#0B0914`  | text on destructive                     |
+| `--border`                 | `#E4DDF7`  | `#261E42`  | default 1px border                      |
+| `--input`                  | `#8F7AC4`  | `#6A5CA8`  | form-field boundary                     |
+| `--ring`                   | `#8B5CF6`  | `#A78BFA`  | focus ring                              |
+| `--link`                   | `#6D28D9`  | `#A78BFA`  | links and brand-coloured text           |
+| `--radius`                 | `0.875rem` | `0.875rem` | the radius scale root                   |
 
-Tier mapping (findings): Blocking → `--boop-blocking`, Follow-up →
-`--boop-followup`, Optional → `--boop-optional`. The tier dot is
-always rendered — color is never the only signal (accessibility).
+### 3.2 The three-role violet
 
-Rules:
+**Boop Violet `#8B5CF6` is the identity colour.** It is the mascot's coat,
+the swatch in the brand kit, the gradient stop, the focus ring. It is _not_
+the button fill, because white on `#8B5CF6` measures **4.23:1** and the
+button label needs 4.5:1.
 
-- `--boop-accent` is the only brand color in UI. It marks the one
-  primary action per screen.
-- Never tint whole sections red or green. State lives in badges and
+One hue, three roles:
+
+| Role        | Light     | Dark      | Reads as                              |
+| ----------- | --------- | --------- | ------------------------------------- |
+| `--primary` | `#7C3AED` | `#7C3AED` | a filled button — white label 5.70:1  |
+| `--brand`   | `#8B5CF6` | `#8B5CF6` | the identity — mascot, swatch, ring   |
+| `--link`    | `#6D28D9` | `#A78BFA` | brand-coloured text — 7.10:1 / 6.88:1 |
+
+### 3.3 Mint is a semantic, not a surface
+
+PR Pass Mint `#10B981` is the "PR passed, merged, healthy" colour. It is
+`--success` / `--success-foreground`, and it is **never `--accent`**.
+
+`--accent` keeps its shadcn meaning — the quiet panel colour that hover
+and selected states paint. Overloading it with mint turns every dropdown
+selection, every selected combobox row, and every switched-on toggle into
+a mint block. Mint is a brand colour, not a state colour.
+
+`--success-foreground` is theme-specific on purpose: `#047857` in light
+(5.48:1 on white) and `#34D399` in dark (9.74:1 on the card). The bright
+mint is a _fill_, not a text colour — `#10B981` as text on white measures
+**2.59:1** and fails.
+
+### 3.4 The legacy `--boop-*` names
+
+The 36 primitives and every app page read `--boop-*` custom properties.
+`tokens.css` keeps an alias block mapping each one onto the shadcn
+contract, so the rebrand did not have to be a flag day. The aliases are
+retired in BOOP-425, once the call sites have migrated.
+
+The semantic names survive the rebrand because they carry meaning the
+shadcn set has no slot for: `--boop-blocking`, `--boop-followup`,
+`--boop-optional`, and `--boop-info` are the finding tiers, and they keep
+their hues across both themes. The tier dot is always rendered — colour is
+never the only signal (accessibility).
+
+### 3.5 Rules
+
+- **Never tint whole sections red or green.** State lives in badges and
   dots, not in backgrounds.
-- Contrast floor: WCAG AA (4.5:1 body, 3:1 large text). The pairs
-  above already pass.
-
-### Legacy aliases
-
-The pre-redesign light theme named its tokens `--boop-color-*`.
-Pages that have not been ported yet — the tenant settings
-sub-pages, the signup funnel, and the admin charts lib — still read
-those names, so `tokens.css` keeps a block of aliases mapping each
-one to the closest dark-surface token. Without them those inline
-styles resolve to unset custom properties and the text and borders
-disappear. Grep for `var(--boop-color-` across `apps/` before
-deleting the block; when the last read is gone, the block goes with
-it.
+- **Never write a hex in a component.** Read the token.
+- Contrast floor: WCAG AA (4.5:1 body, 3:1 large text and UI boundaries).
+  The pairs above were measured; the test suite re-measures them so a
+  future token change cannot silently break a badge.
+- `--input` clears 3:1 against its background (WCAG 1.4.11) — `#8F7AC4`
+  light, `#6A5CA8` dark. The pre-rebrand `--boop-border-strong` measured
+  1.44:1 and did not; the rebrand fixed it.
+- `--ring` is violet in both themes. A focus indicator that changes colour
+  when the theme toggles is a focus indicator that is not the same control
+  any more.
 
 ## 4. Typography
 
 Two families, loaded as variable fonts with system fallbacks.
 
-| Role         | Font               | Fallback                                                            |
-| ------------ | ------------------ | ------------------------------------------------------------------- |
-| UI + display | **Inter**          | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` |
-| Code + data  | **JetBrains Mono** | `ui-monospace, "SF Mono", Menlo, monospace`                         |
+| Role         | Font                           | Fallback                                                            |
+| ------------ | ------------------------------ | ------------------------------------------------------------------- |
+| UI + display | **Atkinson Hyperlegible Next** | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` |
+| Code + data  | **Source Code Pro**            | `ui-monospace, "SF Mono", Menlo, monospace`                         |
 
 **All three surfaces load both families through `next/font/google`.**
-Each root layout declares `Inter` and `JetBrains_Mono` with a CSS
-variable and maps it onto the two token names:
+Each root layout declares `Atkinson_Hyperlegible_Next` and
+`Source_Code_Pro` with a CSS variable and maps it onto the two token names:
 
-| Variable           | Defined by        | Value                                  |
-| ------------------ | ----------------- | -------------------------------------- |
-| `--boop-font-ui`   | every root layout | Inter + the system stack               |
-| `--boop-font-mono` | every root layout | JetBrains Mono + the system mono stack |
+| Variable           | Defined by        | Value                                         |
+| ------------------ | ----------------- | --------------------------------------------- |
+| `--boop-font-ui`   | every root layout | Atkinson Hyperlegible Next + the system stack |
+| `--boop-font-mono` | every root layout | Source Code Pro + the system mono stack       |
+
+### 4.1 Why Atkinson Hyperlegible Next and not Atkinson Hyperlegible
+
+Atkinson Hyperlegible ships **only 400 and 700**. The apps declare 75 font
+weights outside that range — 19×500, 19×550, 12×540, 9×600, 5×570, and a
+scattering — and every one of them would be browser-synthesized on a
+400-only face. Faux-bold on Atkinson is exactly the muddy rendering the
+font was drawn to avoid.
+
+Atkinson Hyperlegible Next is the same family with a real variable weight
+axis, 200–800. The existing weight scale becomes real weights, the app
+ships one font file instead of two, and nothing has to be re-weighted.
+
+`next/font/google` 16.4.2 carries both families: Atkinson Hyperlegible
+Next with the `wght` axis at 200–800, Source Code Pro at 200–900.
 
 `tokens.css` also declares both with the system stacks as the value,
-so anything reading the tokens without a layout (tests, Storybook, a
-consumer of `@boop/ui` alone) still renders real text. A root
-layout always wins over the `:root` default because its value is an
-inline style on `<html>`.
+so anything reading the tokens without a layout (tests, a consumer of
+`@boop/ui` alone) still renders real text. A root layout always wins over
+the `:root` default because its value is an inline style on `<html>`.
 
 `next/font` downloads at build time and self-hosts the files — there
 is no runtime request to Google, and the Docker build stages need
@@ -242,7 +331,10 @@ variable always resolves; a second fallback in the `var()` only
 hides the mistake where a component asks for a family that was never
 loaded.
 
-Scale — dense, but nothing under 11px and 14px body:
+### 4.2 The scale
+
+Dense, but nothing under 11px and 14px body. The scale is unchanged from
+revision 3.
 
 | Token          | Size                | Use                                                           |
 | -------------- | ------------------- | ------------------------------------------------------------- |
@@ -286,12 +378,16 @@ Rules:
   toward the middle of a wide window. See
   [README.md design principle 5](./README.md#design-principles).
   Page containers read the token — never a hardcoded padding.
-- **Radius:** `4` inputs, `6` buttons + badges, `8` cards + modals,
-  `10` large surfaces, `999` pills + toggles.
-- **Elevation:** one level only on the dark surface —
-  `0 1px 2px rgba(0,0,0,0.24), 0 4px 16px rgba(0,0,0,0.32)` on cards
-  and popovers. No stacked shadows. Larger surfaces get
-  `0 12px 35px rgba(0,0,0,0.32)`.
+- **Radius:** the shadcn `--radius` root is `0.875rem` (14px), and the
+  scale derives from it — `--radius` for cards and modals, `calc(var(--radius) - 2px)`
+  for buttons, inputs, and badges, `calc(var(--radius) - 4px)` for small
+  chips, `999` for pills and toggles. **A component never hardcodes a
+  radius.** A hardcoded `border-radius` breaks the scale the moment
+  `--radius` moves.
+- **Elevation:** one level only — `0 1px 2px rgba(0,0,0,0.24),
+0 4px 16px rgba(0,0,0,0.32)` on cards and popovers in dark, and
+  `0 1px 2px rgba(16,12,40,0.06), 0 4px 16px rgba(16,12,40,0.08)` in
+  light. No stacked shadows. Larger surfaces get `0 12px 35px`.
 - **Density:** apps default to compact tables (36–50px rows). The
   landing page breathes; the apps work.
 
@@ -361,45 +457,60 @@ Rules that hold at every width:
 
 ## 7. Components
 
-### 7.1 Base set (now living in `@boop/ui`)
+### 7.1 The two layers
 
-The full set ships from `packages/ui/src/`. Apps import from
-`@boop/ui`. The list:
+**The shadcn registry** lives in `packages/ui/src/components/ui/`. These are
+the stock shadcn/ui components, restyled only through the token layer —
+they carry no Boop-specific colour of their own. button, card, input,
+badge, table, tabs, select, dialog, sheet, dropdown-menu, tooltip,
+separator, avatar, scroll-area, skeleton, toggle-group, label, switch,
+checkbox, popover, sonner, sidebar.
 
-The primitives split into two groups by origin. The **original set**
-predates the redesign and kept its public APIs when the visuals
-changed; the **new set** arrived with it. Every name here is exported
-from `packages/ui/src/index.ts`.
+**The domain primitives** live in `packages/ui/src/<domain>/` and are built
+on top of the registry. They carry the Boop-specific behaviour: the
+generic sortable table with its CSV export, the run and PR status badges,
+the stage timeline, the cost table, the config form, the secret input, the
+time-range picker, the charts, and the app shell.
+
+Two rules:
+
+- **A domain primitive keeps its name, its props, and its `data-testid`
+  across a restyle.** The e2e suite asserts on those ids as if they were
+  API. A visual change is not allowed to move a test id.
+- **A primitive used by one console only does not belong in `@boop/ui`.**
+  It lives in that console.
+
+### 7.2 The domain set
 
 | Component                                                       | Group    | Notes                                                                                                                                                                   |
 | --------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AppShell`                                                      | new      | 234px sidebar + main pane. The workspace switcher, primary nav, optional sections, usage card, and user row all live in this primitive. Both apps mount it at the root. |
 | `Topbar`                                                        | new      | 59px-tall breadcrumbs + right-side actions.                                                                                                                             |
-| `Surface`, `SurfaceHeaderTitle`                                 | new      | the standard card. `tone="danger"` tints the title.                                                                                                                     |
-| `Button`                                                        | new      | `primary` (gradient lavender) / `secondary` / `danger` / `ghost`, `sm` and `md`.                                                                                        |
+| `Surface`, `SurfaceHeaderTitle`                                 | new      | the standard card, over the shadcn `Card`. `tone="danger"` tints the title.                                                                                             |
+| `Button`                                                        | new      | `primary` / `secondary` / `danger` / `ghost`, `sm` and `md`.                                                                                                            |
 | `IconButton`                                                    | new      | 25×25 / 28×28 quiet button.                                                                                                                                             |
 | `Toggle`                                                        | new      | 29×17 pill switch.                                                                                                                                                      |
 | `Tabs`                                                          | new      | underline-style tabs with 1px accent indicator.                                                                                                                         |
 | `FilterPills`                                                   | new      | the "All runs / Needs attention" pattern.                                                                                                                               |
 | `EmptyState`                                                    | new      | title + description + action + optional image.                                                                                                                          |
-| `Toast`                                                         | new      | bottom-right 310×62 dark surface.                                                                                                                                       |
+| `Toast`                                                         | new      | bottom-right 310×62 surface.                                                                                                                                            |
 | `StatusDot`                                                     | new      | the standalone status glyph behind the badges.                                                                                                                          |
 | `KpiCard`                                                       | original | gradient card with optional icon, big mono value, trend chip.                                                                                                           |
 | `RunStatusBadge`                                                | original | dot+label, status-colored border.                                                                                                                                       |
 | `PrStatusBadge`                                                 | original | same as `RunStatusBadge`; spec-keyed.                                                                                                                                   |
-| `DataTable`                                                     | original | bordered surface, dark header, Export-CSV button.                                                                                                                       |
+| `DataTable`                                                     | original | bordered surface, header, Export-CSV button.                                                                                                                            |
 | `CostTable`                                                     | original | the cost-shaped table.                                                                                                                                                  |
-| `ConfigForm`                                                    | original | zod-driven form, dark + gradient primary.                                                                                                                               |
+| `ConfigForm`                                                    | original | zod-driven form.                                                                                                                                                        |
 | `SecretInput`                                                   | original | write-only password field.                                                                                                                                              |
-| `TimeRangePicker`                                               | original | preset chips with dark + accent-soft active state.                                                                                                                      |
+| `TimeRangePicker`                                               | original | preset chips with the muted active state.                                                                                                                               |
 | `RoleGate`                                                      | original | invisible server gate.                                                                                                                                                  |
-| `FeedbackForm`                                                  | original | rating dots in `--boop-accent`, generic payload shape.                                                                                                                  |
-| `charts`                                                        | original | `TimeSeriesChart` / `BarSeriesChart` / `DonutChart` with the new palette.                                                                                               |
+| `FeedbackForm`                                                  | original | rating dots, generic payload shape.                                                                                                                                     |
+| `charts`                                                        | original | `TimeSeriesChart` / `BarSeriesChart` / `DonutChart`. Hand-rolled SVG — **not** the shadcn chart block, which would pull `recharts` for output the repo already has.     |
 | `SpendingBar`                                                   | new      | the spend/usage bar. Also the bar inside the `AppShell` usage card.                                                                                                     |
 | `BarChart` / `DonutLarge`                                       | new      | the larger presentational charts.                                                                                                                                       |
 | `Avatar`, `LangDot`                                             | new      | identity primitives.                                                                                                                                                    |
 | `FindingRow`, `ReviewRow`, `MemberRow`, `RepoCard`, `HealthRow` | new      | the list primitives.                                                                                                                                                    |
-| `Input`                                                         | new      | the dark text input.                                                                                                                                                    |
+| `Input`                                                         | new      | the text input.                                                                                                                                                         |
 | `csv`                                                           | original | `toCsvMatrix` + `downloadCsvFile` utilities.                                                                                                                            |
 
 `BarChart` / `DonutLarge` are a presentational pair, not a second
@@ -410,14 +521,19 @@ for styled summary surfaces. Pick by job.
 
 ## 8. Accessibility
 
-- WCAG AA contrast, verified per token pair in §3.
+- WCAG AA contrast, measured per token pair in §3 and re-measured by the
+  test suite so a token change cannot silently break a pair.
 - Every status and tier has a word or a shape next to the color.
-- Focus rings: 2px `--boop-accent` outline, 2px offset, never removed.
+- Focus rings: 2px `--ring` outline, 2px offset, never removed. The ring
+  is violet in both themes.
+- Form-field boundaries clear 3:1 (WCAG 1.4.11) — `--input`.
 - All interactive targets ≥ 28×28 (apps) / 44×44 (marketing).
 - `prefers-reduced-motion`: kill the pulse on running badges; no
   parallax anywhere, ever.
 - Keyboard: full tab order on tables (row actions via menu), modals
   trap focus, `Esc` closes.
+- The theme toggle is a real control with a label. The theme is not
+  communicated by colour alone.
 
 ## 9. What we never ship
 
