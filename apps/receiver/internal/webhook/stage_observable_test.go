@@ -247,12 +247,12 @@ func TestBOOP372_StageRowKeepsAFailedOutcome(t *testing.T) {
 		t.Fatalf("status = %d, want 204", res.StatusCode)
 	}
 
-	// A later post that only reports an attempt count must not flip
-	// the failure back to "running": the stage failed, and the next
-	// attempt starting does not make that go away. The durable
-	// stage state has the same rule, and the two must agree.
+	// A later "running" post must not flip the failure back: the
+	// stage failed, and the next attempt starting does not make that
+	// go away. The durable stage state has the same rule, and the
+	// two must agree.
 	res = boop372Post(t, srv, runID, "/stages", map[string]any{
-		"stage": "narrate", "scope": "sniff", "attempts": 4,
+		"stage": "narrate", "scope": "sniff", "status": "running", "attempts": 4,
 	})
 	if res.StatusCode != http.StatusNoContent {
 		t.Fatalf("second status = %d, want 204", res.StatusCode)

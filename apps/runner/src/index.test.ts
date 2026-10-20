@@ -1906,12 +1906,15 @@ test("run: a durable write that lands after a failure makes the store the source
   // are the getComment calls the mirror writes do not account for.
   const mirrorWrites = octokit.calls.updateComment.length;
   const fallbackReads = octokit.calls.getComment.length - mirrorWrites;
+  // The injected failure happened: the first stage's write did not
+  // land, and the ones after it did.
+  assert.ok(writes > 2, `the first write must have failed: ${writes} writes`);
   // One fallback read: the one after the first write failed. The
   // count carries the summary post's own read of the comment, so the
   // bound is the fallback read plus one. Without the recovery the
   // comment would be read on every stage.
   assert.ok(
-    fallbackReads <= 2,
+    fallbackReads >= 1 && fallbackReads <= 2,
     `the comment was read ${fallbackReads} times; the next write landed, so the store is the source again`,
   );
   // The run carried on: the fallback read found no prior state, and
