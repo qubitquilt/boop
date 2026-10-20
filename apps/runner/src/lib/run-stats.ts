@@ -23,6 +23,8 @@ export type RunStatsDraft = {
   diffInsertions?: number;
   diffDeletions?: number;
   codeGraphError?: string;
+  // BOOP-329: the depth tier the run was reviewed at.
+  reviewDepth?: import("./review_depth.ts").ReviewDepth;
 };
 
 /** The wire shape POST /api/runs/{id}/stats accepts (BOOP-134). */
@@ -39,6 +41,7 @@ export type RunStatsReport = {
   codegraph_db_bytes?: number;
   codegraph_index_ms?: number;
   codegraph_error?: string;
+  review_depth?: import("./review_depth.ts").ReviewDepth;
 };
 
 /**
@@ -60,6 +63,7 @@ export const runStatsWireSchema = z.object({
   codegraph_db_bytes: z.number().int().nonnegative().optional(),
   codegraph_index_ms: z.number().int().nonnegative().optional(),
   codegraph_error: z.string().optional(),
+  review_depth: z.enum(["base", "plus", "apex"]).optional(),
 });
 
 type Counters = {
@@ -174,6 +178,7 @@ export function buildRunStatsBody(
   if (draft?.codeGraphError !== undefined && draft.codeGraphError !== "") {
     body.codegraph_error = draft.codeGraphError;
   }
+  if (draft?.reviewDepth !== undefined) body.review_depth = draft.reviewDepth;
   if (initialized) {
     if (graph) {
       body.codegraph_files = graph.fileCount;

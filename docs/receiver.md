@@ -427,7 +427,11 @@ carries:
   `BOOP_DASHBOARD_TOKEN`, `BOOP_JOB_NAME`; `OPENROUTER_MODEL`,
   `OPENROUTER_HTTP_REFERER`/`_APP_TITLE`/`_APP_CATEGORIES`;
   `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`;
-  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-21); `BOOP_CONFIG_SRC`;
+  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-21);
+  `BOOP_MODEL_ROUTING_JSON` (BOOP-309 — the diff-size routing table
+  the runner picks the run's model from, forwarded from the
+  receiver's own optional env var of the same name);
+  `BOOP_CONFIG_SRC`;
   plus the BOOP-30 inline config JSONs and BOOP-15 PVC vars.
 - **Secrets are file mounts, not env:** `GITHUB_APP_PRIVATE_KEY` and
   `OPENROUTER_API_KEY` mount from `boop-secrets` at `defaultMode 0400`;
@@ -812,6 +816,18 @@ list 403s every `/api/admin/*` call.
 writer of the tenants table — onboarding, the homelab seed, the config
 API — stamps the same numbers. Unknown or empty plans fall back to
 Solo's limits, never to uncapped.
+
+The **review-depth ladder** (BOOP-329) is the other axis of the same
+table: a review runs at `base`, `plus` or `apex`, and each plan buys
+the depths up to its own (Solo → base, Power Solo → plus, Team and
+Enterprise → apex). The receiver forwards the plan's deepest depth
+on the Job as `BOOP_REVIEW_MAX_DEPTH`, and the runner holds its
+auto-selected depth at it — a plan that buys Base never runs an Apex
+review. `DepthSpecFor` resolves an unknown depth to base, the
+shallowest and cheapest review, so a typo degrades to less review
+rather than more. The money side — what a depth spends from the
+bundled allowance — is the pricing epic's, and its numbers are
+re-validated against `/api/stats` before publishing.
 
 ## Lease + onboarding controller (BOOP-14/BOOP-16)
 
