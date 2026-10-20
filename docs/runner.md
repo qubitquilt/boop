@@ -874,6 +874,7 @@ closed without retrying again. The count is written before the
 backoff, so the window between a failed attempt and the next one is
 covered. The contract is
 [workflow-contract.md](./workflow-contract.md) (clause C5).
+
 **BOOP-368 / BOOP-369: the retrigger cascade.** A re-run may name
 the stage it wants to run again (`BOOP_RETRIGGER_STAGE`, plus
 `BOOP_RETRIGGER_SCOPE` for a sub-stage). The named stage and every
