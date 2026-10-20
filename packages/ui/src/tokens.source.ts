@@ -236,19 +236,6 @@ export const aliases = {
   "--boop-status-failed-bg": "status-failed-bg",
   "--boop-status-canceled-fg": "status-canceled-fg",
   "--boop-status-canceled-bg": "status-canceled-bg",
-
-  /* The pre-redesign `--boop-color-*` names. The pages that still read
-   * them resolve to unset custom properties without these, and their
-   * text and borders disappear. Grep for `var(--boop-color-` across
-   * `apps/` before deleting the block; when the last read is gone, the
-   * block goes with it. */
-  "--boop-color-fg": "foreground",
-  "--boop-color-fg-muted": "muted-foreground",
-  "--boop-color-muted": "muted-foreground",
-  "--boop-color-border": "border",
-  "--boop-color-bg": "background",
-  "--boop-color-bg-alt": "secondary",
-  "--boop-color-accent": "primary",
 } as const satisfies Record<string, keyof (typeof colors)["light"]>;
 
 /**

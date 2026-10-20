@@ -280,8 +280,18 @@ the only signal (accessibility).
 
 The 36 primitives and every app page read `--boop-*` custom properties.
 `tokens.css` keeps an alias block mapping each one onto the shadcn
-contract, so the rebrand did not have to be a flag day. The aliases are
-retired in BOOP-425, once the call sites have migrated.
+contract, so the rebrand did not have to be a flag day.
+
+The aliases are a migration path, not a destination. Every name retired
+is one fewer thing that has to be kept in sync with the contract, and
+the `theme-drift` check fails the build when the count of live
+`--boop-*` reads rises. The pre-redesign `--boop-color-*` names are
+gone: the last read was in the admin's charts, and it now names the
+contract directly.
+
+The finding tiers are not part of this. `--boop-blocking`,
+`--boop-followup`, `--boop-optional`, and `--boop-info` carry meaning
+the shadcn set has no slot for, and they keep their names.
 
 ### 3.6 Rules
 

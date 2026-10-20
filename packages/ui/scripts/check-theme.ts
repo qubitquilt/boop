@@ -21,7 +21,7 @@
  * build uses, and the probe has to appear in the output.
  */
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,6 +55,20 @@ const PROBE_CLASS = "decoration-dotted";
 const PROBE_FILE = "zz-theme-probe.tsx";
 
 const failures: string[] = [];
+
+/** Every file under a directory, skipping the build and install trees. */
+function walk(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".git") {
+      continue;
+    }
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walk(full));
+    else out.push(full);
+  }
+  return out;
+}
 
 function fail(message: string): void {
   failures.push(message);
@@ -230,6 +244,48 @@ for (const key of ["background", "foreground", "primary", "success", "input", "r
   if (!themeBlock.includes(`--color-${key}: var(--${key});`)) {
     fail(`the @theme block is missing --color-${key}`);
   }
+}
+
+// ── 6. The legacy token reads only go down ─────────────────────────
+
+/**
+ * The ceiling on the number of distinct `--boop-*` custom properties the
+ * apps and the package read.
+ *
+ * The rebrand aliased the old names onto the shadcn contract so the
+ * rebrand did not have to be a flag day. The aliases are a migration
+ * path, not a destination: every name retired is one fewer thing that
+ * has to be kept in sync with the contract.
+ *
+ * This check fails when the count RISES. A name coming back is a
+ * regression; a name going is progress, and the ceiling comes down
+ * with it.
+ */
+const LEGACY_TOKEN_CEILING = 74;
+
+console.log("checking that the legacy token reads only go down…");
+
+const legacyNames = new Set<string>();
+for (const root of ["apps", "packages/ui/src"]) {
+  const base = join(repoRoot, root);
+  if (!existsSync(base)) continue;
+  for (const file of walk(base)) {
+    if (!/\.(tsx|ts|css)$/.test(file)) continue;
+    const source = readFileSync(file, "utf8");
+    for (const match of source.matchAll(/var\((--boop-[a-z0-9-]+)/g)) {
+      legacyNames.add(match[1]);
+    }
+  }
+}
+if (legacyNames.size > LEGACY_TOKEN_CEILING) {
+  fail(
+    `the legacy token reads rose to ${legacyNames.size} (ceiling ${LEGACY_TOKEN_CEILING}) — ` +
+      `a --boop-* name came back`,
+  );
+} else {
+  console.log(
+    `  ${legacyNames.size} distinct --boop-* names are still read (ceiling ${LEGACY_TOKEN_CEILING})`,
+  );
 }
 
 // ── Report ───────────────────────────────────────────────────────────

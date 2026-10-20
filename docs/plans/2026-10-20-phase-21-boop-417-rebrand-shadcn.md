@@ -76,6 +76,16 @@ BOOP-420 is where the product visibly changes. That is deliberate: the
 earlier slices are infrastructure that is provably inert, and the one
 that moves every pixel is isolated in its own PR with its own review.
 
+BOOP-425 landed as a smaller slice than this plan first described. The
+`--boop-*` aliases are a migration path, not a flag day: 74 names are
+still read, and the check that guards them fails when the count _rises_
+rather than when it is non-zero. The pre-redesign `--boop-color-*` names
+are gone — the last read was in the admin's charts, and it now names the
+contract directly. The finding tiers keep their names: they carry meaning
+the shadcn set has no slot for. The shim wrappers this plan imagined
+never existed — the primitives were reimplemented in place, behind their
+existing names and props, so there was nothing to unwrap.
+
 ## The four corrections the prototype needed
 
 The prototype was the design input. Four things in it did not survive

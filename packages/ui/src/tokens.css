@@ -128,13 +128,6 @@
   --boop-status-failed-bg: var(--status-failed-bg);
   --boop-status-canceled-fg: var(--status-canceled-fg);
   --boop-status-canceled-bg: var(--status-canceled-bg);
-  --boop-color-fg: var(--foreground);
-  --boop-color-fg-muted: var(--muted-foreground);
-  --boop-color-muted: var(--muted-foreground);
-  --boop-color-border: var(--border);
-  --boop-color-bg: var(--background);
-  --boop-color-bg-alt: var(--secondary);
-  --boop-color-accent: var(--primary);
 
   /* ── Structural tokens ───────────────────────────────────── */
   --boop-radius-xs: 6px;

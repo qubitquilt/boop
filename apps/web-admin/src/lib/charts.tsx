@@ -8,8 +8,8 @@ import type { components } from "@boop/api-client";
 
 type SeriesPoint = components["schemas"]["TimeSeriesPoint"];
 
-const axisColor = "var(--boop-color-border)";
-const barColor = "var(--boop-color-fg)";
+const axisColor = "var(--boop-border)";
+const barColor = "var(--boop-fg)";
 const errorColor = "var(--boop-accent-bad)";
 
 /** Bar-per-bucket runs chart with an error overlay (the red ticks). */
@@ -23,7 +23,7 @@ export function SeriesChart({
   overlayErrors?: boolean;
 }) {
   if (points.length === 0) {
-    return <p style={{ color: "var(--boop-color-muted)" }}>No data in this window.</p>;
+    return <p style={{ color: "var(--boop-fg-muted)" }}>No data in this window.</p>;
   }
   const width = 640;
   const pad = { top: 8, bottom: 18, left: 30, right: 8 };
@@ -58,7 +58,7 @@ export function SeriesChart({
             </rect>
           ) : null}
           {i % labelEvery === 0 ? (
-            <text x={b.x + bw / 2} y={height - 4} fontSize={9} textAnchor="middle" fill="var(--boop-color-muted)">
+            <text x={b.x + bw / 2} y={height - 4} fontSize={9} textAnchor="middle" fill="var(--boop-fg-muted)">
               {b.ts.slice(5, 10)}
             </text>
           ) : null}
@@ -82,15 +82,15 @@ export function MixBars({
       {rows.map((r) => (
         <div key={r.label} style={{ display: "grid", gridTemplateColumns: "minmax(80px, 220px) 1fr auto", gap: 8, alignItems: "center" }}>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
-          <div style={{ position: "relative", background: "var(--boop-color-border)", height: 10, borderRadius: 5 }}>
+          <div style={{ position: "relative", background: "var(--boop-border)", height: 10, borderRadius: 5 }}>
             <div style={{ position: "absolute", inset: 0, width: `${(r.value / max) * 100}%`, background: barColor, opacity: 0.8, borderRadius: 5 }} />
           </div>
-          <span style={{ color: "var(--boop-color-muted)", fontVariantNumeric: "tabular-nums" }}>
+          <span style={{ color: "var(--boop-fg-muted)", fontVariantNumeric: "tabular-nums" }}>
             {r.value} {unit}{r.caption ? ` · ${r.caption}` : ""}
           </span>
         </div>
       ))}
-      {rows.length === 0 ? <p style={{ color: "var(--boop-color-muted)" }}>No data.</p> : null}
+      {rows.length === 0 ? <p style={{ color: "var(--boop-fg-muted)" }}>No data.</p> : null}
     </div>
   );
 }
@@ -109,10 +109,10 @@ export function BudgetBar({
   const color = clamped <= 25 ? "var(--boop-accent-bad)" : clamped <= 50 ? "var(--boop-accent-warn)" : "var(--boop-accent-good)";
   return (
     <div>
-      <div style={{ position: "relative", background: "var(--boop-color-border)", height: 12, borderRadius: 6, maxWidth: 420 }}>
+      <div style={{ position: "relative", background: "var(--boop-border)", height: 12, borderRadius: 6, maxWidth: 420 }}>
         <div style={{ position: "absolute", inset: 0, width: `${clamped}%`, background: color, borderRadius: 6 }} />
       </div>
-      <p data-testid={`${testId}-caption`} style={{ color: "var(--boop-color-muted)", fontSize: "var(--boop-font-size-sm)" }}>
+      <p data-testid={`${testId}-caption`} style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>
         {caption ?? `${clamped.toFixed(0)}% of the 95%-success error budget remains`}
       </p>
     </div>
