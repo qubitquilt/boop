@@ -3778,12 +3778,19 @@ components:
         reason: { type: string }
         stage:
           type: string
-          description: The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names its host.
-          example: narrate
+          description: >-
+            The stage to run again. A macro stage's id, or a sub-stage's id
+            when `scope` names the macro stage it lives in — `narrate` in
+            `sniff`, for example. A stage or a scope the runner does not
+            know fails the run.
+          example: sniff
         scope:
           type: string
-          description: The macro stage a sub-stage lives in; empty for a macro stage.
-          example: sniff
+          description: >-
+            The macro stage a sub-stage lives in; empty for a macro stage.
+            Read with `stage`: a scope names a host, so the two together
+            have to be a real host and sub-stage pair.
+          example: ""
     AdminRerunResponse:
       type: object
       required: [new_run_id, prior_run_id, parent_run_id]

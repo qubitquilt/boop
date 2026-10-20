@@ -763,10 +763,35 @@ export type ResolvedRetrigger =
  * macroCascadeStage is the macro stage a resolved retrigger cascades
  * from, or undefined when there is no retrigger.
  */
-export function macroCascadeStage(retrigger: ResolvedRetrigger): string | undefined {
-  return retrigger.kind === "none" || retrigger.kind === "unknown"
-    ? undefined
-    : retrigger.macro;
+export function macroCascadeStage(
+  retrigger: Exclude<ResolvedRetrigger, { kind: "unknown" }>,
+): string | undefined {
+  return retrigger.kind === "none" ? undefined : retrigger.macro;
+}
+
+/**
+ * failOnUnknownRetrigger records that the run failed because the
+ * request named a stage this runner does not have.
+ *
+ * Both paths — the macro walk and the sub-workflow — fail the same
+ * way and say the same thing. The wording is the contract: it names
+ * the field that was wrong and the name that was not known.
+ */
+async function failOnUnknownRetrigger(
+  retrigger: { field: "stage" | "scope"; name: string },
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  const reason =
+    retrigger.field === "scope"
+      ? `the retrigger names a scope this runner does not know: ${retrigger.name}`
+      : `the retrigger names a stage this runner does not know: ${retrigger.name}`;
+  deps.errlog("retrigger", reason, { field: retrigger.field, name: retrigger.name });
+  state.failureReason = reason;
+  state.parseFailed = true;
+  await deps.postStatus("failed", reason);
+  void ctx;
 }
 
 /**
@@ -778,8 +803,11 @@ export function macroCascadeStage(retrigger: ResolvedRetrigger): string | undefi
  * list it owns — a name from the wrong scope has to read as unknown,
  * not as a stage in a list it does not belong to.
  */
-export function subStagesFor(scope: string): readonly Stage[] | null {
-  return scope === "sniff" ? REVIEW_SUB_STAGES : null;
+export function subStagesFor(scope: string): readonly Stage[] {
+  // An empty list is the answer for a scope that hosts no
+  // sub-workflow and for a scope that is not a macro stage at all:
+  // both mean "no sub-stage of this name lives here".
+  return scope === "sniff" ? REVIEW_SUB_STAGES : [];
 }
 
 /**
@@ -812,7 +840,7 @@ export function resolveRetrigger(ctx: Ctx): ResolvedRetrigger {
     return { kind: "unknown", field: "scope", name: scope };
   }
   const subStages = subStagesFor(scope);
-  if (!subStages || !subStages.some((s) => s.id === stage)) {
+  if (!subStages.some((s) => s.id === stage)) {
     return { kind: "unknown", field: "stage", name: stage };
   }
   return { kind: "sub", macro: scope, sub: stage };
@@ -1174,14 +1202,7 @@ export async function runStages(
     // The request names a stage this runner does not have. The run
     // says so instead of reading the request as "no retrigger" and
     // then refusing to review because a prior pod passed a stage.
-    const reason =
-      retrigger.field === "scope"
-        ? `the retrigger names a scope this runner does not know: ${retrigger.name}`
-        : `the retrigger names a stage this runner does not know: ${retrigger.name}`;
-    deps.errlog("retrigger", reason, { field: retrigger.field, name: retrigger.name });
-    state.failureReason = reason;
-    state.parseFailed = true;
-    await deps.postStatus("failed", reason);
+    await failOnUnknownRetrigger(retrigger, ctx, deps, state);
     return state;
   }
   const macroCascadeFrom = macroCascadeStage(retrigger);
@@ -1279,14 +1300,7 @@ export async function runSubWorkflow(
   if (retrigger.kind === "unknown") {
     // The same failure as on the macro path: a request that names a
     // stage this runner does not have is not a resume.
-    const reason =
-      retrigger.field === "scope"
-        ? `the retrigger names a scope this runner does not know: ${retrigger.name}`
-        : `the retrigger names a stage this runner does not know: ${retrigger.name}`;
-    deps.errlog("retrigger", reason, { field: retrigger.field, name: retrigger.name });
-    state.failureReason = reason;
-    state.parseFailed = true;
-    await deps.postStatus("failed", reason);
+    await failOnUnknownRetrigger(retrigger, ctx, deps, state);
     return;
   }
   const subCascadeFrom =

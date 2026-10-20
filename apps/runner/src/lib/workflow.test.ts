@@ -7384,7 +7384,7 @@ test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (B
     output: "",
     idempotent: true,
     retryable: false,
-    failure: "forward" as const,
+    failureMode: "forward" as const,
     gate: async () => ({ ok: true }),
     run: async () => {
       ran.push(id);
@@ -7422,7 +7422,7 @@ test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-3
     output: "",
     idempotent: true,
     retryable: false,
-    failure: "forward" as const,
+    failureMode: "forward" as const,
     gate: async () => ({ ok: true }),
     run: async () => {
       ran.push(id);
@@ -7454,7 +7454,7 @@ test("a retrigger that names a stage the runner does not know fails the run (BOO
     output: "",
     idempotent: true,
     retryable: false,
-    failure: "forward" as const,
+    failureMode: "forward" as const,
     gate: async () => ({ ok: true }),
     run: async () => {
       ran.push(id);
@@ -7525,7 +7525,7 @@ test("a retrigger whose scope the runner does not know fails the run (BOOP-368)"
   );
 });
 
-test("a retrigger that names a stage the runner does not know fails the run (BOOP-368)", async () => {
+test("a retrigger that names a stage the runner does not know fails the run on the macro path (BOOP-368)", async () => {
   // The request names a stage this runner does not have. The run
   // says so. Reading the request as "no retrigger" instead would
   // find the prior pod's state and post the duplicate-detection

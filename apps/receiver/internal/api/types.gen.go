@@ -411,10 +411,10 @@ type AdminRerunRequest struct {
 	Confirm bool   `json:"confirm"`
 	Reason  string `json:"reason"`
 
-	// Scope The macro stage a sub-stage lives in; empty for a macro stage.
+	// Scope The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair.
 	Scope *string `json:"scope,omitempty"`
 
-	// Stage The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names its host.
+	// Stage The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names the macro stage it lives in — `narrate` in `sniff`, for example. A stage or a scope the runner does not know fails the run.
 	Stage *string `json:"stage,omitempty"`
 }
 

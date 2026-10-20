@@ -184,8 +184,10 @@ func (h *Handler) rerunPreview(w http.ResponseWriter, r *http.Request, legacyCon
 // run again, and every stage after it — the cascade.
 //
 // The receiver does not know the runner's stage list, so it passes
-// the name through untouched. The runner owns the vocabulary and
-// ignores a stage it does not know.
+// the name through untouched. The runner owns the vocabulary: a stage
+// or a scope it does not know fails the run with that name in the
+// reason, because reading the request as "no retrigger" would
+// resume the run instead of saying what was wrong.
 type rerunRequest struct {
 	Confirm bool   `json:"confirm"`
 	Reason  string `json:"reason"`
@@ -201,11 +203,6 @@ type rerunRequest struct {
 type RerunTarget struct {
 	Scope string
 	Stage string
-}
-
-// IsZero reports whether the target names no stage at all.
-func (t RerunTarget) IsZero() bool {
-	return t.Stage == ""
 }
 
 // rerunResponse is the body of POST /api/runs/{id}/rerun.
@@ -333,6 +330,14 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 		// A scope without a stage names nothing. Treating it as a
 		// macro retrigger would make the runner re-run from the
 		// start of a list the operator never named.
+		//
+		// The scope is dropped, and the audit row below records
+		// the target it was given, so the dropped value has to be
+		// on the record too — otherwise the audit row says a
+		// retrigger had a scope when it had none.
+		if target.Scope != "" {
+			h.logger.Info("rerun scope without a stage dropped", "scope", target.Scope)
+		}
 		target.Scope = ""
 	}
 	newID, err := h.rerunCore(r.Context(), prior, sessionActor(r), "admin", body.Reason, target)
@@ -443,12 +448,18 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// repeats work the prior run already paid for, and the
 	// retrigger has nothing to cascade from.
 	//
-	// The copy is not fatal: a re-run with no inherited state still
-	// runs, it just runs every stage. The runner's own writes
-	// repopulate the table as it goes.
-	if copied, err := h.store.CopyRunStageState(ctx, prior.ID, newName); err != nil {
-		h.logger.Warn("rerun stage state copy", "prior", prior.ID, "new", newName, "err", err)
-	} else if copied > 0 {
+	// The copy is fatal. A re-run with no inherited state still
+	// runs, but it runs every stage — so an operator who asked for
+	// a narrow re-run would silently pay for a full review, and
+	// the runner cannot tell an empty copy from "nothing to
+	// inherit". Failing the request says so, and the operator can
+	// try again.
+	copied, err := h.store.CopyRunStageState(ctx, prior.ID, newName)
+	if err != nil {
+		h.logger.Error("rerun stage state copy", "prior", prior.ID, "new", newName, "err", err)
+		return "", fmt.Errorf("copy rerun stage state: %w", err)
+	}
+	if copied > 0 {
 		h.logger.Info("rerun stage state copied", "prior", prior.ID, "new", newName, "stages", copied)
 	}
 	// Resolve the image fresh from the boop-config

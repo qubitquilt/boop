@@ -2752,13 +2752,13 @@ export interface components {
             confirm: boolean;
             reason: string;
             /**
-             * @description The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names its host.
-             * @example narrate
+             * @description The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names the macro stage it lives in — `narrate` in `sniff`, for example. A stage or a scope the runner does not know fails the run.
+             * @example sniff
              */
             stage?: string;
             /**
-             * @description The macro stage a sub-stage lives in; empty for a macro stage.
-             * @example sniff
+             * @description The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair.
+             * @example
              */
             scope?: string;
         };
