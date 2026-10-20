@@ -272,3 +272,54 @@ func TestBOOP372_StageRowKeepsAFailedOutcome(t *testing.T) {
 		t.Errorf("attempts = %d, want 4", rows[0].Attempts)
 	}
 }
+
+func TestBOOP372_StageRowStoresANonTerminalOutcome(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// The vocabulary names a "running" and a "retrying" outcome, so
+	// a non-terminal outcome has to be storable: it replaces the
+	// non-terminal one before it and never a terminal one.
+	res := boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "running",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+	boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "retrying",
+	})
+
+	// The row is read back here: a non-terminal outcome has to
+	// replace the non-terminal one before it, or the vocabulary
+	// names a value nothing can store.
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != "retrying" {
+		t.Errorf("status = %q, want %q", rows[0].Status, "retrying")
+	}
+
+	boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "passed",
+	})
+	// A later non-terminal post does not erase the terminal one.
+	boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "running",
+	})
+
+	rows, err = st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list again: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != "passed" {
+		t.Errorf("status = %q, want %q", rows[0].Status, "passed")
+	}
+}

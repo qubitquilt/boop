@@ -77,9 +77,17 @@ func (s *Store) UpsertRunStage(ctx context.Context, st RunStage) (RunStage, erro
 			-- starting does not make that go away. A terminal
 			-- outcome always replaces the previous one. The rule
 			-- is the same as the durable stage state's.
+			-- The rule, in three parts: a terminal outcome
+			-- replaces the previous one, a terminal outcome is
+			-- never erased by a later "running", and a
+			-- non-terminal one replaces a non-terminal one —
+			-- so every value the vocabulary names can be
+			-- stored. The durable stage state has the same
+			-- rule, and the two tables must agree.
 			status      = CASE
 				WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
-				ELSE run_stages.status
+				WHEN run_stages.status IN ('passed', 'failed') THEN run_stages.status
+				ELSE excluded.status
 			END,
 			attempts    = GREATEST(excluded.attempts, run_stages.attempts)
 	`,
