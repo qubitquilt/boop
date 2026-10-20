@@ -16,7 +16,14 @@ import type { ReactNode } from "react";
  * projection (TenantRun) can both feed it without a cast.
  */
 
-/** The stage's outcome. "unknown" means the runner reported none. */
+/**
+ * The stage's outcome. "unknown" means the runner reported none.
+ *
+ * This is the spec's `RunStageStatus`
+ * (apps/api/openapi.yaml); the receiver enforces it and the runner
+ * sends it. The copy is here because the shared component does not
+ * depend on the generated client.
+ */
 export type StageStatus =
   | "unknown"
   | "running"
@@ -137,10 +144,10 @@ function artifactsFor(
   stage: StageTimelineStage,
   artifacts: StageTimelineArtifact[],
 ): StageTimelineArtifact[] {
-  // Only the artifacts the stage produced, matched on the stage AND
-  // its scope: a sub-stage shares its id with a macro stage, and
-  // matching on the id alone would give both rows the sub-stage's
-  // artifacts. The run-level ones (the diff, the summary, the run
+  // Only the artifacts the stage produced, matched on the stage name
+  // AND its scope: a sub-stage shares its name with a macro stage,
+  // and matching on the name alone would give both rows the
+  // sub-stage's artifacts. The run-level ones (the diff, the summary, the run
   // log) belong to the run, and showing them on every stage says
   // each stage produced them.
   const scope = stage.scope ?? "";
@@ -185,7 +192,19 @@ export function StageTimeline({
         const ms = stageMs(stage);
         const start = Date.parse(stage.started_at);
         const left = span > 0 && !Number.isNaN(start) ? (start - runStart) / span : 0;
-        const width = span > 0 && ms !== null ? ms / span : 0;
+        // A stage that has not ended has no duration yet, but it has
+        // a width: the time from its start to the run's end, which
+        // for a run that is still open is now. Without this the
+        // stage in flight drew a zero-width bar, which is the empty
+        // column the scale was supposed to remove.
+        const stageEnd = stage.ended_at ? Date.parse(stage.ended_at) : runEnd;
+        const elapsed =
+          Number.isNaN(start) || Number.isNaN(stageEnd) ? null : Math.max(0, stageEnd - start);
+        const width = span > 0 && elapsed !== null ? elapsed / span : 0;
+        // The receiver's stamped duration is the truth for a stage
+        // that ended; the elapsed time is the truth for one that has
+        // not.
+        const duration = ms ?? elapsed;
         const stageArtifacts = artifactsFor(stage, artifacts);
         const stageTelemetry = telemetryFor(stage, telemetry);
         const cost = stageTelemetry.reduce((sum, row) => sum + (row.cost_usd || 0), 0);
@@ -221,14 +240,14 @@ export function StageTimeline({
             <div style={{ position: "relative", height: 14, background: "var(--boop-border-soft)" }}>
               <div
                 data-testid={`stage-bar-${stage.stage}`}
-                title={`${stage.stage} · ${ms === null ? "open" : fmtDuration(ms)}`}
+                title={`${stage.stage} · ${duration === null ? "open" : fmtDuration(duration)}`}
                 style={{
                   position: "absolute",
                   left: `${Math.max(0, Math.min(1, left)) * 100}%`,
                   width: `${Math.max(0, Math.min(1, width)) * 100}%`,
                   height: "100%",
                   background: statusColor(status),
-                  opacity: ms === null ? 0.6 : 0.9,
+                  opacity: duration === null ? 0.6 : 0.9,
                 }}
               />
             </div>
