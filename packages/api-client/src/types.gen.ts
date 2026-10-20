@@ -1792,10 +1792,27 @@ export interface components {
             total_tokens: number;
             cost_usd: number;
             step_count: number;
+            /** @description BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface. */
+            stages?: components["schemas"]["TenantRunStage"][];
         };
         TenantRunsResponse: {
             runs: components["schemas"]["TenantRun"][];
             next_cursor?: string;
+        };
+        /** @description One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads. */
+        TenantRunStage: {
+            /** @description The macro stage a sub-stage lives in; empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide. */
+            scope?: string;
+            stage: string;
+            status: components["schemas"]["RunStageStatus"];
+            /** @description The retry budget the stage spent. Zero is a real answer — the stage did not retry — so the field is always present. */
+            attempts: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
         };
         /** @description One findings row (BOOP-38). Columns mirror the findings store table. */
         TenantFinding: {
@@ -1979,6 +1996,7 @@ export interface components {
             /** @description queued (first review accepted), rerun (BOOP-126: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
             status?: string;
         };
+        /** @description One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). */
         ArtifactMeta: {
             id: number;
             run_id: string;
@@ -1989,6 +2007,8 @@ export interface components {
             uploaded: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description The stage that produced the artifact; empty for a run-level artifact. */
+            stage?: string;
         };
         /** @enum {string} */
         ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary";
@@ -2683,12 +2703,22 @@ export interface components {
             parent_run?: components["schemas"]["AdminRun"];
             superseded_by?: components["schemas"]["AdminRun"];
         };
-        /** @description One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). */
+        /**
+         * @description A stage's outcome. "unknown" means the runner has not reported one.
+         * @enum {string}
+         */
+        RunStageStatus: "unknown" | "running" | "passed" | "failed" | "retrying";
+        /** @description One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent. */
         RunStage: {
             /** Format: int64 */
             id: number;
             run_id: string;
+            /** @description The macro stage a sub-stage lives in; empty for a macro stage. */
+            scope?: string;
             stage: string;
+            status?: components["schemas"]["RunStageStatus"];
+            /** @description The retry budget the stage has spent. */
+            attempts?: number;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -2721,7 +2751,7 @@ export interface components {
             /** Format: date-time */
             recorded_at: string;
         };
-        /** @description One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. */
+        /** @description One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). */
         Artifact: {
             /** Format: int64 */
             id: number;
@@ -2734,6 +2764,8 @@ export interface components {
             uploaded: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description The stage that produced the artifact; empty for a run-level artifact. */
+            stage?: string;
         };
         /** @description The confirm + reason discipline (BOOP-143). The reason is what the audit row records. */
         AdminCancelRequest: {
@@ -2746,11 +2778,21 @@ export interface components {
             /** @description The admin session sub that requested the cancel — also the audit row's actor. */
             requested_by: string;
         };
-        /** @description The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. */
+        /** @description The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. BOOP-368 / BOOP-369: the retrigger names the stage to run again. `stage` is the stage id and `scope` names the macro stage a sub-stage lives in (empty for a macro stage). A re-run with no stage resumes; a re-run with a stage re-runs that stage and every stage after it. The runner owns the stage vocabulary: a stage or a scope it does not know FAILS the run with that name in the reason, because reading the request as "no retrigger" would resume the run instead of saying what was wrong. */
         AdminRerunRequest: {
             /** @description Must be true — defense against a CSRF or a stale tab. */
             confirm: boolean;
             reason: string;
+            /**
+             * @description The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names the macro stage it lives in — `narrate` in `sniff`, for example. A stage or a scope the runner does not know fails the run.
+             * @example sniff
+             */
+            stage?: string;
+            /**
+             * @description The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair. A scope without a stage names no stage, and the request is rejected.
+             * @example
+             */
+            scope?: string;
         };
         AdminRerunResponse: {
             new_run_id: string;

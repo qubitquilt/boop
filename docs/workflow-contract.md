@@ -83,7 +83,12 @@ contract:
 
 - Retriggering stage **S** re-runs **S and every stage after S** in the
   same list.
-- Stages **before S** keep their passed state and do not run again.
+- The stages **before S** keep their passed state — with one
+  exception. The stages the rest of the pipeline needs — `handshake`
+  (the installation token), `fetch` (the clone), and `sniff` (the
+  review) — re-run even when a prior pod passed them, because a pod
+  that starts fresh has to rebuild them. A pod without them cannot
+  post a summary, whatever the operator asked for.
 - Retriggering a stage that has not passed yet is a no-op: there is
   nothing to retrigger.
 - Retriggering the last stage in a list re-runs only that stage.
@@ -92,12 +97,24 @@ contract:
   sub-stages after it, and does **not** re-run the macro stages.
   Retriggering the macro stage `sniff` re-runs `sniff` and the macro
   stages after it.
+- A retrigger that names a stage the runner does not know **fails
+  the run** with that name in the reason. The request is resolved as
+  a whole: a scope the runner does not know, or a stage name that is
+  not in that scope's own list, is unknown. The runner owns the stage
+  vocabulary, so a name it does not recognize must not move the
+  cascade — and it must not be read as "no retrigger was asked for",
+  which would find the prior pod's state and post the
+  duplicate-detection abort: a message about another pod for a
+  request that named a stage that does not exist.
+- **Without a retrigger the run keeps the behavior it has.** A macro
+  stage a prior pod passed stops the run, and a sub-stage a prior pod
+  passed is skipped silently.
 
 The cascade is _downstream only_, and that is what keeps the cost
-bounded. A retrigger of `summary` re-posts the summary, the inlines,
-the fix pass, and the cleanup — it does not pay for the review again.
-A retrigger of `sniff` does pay for the review again, which is what the
-requester asked for.
+bounded. A retrigger of `inlines` re-posts the inlines, the fix pass,
+and the cleanup; the summary keeps its posted state, and the review is
+rebuilt because the inlines need it. A retrigger of `sniff` pays for
+the review again, which is what the requester asked for.
 
 When the head SHA moved, the `checkpoint` sub-stage (BOOP-301)
 decides whether the re-review may narrow to the delta, and the
@@ -132,8 +149,38 @@ to the stage state, so a pod death between two attempts does not reset
 the budget. A stage that already spent its whole budget fails closed
 without retrying again.
 
+The budget is a ceiling, not a per-pod allowance. The count of the
+attempts a stage has spent travels with the durable state, and the
+next pod continues from that count: it gets the attempts that are
+left, and no more. A stage that keeps retrying forever is the full
+workflow failure the budget exists to prevent.
+
+When the durable state cannot be read, the runner does not know what a
+stage has already spent, and every stage starts with a fresh budget.
+That is a degraded run, and it says so: the run records that the
+budget reset, so an operator can tell a budget that held from a budget
+that did not.
+
+A budget _write_ that does not land is a different fact. The pod still
+holds the count, and the budget only resets if the pod dies. The run
+records that separately, because an operator reading "the budget reset"
+when the write merely failed would look for the wrong thing.
+
 The budget is per stage and per run. A retrigger starts a fresh budget
 for the stages it re-runs, because a retrigger is a new request.
+
+A macro stage's count is booked under its own id. A sub-stage's count
+is booked under the macro stage it lives in, so the two halves of the
+pipeline never share a budget. A sub-workflow that runs without its
+host books under `unscoped`, a value of its own: the empty scope is
+the macro stage's, and a sub-stage booked there would collide with a
+macro stage's own count. Only the sniff stage runs a sub-workflow and
+it always sets the host, so the run logs the case rather than relying
+on it.
+
+The two facts above live in the pod that observed them. A pod that
+dies takes them with it: the next pod reads the store and learns what
+the store knows, which is the attempt count and nothing else.
 
 ### C6 — Stage observability
 
@@ -146,40 +193,22 @@ read, independently and together:
 - the telemetry the stage spent,
 - the metadata the stage recorded.
 
-The stage row carries the link to the artifacts; the artifacts carry
-the stage they belong to. Telemetry that belongs to a stage is scoped
-to that stage instead of being only an aggregate for the run.
+The stage row carries the scope (the macro stage a sub-stage lives
+in), the outcome, and the attempt count. Every artifact carries the
+stage it belongs to, and the receiver links them, so a stage's
+artifacts can be read on their own and as part of the run. Telemetry
+that belongs to a stage is scoped to that stage instead of being only
+an aggregate for the run.
 
 ### C7 — Verdict evaluation
 
-A stage's completion is a verdict. The local gate answer is the
-default verdict: the stage ran and its gate accepted the result, so
-the verdict is "complete". The decisions API (jev) can record a
-different one when the switch is on.
+A stage's completion is evaluable as a verdict. The local gate answer
+is the default verdict. The decisions API (jev) can override that
+answer when the switch is on.
 
 The switch is **off by default**. With the switch off, no request is
-issued and every stage keeps the verdict the gate gave it — the same
-convention the other decisions in `apps/runner/src/lib/decisions/`
-follow.
-
-A verdict below the threshold carries no usable signal: the answer is
-the no-answer arm, the stage keeps the gate's verdict, and the
-recorded verdict is always one the decision was confident about. The
-verdict only changes when the decision is confident that the stage did
-not finish.
-
-The verdict is the run's record for the pod that produced it. It lives
-on the run's state and it does not survive a pod death: the next pod
-resumes the run, skips the stages that passed, and never asks about
-them again. A verdict that has to outlive the pod belongs in the
-durable stage state (BOOP-370), which is where the stage's outcome
-already lives.
-
-The decision is told what the stage produced, never the answer: the
-question carries the stage's intent and the outcome it produced, and
-the verdict is what the decision says about it. A stage the runner
-keeps nothing for says so, because claiming it produced no output
-would be a false fact the decision could judge.
+issued and the local verdict is used unchanged — the same convention
+the other decisions in `apps/runner/src/lib/decisions/` follow.
 
 ### C8 — The failure budget
 
@@ -223,7 +252,10 @@ state machine decided, the entity says what happened.
 
 The contract for the consoles is that they match — the admin console
 and the tenant console render the same stage list with the same
-fields, and a stage that exists in one exists in the other.
+fields, and a stage that exists in one exists in the other. The shared
+`StageTimeline` component in `packages/ui` is how that is true by
+construction: both consoles render the same component, so a stage one
+shows the other shows too.
 
 ## The conformance table
 
@@ -233,11 +265,11 @@ fields, and a stage that exists in one exists in the other.
 | C2     | Every stage declares a gate, the gate is a read, and the gate matches its documented precondition. | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
 | C3     | A retrigger re-runs the named stage and every stage after it.                                      | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.test.ts`                                                                                                                  |
 | C4     | Stage state survives a pod death; the status marker is a mirror.                                   | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370) |
-| C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow_retry.test.ts` (lands with BOOP-373)                                                                                      |
-| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-372), `apps/runner/src/lib/artifacts.test.ts`                                       |
-| C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`, `apps/runner/src/lib/workflow.test.ts`                                                                     |
+| C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow.test.ts`, `apps/runner/src/index.test.ts`                                                                                 |
+| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                      |
+| C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`                                                                                                             |
 | C8     | Full workflow failures stay rare: the closed set is small and fixed.                               | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | the web-admin and web-tenant test suites (land with BOOP-374, BOOP-375)                                                                                 |
+| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | `e2e-codecept/admin_test.js`, `e2e-codecept/tenant_pages_test.js`                                                                                       |
 
 A clause whose proof has not landed yet names the ticket that lands it.
 The proof column is not a promise that the file exists today.

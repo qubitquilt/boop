@@ -144,10 +144,10 @@ import {
   checkAttribution,
   decideComplexityTier,
   COMPLEXITY_CEILINGS,
+  decideStageVerdict,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
-import { stageKey, verdictKey } from "./workflow_state.ts";
-import { decideStageVerdict } from "./decisions/new.ts";
+import { stageKey, verdictKey, writeDurableStageState } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -863,6 +863,117 @@ export function statusStageFor(id: string): string | null {
   return stage ? stage.statusStage : null;
 }
 
+/**
+ * ResolvedRetrigger is where a retrigger's cascade starts.
+ *
+ * The four answers are distinct on purpose. "none" is no retrigger
+ * at all, and "unknown" is a retrigger that names a stage this
+ * runner does not have. Collapsing the second into the first is how a
+ * typo ended up posting the duplicate-detection abort: the run read
+ * the request as "no retrigger", found the prior pod's state, and
+ * refused to review.
+ */
+export type ResolvedRetrigger =
+  | { kind: "none" }
+  | { kind: "unknown"; field: "stage" | "scope"; name: string }
+  | { kind: "macro"; macro: string }
+  | { kind: "sub"; macro: string; sub: string };
+
+/**
+ * macroCascadeStage is the macro stage a resolved retrigger cascades
+ * from, or undefined when there is no retrigger.
+ */
+export function macroCascadeStage(
+  retrigger: Exclude<ResolvedRetrigger, { kind: "unknown" }>,
+): string | undefined {
+  return retrigger.kind === "none" ? undefined : retrigger.macro;
+}
+
+/**
+ * failOnUnknownRetrigger records that the run failed because the
+ * request named a stage this runner does not have.
+ *
+ * Both paths — the macro walk and the sub-workflow — fail the same
+ * way and say the same thing. The wording is the contract: it names
+ * the field that was wrong and the name that was not known.
+ */
+async function failOnUnknownRetrigger(
+  retrigger: { field: "stage" | "scope"; name: string },
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  const reason =
+    retrigger.field === "scope"
+      ? `the retrigger names a scope this runner does not know: ${retrigger.name}`
+      : `the retrigger names a stage this runner does not know: ${retrigger.name}`;
+  deps.errlog("retrigger", reason, { field: retrigger.field, name: retrigger.name });
+  state.failureReason = reason;
+  state.parseFailed = true;
+  await deps.postStatus("failed", reason);
+  void ctx;
+}
+
+/**
+ * subStagesFor returns the sub-stages a macro stage hosts.
+ *
+ * An empty list is the answer for a macro stage with no sub-workflow
+ * and for a scope that is not a macro stage at all: both mean "no
+ * sub-stage of this name lives here".
+ *
+ * The only sub-workflow today is the one inside "sniff". The lookup
+ * is a function so a second sub-workflow has one place to say which
+ * list it owns — a name from the wrong scope has to read as unknown,
+ * not as a stage in a list it does not belong to.
+ */
+export function subStagesFor(scope: string): readonly Stage[] {
+  // An empty list is the answer for a scope that hosts no
+  // sub-workflow and for a scope that is not a macro stage at all:
+  // both mean "no sub-stage of this name lives here".
+  //
+  // The map is the one place that says which macro stage hosts
+  // which sub-stages. The resolver reads it, and the macro stage
+  // that runs the sub-workflow runs the list it names, so the two
+  // cannot disagree about which sub-stage lives where.
+  return SUB_STAGE_HOSTS[scope] ?? [];
+}
+
+/**
+ * resolveRetrigger works out where a retrigger's cascade starts.
+ *
+ * A retrigger that names a macro stage cascades from that stage. A
+ * retrigger that names a sub-stage cascades from the macro stage that
+ * hosts it, so the sub-workflow runs again and does its own cascade
+ * inside.
+ *
+ * The request is resolved as a whole. A scope the runner does not
+ * know, or a stage name that is not in the scope's own list, is
+ * "unknown": the runner owns the stage vocabulary, and a name it does
+ * not recognize must not move the cascade.
+ */
+export function resolveRetrigger(ctx: Ctx): ResolvedRetrigger {
+  const stage = ctx.retriggerStage;
+  if (!stage) return { kind: "none" };
+  const scope = ctx.retriggerScope ?? "";
+  if (!scope) {
+    // A macro-stage retrigger.
+    if (!STAGES.some((s) => s.id === stage)) {
+      return { kind: "unknown", field: "stage", name: stage };
+    }
+    return { kind: "macro", macro: stage };
+  }
+  // A sub-stage retrigger: the host macro stage has to exist, and
+  // the sub-stage has to be one of the sub-stages that host owns.
+  if (!STAGES.some((s) => s.id === scope)) {
+    return { kind: "unknown", field: "scope", name: scope };
+  }
+  const subStages = subStagesFor(scope);
+  if (!subStages.some((s) => s.id === stage)) {
+    return { kind: "unknown", field: "stage", name: stage };
+  }
+  return { kind: "sub", macro: scope, sub: stage };
+}
+
 // --- status-comment checklist --------------------------------------------
 
 // checklistUpdatesForStage translates a completed stage (onPass
@@ -1070,6 +1181,10 @@ function updateChecklistForStage(
 
 type WalkStagesConfig = {
   skipList?: () => Promise<string[]>;
+  // The stages a PRIOR pod passed. A stage in this list is the
+  // duplicate-detection signal: the macro walk stops on it unless a
+  // retrigger asked the walk to continue.
+  inheritedList?: () => string[];
   onSkip?: (
     stage: Stage,
     passed: string[],
@@ -1081,9 +1196,60 @@ type WalkStagesConfig = {
     err?: unknown,
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
+  // BOOP-373: the macro scope the attempt count is keyed by. Empty
+  // for a macro stage, the macro stage's id for a sub-stage. It is
+  // required: a caller that omitted it would book a sub-stage's
+  // attempts under the bare macro id, with no signal that it did.
+  macroScope: string;
+  // BOOP-368 / BOOP-369: the retrigger. The stage the cascade starts
+  // at. Every stage from that one onward runs, even the ones that
+  // passed before. Undefined means no retrigger: the walk keeps the
+  // behavior it had.
+  cascadeFrom?: string;
+  // BOOP-368: a macro stage a prior pod passed is re-run when the
+  // retrigger is in flight, because a pod that starts fresh has to
+  // rebuild the token, the clone, and the review. The sub-workflow
+  // does the opposite: its stages are enrichment, and re-running
+  // them would pay for the walkthrough again.
+  rebuildInherited?: boolean;
 };
 
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
+
+/**
+ * SUB_STAGE_HOSTS says which macro stage hosts which sub-stages.
+ *
+ * The resolver that reads a retrigger's stage name needs this, and
+ * so does the macro stage that runs the sub-workflow. One map, so
+ * a second sub-workflow has one place to register.
+ */
+const SUB_STAGE_HOSTS: Record<string, readonly Stage[]> = {
+  sniff: REVIEW_SUB_STAGES,
+};
+
+/**
+ * UNSCOPED is the scope a sub-stage's attempts are booked under when
+ * the sub-workflow ran without its host.
+ *
+ * It is a named value rather than the empty string, because the empty
+ * string is the macro stage's scope: booking a sub-stage's attempts
+ * under the bare stage id would collide with a macro stage's own
+ * count.
+ */
+const UNSCOPED = "unscoped";
+
+/**
+ * PIPELINE_PREREQUISITES are the macro stages whose output the rest
+ * of the pipeline needs: the installation token, the clone, and the
+ * review.
+ *
+ * A stage a prior pod passed left its output in that pod's memory, so
+ * a pod that starts fresh has to rebuild it. The retrigger cascade
+ * therefore re-runs these three even when a retrigger put them
+ * before the cascade point — a pod without them cannot post a
+ * summary, whatever the operator asked for.
+ */
+const PIPELINE_PREREQUISITES = new Set(["handshake", "fetch", "sniff"]);
 
 async function walkStages(
   stages: readonly Stage[],
@@ -1091,18 +1257,53 @@ async function walkStages(
   deps: Deps,
   overrides: Overrides,
   state: State,
-  config: WalkStagesConfig = {},
+  config: WalkStagesConfig,
 ): Promise<WalkResult> {
   const {
     skipList = async () => [],
+    inheritedList = () => [],
     onSkip = () => ({ aborted: false }),
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
+    macroScope,
+    cascadeFrom,
+    rebuildInherited = false,
   } = config;
+  // BOOP-368 / BOOP-369: where the cascade starts. An explicit
+  // retrigger names the stage; a retrigger that names a stage this
+  // list does not have starts nowhere, and the walk behaves as if no
+  // retrigger had been asked for.
+  const cascadeIndex =
+    cascadeFrom === undefined ? -1 : stages.findIndex((s) => s.id === cascadeFrom);
+  const cascadeActive = cascadeIndex >= 0;
+  let index = 0;
   for (const stage of stages) {
+    const i = index++;
     const passed = await skipList();
-    if (passed.includes(stage.id)) {
+    const inherited = inheritedList().includes(stage.id);
+    // A stage inside the cascade always runs. A stage before it is
+    // skipped when it already passed.
+    const inCascade = cascadeActive && i >= cascadeIndex;
+    // A stage a prior pod passed left its output in that pod's
+    // memory. A fresh pod has to rebuild it, so the stages the rest
+    // of the pipeline needs run again even when a retrigger put them
+    // before the cascade point.
+    const rebuild =
+      rebuildInherited || (cascadeActive && PIPELINE_PREREQUISITES.has(stage.id));
+    if (inherited && !inCascade && !rebuild) {
+      // A prior pod passed this stage and the walk is not re-running
+      // it. The macro walk stops here — that is the duplicate
+      // detection — and the sub-workflow skips it silently.
+      const result = await onSkip(stage, passed);
+      if (result && result.aborted) {
+        return { aborted: true, reason: result.reason };
+      }
+      continue;
+    }
+    if (!inCascade && !inherited && passed.includes(stage.id)) {
+      // This pod already ran the stage and the cascade has not
+      // reached it: skip it.
       const result = await onSkip(stage, passed);
       if (result && result.aborted) {
         return { aborted: true, reason: result.reason };
@@ -1110,16 +1311,23 @@ async function walkStages(
       continue;
     }
     await onStart(stage);
+    // The run's parseFailed flag is sticky: it stays set for the rest
+    // of the run. The stage's own outcome is whether THIS stage
+    // failed, so the flag is sampled before and after the stage.
+    const failedBefore = state.parseFailed === true;
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(stage, ctx, deps, overrides, state);
+      await withRetry(stage, ctx, deps, overrides, state, macroScope);
     } catch (err) {
       stageOk = false;
       stageErr = err;
       throw err;
     } finally {
-      await onEnd(stage, stageOk, stageErr);
+      // "This stage turned the flag on" — not a snapshot of the
+      // flag, which stays on for the rest of the run.
+      const newlyFailed = state.parseFailed === true && !failedBefore;
+      await onEnd(stage, stageOk && !newlyFailed, stageErr);
     }
     if (state.parseFailed) return { parseFailed: true };
     await onPass(stage);
@@ -1148,9 +1356,42 @@ export async function runStages(
   // timing.json (materialized from this array by the
   // artifact writer) gives a per-stage wall-time breakdown.
   state.stageTiming = [];
+  // BOOP-372: a macro stage's scope is empty — the scope is what
+  // tells a sub-stage apart from a macro stage, and a macro stage
+  // has no host. A sub-stage's scope names the macro stage it lives
+  // in.
+  const stageScope = "";
+  // BOOP-368 / BOOP-369: the retrigger. A retrigger that names a
+  // macro stage cascades from that stage; a retrigger that names a
+  // sub-stage cascades from the macro stage that hosts it, so the
+  // sub-workflow runs again and does its own cascade inside.
+  const retrigger = resolveRetrigger(ctx);
+  if (retrigger.kind === "unknown") {
+    // The request names a stage this runner does not have. The run
+    // says so instead of reading the request as "no retrigger" and
+    // then refusing to review because a prior pod passed a stage.
+    await failOnUnknownRetrigger(retrigger, ctx, deps, state);
+    return state;
+  }
+  const macroCascadeFrom = macroCascadeStage(retrigger);
   await walkStages(STAGES, ctx, deps, overrides, state, {
+    // BOOP-373: a macro stage's attempt count is keyed by its own
+    // id; the scope is empty.
+    macroScope: "",
     skipList: async () => state.passed || [],
+    inheritedList: () => state.inheritedPassed || [],
+    cascadeFrom: macroCascadeFrom,
     onSkip: async (stage, passed) => {
+      if (macroCascadeFrom !== undefined) {
+        // A retrigger is in flight. The stages before the retrigger
+        // point keep their passed state and the walk continues to
+        // the retrigger point.
+        deps.log("resume", `macro stage ${stage.id} already passed; skipping`, {
+          stage: stage.id,
+          passed,
+        });
+        return { aborted: false };
+      }
       const reason = `another pod already passed [${passed.join(", ")}]; refusing to duplicate the review`;
       deps.errlog("abort", reason, {
         stage: stage.id,
@@ -1162,6 +1403,12 @@ export async function runStages(
       return { aborted: true, reason };
     },
     onStart: (stage) => {
+      // BOOP-372: the artifacts captured from here on belong to
+      // this stage, and the post carries the same scope. One post:
+      // the stage row is fire-and-forget, and two writes to the
+      // same endpoint per stage is a cost with no reader.
+      deps.artifacts?.setStage(stage.id, stageScope);
+      void postStage(stage.id, ctx, deps, { status: "running", scope: stageScope });
       state.stageTiming?.push({
         stage: stage.id,
         startedAt: new Date().toISOString(),
@@ -1174,9 +1421,13 @@ export async function runStages(
       // timeout * N stages on the critical path of every review;
       // dropping the promise keeps the waterfall non-blocking. The
       // dashboard helper absorbs its own errors (O2 on PR #198).
-      void postStage(stage.id, ctx, deps);
     },
     onEnd: (stage, ok, err) => {
+      // BOOP-372: the stage is over, so the artifacts captured from
+      // here on belong to the run, not to this stage. The summary,
+      // the run log, and the telemetry batch are uploaded after the
+      // walk, and they are run-level artifacts.
+      deps.artifacts?.setStage(null);
       const endedAt = new Date().toISOString();
       const last = state.stageTiming?.[state.stageTiming.length - 1];
       if (last && last.stage === stage.id && last.endedAt === null) {
@@ -1197,7 +1448,20 @@ export async function runStages(
           ...(err ? { error: String(err instanceof Error ? err.message : err) } : {}),
         });
       }
-      void postStage(stage.id, ctx, deps, { ended: true });
+      // BOOP-372: the stage's outcome is part of the row, so the
+      // consoles can show what happened without reading the logs.
+      // The walk hands over the stage's own outcome: a stage whose
+      // gate rejected the result never ran, and the row must not
+      // say it passed.
+      void postStage(stage.id, ctx, deps, {
+        ended: true,
+        status: ok ? "passed" : "failed",
+        scope: stageScope,
+        // BOOP-373: the budget the stage spent. The column is
+        // there to be read, and the count is what the console
+        // draws as the stage's tries.
+        attempts: state.stageAttempts?.[stageKey(stageScope, stage.id)] ?? 0,
+      });
     },
     onPass: async (stage) => {
       state.passed = state.passed || [];
@@ -1224,12 +1488,85 @@ export async function runSubWorkflow(
   state: State,
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
+  const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
+  if (!macroId) {
+    // The sub-workflow ran without its host. The attempts of these
+    // sub-stages land under the unscoped marker, where the next pod
+    // — which has the host — will not look, so their budget does
+    // not survive. Only the sniff stage runs a sub-workflow and it
+    // always sets the host, so this is a guard on the invariant,
+    // not a branch the pipeline takes.
+    deps.errlog("workflow", "the sub-workflow ran without a host stage; its attempt budget will not survive", {});
+  }
+  // BOOP-369: a retrigger that names a sub-stage cascades from that
+  // sub-stage. A retrigger that names a macro stage leaves the
+  // sub-workflow's own skip alone: the macro stage re-runs, and the
+  // sub-stages it skipped stay skipped.
+  // The retrigger is resolved once: the cascade starts at the macro
+  // stage it names, and the sub-stage it names cascades inside that
+  // macro stage.
+  const retrigger = resolveRetrigger(ctx);
+  if (retrigger.kind === "unknown") {
+    // The same failure as on the macro path: a request that names a
+    // stage this runner does not have is not a resume.
+    await failOnUnknownRetrigger(retrigger, ctx, deps, state);
+    return;
+  }
+  const subCascadeFrom =
+    retrigger.kind === "sub" && retrigger.macro === macroId ? retrigger.sub : undefined;
+  // The macro cascade is what tells the sub-workflow that the review
+  // is being rebuilt from scratch rather than resumed.
+  const macroCascadeFrom = macroCascadeStage(retrigger);
   await walkStages(stages, ctx, deps, overrides, state, {
+    // BOOP-373: a sub-stage's attempt count is keyed by the macro
+    // stage it lives in, the same key the durable state uses. A
+    // missing host is logged above and keys under the unscoped
+    // marker.
+    macroScope: macroId ?? UNSCOPED,
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
         return [];
       }
       return state.sub[macroId] as string[];
+    },
+    inheritedList: () => (macroId ? state.inheritedSub?.[macroId] || [] : []),
+    cascadeFrom: subCascadeFrom,
+    // A macro-stage retrigger re-runs the whole sub-workflow, so the
+    // review is rebuilt from scratch. A sub-stage retrigger keeps
+    // the sub-stages before it skipped: the cascade's scope is
+    // accurate, and the stages before it are enrichment.
+    rebuildInherited: subCascadeFrom === undefined && macroCascadeFrom !== undefined,
+    onStart: (stage) => {
+      // BOOP-372: a sub-stage's artifacts belong to that sub-stage,
+      // inside the macro stage that hosts it. The sub-stage also
+      // gets its own row, with the macro stage as its scope, so the
+      // console can draw the sub-stages under the stage that hosts
+      // them.
+      // The artifacts carry the scope the row carries: the host, or
+      // the unscoped marker when the sub-workflow has none. A row
+      // that says "unscoped" and artifacts that say "" would leave
+      // the timeline with no artifacts for the row.
+      deps.artifacts?.setStage(stage.id, macroId ?? UNSCOPED);
+      // The scope the row carries is the scope the budget is keyed
+      // under, so the next pod re-keys the count the same way. A
+      // sub-workflow without its host books under the unscoped
+      // marker, and the row has to say so.
+      void postStage(stage.id, ctx, deps, { status: "running", scope: macroId ?? UNSCOPED });
+    },
+    onEnd: (stage, ok) => {
+      // The sub-stage is over, but the macro stage that hosts it is
+      // still running: anything it captures from here on belongs to
+      // it, not to the run.
+      deps.artifacts?.setStage(macroId ?? null, "");
+      void postStage(stage.id, ctx, deps, {
+        ended: true,
+        status: ok ? "passed" : "failed",
+        scope: macroId ?? UNSCOPED,
+        // BOOP-373: the budget the stage spent, keyed the same
+        // way the durable state keys it — the walk's macro scope,
+        // which is the host or the unscoped marker.
+        attempts: state.stageAttempts?.[stageKey(macroId ?? UNSCOPED, stage.id)] ?? 0,
+      });
     },
     onSkip: (stage, sub) => {
       deps.log("resume", `sub-stage ${stage.id} already passed; skipping`, {
@@ -1261,6 +1598,13 @@ async function withRetry(
   deps: Deps,
   overrides: Overrides,
   state: State,
+  // BOOP-373: the macro scope the attempt count is keyed by. It is
+  // threaded in rather than read off a marker, so the key and the
+  // scope cannot disagree. A sub-workflow that runs without its host
+  // passes the unscoped marker, and its counts land under the
+  // unscoped scope — the run logs that, because the next pod looks
+  // under the host's key.
+  macroScope: string,
 ): Promise<void> {
   const maxAttempts =
     typeof deps.stageMaxAttempts === "number"
@@ -1277,13 +1621,36 @@ async function withRetry(
   const sleep = deps.sleep || defaultSleep;
 
   const attempts = stage.retryable ? maxAttempts : 1;
+  // BOOP-373: the retry budget is durable. The count of the attempts
+  // a stage already spent travels with the durable state, so a pod
+  // death between two attempts does not hand the stage a fresh
+  // budget: the next pod picks the budget up where the last one left
+  // it.
+  const key = stageKey(macroScope, stage.id);
+  const spent = state.stageAttempts?.[key] ?? 0;
+  if (spent >= attempts) {
+    // The stage already spent its whole budget. It fails closed
+    // without retrying again — a stage that keeps retrying forever
+    // is the "full workflow failure" the budget exists to prevent.
+    const reason = `${stage.id} already spent its retry budget (${spent} of ${attempts} attempts)`;
+    deps.errlog("budget", reason, { stage: stage.id, spent, max: attempts });
+    // The run still ends the way a gate failure ends it, but the
+    // log line says which of the two it was: anyone grepping the
+    // "gate" channel must not pick up a budget exhaustion.
+    await onStageFailure(stage.id, reason, state, deps, "budget");
+    return;
+  }
   let lastGateReason: string | null = null;
   let lastRunError: unknown = null;
 
-  for (let attempt = 1; attempt <= attempts; attempt++) {
+  for (let attempt = spent + 1; attempt <= attempts; attempt++) {
     const pre = await stage.gate(state, ctx, deps);
     if (!pre.ok) {
       lastGateReason = pre.reason;
+      // The attempt is spent whether it failed at the gate or in the
+      // run. The count is written before the retry so a pod that
+      // dies in the backoff comes back with the budget it had.
+      await spendAttempt(stage, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} gate failed, retrying`, {
           attempt,
@@ -1293,7 +1660,7 @@ async function withRetry(
         await sleep(backoff(attempt, baseMs, capMs));
         continue;
       }
-      await onGateFailure(stage.id, pre.reason, state, deps);
+      await onStageFailure(stage.id, pre.reason, state, deps, "gate");
       return;
     }
     try {
@@ -1305,6 +1672,7 @@ async function withRetry(
       if (nonRetryable) {
         throw err;
       }
+      await spendAttempt(stage, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} run threw, retrying`, {
           attempt,
@@ -1320,8 +1688,44 @@ async function withRetry(
 
   if (lastRunError) throw lastRunError;
   if (lastGateReason) {
-    await onGateFailure(stage.id, lastGateReason, state, deps);
+    await onStageFailure(stage.id, lastGateReason, state, deps, "gate");
   }
+}
+
+/**
+ * spendAttempt records that a stage used one of its attempts, and
+ * writes the count to the durable store.
+ *
+ * The write is what makes the budget durable: a pod that dies after
+ * this call comes back with the count already spent, so the retry
+ * continues from where it stopped instead of starting over.
+ */
+async function spendAttempt(
+  stage: Stage,
+  key: string,
+  attempt: number,
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  state.stageAttempts = state.stageAttempts || {};
+  state.stageAttempts[key] = attempt;
+  // The wrapper owns what a failed write means: it sets the flag and
+  // logs the fact, so both writers of the durable state behave the
+  // same way.
+  const write = await writeDurableStageState(ctx, deps, {
+    passed: state.passed || [],
+    sub: state.sub || {},
+    stageAttempts: state.stageAttempts || {},
+  });
+  if (write.budgetNotPersisted) {
+    // The count is in this pod's memory and nowhere else. A pod
+    // that dies now hands the next one a fresh budget, so the
+    // degradation has to be on the record.
+    state.retryBudgetWriteFailed = true;
+  }
+  // "unconfigured" is not a failure: there is no store to write to,
+  // so nothing was lost and nothing reset.
 }
 
 function backoff(attempt: number, baseMs: number, capMs: number): number {
@@ -1329,8 +1733,21 @@ function backoff(attempt: number, baseMs: number, capMs: number): number {
   return Math.min(ms, capMs);
 }
 
-async function onGateFailure(stageId: string, reason: string, state: State, deps: Deps): Promise<void> {
-  deps.log("gate", `${stageId} gate failed`, { reason });
+// FAILURE_MESSAGES says what each failure was. A map, not a ternary:
+// a third source would be a compile error rather than a wrong line.
+const FAILURE_MESSAGES: Record<"gate" | "budget", string> = {
+  gate: "gate failed",
+  budget: "spent its retry budget",
+};
+
+async function onStageFailure(
+  stageId: string,
+  reason: string,
+  state: State,
+  deps: Deps,
+  source: "gate" | "budget",
+): Promise<void> {
+  deps.log(source, `${stageId} ${FAILURE_MESSAGES[source]}`, { reason });
   await deps.postStatus("failed", reason);
   state.parseFailed = true;
   state.failureReason = reason;
@@ -1683,7 +2100,9 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   state._subWorkflowOf = "sniff";
   try {
-    await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides, state);
+    // The sub-stages this stage hosts, from the same lookup the
+    // retrigger resolver reads.
+    await runSubWorkflow(subStagesFor("sniff"), ctx, deps, overrides, state);
   } finally {
     delete state._subWorkflowOf;
   }

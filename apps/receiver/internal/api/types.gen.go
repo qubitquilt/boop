@@ -120,6 +120,15 @@ const (
 	ReviewFeedbackCategoryWrong    ReviewFeedbackCategory = "wrong"
 )
 
+// Defines values for RunStageStatus.
+const (
+	RunStageStatusFailed   RunStageStatus = "failed"
+	RunStageStatusPassed   RunStageStatus = "passed"
+	RunStageStatusRetrying RunStageStatus = "retrying"
+	RunStageStatusRunning  RunStageStatus = "running"
+	RunStageStatusUnknown  RunStageStatus = "unknown"
+)
+
 // Defines values for RunStatsReviewDepth.
 const (
 	Apex RunStatsReviewDepth = "apex"
@@ -221,11 +230,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	Failed   TrackedPRReviewStatus = "failed"
-	InFlight TrackedPRReviewStatus = "in_flight"
-	None     TrackedPRReviewStatus = "none"
-	Reviewed TrackedPRReviewStatus = "reviewed"
-	Skipped  TrackedPRReviewStatus = "skipped"
+	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
+	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
+	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
+	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
+	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -405,11 +414,17 @@ type AdminRerunConflict struct {
 // AdminRerunConflictReason defines model for AdminRerunConflict.Reason.
 type AdminRerunConflictReason string
 
-// AdminRerunRequest The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it.
+// AdminRerunRequest The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. BOOP-368 / BOOP-369: the retrigger names the stage to run again. `stage` is the stage id and `scope` names the macro stage a sub-stage lives in (empty for a macro stage). A re-run with no stage resumes; a re-run with a stage re-runs that stage and every stage after it. The runner owns the stage vocabulary: a stage or a scope it does not know FAILS the run with that name in the reason, because reading the request as "no retrigger" would resume the run instead of saying what was wrong.
 type AdminRerunRequest struct {
 	// Confirm Must be true — defense against a CSRF or a stale tab.
 	Confirm bool   `json:"confirm"`
 	Reason  string `json:"reason"`
+
+	// Scope The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair. A scope without a stage names no stage, and the request is rejected.
+	Scope *string `json:"scope,omitempty"`
+
+	// Stage The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names the macro stage it lives in — `narrate` in `sniff`, for example. A stage or a scope the runner does not know fails the run.
+	Stage *string `json:"stage,omitempty"`
 }
 
 // AdminRerunResponse defines model for AdminRerunResponse.
@@ -743,7 +758,7 @@ type AdminTenantReposResponse struct {
 // AdminTenantReposResponseReposOnboardingState defines model for AdminTenantReposResponse.Repos.OnboardingState.
 type AdminTenantReposResponseReposOnboardingState string
 
-// Artifact One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only.
+// Artifact One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact).
 type Artifact struct {
 	CreatedAt time.Time    `json:"created_at"`
 	Id        int64        `json:"id"`
@@ -752,7 +767,10 @@ type Artifact struct {
 	S3Key     string       `json:"s3_key"`
 	Sha256    string       `json:"sha256"`
 	SizeBytes int64        `json:"size_bytes"`
-	Uploaded  bool         `json:"uploaded"`
+
+	// Stage The stage that produced the artifact; empty for a run-level artifact.
+	Stage    *string `json:"stage,omitempty"`
+	Uploaded bool    `json:"uploaded"`
 }
 
 // ArtifactDownload defines model for ArtifactDownload.
@@ -765,7 +783,7 @@ type ArtifactDownload struct {
 // ArtifactKind defines model for ArtifactKind.
 type ArtifactKind string
 
-// ArtifactMeta defines model for ArtifactMeta.
+// ArtifactMeta One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact).
 type ArtifactMeta struct {
 	CreatedAt time.Time    `json:"created_at"`
 	Id        int          `json:"id"`
@@ -774,7 +792,10 @@ type ArtifactMeta struct {
 	S3Key     string       `json:"s3_key"`
 	Sha256    string       `json:"sha256"`
 	SizeBytes int          `json:"size_bytes"`
-	Uploaded  bool         `json:"uploaded"`
+
+	// Stage The stage that produced the artifact; empty for a run-level artifact.
+	Stage    *string `json:"stage,omitempty"`
+	Uploaded bool    `json:"uploaded"`
 }
 
 // AuditTargetType The action namespace — the action's first dotted segment.
@@ -1233,18 +1254,29 @@ type ReviewFeedback struct {
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
 
-// RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall).
+// RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent.
 type RunStage struct {
+	// Attempts The retry budget the stage has spent.
+	Attempts   *int       `json:"attempts,omitempty"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	Id         int64      `json:"id"`
 
 	// Meta Opaque JSON blob from the runner; passed through verbatim.
-	Meta      *string   `json:"meta,omitempty"`
-	RunId     string    `json:"run_id"`
+	Meta  *string `json:"meta,omitempty"`
+	RunId string  `json:"run_id"`
+
+	// Scope The macro stage a sub-stage lives in; empty for a macro stage.
+	Scope     *string   `json:"scope,omitempty"`
 	Stage     string    `json:"stage"`
 	StartedAt time.Time `json:"started_at"`
+
+	// Status A stage's outcome. "unknown" means the runner has not reported one.
+	Status *RunStageStatus `json:"status,omitempty"`
 }
+
+// RunStageStatus A stage's outcome. "unknown" means the runner has not reported one.
+type RunStageStatus string
 
 // RunStats One run's analysis-conditions row (BOOP-134), the
 // `stats` member of the run-detail response. Nullable
@@ -1649,11 +1681,30 @@ type TenantRun struct {
 	Reason       *string    `json:"reason,omitempty"`
 	Repo         string     `json:"repo"`
 	ReviewNumber int        `json:"review_number"`
-	StartedAt    time.Time  `json:"started_at"`
-	Status       RunStatus  `json:"status"`
-	StepCount    int        `json:"step_count"`
-	TenantId     *string    `json:"tenant_id,omitempty"`
-	TotalTokens  int        `json:"total_tokens"`
+
+	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
+	Stages      *[]TenantRunStage `json:"stages,omitempty"`
+	StartedAt   time.Time         `json:"started_at"`
+	Status      RunStatus         `json:"status"`
+	StepCount   int               `json:"step_count"`
+	TenantId    *string           `json:"tenant_id,omitempty"`
+	TotalTokens int               `json:"total_tokens"`
+}
+
+// TenantRunStage One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads.
+type TenantRunStage struct {
+	// Attempts The retry budget the stage spent. Zero is a real answer — the stage did not retry — so the field is always present.
+	Attempts   int        `json:"attempts"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// Scope The macro stage a sub-stage lives in; empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide.
+	Scope     *string   `json:"scope,omitempty"`
+	Stage     string    `json:"stage"`
+	StartedAt time.Time `json:"started_at"`
+
+	// Status A stage's outcome. "unknown" means the runner has not reported one.
+	Status RunStageStatus `json:"status"`
 }
 
 // TenantRunTelemetryResponse The run's aggregate telemetry (the telemetry store

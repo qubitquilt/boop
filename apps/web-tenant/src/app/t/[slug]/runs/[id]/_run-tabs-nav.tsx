@@ -9,6 +9,8 @@ import { Tabs } from "@boop/ui";
 
 const TABS = [
   { key: "summary", label: "Summary" },
+  // BOOP-375: the stage list, the same one the admin console draws.
+  { key: "stages", label: "Stages" },
   { key: "findings", label: "Findings" },
   { key: "telemetry", label: "Telemetry" },
   { key: "artifacts", label: "Artifacts" },

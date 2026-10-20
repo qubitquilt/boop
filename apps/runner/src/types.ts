@@ -77,6 +77,12 @@ export type Ctx = {
   openrouterKeyPath: string;
   statusCommentId: number | null;
   reactionCommentId: number | null;
+  // BOOP-368 / BOOP-369: the retrigger. RetriggerStage is the
+  // stage to run again; RetriggerScope is empty for a macro stage
+  // and names the macro stage for a sub-stage. Both null means
+  // "resume": the run continues from where the prior run stopped.
+  retriggerStage: string | null;
+  retriggerScope: string | null;
   reviewNumber: number;
   botLogin: string | null;
   triggeredBy: string | null;
@@ -474,7 +480,7 @@ export type Deps = {
     stageName: string,
     ctx: Ctx,
     deps: Deps,
-    opts?: { ended?: boolean; meta?: Record<string, unknown> },
+    opts?: PostStageOpts,
   ) => void | Promise<void>;
   // Per-read retry overrides for the SKILL / lens loaders.
   // The default values live in prompt.ts; tests inject lower
@@ -849,6 +855,24 @@ export type State = {
   // travels with the state instead of living in the pod.
   stageAttempts?: Record<string, number>;
 
+  // BOOP-373: the durable store could not be read, so the runner
+  // does not know what a stage has already spent and every stage
+  // starts with a fresh budget. The flag is how an operator tells a
+  // budget that held from a budget that reset.
+  retryBudgetDegraded?: boolean;
+
+  // BOOP-373: a budget write did not land. This pod still holds
+  // the count; the budget only resets if the pod dies. The summary
+  // carries it apart from the unreadable store's flag.
+  retryBudgetWriteFailed?: boolean;
+  // BOOP-368 / BOOP-369: the stages a PRIOR pod passed, as opposed
+  // to the ones this pod passed. The distinction is what the
+  // retrigger cascade turns on: a stage a prior pod passed left its
+  // output in that pod's memory, so a fresh pod has to rebuild it,
+  // while a stage this pod passed is still there.
+  inheritedPassed?: string[];
+  inheritedSub?: Record<string, string[]>;
+
   // BOOP-371: the verdict each stage's completion got. The gate's
   // answer is the default ("complete"); the decisions API can record
   // a different one when its switch is on.
@@ -943,7 +967,12 @@ export type Overrides = {
     deps: Deps,
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   cleanupPriorReview?: (token: string, ctx: Ctx, deps: Deps) => Promise<CleanupResult>;
-  postStage?: (stageName: string, ctx: Ctx, deps: Deps, opts?: { ended?: boolean; meta?: Record<string, unknown> }) => void;
+  postStage?: (
+    stageName: string,
+    ctx: Ctx,
+    deps: Deps,
+    opts?: PostStageOpts,
+  ) => void;
   // STE polisher loop override. Tests inject a canned
   // runSteLint that returns a fixed Review + telemetry so
   // they can drive the workflow's ste-lint-polisher sub-stage
@@ -999,6 +1028,26 @@ export type Overrides = {
  * (docs/workflow-contract.md, clause C8).
  */
 export type StageFailureMode = "closed" | "forward";
+
+/**
+ * PostStageOpts is what a stage POST carries.
+ *
+ * The scope is empty for a macro stage and names the macro stage a
+ * sub-stage lives in. The status is the stage's outcome, and the
+ * attempts are the retry budget it spent.
+ */
+export type PostStageOpts = {
+  ended?: boolean;
+  meta?: Record<string, unknown>;
+  scope?: string;
+  // The outcome vocabulary. The spec names it `RunStageStatus`
+  // (apps/api/openapi.yaml) and the receiver enforces it; the
+  // runner does not depend on the generated client, so the union is
+  // spelled here and a new outcome is a compile error in the runner
+  // and a 400 from the receiver.
+  status?: "unknown" | "running" | "passed" | "failed" | "retrying";
+  attempts?: number;
+};
 
 /**
  * Stage<Id>: the macro + sub contract. Each stage is a data
@@ -1227,6 +1276,12 @@ export type Telemetry = {
 
 export type LensTelemetry = {
   lens: string;
+  /**
+   * BOOP-372: the stage the row belongs to. Empty means the run as
+   * a whole. The row grain is (run, lens, stage) on the receiver,
+   * so the spend can be read per stage and not only per run.
+   */
+  stage?: string;
   model: string;
   provider: string;
   inputTokens: number;

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -90,7 +92,7 @@ func TestCreateRerunJob_PersistsLineage(t *testing.T) {
 	prior := seedTestRun(t, h, store.StatusFailed)
 
 	ctx := context.Background()
-	newID, err := h.CreateRerunJob(ctx, prior, "exception dock requeue")
+	newID, err := h.CreateRerunJob(ctx, prior, "exception dock requeue", RerunTarget{})
 	if err != nil {
 		t.Fatalf("CreateRerunJob: %v", err)
 	}
@@ -133,7 +135,7 @@ func TestCreateRerunJob_CreatesK8sJob(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	prior := seedTestRun(t, h, store.StatusFailed)
 
-	newID, err := h.CreateRerunJob(context.Background(), prior, "test rerun")
+	newID, err := h.CreateRerunJob(context.Background(), prior, "test rerun", RerunTarget{})
 	if err != nil {
 		t.Fatalf("CreateRerunJob: %v", err)
 	}
@@ -231,21 +233,21 @@ func TestCreateRerunJob_NumberedAcrossCalls(t *testing.T) {
 	prior := seedTestRun(t, h, store.StatusFailed)
 	ctx := context.Background()
 
-	r1, err := h.CreateRerunJob(ctx, prior, "first")
+	r1, err := h.CreateRerunJob(ctx, prior, "first", RerunTarget{})
 	if err != nil {
 		t.Fatalf("r1: %v", err)
 	}
 	if r1 != "boop-a-b-1-aaaaaaa-r1" {
 		t.Errorf("r1 = %q, want boop-a-b-1-aaaaaaa-r1", r1)
 	}
-	r2, err := h.CreateRerunJob(ctx, prior, "second")
+	r2, err := h.CreateRerunJob(ctx, prior, "second", RerunTarget{})
 	if err != nil {
 		t.Fatalf("r2: %v", err)
 	}
 	if r2 != "boop-a-b-1-aaaaaaa-r2" {
 		t.Errorf("r2 = %q, want ...-r2", r2)
 	}
-	r3, err := h.CreateRerunJob(ctx, prior, "third")
+	r3, err := h.CreateRerunJob(ctx, prior, "third", RerunTarget{})
 	if err != nil {
 		t.Fatalf("r3: %v", err)
 	}
@@ -263,7 +265,7 @@ func TestCreateRerunJob_NonTerminalRejected(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	prior := seedTestRun(t, h, store.StatusRunning)
 
-	_, err := h.CreateRerunJob(context.Background(), prior, "stale tab")
+	_, err := h.CreateRerunJob(context.Background(), prior, "stale tab", RerunTarget{})
 	if err == nil {
 		t.Fatal("expected error for non-terminal prior")
 	}
@@ -608,7 +610,7 @@ func TestCreateRerunJob_ResolvesRepoOverride(t *testing.T) {
 	if _, err := h.store.UpsertRun(ctx, prior); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
-	newID, err := h.CreateRerunJob(ctx, prior, "test rerun")
+	newID, err := h.CreateRerunJob(ctx, prior, "test rerun", RerunTarget{})
 	if err != nil {
 		t.Fatalf("CreateRerunJob: %v", err)
 	}
@@ -620,5 +622,231 @@ func TestCreateRerunJob_ResolvesRepoOverride(t *testing.T) {
 		if env.Name == "BOOP_FEATURE_FLAGS_JSON" {
 			t.Fatalf("repo-off override emitted %s=%q; the rerun call site must resolve the override, not the tenant-wide row", env.Name, env.Value)
 		}
+	}
+}
+
+// jobByName returns the Job the handler created for a run id.
+func jobByName(t *testing.T, h *Handler, name string) *batchv1.Job {
+	t.Helper()
+	job, err := h.kube.BatchV1().Jobs("dev-tools").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job %s: %v", name, err)
+	}
+	return job
+}
+
+// assertJobEnv pins one env var on the Job's runner container.
+func assertJobEnv(t *testing.T, job *batchv1.Job, name, want string) {
+	t.Helper()
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == name {
+			if env.Value != want {
+				t.Errorf("%s = %q, want %q", name, env.Value, want)
+			}
+			return
+		}
+	}
+	t.Errorf("%s env var missing from Job", name)
+}
+
+// TestCreateRerunJob_Retrigger covers the BOOP-368 / BOOP-369
+// retrigger: the new run inherits the prior run's stage state, and
+// the Job carries the stage the operator asked to run again.
+//
+// The receiver does not know the runner's stage list, so the name
+// rides through untouched. The runner owns the vocabulary.
+func TestCreateRerunJob_Retrigger(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	prior := seedTestRun(t, h, store.StatusSucceeded)
+	ctx := context.Background()
+
+	// The prior run passed the handshake, the fetch, and the review.
+	for _, stage := range []string{"handshake", "fetch", "sniff"} {
+		if _, err := h.store.UpsertRunStageState(ctx, prior.ID, store.StageStateUpdate{
+			Stage:  stage,
+			Status: store.StageStatePassed,
+		}); err != nil {
+			t.Fatalf("seed stage state %s: %v", stage, err)
+		}
+	}
+
+	newID, err := h.CreateRerunJob(ctx, prior, "re-review please", RerunTarget{Stage: "sniff"})
+	if err != nil {
+		t.Fatalf("CreateRerunJob: %v", err)
+	}
+
+	// The new run inherited the prior run's stage state: the
+	// retrigger has a baseline to cascade from.
+	inherited, err := h.store.ListRunStageState(ctx, newID)
+	if err != nil {
+		t.Fatalf("list inherited state: %v", err)
+	}
+	if len(inherited) != 3 {
+		t.Fatalf("inherited rows = %d, want 3: %+v", len(inherited), inherited)
+	}
+	for _, row := range inherited {
+		if row.Status != store.StageStatePassed {
+			t.Errorf("inherited row %+v: status = %q, want %q", row, row.Status, store.StageStatePassed)
+		}
+	}
+
+	// The Job carries the retrigger target.
+	job := jobByName(t, h, newID)
+	assertJobEnv(t, job, "BOOP_RETRIGGER_STAGE", "sniff")
+	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "")
+}
+
+// TestCreateRerunJob_WithoutRetrigger carries no retrigger env: a
+// plain re-run keeps the behavior it had.
+func TestCreateRerunJob_WithoutRetrigger(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	prior := seedTestRun(t, h, store.StatusSucceeded)
+	ctx := context.Background()
+
+	newID, err := h.CreateRerunJob(ctx, prior, "plain requeue", RerunTarget{})
+	if err != nil {
+		t.Fatalf("CreateRerunJob: %v", err)
+	}
+	job := jobByName(t, h, newID)
+	assertJobEnv(t, job, "BOOP_RETRIGGER_STAGE", "")
+	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "")
+}
+
+// TestRerunPost_RetriggerStageAndScope pins the pair the runner's
+// resolver reads: a stage and the scope it lives in travel to the
+// Job as the two env vars, together. Half a pair is a request the
+// runner cannot resolve.
+func TestRerunPost_RetriggerStageAndScope(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	prior := seedTestRun(t, h, store.StatusSucceeded)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/admin/runs/{id}/rerun", h.AdminRerun)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	body, _ := json.Marshal(map[string]any{
+		"confirm": true,
+		"reason":  "re-run a sub-stage",
+		"stage":   "narrate",
+		"scope":   "sniff",
+	})
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/admin/runs/"+prior.ID+"/rerun", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", res.StatusCode)
+	}
+	var out rerunResponse
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	job := jobByName(t, h, out.NewRunID)
+	assertJobEnv(t, job, "BOOP_RETRIGGER_STAGE", "narrate")
+	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "sniff")
+}
+
+
+// A re-run with no stage is a fresh review. It must not carry the
+// prior run's passed list: the runner reads the new run's own state
+// on start, finds a stage a prior run passed, and refuses to review
+// — the re-run would post a failure instead of a review.
+func TestAdminRerun_WithoutAStageInheritsNothing(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusFailed)
+
+	// The prior run passed a stage.
+	if _, err := h.store.UpsertRunStageState(context.Background(), "boop-a-b-1-aaaaaaa", store.StageStateUpdate{
+		Stage: "handshake", Status: store.StageStatePassed, Attempts: intPtr(1),
+	}); err != nil {
+		t.Fatalf("seed stage state: %v", err)
+	}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"no stage","confirm":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerun(rr, req)
+	if rr.Code != 202 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	rows, err := h.store.ListRunStageState(context.Background(), "boop-a-b-1-aaaaaaa-r1")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("the new run inherited %d stage rows, want 0: a re-run with no stage is a fresh review", len(rows))
+	}
+}
+
+// A retrigger names the stage to run again, and the new run
+// inherits the prior run's passed list so the stages before the
+// retrigger point stay passed. The spent attempts are not inherited:
+// the budget is per stage and per run, so a stage that spent its
+// whole budget in the prior run runs again in this one.
+func TestAdminRerun_WithAStageInheritsThePassedListAndNoBudget(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusFailed)
+
+	if _, err := h.store.UpsertRunStageState(context.Background(), "boop-a-b-1-aaaaaaa", store.StageStateUpdate{
+		Stage: "handshake", Status: store.StageStatePassed, Attempts: intPtr(3),
+	}); err != nil {
+		t.Fatalf("seed stage state: %v", err)
+	}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"re-run the summary","confirm":true,"stage":"summary"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerun(rr, req)
+	if rr.Code != 202 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	rows, err := h.store.ListRunStageState(context.Background(), "boop-a-b-1-aaaaaaa-r1")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1 (the retrigger inherits the passed list)", len(rows))
+	}
+	if rows[0].Stage != "handshake" || rows[0].Status != store.StageStatePassed {
+		t.Errorf("row = %q/%q, want handshake/passed", rows[0].Stage, rows[0].Status)
+	}
+	if rows[0].Attempts != 0 {
+		t.Errorf("attempts = %d, want 0 (the budget is per stage and per run)", rows[0].Attempts)
+	}
+}
+
+// A scope names the host a sub-stage lives in. On its own it names
+// nothing, and a 200 would tell the operator their re-run was
+// narrowed when it was not.
+func TestAdminRerun_ScopeWithoutAStageIsRejected(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusFailed)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"scoped","confirm":true,"scope":"sniff"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerun(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s, want 400", rr.Code, rr.Body.String())
+	}
+	// The spec documents a 400 on both rerun operations as the
+	// param-error shape, and a generated client decodes that shape.
+	var pe struct {
+		Field   string `json:"field"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &pe); err != nil {
+		t.Fatalf("decode the param error: %v (body=%s)", err, rr.Body.String())
+	}
+	if pe.Field != "scope" {
+		t.Errorf("field = %q, want %q", pe.Field, "scope")
 	}
 }

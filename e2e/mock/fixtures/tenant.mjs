@@ -257,6 +257,66 @@ function tenantRunRow(status, { reason } = {}) {
     total_tokens: 6000,
     cost_usd: 0.42,
     step_count: 12,
+    // BOOP-375: the stages the tenant console draws. The same
+    // component the admin console uses renders them, so the fixture
+    // carries the same shape the receiver sends.
+    stages: [
+      {
+        id: 1,
+        run_id: "run-99",
+        scope: "",
+        stage: "handshake",
+        status: "passed",
+        attempts: 1,
+        started_at: "2026-09-01T12:00:00Z",
+        ended_at: "2026-09-01T12:00:05Z",
+        duration_ms: 5000,
+      },
+      {
+        id: 2,
+        run_id: "run-99",
+        scope: "",
+        stage: "fetch",
+        status: "passed",
+        attempts: 1,
+        started_at: "2026-09-01T12:00:05Z",
+        ended_at: "2026-09-01T12:00:20Z",
+        duration_ms: 15000,
+      },
+      {
+        id: 3,
+        run_id: "run-99",
+        scope: "",
+        stage: "sniff",
+        status: "passed",
+        attempts: 1,
+        started_at: "2026-09-01T12:00:20Z",
+        ended_at: "2026-09-01T12:04:30Z",
+        duration_ms: 250000,
+      },
+      {
+        id: 4,
+        run_id: "run-99",
+        scope: "sniff",
+        stage: "narrate",
+        status: "passed",
+        attempts: 1,
+        started_at: "2026-09-01T12:03:00Z",
+        ended_at: "2026-09-01T12:04:30Z",
+        duration_ms: 90000,
+      },
+      {
+        id: 5,
+        run_id: "run-99",
+        scope: "",
+        stage: "summary",
+        status: "passed",
+        attempts: 1,
+        started_at: "2026-09-01T12:04:30Z",
+        ended_at: "2026-09-01T12:04:50Z",
+        duration_ms: 20000,
+      },
+    ],
     ...(reason !== undefined ? { reason } : {}),
   };
 }
@@ -321,6 +381,10 @@ export const RUN_99_ARTIFACTS = {
       sha256: "abc123def4567890",
       uploaded: true,
       created_at: "2026-09-01T12:01:00Z",
+      // BOOP-375: the stage that produced it. The diff belongs to
+      // the fetch stage; an artifact with no stage belongs to the
+      // run as a whole.
+      stage: "fetch",
     },
   ],
 };

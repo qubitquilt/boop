@@ -212,3 +212,75 @@ func TestBOOP370_StageStateNeedsTheRunRow(t *testing.T) {
 		t.Errorf("err = %v, want a foreign key violation", err)
 	}
 }
+
+func TestBOOP368_CopyRunStageStateInheritsThePriorRunsRows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedStageStateRun(t, s, "boop-acme-boop-7-abc1234")
+	seedStageStateRun(t, s, "boop-acme-boop-7-def5678")
+
+	// The prior run's state: a macro stage and a sub-stage.
+	if _, err := s.UpsertRunStageState(ctx, "boop-acme-boop-7-abc1234", StageStateUpdate{
+		Stage: "handshake", Status: StageStatePassed, Attempts: intPtr(1),
+	}); err != nil {
+		t.Fatalf("seed macro stage: %v", err)
+	}
+	if _, err := s.UpsertRunStageState(ctx, "boop-acme-boop-7-abc1234", StageStateUpdate{
+		Scope: "sniff", Stage: "narrate", Status: StageStateRunning, Attempts: intPtr(2),
+	}); err != nil {
+		t.Fatalf("seed sub-stage: %v", err)
+	}
+
+	// The new run has a stale row of its own: the copy replaces the
+	// target's state, it does not merge into it.
+	if _, err := s.UpsertRunStageState(ctx, "boop-acme-boop-7-def5678", StageStateUpdate{
+		Stage: "stale", Status: StageStateRunning, Attempts: intPtr(9),
+	}); err != nil {
+		t.Fatalf("seed stale row: %v", err)
+	}
+
+	copied, err := s.CopyRunStageState(ctx, "boop-acme-boop-7-abc1234", "boop-acme-boop-7-def5678")
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	if copied != 2 {
+		t.Errorf("copied = %d, want 2", copied)
+	}
+
+	rows, err := s.ListRunStageState(ctx, "boop-acme-boop-7-def5678")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2 (the stale row is replaced, not merged)", len(rows))
+	}
+	byKey := map[string]RunStageState{}
+	for _, row := range rows {
+		byKey[row.Scope+"/"+row.Stage] = row
+	}
+	macro, ok := byKey["/handshake"]
+	if !ok {
+		t.Fatalf("the macro stage was not inherited: %+v", rows)
+	}
+	// The status comes across; the attempt count does not. The budget
+	// is per stage and per run (the contract, clause C5), so the new
+	// run starts with a fresh budget: a stage that spent its whole
+	// budget in the prior run runs again in this one.
+	if macro.Status != StageStatePassed || macro.Attempts != 0 {
+		t.Errorf("macro stage = %q/%d, want %q/0", macro.Status, macro.Attempts, StageStatePassed)
+	}
+	sub, ok := byKey["sniff/narrate"]
+	if !ok {
+		t.Fatalf("the sub-stage was not inherited: %+v", rows)
+	}
+	if sub.Status != StageStateRunning || sub.Attempts != 0 {
+		t.Errorf("sub-stage = %q/%d, want %q/0", sub.Status, sub.Attempts, StageStateRunning)
+	}
+	if _, ok := byKey["/stale"]; ok {
+		t.Errorf("the stale row survived the copy: %+v", rows)
+	}
+}
+
+// intPtr is the attempt count a write carries. The store's count is
+// an int.
+func intPtr(v int) *int { return &v }

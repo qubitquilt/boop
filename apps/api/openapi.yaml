@@ -2581,6 +2581,14 @@ components:
         total_tokens: { type: integer }
         cost_usd: { type: number }
         step_count: { type: integer }
+        stages:
+          type: array
+          description: >-
+            BOOP-375: the run's stages. The tenant console draws the same
+            stage list the admin console does, so the two match. The
+            member-facing shape, not the store's row: the persistence
+            `meta` blob does not belong on this surface.
+          items: { $ref: "#/components/schemas/TenantRunStage" }
     TenantRunsResponse:
       type: object
       required: [runs]
@@ -2590,6 +2598,33 @@ components:
           items: { $ref: "#/components/schemas/TenantRun" }
         next_cursor:
           type: string
+    TenantRunStage:
+      type: object
+      description: >-
+        One stage of a run, as the member-facing surface draws it. The
+        store's row carries a persistence `meta` blob and every column
+        the table has; this shape carries the fields the console
+        reads.
+      required: [stage, started_at, attempts, status]
+      properties:
+        scope:
+          type: string
+          description: >-
+            The macro stage a sub-stage lives in; empty for a macro stage.
+            `unscoped` is the scope a sub-stage is booked under when its
+            sub-workflow ran without a host — a named value, because the
+            empty scope is the macro stage's and the two would collide.
+        stage: { type: string }
+        status:
+          $ref: "#/components/schemas/RunStageStatus"
+        attempts:
+          type: integer
+          description: >-
+            The retry budget the stage spent. Zero is a real answer —
+            the stage did not retry — so the field is always present.
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
     TenantFinding:
       type: object
       required: [pk, id, run_id, lens, severity, headline, rationale, posted, recorded_at]
@@ -2818,6 +2853,10 @@ components:
     ArtifactMeta:
       type: object
       required: [id, run_id, kind, s3_key, size_bytes, sha256, uploaded, created_at]
+      description: >-
+        One artifacts row as the tenant console sees it. BOOP-372: the
+        stage says which stage produced the artifact (empty for a
+        run-level artifact).
       properties:
         id: { type: integer }
         run_id: { type: string }
@@ -2827,6 +2866,7 @@ components:
         sha256: { type: string }
         uploaded: { type: boolean }
         created_at: { type: string, format: date-time }
+        stage: { type: string, description: The stage that produced the artifact; empty for a run-level artifact. }
     ArtifactKind:
       type: string
       enum: [prompt, response, diff, tool_invocation, telemetry, index, logs, summary]
@@ -3702,14 +3742,26 @@ components:
         stats: { $ref: "#/components/schemas/RunStats" }
         parent_run: { $ref: "#/components/schemas/AdminRun" }
         superseded_by: { $ref: "#/components/schemas/AdminRun" }
+    RunStageStatus:
+      type: string
+      enum: [unknown, running, passed, failed, retrying]
+      description: A stage's outcome. "unknown" means the runner has not reported one.
     RunStage:
       type: object
       required: [id, run_id, stage, started_at]
-      description: One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall).
+      description: >-
+        One run_stages row. Timestamps are receiver-stamped (one clock for
+        the whole waterfall). BOOP-372: the scope says which macro stage
+        a sub-stage lives in (empty for a macro stage), the status is the
+        stage's outcome, and the attempts is the retry budget it spent.
       properties:
         id: { type: integer, format: int64 }
         run_id: { type: string }
+        scope: { type: string, description: The macro stage a sub-stage lives in; empty for a macro stage. }
         stage: { type: string }
+        status:
+          $ref: "#/components/schemas/RunStageStatus"
+        attempts: { type: integer, description: The retry budget the stage has spent. }
         started_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
         duration_ms: { type: integer, format: int64 }
@@ -3735,7 +3787,10 @@ components:
     Artifact:
       type: object
       required: [id, run_id, kind, s3_key, size_bytes, sha256, uploaded, created_at]
-      description: One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only.
+      description: >-
+        One artifacts row (BOOP-18). The download flow is BOOP-127's by-id
+        shape; this lists only. BOOP-372: the stage says which stage
+        produced the artifact (empty for a run-level artifact).
       properties:
         id: { type: integer, format: int64 }
         run_id: { type: string }
@@ -3745,6 +3800,7 @@ components:
         sha256: { type: string }
         uploaded: { type: boolean }
         created_at: { type: string, format: date-time }
+        stage: { type: string, description: The stage that produced the artifact; empty for a run-level artifact. }
     AdminCancelRequest:
       type: object
       required: [confirm, reason]
@@ -3763,10 +3819,35 @@ components:
     AdminRerunRequest:
       type: object
       required: [confirm, reason]
-      description: The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it.
+      description: >-
+        The confirm + reason discipline (BOOP-142). The reason is
+        load-bearing — the audit row records it. BOOP-368 / BOOP-369: the
+        retrigger names the stage to run again. `stage` is the stage id and
+        `scope` names the macro stage a sub-stage lives in (empty for a
+        macro stage). A re-run with no stage resumes; a re-run with a stage
+        re-runs that stage and every stage after it. The runner owns the
+        stage vocabulary: a stage or a scope it does not know FAILS the run
+        with that name in the reason, because reading the request as "no
+        retrigger" would resume the run instead of saying what was wrong.
       properties:
         confirm: { type: boolean, description: Must be true — defense against a CSRF or a stale tab. }
         reason: { type: string }
+        stage:
+          type: string
+          description: >-
+            The stage to run again. A macro stage's id, or a sub-stage's id
+            when `scope` names the macro stage it lives in — `narrate` in
+            `sniff`, for example. A stage or a scope the runner does not
+            know fails the run.
+          example: sniff
+        scope:
+          type: string
+          description: >-
+            The macro stage a sub-stage lives in; empty for a macro stage.
+            Read with `stage`: a scope names a host, so the two together
+            have to be a real host and sub-stage pair. A scope without a
+            stage names no stage, and the request is rejected.
+          example: ""
     AdminRerunResponse:
       type: object
       required: [new_run_id, prior_run_id, parent_run_id]

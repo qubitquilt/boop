@@ -62,7 +62,7 @@ import {
 } from "./lib/github.ts";
 import {
   fetchDurableStageState,
-  persistDurableStageState,
+  writeDurableStageState,
 } from "./lib/workflow_state.ts";
 import {
   postStatus as postDashboardStatus,
@@ -541,6 +541,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     state.passed = [...durableState.passed];
     state.sub = { ...durableState.sub };
     state.stageAttempts = { ...durableState.attempts };
+    // BOOP-368 / BOOP-369: the stages a prior pod passed. The
+    // cascade turns on the difference between "a prior pod passed
+    // this" and "this pod passed this": a prior pod's output is
+    // gone, so a fresh pod has to rebuild it.
+    state.inheritedPassed = [...durableState.passed];
+    state.inheritedSub = { ...durableState.sub };
     if (durableState.passed.length > 0 || Object.keys(durableState.sub).length > 0) {
       log.log("state", "resuming from the durable store", {
         passed: durableState.passed,
@@ -548,7 +554,15 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       });
     }
   } else {
-    log.log("state", "durable store unreachable; the status comment is the fallback");
+    // BOOP-373: without the durable state the runner does not know
+    // what a stage has already spent, so every stage starts with a
+    // fresh budget. That is the pre-BOOP-373 behavior, and it has
+    // to be visible: an operator must be able to tell a budget that
+    // held from a budget that reset.
+    log.errlog("state", "durable store unreachable; the retry budget starts fresh for this pod", {
+      run: ctx.jobName,
+    });
+    state.retryBudgetDegraded = true;
   }
 
   // stateInitialized flips once the prior state has been read from
@@ -565,15 +579,27 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     const liveCtx = deps.currentCtx();
     // The durable write comes first: it is the source of truth, and
     // a pod death must not lose a stage that already passed.
-    const outcome = await persistDurableStageState(liveCtx, deps, {
+    const write = await writeDurableStageState(liveCtx, deps, {
       passed: state.passed || [],
       sub: state.sub || {},
-      attempts: state.stageAttempts || {},
+      stageAttempts: state.stageAttempts || {},
     });
+    const outcome = write.outcome;
+    if (write.budgetNotPersisted) {
+      // The attempt budget rides in the same payload, so a store
+      // that fails at pass-time can reset the budget silently. The
+      // run records that, the same way the unreadable store does.
+      state.retryBudgetWriteFailed = true;
+    }
     if (outcome === "failed") {
       // The store is not holding the state. The comment is the
       // mirror, and it becomes the source of truth: a pod that dies
       // resumes from it instead of repeating every stage.
+      //
+      // The attempt budget rides in the same payload, so a store
+      // that fails at pass-time can reset the budget silently. The
+      // writer logs the fact; the run records it, the same way the
+      // unreadable store does.
       if (durableUsable) {
         log.log("state", "durable store write did not land; the status comment is the source of truth");
       }
@@ -608,6 +634,10 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
             ];
           }
         }
+        // BOOP-368 / BOOP-369: the stages a prior pod passed, as
+        // opposed to the ones this pod passed.
+        state.inheritedPassed = [...(state.passed || [])];
+        state.inheritedSub = { ...(state.sub || {}) };
         if ((state.passed || []).length > 0 || Object.keys(state.sub || {}).length > 0) {
           log.log("state", "resuming from prior run", {
             passed: state.passed,

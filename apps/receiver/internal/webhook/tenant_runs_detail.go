@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"time"
 
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -74,7 +75,20 @@ func (h *Handler) TenantRunGet(w http.ResponseWriter, r *http.Request) {
 		}
 		telemetry = store.Telemetry{}
 	}
-	writeJSON(w, http.StatusOK, newTenantRunResponse(store.RunWithTelemetry{Run: run, Telemetry: telemetry}))
+	resp := newTenantRunResponse(store.RunWithTelemetry{Run: run, Telemetry: telemetry})
+	// BOOP-375: the stages, so the tenant console can draw the same
+	// stage list the admin console does. A run whose runner has not
+	// reported a stage yet has none.
+	stages, err := h.store.ListRunStages(ctx, runID)
+	if err != nil {
+		h.logger.Warn("tenant run get stages", "tenant", id, "run", runID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if stages != nil {
+		resp.Stages = tenantRunStages(stages)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // TenantFinding is the member-facing projection of one
@@ -99,6 +113,33 @@ type TenantFinding struct {
 	ValidatorVerdict string  `json:"validator_verdict,omitempty"`
 	ValidatorReason  *string `json:"validator_reason,omitempty"`
 	RecordedAt       string  `json:"recorded_at"`
+}
+
+// tenantRunStages projects the store's rows onto the member-facing
+// shape.
+//
+// The shape is the generated one (openapi.TenantRunStage), so the
+// spec and the handler cannot drift: a column the spec does not name
+// is not on the wire, and the store's `meta` blob is not handed to
+// the less-trusted surface.
+func tenantRunStages(rows []store.RunStage) []openapi.TenantRunStage {
+	out := make([]openapi.TenantRunStage, 0, len(rows))
+	for _, row := range rows {
+		stage := openapi.TenantRunStage{
+			Stage:     row.Stage,
+			Status:    openapi.RunStageStatus(row.Status),
+			Attempts:  row.Attempts,
+			StartedAt: row.StartedAt,
+			EndedAt:   row.EndedAt,
+			DurationMs: row.DurationMS,
+		}
+		if row.Scope != "" {
+			scope := row.Scope
+			stage.Scope = &scope
+		}
+		out = append(out, stage)
+	}
+	return out
 }
 
 // TenantFindingsResponse is the body of
