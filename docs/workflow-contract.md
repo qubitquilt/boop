@@ -152,6 +152,19 @@ when the write merely failed would look for the wrong thing.
 The budget is per stage and per run. A retrigger starts a fresh budget
 for the stages it re-runs, because a retrigger is a new request.
 
+A macro stage's count is booked under its own id. A sub-stage's count
+is booked under the macro stage it lives in, so the two halves of the
+pipeline never share a budget. A sub-workflow that runs without its
+host books under `unscoped`, a value of its own: the empty scope is
+the macro stage's, and a sub-stage booked there would collide with a
+macro stage's own count. Only the sniff stage runs a sub-workflow and
+it always sets the host, so the run logs the case rather than relying
+on it.
+
+The two facts above live in the pod that observed them. A pod that
+dies takes them with it: the next pod reads the store and learns what
+the store knows, which is the attempt count and nothing else.
+
 ### C6 — Stage observability
 
 Every stage is an observable entity. For a given run, the operator can
