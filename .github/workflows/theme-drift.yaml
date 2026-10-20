@@ -63,7 +63,11 @@ jobs:
           cd packages/ui
           bun scripts/gen-theme.ts
       - name: Check the theme files have not drifted
-        run: git diff --exit-code -- packages/ui/src/tokens.css packages/ui/src/brand/palette.ts
+        run: |
+          git diff --exit-code -- \
+            packages/ui/src/tokens.css \
+            packages/ui/src/brand/palette.ts \
+            apps/web-site/public/r/boop-theme.json
       - name: Check the token contract and the Tailwind source scan
         run: |
           cd packages/ui

@@ -344,6 +344,47 @@ ${colorBlock("dark")}
 }`;
 }
 
+/**
+ * The shadcn registry item.
+ *
+ * `npx shadcn@latest add https://booppr.com/r/boop-theme.json` installs
+ * BoopPr's design system into another project. The published values are
+ * complete colour functions, because a registry consumer's `globals.css`
+ * has to stand on its own — the bare HSL channels the in-app convention
+ * uses (`hsl(var(--primary))`) would not.
+ *
+ * The same source produces the CSS, so a consumer installs the theme
+ * the app actually runs.
+ */
+export function buildRegistryItem(): string {
+  const vars = (theme: "light" | "dark") =>
+    Object.fromEntries(
+      Object.entries(colors[theme]).map(([key, hex]) => [key, hexToOklch(hex)]),
+    );
+
+  return `${JSON.stringify(
+    {
+      $schema: "https://ui.shadcn.com/schema/registry-item.json",
+      name: "boop-theme",
+      type: "registry:theme",
+      title: "BoopPr theme",
+      description:
+        "The BoopPr design system: Boop Violet and PR Pass Mint, in the Alabaster Light and Obsidian Dark themes.",
+      cssVars: {
+        theme: {
+          "font-sans": "'Atkinson Hyperlegible Next', sans-serif",
+          "font-mono": "'Source Code Pro', monospace",
+          radius: "0.875rem",
+        },
+        light: vars("light"),
+        dark: vars("dark"),
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 export function buildPaletteTs(): string {
   const entries = swatches.map((s) => {
     const light = normalizeHex(colors.light[s.key]);

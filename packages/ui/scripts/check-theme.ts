@@ -30,6 +30,7 @@ import tailwindPostcss from "@tailwindcss/postcss";
 
 import {
   buildPaletteTs,
+  buildRegistryItem,
   buildTokensCss,
   PALETTE_TS_PATH,
   TOKENS_CSS_PATH,
@@ -38,6 +39,9 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = join(here, "..");
 const repoRoot = resolve(pkgRoot, "../..");
+
+/** The registry item the marketing site publishes. */
+const REGISTRY_ITEM_PATH = "apps/web-site/public/r/boop-theme.json";
 
 /** The apps, each with the stylesheet the Next build compiles. */
 const APPS = [
@@ -59,8 +63,8 @@ function fail(message: string): void {
 
 // ── 1. The generated files match the source ──────────────────────────
 
-function checkGenerated(relativePath: string, expected: string): void {
-  const target = join(pkgRoot, relativePath);
+function checkGenerated(relativePath: string, expected: string, root = pkgRoot): void {
+  const target = join(root, relativePath);
   if (!existsSync(target)) {
     fail(`${relativePath} is missing — run: cd packages/ui && bun scripts/gen-theme.ts`);
     return;
@@ -76,6 +80,7 @@ function checkGenerated(relativePath: string, expected: string): void {
 console.log("checking the generated theme files…");
 checkGenerated(TOKENS_CSS_PATH, buildTokensCss());
 checkGenerated(PALETTE_TS_PATH, buildPaletteTs());
+checkGenerated(REGISTRY_ITEM_PATH, buildRegistryItem(), repoRoot);
 
 // ── 2. Tailwind scans the shared package ─────────────────────────────
 
