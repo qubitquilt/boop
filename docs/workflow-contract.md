@@ -83,7 +83,12 @@ contract:
 
 - Retriggering stage **S** re-runs **S and every stage after S** in the
   same list.
-- Stages **before S** keep their passed state and do not run again.
+- The stages **before S** keep their passed state — with one
+  exception. The stages the rest of the pipeline needs — `handshake`
+  (the installation token), `fetch` (the clone), and `sniff` (the
+  review) — re-run even when a prior pod passed them, because a pod
+  that starts fresh has to rebuild them. A pod without them cannot
+  post a summary, whatever the operator asked for.
 - Retriggering a stage that has not passed yet is a no-op: there is
   nothing to retrigger.
 - Retriggering the last stage in a list re-runs only that stage.
@@ -92,12 +97,24 @@ contract:
   sub-stages after it, and does **not** re-run the macro stages.
   Retriggering the macro stage `sniff` re-runs `sniff` and the macro
   stages after it.
+- A retrigger that names a stage the runner does not know **fails
+  the run** with that name in the reason. The request is resolved as
+  a whole: a scope the runner does not know, or a stage name that is
+  not in that scope's own list, is unknown. The runner owns the stage
+  vocabulary, so a name it does not recognize must not move the
+  cascade — and it must not be read as "no retrigger was asked for",
+  which would find the prior pod's state and post the
+  duplicate-detection abort: a message about another pod for a
+  request that named a stage that does not exist.
+- **Without a retrigger the run keeps the behavior it has.** A macro
+  stage a prior pod passed stops the run, and a sub-stage a prior pod
+  passed is skipped silently.
 
 The cascade is _downstream only_, and that is what keeps the cost
-bounded. A retrigger of `summary` re-posts the summary, the inlines,
-the fix pass, and the cleanup — it does not pay for the review again.
-A retrigger of `sniff` does pay for the review again, which is what the
-requester asked for.
+bounded. A retrigger of `inlines` re-posts the inlines, the fix pass,
+and the cleanup; the summary keeps its posted state, and the review is
+rebuilt because the inlines need it. A retrigger of `sniff` pays for
+the review again, which is what the requester asked for.
 
 When the head SHA moved, the `checkpoint` sub-stage (BOOP-301)
 decides whether the re-review may narrow to the delta, and the
