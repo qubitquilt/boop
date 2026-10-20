@@ -193,7 +193,8 @@ function parseStateResponse(text: string): DurableStageState | null {
  * The answer is three-way: "failed" means the store is not holding
  * the state and the caller falls back to the comment; "unconfigured"
  * means there was no store to write to, so nothing was lost and
- * nothing is demoted.
+ * nothing is demoted. A caller that reads it as a boolean gets it
+ * wrong: all three answers are truthy.
  */
 export async function persistDurableStageState(
   ctx: Ctx,

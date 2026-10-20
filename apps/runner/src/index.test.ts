@@ -1948,3 +1948,62 @@ test("run: a durable store that cannot be read says the budget reset (BOOP-373)"
     "the reset has to be on the record: an operator must be able to tell a budget that held from a budget that reset",
   );
 });
+
+test("run: a durable write that lands after a failure makes the store the source again (BOOP-370)", async () => {
+  // The decision is per write: a write that lands makes the store
+  // the source of truth again, so the run stops reading the status
+  // comment for the stages that follow.
+  // The comment carries no prior state: the run has to continue for
+  // the recovery to be observable.
+  const octokit = statefulOctokit();
+  let writes = 0;
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: async (url, init = {}) => {
+      const method = String(init.method || "GET");
+      if (String(url).includes("/stage-state")) {
+        if (method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ run_id: "x", state: [] }),
+            text: async () => JSON.stringify({ run_id: "x", state: [] }),
+          };
+        }
+        writes += 1;
+        // The first stage's write fails, both the attempt and its
+        // retry. Every write after it lands.
+        if (writes <= 2) {
+          return { ok: false, status: 500, json: async () => ({}), text: async () => "" };
+        }
+        return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+      }
+      if (String(url).includes("/access_tokens")) {
+        return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+
+  const state = await run(durableEnv, overrides);
+
+  // The mirror writes read the comment too, so the fallback reads
+  // are the getComment calls the mirror writes do not account for.
+  const mirrorWrites = octokit.calls.updateComment.length;
+  const fallbackReads = octokit.calls.getComment.length - mirrorWrites;
+  // The injected failure happened: the first stage's write did not
+  // land, and the ones after it did.
+  assert.ok(writes > 2, `the first write must have failed: ${writes} writes`);
+  // One fallback read: the one after the first write failed. The
+  // count carries the summary post's own read of the comment, so the
+  // bound is the fallback read plus one. Without the recovery the
+  // comment would be read on every stage.
+  assert.ok(
+    fallbackReads >= 1 && fallbackReads <= 2,
+    `the comment was read ${fallbackReads} times; the next write landed, so the store is the source again`,
+  );
+  // The run carried on: the fallback read found no prior state, and
+  // the store took over again.
+  assert.equal(state.parseFailed, undefined);
+  assert.ok(state.passed?.includes("cleanup"), "the run finished its stages");
+});
