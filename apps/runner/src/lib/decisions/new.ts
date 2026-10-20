@@ -1,7 +1,7 @@
 // New decisions, all default-off (BOOP-94).
 //
 // BOOP-90 through BOOP-93 replace parsing — like-for-like, the
-// same questions asked through a cheaper transport. These six are
+// same questions asked through a cheaper transport. These seven are
 // different: each adds behaviour that did not exist, and each has
 // a new failure mode. So each ships dark behind its own
 // `BOOP_DECISION_<NAME>` switch, the same posture
@@ -11,7 +11,7 @@
 // today's behaviour byte for byte. That is the property
 // `every decision defaults off` in decisions.test.ts pins.
 //
-// Two of the six have a measured justification:
+// Two of the seven have a measured justification:
 //   - Meaning drift is the real risk of a text-rewriting
 //     polisher, and nothing checked it. The 2026-09-17 canon#5 run
 //     shipped a two-iteration small-drift loop that ended where it
@@ -23,7 +23,7 @@
 //     "this fix does not address the finding it claims to fix".
 //
 // One convention for "unavailable", spelled the same way in all
-// six so a reader does not have to learn it per entry:
+// seven so a reader does not have to learn it per entry:
 //
 //   - A scalar answer (`decideComplexityTier`, `isBotBump`,
 //     `hasSameClaims`) has an arm for "no answer": `null` for the
@@ -37,6 +37,11 @@
 //     arm reserved. A `score` has no conservative direction to
 //     fall back to, so `decideComplexityTier` returns `null` for
 //     both.
+//   - A `choice` is the third case: below the threshold it carries
+//     no usable signal, so `stageVerdict` answers `null` and the
+//     caller keeps the gate's answer. `prior_findings_credit` and
+//     `summary_attribution` treat a below-threshold answer the same
+//     way.
 //   - A collection answer (`scanForSecrets`, `creditNotVerifiable`,
 //     `checkAttribution`) returns its input unchanged — no
 //     redactions, no upgrades, no misattributions — which is the
@@ -437,4 +442,96 @@ export async function checkAttribution(
     }
   });
   return mismatched;
+}
+// --- 7. stage completion verdict ----------------------------------------
+
+/**
+ * StageVerdict is the answer to "did this stage actually finish its
+ * work?".
+ *
+ * "complete" is the local gate's answer: the stage ran and its gate
+ * accepted the result. "incomplete" says the stage ran but its result
+ * is not what the stage was supposed to produce. `null` is the
+ * no-answer arm: the switch is off, the request failed, or the
+ * answer did not clear the threshold.
+ */
+export type StageVerdict = "complete" | "incomplete";
+
+/**
+ * StageVerdictFacts are the facts a stage verdict is judged on.
+ *
+ * The stage's id and what it was asked to do, plus whatever the
+ * stage produced. The facts are the state the decision reads; a
+ * stage with nothing to say cannot be judged, so the caller passes
+ * what the stage knows.
+ */
+export type StageVerdictFacts = {
+  /** The stage id, e.g. "narrate". */
+  stageId: string;
+  /** What the stage was asked to do, in one line. */
+  intent: string;
+  /** What the stage produced, in one line. */
+  outcome: string;
+};
+
+/**
+ * decideStageVerdict asks the decisions API whether a stage finished
+ * its work.
+ *
+ * The local gate's answer is the default: the stage passed its gate,
+ * so the verdict is "complete". This decision can record a different
+ * one, but only when the switch is on — and the switch is off by
+ * default, so a run without it issues no request and every stage
+ * keeps the verdict the gate gave it.
+ *
+ * The question is a `choice` between "complete" and "incomplete".
+ * A `choice` below the threshold carries no usable signal: the
+ * answer is the no-answer arm, the caller keeps the gate's answer,
+ * and the recorded verdict is always one the decision was confident
+ * about.
+ */
+export async function decideStageVerdict(
+  facts: StageVerdictFacts,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<StageVerdict | null> {
+  const env = deps.env ?? {};
+  if (!isDecisionEnabled("stage_verdict", env)) return null;
+  const response = await ask(
+    {
+      state: {
+        stage: facts.stageId,
+        intent: facts.intent,
+        outcome: facts.outcome,
+      },
+      questions: {
+        stage_verdict: {
+          type: "choice",
+          instructions: `The workflow stage "${facts.stageId}" was asked to ${facts.intent}. It produced: ${facts.outcome}. Did the stage finish its work?`,
+          criteria: {
+            complete: "The stage did what it was asked to do.",
+            incomplete: "The stage did not do what it was asked to do.",
+          },
+        },
+      },
+    },
+    "stage_verdict",
+    ctx,
+    deps,
+  );
+  if (!response) return null;
+  const answer = response.answers["stage_verdict"];
+  if (!answer || answer.type !== "choice") return null;
+  // A `choice` below the threshold carries no usable signal: the
+  // caller keeps the gate's answer and the map never records a
+  // verdict the decision was not confident about.
+  if (!clearsThreshold(answer, "stage_verdict", env)) return null;
+  if (answer.choice === "incomplete") {
+    deps.log?.("decisions", "stage verdict says the stage did not finish", {
+      stage: facts.stageId,
+    });
+    return "incomplete";
+  }
+  if (answer.choice === "complete") return "complete";
+  return null;
 }

@@ -130,7 +130,6 @@ import {
   availableTestsMessage,
   loadSetupManifest,
   runSetup,
-  type SetupManifest,
 } from "./setup.ts";
 import { fetchPriorSummary } from "./dashboard.ts";
 import { stat as fsStat } from "node:fs/promises";
@@ -147,6 +146,8 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
+import { stageKey, verdictKey } from "./workflow_state.ts";
+import { decideStageVerdict } from "./decisions/new.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -738,6 +739,125 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
   },
 ] as const satisfies readonly Stage[];
 
+/**
+ * recordStageVerdict asks the decisions API whether a stage finished
+ * its work, and records the answer.
+ *
+ * The gate's answer is the default: the stage ran and the gate
+ * accepted it, so the verdict is "complete". The decision can record
+ * a different one, but only when its switch is on — and the switch is
+ * off by default, so a run without it issues no request and every
+ * stage keeps the verdict the gate gave it.
+ */
+async function recordStageVerdict(
+  stage: Stage,
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+  // The macro stage the verdict is keyed under, or null for a macro
+  // stage. The caller holds it, so the key is checkable at the call
+  // site instead of read back off a field only one caller sets.
+  macroId: string | null,
+): Promise<void> {
+  const verdict = await decideStageVerdict(
+    {
+      stageId: stage.id,
+      intent: intentLine(stage),
+      outcome: stageOutcome(stage, state, ctx),
+    },
+    ctx,
+    deps,
+  );
+  if (!verdict) return;
+  // The key convention is the one the attempt map uses: a macro stage
+  // by its id, a sub-stage by the macro stage it lives in. Two maps on
+  // the same state must not use two conventions.
+  const key = verdictKey(stage.id, macroId);
+  state.stageVerdicts = state.stageVerdicts || {};
+  state.stageVerdicts[key] = verdict;
+}
+
+/**
+ * intentLine is what the stage was asked to do, in one line.
+ *
+ * A stage's description is a specification of three to six sentences.
+ * The prompt splices the intent into "was asked to ${intent}.", so a
+ * paragraph there is a paragraph the model reads before it answers.
+ * The first sentence is the ask.
+ */
+function intentLine(stage: Stage): string {
+  // A stage in the test seam can carry no description at all.
+  const description = (stage.description || "").trim();
+  if (!description) return stage.id;
+  const sentence = description.split(/(?<=\.)\s+/)[0] ?? description;
+  return sentence.length > 0 ? sentence : stage.id;
+}
+
+/**
+ * stageOutcome is the one line the decision reads about what a stage
+ * produced. It names the count when the stage produced something
+ * countable, because a decision with nothing to read has nothing to
+ * judge.
+ */
+function stageOutcome(stage: Stage, state: State, ctx: Ctx): string {
+  // The line states what the stage produced, never the answer: a
+  // decision that is told the answer is not judging the stage.
+  //
+  // The stages that write something say what they wrote. The stages
+  // that write nothing say that, which is the fact the decision
+  // needs: a stage that passed its gate and produced nothing is a
+  // different stage from one that produced a review.
+  const failedExperts = state.failedExperts?.length ?? 0;
+  const degraded = failedExperts > 0 ? ` with ${failedExperts} failed experts upstream` : "";
+  switch (stage.id) {
+    case "narrate": {
+      const review = state.review;
+      if (!review) return "no review was produced";
+      return `a review of ${(review.summary ?? "").length} characters with ${review.inlineComments?.length ?? 0} inline comments${degraded}`;
+    }
+    case "dispatch": {
+      const findings = state.findings?.length ?? 0;
+      return failedExperts > 0
+        ? `${findings} findings from ${failedExperts} failed experts`
+        : `${findings} findings`;
+    }
+    case "gather":
+      return `${state.findings?.length ?? 0} findings after de-duplication`;
+    case "kill-filter":
+      return `${state.findings?.length ?? 0} findings kept, ${state.rejectedFindings?.length ?? 0} rejected`;
+    case "meta-review":
+      return `${state.findings?.length ?? 0} findings after the challenge loop`;
+    case "adversary":
+      return `${state.findings?.length ?? 0} findings after the adversarial pass`;
+    case "checkpoint":
+      // The checkpoint's own answer is the narrowing decision: the
+      // review covers the whole diff, or only the delta.
+      return ctx.checkpointAllowsNarrowing === true
+        ? "the review covers the delta since the previous head"
+        : "the review covers the whole diff";
+    case "select":
+      return state.selection
+        ? `${state.selection.reviewedPaths?.length ?? 0} files reviewed, ${state.selection.excludedDecisions?.length ?? 0} excluded`
+        : "no file selection was recorded";
+    case "walkthrough":
+      return state.walkthrough
+        ? `a walkthrough of ${state.walkthrough.length} characters`
+        : "no walkthrough was produced";
+    case "reflection":
+      return state.learnings ? "the learnings document was updated" : "no learnings document was updated";
+    case "cleanup":
+      return state.cleanup
+        ? `${state.cleanup.resolved ?? 0} prior artifacts were resolved, ${state.cleanup.minimized ?? 0} minimized`
+        : "no prior artifacts were cleaned up";
+    default:
+      // The stage ran and the runner keeps nothing the decision can
+      // read. Saying so is the truth; claiming it produced no
+      // output would not be, and neither would claiming a side
+      // effect the runner never checks.
+      return `the stage ran; its output is not kept on the run's state${degraded}`;
+  }
+}
+
 export function statusStageFor(id: string): string | null {
   const stage = STAGES.find((s) => s.id === id);
   return stage ? stage.statusStage : null;
@@ -1082,6 +1202,11 @@ export async function runStages(
     onPass: async (stage) => {
       state.passed = state.passed || [];
       if (!state.passed.includes(stage.id)) state.passed.push(stage.id);
+      // BOOP-371: the stage's completion is a verdict. The gate's
+      // answer is the default; the decisions API can record a
+      // different one when the switch is on. With the switch off no
+      // request is issued and nothing changes.
+      await recordStageVerdict(stage, ctx, deps, state, null);
       // Fire-and-forget checklist update — the status comment's
       // task list moves as stages pass (see checklistUpdatesForStage).
       updateChecklistForStage(ctx, deps, state, stage.id);
@@ -1112,7 +1237,7 @@ export async function runSubWorkflow(
       });
       return { aborted: false };
     },
-    onPass: (stage) => {
+    onPass: async (stage) => {
       if (macroId) {
         state.sub = state.sub || {};
         state.sub[macroId] = state.sub[macroId] || [];
@@ -1120,6 +1245,9 @@ export async function runSubWorkflow(
           (state.sub[macroId] as string[]).push(stage.id);
         }
       }
+      // BOOP-371: the stage's completion is a verdict, for the
+      // sub-stages too.
+      await recordStageVerdict(stage, ctx, deps, state, macroId ?? null);
       // Fire-and-forget checklist update for the sniff
       // sub-workflow stages (dispatch, kill-filter, narrate, …).
       updateChecklistForStage(ctx, deps, state, stage.id);

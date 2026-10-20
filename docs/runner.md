@@ -1197,6 +1197,18 @@ bodies, STE meaning-drift detection, prior-findings credit for the
 `not-verifiable` bucket, and summary attribution. With a switch off,
 no request is issued and the stage behaves exactly as it did.
 
+**The stage verdict (BOOP-371).** A stage's completion is a verdict.
+The local gate answer is the default: the stage ran and its gate
+accepted the result, so the verdict is "complete". The
+`stage_verdict` decision — behind `BOOP_DECISION_STAGE_VERDICT`,
+**default off** — can record a different one. A `choice` question has
+no conservative direction, so a verdict below the threshold carries no
+usable signal: the decision answers nothing, the stage keeps the
+gate's verdict, and `state.stageVerdicts` has no entry for that stage.
+The verdict only changes when the decision is confident that the stage
+did not finish. The recorded verdicts live on `state.stageVerdicts`. The contract is
+[workflow-contract.md](./workflow-contract.md) (clause C7).
+
 **Operational shape.**
 
 - **No new secret, no manifest change.** Same account and key as the

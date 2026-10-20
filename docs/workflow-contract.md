@@ -152,13 +152,34 @@ to that stage instead of being only an aggregate for the run.
 
 ### C7 — Verdict evaluation
 
-A stage's completion is evaluable as a verdict. The local gate answer
-is the default verdict. The decisions API (jev) can override that
-answer when the switch is on.
+A stage's completion is a verdict. The local gate answer is the
+default verdict: the stage ran and its gate accepted the result, so
+the verdict is "complete". The decisions API (jev) can record a
+different one when the switch is on.
 
 The switch is **off by default**. With the switch off, no request is
-issued and the local verdict is used unchanged — the same convention
-the other decisions in `apps/runner/src/lib/decisions/` follow.
+issued and every stage keeps the verdict the gate gave it — the same
+convention the other decisions in `apps/runner/src/lib/decisions/`
+follow.
+
+A verdict below the threshold carries no usable signal: the answer is
+the no-answer arm, the stage keeps the gate's verdict, and the
+recorded verdict is always one the decision was confident about. The
+verdict only changes when the decision is confident that the stage did
+not finish.
+
+The verdict is the run's record for the pod that produced it. It lives
+on the run's state and it does not survive a pod death: the next pod
+resumes the run, skips the stages that passed, and never asks about
+them again. A verdict that has to outlive the pod belongs in the
+durable stage state (BOOP-370), which is where the stage's outcome
+already lives.
+
+The decision is told what the stage produced, never the answer: the
+question carries the stage's intent and the outcome it produced, and
+the verdict is what the decision says about it. A stage the runner
+keeps nothing for says so, because claiming it produced no output
+would be a false fact the decision could judge.
 
 ### C8 — The failure budget
 
@@ -214,7 +235,7 @@ fields, and a stage that exists in one exists in the other.
 | C4     | Stage state survives a pod death; the status marker is a mirror.                                   | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370) |
 | C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow_retry.test.ts` (lands with BOOP-373)                                                                                      |
 | C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-372), `apps/runner/src/lib/artifacts.test.ts`                                       |
-| C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts` (lands with BOOP-371)                                                                                       |
+| C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts`, `apps/runner/src/lib/workflow.test.ts`                                                                     |
 | C8     | Full workflow failures stay rare: the closed set is small and fixed.                               | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
 | C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | the web-admin and web-tenant test suites (land with BOOP-374, BOOP-375)                                                                                 |
 
