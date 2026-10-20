@@ -15,4 +15,7 @@ var runnerFeatureFlagKeys = []string{
 	"mined_rules",
 	"relevance_provenance",
 	"risk_areas",
+	"chunking",
+	"diff_size_routing",
+	"review_depth",
 }

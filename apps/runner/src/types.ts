@@ -320,6 +320,10 @@ export type Ctx = {
   // every flag then reads as disabled, which is the safe
   // default for optional behavior.
   featureFlags?: import("./lib/flags.ts").FeatureFlags;
+  // BOOP-329: the deepest review depth the tenant's plan buys.
+  // Absent = the base tier, the tight end of the ladder: a cap
+  // that could not be read must tighten the review, not lift it.
+  reviewMaxDepth?: import("./lib/review_depth.ts").ReviewDepth;
   // BOOP-30: per-tenant config docs delivered by the
   // receiver as inline Job env vars (BOOP_PERSONA_JSON,
   // BOOP_MODELS_JSON, BOOP_DEFAULT_SKILL_SET_JSON,
@@ -765,6 +769,32 @@ export type State = {
   // Created by the select sub-stage when selection ran; read by the
   // narrate stage to emit the one-time coverage nudge.
   readCoverage?: import("./lib/reading_coverage.ts").ReadCoverage;
+
+  // BOOP-300: the chunk coverage of a chunked review. Set by the
+  // dispatch sub-stage when the change set was split; read by the
+  // summary stage to append the chunk-coverage block, so a chunked
+  // review never reads as a complete one.
+  chunkCoverage?: import("./lib/chunking.ts").ChunkCoverage;
+
+  // BOOP-329: the depth tier this run was reviewed at, and why.
+  // Set by the classify sub-stage; read by the dispatch stage
+  // (the panel budget) and reported with the run stats.
+  reviewDepth?: {
+    depth: import("./lib/review_depth.ts").ReviewDepth;
+    reason: string;
+    // Whether the depth's panel budget applies. False when the
+    // changed paths were unknown, so the risk floor could not be
+    // evaluated: a floor that might have raised the tier must not
+    // quietly narrow the panel.
+    panelNarrowed?: boolean;
+  };
+
+  // BOOP-309: the model the run was routed to, and why. Set by the
+  // fetch stage when the diff size selected a band; absent when
+  // the run kept the model it was configured with. The shape
+  // derives from the router's own type, so a rename there cannot
+  // leave this copy behind.
+  routingDecision?: import("./lib/model_routing.ts").RoutingRecord;
 
   // BOOP-306: the repository context the repo-context sub-stage read,
   // for the artifact log + tests. The prompt reads ctx.repoContextBlock.
@@ -1238,6 +1268,14 @@ export type ExpertShared = {
   ranked?: string[];
   walkthrough?: string;
   findings?: Finding[];
+  // BOOP-300: the chunk of the change set this expert pass
+  // reviews. Present only in a chunked review; absent means the
+  // expert sees the whole diff, as it always has.
+  chunkPaths?: string[];
+  // The chunk's 0-based position and the plan's chunk count, so
+  // the prompt can say which chunk this is.
+  chunkIndex?: number;
+  chunkCount?: number;
 };
 
 // Validator verdict per finding. Produced by the meta-review

@@ -556,6 +556,10 @@ type runStatsRequest struct {
 	CodeGraphDBBytes     *int64  `json:"codegraph_db_bytes,omitempty"`
 	CodeGraphIndexMS     *int64  `json:"codegraph_index_ms,omitempty"`
 	CodeGraphError       *string `json:"codegraph_error,omitempty"`
+	// ReviewDepth is the depth tier the run was reviewed at
+	// (BOOP-329): base | plus | apex. Absent = the runner
+	// never reported one.
+	ReviewDepth *string `json:"review_depth,omitempty"`
 }
 
 // RecordRunStats handles POST /api/runs/:id/stats (BOOP-134).
@@ -614,6 +618,17 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// BOOP-329: the depth is a closed vocabulary. An unknown
+	// value is a runner bug, and 400 names it rather than
+	// storing a tier the pricing ladder cannot read.
+	if body.ReviewDepth != nil {
+		switch store.ReviewDepth(*body.ReviewDepth) {
+		case store.ReviewDepthBase, store.ReviewDepthPlus, store.ReviewDepthApex:
+		default:
+			http.Error(w, "review_depth must be base, plus or apex", http.StatusBadRequest)
+			return
+		}
+	}
 	if _, err := h.store.GetRun(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			// Run rows pre-exist the Job, so this is not
@@ -641,6 +656,7 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 		CodeGraphDBBytes:     body.CodeGraphDBBytes,
 		CodeGraphIndexMS:     body.CodeGraphIndexMS,
 		CodeGraphError:       stringPtrValue(body.CodeGraphError),
+		ReviewDepth:          body.ReviewDepth,
 	}); err != nil {
 		h.logger.Warn("record run stats", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
