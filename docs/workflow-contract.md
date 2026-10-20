@@ -175,6 +175,12 @@ them again. A verdict that has to outlive the pod belongs in the
 durable stage state (BOOP-370), which is where the stage's outcome
 already lives.
 
+The decision is told what the stage produced, never the answer: the
+question carries the stage's intent and the outcome it produced, and
+the verdict is what the decision says about it. A stage the runner
+keeps nothing for says so, because claiming it produced no output
+would be a false fact the decision could judge.
+
 ### C8 — The failure budget
 
 A _full workflow failure_ is a run that ends with status `failed` and

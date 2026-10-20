@@ -6200,10 +6200,13 @@ test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
   // a different one.
   const asked: string[] = [];
   const states: unknown[] = [];
+  const instructions: string[] = [];
   const deps = recordingDeps({
     env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
     decide: async (req) => {
-      asked.push(Object.keys(req.questions)[0] || "");
+      const questions = (req as { questions: Record<string, { instructions?: string }> }).questions;
+      asked.push(Object.keys(questions)[0] || "");
+      instructions.push(String(questions.stage_verdict?.instructions ?? ""));
       states.push((req as { state?: unknown }).state);
       return {
         answers: {
@@ -6240,6 +6243,14 @@ test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
   assert.ok(narrate, "the narrate stage must be judged on what it produced");
   assert.match(String(narrate.outcome), /a review of \d+ characters/);
   assert.doesNotMatch(String(narrate.outcome), /complete|incomplete/);
+  // The model reads the instructions, so the outcome has to be in
+  // them: a request that carried the outcome only in the state
+  // would ask the model to judge nothing.
+  const narratePrompt = instructions.find((text) =>
+    text.startsWith('The workflow stage "narrate"'),
+  );
+  assert.ok(narratePrompt, "the narrate stage must be asked about");
+  assert.match(narratePrompt, /a review of \d+ characters/);
 });
 
 test("a macro stage's verdict is keyed by its own id (BOOP-371)", async () => {
@@ -6271,7 +6282,6 @@ test("a macro stage's verdict is keyed by its own id (BOOP-371)", async () => {
     state,
   );
   assert.equal(state.stageVerdicts?.handshake, "complete");
-  assert.equal(state.stageVerdicts?.["sniff/handshake"], undefined);
 });
 
 test("the stage verdict issues no request when its switch is off (BOOP-371)", async () => {

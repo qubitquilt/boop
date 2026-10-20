@@ -82,12 +82,14 @@ export function stageKey(scope: string, stage: string): string {
 }
 
 /**
- * macroStageKey is the key a macro stage's attempt count is stored
- * under: the stage's own id.
+ * macroStageKey is the key a macro stage's count is stored under:
+ * the stage's own id.
  *
  * The scope of a macro stage is empty, and an empty string passed
  * around reads as "the scope happens to be empty" rather than "this
- * is a macro stage". The helper says which one it is.
+ * is a macro stage". The helper says which one it is — and it is not
+ * the same helper as `stageKey` with an empty scope, because that one
+ * answers for a sub-stage.
  */
 export function macroStageKey(stage: string): string {
   return stage;
