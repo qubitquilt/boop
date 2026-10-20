@@ -177,9 +177,32 @@ func (h *Handler) rerunPreview(w http.ResponseWriter, r *http.Request, legacyCon
 // or a stale tab). `reason` is a free-form
 // string the operator fills in; it's logged in the audit
 // trail and surfaced on the new run's row.
+//
+// `stage` and `scope` are the retrigger (BOOP-368, BOOP-369). A
+// re-run with no stage resumes: it continues the prior run from the
+// stage it had reached. A re-run with a stage asks for that stage to
+// run again, and every stage after it — the cascade.
+//
+// The receiver does not know the runner's stage list, so it passes
+// the name through untouched. The runner owns the vocabulary: a stage
+// or a scope it does not know fails the run with that name in the
+// reason, because reading the request as "no retrigger" would
+// resume the run instead of saying what was wrong.
 type rerunRequest struct {
 	Confirm bool   `json:"confirm"`
 	Reason  string `json:"reason"`
+	Scope   string `json:"scope,omitempty"`
+	Stage   string `json:"stage,omitempty"`
+}
+
+// RerunTarget is the stage a re-run is asked to re-run.
+//
+// Scope is empty for a macro stage and names the macro stage for a
+// sub-stage. The zero value means "resume": the re-run continues the
+// prior run from where it stopped.
+type RerunTarget struct {
+	Scope string
+	Stage string
 }
 
 // rerunResponse is the body of POST /api/runs/{id}/rerun.
@@ -209,11 +232,11 @@ var errRerunNotTerminal = errors.New("webhook: rerun: prior run is not terminal"
 // parent_run_id lineage, the K8s Job creation, and the audit
 // row. The gate, the body parsing, and the 409 wire shape
 // stay with the callers.
-func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source, reason string) (string, error) {
+func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source, reason string, target RerunTarget) (string, error) {
 	if prior.Status != store.StatusSucceeded && prior.Status != store.StatusFailed {
 		return "", errRerunNotTerminal
 	}
-	newID, err := h.CreateRerunJob(ctx, prior, reason)
+	newID, err := h.CreateRerunJob(ctx, prior, reason, target)
 	if err != nil {
 		return "", err
 	}
@@ -225,6 +248,8 @@ func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source,
 			"prior_run_id": prior.ID,
 			"reason":       reason,
 			"source":       source,
+			"retrigger_scope": target.Scope,
+			"retrigger_stage": target.Stage,
 		}),
 	}); err != nil {
 		// Non-fatal: the admin audit view will
@@ -237,6 +262,8 @@ func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source,
 		"new", newID,
 		"reason", reason,
 		"source", source,
+		"retrigger_scope", target.Scope,
+		"retrigger_stage", target.Stage,
 	)
 	return newID, nil
 }
@@ -298,7 +325,22 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	newID, err := h.rerunCore(r.Context(), prior, sessionActor(r), "admin", body.Reason)
+	target := RerunTarget{Scope: strings.TrimSpace(body.Scope), Stage: strings.TrimSpace(body.Stage)}
+	if target.Stage == "" {
+		// A scope without a stage names nothing. Treating it as a
+		// macro retrigger would make the runner re-run from the
+		// start of a list the operator never named.
+		//
+		// The scope is dropped, and the audit row below records
+		// the target it was given, so the dropped value has to be
+		// on the record too — otherwise the audit row says a
+		// retrigger had a scope when it had none.
+		if target.Scope != "" {
+			h.logger.Info("rerun scope without a stage dropped", "scope", target.Scope)
+		}
+		target.Scope = ""
+	}
+	newID, err := h.rerunCore(r.Context(), prior, sessionActor(r), "admin", body.Reason, target)
 	if err != nil {
 		if errors.Is(err, errRerunNotTerminal) {
 			h.writeRerunConflict(w, legacyConflict, prior.Status)
@@ -347,7 +389,7 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 // eventually prune it. A re-run is operator-initiated
 // so the "stuck pending" surface is small (one row, one
 // log line).
-func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason string) (string, error) {
+func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason string, target RerunTarget) (string, error) {
 	if h.store == nil {
 		return "", fmt.Errorf("webhook: rerun: data layer disabled")
 	}
@@ -401,6 +443,25 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		}
 		return "", fmt.Errorf("create rerun: %w", err)
 	}
+	// BOOP-370 / BOOP-368: the new run inherits the prior run's
+	// stage state. Without it the re-run is a fresh review that
+	// repeats work the prior run already paid for, and the
+	// retrigger has nothing to cascade from.
+	//
+	// The copy is fatal. A re-run with no inherited state still
+	// runs, but it runs every stage — so an operator who asked for
+	// a narrow re-run would silently pay for a full review, and
+	// the runner cannot tell an empty copy from "nothing to
+	// inherit". Failing the request says so, and the operator can
+	// try again.
+	copied, err := h.store.CopyRunStageState(ctx, prior.ID, newName)
+	if err != nil {
+		h.logger.Error("rerun stage state copy", "prior", prior.ID, "new", newName, "err", err)
+		return "", fmt.Errorf("copy rerun stage state: %w", err)
+	}
+	if copied > 0 {
+		h.logger.Info("rerun stage state copied", "prior", prior.ID, "new", newName, "stages", copied)
+	}
 	// Resolve the image fresh from the boop-config
 	// ConfigMap so the rerun picks up the same
 	// digest-sync updates the original submit path
@@ -453,6 +514,12 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		InstallationID:    fmt.Sprintf("%d", prior.InstallationID),
 		BotLogin:          h.cfg.BotLogin,
 		JobName:           newName,
+		// BOOP-368 / BOOP-369: the retrigger. The runner owns
+		// the stage vocabulary, so the receiver passes the name
+		// through untouched; an empty stage means "resume" and the
+		// runner continues from where the prior run stopped.
+		RetriggerScope: target.Scope,
+		RetriggerStage: target.Stage,
 		// QUB-94: re-runs reuse the cluster-wide SDK
 		// default. Per-PR label overrides (boop:openrouter-sdk)
 		// are not honored on a re-run because the

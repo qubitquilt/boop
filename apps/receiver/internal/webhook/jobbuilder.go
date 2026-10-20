@@ -974,6 +974,14 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// treats any non-"1" value as "comment thread mode".
 		{Name: "BOOP_NO_STATUS_COMMENT", Value: v.NoStatusComment},
 		{Name: "BOOP_REVIEW_NUMBER", Value: v.ReviewNumber},
+		// BOOP-368 / BOOP-369: the retrigger. The stage to run
+		// again, and the scope it lives in (empty for a macro
+		// stage, the macro stage's id for a sub-stage). Both empty
+		// means "resume": the runner continues from where the prior
+		// run stopped. The runner owns the stage vocabulary, so the
+		// receiver passes the name through untouched.
+		{Name: "BOOP_RETRIGGER_SCOPE", Value: v.RetriggerScope},
+		{Name: "BOOP_RETRIGGER_STAGE", Value: v.RetriggerStage},
 		// QUB-99: the issue_comment sender login (empty for
 		// pull_request-driven runs). The runner uses this to
 		// render the "Triggered by @user" line on the initial

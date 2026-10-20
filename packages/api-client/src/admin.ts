@@ -129,8 +129,26 @@ export async function adminSystemHealth(api: AdminApi): Promise<components["sche
 }
 
 // BOOP-142: the session-gated rerun (confirm + reason).
-export async function adminRerunRun(api: AdminApi, id: string, reason: string): Promise<components["schemas"]["AdminRerunResponse"]> {
-  return api.adminRerunRun(id, { confirm: true, reason });
+/**
+ * adminRerunRun asks for a re-run of a run.
+ *
+ * BOOP-368 / BOOP-369: `target` names the stage to run again. The
+ * scope names the macro stage a sub-stage lives in; empty for a macro
+ * stage. With no target the re-run resumes: it continues the prior run
+ * from the stage it had reached.
+ */
+export async function adminRerunRun(
+  api: AdminApi,
+  id: string,
+  reason: string,
+  target?: { stage: string; scope?: string },
+): Promise<components["schemas"]["AdminRerunResponse"]> {
+  return api.adminRerunRun(id, {
+    confirm: true,
+    reason,
+    ...(target?.stage ? { stage: target.stage } : {}),
+    ...(target?.scope ? { scope: target.scope } : {}),
+  });
 }
 
 // BOOP-143: the deliberate cancel (confirm + reason).

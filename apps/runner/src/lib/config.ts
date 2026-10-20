@@ -257,6 +257,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   openrouterKeyPath: string;
   statusCommentId: number | null;
   reactionCommentId: number | null;
+  // BOOP-368 / BOOP-369: the retrigger target. Null means "resume".
+  retriggerStage: string | null;
+  retriggerScope: string | null;
   reviewNumber: number;
   botLogin: string | null;
   triggeredBy: string | null;
@@ -521,6 +524,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // and should not re-flag issues already addressed.
     // Empty on the first review of a PR.
     parentRunId: env.BOOP_PARENT_RUN_ID || null,
+    retriggerStage: env.BOOP_RETRIGGER_STAGE || null,
+    retriggerScope: env.BOOP_RETRIGGER_SCOPE || null,
     // Model name forwarded to the OpenRouter SDK. OPENROUTER_MODEL
     // is the single source of the model name; the receiver
     // mints it per Job.

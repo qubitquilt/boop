@@ -865,6 +865,17 @@ POSTs a per-stage start/end row plus the run's telemetry, lens
 rows, and findings batch at end-of-run. Artifact uploads
 (BOOP-19) ride the same token and endpoints.
 
+**BOOP-368 / BOOP-369: the retrigger cascade.** A re-run may name
+the stage it wants to run again (`BOOP_RETRIGGER_STAGE`, plus
+`BOOP_RETRIGGER_SCOPE` for a sub-stage). The named stage and every
+stage after it run again; the stages before it keep their passed
+state, except the three the rest of the pipeline needs (`handshake`,
+`fetch`, `sniff`) — a pod that starts fresh has to rebuild the token,
+the clone, and the review. Without a retrigger the run keeps the
+behavior it has: a macro stage a prior pod passed stops the run, and a
+sub-stage a prior pod passed is skipped silently. The contract is
+[workflow-contract.md](./workflow-contract.md) (clause C3).
+
 **BOOP-372: the stage as an observable entity.** Every artifact the
 run captures belongs to the stage that produced it, and the receiver
 links them: the artifact index POST carries the stage and its scope,
