@@ -177,22 +177,101 @@ make_bin_without() {
 make_fixture "${work}/withbin"
 make_bin_without awk "${work}/bin-no-awk"
 rc=0
-(
+out="$(
   PATH="${work}/bin-no-awk"
   export PATH
-  scan_pull_request_branch_filter "${work}/withbin/.github/workflows" >/dev/null 2>&1
-) || rc=$?
+  scan_pull_request_branch_filter "${work}/withbin/.github/workflows" 2>&1
+)" || rc=$?
 [ "$rc" -eq 2 ] || fail "the branch-filter scan should exit 2 without awk, got ${rc}"
+echo "${out}" | grep -q "awk is not available" \
+  || fail "the missing tool was not named: ${out}"
 
 make_bin_without grep "${work}/bin-no-grep"
 rc=0
-(
+out="$(
   PATH="${work}/bin-no-grep"
   export PATH
-  scan_hosted_runners "${work}/withbin/.github/workflows" >/dev/null 2>&1
-) || rc=$?
-[ "$rc" -eq 2 ] || fail "the hosted-runner scan should exit 2 without grep, got ${rc}"
+  scan_pull_request_branch_filter "${work}/withbin/.github/workflows" 2>&1
+)" || rc=$?
+[ "$rc" -eq 2 ] || fail "the branch-filter scan should exit 2 without grep, got ${rc}"
+echo "${out}" | grep -q "grep is not available" \
+  || fail "the missing tool was not named: ${out}"
 echo "ok: a tool that is not there fails closed"
+
+# --- 10. A missing mktemp fails closed -------------------------------
+# The branch-filter scan writes its line list to a temporary file. If
+# mktemp is not there, the list is empty and the scan would read
+# nothing and report a clean tree over a tree it never looked at.
+make_bin_without mktemp "${work}/bin-no-mktemp"
+rc=0
+out="$(
+  PATH="${work}/bin-no-mktemp"
+  export PATH
+  scan_pull_request_branch_filter "${work}/withbin/.github/workflows" 2>&1
+)" || rc=$?
+[ "$rc" -eq 2 ] || fail "the branch-filter scan should exit 2 without mktemp, got ${rc}: ${out}"
+echo "${out}" | grep -q "mktemp is not available" \
+  || fail "the missing tool was not named: ${out}"
+echo "ok: a missing mktemp fails closed"
+
+# --- 11. A directory with no workflow files is clean -------------------
+# `grep` exits 1 when it selected no lines, and 2 when it could not
+# read the tree. Only the second is a failure. This case is what pins
+# that: the scan reads grep's own status, so an empty directory is
+# clean, and it is clean whether or not the caller had `pipefail` on.
+mkdir -p "${work}/empty/.github/workflows"
+rc=0
+scan_pull_request_branch_filter "${work}/empty/.github/workflows" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 0 ] || fail "an empty workflow directory should be clean, got ${rc}"
+rc=0
+(
+  set +o pipefail
+  scan_pull_request_branch_filter "${work}/empty/.github/workflows" >/dev/null 2>&1
+) || rc=$?
+[ "$rc" -eq 0 ] || fail "an empty workflow directory should be clean without pipefail, got ${rc}"
+echo "ok: a directory with no workflow files is clean"
+
+# --- 12. The scan reads grep's own status, not the pipeline's --------
+# A file grep cannot read makes grep exit 2 while awk succeeds. The
+# scan must fail closed on that, whether or not the caller had
+# `pipefail` on: the status it acts on is grep's own.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip: the unreadable-file case cannot be set up as root"
+else
+  make_fixture "${work}/unreadable"
+  chmod 000 "${work}/unreadable/.github/workflows/clean.yaml"
+  rc=0
+  (
+    set +o pipefail
+    scan_pull_request_branch_filter "${work}/unreadable/.github/workflows" >/dev/null 2>&1
+  ) || rc=$?
+  chmod 644 "${work}/unreadable/.github/workflows/clean.yaml"
+  [ "$rc" -eq 2 ] || fail "an unreadable workflow should fail closed without pipefail, got ${rc}"
+  echo "ok: the scan reads grep's own status, not the pipeline's"
+fi
+
+# --- 13. An exit status the guard does not know is a failure ---------
+# The scans only return 0, 1 or 2. A status the guard has never seen
+# means something changed that it does not understand, and it has to
+# treat that as a failure to run rather than as a clean tree.
+[ "$(guard_overall_rc 0)" = "0" ] || fail "a clean scan should stay 0"
+[ "$(guard_overall_rc 1)" = "1" ] || fail "a violation should be 1"
+[ "$(guard_overall_rc 2)" = "2" ] || fail "a scan that could not run should be 2"
+[ "$(guard_overall_rc 3)" = "2" ] || fail "an unknown status should be 2"
+[ "$(guard_overall_rc 127)" = "2" ] || fail "an unknown status should be 2"
+echo "ok: an exit status the guard does not know is a failure"
+
+# --- 14. The annotation names the file and the line -------------------
+# The `::error file=...,line=...` form is what points a reviewer at
+# the violation, so the mapping is asserted rather than assumed.
+make_fixture "${work}/annotated"
+sed -i.bak 's|^  pull_request:$|  pull_request:\n    branches: [main]|' \
+  "${work}/annotated/.github/workflows/clean.yaml"
+rm -f "${work}/annotated/.github/workflows/clean.yaml.bak"
+out="$(bash "$GUARD" "${work}/annotated/.github/workflows" 2>&1)" || true
+echo "${out}" | grep -qE "::error file=.*clean\.yaml,line=[0-9]+::a branch filter under pull_request" \
+  || fail "the annotation did not name the file and the line: ${out}"
+echo "ok: the annotation names the file and the line"
 
 # --- 10. shellcheck ----------------------------------------------------
 # The static check runs last, so a behavioural regression is reported

@@ -94,16 +94,28 @@ scan_hosted_runners() {
 # being set in whatever shell runs it.
 scan_pull_request_branch_filter() {
   local dir="$1"
-  local list hits grep_status=0 awk_status=0
+  local list hits grep_status=0 awk_status=0 mktemp_status=0
   if ! guard_dir_is_readable "${dir}"; then
     echo "the branch-filter scan failed (${dir} is not a readable directory)" >&2
     return 2
   fi
-  list="$(mktemp)"
+  # `mktemp` is checked like every other command: an unchecked
+  # failure would leave an empty list file, and the scan would read
+  # nothing and report a clean tree over a tree it never looked at.
+  list=""
+  list="$(mktemp)" || mktemp_status=$?
+  if [ "${mktemp_status}" -ne 0 ] || [ -z "${list}" ]; then
+    echo "the branch-filter scan failed (mktemp is not available)" >&2
+    return 2
+  fi
   grep -rIn --include='*.y*ml' '' "${dir}" > "${list}" || grep_status=$?
   if [ "${grep_status}" -gt 1 ]; then
     rm -f "${list}"
-    echo "the branch-filter scan failed (grep exit ${grep_status})" >&2
+    if [ "${grep_status}" -eq 127 ]; then
+      echo "the branch-filter scan failed (grep is not available)" >&2
+    else
+      echo "the branch-filter scan failed (grep exit ${grep_status})" >&2
+    fi
     return 2
   fi
   hits="$(awk '
@@ -121,7 +133,11 @@ scan_pull_request_branch_filter() {
   ' "${list}")" || awk_status=$?
   rm -f "${list}"
   if [ "${awk_status}" -ne 0 ]; then
-    echo "the branch-filter scan failed (awk exit ${awk_status})" >&2
+    if [ "${awk_status}" -eq 127 ]; then
+      echo "the branch-filter scan failed (awk is not available)" >&2
+    else
+      echo "the branch-filter scan failed (awk exit ${awk_status})" >&2
+    fi
     return 2
   fi
   if [ -n "${hits}" ]; then
@@ -129,6 +145,18 @@ scan_pull_request_branch_filter() {
     return 1
   fi
   return 0
+}
+
+# Map a scan's exit status onto the guard's overall status. 0 is
+# "nothing to say", 1 is "a violation", and anything else is "the
+# scan could not run". A status the guard does not know is a failure
+# to run, never a clean tree.
+guard_overall_rc() {
+  case "$1" in
+    0) echo 0 ;;
+    1) echo 1 ;;
+    *) echo 2 ;;
+  esac
 }
 
 # --- main ---------------------------------------------------------------
@@ -140,27 +168,27 @@ scan_pull_request_branch_filter() {
 main() {
   local dir="${1:-.github/workflows}"
   local overall=0
-  local rc hits
+  local rc hits scan_overall
 
   rc=0
   hits="$(scan_hosted_runners "${dir}")" || rc=$?
+  scan_overall="$(guard_overall_rc "${rc}")"
   if [ "${rc}" -eq 1 ]; then
     annotate_hits "GitHub-hosted runner; use boop-runner-set (BOOP-378)" "${hits}"
-    overall=1
-  elif [ "${rc}" -eq 2 ]; then
-    echo "::error::the hosted-runner scan could not run; the guard cannot vouch for the workflows"
-    overall=2
+  elif [ "${rc}" -ne 0 ]; then
+    echo "::error::the hosted-runner scan could not run (exit ${rc}); the guard cannot vouch for the workflows"
   fi
+  if [ "${scan_overall}" -gt "${overall}" ]; then overall="${scan_overall}"; fi
 
   rc=0
   hits="$(scan_pull_request_branch_filter "${dir}")" || rc=$?
+  scan_overall="$(guard_overall_rc "${rc}")"
   if [ "${rc}" -eq 1 ]; then
     annotate_hits "a branch filter under pull_request skips stacked PRs; see BOOP-388" "${hits}"
-    overall=1
-  elif [ "${rc}" -eq 2 ]; then
-    echo "::error::the branch-filter scan could not run; the guard cannot vouch for the workflows"
-    overall=2
+  elif [ "${rc}" -ne 0 ]; then
+    echo "::error::the branch-filter scan could not run (exit ${rc}); the guard cannot vouch for the workflows"
   fi
+  if [ "${scan_overall}" -gt "${overall}" ]; then overall="${scan_overall}"; fi
 
   if [ "${overall}" -eq 0 ]; then
     echo "No GitHub-hosted runners, and no branch filter under any pull_request trigger."
