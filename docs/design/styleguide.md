@@ -53,6 +53,17 @@ of them. Two rules keep the layer honest:
 - **The generated token file is the only source.** A hex written by hand
   anywhere else is a bug, and the drift check in CI fails the build on it.
 
+### 0.2 What it looks like
+
+Reference captures are in [`assets/rebrand/`](./assets/rebrand/) — the
+marketing site, the admin runs split view, the brand kit, and the tenant
+console, in both themes.
+
+| Marketing                                                                 | Admin runs                                                                             | Brand kit                                                                        |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| ![The marketing site in the dark theme](./assets/rebrand/site-dark.png)   | ![The admin runs split view](./assets/rebrand/admin-runs-dark.png)                     | ![The brand kit](./assets/rebrand/admin-brand-kit.png)                           |
+| ![The marketing site in the light theme](./assets/rebrand/site-light.png) | ![The admin runs split view in the light theme](./assets/rebrand/admin-runs-light.png) | ![The tenant console in the light theme](./assets/rebrand/tenant-home-light.png) |
+
 ## 1. Brand
 
 |                |                                                                                           |

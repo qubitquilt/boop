@@ -14,6 +14,9 @@
 # The check compiles each app's stylesheet for real and asserts a
 # probe class from inside the package reaches the output.
 #
+# It also runs the palette contrast contract, so a token change that
+# breaks a badge fails here rather than in a screenshot.
+#
 # Path-filtered: this workflow only ever reads packages/ui and the
 # three web apps' stylesheets, so a change to the receiver or the
 # runner cannot drift it.
@@ -28,6 +31,9 @@ on:
       - 'apps/web-tenant/**'
       - 'apps/web-site/**'
       - 'docs/design/styleguide.md'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
       - '.github/workflows/theme-drift.yaml'
   push:
     branches: [main]
@@ -37,9 +43,15 @@ on:
       - 'apps/web-tenant/**'
       - 'apps/web-site/**'
       - 'docs/design/styleguide.md'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
       - '.github/workflows/theme-drift.yaml'
 
-# BOOP-146: cancel superseded runs instead of queueing them.
+# BOOP-146: cancel superseded runs instead of queueing them — a
+# pushed-over build produces a digest nothing will ever pin
+# (sync-image-digests opens a PR, it does not commit), so a
+# superseded run only burns a runner slot and cache entries.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -50,14 +62,52 @@ jobs:
   theme-drift:
     name: theme token drift + source scan
     runs-on: boop-runner-set
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      # bun runs the generator and the contrast suite.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
-      - name: Install the workspace
+          bun-version: 1.3.14
+
+      # Same pnpm story as e2e.yaml: pnpm/action-setup is not on the
+      # action allowlist, and Node 26 no longer ships Corepack, so
+      # install pnpm from npm at the pinned version. No third-party action.
+      - name: Install pnpm
+        run: npm install -g pnpm@12.5.1
+
+      # setup-node's `cache: pnpm` shells out to `pnpm store path`,
+      # which does not exist until pnpm is installed — the same
+      # chicken-and-egg e2e.yaml documents — so cache the store
+      # directly, keyed on the lockfile. Restored from the LAN cache
+      # server (BOOP-347), not the public registry (BOOP-355).
+      - name: Resolve the pnpm store path
+        id: pnpm-store
         run: |
-          pnpm install --frozen-lockfile
+          set -euo pipefail
+          path="$(pnpm store path --silent)"
+          if [ -z "$path" ]; then
+            echo "pnpm store path --silent produced no output" >&2
+            exit 1
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install the workspace
+        run: pnpm install --frozen-lockfile
+
       - name: Regenerate the theme files
         run: |
           cd packages/ui
