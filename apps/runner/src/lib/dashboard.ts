@@ -120,6 +120,13 @@ export async function postTelemetry(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
+/**
+ * The stage outcome vocabulary. It is the same list the receiver's
+ * CHECK constraint enforces, so a typo is a TypeScript error rather
+ * than a 500 the runner retries.
+ */
+export type StageStatus = "unknown" | "running" | "passed" | "failed" | "retrying";
+
 export function postStage(
   stageName: string,
   ctx: Ctx,
@@ -130,7 +137,7 @@ export function postStage(
     // BOOP-372: the stage's scope (empty for a macro stage, the
     // macro stage's id for a sub-stage) and its outcome.
     scope?: string;
-    status?: string;
+    status?: StageStatus;
     attempts?: number;
   } = {},
 ): Promise<void> | undefined {
@@ -631,11 +638,13 @@ async function readPostedBody(
 }
 
 export type PostRetryOptions = {
-  // The receiver answers 202 when the run row is not persisted yet
-  // and the caller should retry. A caller that needs a committed
-  // write sets this to false: the 202 is then retried and, if it
-  // stays, reported as a failure.
-  acceptedIsSuccess?: boolean;
+  /**
+   * The write has to be IN for the caller to be told it landed. The
+   * receiver answers 202 when the run row is not persisted yet; most
+   * callers accept that and let the next stage carry the same state,
+   * and a caller that cannot sets this.
+   */
+  requiresCommittedWrite?: boolean;
 };
 
 export async function postWithRetry(
@@ -661,10 +670,15 @@ export async function postWithRetry(
         signal: ac.signal,
       });
       clearTimeout(timer);
+      // A 202 is the receiver saying "the run row is not persisted
+      // yet; try again on the next stage". Most callers accept it:
+      // the next stage's post carries the same state. A caller that
+      // needs the write to be IN says so, and the 202 is then
+      // retried and, if it stays, reported as a failure.
       const committed =
         res.status >= 200 &&
         res.status < 300 &&
-        !(res.status === 202 && opts.acceptedIsSuccess === false);
+        !(res.status === 202 && opts.requiresCommittedWrite);
       if (committed) return true;
       lastStatus = res.status;
       if (res.status === 401) {

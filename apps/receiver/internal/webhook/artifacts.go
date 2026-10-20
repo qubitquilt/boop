@@ -284,31 +284,30 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := h.store.RecordArtifact(r.Context(), store.Artifact{
+	// BOOP-372: the artifact row and the link to the stage that
+	// produced it land in one transaction, so a stage's artifacts can
+	// never read back as empty because the link write failed on its
+	// own.
+	var stageLink *store.RunStageArtifact
+	if req.Stage != "" {
+		stageLink = &store.RunStageArtifact{
+			RunID: jobName,
+			Scope: req.Scope,
+			Stage: req.Stage,
+			Kind:  req.Kind,
+			S3Key: key,
+		}
+	}
+	if err := h.store.RecordArtifactForStage(r.Context(), store.Artifact{
 		RunID:     jobName,
 		Kind:      req.Kind,
 		S3Key:     key,
 		SizeBytes: req.SizeBytes,
 		SHA256:    req.SHA256,
 		Uploaded:  true,
-	}); err != nil {
+	}, stageLink); err != nil {
 		http.Error(w, "record: "+err.Error(), http.StatusInternalServerError)
 		return
-	}
-	// BOOP-372: the stage link. The artifact row is the source of
-	// truth and is already recorded; a link failure is a log line,
-	// never a 5xx that would make the runner retry an upload that
-	// fully succeeded.
-	if req.Stage != "" {
-		if err := h.store.LinkRunStageArtifact(r.Context(), store.RunStageArtifact{
-			RunID: jobName,
-			Scope: req.Scope,
-			Stage: req.Stage,
-			Kind:  req.Kind,
-			S3Key: key,
-		}); err != nil {
-			h.logger.Warn("artifact index: stage link", "run", jobName, "stage", req.Stage, "err", err)
-		}
 	}
 	// BOOP-124: a summary artifact persists its parsed payload
 	// into pr_summaries in the same request. Best-effort: the

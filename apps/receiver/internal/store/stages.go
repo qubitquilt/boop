@@ -84,9 +84,10 @@ func (s *Store) UpsertRunStage(ctx context.Context, st RunStage) (RunStage, erro
 	return s.GetRunStage(ctx, st.RunID, st.Scope, st.Stage)
 }
 
-// GetRunStage returns the stage row for the (run, stage) pair,
-// or sql.ErrNoRows if the runner hasn't POSTed it yet. The
-// dashboard's waterfall uses ListRunStages, not this.
+// GetRunStage returns the stage row for the (run, scope, stage)
+// triple, or sql.ErrNoRows if the runner hasn't POSTed it yet. The
+// scope is empty for a macro stage and names the macro stage for a
+// sub-stage. The dashboard's waterfall uses ListRunStages, not this.
 func (s *Store) GetRunStage(ctx context.Context, runID, scope, stage string) (RunStage, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, run_id, scope, stage, status, attempts, started_at, ended_at, duration_ms, COALESCE(meta, '')

@@ -96,15 +96,16 @@ func TestBOOP372_StageRowCarriesTheOutcome(t *testing.T) {
 	}
 }
 
-func TestBOOP372_StageRowKeepsTheOutcomeItAlreadyHad(t *testing.T) {
+func TestBOOP372_StageRowAttemptCountOnlyGrows(t *testing.T) {
 	srv, st := newBOOP372Fixture(t)
 	const runID = "boop-acme-boop-7-abc1234"
 
 	boop372Post(t, srv, runID, "/stages", map[string]any{
 		"stage": "narrate", "status": "passed", "attempts": 2,
 	})
-	// The start of the next attempt must not wipe the outcome the
-	// row already carries.
+	// A later post that reports no attempt count keeps the stored
+	// one: the attempt count is a budget, and a budget a later write
+	// can lower is not a budget.
 	boop372Post(t, srv, runID, "/stages", map[string]any{
 		"stage": "narrate", "status": "running",
 	})
@@ -117,10 +118,48 @@ func TestBOOP372_StageRowKeepsTheOutcomeItAlreadyHad(t *testing.T) {
 		t.Fatalf("rows = %d, want 1", len(rows))
 	}
 	if rows[0].Status != "running" {
-		t.Errorf("status = %q, want %q", rows[0].Status, "running")
+		t.Errorf("status = %q, want %q (the later post is the newer outcome)", rows[0].Status, "running")
 	}
 	if rows[0].Attempts != 2 {
 		t.Errorf("attempts = %d, want 2 (the attempt count only grows)", rows[0].Attempts)
+	}
+}
+
+func TestBOOP372_StageRowRejectsAnUnknownStatus(t *testing.T) {
+	srv, _ := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// A status outside the vocabulary is a bad request, not a store
+	// failure: the CHECK constraint would reject it with a 500 and
+	// the runner would retry a write that can never land.
+	res := boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "status": "finished",
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", res.StatusCode)
+	}
+}
+
+func TestBOOP372_SubStageRowCarriesItsScope(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	res := boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "scope": "sniff", "status": "passed",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Scope != "sniff" {
+		t.Errorf("scope = %q, want %q", rows[0].Scope, "sniff")
 	}
 }
 

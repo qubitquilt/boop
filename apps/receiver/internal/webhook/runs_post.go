@@ -309,7 +309,17 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 		StartedAt: now,
 	}
 	if body.Status != "" {
-		stage.Status = body.Status
+		// The vocabulary is closed. A status outside it is a bad
+		// request, not a store failure: the CHECK constraint would
+		// reject it with a 500 and the runner would retry a write
+		// that can never land.
+		switch body.Status {
+		case "unknown", "running", "passed", "failed", "retrying":
+			stage.Status = body.Status
+		default:
+			http.Error(w, "status must be unknown, running, passed, failed, or retrying", http.StatusBadRequest)
+			return
+		}
 	}
 	stage.Attempts = body.Attempts
 	if body.Ended {
