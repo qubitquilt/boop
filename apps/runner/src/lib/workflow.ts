@@ -1196,11 +1196,13 @@ type WalkStagesConfig = {
     err?: unknown,
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
-  // BOOP-373: the macro scope the attempt count is keyed by. Empty
-  // for a macro stage, the macro stage's id for a sub-stage. It is
-  // required: a caller that omitted it would book a sub-stage's
-  // attempts under the bare macro id, with no signal that it did.
-  macroScope: string;
+  // BOOP-373: the scope the attempt count is keyed by. It has three
+  // values: the empty string for a macro stage, the macro stage's id
+  // for a sub-stage, and `UNSCOPED` for a sub-workflow that ran
+  // without its host. It is required: a caller that omitted it would
+  // book a sub-stage's attempts under the bare macro id, with no
+  // signal that it did.
+  attemptScope: string;
   // BOOP-368 / BOOP-369: the retrigger. The stage the cascade starts
   // at. Every stage from that one onward runs, even the ones that
   // passed before. Undefined means no retrigger: the walk keeps the
@@ -1266,7 +1268,7 @@ async function walkStages(
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
-    macroScope,
+    attemptScope,
     cascadeFrom,
     rebuildInherited = false,
   } = config;
@@ -1318,7 +1320,7 @@ async function walkStages(
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(stage, ctx, deps, overrides, state, macroScope);
+      await withRetry(stage, ctx, deps, overrides, state, attemptScope);
     } catch (err) {
       stageOk = false;
       stageErr = err;
@@ -1377,7 +1379,7 @@ export async function runStages(
   await walkStages(STAGES, ctx, deps, overrides, state, {
     // BOOP-373: a macro stage's attempt count is keyed by its own
     // id; the scope is empty.
-    macroScope: "",
+    attemptScope: "",
     skipList: async () => state.passed || [],
     inheritedList: () => state.inheritedPassed || [],
     cascadeFrom: macroCascadeFrom,
@@ -1489,7 +1491,14 @@ export async function runSubWorkflow(
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
   const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
-  if (!macroId) {
+  // The host scope, derived once. The guard and the scope arguments
+  // read this one value, so they cannot disagree about what a
+  // missing host means: an empty-string host is no host, and it
+  // books under the unscoped marker rather than under the bare
+  // stage id, which is the collision the marker exists to prevent.
+  const hostless = !macroId;
+  const hostScope = hostless ? UNSCOPED : macroId;
+  if (hostless) {
     // The sub-workflow ran without its host. The attempts of these
     // sub-stages land under the unscoped marker, where the next pod
     // — which has the host — will not look, so their budget does
@@ -1522,7 +1531,7 @@ export async function runSubWorkflow(
     // stage it lives in, the same key the durable state uses. A
     // missing host is logged above and keys under the unscoped
     // marker.
-    macroScope: macroId ?? UNSCOPED,
+    attemptScope: hostScope,
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
         return [];
@@ -1546,26 +1555,26 @@ export async function runSubWorkflow(
       // the unscoped marker when the sub-workflow has none. A row
       // that says "unscoped" and artifacts that say "" would leave
       // the timeline with no artifacts for the row.
-      deps.artifacts?.setStage(stage.id, macroId ?? UNSCOPED);
+      deps.artifacts?.setStage(stage.id, hostScope);
       // The scope the row carries is the scope the budget is keyed
       // under, so the next pod re-keys the count the same way. A
       // sub-workflow without its host books under the unscoped
       // marker, and the row has to say so.
-      void postStage(stage.id, ctx, deps, { status: "running", scope: macroId ?? UNSCOPED });
+      void postStage(stage.id, ctx, deps, { status: "running", scope: hostScope });
     },
     onEnd: (stage, ok) => {
       // The sub-stage is over, but the macro stage that hosts it is
       // still running: anything it captures from here on belongs to
       // it, not to the run.
-      deps.artifacts?.setStage(macroId ?? null, "");
+      deps.artifacts?.setStage(hostless ? null : hostScope, "");
       void postStage(stage.id, ctx, deps, {
         ended: true,
         status: ok ? "passed" : "failed",
-        scope: macroId ?? UNSCOPED,
+        scope: hostScope,
         // BOOP-373: the budget the stage spent, keyed the same
         // way the durable state keys it — the walk's macro scope,
         // which is the host or the unscoped marker.
-        attempts: state.stageAttempts?.[stageKey(macroId ?? UNSCOPED, stage.id)] ?? 0,
+        attempts: state.stageAttempts?.[stageKey(hostScope, stage.id)] ?? 0,
       });
     },
     onSkip: (stage, sub) => {
@@ -1598,13 +1607,13 @@ async function withRetry(
   deps: Deps,
   overrides: Overrides,
   state: State,
-  // BOOP-373: the macro scope the attempt count is keyed by. It is
+  // BOOP-373: the scope the attempt count is keyed by. It is
   // threaded in rather than read off a marker, so the key and the
   // scope cannot disagree. A sub-workflow that runs without its host
-  // passes the unscoped marker, and its counts land under the
-  // unscoped scope — the run logs that, because the next pod looks
-  // under the host's key.
-  macroScope: string,
+  // passes `UNSCOPED`, and its counts land under the unscoped scope
+  // — the run logs that, because the next pod looks under the host's
+  // key.
+  attemptScope: string,
 ): Promise<void> {
   const maxAttempts =
     typeof deps.stageMaxAttempts === "number"
@@ -1626,7 +1635,7 @@ async function withRetry(
   // death between two attempts does not hand the stage a fresh
   // budget: the next pod picks the budget up where the last one left
   // it.
-  const key = stageKey(macroScope, stage.id);
+  const key = stageKey(attemptScope, stage.id);
   const spent = state.stageAttempts?.[key] ?? 0;
   if (spent >= attempts) {
     // The stage already spent its whole budget. It fails closed
