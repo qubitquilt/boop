@@ -111,6 +111,15 @@ Three engine-level notes the stage table doesn't carry:
 
 **Stateful Job chain. State lives in the GitHub status comment.**
 
+> **Superseded in part (Wave B, BOOP-367).** The engine choice below
+> still stands: a stateful Job chain, no new control plane. The
+> _location_ of the state does not. The status comment stays the
+> user-visible mirror, but the durable store becomes the source of
+> truth, a retrigger re-runs the named stage and everything after it
+> instead of aborting, and the retry budget survives a pod death. The
+> contract is [workflow-contract.md](./workflow-contract.md); this
+> document keeps the history of how the engine got here.
+
 The runner becomes an internal state machine. Macro-stages are a
 flat list in `apps/runner/src/lib/workflow.ts`. The `sniff`
 macro-stage's `run` is a sub-workflow executor that walks a flat
@@ -294,3 +303,11 @@ inline gate has its equivalent marker:
 (`github/markers.ts`), deduped via `listExistingInlineKeys`. The
 body-hash variant of the key distinguishes two findings at the same
 line (e.g. security + style).
+
+## See also
+
+- [workflow-contract.md](./workflow-contract.md) — the durable
+  workflow engine contract: ordered stages, criteria gates, the
+  retrigger cascade, durable state, the retry budget, and the failure
+  budget (BOOP-367). This document is the history; that one is the
+  contract.

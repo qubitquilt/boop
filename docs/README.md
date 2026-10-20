@@ -58,12 +58,13 @@ reaction mode the 🐾 comment never appears and the 👀 becomes 🎉 or 👎.
 12. **[cli.md](./cli.md)** — `boop` CLI reference (receiver API client).
 13. **[pricing.md](./pricing.md)** — the four-tier ladder (Solo → Enterprise).
 14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
-15. **[design/](./design/README.md)** — web design: styleguide, landing page, signup funnel, tenant app, super-admin app. The dark + lavender system in [design/styleguide.md](./design/styleguide.md) is the contract; `packages/ui/src/tokens.css` is the implementation.
-16. **[agents/change-discipline.md](./agents/change-discipline.md)** — how to change this repo: surfaces, cross-surface contracts, generated files, validation matrix. Read before an edit; the root [AGENTS.md](../AGENTS.md) points here.
-17. **[agents/ticket-discipline.md](./agents/ticket-discipline.md)** — when work becomes a Kaneo ticket, ticket anatomy, and how tickets link to commits, plans, and retros. The fill-in form is [agents/ticket-template.md](./agents/ticket-template.md).
-18. **[agents/pr-discipline.md](./agents/pr-discipline.md)** — commit and PR title conventions, the ticket join key, and the review loop. The PR body template is [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md).
-19. **[agents/](./agents/README.md)** — the agent docs index: change, ticket, PR, handoff, and release discipline, with read order.
-20. **[agents/speed-discipline.md](./agents/speed-discipline.md)** — speed is foundational: budgets for tests, CI, builds, and deploys; the flagging rule for what crosses them.
+15. **[workflow-contract.md](./workflow-contract.md)** — the durable workflow engine contract: ordered stages, criteria gates, the retrigger cascade, durable state, and the failure budget (BOOP-367).
+16. **[design/](./design/README.md)** — web design: styleguide, landing page, signup funnel, tenant app, super-admin app. The dark + lavender system in [design/styleguide.md](./design/styleguide.md) is the contract; `packages/ui/src/tokens.css` is the implementation.
+17. **[agents/change-discipline.md](./agents/change-discipline.md)** — how to change this repo: surfaces, cross-surface contracts, generated files, validation matrix. Read before an edit; the root [AGENTS.md](../AGENTS.md) points here.
+18. **[agents/ticket-discipline.md](./agents/ticket-discipline.md)** — when work becomes a Kaneo ticket, ticket anatomy, and how tickets link to commits, plans, and retros. The fill-in form is [agents/ticket-template.md](./agents/ticket-template.md).
+19. **[agents/pr-discipline.md](./agents/pr-discipline.md)** — commit and PR title conventions, the ticket join key, and the review loop. The PR body template is [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md).
+20. **[agents/](./agents/README.md)** — the agent docs index: change, ticket, PR, handoff, and release discipline, with read order.
+21. **[agents/speed-discipline.md](./agents/speed-discipline.md)** — speed is foundational: budgets for tests, CI, builds, and deploys; the flagging rule for what crosses them.
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 `apps/k8s/base/runner-config/README.md`) are scoped to that component and stay
