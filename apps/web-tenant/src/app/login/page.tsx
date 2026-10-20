@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { tenantLoginURL, type MeTenantsResponse } from "@boop/api-client/tenant";
-import { Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Button, CornerThemeToggle, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import Link from "next/link";
 
 /**
@@ -70,6 +70,7 @@ function LoginInner() {
 
   return (
     <div style={{ width: 420, maxWidth: "100%" }}>
+      <CornerThemeToggle />
       <div
         style={{
           display: "flex",
@@ -84,7 +85,9 @@ function LoginInner() {
             width: 36,
             height: 36,
             borderRadius: "var(--boop-radius-md)",
-            background: "#f2c27d",
+            // The brand disc behind the transparent mark. A token, so
+            // the sign-in card follows the rebrand with the apps.
+            background: "var(--boop-brand-mark)",
             boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.12)",
             display: "grid",
             placeItems: "center",
@@ -298,6 +301,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <div style={page}>
+          <CornerThemeToggle />
           <p
             style={{
               color: "var(--boop-fg-faint)",

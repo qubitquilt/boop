@@ -23,6 +23,8 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
+import { CornerThemeToggle } from "@boop/ui";
+
 const page: React.CSSProperties = {
   minHeight: "100vh",
   display: "flex",
@@ -140,6 +142,7 @@ function DoneInner() {
 
   return (
     <div style={page}>
+      <CornerThemeToggle />
       <div style={card}>
         <strong style={{ fontSize: "1.4rem" }}>boop</strong>
         {status.kind === "waiting" ? (

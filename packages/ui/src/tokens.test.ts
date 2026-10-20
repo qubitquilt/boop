@@ -1,0 +1,217 @@
+import { describe, expect, test } from "bun:test";
+
+import { contrastRatio } from "./lib/color.ts";
+import { aliases, colors, tokens } from "./tokens.source.ts";
+
+/**
+ * The contrast contract.
+ *
+ * The palette is generated, so a colour change is a one-line edit in
+ * `tokens.source.ts` — and a one-line edit can quietly break a badge.
+ * These assertions are the reason the palette is safe to edit: a
+ * change that pushes a pair under its WCAG target fails the suite
+ * instead of shipping.
+ *
+ * The targets:
+ *
+ *  - **4.5:1** for text (WCAG 1.4.3). The app's body text is 14px and
+ *    its labels are 11px, so nothing here is "large text".
+ *  - **3:1** for a UI boundary (WCAG 1.4.11). The form-field border
+ *    and the focus ring qualify; a card border does not, because the
+ *    card is also distinguished by its background.
+ *
+ * The rules that caught real failures:
+ *
+ *  - Mint is a fill, not a text colour. `#10B981` on white measured
+ *    2.54:1. `--success-foreground` is a different, darker value in
+ *    light and a lighter one in dark.
+ *  - One hue, three roles. White on the brand violet `#8B5CF6`
+ *    measured 4.23:1, so the button fill is a darker step and the
+ *    brand colour keeps the identity role.
+ *  - The input border has to be visible. The pre-rebrand
+ *    `--boop-border-strong` measured 1.44:1.
+ */
+
+type Surface = "page" | "card" | "muted";
+
+const SURFACES: Record<"light" | "dark", Record<Surface, string>> = {
+  light: {
+    page: colors.light.background,
+    card: colors.light.card,
+    muted: colors.light.muted,
+  },
+  dark: {
+    page: colors.dark.background,
+    card: colors.dark.card,
+    muted: colors.dark.muted,
+  },
+};
+
+/**
+ * The text tokens and the surfaces they are read on. A text token is
+ * listed against every surface it can land on — a muted label on a
+ * muted row is the worst case.
+ *
+ * A token that only ever appears on its own fill (`primary-foreground`
+ * on a primary button) is not here. It is in FILL_PAIRS, and testing
+ * it against the page background is testing the wrong thing: white
+ * on the dark page is not a contrast failure, it is a colour nobody
+ * renders.
+ */
+const TEXT_TOKENS: readonly (keyof (typeof colors)["light"])[] = [
+  "foreground",
+  "muted-foreground",
+  "text-soft",
+  "text-faint",
+  "link",
+  "tier-blocking",
+  "tier-followup",
+  "tier-optional",
+  "tier-info",
+  "status-pending-fg",
+  "status-running-fg",
+  "status-succeeded-fg",
+  "status-failed-fg",
+  "status-canceled-fg",
+];
+
+/** A foreground on its own fill. */
+const FILL_PAIRS: readonly {
+  fg: keyof (typeof colors)["light"];
+  bg: keyof (typeof colors)["light"];
+}[] = [
+  { fg: "primary-foreground", bg: "primary" },
+  { fg: "secondary-foreground", bg: "secondary" },
+  { fg: "accent-foreground", bg: "accent" },
+  { fg: "destructive-foreground", bg: "destructive" },
+  { fg: "muted-foreground", bg: "muted" },
+  { fg: "card-foreground", bg: "card" },
+];
+
+/** A UI boundary that has to be perceivable on its own. */
+const BOUNDARY_TOKENS: readonly (keyof (typeof colors)["light"])[] = ["input", "ring"];
+
+/** The tier text on its own tint — the badge. */
+const BADGE_PAIRS: readonly {
+  fg: keyof (typeof colors)["light"];
+  bg: keyof (typeof colors)["light"];
+}[] = [
+  { fg: "tier-blocking", bg: "tier-blocking-bg" },
+  { fg: "tier-followup", bg: "tier-followup-bg" },
+  { fg: "tier-optional", bg: "tier-optional-bg" },
+  { fg: "tier-info", bg: "tier-info-bg" },
+  { fg: "status-pending-fg", bg: "status-pending-bg" },
+  { fg: "status-running-fg", bg: "status-running-bg" },
+  { fg: "status-succeeded-fg", bg: "status-succeeded-bg" },
+  { fg: "status-failed-fg", bg: "status-failed-bg" },
+  { fg: "status-canceled-fg", bg: "status-canceled-bg" },
+];
+
+function ratio(a: string, b: string): number {
+  return contrastRatio(a, b);
+}
+
+describe("the palette", () => {
+  for (const theme of ["light", "dark"] as const) {
+    const palette = colors[theme];
+
+    describe(`in the ${theme} theme`, () => {
+      test("the text tokens clear 4.5:1 on every surface", () => {
+        for (const key of TEXT_TOKENS) {
+          for (const [surface, color] of Object.entries(SURFACES[theme])) {
+            const r = ratio(palette[key], color);
+            expect({
+              token: key,
+              surface,
+              ratio: Number(r.toFixed(2)),
+              ok: r >= 4.5,
+            }).toEqual({ token: key, surface, ratio: Number(r.toFixed(2)), ok: true });
+          }
+        }
+      });
+
+      test("a foreground clears 4.5:1 on its own fill", () => {
+        for (const { fg, bg } of FILL_PAIRS) {
+          const r = ratio(palette[fg], palette[bg]);
+          expect({
+            pair: `${fg} on ${bg}`,
+            ratio: Number(r.toFixed(2)),
+            ok: r >= 4.5,
+          }).toEqual({ pair: `${fg} on ${bg}`, ratio: Number(r.toFixed(2)), ok: true });
+        }
+      });
+
+      test("the boundary tokens clear 3:1 on the page and the card", () => {
+        for (const key of BOUNDARY_TOKENS) {
+          for (const surface of ["page", "card"] as const) {
+            const r = ratio(palette[key], SURFACES[theme][surface]);
+            expect({
+              token: key,
+              surface,
+              ratio: Number(r.toFixed(2)),
+              ok: r >= 3,
+            }).toEqual({ token: key, surface, ratio: Number(r.toFixed(2)), ok: true });
+          }
+        }
+      });
+
+      test("a badge clears 4.5:1 on its own tint", () => {
+        for (const { fg, bg } of BADGE_PAIRS) {
+          const r = ratio(palette[fg], palette[bg]);
+          expect({
+            pair: `${fg} on ${bg}`,
+            ratio: Number(r.toFixed(2)),
+            ok: r >= 4.5,
+          }).toEqual({ pair: `${fg} on ${bg}`, ratio: Number(r.toFixed(2)), ok: true });
+        }
+      });
+    });
+  }
+});
+
+describe("the aliases", () => {
+  test("none of them points at itself", () => {
+    // A self-referential alias is a cycle: the browser resolves it to
+    // the guaranteed-invalid value and every read falls back to unset.
+    for (const [name, key] of Object.entries(aliases)) {
+      expect(name.slice(2)).not.toBe(key);
+    }
+  });
+
+  test("every one of them names a palette entry that exists", () => {
+    for (const [name, key] of Object.entries(aliases)) {
+      expect({ name, key, known: key in colors.light }).toEqual({
+        name,
+        key,
+        known: true,
+      });
+    }
+  });
+});
+
+describe("the structural tokens", () => {
+  test("every one of them is a value or a light/dark pair", () => {
+    for (const [name, value] of Object.entries(tokens)) {
+      const ok =
+        typeof value === "string" ||
+        (typeof value === "object" &&
+          value !== null &&
+          typeof value.light === "string" &&
+          typeof value.dark === "string");
+      expect({ name, ok }).toEqual({ name, ok: true });
+    }
+  });
+
+  test("the two themes differ only where the design says they do", () => {
+    for (const [name, value] of Object.entries(tokens)) {
+      if (typeof value === "string") continue;
+      // A themed token that is identical in both themes is a token
+      // that should be static — it is one more thing to keep in sync.
+      const themed = value as { light: string; dark: string };
+      expect({ name, differs: themed.light !== themed.dark }).toEqual({
+        name,
+        differs: true,
+      });
+    }
+  });
+});

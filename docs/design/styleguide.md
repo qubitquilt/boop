@@ -205,7 +205,7 @@ The shadcn names are canonical. A component reads them; a Tailwind utility
 | `--foreground`             | `#18112B`  | `#F3F0FF`  | primary text                            |
 | `--card`                   | `#FFFFFF`  | `#130F24`  | cards, tables, modals                   |
 | `--card-foreground`        | `#18112B`  | `#F3F0FF`  | text on a card                          |
-| `--popover`                | `#FFFFFF`  | `#100D1D`  | popovers, dropdowns, tooltips           |
+| `--popover`                | `#FFFFFF`  | `#1E1836`  | popovers, dropdowns, tooltips           |
 | `--primary`                | `#7C3AED`  | `#7C3AED`  | the one primary action per screen       |
 | `--primary-foreground`     | `#FFFFFF`  | `#FFFFFF`  | text on primary                         |
 | `--secondary`              | `#F2EFFB`  | `#1D1736`  | raised surfaces, quiet buttons          |
@@ -254,20 +254,36 @@ a mint block. Mint is a brand colour, not a state colour.
 mint is a _fill_, not a text colour — `#10B981` as text on white measures
 **2.59:1** and fails.
 
-### 3.4 The legacy `--boop-*` names
+### 3.4 The finding tiers
+
+The shadcn set has no slot for the finding tiers, so they are Boop
+extensions. They carry meaning, so they get a text role, a tint, and a
+border — and the text role is theme-specific, because one hue cannot
+clear 4.5:1 on a near-white card and on a near-black one.
+
+| Tier      | Light text | Dark text | Light tint | Dark tint |
+| --------- | ---------- | --------- | ---------- | --------- |
+| Blocking  | `#B4503C`  | `#D4785E` | `#FDF0ED`  | `#3A1F1A` |
+| Follow-up | `#876617`  | `#D6B45F` | `#FBF5E4`  | `#332C17` |
+| Optional  | `#2E7D52`  | `#5FBF87` | `#E9F6EE`  | `#16301F` |
+| Info      | `#2C6FB5`  | `#6C98E0` | `#EBF2FC`  | `#17243A` |
+
+The pre-rebrand tiers (`#c76f58`, `#d0ae5c`, `#6cc393`, `#6c98e0`) were
+one value for both themes, and on the light canvas they measured
+between 2.00:1 and 3.59:1. A tier is a signal; a signal you cannot
+read is not one.
+
+The tier dot is always rendered next to the tier word. Colour is never
+the only signal (accessibility).
+
+### 3.5 The legacy `--boop-*` names
 
 The 36 primitives and every app page read `--boop-*` custom properties.
 `tokens.css` keeps an alias block mapping each one onto the shadcn
 contract, so the rebrand did not have to be a flag day. The aliases are
 retired in BOOP-425, once the call sites have migrated.
 
-The semantic names survive the rebrand because they carry meaning the
-shadcn set has no slot for: `--boop-blocking`, `--boop-followup`,
-`--boop-optional`, and `--boop-info` are the finding tiers, and they keep
-their hues across both themes. The tier dot is always rendered — colour is
-never the only signal (accessibility).
-
-### 3.5 Rules
+### 3.6 Rules
 
 - **Never tint whole sections red or green.** State lives in badges and
   dots, not in backgrounds.

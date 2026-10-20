@@ -1,6 +1,7 @@
 import {
   clickUntilSelected,
   clickUntilUrl,
+  expectTokenColor,
   openAdmin,
   seeElementVisible,
   seeTextLoose,
@@ -58,15 +59,9 @@ for (const item of NAV) {
     await clickUntilUrl(I, link, new RegExp(`${item.path}$`));
 
     // The active key is derived from the path; the sidebar stays in sync.
-    await I.usePlaywrightTo("read the active nav color", async ({ page }) => {
-      const color = await page
-        .locator(link)
-        .first()
-        .evaluate((el) => getComputedStyle(el).color);
-      if (color !== "rgb(239, 239, 241)") {
-        throw new Error(`${item.label} not active-colored: ${color}`);
-      }
-    });
+    // The colour is compared against the token, not a hex: the
+    // palette moves, and a hex in the test goes stale with it.
+    await expectTokenColor(I, link, "--boop-fg-strong");
   });
 }
 

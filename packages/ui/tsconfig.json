@@ -2,6 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "types": ["node", "react"],
     "paths": {
       "@boop/ui": ["./src/index.ts"],
       "@boop/ui/*": ["./src/*"],
@@ -9,5 +11,5 @@
       "@boop/api-client/*": ["./../../packages/api-client/src/*"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["bun-test.d.ts", "src/**/*.ts", "src/**/*.tsx", "scripts/**/*.ts"]
 }

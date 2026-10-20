@@ -43,6 +43,17 @@ export * from "./app-shell";
 // run's stages with it, so the two surfaces match by construction.
 export * from "./stage-timeline";
 
+// BOOP-419: the theme layer and the class utility.
+//
+// `ThemeProvider` is the next-themes wrapper every root layout mounts.
+// `ThemeToggle` is the control that flips it. `cn` is the shadcn
+// class utility — clsx plus tailwind-merge, so a `className` prop
+// beats the component's own classes instead of competing with them.
+export * from "./theme";
+export * from "./theme-toggle";
+export * from "./lib/utils";
+export { swatches, type Swatch } from "./brand/palette";
+
 /**
  * Chart surface guide — two pairs ship, one per job:
  *

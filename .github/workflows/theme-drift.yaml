@@ -1,0 +1,74 @@
+# The theme drift check.
+#
+# The design tokens are generated from
+# packages/ui/src/tokens.source.ts — the only place a colour is written
+# by hand. This workflow regenerates the generated files and fails the
+# build when the committed output drifts from the source, the same
+# shape as the OpenAPI spec drift check.
+#
+# It also proves that Tailwind still scans the shared package. That
+# one fails silently: `packages/ui` reaches each app through
+# `node_modules`, Tailwind v4 ignores gitignored paths, and without the
+# `@source` directive the classes used only inside the shared package
+# emit no CSS. The app renders unstyled and the build says nothing.
+# The check compiles each app's stylesheet for real and asserts a
+# probe class from inside the package reaches the output.
+#
+# Path-filtered: this workflow only ever reads packages/ui and the
+# three web apps' stylesheets, so a change to the receiver or the
+# runner cannot drift it.
+
+name: theme-drift
+
+on:
+  pull_request:
+    paths:
+      - 'packages/ui/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-tenant/**'
+      - 'apps/web-site/**'
+      - 'docs/design/styleguide.md'
+      - '.github/workflows/theme-drift.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/ui/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-tenant/**'
+      - 'apps/web-site/**'
+      - 'docs/design/styleguide.md'
+      - '.github/workflows/theme-drift.yaml'
+
+# BOOP-146: cancel superseded runs instead of queueing them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  theme-drift:
+    name: theme token drift + source scan
+    runs-on: boop-runner-set
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+      - name: Install the workspace
+        run: |
+          pnpm install --frozen-lockfile
+      - name: Regenerate the theme files
+        run: |
+          cd packages/ui
+          bun scripts/gen-theme.ts
+      - name: Check the theme files have not drifted
+        run: git diff --exit-code -- packages/ui/src/tokens.css packages/ui/src/brand/palette.ts
+      - name: Check the token contract and the Tailwind source scan
+        run: |
+          cd packages/ui
+          bun scripts/check-theme.ts
+      - name: Check the palette contrast
+        run: |
+          cd packages/ui
+          bun test src

@@ -1,17 +1,33 @@
-/* BoopPr public site — dark + purple surface.
- * Source of truth: docs/design/styleguide.md (revision 3, the
- * prototype bootstrap). The site drops the Paper/fawn theme;
- * the same dark + #8977df lavender that the apps use carries
- * over here.
+/* BoopPr public site — the Alabaster Light / Obsidian Dark surface.
+ * Source of truth: docs/design/styleguide.md (revision 4).
+ *
+ * The token layer comes from @boop/ui/tokens.css, which is also the
+ * Tailwind entry: it imports Tailwind, declares the token contract,
+ * and maps the tokens into Tailwind's namespace. The `@source` below
+ * scans this app's own source; the package carries its own.
  *
  * Mascots (boop-default.jpeg etc.) are baked JPEG with a white
  * background. Blend modes cannot fix that on a dark canvas —
- * multiply swallows the pug into the background, screen keeps
- * the white plate — so the photographic mascots sit in
- * `.mascot-wrap`, a warm cream matte that frames the white plate
- * as a deliberate photo card. (The square `boop-mark.png` used in
- * the nav is transparent and needs no matte.)
+ * multiply swallows the pug into the background, screen keeps the
+ * white plate — so the photographic mascots sit in `.mascot-wrap`, a
+ * warm cream matte that frames the white plate as a deliberate photo
+ * card. (The vector mark used in the nav has no plate and needs no
+ * matte.)
  */
+
+@import "@boop/ui/tokens.css";
+
+/*
+ * The two @source directives are what make Tailwind scan this app and
+ * the shared package. Tailwind v4 ignores gitignored paths, and
+ * `node_modules` is gitignored, so a class used only inside `@boop/ui`
+ * emits no CSS unless the package is registered as a source. A missing
+ * @source renders the site unstyled, with no build error.
+ *
+ * The paths are relative to this file. `packages/ui` is four levels up.
+ */
+@source "../../src";
+@source "../../../../packages/ui/src";
 
 :root {
   --maxw: 1120px;
@@ -62,8 +78,14 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
   font-weight: 650; font-size: 18px; color: var(--boop-fg, #f4f4f5);
 }
 .nav-links { display: flex; gap: 24px; margin-left: auto; align-items: center; }
-.nav-links a { color: var(--boop-fg-soft, #d7d7db); font-size: 14px; }
-.nav-links a:hover { color: var(--boop-fg, #f4f4f5); }
+/* `:not(.btn)` so the CTA styles itself. A plain `.nav-links a` is
+ * more specific than `.btn-dark` (0,1,1 against 0,1,0), so it used
+ * to win the label colour — which was invisible in the dark theme
+ * because the muted text was a light grey, and unreadable in the
+ * light theme, where the muted text is a dark violet on a violet
+ * fill: 1.76:1. */
+.nav-links a:not(.btn) { color: var(--boop-fg-soft, #d7d7db); font-size: 14px; }
+.nav-links a:not(.btn):hover { color: var(--boop-fg, #f4f4f5); }
 
 /* Below 768px the in-page links have no room and wrap mid-word.
  * Drop them — every one is also reachable from the page body or

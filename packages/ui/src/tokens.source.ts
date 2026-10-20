@@ -1,0 +1,352 @@
+/**
+ * The design tokens. The ONLY place a colour is written by hand.
+ *
+ * `scripts/gen-theme.ts` reads this file and emits
+ * `src/tokens.css` (the CSS custom properties), `src/brand/palette.ts`
+ * (the swatch list for the brand kit), and — from BOOP-424 —
+ * the shadcn registry item the marketing site publishes. A colour
+ * written anywhere else is a bug, and `scripts/check-theme.ts` fails
+ * the build when the generated files and this file disagree.
+ *
+ * The contract is `docs/design/styleguide.md` revision 4.
+ *
+ * Three rules the palette encodes:
+ *
+ *  1. **One hue, three roles.** Boop Violet `#8B5CF6` is the identity
+ *     colour, but white on it measures 4.23:1 and a button label needs
+ *     4.5:1. So `--primary` (the fill) is a darker step, `--brand` is
+ *     the identity, and `--link` is the text role.
+ *  2. **Mint is a semantic, not a surface.** `--success` carries it.
+ *     `--accent` keeps its shadcn meaning — the quiet panel colour
+ *     that hover and selected states paint. Repointing `--accent` at
+ *     mint turns every dropdown selection and every active toggle
+ *     into a mint block.
+ *  3. **The form-field boundary is visible.** `--input` clears 3:1
+ *     against its background (WCAG 1.4.11). The pre-rebrand
+ *     `--boop-border-strong` measured 1.44:1 and did not.
+ */
+
+export type Theme = "light" | "dark";
+
+/** A hex colour, `#RRGGBB`. */
+export type Hex = `#${string}`;
+
+/**
+ * The colour palette. Every entry has a light and a dark value.
+ *
+ * The first block is the shadcn contract — those names are the ones
+ * the registry components read. The second block is the Boop
+ * extension: the text ramp steps and the finding tiers, which carry
+ * meaning the shadcn set has no slot for.
+ */
+export const colors = {
+  light: {
+    /* ── shadcn contract ─────────────────────────────────────── */
+    background: "#F8F7FC",
+    foreground: "#18112B",
+    card: "#FFFFFF",
+    "card-foreground": "#18112B",
+    popover: "#FFFFFF",
+    "popover-foreground": "#18112B",
+    primary: "#7C3AED",
+    "primary-foreground": "#FFFFFF",
+    secondary: "#F2EFFB",
+    "secondary-foreground": "#5B21B6",
+    muted: "#F4F1FC",
+    "muted-foreground": "#5E547A",
+    accent: "#EDE9FE",
+    "accent-foreground": "#4C1D95",
+    success: "#10B981",
+    "success-foreground": "#047857",
+    destructive: "#DC2626",
+    "destructive-foreground": "#FFFFFF",
+    border: "#E4DDF7",
+    input: "#8F7AC4",
+    ring: "#8B5CF6",
+    link: "#6D28D9",
+    brand: "#8B5CF6",
+
+    /* ── Boop extension ───────────────────────────────────────── */
+    "border-soft": "#EFEAF9",
+    "text-soft": "#453C68",
+    "text-faint": "#6B6288",
+    "text-disabled": "#8A819F",
+    "tier-blocking": "#B4503C",
+    "tier-blocking-bg": "#FDF0ED",
+    "tier-blocking-border": "#F0C4B8",
+    "tier-followup": "#876617",
+    "tier-followup-bg": "#FBF5E4",
+    "tier-followup-border": "#E8D9A8",
+    "tier-optional": "#2E7D52",
+    "tier-optional-bg": "#E9F6EE",
+    "tier-optional-border": "#B9E2CC",
+    "tier-info": "#2C6FB5",
+    "tier-info-bg": "#EBF2FC",
+    "tier-info-border": "#BFD5F2",
+    "status-pending-fg": "#5E547A",
+    "status-pending-bg": "#F1EDFA",
+    "status-running-fg": "#2C6FB5",
+    "status-running-bg": "#EBF2FC",
+    "status-succeeded-fg": "#2E7D52",
+    "status-succeeded-bg": "#E9F6EE",
+    "status-failed-fg": "#B4503C",
+    "status-failed-bg": "#FDF0ED",
+    "status-canceled-fg": "#7E5F41",
+    "status-canceled-bg": "#F5EFE8",
+  },
+  dark: {
+    /* ── shadcn contract ─────────────────────────────────────── */
+    background: "#0B0914",
+    foreground: "#F3F0FF",
+    card: "#130F24",
+    "card-foreground": "#F3F0FF",
+    // A popover sits above a card, so it has to be the lighter
+    // surface in the dark theme. #100D1D was below the card and read
+    // as a hole.
+    popover: "#1E1836",
+    "popover-foreground": "#F3F0FF",
+    primary: "#7C3AED",
+    "primary-foreground": "#FFFFFF",
+    secondary: "#1D1736",
+    "secondary-foreground": "#C4B5FD",
+    muted: "#18132B",
+    "muted-foreground": "#9CA3AF",
+    accent: "#241E3D",
+    "accent-foreground": "#C4B5FD",
+    success: "#10B981",
+    "success-foreground": "#34D399",
+    destructive: "#F87171",
+    "destructive-foreground": "#0B0914",
+    border: "#261E42",
+    input: "#6A5CA8",
+    ring: "#A78BFA",
+    link: "#A78BFA",
+    brand: "#8B5CF6",
+
+    /* ── Boop extension ───────────────────────────────────────── */
+    "border-soft": "#1F1A35",
+    "text-soft": "#D4CEE8",
+    "text-faint": "#8F89A8",
+    "text-disabled": "#6A6480",
+    "tier-blocking": "#D4785E",
+    "tier-blocking-bg": "#3A1F1A",
+    "tier-blocking-border": "#5A2E23",
+    "tier-followup": "#D6B45F",
+    "tier-followup-bg": "#332C17",
+    "tier-followup-border": "#4E4326",
+    "tier-optional": "#5FBF87",
+    "tier-optional-bg": "#16301F",
+    "tier-optional-border": "#235038",
+    "tier-info": "#6C98E0",
+    "tier-info-bg": "#17243A",
+    "tier-info-border": "#23405F",
+    "status-pending-fg": "#9CA3AF",
+    "status-pending-bg": "#1E1933",
+    "status-running-fg": "#6C98E0",
+    "status-running-bg": "#17243A",
+    "status-succeeded-fg": "#5FBF87",
+    "status-succeeded-bg": "#16301F",
+    "status-failed-fg": "#D4785E",
+    "status-failed-bg": "#3A1F1A",
+    "status-canceled-fg": "#B4947B",
+    "status-canceled-bg": "#2E2620",
+  },
+} as const satisfies Record<Theme, Record<string, Hex>>;
+
+/**
+ * The legacy `--boop-*` names, mapped onto the palette above.
+ *
+ * The apps read 1,787 `var(--boop-*)` references. Aliasing them is what
+ * let the rebrand land without a flag day. Each entry is emitted as
+ * `--boop-<x>: var(--<palette key>)`, so it follows the theme
+ * automatically — a custom property reference resolves at computed-value
+ * time, so one declaration covers both themes.
+ *
+ * BOOP-425 retires these. A count of the remaining reads is in the
+ * exit criterion there.
+ */
+export const aliases = {
+  "--boop-bg": "background",
+  "--boop-surface": "card",
+  "--boop-surface-2": "popover",
+  "--boop-surface-3": "muted",
+  "--boop-surface-hover": "accent",
+  "--boop-border": "border",
+  "--boop-border-strong": "input",
+  "--boop-border-soft": "border-soft",
+  "--boop-fg": "foreground",
+  "--boop-fg-strong": "foreground",
+  "--boop-fg-soft": "text-soft",
+  "--boop-fg-muted": "muted-foreground",
+  "--boop-fg-faint": "text-faint",
+  "--boop-fg-disabled": "text-disabled",
+  "--boop-accent": "primary",
+  "--boop-accent-strong": "primary",
+  "--boop-accent-softer": "primary",
+  "--boop-accent-ink": "primary-foreground",
+  "--boop-accent-soft": "accent",
+  "--boop-accent-wash": "accent",
+  "--boop-accent-on-soft": "accent-foreground",
+  "--boop-brand-mark": "brand",
+  "--boop-blocking": "tier-blocking",
+  "--boop-blocking-bg": "tier-blocking-bg",
+  "--boop-blocking-border": "tier-blocking-border",
+  "--boop-followup": "tier-followup",
+  "--boop-followup-bg": "tier-followup-bg",
+  "--boop-followup-border": "tier-followup-border",
+  "--boop-optional": "tier-optional",
+  "--boop-optional-bg": "tier-optional-bg",
+  "--boop-optional-border": "tier-optional-border",
+  "--boop-info": "tier-info",
+  "--boop-info-bg": "tier-info-bg",
+  "--boop-info-border": "tier-info-border",
+  "--boop-accent-good": "tier-optional",
+  "--boop-accent-warn": "tier-followup",
+  "--boop-accent-bad": "tier-blocking",
+  "--boop-status-pending-fg": "status-pending-fg",
+  "--boop-status-pending-bg": "status-pending-bg",
+  "--boop-status-running-fg": "status-running-fg",
+  "--boop-status-running-bg": "status-running-bg",
+  "--boop-status-succeeded-fg": "status-succeeded-fg",
+  "--boop-status-succeeded-bg": "status-succeeded-bg",
+  "--boop-status-failed-fg": "status-failed-fg",
+  "--boop-status-failed-bg": "status-failed-bg",
+  "--boop-status-canceled-fg": "status-canceled-fg",
+  "--boop-status-canceled-bg": "status-canceled-bg",
+
+  /* The pre-redesign `--boop-color-*` names. The pages that still read
+   * them resolve to unset custom properties without these, and their
+   * text and borders disappear. Grep for `var(--boop-color-` across
+   * `apps/` before deleting the block; when the last read is gone, the
+   * block goes with it. */
+  "--boop-color-fg": "foreground",
+  "--boop-color-fg-muted": "muted-foreground",
+  "--boop-color-muted": "muted-foreground",
+  "--boop-color-border": "border",
+  "--boop-color-bg": "background",
+  "--boop-color-bg-alt": "secondary",
+  "--boop-color-accent": "primary",
+} as const satisfies Record<string, keyof (typeof colors)["light"]>;
+
+/**
+ * The non-colour tokens.
+ *
+ * A plain string is the same in both themes. A `{ light, dark }` pair
+ * differs. These are the structural tokens: the radius scale, the
+ * spacing scale, the type scale, the shadows, and the layout
+ * dimensions the responsive layer overrides.
+ */
+export const tokens = {
+  /* ── Radius ───────────────────────────────────────────────── */
+  /* The shadcn `--radius` root is 14px and the scale derives from it:
+   * sm = radius - 4, md = radius - 2, lg = radius, xl = radius + 4.
+   * The `--boop-radius-*` names are the same scale under the names the
+   * components already read. */
+  "--boop-radius-xs": "6px",
+  "--boop-radius-sm": "10px",
+  "--boop-radius": "12px",
+  "--boop-radius-md": "14px",
+  "--boop-radius-lg": "18px",
+  "--boop-radius-pill": "999px",
+  "--radius": "0.875rem",
+
+  /* ── Spacing (4px base) ───────────────────────────────────── */
+  "--boop-spacing-xs": "4px",
+  "--boop-spacing-sm": "8px",
+  "--boop-spacing-md": "12px",
+  "--boop-spacing-lg": "16px",
+  "--boop-spacing-xl": "24px",
+  "--boop-spacing-2xl": "32px",
+
+  /* ── Typography ───────────────────────────────────────────── */
+  /* The readability floor. The first redesign shipped an 8/9/10/11px
+   * scale on the theory that dense apps want tiny type; in practice
+   * 11px body and 8px labels were hard to read and the apps felt
+   * cramped. This scale is still dense — nothing below 11px, body at
+   * 14px — but every step is legible without zooming.
+   *
+   * 2xs is the floor and it is labels-only: uppercase, letterspaced
+   * micro-labels and table column headers where the context carries
+   * the meaning. If a read needs prose, step up to xs or sm. */
+  "--boop-font-size-2xs": "11px",
+  "--boop-font-size-xs": "12px",
+  "--boop-font-size-sm": "13px",
+  "--boop-font-size": "14px",
+  "--boop-font-size-md": "15px",
+  "--boop-font-size-lg": "16px",
+  "--boop-font-size-xl": "19px",
+  "--boop-font-size-2xl": "22px",
+  "--boop-font-size-3xl": "28px",
+
+  /* Atkinson Hyperlegible Next ships a real 200–800 weight axis, so
+   * the apps' 75 intermediate weights are real weights and not
+   * browser-synthesized. The classic Atkinson Hyperlegible has only
+   * 400 and 700. */
+  "--boop-font-ui":
+    "'Atkinson Hyperlegible Next', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+  "--boop-font-mono":
+    "'Source Code Pro', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace",
+
+  /* ── Shadows ──────────────────────────────────────────────── */
+  "--boop-shadow-sm": {
+    light: "0 1px 2px rgba(16, 12, 40, 0.06)",
+    dark: "0 1px 2px rgba(0, 0, 0, 0.24)",
+  },
+  "--boop-shadow-md": {
+    light: "0 4px 16px rgba(16, 12, 40, 0.08)",
+    dark: "0 4px 16px rgba(0, 0, 0, 0.32)",
+  },
+  "--boop-shadow-lg": {
+    light: "0 12px 35px rgba(16, 12, 40, 0.12)",
+    dark: "0 12px 35px rgba(0, 0, 0, 0.32)",
+  },
+  "--boop-shadow-toast": {
+    light: "0 16px 50px rgba(16, 12, 40, 0.18)",
+    dark: "0 16px 50px rgba(0, 0, 0, 0.6)",
+  },
+
+  /* ── Gradients ────────────────────────────────────────────── */
+  "--boop-gradient-card": {
+    light: "linear-gradient(145deg, #FFFFFF, #FAF8FE)",
+    dark: "linear-gradient(145deg, #18132B, #151024)",
+  },
+  "--boop-gradient-summary": {
+    light: "linear-gradient(135deg, #F4F0FF, #FAF8FE)",
+    dark: "linear-gradient(135deg, #1B1435, #18132B)",
+  },
+  "--boop-gradient-banner": {
+    light: "linear-gradient(100deg, #F2EEFF, #FAF8FE)",
+    dark: "linear-gradient(100deg, #1B1435, #17171A)",
+  },
+  "--boop-gradient-button": "linear-gradient(#7C3AED, #6D28D9)",
+  "--boop-gradient-bar": {
+    light: "linear-gradient(#8B5CF6, #5B21B6)",
+    dark: "linear-gradient(#A78BFA, #514879)",
+  },
+
+  /* ── Layout dimensions ────────────────────────────────────── */
+  /* These are the knobs the responsive layer drives. Keep the desktop
+   * values here and let the media queries at the bottom of tokens.css
+   * override them — do not hardcode a second width in a component. */
+  "--boop-sidebar-width": "234px",
+  "--boop-topbar-height": "59px",
+  "--boop-tabbar-height": "40px",
+  "--boop-gutter": "24px",
+} as const satisfies Record<string, string | { light: string; dark: string }>;
+
+/**
+ * The swatches the brand kit page shows. The hex comes from the
+ * palette, so the swatch and the rendered colour cannot disagree.
+ */
+export const swatches = [
+  { key: "brand", name: "Boop Violet", role: "The identity — mascot, swatch, focus ring" },
+  { key: "primary", name: "Boop Violet Deep", role: "The primary button fill" },
+  { key: "link", name: "Boop Violet Ink", role: "Brand-coloured text" },
+  { key: "success", name: "PR Pass Mint", role: "Merged, passed, healthy" },
+  { key: "success-foreground", name: "Mint Ink", role: "Text on a success surface" },
+  { key: "background", name: "Alabaster Light", role: "The light theme canvas" },
+  { key: "foreground", name: "Deep Violet Ink", role: "Light theme text" },
+  { key: "card", name: "Obsidian Void", role: "The dark theme canvas" },
+  { key: "destructive", name: "Blocking Red", role: "Failed runs, destructive actions" },
+  { key: "tier-followup", name: "Follow-up Amber", role: "The follow-up finding tier" },
+] as const satisfies readonly { key: keyof (typeof colors)["light"]; name: string; role: string }[];

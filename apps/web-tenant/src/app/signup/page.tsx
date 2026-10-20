@@ -19,6 +19,8 @@
  * flow (design §What the funnel never does).
  */
 
+import { CornerThemeToggle } from "@boop/ui";
+
 const page: React.CSSProperties = {
   minHeight: "100vh",
   display: "flex",
@@ -83,6 +85,7 @@ export default function SignupPage() {
   // list: the copy states the flow the receiver now runs.
   return (
     <div style={page}>
+      <CornerThemeToggle />
       <div style={card}>
         <strong style={{ fontSize: "1.4rem" }}>boop</strong>
         <div style={banner}>

@@ -1,5 +1,7 @@
 "use client";
 
+import { CornerThemeToggle } from "@boop/ui";
+
 /**
  * F4: the app-level error boundary. Server pages that hit
  * a store/receiver failure (any status other than the 404
@@ -27,6 +29,7 @@ export default function TenantAppError({
 }) {
   return (
     <div style={shell} role="alert">
+      <CornerThemeToggle />
       <strong style={{ fontSize: "1.1rem" }}>Something went sideways loading this page</strong>
       <p style={{ color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem", textAlign: "center", maxWidth: 420 }}>
         The receiver answered with an error the page could not render. This is usually temporary — retry, and if it

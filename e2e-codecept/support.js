@@ -368,3 +368,54 @@ export async function seeKpi(I, label, value, options = {}) {
     }
   });
 }
+
+/**
+ * Assert that an element's colour is the colour a token resolves to.
+ *
+ * The alternative is a hex in the test, and a hex in the test is a
+ * hex that goes stale the moment the palette moves. The rebrand
+ * proved it: the active-nav colour went from #efeff1 to #F3F0FF and
+ * two suites failed on a value that was correct the day before.
+ *
+ * The token is resolved by the browser — the probe element carries the
+ * token's value, and the comparison is against the same computed
+ * colour format the element reports — so the two sides are always
+ * comparable whatever the token holds.
+ */
+export async function expectTokenColor(I, selector, token, options = {}) {
+  const timeoutMs = timeoutBudget(options);
+  await I.usePlaywrightTo(`${selector} is ${token}`, async ({ page }) => {
+    const deadline = Date.now() + timeoutMs;
+    let last = "the element is not on the page";
+    for (;;) {
+      const result = await page
+        .locator(selector)
+        .first()
+        .evaluate(
+          (el, tokenName) => {
+            const raw = getComputedStyle(document.documentElement)
+              .getPropertyValue(tokenName)
+              .trim();
+            if (!raw) return { actual: null, expected: null, token: tokenName };
+            const probe = document.createElement("div");
+            probe.style.color = raw;
+            document.body.appendChild(probe);
+            const expected = getComputedStyle(probe).color;
+            probe.remove();
+            return { actual: getComputedStyle(el).color, expected, token: tokenName };
+          },
+          token,
+        )
+        .catch(() => null);
+
+      if (result && result.actual && result.expected) {
+        last = `${result.actual} (expected ${result.expected})`;
+        if (result.actual === result.expected) return;
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`${selector} is not ${token}: ${last}`);
+      }
+      await page.waitForTimeout(150);
+    }
+  });
+}
