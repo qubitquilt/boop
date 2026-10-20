@@ -143,6 +143,15 @@ Scenario("row click opens run detail with the stage waterfall", async ({ I }) =>
   await clickUntilSelected(I, '[data-testid="boop-tab-stages"]');
   I.waitForElement('[data-testid="stage-bar-clone"]', 15);
   I.seeElement('[data-testid="stage-bar-deep"]');
+  // BOOP-374: the stage list with each stage's outcome, its
+  // artifacts, and the telemetry it spent.
+  I.waitForElement('[data-testid="stage-timeline"]', 15);
+  I.seeElement('[data-testid="stage-row-clone"]');
+  I.seeElement('[data-testid="stage-row-deep"]');
+  await seeTextLoose(I, "passed");
+  await seeTextLoose(I, "failed");
+  I.seeElement('[data-testid="stage-artifacts-clone"]');
+  I.seeElement('[data-testid="stage-telemetry-deep"]');
   await clickUntilSelected(I, '[data-testid="boop-tab-telemetry"]');
   await seeTextLoose(I, "Per-skill spend");
 });

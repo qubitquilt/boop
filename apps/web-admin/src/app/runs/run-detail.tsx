@@ -1,6 +1,12 @@
 "use client";
 
-import { CostTable, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import {
+  CostTable,
+  RunStatusBadge,
+  StageTimeline,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import type { AdminRunWithDiagnostics, components } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
 import type { CostRow } from "@boop/ui";
@@ -408,6 +414,18 @@ export function StagesPanel({ run }: { run: AdminRunWithDiagnostics }) {
     >
       <div style={{ display: "flex", flexDirection: "column" }}>
         <StageWaterfall stages={run.stages} run={run} />
+        {/* BOOP-374: the stage list with each stage's outcome, the
+            artifacts it produced, and the telemetry it spent. The
+            tenant console renders the same component, so the two
+            surfaces match. */}
+        <StageTimeline
+          stages={run.stages}
+          artifacts={run.artifacts}
+          telemetry={run.lens_telemetry}
+          startedAt={run.started_at}
+          endedAt={run.ended_at}
+          showMeta
+        />
         {run.stages.map((s) => (
           <StageMeta key={s.id} stage={s.stage} meta={s.meta ?? ""} />
         ))}

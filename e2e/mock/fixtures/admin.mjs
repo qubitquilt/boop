@@ -466,7 +466,10 @@ export const ADMIN_RUN_STAGED = {
     {
       id: 1,
       run_id: "run-staged-1",
+      scope: "",
       stage: "clone",
+      status: "passed",
+      attempts: 1,
       started_at: "2026-09-01T12:00:00Z",
       ended_at: "2026-09-01T12:01:00Z",
       duration_ms: 60000,
@@ -475,7 +478,10 @@ export const ADMIN_RUN_STAGED = {
     {
       id: 2,
       run_id: "run-staged-1",
+      scope: "",
       stage: "deep",
+      status: "failed",
+      attempts: 3,
       started_at: "2026-09-01T12:01:00Z",
       ended_at: "2026-09-01T12:04:00Z",
       duration_ms: 180000,
@@ -486,6 +492,7 @@ export const ADMIN_RUN_STAGED = {
       id: 1,
       run_id: "run-staged-1",
       lens: "deep",
+      stage: "deep",
       model: "claude-3-opus",
       input_tokens: 3000,
       output_tokens: 1400,
@@ -521,6 +528,8 @@ export const ADMIN_RUN_STAGED = {
       sha256: "abc123def4567890",
       uploaded: true,
       created_at: "2026-09-01T12:01:00Z",
+      // BOOP-372: the stage that produced the artifact.
+      stage: "clone",
     },
     {
       id: 2,

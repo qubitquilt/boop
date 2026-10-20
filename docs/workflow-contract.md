@@ -193,9 +193,12 @@ read, independently and together:
 - the telemetry the stage spent,
 - the metadata the stage recorded.
 
-The stage row carries the link to the artifacts; the artifacts carry
-the stage they belong to. Telemetry that belongs to a stage is scoped
-to that stage instead of being only an aggregate for the run.
+The stage row carries the scope (the macro stage a sub-stage lives
+in), the outcome, and the attempt count. Every artifact carries the
+stage it belongs to, and the receiver links them, so a stage's
+artifacts can be read on their own and as part of the run. Telemetry
+that belongs to a stage is scoped to that stage instead of being only
+an aggregate for the run.
 
 ### C7 — Verdict evaluation
 
@@ -249,7 +252,10 @@ state machine decided, the entity says what happened.
 
 The contract for the consoles is that they match — the admin console
 and the tenant console render the same stage list with the same
-fields, and a stage that exists in one exists in the other.
+fields, and a stage that exists in one exists in the other. The shared
+`StageTimeline` component in `packages/ui` is how that is true by
+construction: both consoles render the same component, so a stage one
+shows the other shows too.
 
 ## The conformance table
 
@@ -260,10 +266,10 @@ fields, and a stage that exists in one exists in the other.
 | C3     | A retrigger re-runs the named stage and every stage after it.                                      | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.test.ts`                                                                                                                  |
 | C4     | Stage state survives a pod death; the status marker is a mirror.                                   | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370) |
 | C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow.test.ts`, `apps/runner/src/index.test.ts`                                                                                 |
-| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-372), `apps/runner/src/lib/artifacts.test.ts`                                       |
+| C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                      |
 | C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts` (lands with BOOP-371)                                                                                       |
 | C8     | Full workflow failures stay rare: the closed set is small and fixed.                               | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
-| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | the web-admin and web-tenant test suites (land with BOOP-374, BOOP-375)                                                                                 |
+| C9     | The consoles show the stages, their status, and their artifacts.                                   | BOOP-374, BOOP-375 | `e2e-codecept/admin_test.js`, `e2e-codecept/tenant_pages_test.js`                                                                                       |
 
 A clause whose proof has not landed yet names the ticket that lands it.
 The proof column is not a promise that the file exists today.

@@ -886,6 +886,15 @@ behavior it has: a macro stage a prior pod passed stops the run, and a
 sub-stage a prior pod passed is skipped silently. The contract is
 [workflow-contract.md](./workflow-contract.md) (clause C3).
 
+**BOOP-372: the stage as an observable entity.** Every artifact the
+run captures belongs to the stage that produced it, and the receiver
+links them: the artifact index POST carries the stage and its scope,
+and the stage's row carries the outcome (`running`, `passed`,
+`failed`) and the attempt count. The lens telemetry rows carry the
+stage they belong to as well, so the spend can be read per stage and
+not only per run. The contract is
+[workflow-contract.md](./workflow-contract.md) (clause C6).
+
 **BOOP-370: the durable stage state.** The passed-stage list is
 also written to the receiver's `run_stage_state` table
 (`lib/workflow_state.ts`), which is the source of truth the runner
