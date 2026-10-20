@@ -926,21 +926,62 @@ No persistence; the token lives for the lifetime of the pod.
 ## Clone
 
 ```js
-git clone --depth 50 https://x-access-token:${token}@github.com/${owner}/${repo}.git /work/repo
+git clone --depth 200 --no-single-branch https://x-access-token:${token}@github.com/${owner}/${repo}.git /work/repo
 git fetch --depth 200 origin ${baseRef} ${headSHA}
 git checkout ${headSHA}
+git update-ref refs/heads/${baseRef} refs/remotes/origin/${baseRef}
 ```
 
-Shallow clone (50 commits), then a deep-enough fetch of the base ref and
-head SHA so the diff between them is reachable. The checkout puts the
-working tree at the PR head. Each step has a 5-min timeout.
+Shallow clone (200 commits, all branches), then a deep-enough fetch of the
+base ref and head SHA so the diff between them is reachable. The checkout
+puts the working tree at the PR head. Each step has a 5-min timeout.
+
+**The base ref under its bare name (BOOP-385).** Every diff and merge-base
+in the pipeline names the base ref bare — `${baseRef}...${headSHA}`,
+`git merge-base ${baseRef} ${headSHA}` — and git resolves a bare name
+against `refs/heads/` first. `git clone` creates a local branch only for
+the remote's default branch, and both fetch paths write the base into the
+remote-tracking namespace alone, so for a PR based on any other branch
+(every stacked PR) the bare name did not resolve: `git diff` failed with
+`ambiguous argument`, the file selector read no diff, the classifier got
+no file list and fell back to the tier-default panel, and the checkpoint
+could not compute a merge base, so no re-review ever narrowed. The last
+command points a local ref at the fetched base commit, which fixes all of
+those consumers at once.
+
+The helper skips the write in three cases, and each is logged. When
+the bare name already resolves to the fetched base commit — the default
+branch does — there is nothing to do, and the log says "base ref
+already resolves under its bare name". When the base ref is the branch
+the working tree sits on, moving it would desync the working tree from
+HEAD, so it is left alone, and the log says "base ref is the
+checked-out branch"; the runner's own `boop-review` branch is the one
+that reaches this on the tenant-PVC path, because it points at the PR
+head rather than at the base. And when HEAD cannot be read at all the
+state is unknown, so the write is skipped and the log says "could not
+read HEAD": a write that lands on the wrong branch is worse than a
+diff that degrades.
+
+Each failure names the cause it established, not one it assumed, and
+no two of them share a line — `ensureLocalBaseRef` in
+`apps/runner/src/lib/git.ts` is the list. The two that matter most:
+"base ref was not fetched" means the ref was absent, and only git's
+exit code 1 means that; a git failure, a timeout or a spawn error
+while looking for it is a failure of the probe instead, and the
+fetched-base and bare-name probes have their own lines so the two
+cannot be confused. Only the line that names the write claims a write
+was attempted. These lines are the only signal the run gives that the
+diff may be wrong, and none of them fails the review.
 
 **BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the
 `fetch` stage skips the clone: a `git rev-parse` probe detects the
 empty-PVC case (falls back to a full clone), refreshes the tokenized
 remote URL, fetches the base ref, and checks out
-`boop-review` at the head SHA (`git.ts:148-156`). LFS objects come
+`boop-review` at the head SHA (`tenantPVCFetchAndCheckout` in
+`git.ts`). The same local base
+ref is created here, because the refspec fetch deliberately keeps the
+base in the remote-tracking namespace. LFS objects come
 from the BOOP-7 diff-scoped pull (`lib/lfs.ts`): `git diff
 --name-only` over the review range → `git lfs ls-files --` per path
 → parallel `git lfs pull --include=<paths>` (concurrency 4, guarded
