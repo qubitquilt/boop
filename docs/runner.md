@@ -949,14 +949,21 @@ could not compute a merge base, so no re-review ever narrowed. The last
 command points a local ref at the fetched base commit, which fixes all of
 those consumers at once.
 
-The helper skips the write in two cases, and both are silent. When the
-bare name already resolves to the fetched base commit — the default
-branch does — there is nothing to do. When the base ref is the branch the
-working tree sits on, moving it would desync the working tree from HEAD,
-so it is left alone; the runner's own `boop-review` branch is the one
-that reaches this on the tenant-PVC path, because it points at the PR
-head rather than at the base. A failure to create the ref is logged and
-does not fail the review.
+The helper skips the write in three cases, and each is logged. When
+the bare name already resolves to the fetched base commit — the default
+branch does — there is nothing to do. When the base ref is the branch
+the working tree sits on, moving it would desync the working tree from
+HEAD, so it is left alone; the runner's own `boop-review` branch is the
+one that reaches this on the tenant-PVC path, because it points at the
+PR head rather than at the base. And when HEAD cannot be read at all
+the state is unknown, so the write is skipped: a write that lands on
+the wrong branch is worse than a diff that degrades.
+
+The log line names the cause it established, not one it assumed. "the
+base ref was not fetched" means the ref was absent; a git failure while
+looking for it is reported as a failure, because that line is the only
+signal the run gives that the diff may be wrong. A failure to create
+the ref is logged and does not fail the review.
 
 **BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the

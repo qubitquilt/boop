@@ -723,7 +723,14 @@ const BASE_SHA = "1111111111111111111111111111111111111111";
 // A fake git that answers the calls `ensureLocalBaseRef` makes the way
 // a real one does for a stacked PR: the fetched base resolves, the
 // bare name does not, and HEAD is detached.
-function makeBaseRefExec(overrides: { bareResolvesTo?: string; checkedOut?: string } = {}) {
+function makeBaseRefExec(
+  overrides: {
+    bareResolvesTo?: string;
+    checkedOut?: string;
+    headUnreadable?: boolean;
+    probeFails?: boolean;
+  } = {},
+) {
   const calls: Array<[string, string[], unknown?]> = [];
   const fn = async (bin: string, args: string[], opts?: unknown) => {
     calls.push([bin, args, opts]);
@@ -731,20 +738,25 @@ function makeBaseRefExec(overrides: { bareResolvesTo?: string; checkedOut?: stri
     if (a[0] === "rev-parse") {
       const rev = a[a.length - 1]!;
       if (rev.startsWith("refs/remotes/origin/")) {
+        if (overrides.probeFails) {
+          // git itself failed, not "the ref is not there".
+          throw Object.assign(new Error("fatal: unable to read tree"), { code: 128 });
+        }
         return { stdout: BASE_SHA, stderr: "" };
+      }
+      if (rev === "HEAD") {
+        // `rev-parse --abbrev-ref HEAD`
+        if (overrides.headUnreadable) {
+          throw new Error("fatal: not a git repository");
+        }
+        return { stdout: overrides.checkedOut ?? "HEAD", stderr: "" };
       }
       if (overrides.bareResolvesTo) {
         return { stdout: overrides.bareResolvesTo, stderr: "" };
       }
-      // The bare name does not resolve yet.
-      throw new Error("fatal: ambiguous argument");
-    }
-    if (a[0] === "symbolic-ref") {
-      if (overrides.checkedOut) {
-        return { stdout: overrides.checkedOut, stderr: "" };
-      }
-      // Detached HEAD.
-      throw new Error("fatal: ref HEAD is not a symbolic ref");
+      // The bare name does not resolve yet. `rev-parse --verify`
+      // exits 1 for a revision that is not there.
+      throw Object.assign(new Error("fatal: ambiguous argument"), { code: 1 });
     }
     return { stdout: "", stderr: "" };
   };
@@ -814,6 +826,95 @@ test("cloneRepo leaves the base ref alone when it is the checked-out branch (BOO
     execFile.calls.filter((c) => c[1][0] === "update-ref").length,
     0,
     "expected no `git update-ref` for the checked-out branch",
+  );
+});
+
+test("cloneRepo leaves the base ref alone when HEAD cannot be read (BOOP-385)", async () => {
+  // The state of the working tree is unknown, so the write is
+  // skipped. A write that lands on the wrong branch is worse than a
+  // diff that degrades.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const execFile = makeBaseRefExec({ headUnreadable: true });
+  const deps = makeDeps({
+    execFile,
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
+  const ctx = makeCtx({ prBaseRef: "topic" });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.equal(
+    execFile.calls.filter((c) => c[1][0] === "update-ref").length,
+    0,
+    "expected no `git update-ref` when HEAD cannot be read",
+  );
+  assert.ok(
+    logs.some((l) => l.stage === "clone" && /could not read HEAD/.test(l.msg)),
+    `expected a "could not read HEAD" log line, got ${JSON.stringify(logs)}`,
+  );
+});
+
+test("cloneRepo names the real cause when the base probe fails (BOOP-385)", async () => {
+  // "the base was never fetched" and "git failed while looking" are
+  // different facts, and this log line is the only signal the run
+  // gives that the diff may be wrong.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const execFile = makeBaseRefExec({ probeFails: true });
+  const deps = makeDeps({
+    execFile,
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
+  const ctx = makeCtx({ prBaseRef: "topic" });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.ok(
+    !logs.some((l) => /base ref was not fetched/.test(l.msg)),
+    `the probe did not fail, so that message must not appear: ${JSON.stringify(logs)}`,
+  );
+  assert.ok(
+    logs.some((l) => l.stage === "clone" && /could not create a local base ref/.test(l.msg)),
+    `expected a "could not create a local base ref" log line, got ${JSON.stringify(logs)}`,
+  );
+});
+
+test("cloneRepo points a local ref at the fetched base commit on the tenant-PVC path (BOOP-385)", async () => {
+  // The cached path keeps the base in the remote-tracking namespace
+  // on purpose, so it needs the write too. The working tree sits on
+  // the runner's own `boop-review` branch, which is not the base, so
+  // the write goes ahead.
+  const execFile = makeBaseRefExec({ checkedOut: "boop-review" });
+  const deps = makeDeps({ execFile });
+  const ctx = makeCtx({
+    prBaseRef: "topic",
+    tenantRepo: "acme/qubitquilt-boop",
+    repoMountPath: "/work",
+  });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  const updateRef = execFile.calls.find((c) => c[1][0] === "update-ref");
+  assert.ok(updateRef, "expected a `git update-ref` call on the tenant-PVC path");
+  assert.deepEqual(updateRef[1], [
+    "update-ref",
+    "refs/heads/topic",
+    BASE_SHA,
+  ]);
+});
+
+test("cloneRepo leaves the base ref alone on the tenant-PVC path when it is the checked-out branch (BOOP-385)", async () => {
+  // A pull request whose base branch carries the same name as the
+  // runner's own branch: the bare name resolves, but to the PR head
+  // rather than to the base, and the branch is checked out.
+  const execFile = makeBaseRefExec({
+    bareResolvesTo: "2222222222222222222222222222222222222222",
+    checkedOut: "boop-review",
+  });
+  const deps = makeDeps({ execFile });
+  const ctx = makeCtx({
+    prBaseRef: "boop-review",
+    tenantRepo: "acme/qubitquilt-boop",
+    repoMountPath: "/work",
+  });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.equal(
+    execFile.calls.filter((c) => c[1][0] === "update-ref").length,
+    0,
+    "expected no `git update-ref` on the tenant-PVC path either",
   );
 });
 

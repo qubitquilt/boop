@@ -178,11 +178,18 @@ async function ensureLocalBaseRef(
     return String(stdout ?? "").trim();
   };
   // A ref that does not exist is not an error here: `rev-parse
-  // --verify` exits non-zero, and "it does not exist" is the answer.
+  // --verify` exits 1 when the revision is absent, and 128 when git
+  // itself failed. Only the first is "it is not there"; the second is
+  // a real failure and is reported as one, because this log line is
+  // the only signal the run gives that the diff may be wrong.
   const revParse = async (rev: string): Promise<string | null> => {
     try {
       return await git(["rev-parse", "--verify", "--quiet", rev]);
-    } catch {
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      if (typeof code === "number" && code !== 1) {
+        throw err;
+      }
       return null;
     }
   };
@@ -205,17 +212,28 @@ async function ensureLocalBaseRef(
     // would desync the working tree from HEAD, so it is left alone.
     // The runner's own `boop-review` branch is the one that reaches
     // this: it points at the PR head, not at the base.
+    //
+    // `--abbrev-ref HEAD` names the checked-out branch and returns the
+    // literal `HEAD` when the tree is detached, so the two cases are
+    // told apart by the answer rather than by a failure. If HEAD
+    // cannot be read at all the state is unknown, and the write is
+    // skipped: a write that lands on the wrong branch is worse than a
+    // diff that degrades.
+    let checkedOut: string;
     try {
-      const checkedOut = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-      if (checkedOut === baseRef) {
-        log("clone", "base ref is the checked-out branch; leaving it alone", {
-          baseRef,
-        });
-        return;
-      }
-    } catch {
-      // Detached HEAD: nothing is checked out, so nothing can be
-      // desynced.
+      checkedOut = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
+    } catch (err) {
+      log("clone", "could not read HEAD; the diff may degrade", {
+        baseRef,
+        err: String(err instanceof Error ? err.message : err),
+      });
+      return;
+    }
+    if (checkedOut === baseRef) {
+      log("clone", "base ref is the checked-out branch; leaving it alone", {
+        baseRef,
+      });
+      return;
     }
     await git(["update-ref", `refs/heads/${baseRef}`, target]);
     log("clone", "base ref resolved under its local name", { baseRef });
@@ -238,7 +256,10 @@ type CloneRepoDeps = {
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   postStatus?: (stage: string) => Promise<void>;
   /**
-   * Where to clone from. Defaults to the PR's GitHub repository.
+   * Where the repository lives. Defaults to the PR's GitHub
+   * repository. It is also the URL the tenant-PVC path re-binds
+   * `origin` to, so on a shared PVC the remote follows it.
+   *
    * The seam exists so a test can point the real clone at a local
    * bare origin and exercise this path end to end.
    */
@@ -368,9 +389,9 @@ export async function cloneRepo(
   );
 
   // BOOP-385: the fetch above left the base in the remote-tracking
-  // namespace only. Point a local branch at it so the bare base name
+  // namespace only. Point a local ref at it so the bare base name
   // resolves for every diff and merge-base downstream. The checkout
-  // detached HEAD first, so moving a local branch is safe here.
+  // detached HEAD first, so no local branch is checked out here.
   await ensureLocalBaseRef(paths.repoDir, baseRef, gitEnv, execFile, log);
 
   await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
@@ -816,10 +837,9 @@ async function tenantPVCFetchAndCheckout(
     }
     // BOOP-385: the fallback clone is a full clone, so every
     // remote-tracking ref is already there — but the base still
-    // has no local branch, so the bare name still does not
-    // resolve. `git branch -f` refuses to move the branch HEAD
-    // points at, which is the clone's default branch; that
-    // branch already resolves the bare name on its own.
+    // has no local ref, so the bare name still does not resolve.
+    // The helper skips the write when the bare name already
+    // resolves, and the clone's default branch is checked out here.
     await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
     return;
   }
@@ -889,10 +909,10 @@ async function tenantPVCFetchAndCheckout(
 
   // BOOP-385: the refspec above deliberately keeps the base in the
   // remote-tracking namespace, so the bare base name still does not
-  // resolve. Point a local branch at it for the same reason the
-  // fresh-clone path does. `git branch -f` refuses to move the
-  // checked-out branch, so a PR whose base is named `boop-review`
-  // leaves the working tree alone.
+  // resolve. Point a local ref at it for the same reason the
+  // fresh-clone path does. The working tree sits on the runner's own
+  // `boop-review` branch here, and the helper leaves the checked-out
+  // branch alone.
   await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
 }
 
