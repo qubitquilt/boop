@@ -112,7 +112,7 @@ stage of the chain.
 | `sync-image-digests`     | `workflow_run` of either build, on `success`, not from a `pull_request`                                                                    | n/a           | runs after a successful non-PR build; a PR build cannot move `:stable`, so it had nothing to sync (BOOP-378)                                                       |
 | `sync-image-digests`     | `workflow_dispatch`                                                                                                                        | n/a           | manual re-run from the Actions tab                                                                                                                                 |
 | `pinact`                 | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when any `uses:` line is not pinned to a commit SHA                                                                                                |
-| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**`                                                                                     | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378)                                                                                    |
+| `ci-runner-guard`        | `push`/`pull_request` scoped to `.github/workflows/**` and `.github/scripts/**`                                                            | n/a           | CI guard: fails when a workflow introduces a GitHub-hosted `runs-on` (BOOP-378), and when a `pull_request` trigger carries a `branches:` filter (BOOP-388)         |
 
 `prune-action-cache` (BOOP-247) was retired with BOOP-351: the setup
 caches moved to the CI cache server (BOOP-347, see
@@ -215,6 +215,13 @@ network, so the job keeps `localhost:5432` (HI-29 in
 workflow change that adds a hosted `runs-on`, so the bill cannot
 creep back in unnoticed. The comments in the seven workflows that
 carried a `branches:` filter say why it is gone.
+
+Both guards live in
+[`.github/scripts/ci-workflow-guard.sh`](../.github/scripts/ci-workflow-guard.sh)
+and are proven by a contract test against fixtures, so the scans are
+shown to catch a violation and not only that they run. A scan that cannot
+run is reported as a failure, so a broken scan never reads as a clean
+tree.
 
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits
