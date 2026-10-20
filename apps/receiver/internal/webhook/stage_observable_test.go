@@ -117,8 +117,9 @@ func TestBOOP372_StageRowAttemptCountOnlyGrows(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d, want 1", len(rows))
 	}
-	if rows[0].Status != "running" {
-		t.Errorf("status = %q, want %q (the later post is the newer outcome)", rows[0].Status, "running")
+	// A terminal outcome is never erased by a later "running".
+	if rows[0].Status != "passed" {
+		t.Errorf("status = %q, want %q (a terminal outcome survives a later attempt)", rows[0].Status, "passed")
 	}
 	if rows[0].Attempts != 2 {
 		t.Errorf("attempts = %d, want 2 (the attempt count only grows)", rows[0].Attempts)
@@ -231,5 +232,43 @@ func TestBOOP372_LensRowCarriesItsStage(t *testing.T) {
 	// A row with no stage belongs to the run as a whole.
 	if byLens["narrator"].Stage != "" {
 		t.Errorf("narrator stage = %q, want empty", byLens["narrator"].Stage)
+	}
+}
+
+func TestBOOP372_StageRowKeepsAFailedOutcome(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// A stage that failed.
+	res := boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "scope": "sniff", "status": "failed", "attempts": 3,
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	// A later post that only reports an attempt count must not flip
+	// the failure back to "running": the stage failed, and the next
+	// attempt starting does not make that go away. The durable
+	// stage state has the same rule, and the two must agree.
+	res = boop372Post(t, srv, runID, "/stages", map[string]any{
+		"stage": "narrate", "scope": "sniff", "attempts": 4,
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("second status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListRunStages(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Status != "failed" {
+		t.Errorf("status = %q, want %q", rows[0].Status, "failed")
+	}
+	if rows[0].Attempts != 4 {
+		t.Errorf("attempts = %d, want 4", rows[0].Attempts)
 	}
 }
