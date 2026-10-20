@@ -95,14 +95,12 @@
   --boop-fg-muted: var(--muted-foreground);
   --boop-fg-faint: var(--text-faint);
   --boop-fg-disabled: var(--text-disabled);
+  --boop-text-dim: var(--text-faint);
   --boop-accent: var(--primary);
   --boop-accent-strong: var(--primary);
-  --boop-accent-softer: var(--primary);
   --boop-accent-ink: var(--primary-foreground);
   --boop-accent-soft: var(--accent);
-  --boop-accent-wash: var(--accent);
   --boop-accent-on-soft: var(--accent-foreground);
-  --boop-brand-mark: var(--brand);
   --boop-blocking: var(--tier-blocking);
   --boop-blocking-bg: var(--tier-blocking-bg);
   --boop-blocking-border: var(--tier-blocking-border);
@@ -112,22 +110,13 @@
   --boop-optional: var(--tier-optional);
   --boop-optional-bg: var(--tier-optional-bg);
   --boop-optional-border: var(--tier-optional-border);
-  --boop-info: var(--tier-info);
-  --boop-info-bg: var(--tier-info-bg);
-  --boop-info-border: var(--tier-info-border);
   --boop-accent-good: var(--tier-optional);
   --boop-accent-warn: var(--tier-followup);
   --boop-accent-bad: var(--tier-blocking);
   --boop-status-pending-fg: var(--status-pending-fg);
-  --boop-status-pending-bg: var(--status-pending-bg);
   --boop-status-running-fg: var(--status-running-fg);
-  --boop-status-running-bg: var(--status-running-bg);
   --boop-status-succeeded-fg: var(--status-succeeded-fg);
-  --boop-status-succeeded-bg: var(--status-succeeded-bg);
   --boop-status-failed-fg: var(--status-failed-fg);
-  --boop-status-failed-bg: var(--status-failed-bg);
-  --boop-status-canceled-fg: var(--status-canceled-fg);
-  --boop-status-canceled-bg: var(--status-canceled-bg);
 
   /* ── Structural tokens ───────────────────────────────────── */
   --boop-radius-xs: 6px;
@@ -160,6 +149,21 @@
   --boop-topbar-height: 59px;
   --boop-tabbar-height: 40px;
   --boop-gutter: 24px;
+
+  /* ── The structural tokens that differ per theme ─────────────
+   * A shadow and a gradient are not one value in both themes: the
+   * light canvas throws a soft shadow and the dark canvas throws a
+   * deep one. The light half belongs here, in :root — a themed token
+   * that is only declared in .dark is undefined in the light theme,
+   * and every read of it falls back to nothing. */
+  --boop-shadow-sm: 0 1px 2px rgba(16, 12, 40, 0.06);
+  --boop-shadow-md: 0 4px 16px rgba(16, 12, 40, 0.08);
+  --boop-shadow-lg: 0 12px 35px rgba(16, 12, 40, 0.12);
+  --boop-shadow-toast: 0 16px 50px rgba(16, 12, 40, 0.18);
+  --boop-gradient-card: linear-gradient(145deg, #FFFFFF, #FAF8FE);
+  --boop-gradient-summary: linear-gradient(135deg, #F4F0FF, #FAF8FE);
+  --boop-gradient-banner: linear-gradient(100deg, #F2EEFF, #FAF8FE);
+  --boop-gradient-bar: linear-gradient(#8B5CF6, #5B21B6);
 }
 
 /*

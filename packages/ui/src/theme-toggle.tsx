@@ -13,6 +13,10 @@ import { useEffect, useState } from "react";
  *
  * The toggle carries a text label as well as the icon: the theme is
  * not communicated by an icon shape alone.
+ *
+ * The `className` lands on both the placeholder and the button. The
+ * placeholder is what the server renders, and a class that only
+ * reaches the placeholder is gone the moment React takes over.
  */
 export function ThemeToggle({ className }: { className?: string }) {
   const { theme, setTheme } = useTheme();
@@ -36,6 +40,7 @@ export function ThemeToggle({ className }: { className?: string }) {
     <button
       type="button"
       data-testid="boop-theme-toggle"
+      className={className}
       onClick={() => setTheme(isDark ? "light" : "dark")}
       aria-label={isDark ? "Switch to the light theme" : "Switch to the dark theme"}
       title={isDark ? "Light mode" : "Dark mode"}

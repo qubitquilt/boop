@@ -294,15 +294,18 @@ The 36 primitives and every app page read `--boop-*` custom properties.
 contract, so the rebrand did not have to be a flag day.
 
 The aliases are a migration path, not a destination. Every name retired
-is one fewer thing that has to be kept in sync with the contract, and
-the `theme-drift` check fails the build when the count of live
-`--boop-*` reads rises. The pre-redesign `--boop-color-*` names are
-gone: the last read was in the admin's charts, and it now names the
-contract directly.
+is one fewer thing that has to be kept in sync with the contract. The
+alias table in `packages/ui/src/tokens.source.ts` holds the legacy names
+**in use**, and nothing else, and the `theme-drift` check holds the
+table to that: it fails when a read names a name the table does not
+declare, and when the table holds a name nothing reads. The count goes
+down as the migration advances, and the table comes down with it. The
+pre-redesign `--boop-color-*` names are gone: the last read was in the
+admin's charts, and it now names the contract directly.
 
 The finding tiers are not part of this. `--boop-blocking`,
-`--boop-followup`, `--boop-optional`, and `--boop-info` carry meaning
-the shadcn set has no slot for, and they keep their names.
+`--boop-followup` and `--boop-optional` carry meaning the shadcn set
+has no slot for, and they keep their names.
 
 ### 3.6 Rules
 

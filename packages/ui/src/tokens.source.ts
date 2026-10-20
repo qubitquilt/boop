@@ -179,11 +179,17 @@ export const colors = {
 /**
  * The legacy `--boop-*` names, mapped onto the palette above.
  *
- * The apps read 1,787 `var(--boop-*)` references. Aliasing them is what
+ * The apps read `var(--boop-*)` references. Aliasing them is what
  * let the rebrand land without a flag day. Each entry is emitted as
  * `--boop-<x>: var(--<palette key>)`, so it follows the theme
  * automatically — a custom property reference resolves at computed-value
  * time, so one declaration covers both themes.
+ *
+ * The table holds the legacy names **in use**, and nothing else. The
+ * `theme-drift` check fails the build when a read names a name the
+ * table does not declare, and when the table holds a name nothing
+ * reads: a name retired on both sides at once is the migration
+ * advancing.
  *
  * BOOP-425 retires these. A count of the remaining reads is in the
  * exit criterion there.
@@ -203,14 +209,12 @@ export const aliases = {
   "--boop-fg-muted": "muted-foreground",
   "--boop-fg-faint": "text-faint",
   "--boop-fg-disabled": "text-disabled",
+  "--boop-text-dim": "text-faint",
   "--boop-accent": "primary",
   "--boop-accent-strong": "primary",
-  "--boop-accent-softer": "primary",
   "--boop-accent-ink": "primary-foreground",
   "--boop-accent-soft": "accent",
-  "--boop-accent-wash": "accent",
   "--boop-accent-on-soft": "accent-foreground",
-  "--boop-brand-mark": "brand",
   "--boop-blocking": "tier-blocking",
   "--boop-blocking-bg": "tier-blocking-bg",
   "--boop-blocking-border": "tier-blocking-border",
@@ -220,22 +224,13 @@ export const aliases = {
   "--boop-optional": "tier-optional",
   "--boop-optional-bg": "tier-optional-bg",
   "--boop-optional-border": "tier-optional-border",
-  "--boop-info": "tier-info",
-  "--boop-info-bg": "tier-info-bg",
-  "--boop-info-border": "tier-info-border",
   "--boop-accent-good": "tier-optional",
   "--boop-accent-warn": "tier-followup",
   "--boop-accent-bad": "tier-blocking",
   "--boop-status-pending-fg": "status-pending-fg",
-  "--boop-status-pending-bg": "status-pending-bg",
   "--boop-status-running-fg": "status-running-fg",
-  "--boop-status-running-bg": "status-running-bg",
   "--boop-status-succeeded-fg": "status-succeeded-fg",
-  "--boop-status-succeeded-bg": "status-succeeded-bg",
   "--boop-status-failed-fg": "status-failed-fg",
-  "--boop-status-failed-bg": "status-failed-bg",
-  "--boop-status-canceled-fg": "status-canceled-fg",
-  "--boop-status-canceled-bg": "status-canceled-bg",
 } as const satisfies Record<string, keyof (typeof colors)["light"]>;
 
 /**
@@ -346,10 +341,13 @@ export const tokens = {
 } as const satisfies Record<string, string | { light: string; dark: string }>;
 
 /**
- * The swatches the brand kit page shows. The hex comes from the
- * palette, so the swatch and the rendered colour cannot disagree.
+ * The swatches the brand kit shows, and the role each one carries.
+ * The palette key is here; the hex comes from the palette, so a
+ * swatch and the colour the app renders cannot disagree. The rendered
+ * list — the swatch with its light and dark hex — is generated into
+ * `src/brand/palette.ts`, and that is what the brand kit page imports.
  */
-export const swatches = [
+export const swatchRoles = [
   { key: "brand", name: "Boop Violet", role: "The identity — mascot, swatch, focus ring" },
   { key: "primary", name: "Boop Violet Deep", role: "The primary button fill" },
   { key: "link", name: "Boop Violet Ink", role: "Brand-coloured text" },

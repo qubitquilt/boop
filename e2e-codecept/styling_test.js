@@ -116,12 +116,23 @@ for (const [name, url, pagePath] of SURFACES_UNDER_TEST) {
       return page.evaluate(() => ({
         cls: document.documentElement.className,
         bg: getComputedStyle(document.documentElement).getPropertyValue("--boop-bg").trim(),
+        // A token that differs per theme. A colour token resolves in
+        // both themes, so reading one cannot tell a theme that is
+        // missing half its tokens from a theme that is complete.
+        shadow: getComputedStyle(document.documentElement)
+          .getPropertyValue("--boop-shadow-md")
+          .trim(),
+        gradient: getComputedStyle(document.documentElement)
+          .getPropertyValue("--boop-gradient-card")
+          .trim(),
       }));
     });
     if (!before.cls.includes("dark")) {
       throw new Error(`the default theme is not dark: "${before.cls}"`);
     }
     if (!before.bg) throw new Error("--boop-bg is empty in the dark theme");
+    if (!before.shadow) throw new Error("--boop-shadow-md is empty in the dark theme");
+    if (!before.gradient) throw new Error("--boop-gradient-card is empty in the dark theme");
 
     // Click the toggle and wait for the class to change.
     await I.usePlaywrightTo("flip the theme", async ({ page }) => {
@@ -139,6 +150,12 @@ for (const [name, url, pagePath] of SURFACES_UNDER_TEST) {
       return page.evaluate(() => ({
         cls: document.documentElement.className,
         bg: getComputedStyle(document.documentElement).getPropertyValue("--boop-bg").trim(),
+        shadow: getComputedStyle(document.documentElement)
+          .getPropertyValue("--boop-shadow-md")
+          .trim(),
+        gradient: getComputedStyle(document.documentElement)
+          .getPropertyValue("--boop-gradient-card")
+          .trim(),
         body: getComputedStyle(document.body).backgroundColor,
       }));
     });
@@ -148,6 +165,18 @@ for (const [name, url, pagePath] of SURFACES_UNDER_TEST) {
     if (!after.bg) throw new Error("--boop-bg is empty in the light theme");
     if (after.bg === before.bg) {
       throw new Error(`the light theme resolved to the same background: ${after.bg}`);
+    }
+    // The light theme has its own shadow and its own gradient. A
+    // token that is only declared in the dark block is undefined
+    // here, and the element that reads it renders with no shadow and
+    // no gradient at all.
+    if (!after.shadow) throw new Error("--boop-shadow-md is empty in the light theme");
+    if (!after.gradient) throw new Error("--boop-gradient-card is empty in the light theme");
+    if (after.shadow === before.shadow) {
+      throw new Error(`the shadow did not follow the theme: ${after.shadow}`);
+    }
+    if (after.gradient === before.gradient) {
+      throw new Error(`the card gradient did not follow the theme: ${after.gradient}`);
     }
     // The light canvas is #F8F7FC, so the body paints light. A
     // transparent body means the token did not reach it.

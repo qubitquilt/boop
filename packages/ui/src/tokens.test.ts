@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { contrastRatio } from "./lib/color.ts";
 import { aliases, colors, tokens } from "./tokens.source.ts";
+import { THEME_COLORS } from "../scripts/theme-build.ts";
+import { undeclaredTokenReads } from "../scripts/token-scan.ts";
+
+/** The repo root, from this file. */
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 /**
  * The contrast contract.
@@ -213,5 +220,37 @@ describe("the structural tokens", () => {
         differs: true,
       });
     }
+  });
+});
+
+describe("the Tailwind namespace", () => {
+  test("every palette entry has a utility", () => {
+    // The list in `scripts/theme-build.ts` is what turns a palette
+    // key into `bg-<key>` and `text-<key>`. A palette entry the list
+    // does not name has no utility, and nothing says so: the colour
+    // exists, and no class can reach it.
+    for (const key of Object.keys(colors.light)) {
+      expect({ key, mapped: (THEME_COLORS as readonly string[]).includes(key) }).toEqual({
+        key,
+        mapped: true,
+      });
+    }
+  });
+
+  test("every mapped utility names a palette entry", () => {
+    for (const key of THEME_COLORS) {
+      expect({ key, known: key in colors.light }).toEqual({ key, known: true });
+    }
+  });
+});
+
+describe("the token reads", () => {
+  test("every one of them names a declared property", () => {
+    // A read of a name nobody declares resolves to the guaranteed-
+    // invalid value: the browser drops the declaration, the element
+    // loses its colour, and no build error says why. The token source
+    // declares the aliases and the structural tokens; next/font
+    // declares the two font variables the root layouts hand it.
+    expect(undeclaredTokenReads(repoRoot)).toEqual([]);
   });
 });

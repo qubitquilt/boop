@@ -53,8 +53,7 @@ Centered on the same 1120px column as the page: `.wrap` is
 `margin: 0 auto`, so the wordmark and the link row align with every
 other band.
 
-- Left: the square `boop-mark.png` on its `--boop-brand-mark` disc
-  (32px) + **BoopPr** wordmark, links to `/`.
+- Left: the vector pug (32px) + **BoopPr** wordmark, links to `/`.
 - Center-right links: **How it works** (`#how`), **Pricing**
   (`#pricing`), **Docs** (→ the repo on GitHub), **Sign in** (→
   `app.booppr.com/login`).

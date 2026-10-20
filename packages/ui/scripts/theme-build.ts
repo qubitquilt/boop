@@ -11,7 +11,7 @@
  */
 
 import { hexToOklch, normalizeHex } from "../src/lib/color.ts";
-import { aliases, colors, swatches, tokens } from "../src/tokens.source.ts";
+import { aliases, colors, swatchRoles, tokens } from "../src/tokens.source.ts";
 
 export const TOKENS_CSS_PATH = "src/tokens.css";
 export const PALETTE_TS_PATH = "src/brand/palette.ts";
@@ -167,6 +167,14 @@ ${aliasBlock()}
 
   /* ── Structural tokens ───────────────────────────────────── */
 ${staticTokenBlock()}
+
+  /* ── The structural tokens that differ per theme ─────────────
+   * A shadow and a gradient are not one value in both themes: the
+   * light canvas throws a soft shadow and the dark canvas throws a
+   * deep one. The light half belongs here, in :root — a themed token
+   * that is only declared in .dark is undefined in the light theme,
+   * and every read of it falls back to nothing. */
+${themedTokenBlock("light")}
 }
 
 /*
@@ -386,7 +394,7 @@ export function buildRegistryItem(): string {
 }
 
 export function buildPaletteTs(): string {
-  const entries = swatches.map((s) => {
+  const entries = swatchRoles.map((s) => {
     const light = normalizeHex(colors.light[s.key]);
     const dark = normalizeHex(colors.dark[s.key]);
     return `  {

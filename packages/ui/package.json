@@ -13,6 +13,9 @@
     "./theme-toggle": "./src/theme-toggle.tsx",
     "./lib/utils": "./src/lib/utils.ts",
     "./lib/color": "./src/lib/color.ts",
+    "./lib/*": "./src/lib/*.ts",
+    "./hooks/*": "./src/hooks/*.ts",
+    "./components/ui/*": "./src/components/ui/*.tsx",
     "./brand/palette": "./src/brand/palette.ts",
     "./brand/mascot": "./src/brand/mascot.tsx"
   },

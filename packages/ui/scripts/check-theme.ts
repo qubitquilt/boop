@@ -21,13 +21,15 @@
  * build uses, and the probe has to appear in the output.
  */
 
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import postcss from "postcss";
 import tailwindPostcss from "@tailwindcss/postcss";
 
+import { aliases } from "../src/tokens.source.ts";
+import { APPS, scanTokenReads, undeclaredTokenReads } from "./token-scan.ts";
 import {
   buildPaletteTs,
   buildRegistryItem,
@@ -43,32 +45,11 @@ const repoRoot = resolve(pkgRoot, "../..");
 /** The registry item the marketing site publishes. */
 const REGISTRY_ITEM_PATH = "apps/web-site/public/r/boop-theme.json";
 
-/** The apps, each with the stylesheet the Next build compiles. */
-const APPS = [
-  { name: "web-admin", dir: "apps/web-admin" },
-  { name: "web-tenant", dir: "apps/web-tenant" },
-  { name: "web-site", dir: "apps/web-site" },
-] as const;
-
 /** A Tailwind utility nothing else uses, so the probe cannot pass by luck. */
 const PROBE_CLASS = "decoration-dotted";
 const PROBE_FILE = "zz-theme-probe.tsx";
 
 const failures: string[] = [];
-
-/** Every file under a directory, skipping the build and install trees. */
-function walk(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".git") {
-      continue;
-    }
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(full));
-    else out.push(full);
-  }
-  return out;
-}
 
 function fail(message: string): void {
   failures.push(message);
@@ -246,46 +227,118 @@ for (const key of ["background", "foreground", "primary", "success", "input", "r
   }
 }
 
-// ── 6. The legacy token reads only go down ─────────────────────────
+// ── 6. Every token read names a declared property ───────────────────
 
 /**
- * The ceiling on the number of distinct `--boop-*` custom properties the
- * apps and the package read.
+ * A read of an undeclared custom property is invisible.
+ *
+ * `var(--boop-text-dim)` with nothing declaring `--boop-text-dim`
+ * resolves to the guaranteed-invalid value: the browser drops the
+ * whole declaration, the element loses its colour, and no build, no
+ * console and no screenshot says why. The token source declares the
+ * aliases and the structural tokens; next/font declares the two font
+ * variables the root layouts hand it.
+ */
+console.log("checking that every token read names a declared property…");
+
+for (const { name, files } of undeclaredTokenReads(repoRoot)) {
+  fail(
+    `${name} is read but never declared — it resolves to nothing. ` +
+      `Declare it in packages/ui/src/tokens.source.ts, or read the token that already exists. ` +
+      `Read in: ${files.join(", ")}`,
+  );
+}
+
+// ── 7. The legacy token reads only go down ──────────────────────────
+
+/**
+ * The legacy alias table and the legacy names in use have to agree.
  *
  * The rebrand aliased the old names onto the shadcn contract so the
  * rebrand did not have to be a flag day. The aliases are a migration
  * path, not a destination: every name retired is one fewer thing that
  * has to be kept in sync with the contract.
  *
- * This check fails when the count RISES. A name coming back is a
- * regression; a name going is progress, and the ceiling comes down
- * with it.
+ * The count is the number of legacy names still in use, and the alias
+ * table in `tokens.source.ts` is what declares them — so the check
+ * fails in both directions:
+ *
+ *   - a legacy name read that the table does not declare — a name
+ *     came back, or one was typed from memory;
+ *   - a name in the table that nothing reads — a retired name left
+ *     behind in the declaration.
+ *
+ * The count goes down as the migration advances, and the table comes
+ * down with it.
  */
-const LEGACY_TOKEN_CEILING = 74;
-
 console.log("checking that the legacy token reads only go down…");
 
-const legacyNames = new Set<string>();
-for (const root of ["apps", "packages/ui/src"]) {
-  const base = join(repoRoot, root);
-  if (!existsSync(base)) continue;
-  for (const file of walk(base)) {
-    if (!/\.(tsx|ts|css)$/.test(file)) continue;
-    const source = readFileSync(file, "utf8");
-    for (const match of source.matchAll(/var\((--boop-[a-z0-9-]+)/g)) {
-      legacyNames.add(match[1]);
-    }
-  }
-}
-if (legacyNames.size > LEGACY_TOKEN_CEILING) {
+const aliasNames = Object.keys(aliases);
+const legacyReads = [...scanTokenReads(repoRoot).keys()].filter((name) =>
+  aliasNames.includes(name),
+);
+const unreadAliases = aliasNames.filter((name) => !legacyReads.includes(name));
+
+if (legacyReads.length !== aliasNames.length) {
   fail(
-    `the legacy token reads rose to ${legacyNames.size} (ceiling ${LEGACY_TOKEN_CEILING}) — ` +
-      `a --boop-* name came back`,
+    `the legacy token reads (${legacyReads.length}) and the alias table (${aliasNames.length}) disagree — ` +
+      `a --boop-* name came back, or the table holds a name nothing reads` +
+      (unreadAliases.length > 0 ? `. Nothing reads: ${unreadAliases.join(", ")}` : ""),
   );
 } else {
   console.log(
-    `  ${legacyNames.size} distinct --boop-* names are still read (ceiling ${LEGACY_TOKEN_CEILING})`,
+    `  ${legacyReads.length} legacy --boop-* names are in use, and the alias table declares them`,
   );
+}
+
+// ── 8. The shadcn aliases reach the package ─────────────────────────
+
+/**
+ * An app's `components.json` points shadcn at the shared package.
+ *
+ * The alias is a module specifier, and the bundler reads the
+ * package's `exports` map to resolve it. A subpath the map does not
+ * declare resolves through the app's tsconfig paths for the
+ * typechecker and then fails in the bundler — so the import lands in
+ * the app and the build breaks on the next `shadcn add`.
+ */
+console.log("checking that the shadcn aliases reach the shared package…");
+
+/** Does the package's exports map cover a subpath prefix? */
+function exportsCovers(exportsMap: Record<string, string>, prefix: string): boolean {
+  for (const key of Object.keys(exportsMap)) {
+    if (!key.includes("*")) {
+      if (key === prefix) return true;
+      continue;
+    }
+    const head = key.slice(0, key.indexOf("*"));
+    if (`${prefix}/`.startsWith(head)) return true;
+  }
+  return false;
+}
+
+const pkgExports = (
+  JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8")) as {
+    exports: Record<string, string>;
+  }
+).exports;
+
+for (const app of APPS) {
+  const configPath = join(repoRoot, app.dir, "components.json");
+  if (!existsSync(configPath)) continue;
+  const config = JSON.parse(readFileSync(configPath, "utf8")) as {
+    aliases?: Record<string, string>;
+  };
+  for (const [name, value] of Object.entries(config.aliases ?? {})) {
+    if (!value.startsWith("@boop/ui")) continue;
+    const prefix = `.${value.slice("@boop/ui".length)}`;
+    if (!exportsCovers(pkgExports, prefix)) {
+      fail(
+        `${app.name}: the "${name}" alias points at ${value}, and packages/ui/package.json does not export it — ` +
+          `a shadcn add would write an import the bundler cannot resolve`,
+      );
+    }
+  }
 }
 
 // ── Report ───────────────────────────────────────────────────────────
