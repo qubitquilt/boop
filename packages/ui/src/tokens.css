@@ -95,7 +95,6 @@
   --boop-fg-muted: var(--muted-foreground);
   --boop-fg-faint: var(--text-faint);
   --boop-fg-disabled: var(--text-disabled);
-  --boop-text-dim: var(--text-faint);
   --boop-accent: var(--primary);
   --boop-accent-strong: var(--primary);
   --boop-accent-ink: var(--primary-foreground);

@@ -28,8 +28,30 @@ export const APPS = [
   { name: "web-site", dir: "apps/web-site" },
 ] as const;
 
-/** The roots the scan reads: the three apps and the shared package. */
-const SCAN_ROOTS = ["apps", "packages/ui/src"] as const;
+/**
+ * The roots the scan reads: the shared package and the three apps.
+ *
+ * The roots are named one by one, not as a loose `apps` directory, so
+ * the scan can say which surface it did not read. A guard over a
+ * partial tree reports success for the wrong reason, and the report
+ * of what was missing is what tells the two apart.
+ */
+export const SCAN_ROOTS = [
+  "packages/ui/src",
+  "apps/web-admin",
+  "apps/web-tenant",
+  "apps/web-site",
+] as const;
+
+/** What the scan found, and what it did not look at. */
+export type TokenScan = {
+  /** The `--boop-*` names the code reads, and the files that read them. */
+  reads: Map<string, string[]>;
+  /** The roots the scan looked for and did not find. */
+  missingRoots: string[];
+  /** The reads that name a property nobody declares. */
+  undeclared: { name: string; files: string[] }[];
+};
 
 /** Every file under a directory, skipping the build and install trees. */
 export function walk(dir: string): string[] {
@@ -51,23 +73,17 @@ export function walk(dir: string): string[] {
  * The names are distinct; the files are every place a name appears,
  * so a failure can point at the call site that has to change.
  */
-export function scanTokenReads(repoRoot: string): Map<string, string[]> {
-  const reads = new Map<string, string[]>();
-  for (const root of SCAN_ROOTS) {
-    const base = join(repoRoot, root);
-    if (!existsSync(base)) continue;
-    for (const file of walk(base)) {
-      if (!/\.(tsx|ts|css)$/.test(file)) continue;
-      const source = readFileSync(file, "utf8");
-      for (const match of source.matchAll(/var\((--boop-[a-z0-9-]+)/g)) {
-        const files = reads.get(match[1]);
-        const path = relative(repoRoot, file);
-        if (files) files.push(path);
-        else reads.set(match[1], [path]);
-      }
+function readTokenNames(repoRoot: string, root: string, reads: Map<string, string[]>): void {
+  for (const file of walk(root)) {
+    if (!/\.(tsx|ts|css)$/.test(file)) continue;
+    const source = readFileSync(file, "utf8");
+    for (const match of source.matchAll(/var\((--boop-[a-z0-9-]+)/g)) {
+      const path = relative(repoRoot, file);
+      const files = reads.get(match[1]);
+      if (files) files.push(path);
+      else reads.set(match[1], [path]);
     }
   }
-  return reads;
 }
 
 /** The `--boop-*` names the token source declares. */
@@ -101,19 +117,33 @@ export function fontVariableNames(repoRoot: string): Set<string> {
 }
 
 /**
- * The reads that name a property nobody declares.
+ * Scan every root and report what the code reads.
  *
- * A read of an undeclared name resolves to the guaranteed-invalid
- * value, so the declaration that used it is dropped and the element
- * renders with no colour at all.
+ * The roots that are missing come back in the result. A caller that
+ * guards on this scan has to look at them: a scan that read nothing
+ * reports no undeclared names, and "no undeclared names" means nothing
+ * when the scan never looked.
  */
-export function undeclaredTokenReads(repoRoot: string): { name: string; files: string[] }[] {
+export function scanTokens(repoRoot: string): TokenScan {
+  const reads = new Map<string, string[]>();
+  const missingRoots: string[] = [];
+
+  for (const root of SCAN_ROOTS) {
+    const base = join(repoRoot, root);
+    if (!existsSync(base)) {
+      missingRoots.push(root);
+      continue;
+    }
+    readTokenNames(repoRoot, base, reads);
+  }
+
   const declared = declaredTokenNames();
   const fonts = fontVariableNames(repoRoot);
   const undeclared: { name: string; files: string[] }[] = [];
-  for (const [name, files] of scanTokenReads(repoRoot)) {
+  for (const [name, files] of reads) {
     if (declared.has(name) || fonts.has(name)) continue;
     undeclared.push({ name, files: [...new Set(files)] });
   }
-  return undeclared;
+
+  return { reads, missingRoots, undeclared };
 }

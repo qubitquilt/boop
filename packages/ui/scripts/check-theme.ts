@@ -29,21 +29,19 @@ import postcss from "postcss";
 import tailwindPostcss from "@tailwindcss/postcss";
 
 import { aliases } from "../src/tokens.source.ts";
-import { APPS, scanTokenReads, undeclaredTokenReads } from "./token-scan.ts";
+import { APPS, scanTokens } from "./token-scan.ts";
 import {
   buildPaletteTs,
   buildRegistryItem,
   buildTokensCss,
   PALETTE_TS_PATH,
+  REGISTRY_ITEM_PATH,
   TOKENS_CSS_PATH,
 } from "./theme-build.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = join(here, "..");
 const repoRoot = resolve(pkgRoot, "../..");
-
-/** The registry item the marketing site publishes. */
-const REGISTRY_ITEM_PATH = "apps/web-site/public/r/boop-theme.json";
 
 /** A Tailwind utility nothing else uses, so the probe cannot pass by luck. */
 const PROBE_CLASS = "decoration-dotted";
@@ -241,7 +239,19 @@ for (const key of ["background", "foreground", "primary", "success", "input", "r
  */
 console.log("checking that every token read names a declared property…");
 
-for (const { name, files } of undeclaredTokenReads(repoRoot)) {
+const scan = scanTokens(repoRoot);
+
+// A scan that did not read a root cannot say anything about it. The
+// check has to fail here rather than report a clean tree it never
+// looked at.
+for (const root of scan.missingRoots) {
+  fail(
+    `the token scan did not read ${root} — the check would pass for the wrong reason. ` +
+      `Run it from a checkout that holds the whole workspace.`,
+  );
+}
+
+for (const { name, files } of scan.undeclared) {
   fail(
     `${name} is read but never declared — it resolves to nothing. ` +
       `Declare it in packages/ui/src/tokens.source.ts, or read the token that already exists. ` +
@@ -260,13 +270,11 @@ for (const { name, files } of undeclaredTokenReads(repoRoot)) {
  * has to be kept in sync with the contract.
  *
  * The count is the number of legacy names still in use, and the alias
- * table in `tokens.source.ts` is what declares them — so the check
- * fails in both directions:
- *
- *   - a legacy name read that the table does not declare — a name
- *     came back, or one was typed from memory;
- *   - a name in the table that nothing reads — a retired name left
- *     behind in the declaration.
+ * table in `tokens.source.ts` is what declares them. The reads here
+ * are the ones the table declares, so the check fires in one
+ * direction: a name in the table that nothing reads — a retired name
+ * left behind in the declaration. The other direction, a read the
+ * table does not declare, is §6's job.
  *
  * The count goes down as the migration advances, and the table comes
  * down with it.
@@ -274,16 +282,13 @@ for (const { name, files } of undeclaredTokenReads(repoRoot)) {
 console.log("checking that the legacy token reads only go down…");
 
 const aliasNames = Object.keys(aliases);
-const legacyReads = [...scanTokenReads(repoRoot).keys()].filter((name) =>
-  aliasNames.includes(name),
-);
+const legacyReads = [...scan.reads.keys()].filter((name) => aliasNames.includes(name));
 const unreadAliases = aliasNames.filter((name) => !legacyReads.includes(name));
 
-if (legacyReads.length !== aliasNames.length) {
+if (unreadAliases.length > 0) {
   fail(
-    `the legacy token reads (${legacyReads.length}) and the alias table (${aliasNames.length}) disagree — ` +
-      `a --boop-* name came back, or the table holds a name nothing reads` +
-      (unreadAliases.length > 0 ? `. Nothing reads: ${unreadAliases.join(", ")}` : ""),
+    `the alias table declares ${aliasNames.length} legacy names, and only ${legacyReads.length} are read — ` +
+      `the table holds a name nothing reads: ${unreadAliases.join(", ")}`,
   );
 } else {
   console.log(

@@ -4,11 +4,14 @@ import { fileURLToPath } from "node:url";
 
 import { contrastRatio } from "./lib/color.ts";
 import { aliases, colors, tokens } from "./tokens.source.ts";
-import { THEME_COLORS } from "../scripts/theme-build.ts";
-import { undeclaredTokenReads } from "../scripts/token-scan.ts";
+import { buildTokensCss, THEME_COLORS } from "../scripts/theme-build.ts";
+import { scanTokens } from "../scripts/token-scan.ts";
 
 /** The repo root, from this file. */
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/** The scan over the whole workspace. One walk, two assertions. */
+const scan = scanTokens(repoRoot);
 
 /**
  * The contrast contract.
@@ -251,6 +254,37 @@ describe("the token reads", () => {
     // loses its colour, and no build error says why. The token source
     // declares the aliases and the structural tokens; next/font
     // declares the two font variables the root layouts hand it.
-    expect(undeclaredTokenReads(repoRoot)).toEqual([]);
+    expect(scan.undeclared).toEqual([]);
+  });
+
+  test("the scan read every root", () => {
+    // A scan that read nothing reports no undeclared name, and "no
+    // undeclared name" means nothing when the scan never looked. A
+    // checkout that holds only this package would pass the assertion
+    // above for the wrong reason.
+    expect({ missingRoots: scan.missingRoots }).toEqual({ missingRoots: [] });
+  });
+});
+
+describe("the generated stylesheet", () => {
+  test("every themed token is declared in both themes", () => {
+    // The drift check compares the committed CSS with what the
+    // generator produces, so a generator that drops a token and a
+    // regenerated file agree with each other. This assertion is what
+    // catches that: the light half of a themed token has to be in the
+    // `:root` block, and the dark half in the `.dark` block.
+    const css = buildTokensCss();
+    const darkStart = css.indexOf(".dark {");
+    const root = css.slice(0, darkStart);
+    const dark = css.slice(darkStart);
+
+    for (const [name, value] of Object.entries(tokens)) {
+      if (typeof value === "string") continue;
+      expect({
+        name,
+        inRoot: root.includes(`${name}: ${value.light};`),
+        inDark: dark.includes(`${name}: ${value.dark};`),
+      }).toEqual({ name, inRoot: true, inDark: true });
+    }
   });
 });

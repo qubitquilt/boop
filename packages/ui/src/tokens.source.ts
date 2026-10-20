@@ -209,7 +209,6 @@ export const aliases = {
   "--boop-fg-muted": "muted-foreground",
   "--boop-fg-faint": "text-faint",
   "--boop-fg-disabled": "text-disabled",
-  "--boop-text-dim": "text-faint",
   "--boop-accent": "primary",
   "--boop-accent-strong": "primary",
   "--boop-accent-ink": "primary-foreground",

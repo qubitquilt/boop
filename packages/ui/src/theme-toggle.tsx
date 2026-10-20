@@ -24,6 +24,12 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   useEffect(() => setMounted(true), []);
 
+  // The `undefined` arm is load-bearing. It is the window before
+  // next-themes has read the stored preference, and the default theme
+  // is dark — so the toggle shows the light-theme affordance while the
+  // theme is still unknown, the same affordance the placeholder
+  // shows. Dropping the arm would leave the first paint offering the
+  // wrong direction.
   const isDark = theme === "dark" || theme === undefined;
 
   if (!mounted) {

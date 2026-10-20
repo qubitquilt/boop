@@ -16,6 +16,19 @@ import { aliases, colors, swatchRoles, tokens } from "../src/tokens.source.ts";
 export const TOKENS_CSS_PATH = "src/tokens.css";
 export const PALETTE_TS_PATH = "src/brand/palette.ts";
 
+/**
+ * The registry item the marketing site publishes.
+ *
+ * It is published by the marketing site, so it is written there — but
+ * it is generated here, because the token source is what owns it. A
+ * copy step would be a second thing to keep in sync.
+ *
+ * The path lives beside the other two generated files so the generator
+ * and the drift check cannot drift apart: one path, written by
+ * `gen-theme.ts` and compared by `check-theme.ts`.
+ */
+export const REGISTRY_ITEM_PATH = "apps/web-site/public/r/boop-theme.json";
+
 const BANNER = `/*
  * GENERATED FILE — do not edit.
  *
