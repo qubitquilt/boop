@@ -77,11 +77,33 @@ type StageStateUpdate struct {
 
 // UpsertRunStageState records the state of one stage of a run.
 //
+// runStageStateUpsert is the write both the single-row path and the
+// batch path use, so the conflict rule lives in one place.
+//
+// The rule, in three parts: a terminal outcome always replaces the
+// previous one, a terminal outcome is never erased by a later
+// "running" (the stage failed, and the next attempt starting does not
+// make that go away), and a non-terminal one ("running", "retrying")
+// replaces a non-terminal one — so every value the vocabulary names
+// can be stored.
+//
 // Re-deliveries are idempotent: the (run_id, scope, stage) primary
 // key makes a second write for the same stage an update, not a
 // duplicate row. The runner is at-least-once — a retried POST must
 // not double-count — so the attempt count is only overwritten when
 // the caller supplies one.
+const runStageStateUpsert = `
+	INSERT INTO run_stage_state (run_id, scope, stage, status, attempts, updated_at)
+	VALUES ($1, $2, $3, $4, COALESCE($5, 0), $6)
+	ON CONFLICT(run_id, scope, stage) DO UPDATE SET
+		status     = CASE
+			WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
+			WHEN run_stage_state.status IN ('passed', 'failed') THEN run_stage_state.status
+			ELSE excluded.status
+		END,
+		attempts   = COALESCE($5, run_stage_state.attempts),
+		updated_at = excluded.updated_at
+`
 func (s *Store) UpsertRunStageState(ctx context.Context, runID string, upd StageStateUpdate) (RunStageState, error) {
 	if runID == "" {
 		return RunStageState{}, fmt.Errorf("store: UpsertRunStageState: empty run_id")
@@ -101,24 +123,7 @@ func (s *Store) UpsertRunStageState(ctx context.Context, runID string, upd Stage
 	if upd.Attempts != nil {
 		attempts = *upd.Attempts
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_stage_state (run_id, scope, stage, status, attempts, updated_at)
-		VALUES ($1, $2, $3, $4, COALESCE($5, 0), $6)
-		ON CONFLICT(run_id, scope, stage) DO UPDATE SET
-			-- A terminal outcome is never erased by a later
-			-- "running": the stage failed, and the next attempt
-			-- starting does not make that go away. A terminal
-			-- outcome always replaces the previous one, and a
-			-- non-terminal one ("running", "retrying") replaces
-			-- a non-terminal one — so every value the vocabulary
-			-- names can be stored.
-			status     = CASE
-				WHEN run_stage_state.status IN ('passed', 'failed') THEN run_stage_state.status
-				ELSE excluded.status
-			END,
-			attempts   = COALESCE($5, run_stage_state.attempts),
-			updated_at = excluded.updated_at
-	`,
+	_, err := s.db.ExecContext(ctx, runStageStateUpsert,
 		runID, upd.Scope, upd.Stage, status, attempts, now.Format(time.RFC3339Nano),
 	)
 	if err != nil {
@@ -167,20 +172,7 @@ func (s *Store) UpsertRunStageStates(ctx context.Context, runID string, upds []S
 		if upd.Attempts != nil {
 			attempts = *upd.Attempts
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO run_stage_state (run_id, scope, stage, status, attempts, updated_at)
-			VALUES ($1, $2, $3, $4, COALESCE($5, 0), $6)
-			ON CONFLICT(run_id, scope, stage) DO UPDATE SET
-				-- A terminal outcome is never erased by a later
-				-- "running": the stage failed, and the next
-				-- attempt starting does not make that go away.
-				status     = CASE
-					WHEN run_stage_state.status IN ('passed', 'failed') THEN run_stage_state.status
-					ELSE excluded.status
-				END,
-				attempts   = COALESCE($5, run_stage_state.attempts),
-				updated_at = excluded.updated_at
-		`,
+		if _, err := tx.ExecContext(ctx, runStageStateUpsert,
 			runID, upd.Scope, upd.Stage, status, attempts, now,
 		); err != nil {
 			return fmt.Errorf("store: upsert run stage state: %w", err)
