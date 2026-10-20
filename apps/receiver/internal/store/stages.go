@@ -72,7 +72,15 @@ func (s *Store) UpsertRunStage(ctx context.Context, st RunStage) (RunStage, erro
 			ended_at    = COALESCE(excluded.ended_at, run_stages.ended_at),
 			duration_ms = COALESCE(excluded.duration_ms, run_stages.duration_ms),
 			meta        = COALESCE(excluded.meta, run_stages.meta),
-			status      = CASE WHEN excluded.status = 'unknown' THEN run_stages.status ELSE excluded.status END,
+			-- A terminal outcome is never erased by a later
+			-- "running": the stage failed, and the next attempt
+			-- starting does not make that go away. A terminal
+			-- outcome always replaces the previous one. The rule
+			-- is the same as the durable stage state's.
+			status      = CASE
+				WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
+				ELSE run_stages.status
+			END,
 			attempts    = GREATEST(excluded.attempts, run_stages.attempts)
 	`,
 		st.RunID, st.Scope, st.Stage, st.Status, st.Attempts,
