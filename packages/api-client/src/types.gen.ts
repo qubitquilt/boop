@@ -1801,10 +1801,10 @@ export interface components {
         };
         /** @description One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads. */
         TenantRunStage: {
-            /** @description The macro stage a sub-stage lives in; empty for a macro stage. */
+            /** @description The macro stage a sub-stage lives in; empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide. */
             scope?: string;
             stage: string;
-            status?: components["schemas"]["RunStageStatus"];
+            status: components["schemas"]["RunStageStatus"];
             /** @description The retry budget the stage spent. Zero is a real answer — the stage did not retry — so the field is always present. */
             attempts: number;
             /** Format: date-time */

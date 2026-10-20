@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -307,7 +308,7 @@ type TenantRunResponse struct {
 	//
 	// The member-facing projection, not the store's row: the
 	// persistence `meta` blob does not belong on this surface.
-	Stages []TenantRunStage `json:"stages"`
+	Stages []openapi.TenantRunStage `json:"stages"`
 }
 
 // newTenantRunResponse projects one joined row onto the
@@ -337,7 +338,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		TotalTokens: rt.Telemetry.TotalTokens,
 		CostUSD:     rt.Telemetry.CostUSD,
 		StepCount:   rt.Telemetry.StepCount,
-		Stages:      []TenantRunStage{},
+		Stages:      []openapi.TenantRunStage{},
 	}
 }
 

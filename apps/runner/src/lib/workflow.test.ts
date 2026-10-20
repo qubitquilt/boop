@@ -8011,6 +8011,7 @@ test("a sub-workflow without a host posts the scope its budget is keyed under (B
   // hands the stage a fresh budget.
   const posted: Array<{ stage: string; status?: string; attempts?: number; scope?: string }> = [];
   const deps = recordingDeps({
+    sleep: async () => {},
     postStage: async (
       stage: string,
       _ctx: unknown,
@@ -8020,6 +8021,7 @@ test("a sub-workflow without a host posts the scope its budget is keyed under (B
       posted.push({ stage, status: opts.status, attempts: opts.attempts, scope: opts.scope });
     },
   });
+  let calls = 0;
   const stage = {
     id: "orphan",
     statusStage: null,
@@ -8027,10 +8029,15 @@ test("a sub-workflow without a host posts the scope its budget is keyed under (B
     input: "",
     output: "",
     idempotent: false,
-    retryable: false,
+    // The stage burns an attempt, so the budget has something to
+    // book: the count is written when an attempt is spent.
+    retryable: true,
     failureMode: "forward" as const,
     gate: async () => ({ ok: true }),
-    run: async () => {},
+    run: async () => {
+      calls += 1;
+      if (calls < 2) throw new Error("flaky");
+    },
   };
   // No _subWorkflowOf: the sub-workflow ran without its host.
   const state: any = { stageAttempts: {} };
@@ -8043,5 +8050,12 @@ test("a sub-workflow without a host posts the scope its budget is keyed under (B
     ended.scope,
     "unscoped",
     "the row must carry the scope the budget is booked under",
+  );
+  // The budget itself: the count is booked under the scope the row
+  // carries, so the next pod re-keys it the same way.
+  assert.equal(
+    state.stageAttempts?.["unscoped/orphan"],
+    1,
+    "the budget must be booked under the scope the row carries",
   );
 });

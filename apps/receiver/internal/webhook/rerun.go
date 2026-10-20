@@ -304,15 +304,18 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 	}
 	var body rerunRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+		// The spec documents a 400 on both rerun operations as the
+		// param-error shape, and a generated client decodes that
+		// shape. A plain-text body would fail the decode.
+		writeParamError(w, "body", "the request body is not valid JSON")
 		return
 	}
 	if !body.Confirm {
-		http.Error(w, "confirm: true required", http.StatusBadRequest)
+		writeParamError(w, "confirm", "must be true")
 		return
 	}
 	if strings.TrimSpace(body.Reason) == "" {
-		http.Error(w, "reason is required", http.StatusBadRequest)
+		writeParamError(w, "reason", "is required")
 		return
 	}
 	prior, err := h.store.GetRun(r.Context(), id)

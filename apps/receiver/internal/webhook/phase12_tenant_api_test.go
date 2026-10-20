@@ -878,8 +878,11 @@ func TestTenantRunDetail_StagesAreProjected(t *testing.T) {
 	if len(got.Stages) != 1 {
 		t.Fatalf("stages = %+v, want one", got.Stages)
 	}
-	if got.Stages[0].Stage != "narrate" || got.Stages[0].Scope != "sniff" {
-		t.Errorf("stage = %+v, want narrate in scope sniff", got.Stages[0])
+	if got.Stages[0].Stage != "narrate" {
+		t.Errorf("stage = %+v, want narrate", got.Stages[0])
+	}
+	if got.Stages[0].Scope == nil || *got.Stages[0].Scope != "sniff" {
+		t.Errorf("scope = %v, want sniff", got.Stages[0].Scope)
 	}
 	if got.Stages[0].Status != "passed" || got.Stages[0].Attempts != 2 {
 		t.Errorf("stage = %+v, want passed with 2 attempts", got.Stages[0])

@@ -1698,13 +1698,13 @@ type TenantRunStage struct {
 	DurationMs *int64     `json:"duration_ms,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
-	// Scope The macro stage a sub-stage lives in; empty for a macro stage.
+	// Scope The macro stage a sub-stage lives in; empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide.
 	Scope     *string   `json:"scope,omitempty"`
 	Stage     string    `json:"stage"`
 	StartedAt time.Time `json:"started_at"`
 
 	// Status A stage's outcome. "unknown" means the runner has not reported one.
-	Status *RunStageStatus `json:"status,omitempty"`
+	Status RunStageStatus `json:"status"`
 }
 
 // TenantRunTelemetryResponse The run's aggregate telemetry (the telemetry store

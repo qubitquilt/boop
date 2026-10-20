@@ -915,8 +915,11 @@ async function failOnUnknownRetrigger(
 }
 
 /**
- * subStagesFor returns the sub-stages a macro stage hosts, or null
- * when the macro stage has no sub-workflow.
+ * subStagesFor returns the sub-stages a macro stage hosts.
+ *
+ * An empty list is the answer for a macro stage with no sub-workflow
+ * and for a scope that is not a macro stage at all: both mean "no
+ * sub-stage of this name lives here".
  *
  * The only sub-workflow today is the one inside "sniff". The lookup
  * is a function so a second sub-workflow has one place to say which
@@ -1488,7 +1491,7 @@ export async function runSubWorkflow(
   const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
   if (!macroId) {
     // The sub-workflow ran without its host. The attempts of these
-    // sub-stages land under the bare stage id, where the next pod
+    // sub-stages land under the unscoped marker, where the next pod
     // — which has the host — will not look, so their budget does
     // not survive. Only the sniff stage runs a sub-workflow and it
     // always sets the host, so this is a guard on the invariant,
@@ -1517,7 +1520,8 @@ export async function runSubWorkflow(
   await walkStages(stages, ctx, deps, overrides, state, {
     // BOOP-373: a sub-stage's attempt count is keyed by the macro
     // stage it lives in, the same key the durable state uses. A
-    // missing host is logged above and keys under the bare id.
+    // missing host is logged above and keys under the unscoped
+    // marker.
     macroScope: macroId ?? UNSCOPED,
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
@@ -1538,7 +1542,11 @@ export async function runSubWorkflow(
       // gets its own row, with the macro stage as its scope, so the
       // console can draw the sub-stages under the stage that hosts
       // them.
-      deps.artifacts?.setStage(stage.id, macroId ?? "");
+      // The artifacts carry the scope the row carries: the host, or
+      // the unscoped marker when the sub-workflow has none. A row
+      // that says "unscoped" and artifacts that say "" would leave
+      // the timeline with no artifacts for the row.
+      deps.artifacts?.setStage(stage.id, macroId ?? UNSCOPED);
       // The scope the row carries is the scope the budget is keyed
       // under, so the next pod re-keys the count the same way. A
       // sub-workflow without its host books under the unscoped
@@ -1593,9 +1601,9 @@ async function withRetry(
   // BOOP-373: the macro scope the attempt count is keyed by. It is
   // threaded in rather than read off a marker, so the key and the
   // scope cannot disagree. A sub-workflow that runs without its host
-  // passes an empty scope, and its counts land under the bare stage
-  // id — the run logs that, because the next pod looks under the
-  // host's key.
+  // passes the unscoped marker, and its counts land under the
+  // unscoped scope — the run logs that, because the next pod looks
+  // under the host's key.
   macroScope: string,
 ): Promise<void> {
   const maxAttempts =

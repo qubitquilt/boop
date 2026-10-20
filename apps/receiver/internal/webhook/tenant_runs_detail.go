@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"time"
 
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -114,42 +115,29 @@ type TenantFinding struct {
 	RecordedAt       string  `json:"recorded_at"`
 }
 
-// TenantRunStage is the member-facing view of one stage row.
-//
-// The store's row carries the persistence `meta` blob and every
-// column the table has. The console gets the fields it draws, and a
-// column added to the table is not handed to the less-trusted
-// surface by accident.
-type TenantRunStage struct {
-	// The macro stage a sub-stage lives in; empty for a macro stage.
-	Scope    string `json:"scope,omitempty"`
-	Stage    string `json:"stage"`
-	Status   string `json:"status,omitempty"`
-	// The retry budget the stage spent. Zero is a real answer — the
-	// stage did not retry — so the field is always present: a
-	// consumer that cannot tell "no retries" from "never reported"
-	// reads a missing key as the first.
-	Attempts int `json:"attempts"`
-	// The receiver's clock, not the runner's.
-	StartedAt  time.Time  `json:"started_at"`
-	EndedAt    *time.Time `json:"ended_at,omitempty"`
-	DurationMS *int64     `json:"duration_ms,omitempty"`
-}
-
 // tenantRunStages projects the store's rows onto the member-facing
 // shape.
-func tenantRunStages(rows []store.RunStage) []TenantRunStage {
-	out := make([]TenantRunStage, 0, len(rows))
+//
+// The shape is the generated one (openapi.TenantRunStage), so the
+// spec and the handler cannot drift: a column the spec does not name
+// is not on the wire, and the store's `meta` blob is not handed to
+// the less-trusted surface.
+func tenantRunStages(rows []store.RunStage) []openapi.TenantRunStage {
+	out := make([]openapi.TenantRunStage, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, TenantRunStage{
-			Scope:      row.Scope,
-			Stage:      row.Stage,
-			Status:     row.Status,
-			Attempts:   row.Attempts,
-			StartedAt:  row.StartedAt,
-			EndedAt:    row.EndedAt,
-			DurationMS: row.DurationMS,
-		})
+		stage := openapi.TenantRunStage{
+			Stage:     row.Stage,
+			Status:    openapi.RunStageStatus(row.Status),
+			Attempts:  row.Attempts,
+			StartedAt: row.StartedAt,
+			EndedAt:   row.EndedAt,
+			DurationMs: row.DurationMS,
+		}
+		if row.Scope != "" {
+			scope := row.Scope
+			stage.Scope = &scope
+		}
+		out = append(out, stage)
 	}
 	return out
 }
