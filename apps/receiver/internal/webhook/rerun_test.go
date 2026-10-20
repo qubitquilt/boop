@@ -747,3 +747,93 @@ func TestRerunPost_RetriggerScopeWithoutStage(t *testing.T) {
 	assertJobEnv(t, job, "BOOP_RETRIGGER_STAGE", "")
 	assertJobEnv(t, job, "BOOP_RETRIGGER_SCOPE", "")
 }
+
+
+// A re-run with no stage is a fresh review. It must not carry the
+// prior run's passed list: the runner reads the new run's own state
+// on start, finds a stage a prior run passed, and refuses to review
+// — the re-run would post a failure instead of a review.
+func TestAdminRerun_WithoutAStageInheritsNothing(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusFailed)
+
+	// The prior run passed a stage.
+	if _, err := h.store.UpsertRunStageState(context.Background(), "boop-a-b-1-aaaaaaa", store.StageStateUpdate{
+		Stage: "handshake", Status: store.StageStatePassed, Attempts: intPtr(1),
+	}); err != nil {
+		t.Fatalf("seed stage state: %v", err)
+	}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"no stage","confirm":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerun(rr, req)
+	if rr.Code != 202 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	rows, err := h.store.ListRunStageState(context.Background(), "boop-a-b-1-aaaaaaa-r1")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("the new run inherited %d stage rows, want 0: a re-run with no stage is a fresh review", len(rows))
+	}
+}
+
+// A retrigger names the stage to run again, and the new run
+// inherits the prior run's passed list so the stages before the
+// retrigger point stay passed. The spent attempts are not inherited:
+// the budget is per stage and per run, so a stage that spent its
+// whole budget in the prior run runs again in this one.
+func TestAdminRerun_WithAStageInheritsThePassedListAndNoBudget(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusFailed)
+
+	if _, err := h.store.UpsertRunStageState(context.Background(), "boop-a-b-1-aaaaaaa", store.StageStateUpdate{
+		Stage: "handshake", Status: store.StageStatePassed, Attempts: intPtr(3),
+	}); err != nil {
+		t.Fatalf("seed stage state: %v", err)
+	}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"re-run the summary","confirm":true,"stage":"summary"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerun(rr, req)
+	if rr.Code != 202 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	rows, err := h.store.ListRunStageState(context.Background(), "boop-a-b-1-aaaaaaa-r1")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1 (the retrigger inherits the passed list)", len(rows))
+	}
+	if rows[0].Stage != "handshake" || rows[0].Status != store.StageStatePassed {
+		t.Errorf("row = %q/%q, want handshake/passed", rows[0].Stage, rows[0].Status)
+	}
+	if rows[0].Attempts != 0 {
+		t.Errorf("attempts = %d, want 0 (the budget is per stage and per run)", rows[0].Attempts)
+	}
+}
+
+// A scope names the host a sub-stage lives in. On its own it names
+// nothing, and a 200 would tell the operator their re-run was
+// narrowed when it was not.
+func TestAdminRerun_ScopeWithoutAStageIsRejected(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusFailed)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"scoped","confirm":true,"scope":"sniff"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerun(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s, want 400", rr.Code, rr.Body.String())
+	}
+}

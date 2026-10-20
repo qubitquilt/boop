@@ -304,7 +304,10 @@ type TenantRunResponse struct {
 	// BOOP-375: the run's stages, so the tenant console draws the
 	// same stage list the admin console does. Empty (never null)
 	// when the runner has not reported a stage yet.
-	Stages []store.RunStage `json:"stages"`
+	//
+	// The member-facing projection, not the store's row: the
+	// persistence `meta` blob does not belong on this surface.
+	Stages []TenantRunStage `json:"stages"`
 }
 
 // newTenantRunResponse projects one joined row onto the
@@ -334,7 +337,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		TotalTokens: rt.Telemetry.TotalTokens,
 		CostUSD:     rt.Telemetry.CostUSD,
 		StepCount:   rt.Telemetry.StepCount,
-		Stages:      []store.RunStage{},
+		Stages:      []TenantRunStage{},
 	}
 }
 

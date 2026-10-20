@@ -238,6 +238,18 @@ export async function persistDurableStageState(
 
 
 /**
+ * DurableWriteResult is what a durable write did.
+ *
+ * `outcome` is the write's three-way answer. `budgetNotPersisted`
+ * says the attempt count did not reach the store, so the budget
+ * lives in this pod's memory alone: a pod death would reset it.
+ */
+export type DurableWriteResult = {
+  outcome: DurableWriteOutcome;
+  budgetNotPersisted: boolean;
+};
+
+/**
  * writeDurableStageState writes the run's stage state and owns what a
  * failed write means.
  *
@@ -253,17 +265,19 @@ export async function persistDurableStageState(
 export async function writeDurableStageState(
   ctx: Ctx,
   deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
-  state: Pick<State, "passed" | "sub" | "stageAttempts" | "retryBudgetWriteFailed"> & {
-    passed?: string[];
-    sub?: Record<string, string[]>;
-    stageAttempts?: Record<string, number>;
-    retryBudgetWriteFailed?: boolean;
+  // The state the write reads. The members are required, so a
+  // caller that passes an empty object is a compile error rather
+  // than a write of three empty maps.
+  state: {
+    passed: string[];
+    sub: Record<string, string[]>;
+    stageAttempts: Record<string, number>;
   },
-): Promise<DurableWriteOutcome> {
+): Promise<DurableWriteResult> {
   const outcome = await persistDurableStageState(ctx, deps, {
-    passed: state.passed || [],
-    sub: state.sub || {},
-    attempts: state.stageAttempts || {},
+    passed: state.passed,
+    sub: state.sub,
+    attempts: state.stageAttempts,
   });
   if (outcome === "failed") {
     // The write did not land. The count is in this pod's memory and
@@ -271,12 +285,16 @@ export async function writeDurableStageState(
     // fresh budget. That is the write's own fact, not the unreadable
     // store's: the unreadable store sets `retryBudgetDegraded`, and
     // the two mean different things to an operator.
-    state.retryBudgetWriteFailed = true;
     (deps.errlog || deps.log)(
       "budget",
       "the retry budget could not be persisted; a pod death would reset it",
       { run: ctx.jobName },
     );
   }
-  return outcome;
+  return {
+    outcome,
+    // The caller records it: the flag is the run's own state, and
+    // the writer only reads the state it is given.
+    budgetNotPersisted: outcome === "failed",
+  };
 }

@@ -85,7 +85,7 @@ func (h *Handler) TenantRunGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if stages != nil {
-		resp.Stages = stages
+		resp.Stages = tenantRunStages(stages)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -112,6 +112,42 @@ type TenantFinding struct {
 	ValidatorVerdict string  `json:"validator_verdict,omitempty"`
 	ValidatorReason  *string `json:"validator_reason,omitempty"`
 	RecordedAt       string  `json:"recorded_at"`
+}
+
+// TenantRunStage is the member-facing view of one stage row.
+//
+// The store's row carries the persistence `meta` blob and every
+// column the table has. The console gets the fields it draws, and a
+// column added to the table is not handed to the less-trusted
+// surface by accident.
+type TenantRunStage struct {
+	// The macro stage a sub-stage lives in; empty for a macro stage.
+	Scope    string `json:"scope,omitempty"`
+	Stage    string `json:"stage"`
+	Status   string `json:"status,omitempty"`
+	Attempts int    `json:"attempts,omitempty"`
+	// The receiver's clock, not the runner's.
+	StartedAt  time.Time  `json:"started_at"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	DurationMS *int64     `json:"duration_ms,omitempty"`
+}
+
+// tenantRunStages projects the store's rows onto the member-facing
+// shape.
+func tenantRunStages(rows []store.RunStage) []TenantRunStage {
+	out := make([]TenantRunStage, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, TenantRunStage{
+			Scope:      row.Scope,
+			Stage:      row.Stage,
+			Status:     row.Status,
+			Attempts:   row.Attempts,
+			StartedAt:  row.StartedAt,
+			EndedAt:    row.EndedAt,
+			DurationMS: row.DurationMS,
+		})
+	}
+	return out
 }
 
 // TenantFindingsResponse is the body of

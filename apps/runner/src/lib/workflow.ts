@@ -927,7 +927,12 @@ export function subStagesFor(scope: string): readonly Stage[] {
   // An empty list is the answer for a scope that hosts no
   // sub-workflow and for a scope that is not a macro stage at all:
   // both mean "no sub-stage of this name lives here".
-  return scope === "sniff" ? REVIEW_SUB_STAGES : [];
+  //
+  // The map is the one place that says which macro stage hosts
+  // which sub-stages. The resolver reads it, and the macro stage
+  // that runs the sub-workflow runs the list it names, so the two
+  // cannot disagree about which sub-stage lives where.
+  return SUB_STAGE_HOSTS[scope] ?? [];
 }
 
 /**
@@ -1209,6 +1214,17 @@ type WalkStagesConfig = {
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
 
 /**
+ * SUB_STAGE_HOSTS says which macro stage hosts which sub-stages.
+ *
+ * The resolver that reads a retrigger's stage name needs this, and
+ * so does the macro stage that runs the sub-workflow. One map, so
+ * a second sub-workflow has one place to register.
+ */
+const SUB_STAGE_HOSTS: Record<string, readonly Stage[]> = {
+  sniff: REVIEW_SUB_STAGES,
+};
+
+/**
  * UNSCOPED is the scope a sub-stage's attempts are booked under when
  * the sub-workflow ran without its host.
  *
@@ -1438,6 +1454,10 @@ export async function runStages(
         ended: true,
         status: ok ? "passed" : "failed",
         scope: stageScope,
+        // BOOP-373: the budget the stage spent. The column is
+        // there to be read, and the count is what the console
+        // draws as the stage's tries.
+        attempts: state.stageAttempts?.[stageKey(stageScope, stage.id)] ?? 0,
       });
     },
     onPass: async (stage) => {
@@ -1530,6 +1550,10 @@ export async function runSubWorkflow(
         ended: true,
         status: ok ? "passed" : "failed",
         scope: macroId ?? "",
+        // BOOP-373: the budget the stage spent, keyed the same
+        // way the durable state keys it — the walk's macro scope,
+        // which is the host or the unscoped marker.
+        attempts: state.stageAttempts?.[stageKey(macroId ?? UNSCOPED, stage.id)] ?? 0,
       });
     },
     onSkip: (stage, sub) => {
@@ -1677,7 +1701,17 @@ async function spendAttempt(
   // The wrapper owns what a failed write means: it sets the flag and
   // logs the fact, so both writers of the durable state behave the
   // same way.
-  await writeDurableStageState(ctx, deps, state);
+  const write = await writeDurableStageState(ctx, deps, {
+    passed: state.passed || [],
+    sub: state.sub || {},
+    stageAttempts: state.stageAttempts || [],
+  });
+  if (write.budgetNotPersisted) {
+    // The count is in this pod's memory and nowhere else. A pod
+    // that dies now hands the next one a fresh budget, so the
+    // degradation has to be on the record.
+    state.retryBudgetWriteFailed = true;
+  }
   // "unconfigured" is not a failure: there is no store to write to,
   // so nothing was lost and nothing reset.
 }
@@ -2054,7 +2088,9 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   state._subWorkflowOf = "sniff";
   try {
-    await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides, state);
+    // The sub-stages this stage hosts, from the same map the
+    // retrigger resolver reads.
+    await runSubWorkflow(SUB_STAGE_HOSTS["sniff"] ?? [], ctx, deps, overrides, state);
   } finally {
     delete state._subWorkflowOf;
   }

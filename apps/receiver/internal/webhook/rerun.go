@@ -326,19 +326,18 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 		return
 	}
 	target := RerunTarget{Scope: strings.TrimSpace(body.Scope), Stage: strings.TrimSpace(body.Stage)}
-	if target.Stage == "" {
+	if target.Stage == "" && target.Scope != "" {
 		// A scope without a stage names nothing. Treating it as a
 		// macro retrigger would make the runner re-run from the
-		// start of a list the operator never named.
+		// start of a list the operator never named, and the
+		// operator would read a 200 as "I narrowed the re-run".
 		//
-		// The scope is dropped, and the audit row below records
-		// the target it was given, so the dropped value has to be
-		// on the record too — otherwise the audit row says a
-		// retrigger had a scope when it had none.
-		if target.Scope != "" {
-			h.logger.Info("rerun scope without a stage dropped", "scope", target.Scope)
-		}
-		target.Scope = ""
+		// It is rejected, the same way an unknown stage is: the
+		// request names something the runner cannot use, and a
+		// 400 says so.
+		h.logger.Info("rerun scope without a stage rejected", "scope", target.Scope)
+		http.Error(w, "a scope without a stage names no stage; send the stage to run again", http.StatusBadRequest)
+		return
 	}
 	newID, err := h.rerunCore(r.Context(), prior, sessionActor(r), "admin", body.Reason, target)
 	if err != nil {
@@ -443,10 +442,15 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		}
 		return "", fmt.Errorf("create rerun: %w", err)
 	}
-	// BOOP-370 / BOOP-368: the new run inherits the prior run's
-	// stage state. Without it the re-run is a fresh review that
-	// repeats work the prior run already paid for, and the
-	// retrigger has nothing to cascade from.
+	// BOOP-370 / BOOP-368: a retrigger's new run inherits the prior
+	// run's passed list, so the stages before the retrigger point
+	// stay passed and the cascade has something to cascade from.
+	//
+	// Only a retrigger inherits. A re-run with no stage is a fresh
+	// review, and a fresh review must not carry the prior run's
+	// passed list: the runner reads the new run's own state on
+	// start, finds a stage a prior run passed, and refuses to
+	// review — the re-run would post a failure instead of a review.
 	//
 	// The copy is fatal. A re-run with no inherited state still
 	// runs, but it runs every stage — so an operator who asked for
@@ -454,13 +458,15 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// the runner cannot tell an empty copy from "nothing to
 	// inherit". Failing the request says so, and the operator can
 	// try again.
-	copied, err := h.store.CopyRunStageState(ctx, prior.ID, newName)
-	if err != nil {
-		h.logger.Error("rerun stage state copy", "prior", prior.ID, "new", newName, "err", err)
-		return "", fmt.Errorf("copy rerun stage state: %w", err)
-	}
-	if copied > 0 {
-		h.logger.Info("rerun stage state copied", "prior", prior.ID, "new", newName, "stages", copied)
+	if target.Stage != "" {
+		copied, err := h.store.CopyRunStageState(ctx, prior.ID, newName)
+		if err != nil {
+			h.logger.Error("rerun stage state copy", "prior", prior.ID, "new", newName, "err", err)
+			return "", fmt.Errorf("copy rerun stage state: %w", err)
+		}
+		if copied > 0 {
+			h.logger.Info("rerun stage state copied", "prior", prior.ID, "new", newName, "stages", copied)
+		}
 	}
 	// Resolve the image fresh from the boop-config
 	// ConfigMap so the rerun picks up the same

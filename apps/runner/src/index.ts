@@ -579,7 +579,18 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     const liveCtx = deps.currentCtx();
     // The durable write comes first: it is the source of truth, and
     // a pod death must not lose a stage that already passed.
-    const outcome = await writeDurableStageState(liveCtx, deps, state);
+    const write = await writeDurableStageState(liveCtx, deps, {
+      passed: state.passed || [],
+      sub: state.sub || {},
+      stageAttempts: state.stageAttempts || {},
+    });
+    const outcome = write.outcome;
+    if (write.budgetNotPersisted) {
+      // The attempt budget rides in the same payload, so a store
+      // that fails at pass-time can reset the budget silently. The
+      // run records that, the same way the unreadable store does.
+      state.retryBudgetWriteFailed = true;
+    }
     if (outcome === "failed") {
       // The store is not holding the state. The comment is the
       // mirror, and it becomes the source of truth: a pod that dies

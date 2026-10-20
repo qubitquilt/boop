@@ -2774,7 +2774,7 @@ export interface components {
              */
             stage?: string;
             /**
-             * @description The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair.
+             * @description The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair. A scope without a stage names no stage, and the request is rejected.
              * @example
              */
             scope?: string;

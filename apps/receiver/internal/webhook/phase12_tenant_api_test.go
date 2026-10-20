@@ -845,3 +845,48 @@ func assertEnvValue(t *testing.T, env []corev1.EnvVar, name, want string) {
 	}
 	t.Errorf("%s missing from the Job env", name)
 }
+
+
+// The member-facing run carries the run's stages, and it carries the
+// fields the console draws — not the store's row. The persistence
+// `meta` blob does not belong on the less-trusted surface, and a
+// column added to the table is not handed to it by accident.
+func TestTenantRunDetail_StagesAreProjected(t *testing.T) {
+	srv, st, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+	member := phase12Token(t, sessions, "acme", 777, store.RoleMember)
+
+	const runID = "boop-acme-boop-1-aaaaaaa"
+	if _, err := st.UpsertRunStage(context.Background(), store.RunStage{
+		RunID:    runID,
+		Scope:    "sniff",
+		Stage:    "narrate",
+		Status:   "passed",
+		Attempts: 2,
+		Meta:     "a blob the console must not see",
+	}); err != nil {
+		t.Fatalf("seed stage: %v", err)
+	}
+
+	code, body := phase12Do(t, srv, member, http.MethodGet, "/api/tenants/acme/runs/"+runID, "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", code, body)
+	}
+	var got TenantRunResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Stages) != 1 {
+		t.Fatalf("stages = %+v, want one", got.Stages)
+	}
+	if got.Stages[0].Stage != "narrate" || got.Stages[0].Scope != "sniff" {
+		t.Errorf("stage = %+v, want narrate in scope sniff", got.Stages[0])
+	}
+	if got.Stages[0].Status != "passed" || got.Stages[0].Attempts != 2 {
+		t.Errorf("stage = %+v, want passed with 2 attempts", got.Stages[0])
+	}
+	// The store's row has a `meta` column; the member-facing shape
+	// does not carry it.
+	if strings.Contains(body, "a blob the console must not see") {
+		t.Errorf("the response carries the store's meta blob: %s", body)
+	}
+}

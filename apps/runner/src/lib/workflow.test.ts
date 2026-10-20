@@ -7935,3 +7935,69 @@ test("the checkpoint's own answer is what the decision reads (BOOP-371)", async 
     `the outcome must carry the checkpoint's own answer: ${JSON.stringify(asked)}`,
   );
   assert.doesNotMatch(String(asked.outcome), /complete|incomplete/);});
+
+
+test("the stage row carries the attempts the stage spent (BOOP-373)", async () => {
+  // The stage row's attempt count is the budget the stage spent, and
+  // the console draws it as the stage's tries. A row that always
+  // reads 0 says no stage ever retried.
+  const posted: Array<{ stage: string; status?: string; attempts?: number; scope?: string }> = [];
+  const deps = recordingDeps({
+    stageMaxAttempts: 3,
+    sleep: async () => {},
+    postStage: async (
+      stage: string,
+      _ctx: unknown,
+      _deps: unknown,
+      opts: { status?: string; attempts?: number; scope?: string } = {},
+    ) => {
+      posted.push({ stage, status: opts.status, attempts: opts.attempts, scope: opts.scope });
+    },
+  });
+  let calls = 0;
+  const stage = {
+    id: "flaky",
+    statusStage: null,
+    description: "a stage that fails twice",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      calls += 1;
+      if (calls < 3) throw new Error(`flaky ${calls}`);
+    },
+  };
+  // The sub-workflow runs under its host, and the host is what
+  // scopes the attempt count.
+  const state: any = { stageAttempts: {}, _subWorkflowOf: "sniff" };
+  const ctx = { ...fakeCtx, dashboardUrl: "http://receiver:8080", dashboardToken: "tok" };
+
+  await runSubWorkflow([stage] as never, ctx, deps, {} as never, state);
+
+  const ended = posted.find((p) => p.status === "passed");
+  assert.ok(ended, `the stage must post its end: ${JSON.stringify(posted)}`);
+  // The count is the budget the stage spent: the two attempts it
+  // burned before the one that worked.
+  assert.equal(ended.attempts, 2, "the row must carry the budget the stage spent");
+  assert.equal(ended.scope, "sniff", "the row must carry the stage's scope");
+});
+
+
+test("the sub-stage host list is one map (BOOP-368)", async () => {
+  // The resolver that reads a retrigger's stage name and the macro
+  // stage that runs the sub-workflow have to agree about which
+  // sub-stage lives where. One map, so they cannot drift.
+  const { subStagesFor } = await import("./workflow.ts");
+  const hosted = subStagesFor("sniff");
+  assert.ok(hosted.length > 0, "the sniff stage hosts sub-stages");
+  assert.ok(
+    hosted.some((s) => s.id === "narrate"),
+    `the sniff stage hosts the narrate sub-stage: ${hosted.map((s) => s.id).join(", ")}`,
+  );
+  // A scope that hosts nothing answers with an empty list, not a
+  // null that reads as "the scope is unknown".
+  assert.deepEqual(subStagesFor("no-such-scope"), []);
+});
