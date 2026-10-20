@@ -2746,11 +2746,21 @@ export interface components {
             /** @description The admin session sub that requested the cancel — also the audit row's actor. */
             requested_by: string;
         };
-        /** @description The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. */
+        /** @description The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. BOOP-368 / BOOP-369: the retrigger names the stage to run again. `stage` is the stage id and `scope` names the macro stage a sub-stage lives in (empty for a macro stage). A re-run with no stage resumes; a re-run with a stage re-runs that stage and every stage after it. The runner owns the stage vocabulary: a stage or a scope it does not know FAILS the run with that name in the reason, because reading the request as "no retrigger" would resume the run instead of saying what was wrong. */
         AdminRerunRequest: {
             /** @description Must be true — defense against a CSRF or a stale tab. */
             confirm: boolean;
             reason: string;
+            /**
+             * @description The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names the macro stage it lives in — `narrate` in `sniff`, for example. A stage or a scope the runner does not know fails the run.
+             * @example sniff
+             */
+            stage?: string;
+            /**
+             * @description The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair.
+             * @example
+             */
+            scope?: string;
         };
         AdminRerunResponse: {
             new_run_id: string;
