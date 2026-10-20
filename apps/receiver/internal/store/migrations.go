@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 44
+const currentSchemaVersion = 45
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1079,27 +1079,27 @@ func applyMigrations(db *sql.DB) error {
 	// death between two PATCHes loses the state of the stages
 	// that already passed. This table is the source of truth the
 	// runner reads back on resume.
-	if v < 42 {
-		if err := applyBlock(ctx, db, 42, "migrateV42", migrateV42); err != nil {
-			return fmt.Errorf("migration 42: %w", err)
-		}
-		v = 42
-	}
-	// BOOP-370: the durable state has to record a stage that is
-	// still in flight, because the retry budget belongs to a stage
-	// that has not passed yet.
 	if v < 43 {
 		if err := applyBlock(ctx, db, 43, "migrateV43", migrateV43); err != nil {
 			return fmt.Errorf("migration 43: %w", err)
 		}
 		v = 43
 	}
-	// BOOP-372: the stage becomes an observable entity.
+	// BOOP-370: the durable state has to record a stage that is
+	// still in flight, because the retry budget belongs to a stage
+	// that has not passed yet.
 	if v < 44 {
 		if err := applyBlock(ctx, db, 44, "migrateV44", migrateV44); err != nil {
 			return fmt.Errorf("migration 44: %w", err)
 		}
 		v = 44
+	}
+	// BOOP-372: the stage becomes an observable entity.
+	if v < 45 {
+		if err := applyBlock(ctx, db, 45, "migrateV45", migrateV45); err != nil {
+			return fmt.Errorf("migration 45: %w", err)
+		}
+		v = 45
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2859,7 +2859,7 @@ func migrateV41(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV42 (BOOP-370) creates the run_stage_state table: the
+// migrateV43 (BOOP-370) creates the run_stage_state table: the
 // durable record of which workflow stages a run has passed.
 //
 // The runner used to keep that state only in the GitHub status
@@ -2876,8 +2876,8 @@ func migrateV41(ctx context.Context, tx *sql.Tx) error {
 // {passed, sub} shape. status is the stage's outcome ('passed' or
 // 'failed'). attempts carries the stage's retry budget, so a pod
 // death between two attempts cannot reset it (BOOP-373).
-func migrateV42(ctx context.Context, tx *sql.Tx) error {
-	m := newMigration(ctx, tx, "migration v42")
+func migrateV43(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v43")
 	m.createTable(`CREATE TABLE IF NOT EXISTS run_stage_state (
 		run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 		scope      TEXT NOT NULL DEFAULT '',
@@ -2892,7 +2892,7 @@ func migrateV42(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV43 (BOOP-370) widens the stage state's status vocabulary.
+// migrateV44 (BOOP-370) widens the stage state's status vocabulary.
 //
 // The status column said "passed" or "failed", which is right for a
 // stage that finished. A stage that is still in flight has spent
@@ -2903,15 +2903,15 @@ func migrateV42(ctx context.Context, tx *sql.Tx) error {
 // The constraint is replaced rather than widened in place: Postgres
 // has no ALTER CONSTRAINT for a CHECK, so the old one is dropped and
 // the new one is added under the same name. The name is explicit in
-// migration v42 so the drop cannot miss.
-func migrateV43(ctx context.Context, tx *sql.Tx) error {
-	m := newMigration(ctx, tx, "migration v43")
+// migration v43 so the drop cannot miss.
+func migrateV44(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v44")
 	m.exec(`ALTER TABLE run_stage_state DROP CONSTRAINT IF EXISTS run_stage_state_status_check`)
 	m.exec(`ALTER TABLE run_stage_state ADD CONSTRAINT run_stage_state_status_check CHECK (status IN ('passed', 'failed', 'running'))`)
 	return m.migrationError()
 }
 
-// migrateV44 (BOOP-372) makes a stage an observable entity.
+// migrateV45 (BOOP-372) makes a stage an observable entity.
 //
 // Three things change:
 //
@@ -2930,8 +2930,8 @@ func migrateV43(ctx context.Context, tx *sql.Tx) error {
 // The constraint names are explicit so the drops cannot miss, and
 // the old unique constraints are dropped before the new ones are
 // added: Postgres has no ALTER CONSTRAINT for a UNIQUE.
-func migrateV44(ctx context.Context, tx *sql.Tx) error {
-	m := newMigration(ctx, tx, "migration v44")
+func migrateV45(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v45")
 	m.exec(`ALTER TABLE run_stages ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT ''`)
 	m.exec(`ALTER TABLE run_stages ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'unknown'`)
 	m.exec(`ALTER TABLE run_stages ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0`)
