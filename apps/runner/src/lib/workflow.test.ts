@@ -6267,10 +6267,14 @@ test("a stage that spent its whole budget fails closed (BOOP-373)", async () => 
   assert.match(failed.detail, /already spent its retry budget/);
 });
 
-test("a gate failure spends an attempt too (BOOP-373)", async () => {
+test("a gate failure spends an attempt too, before the backoff (BOOP-373)", async () => {
   // The attempt is spent whether it failed at the gate or in the
   // run. A gate that keeps rejecting must not buy the stage a fresh
   // budget on every pod.
+  //
+  // The order is pinned: the count is written BEFORE the pod sleeps.
+  // A pod that dies in the backoff must come back with the attempt
+  // spent, so the spend cannot move after the sleep.
   const events: string[] = [];
   const stage = {
     id: "gated",
@@ -6291,14 +6295,35 @@ test("a gate failure spends an attempt too (BOOP-373)", async () => {
     sleep: async () => {
       events.push("backoff");
     },
+    fetchImpl: async (url: string, init: RequestInit = {}) => {
+      const method = String(init.method || "GET");
+      if (String(url).includes("/stage-state")) {
+        if (method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ run_id: "x", state: [] }),
+            text: async () => JSON.stringify({ run_id: "x", state: [] }),
+          };
+        }
+        if (typeof init.body === "string") {
+          const body = JSON.parse(init.body) as { attempts?: Record<string, number> };
+          events.push(`write:${body.attempts?.gated ?? 0}`);
+        }
+        return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
   });
   const state: any = { stageAttempts: {} };
+  // The durable write needs a receiver to talk to.
+  const ctx = { ...fakeCtx, dashboardUrl: "http://receiver:8080", dashboardToken: "tok" };
 
-  await runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, state);
+  await runSubWorkflow([stage] as never, ctx, deps, {} as never, state);
 
   // The stage never ran, and the gate failure spent the first
   // attempt before the backoff.
-  assert.deepEqual(events, ["backoff"]);
+  assert.deepEqual(events, ["write:1", "backoff", "write:2"]);
   assert.equal(state.stageAttempts["gated"], 2, "both attempts were spent");
 });
 

@@ -936,8 +936,10 @@ type WalkStagesConfig = {
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
   // BOOP-373: the scope the attempt count is keyed by. Empty for a
-  // macro stage, the macro stage's id for a sub-stage.
-  scope?: string;
+  // macro stage, the macro stage's id for a sub-stage. It is
+  // required: a caller that omitted it would book a sub-stage's
+  // attempts under the bare macro id, with no signal that it did.
+  scope: string;
 };
 
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
@@ -948,7 +950,7 @@ async function walkStages(
   deps: Deps,
   overrides: Overrides,
   state: State,
-  config: WalkStagesConfig = {},
+  config: WalkStagesConfig,
 ): Promise<WalkResult> {
   const {
     skipList = async () => [],
@@ -956,7 +958,7 @@ async function walkStages(
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
-    scope = "",
+    scope,
   } = config;
   for (const stage of stages) {
     const passed = await skipList();
@@ -1120,7 +1122,8 @@ async function withRetry(
   // BOOP-373: the scope the attempt count is keyed by. It is
   // threaded in rather than read off a marker: a sub-stage that ran
   // without the marker would otherwise land its count on the macro
-  // stage's key.
+  // stage's key. The key is computed here, from the scope and the
+  // stage, so the two can never disagree.
   scope: string,
 ): Promise<void> {
   const maxAttempts =
@@ -1154,7 +1157,7 @@ async function withRetry(
     // The run still ends the way a gate failure ends it, but the
     // log line says which of the two it was: anyone grepping the
     // "gate" channel must not pick up a budget exhaustion.
-    await onGateFailure(stage.id, reason, state, deps, "retry");
+    await onStageFailure(stage.id, reason, state, deps, "retry");
     return;
   }
   let lastGateReason: string | null = null;
@@ -1167,7 +1170,7 @@ async function withRetry(
       // The attempt is spent whether it failed at the gate or in the
       // run. The count is written before the retry so a pod that
       // dies in the backoff comes back with the budget it had.
-      await spendAttempt(stage, scope, key, attempt, ctx, deps, state);
+      await spendAttempt(stage, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} gate failed, retrying`, {
           attempt,
@@ -1177,7 +1180,7 @@ async function withRetry(
         await sleep(backoff(attempt, baseMs, capMs));
         continue;
       }
-      await onGateFailure(stage.id, pre.reason, state, deps);
+      await onStageFailure(stage.id, pre.reason, state, deps, "gate");
       return;
     }
     try {
@@ -1189,7 +1192,7 @@ async function withRetry(
       if (nonRetryable) {
         throw err;
       }
-      await spendAttempt(stage, scope, key, attempt, ctx, deps, state);
+      await spendAttempt(stage, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} run threw, retrying`, {
           attempt,
@@ -1205,7 +1208,7 @@ async function withRetry(
 
   if (lastRunError) throw lastRunError;
   if (lastGateReason) {
-    await onGateFailure(stage.id, lastGateReason, state, deps);
+    await onStageFailure(stage.id, lastGateReason, state, deps, "gate");
   }
 }
 
@@ -1219,7 +1222,6 @@ async function withRetry(
  */
 async function spendAttempt(
   stage: Stage,
-  scope: string,
   key: string,
   attempt: number,
   ctx: Ctx,
@@ -1236,7 +1238,9 @@ async function spendAttempt(
   if (!written) {
     // The count is in this pod's memory and nowhere else. A pod
     // that dies now hands the next one a fresh budget, so the
-    // degradation has to be on the record.
+    // degradation has to be on the record — the same flag the
+    // unreadable store sets.
+    state.retryBudgetDegraded = true;
     deps.errlog("retry", "the retry budget could not be persisted; a pod death would reset it", {
       stage: stage.id,
       key,
@@ -1250,14 +1254,14 @@ function backoff(attempt: number, baseMs: number, capMs: number): number {
   return Math.min(ms, capMs);
 }
 
-async function onGateFailure(
+async function onStageFailure(
   stageId: string,
   reason: string,
   state: State,
   deps: Deps,
-  kind: "gate" | "retry" = "gate",
+  source: "gate" | "retry",
 ): Promise<void> {
-  deps.log(kind, kind === "gate" ? `${stageId} gate failed` : `${stageId} failed`, { reason });
+  deps.log(source, `${stageId} ${source === "gate" ? "gate failed" : "spent its retry budget"}`, { reason });
   await deps.postStatus("failed", reason);
   state.parseFailed = true;
   state.failureReason = reason;

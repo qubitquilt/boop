@@ -29,6 +29,10 @@ export type SummaryArtifact = {
   files_touched: string[];
   coverage_gaps: string[];
   failed_experts: Array<{ name: string; err: string }>;
+  // BOOP-373: the retry budget could not be read or written, so the
+  // stages of this run started with a fresh budget. The operator
+  // reads it here: the run's summary is what survives the pod.
+  retry_budget_degraded?: boolean;
   recorded_at: string;
 };
 
@@ -89,6 +93,7 @@ export async function buildSummaryArtifact(
       name: f.name,
       err: String(f.err instanceof Error ? f.err.message : f.err ?? ""),
     })),
+    ...(state.retryBudgetDegraded ? { retry_budget_degraded: true } : {}),
     recorded_at: new Date().toISOString(),
   };
 }

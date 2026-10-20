@@ -33,7 +33,12 @@ const READ_TIMEOUT_MS = 5000;
 const READ_ATTEMPTS = 2;
 
 /**
- * DurableStageState is the runner's view of the durable state.
+ * DurableStageState is the durable state on the wire.
+ *
+ * The runner's own `State` spells the attempt counts `stageAttempts`
+ * and the wire spells them `attempts`. Keeping the two apart is
+ * deliberate: a caller that passed the wrong one would typecheck and
+ * silently drop the retry budget.
  *
  * `passed` holds the macro stages that passed, `sub` holds the
  * sub-stages that passed keyed by their macro stage.
@@ -201,14 +206,3 @@ export async function persistDurableStageState(
   );
 }
 
-/**
- * The durable state on the wire. The runner's own `State` spells the
- * attempt counts `stageAttempts`, and the wire spells them `attempts`.
- * Keeping the two apart is deliberate: a caller that passed the
- * wrong one would typecheck and silently drop the retry budget.
- */
-export type DurableStageStateWire = {
-  passed: string[];
-  sub: Record<string, string[]>;
-  attempts: Record<string, number>;
-};
