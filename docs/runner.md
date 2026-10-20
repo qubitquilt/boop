@@ -963,13 +963,15 @@ read HEAD": a write that lands on the wrong branch is worse than a
 diff that degrades.
 
 Each failure names the cause it established, not one it assumed, and
-no two of them share a line. "base ref was not fetched" means the ref
-was absent, and only git's exit code 1 means that. A git failure, a
-timeout or a spawn error while looking for it is "could not read the
-fetched base ref". A failure on the write itself is "could not create
-a local base ref" — and only that line claims a write was attempted.
-These lines are the only signal the run gives that the diff may be
-wrong, and none of them fails the review.
+no two of them share a line — `ensureLocalBaseRef` in
+`apps/runner/src/lib/git.ts` is the list. The two that matter most:
+"base ref was not fetched" means the ref was absent, and only git's
+exit code 1 means that; a git failure, a timeout or a spawn error
+while looking for it is a failure of the probe instead, and the
+fetched-base and bare-name probes have their own lines so the two
+cannot be confused. Only the line that names the write claims a write
+was attempted. These lines are the only signal the run gives that the
+diff may be wrong, and none of them fails the review.
 
 **BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the

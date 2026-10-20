@@ -736,6 +736,7 @@ function makeBaseRefExec(
     checkedOutRef?: string;
     headUnreadable?: boolean;
     baseProbeFails?: boolean;
+    bareProbeFails?: boolean;
     baseAbsent?: boolean;
   } = {},
 ) {
@@ -780,6 +781,11 @@ function makeBaseRefExec(
       }
       if (overrides.bareResolvesTo) {
         return { stdout: overrides.bareResolvesTo, stderr: "" };
+      }
+      if (overrides.bareProbeFails) {
+        // The sibling probe, failing the same way the fetched-base
+        // probe does: a timeout, not an exit code.
+        throw Object.assign(new Error("spawn ETIMEDOUT"), { code: "ETIMEDOUT" });
       }
       // The bare name does not resolve yet. `rev-parse --verify`
       // exits 1 for a revision that is not there.
@@ -917,6 +923,36 @@ test("cloneRepo names the real cause when the base probe fails (BOOP-385)", asyn
   assert.ok(
     !logs.some((l) => /could not create a local base ref/.test(l.msg)),
     `no write was attempted, so that message must not appear: ${JSON.stringify(logs)}`,
+  );
+});
+
+test("cloneRepo names the real cause when the bare-name probe fails (BOOP-385)", async () => {
+  // The sibling of the fetched-base probe: the base is there, but
+  // asking whether the bare name resolves fails. That is its own
+  // cause, and the log has to name it rather than borrow the other
+  // probe's line.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const execFile = makeBaseRefExec({ bareProbeFails: true });
+  const deps = makeDeps({
+    execFile,
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
+  const ctx = makeCtx({ prBaseRef: "topic" });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.ok(
+    logs.some(
+      (l) => l.stage === "clone" && /could not read the base ref/.test(l.msg),
+    ),
+    `expected a "could not read the base ref" log line, got ${JSON.stringify(logs)}`,
+  );
+  assert.ok(
+    !logs.some((l) => /could not read the fetched base ref/.test(l.msg)),
+    `the fetched-base probe did not fail, so that line must not appear: ${JSON.stringify(logs)}`,
+  );
+  assert.equal(
+    execFile.calls.filter((c) => c[1][0] === "update-ref").length,
+    0,
+    "expected no `git update-ref` when the bare-name probe failed",
   );
 });
 
