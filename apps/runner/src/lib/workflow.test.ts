@@ -8059,3 +8059,40 @@ test("a sub-workflow without a host posts the scope its budget is keyed under (B
     "the budget must be booked under the scope the row carries",
   );
 });
+
+
+test("a hostless sub-stage's artifacts carry the unscoped scope (BOOP-372)", async () => {
+  // The row and the artifacts have to agree about the scope. A row
+  // that says "unscoped" and artifacts that say "" leave the timeline
+  // with no artifacts for the row.
+  const scoped: Array<{ stage: string | null; scope?: string }> = [];
+  const deps = recordingDeps({
+    artifacts: {
+      setStage: (stage: string | null, scope?: string) => {
+        scoped.push({ stage, scope });
+      },
+    } as never,
+  });
+  const stage = {
+    id: "orphan",
+    statusStage: null,
+    description: "a sub-stage with no host",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: false,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {},
+  };
+
+  await runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, { stageAttempts: {} });
+
+  const captured = scoped.find((s) => s.stage === "orphan");
+  assert.ok(captured, `the stage's artifacts must be scoped: ${JSON.stringify(scoped)}`);
+  assert.equal(
+    captured.scope,
+    "unscoped",
+    "the artifacts must carry the scope the row carries",
+  );
+});

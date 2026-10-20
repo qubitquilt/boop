@@ -1196,10 +1196,12 @@ type WalkStagesConfig = {
     err?: unknown,
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
-  // BOOP-373: the macro scope the attempt count is keyed by. Empty
-  // for a macro stage, the macro stage's id for a sub-stage. It is
-  // required: a caller that omitted it would book a sub-stage's
-  // attempts under the bare macro id, with no signal that it did.
+  // BOOP-373: the macro scope the attempt count is keyed by. It has
+  // three values: the empty string for a macro stage, the macro
+  // stage's id for a sub-stage, and the unscoped marker for a
+  // sub-workflow that ran without its host. It is required: a caller
+  // that omitted it would book a sub-stage's attempts under the bare
+  // macro id, with no signal that it did.
   macroScope: string;
   // BOOP-368 / BOOP-369: the retrigger. The stage the cascade starts
   // at. Every stage from that one onward runs, even the ones that
@@ -1489,7 +1491,7 @@ export async function runSubWorkflow(
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
   const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
-  if (!macroId) {
+  if (macroId == null) {
     // The sub-workflow ran without its host. The attempts of these
     // sub-stages land under the unscoped marker, where the next pod
     // — which has the host — will not look, so their budget does

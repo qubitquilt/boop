@@ -893,3 +893,39 @@ func TestTenantRunDetail_StagesAreProjected(t *testing.T) {
 		t.Errorf("the response carries the store's meta blob: %s", body)
 	}
 }
+
+
+// A stage with no scope has no scope key: the member-facing shape
+// omits it rather than sending an empty string, and a consumer that
+// reads the key knows the stage is a macro stage.
+func TestTenantRunDetail_StageWithoutAScopeOmitsIt(t *testing.T) {
+	srv, st, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+	member := phase12Token(t, sessions, "acme", 777, store.RoleMember)
+
+	const runID = "boop-acme-boop-1-aaaaaaa"
+	if _, err := st.UpsertRunStage(context.Background(), store.RunStage{
+		RunID:  runID,
+		Stage:  "handshake",
+		Status: "passed",
+	}); err != nil {
+		t.Fatalf("seed stage: %v", err)
+	}
+
+	code, body := phase12Do(t, srv, member, http.MethodGet, "/api/tenants/acme/runs/"+runID, "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", code, body)
+	}
+	var got TenantRunResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Stages) != 1 {
+		t.Fatalf("stages = %+v, want one", got.Stages)
+	}
+	if got.Stages[0].Scope != nil {
+		t.Errorf("scope = %v, want it absent", *got.Stages[0].Scope)
+	}
+	if strings.Contains(body, `"scope":""`) {
+		t.Errorf("the response carries an empty scope: %s", body)
+	}
+}
