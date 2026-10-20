@@ -131,6 +131,60 @@ export async function writeGitconfig(
  */
 export const REVIEW_CLONE_DEPTH = 200;
 
+/**
+ * BOOP-385: make the PR's base ref resolvable under the bare name the
+ * diff uses.
+ *
+ * `git clone` creates a local branch only for the remote's default
+ * branch, and both fetch paths write the base into the remote-tracking
+ * namespace alone (`refs/remotes/origin/<base>`). Every diff and
+ * merge-base in the pipeline then names the base bare --
+ * `<base>...<head>` from `reviewRangeCandidates`, `git merge-base
+ * <base> <sha>` from the checkpoint and the range-diff -- and git
+ * resolves a bare name against `refs/heads/<name>` first.
+ *
+ * For a PR based on `main` that works, because `main` is the default
+ * branch. For a PR based on any other branch -- every stacked PR --
+ * git fails with "ambiguous argument", and the run degrades in three
+ * places at once: the file selector cannot read the diff, the
+ * classifier gets no file list and falls back to the tier-default
+ * panel instead of a panel tailored to the PR, and the checkpoint
+ * cannot compute a merge base, so no re-review ever narrows.
+ *
+ * Pointing a local branch at the fetched base commit fixes every one
+ * of those consumers at once, and changes no string that appears in a
+ * review prompt or a checkpoint marker.
+ *
+ * `git branch -f` rather than `git update-ref`: it refuses to move
+ * the branch that is checked out, so a PR whose base branch carries
+ * the same name as the runner's own `boop-review` branch cannot
+ * desync the working tree from HEAD.
+ */
+async function ensureLocalBaseRef(
+  repoDir: string,
+  baseRef: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<void> {
+  try {
+    await execFile(
+      "git",
+      ["branch", "-f", baseRef, `refs/remotes/origin/${baseRef}`],
+      { env: gitEnv, cwd: repoDir, timeout: 10_000 },
+    );
+    log("clone", "base ref resolved under its local name", { baseRef });
+  } catch (err) {
+    // Not fatal. A PR based on the default branch already resolves,
+    // and every consumer degrades exactly the way it did before this
+    // call existed. A review is never failed over a missing ref.
+    log("clone", "could not create a local base ref; the diff may degrade", {
+      baseRef,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
+}
+
 type CloneRepoDeps = {
   fs: FsLike;
   execFile: ExecFileLike;
@@ -260,6 +314,12 @@ export async function cloneRepo(
     ],
     { env: gitEnv, cwd: paths.repoDir },
   );
+
+  // BOOP-385: the fetch above left the base in the remote-tracking
+  // namespace only. Point a local branch at it so the bare base name
+  // resolves for every diff and merge-base downstream. The checkout
+  // detached HEAD first, so moving a local branch is safe here.
+  await ensureLocalBaseRef(paths.repoDir, baseRef, gitEnv, execFile, log);
 
   await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
 }
@@ -701,6 +761,13 @@ async function tenantPVCFetchAndCheckout(
       // non-fatal condition; the LFS scoped pull has
       // its own try/catch for the same reason.
     }
+    // BOOP-385: the fallback clone is a full clone, so every
+    // remote-tracking ref is already there — but the base still
+    // has no local branch, so the bare name still does not
+    // resolve. `git branch -f` refuses to move the branch HEAD
+    // points at, which is the clone's default branch; that
+    // branch already resolves the bare name on its own.
+    await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
     return;
   }
 
@@ -766,6 +833,14 @@ async function tenantPVCFetchAndCheckout(
     ["checkout", "-B", "boop-review", headSha],
     { env: gitEnv, cwd: repoDir, timeout: 60_000 },
   );
+
+  // BOOP-385: the refspec above deliberately keeps the base in the
+  // remote-tracking namespace, so the bare base name still does not
+  // resolve. Point a local branch at it for the same reason the
+  // fresh-clone path does. `git branch -f` refuses to move the
+  // checked-out branch, so a PR whose base is named `boop-review`
+  // leaves the working tree alone.
+  await ensureLocalBaseRef(repoDir, baseRef, gitEnv, execFile, log);
 }
 
 // runLfsScopedPull is the shared BOOP-7 scoped-pull

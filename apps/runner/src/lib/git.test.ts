@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -121,8 +121,9 @@ test("cloneRepo runs clone, lfs install, fetch, and checkout (BOOP-7: scoped pul
   // paths; if that returns empty, the runner skips the pull
   // entirely. The default mock execFile returns stdout="", so
   // `git diff --name-only` produces an empty list and no LFS
-  // pull calls are made.
-  assert.equal(deps.execFile.calls.length, 5);
+  // pull calls are made. BOOP-385 added the local base ref at
+  // index 4, so the diff moved to index 5.
+  assert.equal(deps.execFile.calls.length, 6);
   // Each invocation's first arg is the binary ("git").
   for (const call of deps.execFile.calls) {
     assert.equal(call[0], "git");
@@ -138,6 +139,10 @@ test("cloneRepo runs clone, lfs install, fetch, and checkout (BOOP-7: scoped pul
   assert.ok(op(1).includes("--local"));
   assert.ok(op(2).includes("fetch"));
   assert.ok(op(3).includes("checkout"));
+  // BOOP-385: the local base ref lands after the checkout, which
+  // detached HEAD, so moving a local branch is safe.
+  assert.ok(op(4).includes("branch"));
+  assert.ok(op(4).includes("-f"));
 });
 
 test("cloneRepo uses `git fetch origin -- <refs>` (positional refs after `--`)", async () => {
@@ -338,12 +343,12 @@ test("cloneRepo runs `git diff --name-only <range>` to enumerate LFS paths (BOOP
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // The diff enumeration call sits after the checkout at index 4
-  // (clone=0, lfs install=1, fetch=2, checkout=3, diff=4). It is
-  // the first step of the BOOP-7 scoped pull: without enumerating
-  // the diff paths, the runner cannot decide which LFS objects to
-  // fetch.
-  const diffArgs = deps.execFile.calls[4][1];
+  // The diff enumeration call sits after the checkout at index 5
+  // (clone=0, lfs install=1, fetch=2, checkout=3, local base
+  // ref=4, diff=5). It is the first step of the BOOP-7 scoped
+  // pull: without enumerating the diff paths, the runner cannot
+  // decide which LFS objects to fetch.
+  const diffArgs = deps.execFile.calls[5][1];
   assert.deepEqual(diffArgs, [
     "diff",
     "--name-only",
@@ -355,7 +360,7 @@ test("cloneRepo runs the LFS diff enumeration with cwd locked to repoDir (BOOP-7
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  const diffOpts = deps.execFile.calls[4][2];
+  const diffOpts = deps.execFile.calls[5][2];
   assert.equal(diffOpts.cwd, PATHS.repoDir);
 });
 
@@ -368,11 +373,11 @@ test("cloneRepo skips the LFS pull when the diff has no paths (BOOP-7)", async (
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // 5 calls total: clone, lfs install, fetch, checkout, diff.
-  // The only LFS-flavored call is `git lfs install --local` at
-  // index 1 — there must be no `git lfs ls-files` and no
-  // `git lfs pull --include=...` invocations after the diff.
-  assert.equal(deps.execFile.calls.length, 5);
+  // 6 calls total: clone, lfs install, fetch, checkout, local
+  // base ref, diff. The only LFS-flavored call is `git lfs install
+  // --local` at index 1 — there must be no `git lfs ls-files` and
+  // no `git lfs pull --include=...` invocations after the diff.
+  assert.equal(deps.execFile.calls.length, 6);
   const lfsCalls = deps.execFile.calls.filter((c) => c[1][0] === "lfs");
   assert.equal(lfsCalls.length, 1, "expected only `git lfs install --local`");
   assert.deepEqual(lfsCalls[0][1], ["lfs", "install", "--local"]);
@@ -390,7 +395,7 @@ test("cloneRepo falls back to full `git lfs pull` when the diff enumeration thro
   let callIdx = 0;
   const failingDiffExec = async (...args) => {
     const i = callIdx++;
-    if (i === 4) {
+    if (i === 5) {
       throw new Error("fatal: bad revision");
     }
     return origExec(...args);
@@ -502,9 +507,9 @@ test("cloneRepo skips LFS pull cleanly when install fails and diff has no LFS pa
   // so `git diff --name-only` enumerates zero paths and the
   // runner short-circuits the LFS pull. The total call count
   // is therefore clone=0, lfs install=1 (failing), fetch=2,
-  // checkout=3, diff=4 — exactly 5 calls, no `git lfs ls-files`
-  // and no `git lfs pull --include=...`.
-  assert.equal(deps.execFile.calls.length, 5);
+  // checkout=3, local base ref=4, diff=5 — exactly 6 calls, no
+  // `git lfs ls-files` and no `git lfs pull --include=...`.
+  assert.equal(deps.execFile.calls.length, 6);
   // Exactly one `git lfs` call: the failing install attempt.
   // No `git lfs ls-files` / `git lfs pull --include=...`.
   const lfsCalls = deps.execFile.calls.filter((c) => c[1][0] === "lfs");
@@ -567,10 +572,10 @@ test("cloneRepo takes the cached path when ctx.tenantRepo is set", async () => {
     repoMountPath: "/work",
   });
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // Five calls: rev-parse, set-url, fetch, checkout,
-  // lfs diff. The clone + lfs install from the legacy
+  // Six calls: rev-parse, set-url, fetch, checkout, local base
+  // ref, lfs diff. The clone + lfs install from the legacy
   // path are skipped because the cache hit.
-  assert.equal(deps.execFile.calls.length, 5);
+  assert.equal(deps.execFile.calls.length, 6);
   // The mock captures `[bin, args, opts]` per call.
   const op = (i: number) => deps.execFile.calls[i][1] as string[];
   // rev-parse --git-dir detects the cache hit.
@@ -593,6 +598,12 @@ test("cloneRepo takes the cached path when ctx.tenantRepo is set", async () => {
   assert.deepEqual(op(3), [
     "checkout", "-B", "boop-review",
     "0123456789abcdef0123456789abcdef01234567",
+  ]);
+  // BOOP-385: the refspec above keeps the base in the
+  // remote-tracking namespace, so a local branch has to point at
+  // it for the bare base name to resolve.
+  assert.deepEqual(op(4), [
+    "branch", "-f", "main", "refs/remotes/origin/main",
   ]);
 });
 
@@ -626,11 +637,11 @@ test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
   await cloneRepo(ctx.installationToken, ctx, deps);
   // Empty-PVC fallback: rev-parse (probe, fails) +
   // clone --no-checkout + lfs install --local +
-  // diff --name-only + ls-files (the LFS scoped pull's
-  // first step). The set-url + fetch + checkout are
-  // skipped because the clone has already established
-  // origin + HEAD.
-  assert.equal(calls.length, 4);
+  // local base ref + diff --name-only + ls-files (the LFS
+  // scoped pull's first step). The set-url + fetch +
+  // checkout are skipped because the clone has already
+  // established origin + HEAD.
+  assert.equal(calls.length, 5);
   // Index 0 is the rev-parse probe that fails and
   // triggers the fallback.
   assert.deepEqual(calls[0][1], ["rev-parse", "--git-dir"]);
@@ -639,6 +650,10 @@ test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
   assert.ok(calls[1][1].includes("--no-checkout"));
   // Index 2 is lfs install --local.
   assert.deepEqual(calls[2][1], ["lfs", "install", "--local"]);
+  // Index 3 is the local base ref (BOOP-385).
+  assert.deepEqual(calls[3][1], [
+    "branch", "-f", "main", "refs/remotes/origin/main",
+  ]);
 });
 
 test("cloneRepo skips lfs install --local on the empty-PVC fallback when git-lfs is missing", async () => {
@@ -695,6 +710,161 @@ test("cloneRepo uses cwd locked to repoDir for the cached branch", async () => {
     const opts = call[2] as { cwd?: string } | undefined;
     assert.equal(opts?.cwd, "/work/repo", `call ${i} (${args.join(" ")}) cwd`);
   }
+});
+
+// --- BOOP-385: a stacked PR's base ref must resolve under its bare name
+
+test("cloneRepo points a local branch at the fetched base ref (BOOP-385)", async () => {
+  // A PR based on a topic branch — every stacked PR — needs the bare
+  // base name to resolve, because every diff and merge-base in the
+  // pipeline names it bare. The clone writes the base into the
+  // remote-tracking namespace only, so a local branch has to point at
+  // it.
+  const deps = makeDeps();
+  const ctx = makeCtx({ prBaseRef: "wave-b/durable-state" });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  const branchCall = deps.execFile.calls.find((c) => (c[1] as string[])[0] === "branch");
+  assert.ok(branchCall, "expected a `git branch` call");
+  assert.deepEqual(branchCall[1], [
+    "branch",
+    "-f",
+    "wave-b/durable-state",
+    "refs/remotes/origin/wave-b/durable-state",
+  ]);
+  // It runs inside the repo, with the clone's env, so the credential
+  // config and HOME stay wired.
+  assert.equal((branchCall[2] as { cwd?: string }).cwd, PATHS.repoDir);
+  assert.equal((branchCall[2] as { env: Record<string, string> }).env.GIT_CONFIG_GLOBAL, PATHS.gitconfig);
+});
+
+test("cloneRepo survives a failure to create the local base ref (BOOP-385)", async () => {
+  // The ref is a convenience, not a precondition. A PR based on the
+  // default branch already resolves, and a review must never fail
+  // over a missing local ref.
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const deps = makeDeps({
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
+  const ctx = makeCtx();
+  const origExec = deps.execFile;
+  let callIdx = 0;
+  const failingBranchExec = async (...args) => {
+    const i = callIdx++;
+    if (i === 4) {
+      origExec.calls.push(args);
+      throw new Error("fatal: cannot force update the branch 'main' that is checked out");
+    }
+    return origExec(...args);
+  };
+  failingBranchExec.calls = origExec.calls;
+  deps.execFile = failingBranchExec;
+  // Must NOT throw.
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  assert.ok(
+    logs.some(
+      (l) => l.stage === "clone" && /could not create a local base ref/.test(l.msg),
+    ),
+    `expected a "could not create a local base ref" log line, got ${JSON.stringify(logs)}`,
+  );
+  // The clone still got as far as the LFS diff enumeration.
+  assert.equal(deps.execFile.calls.length, 6);
+});
+
+// A repo whose base branch is not the default branch, cloned the way
+// the runner clones: a shallow `--no-single-branch` clone, then a
+// depth-200 fetch of the base ref and the head SHA.
+//
+// The shape is a stacked PR: `topic` is the base branch the PR
+// targets, and the head SHA sits on a different branch that forked
+// from it. The merge base of the two is the base branch's tip, which
+// is what makes `base...head` mean "what this PR changed".
+function stackedBaseRepo() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boop-stacked-")));
+  const work = join(root, "work");
+  const origin = join(root, "origin.git");
+  mkdirSync(work);
+  execFileSync("git", ["init", "-q", "--bare", origin]);
+  const g = (...args: string[]): string =>
+    execFileSync("git", args, {
+      cwd: work,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      },
+    }).trim();
+  g("init", "-q", "-b", "main");
+  g("config", "user.name", "t");
+  g("config", "user.email", "t@example.com");
+  writeFileSync(join(work, "f.txt"), "one\n");
+  g("add", ".");
+  g("commit", "-qm", "base");
+  // The base branch the PR targets. It is not the default branch.
+  g("checkout", "-qb", "topic");
+  writeFileSync(join(work, "f.txt"), "one\ntwo\n");
+  g("add", ".");
+  g("commit", "-qm", "base branch work");
+  // The PR's own branch, forked from the base branch.
+  g("checkout", "-qb", "pr-branch");
+  writeFileSync(join(work, "f.txt"), "one\ntwo\nthree\n");
+  g("add", ".");
+  g("commit", "-qm", "pr work");
+  const head = g("rev-parse", "HEAD");
+  g("checkout", "-q", "main");
+  g("push", "-q", origin, "main", "topic", "pr-branch");
+  return { root, origin, head };
+}
+
+test("a stacked PR's base ref resolves under its bare name after the clone sequence (BOOP-385)", async (t) => {
+  const { root, origin, head } = stackedBaseRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cloneDir = join(root, "clone");
+  const c = (...args: string[]): string =>
+    execFileSync("git", args, {
+      cwd: cloneDir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      },
+    }).trim();
+
+  // The runner's clone sequence, verbatim.
+  execFileSync("git", [
+    "-c", "protocol.version=2",
+    "clone",
+    "--depth", String(REVIEW_CLONE_DEPTH),
+    "--no-single-branch",
+    `file://${origin}`,
+    cloneDir,
+  ]);
+  c("fetch", "--depth", "200", "origin", "--", "topic", head);
+  c("checkout", head);
+
+  // The bug this pins: `git clone` creates a local branch only for
+  // the remote's default branch, and the fetch above writes the base
+  // into the remote-tracking namespace only. A bare name resolves
+  // against `refs/heads/` first, so every diff and merge-base against
+  // a stacked PR's base failed with "ambiguous argument".
+  assert.throws(
+    () => c("diff", "--name-only", "topic...HEAD"),
+    /ambiguous argument|unknown revision/,
+    "the bare base name must not resolve before the local ref exists",
+  );
+
+  // The fix: point a local branch at the fetched base commit.
+  c("branch", "-f", "topic", "refs/remotes/origin/topic");
+
+  // Now the bare name resolves, and the range means what the pipeline
+  // needs it to mean: the change this PR made.
+  assert.equal(c("diff", "--name-only", "topic...HEAD"), "f.txt");
+  assert.match(c("merge-base", "topic", head), /^[0-9a-f]{40}$/);
 });
 
 // --- BOOP-302: range-diff over synthetic squash commits ----------------
