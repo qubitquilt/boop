@@ -327,7 +327,9 @@ function buildTools(opts = {}) {
   if (opts.codeGraphAvailable !== undefined && deps.codeGraphAvailable === undefined) {
     deps.codeGraphAvailable = opts.codeGraphAvailable;
   }
-  return buildAgentTools(opts.ctx ?? { diffRange: "main...abc" }, deps);
+  return buildAgentTools(opts.ctx ?? { diffRange: "main...abc" }, deps, {
+    pathScope: opts.pathScope,
+  });
 }
 
 // --- read_learnings (BOOP-299) ----------------------------------------
@@ -1492,4 +1494,39 @@ test("a truncated path-scoped git_diff does not mark the file (BOOP-308)", async
   );
   await findTool(tools, "git_diff").execute({ path: "src/a.ts" });
   assert.equal(coverage.readFiles.size, 0);
+});
+
+// --- BOOP-300: the chunk-scoped diff ---------------------------------
+
+test("git_diff is scoped to the chunk's files (BOOP-300)", async () => {
+  const { fn: execFile, calls } = makeExecFileFake({
+    result: { stdout: "chunk diff", stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({ execFile, pathScope: ["src/a.ts", "src/b.ts"] });
+  const out = await findTool(tools, "git_diff").execute({});
+  assert.deepEqual(calls[0].args, ["diff", "main...abc", "--", "src/a.ts", "src/b.ts"]);
+  assert.equal(out.diff, "chunk diff");
+  assert.equal(out.error, null);
+});
+
+test("git_diff narrows the chunk scope to the requested path (BOOP-300)", async () => {
+  const { fn: execFile, calls } = makeExecFileFake({
+    result: { stdout: "one file", stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({ execFile, pathScope: ["src/a.ts", "src/b.ts"] });
+  await findTool(tools, "git_diff").execute({ path: "src/a.ts" });
+  assert.deepEqual(calls[0].args, ["diff", "main...abc", "--", "src/a.ts"]);
+});
+
+test("git_diff refuses a path outside the chunk (BOOP-300)", async () => {
+  // An empty diff would read to the model as "no changes here".
+  // The explicit error says the path is out of scope.
+  const { fn: execFile, calls } = makeExecFileFake({
+    result: { stdout: "", stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({ execFile, pathScope: ["src/a.ts"] });
+  const out = await findTool(tools, "git_diff").execute({ path: "src/other.ts" });
+  assert.equal(out.error, "path is outside this review chunk");
+  assert.equal(out.errorName, "out_of_scope");
+  assert.equal(calls.length, 0, "must not spawn for an out-of-scope path");
 });

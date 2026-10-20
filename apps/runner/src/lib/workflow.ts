@@ -77,8 +77,20 @@ import {
   FLAG_MINED_RULES,
   FLAG_RELEVANCE_PROVENANCE,
   FLAG_RISK_AREAS,
+  FLAG_CHUNKING,
   isEnabled,
 } from "./flags.ts";
+import {
+  planChunks,
+  chunkOptionsFromEnv,
+  chunkTimeBudgetMs,
+  hasChunkCoverage,
+  renderChunkCoverage,
+  type ChunkableFile,
+  type ChunkPlan,
+  type ReviewChunk,
+} from "./chunking.ts";
+import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
 import {
   fetchApprovedMinedRules,
   buildMinedRulesBlock,
@@ -98,7 +110,7 @@ import {
   capRiskAreas,
   recordRunRiskAreas,
 } from "./risk_areas.ts";
-import { changedLineRanges } from "./git.ts";
+
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -124,6 +136,8 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
+import { changedLineRanges } from "./git.ts";
+import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import {
   reconcileSummary,
@@ -230,6 +244,7 @@ import { withStreamSink } from "./streams.ts";
 import type {
   Ctx,
   Deps,
+  ExpertShared,
   Finding,
   FindingVerdict,
   GateResult,
@@ -1423,6 +1438,43 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     } else if (state.selectionDegradedReason) {
       appendCoverage(renderSelectionDegradedNote(state.selectionDegradedReason));
     }
+    // BOOP-300: a chunked review states its chunk coverage. The
+    // block has its own marker, so it can sit next to the
+    // selection footer: the two answer different questions (which
+    // files the selector skipped vs which files the chunking did
+    // not reach).
+    if (state.chunkCoverage) {
+      const chunkBlock = renderChunkCoverage(state.chunkCoverage);
+      if (chunkBlock && !hasChunkCoverage(state.review.summary)) {
+        state.review = {
+          ...state.review,
+          summary: `${state.review.summary}\n\n${chunkBlock}`,
+        };
+      }
+      if ("skipped" in state.chunkCoverage) {
+        // The change set was not chunked, so the review did not
+        // get the coverage a chunked review would have had. It
+        // must not claim the highest confidence.
+        if (state.review.confidence === "high") {
+          state.review = { ...state.review, confidence: "medium" };
+        }
+      } else {
+        // A chunk that failed entirely means part of the change set
+        // was never reviewed. The review must not claim the highest
+        // confidence with a hole in it — and when no chunk ran at
+        // all, the review is the partial-failure case: confidence
+        // low, the same contract the QUB-1 placeholder uses for a
+        // panel that failed outright.
+        if (state.chunkCoverage.chunksRun === 0 && state.review.confidence !== "low") {
+          state.review = { ...state.review, confidence: "low" };
+        } else if (
+          state.chunkCoverage.chunksFailed > 0 &&
+          state.review.confidence === "high"
+        ) {
+          state.review = { ...state.review, confidence: "medium" };
+        }
+      }
+    }
   }
   // Compute the inline keys here so postReview can enforce
   // "summary may only reference inline findings" before
@@ -2401,6 +2453,39 @@ deps.log("dispatch", "picked experts", { names });
     walkthrough: state.walkthrough,
     findings: [],
   };
+  // BOOP-300: an oversized change set is reviewed in chunks. The
+  // plan needs the per-file diff sizes, which the selection stage
+  // measured; a run without a selection has no file sizes to pack
+  // and takes the single-pass path.
+  const chunking = isEnabled(ctx.featureFlags ?? {}, FLAG_CHUNKING);
+  const chunkOptions = chunkOptionsFromEnv(deps.env ?? {});
+  const chunkPlan = chunking
+    ? planChunks(chunkableFromSelection(state.selection), chunkOptions)
+    : null;
+  if (chunkPlan && chunkPlan.chunks.length > 1) {
+    await dispatchChunked(names, ctx, deps, run, shared, chunkPlan, state);
+    return;
+  }
+  if (chunking && state.selectionDegradedReason) {
+    // The selector did not run, so there was nothing to pack and
+    // the change set was not chunked. The summary says so: a
+    // review that did not chunk must not read like one that did.
+    //
+    // A measured change set that fits one pass needs no statement:
+    // the run did not need chunks, and there is nothing to say.
+    // The dispatch carries on either way — the experts still run.
+    const budget = chunkBudgetState(state.runStatsDraft, chunkOptions);
+    if (budget.needed) {
+      state.chunkCoverage = {
+        skipped: {
+          reason: budget.measured
+            ? "the change set was too large for one review pass, and the file selection did not run"
+            : "the file selection did not run, and the change set's size was never measured",
+          filesInScope: budget.measured ? budget.files : null,
+        },
+      };
+    }
+  }
   // runExperts is a partial-failure-tolerant dispatch: a single
   // expert throwing (missing lens file, LLM 5xx, parse failure)
   // does NOT abort the run. Successful experts contribute their
@@ -2408,17 +2493,8 @@ deps.log("dispatch", "picked experts", { names });
   // the workflow continues with a (smaller) expert pool. The
   // narrator sees zero findings when every expert failed, which
   // its placeholder path handles cleanly.
-  const result = (await run(names, ctx, deps, shared)) as
-    | {
-        findings?: State["findings"];
-        lensTelemetry?: State["lensTelemetry"];
-        failed?: Array<{ name: string; err: unknown }>;
-      }
-    | State["findings"]
-    | undefined;
-  const findings = Array.isArray(result) ? result : (result?.findings || []);
-  const lensTelemetry = Array.isArray(result) ? [] : (result?.lensTelemetry || []);
-  const expertFailed = Array.isArray(result) ? [] : (result?.failed || []);
+  const result = await run(names, ctx, deps, shared);
+  const { findings, lensTelemetry, failed: expertFailed } = normalizeDispatchResult(result);
   state.findings = findings;
   state.lensTelemetry = lensTelemetry;
   state.failedExperts = expertFailed;
@@ -2428,6 +2504,260 @@ deps.log("dispatch", "picked experts", { names });
     lensRows: lensTelemetry.length,
     failed_experts: expertFailed.length,
   });
+}
+
+/**
+ * normalizeDispatchResult reads the dispatch result into one shape.
+ *
+ * `runExperts` returns the rich result; an override may return the
+ * bare findings array. Both paths — the single-pass dispatch and the
+ * chunked one — read the result through here, so the two cannot
+ * drift on what a result means.
+ */
+function normalizeDispatchResult(result: unknown): {
+  findings: Finding[];
+  lensTelemetry: LensTelemetry[];
+  failed: Array<{ name: string; err: unknown }>;
+} {
+  if (Array.isArray(result)) {
+    return { findings: result, lensTelemetry: [], failed: [] };
+  }
+  const rich = (result || {}) as {
+    findings?: Finding[];
+    lensTelemetry?: LensTelemetry[];
+    failed?: Array<{ name: string; err: unknown }>;
+  };
+  return {
+    findings: rich.findings || [],
+    lensTelemetry: rich.lensTelemetry || [],
+    failed: rich.failed || [],
+  };
+}
+
+/**
+ * chunkBudgetState reads the diff against one chunk's budget.
+ *
+ * An unmeasured size is NOT a small one: the diff shape is
+ * measured in the fetch stage, but a run whose range was unknown
+ * has no shape either, and the runner cannot claim the change set
+ * was small when it does not know how big it was. So an
+ * unmeasured size counts as "the chunking was needed, or cannot
+ * be ruled out", and the summary says the change set's size was
+ * never measured rather than that it did not need to be.
+ */
+function chunkBudgetState(
+  draft: State["runStatsDraft"],
+  options: { maxFilesPerChunk: number; maxChangedLinesPerChunk: number },
+): { files: number; measured: boolean; needed: boolean } {
+  const files = draft?.diffFiles;
+  const insertions = draft?.diffInsertions;
+  const deletions = draft?.diffDeletions;
+  if (files === undefined || insertions === undefined || deletions === undefined) {
+    return { files: 0, measured: false, needed: true };
+  }
+  const changedLines = insertions + deletions;
+  return {
+    files,
+    measured: true,
+    needed:
+      files > options.maxFilesPerChunk || changedLines > options.maxChangedLinesPerChunk,
+  };
+}
+
+/**
+ * chunkableFromSelection reads the per-file diff sizes the chunk
+ * planner packs by. The selection stage measured them; a run
+ * without a selection has none, and the planner is not used.
+ *
+ * A degraded selection (the collector failed) therefore skips the
+ * chunking entirely: without the per-file sizes there is nothing
+ * to pack, and without the paths there is nothing to scope a
+ * chunk to. The run says so — the summary carries the selection's
+ * degraded note — and the diff shape is still measured, so the
+ * model routing (BOOP-309) and the review depth (BOOP-329) still
+ * have a size to work from.
+ */
+function chunkableFromSelection(
+  selection: State["selection"],
+): ChunkableFile[] {
+  if (!selection) return [];
+  return selection.decisions
+    .filter((d) => d.willReview)
+    .map((d) => ({ path: d.path, changedLines: d.changedLines }));
+}
+
+/**
+ * chunkDispatchDeps gives each chunk its own dispatch snapshot.
+ *
+ * The snapshot records which experts already finished so a retried
+ * run resumes instead of re-running them. With one snapshot for
+ * the whole dispatch, the second chunk would find every expert
+ * "already completed" and skip the review entirely — so the
+ * snapshot is per chunk.
+ */
+function chunkDispatchDeps(deps: Deps, index: number): Deps {
+  if (!deps.dispatchSnapshotPath) return deps;
+  return { ...deps, dispatchSnapshotPath: `${deps.dispatchSnapshotPath}.chunk-${index}` };
+}
+
+/**
+ * dispatchChunked reviews the change set one chunk at a time and
+ * merges the results.
+ *
+ * A chunk that fails is reported, never dropped: its files are
+ * uncovered, its failed experts are surfaced, and the summary
+ * states the gap. The merge is the conservative reducer in
+ * `chunk_merge.ts` — the review is never less alarming than its
+ * worst chunk.
+ */
+async function dispatchChunked(
+  names: string[],
+  ctx: Ctx,
+  deps: Deps,
+  run: NonNullable<Overrides["runExperts"]>,
+  shared: ExpertShared,
+  plan: ChunkPlan,
+  state: State,
+): Promise<void> {
+  deps.log("dispatch", "change set split into chunks", {
+    chunks: plan.chunks.length,
+    files: plan.totalFiles,
+    uncovered: plan.uncovered.length,
+  });
+  const outcomes: ChunkOutcome[] = [];
+  // F5: the chunks run in series, and each one runs the whole
+  // panel. A change set that needs six chunks can outlast the
+  // Job's deadline, and a killed Job posts no review at all —
+  // worse than a partial one. The budget bounds the dispatch: a
+  // chunk that does not fit in what is left is not started, and
+  // its files are reported as unreached.
+  const budgetMs = chunkTimeBudgetMs(deps.env ?? {});
+  const dispatchStartedAt = Date.now();
+  // The projection is the *observed* cost of the chunks that ran,
+  // not the per-expert timeout. The timeout is a worst case (15
+  // minutes per expert), and a budget measured against it would
+  // skip every chunk before the first one started.
+  const observedChunkMs: number[] = [];
+  let unreached: ReviewChunk[] = [];
+  for (const chunk of plan.chunks) {
+    const elapsed = Date.now() - dispatchStartedAt;
+    if (observedChunkMs.length > 0) {
+      const projected =
+        observedChunkMs.reduce((a, b) => a + b, 0) / observedChunkMs.length;
+      if (elapsed + projected > budgetMs) {
+        unreached = plan.chunks.slice(plan.chunks.indexOf(chunk));
+        deps.log("dispatch", "chunk time budget spent; the remaining chunks are not reviewed", {
+          budget_ms: budgetMs,
+          elapsed_ms: elapsed,
+          projected_chunk_ms: Math.round(projected),
+          unreached: unreached.length,
+        });
+        break;
+      }
+    }
+    let chunkResult: {
+      findings: Finding[];
+      lensTelemetry: LensTelemetry[];
+      failed: Array<{ name: string; err: unknown }>;
+    };
+    const chunkStartedAt = Date.now();
+    try {
+      chunkResult = normalizeDispatchResult(
+        await run(names, ctx, chunkDispatchDeps(deps, chunk.index), {
+          ...shared,
+          chunkPaths: chunk.paths,
+          chunkIndex: chunk.index,
+          chunkCount: plan.chunks.length,
+        }),
+      );
+    } catch (err) {
+      deps.errlog("dispatch", "chunk review failed", {
+        chunk: chunk.index + 1,
+        files: chunk.paths.length,
+        err: String(err instanceof Error ? err.message : err),
+      });
+      // The chunk took the time it took, failed or not: the
+      // projection for the next chunk must not run on a stale
+      // estimate.
+      observedChunkMs.push(Date.now() - chunkStartedAt);
+      // B2: a chunk that threw produced no review. Its experts
+      // are recorded as failed so the narrator takes the
+      // partial-failure path instead of the clean "no findings
+      // means approval" one.
+      outcomes.push({
+        ok: false,
+        chunk,
+        error: err instanceof Error ? err.message : String(err),
+        failedExperts: [...names],
+      });
+      continue;
+    }
+    const failedNames = chunkResult.failed.map((f) => f.name);
+    if (chunkResult.failed.length > 0 && chunkResult.failed.length >= names.length) {
+      // Every expert in the chunk failed: the chunk produced no
+      // review at all, and its files are uncovered.
+      outcomes.push({
+        ok: false,
+        chunk,
+        error: describeFailedExperts(chunkResult.failed),
+        failedExperts: failedNames,
+      });
+      continue;
+    }
+    outcomes.push({
+      ok: true,
+      chunk,
+      findings: chunkResult.findings,
+      confidence: chunkResult.failed.length > 0 ? "low" : "high",
+      telemetry: chunkResult.lensTelemetry,
+      failedExperts: failedNames,
+      durationMs: Date.now() - chunkStartedAt,
+    });
+    observedChunkMs.push(Date.now() - chunkStartedAt);
+  }
+  const merged = mergeChunkOutcomes(outcomes);
+  state.findings = merged.findings;
+  state.lensTelemetry = merged.telemetry;
+  state.failedExperts = merged.failedExperts.map((f) => ({
+    name: f.name,
+    err: new Error(f.error),
+  }));
+  state.chunkCoverage = {
+    chunkCount: plan.chunks.length,
+    chunksRun: merged.chunksRun,
+    chunksFailed: merged.chunksFailed,
+    filesInScope: plan.totalFiles,
+    filesCovered: merged.coveredPaths.length,
+    // F1: the two kinds of gap stay apart. A file whose chunk
+    // failed and a file the chunk budget never reached are
+    // different facts, and the summary states them under their
+    // own reason.
+    failedChunkPaths: merged.failedChunkPaths,
+    uncoveredPaths: plan.uncovered,
+    unreachedChunks: unreached.map((c) => ({ index: c.index, paths: c.paths })),
+    failedChunks: merged.failedChunks.map((f) => ({
+      index: f.index,
+      paths: f.paths,
+      error: f.error,
+    })),
+  };
+  deps.log("dispatch", "chunks merged", {
+    findings: merged.findings.length,
+    chunks_run: merged.chunksRun,
+    chunks_failed: merged.chunksFailed,
+    covered_files: merged.coveredPaths.length,
+    lens_rows: merged.telemetry.length,
+    duration_ms: merged.durationMs,
+  });
+}
+
+/** describeFailedExperts renders a chunk's expert failures in one line. */
+function describeFailedExperts(failed: Array<{ name: string; err: unknown }>): string {
+  const names = failed.map((f) => f.name).filter(Boolean);
+  const detail = failed[0]?.err;
+  const reason = detail instanceof Error ? detail.message : detail ? String(detail) : "";
+  const who = names.length > 0 ? names.join(", ") : "every expert";
+  return reason ? `${who} failed: ${reason}` : `${who} failed`;
 }
 
 async function gatherGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {

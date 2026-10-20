@@ -766,6 +766,12 @@ export type State = {
   // narrate stage to emit the one-time coverage nudge.
   readCoverage?: import("./lib/reading_coverage.ts").ReadCoverage;
 
+  // BOOP-300: the chunk coverage of a chunked review. Set by the
+  // dispatch sub-stage when the change set was split; read by the
+  // summary stage to append the chunk-coverage block, so a chunked
+  // review never reads as a complete one.
+  chunkCoverage?: import("./lib/chunking.ts").ChunkCoverage;
+
   // BOOP-306: the repository context the repo-context sub-stage read,
   // for the artifact log + tests. The prompt reads ctx.repoContextBlock.
   repoContext?: import("./lib/repo_context.ts").RepoContext;
@@ -1207,6 +1213,14 @@ export type ExpertShared = {
   ranked?: string[];
   walkthrough?: string;
   findings?: Finding[];
+  // BOOP-300: the chunk of the change set this expert pass
+  // reviews. Present only in a chunked review; absent means the
+  // expert sees the whole diff, as it always has.
+  chunkPaths?: string[];
+  // The chunk's 0-based position and the plan's chunk count, so
+  // the prompt can say which chunk this is.
+  chunkIndex?: number;
+  chunkCount?: number;
 };
 
 // Validator verdict per finding. Produced by the meta-review

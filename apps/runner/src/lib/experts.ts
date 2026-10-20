@@ -58,6 +58,7 @@ import {
   SHARED_CONTRACT_MOUNT,
 } from "./experts/registry.ts";
 import { defaultRankedForType } from "./classify.ts";
+import { renderChunkScope } from "./chunking.ts";
 import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
@@ -353,7 +354,13 @@ export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
   SKILL_NAMES.map((name) => [name, ((ctx: Ctx, deps: Deps, shared?: ExpertShared) => defaultExpert(name, ctx, deps, shared)) as ExpertFn]),
 );
 
-export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): string {
+export function buildExpertPrompt(
+  name: string,
+  ctx: Ctx,
+  deps: Deps,
+  brief: string,
+  scope?: { chunkPaths?: string[]; chunkIndex?: number; chunkCount?: number },
+): string {
   const toolsOn = toolsAvailable(ctx, deps);
   const deltaBlock = renderReviewDeltaBlock(ctx);
   return [
@@ -404,6 +411,20 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
     // saying the patch is unchanged, so the expert does not re-flag
     // findings the author already saw.
     ...(deltaBlock ? [deltaBlock, ""] : []),
+    // BOOP-300: the chunk this expert pass covers. A chunked
+    // review must not read like a whole-PR review: the model is
+    // told which files are its scope, because the diff tool is
+    // scoped to them too.
+    ...(scope && scope.chunkPaths && scope.chunkPaths.length > 0
+      ? [
+          renderChunkScope(
+            scope.chunkPaths,
+            typeof scope.chunkIndex === "number" ? scope.chunkIndex : 0,
+            typeof scope.chunkCount === "number" && scope.chunkCount > 0 ? scope.chunkCount : 1,
+          ),
+          "",
+        ]
+      : []),
     "# Brief (facet handoff)",
     "",
     brief,
@@ -526,7 +547,11 @@ async function defaultExpert(
   const systemPrompt = `${contractBody}\n\n---\n\n${skillBody}`;
   const walkthrough = shared.walkthrough || ctx.walkthrough || "";
   const brief = buildExpertBrief(name, walkthrough, shared.ranked);
-  const userPrompt = buildExpertPrompt(name, ctx, deps, brief);
+  const userPrompt = buildExpertPrompt(name, ctx, deps, brief, {
+    chunkPaths: shared.chunkPaths,
+    chunkIndex: shared.chunkIndex,
+    chunkCount: shared.chunkCount,
+  });
   // Per-skill timeout. Q1 2026 "let it fly": the default is
   // 15 min so a slow model with a complex review (lots of
   // file reads + git diffs) doesn't hit the timeout. The env
@@ -537,7 +562,13 @@ async function defaultExpert(
   // bounded by the sum of all skill times.
   const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
   const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
-  const expertTools = buildAgentTools(ctx, deps);
+  // BOOP-300: in a chunked review the diff tool is scoped to the
+  // chunk's files, so the expert reads the chunk and not the whole
+  // change set. An unscoped review passes no scope and behaves
+  // exactly as it did before.
+  const expertTools = buildAgentTools(ctx, deps, {
+    pathScope: shared.chunkPaths,
+  });
   const settings = ctx.agentSettings;
   const expertModel = (settings ? pickExpertModel(settings, name, ctx) : null)
     || stripOpenRouterPrefix(ctx.openrouterModel);

@@ -96,6 +96,12 @@ export const FLAG_RELEVANCE_PROVENANCE = "relevance_provenance";
 // sub-stage loads overlapping risk areas as a lens, and the
 // `record-risk-areas` end-of-run stage writes them.
 export const FLAG_RISK_AREAS = "risk_areas";
+// BOOP-300: large-PR chunking. Flag on → a change set that does
+// not fit one review pass is split into chunks, each chunk is
+// reviewed on its own, and the results are merged conservatively.
+// Flag off → the dispatch reviews the whole change set in one
+// pass, as it always has.
+export const FLAG_CHUNKING = "chunking";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -106,4 +112,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_MINED_RULES,
   FLAG_RELEVANCE_PROVENANCE,
   FLAG_RISK_AREAS,
+  FLAG_CHUNKING,
 ];

@@ -1935,3 +1935,35 @@ test("buildExpertPrompt injects co-change pointers (BOOP-323)", () => {
   assert.match(prompt, /Co-change context/);
   assert.match(prompt, /src\/b\.ts/);
 });
+
+test("buildExpertPrompt names the chunk it is reviewing (BOOP-300)", () => {
+  const ctx = {
+    prOwner: "qubitquilt",
+    prRepo: "boop",
+    prNumber: 42,
+    prHeadSha: "abc",
+    prBaseRef: "main",
+  };
+  const prompt = buildExpertPrompt("naming-readability", ctx as never, {} as never, "brief", {
+    chunkPaths: ["src/a.ts", "src/b.ts"],
+    chunkIndex: 1,
+    chunkCount: 3,
+  });
+  assert.match(prompt, /# Review chunk/);
+  assert.match(prompt, /chunk 2 of 3/);
+  assert.match(prompt, /- src\/a\.ts/);
+  assert.match(prompt, /- src\/b\.ts/);
+  assert.match(prompt, /scoped to these files/);
+});
+
+test("buildExpertPrompt carries no chunk block outside a chunked review (BOOP-300)", () => {
+  const ctx = {
+    prOwner: "qubitquilt",
+    prRepo: "boop",
+    prNumber: 42,
+    prHeadSha: "abc",
+    prBaseRef: "main",
+  };
+  const prompt = buildExpertPrompt("naming-readability", ctx as never, {} as never, "brief");
+  assert.doesNotMatch(prompt, /# Review chunk/);
+});
