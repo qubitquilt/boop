@@ -91,3 +91,39 @@ test("buildSummaryArtifact skips the git read without a diff range", async () =>
   await buildSummaryArtifact({} as never, makeCtx({ diffRange: undefined }), deps);
   assert.equal(calls.length, 0, "no subprocess without a diff range");
 });
+// --- BOOP-373: the degraded budget reaches the summary --------------------
+
+test("the summary carries the two degraded-budget facts apart", async () => {
+  // An operator reads the run's summary, so the two facts have to be
+  // there: the budget reset (the store could not be read) and the
+  // write that did not land (this pod still holds the count).
+  const degraded = await buildSummaryArtifact(
+    { retryBudgetDegraded: true } as never,
+    makeCtx(),
+    makeDeps(),
+  );
+  assert.equal(degraded.retry_budget_degraded, true);
+  assert.equal(degraded.retry_budget_write_failed, undefined);
+
+  const writeFailed = await buildSummaryArtifact(
+    { retryBudgetWriteFailed: true } as never,
+    makeCtx(),
+    makeDeps(),
+  );
+  assert.equal(writeFailed.retry_budget_write_failed, true);
+  assert.equal(writeFailed.retry_budget_degraded, undefined);
+
+  const healthy = await buildSummaryArtifact({} as never, makeCtx(), makeDeps());
+  assert.equal(healthy.retry_budget_degraded, undefined);
+  assert.equal(healthy.retry_budget_write_failed, undefined);
+
+  // The two facts are independent: one run can set both, because an
+  // unreadable store and a later failed write happen in the same pod.
+  const both = await buildSummaryArtifact(
+    { retryBudgetDegraded: true, retryBudgetWriteFailed: true } as never,
+    makeCtx(),
+    makeDeps(),
+  );
+  assert.equal(both.retry_budget_degraded, true);
+  assert.equal(both.retry_budget_write_failed, true);
+});

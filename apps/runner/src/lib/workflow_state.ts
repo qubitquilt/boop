@@ -23,7 +23,7 @@
 // be reached — the store is the source of truth, the comment is the
 // fallback. The contract is in docs/workflow-contract.md (clause C4).
 
-import type { Ctx, Deps, FetchLike } from "../types.ts";
+import type { Ctx, Deps, FetchLike, State } from "../types.ts";
 import { postWithRetry, runUrl } from "./dashboard.ts";
 
 // The read is on the critical path of a review, so it is bounded the
@@ -45,7 +45,12 @@ const READ_ATTEMPTS = 2;
 export type DurableWriteOutcome = "written" | "failed" | "unconfigured";
 
 /**
- * DurableStageState is the runner's view of the durable state.
+ * DurableStageState is the durable state on the wire.
+ *
+ * The runner's own `State` spells the attempt counts `stageAttempts`
+ * and the wire spells them `attempts`. Keeping the two apart is
+ * deliberate: a caller that passed the wrong one would typecheck and
+ * silently drop the retry budget.
  *
  * `passed` holds the macro stages that passed, `sub` holds the
  * sub-stages that passed keyed by their macro stage.
@@ -217,4 +222,49 @@ export async function persistDurableStageState(
     { requiresCommittedWrite: true },
   );
   return written ? "written" : "failed";
+}
+
+
+/**
+ * writeDurableStageState writes the run's stage state and owns what a
+ * failed write means.
+ *
+ * Both writers of the durable state — the pass-time write in
+ * `index.ts` and the attempt spend in the workflow — go through here,
+ * so a new durable field is one edit, the failed-write policy is in
+ * one place, and the outcome is read in one place.
+ *
+ * The parameter is the state the write reads, picked from the runner's
+ * own `State`: a renamed field or a new one is a compile error here
+ * rather than a payload that quietly carries the old map.
+ */
+export async function writeDurableStageState(
+  ctx: Ctx,
+  deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
+  state: Pick<State, "passed" | "sub" | "stageAttempts" | "retryBudgetWriteFailed"> & {
+    passed?: string[];
+    sub?: Record<string, string[]>;
+    stageAttempts?: Record<string, number>;
+    retryBudgetWriteFailed?: boolean;
+  },
+): Promise<DurableWriteOutcome> {
+  const outcome = await persistDurableStageState(ctx, deps, {
+    passed: state.passed || [],
+    sub: state.sub || {},
+    attempts: state.stageAttempts || {},
+  });
+  if (outcome === "failed") {
+    // The write did not land. The count is in this pod's memory and
+    // nowhere else, so a pod that dies now hands the next one a
+    // fresh budget. That is the write's own fact, not the unreadable
+    // store's: the unreadable store sets `retryBudgetDegraded`, and
+    // the two mean different things to an operator.
+    state.retryBudgetWriteFailed = true;
+    (deps.errlog || deps.log)(
+      "budget",
+      "the retry budget could not be persisted; a pod death would reset it",
+      { run: ctx.jobName },
+    );
+  }
+  return outcome;
 }

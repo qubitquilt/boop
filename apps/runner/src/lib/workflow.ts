@@ -147,6 +147,7 @@ import {
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
+import { stageKey, writeDurableStageState } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
@@ -1068,6 +1069,11 @@ type WalkStagesConfig = {
     err?: unknown,
   ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
+  // BOOP-373: the macro scope the attempt count is keyed by. Empty
+  // for a macro stage, the macro stage's id for a sub-stage. It is
+  // required: a caller that omitted it would book a sub-stage's
+  // attempts under the bare macro id, with no signal that it did.
+  macroScope: string;
   // BOOP-368 / BOOP-369: the retrigger. The stage the cascade starts
   // at. Every stage from that one onward runs, even the ones that
   // passed before. Undefined means no retrigger: the walk keeps the
@@ -1082,6 +1088,17 @@ type WalkStagesConfig = {
 };
 
 type WalkResult = { aborted: true; reason?: string } | { parseFailed: true } | { ok: true };
+
+/**
+ * UNSCOPED is the scope a sub-stage's attempts are booked under when
+ * the sub-workflow ran without its host.
+ *
+ * It is a named value rather than the empty string, because the empty
+ * string is the macro stage's scope: booking a sub-stage's attempts
+ * under the bare stage id would collide with a macro stage's own
+ * count.
+ */
+const UNSCOPED = "unscoped";
 
 /**
  * PIPELINE_PREREQUISITES are the macro stages whose output the rest
@@ -1102,7 +1119,7 @@ async function walkStages(
   deps: Deps,
   overrides: Overrides,
   state: State,
-  config: WalkStagesConfig = {},
+  config: WalkStagesConfig,
 ): Promise<WalkResult> {
   const {
     skipList = async () => [],
@@ -1111,6 +1128,7 @@ async function walkStages(
     onStart = () => {},
     onEnd = async () => {},
     onPass = () => {},
+    macroScope,
     cascadeFrom,
     rebuildInherited = false,
   } = config;
@@ -1162,7 +1180,7 @@ async function walkStages(
     let stageOk = true;
     let stageErr: unknown;
     try {
-      await withRetry(stage, ctx, deps, overrides, state);
+      await withRetry(stage, ctx, deps, overrides, state, macroScope);
     } catch (err) {
       stageOk = false;
       stageErr = err;
@@ -1219,6 +1237,9 @@ export async function runStages(
   }
   const macroCascadeFrom = macroCascadeStage(retrigger);
   await walkStages(STAGES, ctx, deps, overrides, state, {
+    // BOOP-373: a macro stage's attempt count is keyed by its own
+    // id; the scope is empty.
+    macroScope: "",
     skipList: async () => state.passed || [],
     inheritedList: () => state.inheritedPassed || [],
     cascadeFrom: macroCascadeFrom,
@@ -1321,6 +1342,15 @@ export async function runSubWorkflow(
 ): Promise<void> {
   const macroId = state._subWorkflowOf;
   const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
+  if (!macroId) {
+    // The sub-workflow ran without its host. The attempts of these
+    // sub-stages land under the bare stage id, where the next pod
+    // — which has the host — will not look, so their budget does
+    // not survive. Only the sniff stage runs a sub-workflow and it
+    // always sets the host, so this is a guard on the invariant,
+    // not a branch the pipeline takes.
+    deps.errlog("workflow", "the sub-workflow ran without a host stage; its attempt budget will not survive", {});
+  }
   // BOOP-369: a retrigger that names a sub-stage cascades from that
   // sub-stage. A retrigger that names a macro stage leaves the
   // sub-workflow's own skip alone: the macro stage re-runs, and the
@@ -1341,6 +1371,10 @@ export async function runSubWorkflow(
   // is being rebuilt from scratch rather than resumed.
   const macroCascadeFrom = macroCascadeStage(retrigger);
   await walkStages(stages, ctx, deps, overrides, state, {
+    // BOOP-373: a sub-stage's attempt count is keyed by the macro
+    // stage it lives in, the same key the durable state uses. A
+    // missing host is logged above and keys under the bare id.
+    macroScope: macroId ?? UNSCOPED,
     skipList: async () => {
       if (!macroId || !state.sub || !Array.isArray(state.sub[macroId])) {
         return [];
@@ -1401,6 +1435,13 @@ async function withRetry(
   deps: Deps,
   overrides: Overrides,
   state: State,
+  // BOOP-373: the macro scope the attempt count is keyed by. It is
+  // threaded in rather than read off a marker, so the key and the
+  // scope cannot disagree. A sub-workflow that runs without its host
+  // passes an empty scope, and its counts land under the bare stage
+  // id — the run logs that, because the next pod looks under the
+  // host's key.
+  macroScope: string,
 ): Promise<void> {
   const maxAttempts =
     typeof deps.stageMaxAttempts === "number"
@@ -1417,13 +1458,36 @@ async function withRetry(
   const sleep = deps.sleep || defaultSleep;
 
   const attempts = stage.retryable ? maxAttempts : 1;
+  // BOOP-373: the retry budget is durable. The count of the attempts
+  // a stage already spent travels with the durable state, so a pod
+  // death between two attempts does not hand the stage a fresh
+  // budget: the next pod picks the budget up where the last one left
+  // it.
+  const key = stageKey(macroScope, stage.id);
+  const spent = state.stageAttempts?.[key] ?? 0;
+  if (spent >= attempts) {
+    // The stage already spent its whole budget. It fails closed
+    // without retrying again — a stage that keeps retrying forever
+    // is the "full workflow failure" the budget exists to prevent.
+    const reason = `${stage.id} already spent its retry budget (${spent} of ${attempts} attempts)`;
+    deps.errlog("budget", reason, { stage: stage.id, spent, max: attempts });
+    // The run still ends the way a gate failure ends it, but the
+    // log line says which of the two it was: anyone grepping the
+    // "gate" channel must not pick up a budget exhaustion.
+    await onStageFailure(stage.id, reason, state, deps, "budget");
+    return;
+  }
   let lastGateReason: string | null = null;
   let lastRunError: unknown = null;
 
-  for (let attempt = 1; attempt <= attempts; attempt++) {
+  for (let attempt = spent + 1; attempt <= attempts; attempt++) {
     const pre = await stage.gate(state, ctx, deps);
     if (!pre.ok) {
       lastGateReason = pre.reason;
+      // The attempt is spent whether it failed at the gate or in the
+      // run. The count is written before the retry so a pod that
+      // dies in the backoff comes back with the budget it had.
+      await spendAttempt(stage, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} gate failed, retrying`, {
           attempt,
@@ -1433,7 +1497,7 @@ async function withRetry(
         await sleep(backoff(attempt, baseMs, capMs));
         continue;
       }
-      await onGateFailure(stage.id, pre.reason, state, deps);
+      await onStageFailure(stage.id, pre.reason, state, deps, "gate");
       return;
     }
     try {
@@ -1445,6 +1509,7 @@ async function withRetry(
       if (nonRetryable) {
         throw err;
       }
+      await spendAttempt(stage, key, attempt, ctx, deps, state);
       if (attempt < attempts) {
         deps.log("retry", `${stage.id} run threw, retrying`, {
           attempt,
@@ -1460,8 +1525,34 @@ async function withRetry(
 
   if (lastRunError) throw lastRunError;
   if (lastGateReason) {
-    await onGateFailure(stage.id, lastGateReason, state, deps);
+    await onStageFailure(stage.id, lastGateReason, state, deps, "gate");
   }
+}
+
+/**
+ * spendAttempt records that a stage used one of its attempts, and
+ * writes the count to the durable store.
+ *
+ * The write is what makes the budget durable: a pod that dies after
+ * this call comes back with the count already spent, so the retry
+ * continues from where it stopped instead of starting over.
+ */
+async function spendAttempt(
+  stage: Stage,
+  key: string,
+  attempt: number,
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  state.stageAttempts = state.stageAttempts || {};
+  state.stageAttempts[key] = attempt;
+  // The wrapper owns what a failed write means: it sets the flag and
+  // logs the fact, so both writers of the durable state behave the
+  // same way.
+  await writeDurableStageState(ctx, deps, state);
+  // "unconfigured" is not a failure: there is no store to write to,
+  // so nothing was lost and nothing reset.
 }
 
 function backoff(attempt: number, baseMs: number, capMs: number): number {
@@ -1469,8 +1560,21 @@ function backoff(attempt: number, baseMs: number, capMs: number): number {
   return Math.min(ms, capMs);
 }
 
-async function onGateFailure(stageId: string, reason: string, state: State, deps: Deps): Promise<void> {
-  deps.log("gate", `${stageId} gate failed`, { reason });
+// FAILURE_MESSAGES says what each failure was. A map, not a ternary:
+// a third source would be a compile error rather than a wrong line.
+const FAILURE_MESSAGES: Record<"gate" | "budget", string> = {
+  gate: "gate failed",
+  budget: "spent its retry budget",
+};
+
+async function onStageFailure(
+  stageId: string,
+  reason: string,
+  state: State,
+  deps: Deps,
+  source: "gate" | "budget",
+): Promise<void> {
+  deps.log(source, `${stageId} ${FAILURE_MESSAGES[source]}`, { reason });
   await deps.postStatus("failed", reason);
   state.parseFailed = true;
   state.failureReason = reason;

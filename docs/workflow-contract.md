@@ -149,8 +149,38 @@ to the stage state, so a pod death between two attempts does not reset
 the budget. A stage that already spent its whole budget fails closed
 without retrying again.
 
+The budget is a ceiling, not a per-pod allowance. The count of the
+attempts a stage has spent travels with the durable state, and the
+next pod continues from that count: it gets the attempts that are
+left, and no more. A stage that keeps retrying forever is the full
+workflow failure the budget exists to prevent.
+
+When the durable state cannot be read, the runner does not know what a
+stage has already spent, and every stage starts with a fresh budget.
+That is a degraded run, and it says so: the run records that the
+budget reset, so an operator can tell a budget that held from a budget
+that did not.
+
+A budget _write_ that does not land is a different fact. The pod still
+holds the count, and the budget only resets if the pod dies. The run
+records that separately, because an operator reading "the budget reset"
+when the write merely failed would look for the wrong thing.
+
 The budget is per stage and per run. A retrigger starts a fresh budget
 for the stages it re-runs, because a retrigger is a new request.
+
+A macro stage's count is booked under its own id. A sub-stage's count
+is booked under the macro stage it lives in, so the two halves of the
+pipeline never share a budget. A sub-workflow that runs without its
+host books under `unscoped`, a value of its own: the empty scope is
+the macro stage's, and a sub-stage booked there would collide with a
+macro stage's own count. Only the sniff stage runs a sub-workflow and
+it always sets the host, so the run logs the case rather than relying
+on it.
+
+The two facts above live in the pod that observed them. A pod that
+dies takes them with it: the next pod reads the store and learns what
+the store knows, which is the attempt count and nothing else.
 
 ### C6 — Stage observability
 
@@ -235,7 +265,7 @@ shows the other shows too.
 | C2     | Every stage declares a gate, the gate is a read, and the gate matches its documented precondition. | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |
 | C3     | A retrigger re-runs the named stage and every stage after it.                                      | BOOP-368, BOOP-369 | `apps/runner/src/lib/workflow.test.ts`                                                                                                                  |
 | C4     | Stage state survives a pod death; the status marker is a mirror.                                   | BOOP-370           | `apps/runner/src/lib/workflow_state.test.ts`, `apps/runner/src/index.test.ts`, `apps/receiver/internal/store/stage_state_test.go` (lands with BOOP-370) |
-| C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow_retry.test.ts` (lands with BOOP-373)                                                                                      |
+| C5     | The retry budget survives a pod death.                                                             | BOOP-373           | `apps/runner/src/lib/workflow.test.ts`, `apps/runner/src/index.test.ts`                                                                                 |
 | C6     | Each stage is observable on its own: state, artifacts, telemetry.                                  | BOOP-372           | `apps/runner/src/lib/artifacts.test.ts`, `apps/receiver/internal/webhook/stage_observable_test.go`                                                      |
 | C7     | A stage's completion is a verdict, and jev can evaluate it.                                        | BOOP-371           | `apps/runner/src/lib/decisions.new.test.ts` (lands with BOOP-371)                                                                                       |
 | C8     | Full workflow failures stay rare: the closed set is small and fixed.                               | BOOP-367           | `apps/runner/src/lib/workflow.contract.test.ts`                                                                                                         |

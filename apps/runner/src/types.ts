@@ -855,6 +855,16 @@ export type State = {
   // travels with the state instead of living in the pod.
   stageAttempts?: Record<string, number>;
 
+  // BOOP-373: the durable store could not be read, so the runner
+  // does not know what a stage has already spent and every stage
+  // starts with a fresh budget. The flag is how an operator tells a
+  // budget that held from a budget that reset.
+  retryBudgetDegraded?: boolean;
+
+  // BOOP-373: a budget write did not land. This pod still holds
+  // the count; the budget only resets if the pod dies. The summary
+  // carries it apart from the unreadable store's flag.
+  retryBudgetWriteFailed?: boolean;
   // BOOP-368 / BOOP-369: the stages a PRIOR pod passed, as opposed
   // to the ones this pod passed. The distinction is what the
   // retrigger cascade turns on: a stage a prior pod passed left its

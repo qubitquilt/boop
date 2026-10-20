@@ -7281,6 +7281,180 @@ test("a stage whose gate rejects the result is recorded as failed (BOOP-372)", a
     `a stage that never ran must not be recorded as passed: ${JSON.stringify(posted)}`,
   );
 });
+// --- BOOP-373: the durable retry budget ---------------------------------
+
+test("a stage picks its retry budget up where the last pod left it (BOOP-373)", async () => {
+  // The budget is durable: the count of the attempts a stage already
+  // spent travels with the durable state. A pod that died between two
+  // attempts comes back with the count already spent, so the stage
+  // gets the attempts that are left and not a fresh budget.
+  let attempts = 0;
+  const deps = recordingDeps({
+    stageMaxAttempts: 3,
+    sleep: async () => {},
+    postStatus: async (stage, detail) => {
+      deps.calls.postStatus.push({ stage, detail });
+    },
+    cloneRepo: async () => {
+      attempts += 1;
+      throw new Error("clone failed");
+    },
+  });
+  const state: any = {
+    // Two of the three attempts were spent by a pod that died.
+    stageAttempts: { fetch: 2 },
+  };
+  await assert.rejects(
+    () =>
+      runStages(
+        fakeCtx,
+        deps,
+        {
+          makeOctokit: () => fakeOctokit(),
+        },
+        state,
+      ),
+    /clone failed/,
+  );
+  assert.equal(attempts, 1, "the stage gets the one attempt that is left");
+  assert.equal(state.stageAttempts.fetch, 3, "the spent count is recorded");
+});
+
+test("a stage that spent its whole budget fails closed (BOOP-373)", async () => {
+  // The budget is a ceiling, not a per-pod allowance. A stage that
+  // already spent all of it must not retry again: a stage that keeps
+  // retrying forever is the full workflow failure the budget exists
+  // to prevent.
+  let attempts = 0;
+  const deps = recordingDeps({
+    stageMaxAttempts: 3,
+    sleep: async () => {},
+    postStatus: async (stage, detail) => {
+      deps.calls.postStatus.push({ stage, detail });
+    },
+    cloneRepo: async () => {
+      attempts += 1;
+      throw new Error("clone failed");
+    },
+  });
+  const state: any = {
+    stageAttempts: { fetch: 3 },
+  };
+  await runStages(
+    fakeCtx,
+    deps,
+    {
+      makeOctokit: () => fakeOctokit(),
+    },
+    state,
+  );
+  assert.equal(attempts, 0, "the stage must not run again");
+  assert.equal(state.parseFailed, true);
+  assert.match(String(state.failureReason), /already spent its retry budget/);
+  const failed = deps.calls.postStatus.find((c) => c.stage === "failed");
+  assert.ok(failed, "expected a failed status post");
+  assert.match(failed.detail, /already spent its retry budget/);
+});
+
+test("a gate failure spends an attempt too, before the backoff (BOOP-373)", async () => {
+  // The attempt is spent whether it failed at the gate or in the
+  // run. A gate that keeps rejecting must not buy the stage a fresh
+  // budget on every pod.
+  //
+  // The order is pinned: the count is written BEFORE the pod sleeps.
+  // A pod that dies in the backoff must come back with the attempt
+  // spent, so the spend cannot move after the sleep.
+  const events: string[] = [];
+  const stage = {
+    id: "gated",
+    statusStage: null,
+    description: "a stage whose gate never opens",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: false, reason: "the gate says no" }),
+    run: async () => {
+      events.push("run");
+    },
+  };
+  const deps = recordingDeps({
+    stageMaxAttempts: 2,
+    sleep: async () => {
+      events.push("backoff");
+    },
+    fetchImpl: async (url: string, init: RequestInit = {}) => {
+      const method = String(init.method || "GET");
+      if (String(url).includes("/stage-state")) {
+        if (method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ run_id: "x", state: [] }),
+            text: async () => JSON.stringify({ run_id: "x", state: [] }),
+          };
+        }
+        if (typeof init.body === "string") {
+          const body = JSON.parse(init.body) as { attempts?: Record<string, number> };
+          events.push(`write:${body.attempts?.["sniff/gated"] ?? 0}`);
+        }
+        return { ok: true, status: 204, json: async () => ({}), text: async () => "" };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+    },
+  });
+  // The sub-workflow runs under its host, and the host is what
+  // scopes the attempt count.
+  const state: any = { stageAttempts: {}, _subWorkflowOf: "sniff" };
+  // The durable write needs a receiver to talk to.
+  const ctx = { ...fakeCtx, dashboardUrl: "http://receiver:8080", dashboardToken: "tok" };
+
+  await runSubWorkflow([stage] as never, ctx, deps, {} as never, state);
+
+  // The stage never ran, and the gate failure spent the first
+  // attempt before the backoff.
+  assert.deepEqual(events, ["write:1", "backoff", "write:2"]);
+  assert.equal(state.stageAttempts["sniff/gated"], 2, "both attempts were spent");
+});
+
+test("a sub-stage's attempt count is keyed by the macro stage it lives in (BOOP-373)", async () => {
+  // The scope is threaded into the retry, not read off a marker: a
+  // sub-stage that ran without the marker would land its count on
+  // the macro stage's key and its own key would stay 0.
+  const events: string[] = [];
+  const stage = {
+    id: "narrate",
+    statusStage: null,
+    description: "a sub-stage",
+    input: "",
+    output: "",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward" as const,
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      throw new Error("narrator failed");
+    },
+  };
+  const deps = recordingDeps({
+    stageMaxAttempts: 2,
+    sleep: async () => {
+      events.push("backoff");
+    },
+  });
+  const state: any = { stageAttempts: { "sniff/narrate": 1 }, _subWorkflowOf: "sniff" };
+
+  await assert.rejects(
+    () => runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, state),
+    /narrator failed/,
+  );
+
+  // The one attempt that was left was used, and the last attempt
+  // does not back off.
+  assert.deepEqual(events, []);
+  assert.equal(state.stageAttempts["sniff/narrate"], 2, "the count is keyed by the macro stage");
+  assert.equal(state.stageAttempts["narrate"], undefined, "the bare id is not the key");});
 // --- BOOP-368 / BOOP-369: the retrigger cascade -------------------------
 //
 // A retrigger names one stage. The named stage and every stage after
