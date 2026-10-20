@@ -24,8 +24,9 @@ import (
 	"time"
 )
 
-// Stage state statuses. The vocabulary is closed: a stage either
-// passed or failed. "pending" is the absence of a row.
+// Stage state statuses. The vocabulary is closed: a stage passed, it
+// failed, or it is still running. The absence of a row is a stage that
+// has not been reported on at all.
 const (
 	// StageStatePassed means the stage completed and its gate
 	// accepted the result.
@@ -104,7 +105,14 @@ func (s *Store) UpsertRunStageState(ctx context.Context, runID string, upd Stage
 		INSERT INTO run_stage_state (run_id, scope, stage, status, attempts, updated_at)
 		VALUES ($1, $2, $3, $4, COALESCE($5, 0), $6)
 		ON CONFLICT(run_id, scope, stage) DO UPDATE SET
-			status     = excluded.status,
+			-- A terminal outcome is never erased by a later
+			-- "running": the stage failed, and the next attempt
+			-- starting does not make that go away. A terminal
+			-- outcome always replaces the previous one.
+			status     = CASE
+				WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
+				ELSE run_stage_state.status
+			END,
 			attempts   = COALESCE($5, run_stage_state.attempts),
 			updated_at = excluded.updated_at
 	`,
@@ -160,7 +168,13 @@ func (s *Store) UpsertRunStageStates(ctx context.Context, runID string, upds []S
 			INSERT INTO run_stage_state (run_id, scope, stage, status, attempts, updated_at)
 			VALUES ($1, $2, $3, $4, COALESCE($5, 0), $6)
 			ON CONFLICT(run_id, scope, stage) DO UPDATE SET
-				status     = excluded.status,
+				-- A terminal outcome is never erased by a later
+				-- "running": the stage failed, and the next
+				-- attempt starting does not make that go away.
+				status     = CASE
+					WHEN excluded.status IN ('passed', 'failed') THEN excluded.status
+					ELSE run_stage_state.status
+				END,
 				attempts   = COALESCE($5, run_stage_state.attempts),
 				updated_at = excluded.updated_at
 		`,

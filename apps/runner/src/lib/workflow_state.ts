@@ -33,6 +33,18 @@ const READ_TIMEOUT_MS = 5000;
 const READ_ATTEMPTS = 2;
 
 /**
+ * DurableWriteOutcome is the three-way result of a durable write.
+ *
+ * "written" — the receiver has the state.
+ * "failed" — the receiver was asked and did not take the state. The
+ *   store is not holding the run's state, so the caller falls back to
+ *   the status comment.
+ * "unconfigured" — there is no store to write to. Nothing failed, so
+ *   the caller must not demote a store that was never there.
+ */
+export type DurableWriteOutcome = "written" | "failed" | "unconfigured";
+
+/**
  * DurableStageState is the durable state on the wire.
  *
  * The runner's own `State` spells the attempt counts `stageAttempts`
@@ -183,9 +195,9 @@ export async function persistDurableStageState(
   ctx: Ctx,
   deps: Pick<Deps, "fetchImpl" | "log" | "errlog">,
   state: DurableStageState,
-): Promise<boolean> {
+): Promise<DurableWriteOutcome> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) {
-    return false;
+    return "unconfigured";
   }
   const body = JSON.stringify({
     passed: state.passed || [],
@@ -196,13 +208,14 @@ export async function persistDurableStageState(
   });
   // A 202 means the receiver has not persisted the run row yet, so
   // the write did not land. It must not count as a committed write.
-  return postWithRetry(
+  const written = await postWithRetry(
     runUrl(ctx, "stage-state"),
     body,
     ctx.dashboardToken,
     deps,
     "state",
-    { acceptedIsSuccess: false },
+    { requiresCommittedWrite: true },
   );
+  return written ? "written" : "failed";
 }
 
