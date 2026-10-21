@@ -393,7 +393,8 @@ working directory, so the command works from anywhere inside a
 checkout; `--rules-dir` and `BOOP_RULES_DIR` override the search. The
 CLI's matcher is a Go port of the runner's, and the two are pinned
 against each other by
-`apps/runner/src/lib/rules/testdata/resolution.json`, which both test
+`apps/k8s/base/runner-config/skills/boop/rules/_resolution.json`, which
+both test
 suites read.
 
 ## Repository context (BOOP-306)

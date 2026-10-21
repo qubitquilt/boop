@@ -552,9 +552,16 @@ async function defaultExpert(
   // conflict. A chunked pass narrows the layer to the chunk's
   // files, so an expert never carries a checklist for a language its
   // scope does not contain.
-  const ruleBlock = renderRuleBlock(
-    selectRuleBindings(ctx.ruleBindings, shared.chunkPaths),
-  );
+  const scopedRules = selectRuleBindings(ctx.ruleBindings, shared.chunkPaths);
+  if (shared.chunkPaths && shared.chunkPaths.length > 0 && scopedRules.length === 0) {
+    // The scope matched no rule. A path-string mismatch between the
+    // chunk plan and the selection lands here, and it is invisible
+    // otherwise: the pass simply carries no language layer.
+    deps.log?.("rules", "no rule matched this pass's scope", {
+      files: shared.chunkPaths.length,
+    });
+  }
+  const ruleBlock = renderRuleBlock(scopedRules);
   const systemPrompt = [contractBody, skillBody, ruleBlock]
     .filter((part) => part.trim() !== "")
     .join("\n\n---\n\n");

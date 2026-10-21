@@ -18,6 +18,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as realFs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -54,8 +55,7 @@ test("parseRuleFile reads the language, the globs, and the body", () => {
   assert.doesNotMatch(rule.body, /globs:/);
 });
 
-test("parseRuleFile rejects a file that is not a rule", () => {
-  // No language.
+test("parseRuleFile rejects a file that is not a rule", () => {  // No language.
   assert.equal(parseRuleFile("x.md", "---\nglobs: \"*.ts\"\n---\n\nbody"), null);
   // No globs.
   assert.equal(parseRuleFile("x.md", "---\nlanguage: go\n---\n\nbody"), null);
@@ -63,6 +63,21 @@ test("parseRuleFile rejects a file that is not a rule", () => {
   assert.equal(parseRuleFile("x.md", "just a body"), null);
   // Frontmatter but no body.
   assert.equal(parseRuleFile("x.md", "---\nlanguage: go\nglobs: \"*.go\"\n---\n"), null);
+});
+
+test("parseRuleFile keeps a brace glob whole", () => {
+  // The matcher understands `{a,b}`, so a frontmatter that carries
+  // one has to survive the parse. A bare comma split would break it
+  // into two globs that match nothing — and the shared fixture
+  // claims the matcher handles that form.
+  const rule = parseRuleFile(
+    "x.md",
+    '---\nlanguage: typescript\nglobs: "{*.ts,*.tsx}"\n---\n\nbody',
+  );
+  assert.ok(rule);
+  assert.deepEqual(rule.globs, ["{*.ts,*.tsx}"]);
+  // And the whole glob still matches.
+  assert.equal(matchGlobs("a.tsx", rule.globs), "{*.ts,*.tsx}");
 });
 
 test("loadRuleCatalog reads the directory and skips what is not a rule", async () => {
@@ -268,11 +283,23 @@ test("the expert prompt is unchanged when the rule layer is off", async () => {
 
 // The cross-language contract. The runner matches with
 // lib/selection.ts's matchGlobs; the CLI's `boop rules check` matches
-// with the Go port in apps/cli/internal/rules. Both suites read this
-// file, so a change to one matcher that the other does not make fails
-// one of the two suites.
+// with the Go port in apps/cli/internal/rules. Both suites read the
+// same file, so a change to one matcher that the other does not make
+// fails one of the two suites.
+//
+// The fixture sits beside the rules directory both implementations
+// read: it is the contract for the data next to it, not a file that
+// belongs to the runner's production tree.
 const FIXTURE = JSON.parse(
-  readFileSync(fileURLToPath(new URL("./testdata/resolution.json", import.meta.url)), "utf8"),
+  readFileSync(
+    fileURLToPath(
+      new URL(
+        "../../../../k8s/base/runner-config/skills/boop/rules/_resolution.json",
+        import.meta.url,
+      ),
+    ),
+    "utf8",
+  ),
 ) as { cases: Array<{ path: string; globs: string[]; expected: number }> };
 
 test("the matcher answers the shared resolution fixture", () => {
@@ -285,4 +312,53 @@ test("the matcher answers the shared resolution fixture", () => {
       `${c.path} against [${c.globs.join(", ")}]: got ${winner ?? "no match"}, want index ${c.expected}`,
     );
   }
+});
+
+// The rules the repo actually ships. The catalog IS the directory, so
+// a frontmatter drift in a shipped file resolves to zero bindings —
+// and a suite that only ever reads a literal catalog cannot see it.
+const REAL_RULES_DIR = fileURLToPath(
+  new URL("../../../../k8s/base/runner-config/skills/boop/rules", import.meta.url),
+);
+
+test("the shipped rule files load and resolve", async () => {
+  const catalog = await loadRuleCatalog(
+    realFs as unknown as Parameters<typeof loadRuleCatalog>[0],
+    REAL_RULES_DIR,
+  );
+  assert.ok(catalog.files.length > 0, "the rules directory must not be empty");
+  for (const f of catalog.files) {
+    assert.ok(f.language, `${f.source} must name a language`);
+    assert.ok(f.globs.length > 0, `${f.source} must name its globs`);
+    assert.ok(f.body.length > 0, `${f.source} must carry a body`);
+  }
+  // A TypeScript file resolves to the TypeScript rule, and a Go file
+  // to the Go rule.
+  const bindings = resolveRules(catalog, ["src/app.ts", "cmd/main.go"]);
+  assert.deepEqual(
+    bindings.map((b) => b.language).sort(),
+    ["go", "typescript"],
+  );
+});
+
+test("a chunk holding no Go file drops the Go checklist", async () => {
+  const catalog = await loadRuleCatalog(
+    realFs as unknown as Parameters<typeof loadRuleCatalog>[0],
+    REAL_RULES_DIR,
+  );
+  const bindings = resolveRules(catalog, ["src/app.ts", "cmd/main.go"]);
+  const scoped = selectRuleBindings(bindings, ["src/app.ts"]);
+  assert.deepEqual(
+    scoped.map((b) => b.language),
+    ["typescript"],
+    "a pass whose scope holds no Go file must not carry the Go checklist",
+  );
+});
+
+test("a binding with many paths names twelve and counts the rest", () => {
+  const paths = Array.from({ length: 13 }, (_, i) => `src/f${i}.ts`);
+  const block = renderRuleBlock(resolveRules(CATALOG, paths));
+  assert.match(block, /\+1 more/);
+  const named = block.match(/src\/f\d+\.ts/g) ?? [];
+  assert.equal(named.length, 12, "twelve paths are named; the rest are counted");
 });

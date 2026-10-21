@@ -10,7 +10,11 @@ import (
 // matches with lib/selection.ts's matchGlobs, this package is the Go
 // port. Both suites read the same file, so a change to one matcher
 // that the other does not make fails one of the two suites.
-const fixturePath = "../../../runner/src/lib/rules/testdata/resolution.json"
+//
+// The fixture sits beside the rules directory both implementations
+// read: it is the contract for the data next to it, not a file that
+// belongs to the runner's production tree.
+const fixturePath = "../../../k8s/base/runner-config/skills/boop/rules/_resolution.json"
 
 type fixtureCase struct {
 	Path     string   `json:"path"`

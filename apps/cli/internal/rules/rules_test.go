@@ -33,6 +33,50 @@ func TestParseRuleFile(t *testing.T) {
 	}
 }
 
+func TestParseRuleFileKeepsABraceGlobWhole(t *testing.T) {
+	// The matcher understands `{a,b}`, so a frontmatter that carries
+	// one has to survive the parse. A bare comma split would break it
+	// into two globs that match nothing — and the shared fixture
+	// claims the matcher handles that form.
+	rule, ok := rules.ParseRuleFile("x.md", "---\nlanguage: typescript\nglobs: \"{*.ts,*.tsx}\"\n---\n\nbody")
+	if !ok {
+		t.Fatal("the rule file must parse")
+	}
+	if len(rule.Globs) != 1 || rule.Globs[0] != "{*.ts,*.tsx}" {
+		t.Errorf("Globs = %v, want the brace glob whole", rule.Globs)
+	}
+}
+
+// The rules the repo actually ships. The catalog IS the directory, so
+// a frontmatter drift in a shipped file resolves to no binding — and a
+// suite that only ever reads a literal catalog cannot see it.
+const realRulesDir = "../../../k8s/base/runner-config/skills/boop/rules"
+
+func TestTheShippedRuleFilesLoadAndResolve(t *testing.T) {
+	catalog, err := rules.LoadCatalog(realRulesDir)
+	if err != nil {
+		t.Fatalf("LoadCatalog: %v", err)
+	}
+	if len(catalog.Files) == 0 {
+		t.Fatal("the rules directory must not be empty")
+	}
+	for _, f := range catalog.Files {
+		if f.Language == "" {
+			t.Errorf("%s must name a language", f.Source)
+		}
+		if len(f.Globs) == 0 {
+			t.Errorf("%s must name its globs", f.Source)
+		}
+		if f.Body == "" {
+			t.Errorf("%s must carry a body", f.Source)
+		}
+	}
+	rule, ok := catalog.Resolve("src/app.ts")
+	if !ok || rule.Language != "typescript" {
+		t.Errorf("Resolve(src/app.ts) = %+v, want the typescript rule", rule)
+	}
+}
+
 func TestParseRuleFileRejectsAFileThatIsNotARule(t *testing.T) {
 	cases := map[string]string{
 		"no language":    "---\nglobs: \"*.ts\"\n---\n\nbody",

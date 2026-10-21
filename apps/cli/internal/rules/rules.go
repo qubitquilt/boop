@@ -78,17 +78,44 @@ func parseFrontmatter(raw string) (map[string]string, string) {
 	return data, raw[m[1]:]
 }
 
+// splitGlobs splits the frontmatter's comma-separated globs.
+//
+// The split is brace-aware: a comma inside `{a,b}` belongs to the
+// alternation, not to the list. The matcher understands braces, so a
+// frontmatter that carried one has to survive the parse whole — a
+// bare split would break it into two globs that match nothing.
+func splitGlobs(raw string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, raw[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, raw[start:])
+	globs := make([]string, 0, len(out))
+	for _, g := range out {
+		if g = strings.TrimSpace(g); g != "" {
+			globs = append(globs, g)
+		}
+	}
+	return globs
+}
+
 // ParseRuleFile reads one rule file. It reports false for a file
 // that is not a rule: no language, no globs, or no body.
 func ParseRuleFile(source, raw string) (RuleFile, bool) {
 	data, body := parseFrontmatter(raw)
 	language := strings.TrimSpace(data["language"])
-	var globs []string
-	for _, g := range strings.Split(data["globs"], ",") {
-		if g = strings.TrimSpace(g); g != "" {
-			globs = append(globs, g)
-		}
-	}
+	globs := splitGlobs(data["globs"])
 	body = strings.TrimSpace(body)
 	if language == "" || len(globs) == 0 || body == "" {
 		return RuleFile{}, false

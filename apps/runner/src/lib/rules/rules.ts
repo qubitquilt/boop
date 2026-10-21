@@ -27,7 +27,7 @@
 // The CLI's `boop rules check` resolves the same catalog from the
 // same directory, so the two agree by construction as long as the
 // matcher agrees. The matcher's agreement is pinned by
-// testdata/resolution.json, which both suites read.
+// rules/_resolution.json, which both suites read.
 
 import path from "node:path";
 import { matchGlobs } from "../selection.ts";
@@ -76,6 +76,31 @@ export type RuleBinding = {
 };
 
 /**
+ * splitGlobs splits the frontmatter's comma-separated globs.
+ *
+ * The split is brace-aware: a comma inside `{a,b}` belongs to the
+ * alternation, not to the list. The matcher understands braces, so a
+ * frontmatter that carried one has to survive the parse whole — a
+ * bare split would break it into two globs that match nothing.
+ */
+function splitGlobs(raw: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === "{") depth++;
+    else if (c === "}") depth--;
+    else if (c === "," && depth === 0) {
+      out.push(raw.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(raw.slice(start));
+  return out.map((g) => g.trim()).filter(Boolean);
+}
+
+/**
  * parseRuleFile reads one rule file.
  *
  * Returns null when the file is not a rule: no language, no globs,
@@ -85,10 +110,7 @@ export type RuleBinding = {
 export function parseRuleFile(source: string, raw: string): RuleFile | null {
   const { data, body } = parseFrontmatter(raw);
   const language = (data.language || "").trim();
-  const globs = (data.globs || "")
-    .split(",")
-    .map((g) => g.trim())
-    .filter(Boolean);
+  const globs = splitGlobs(data.globs || "");
   if (!language || globs.length === 0) return null;
   const text = body.trim();
   if (!text) return null;

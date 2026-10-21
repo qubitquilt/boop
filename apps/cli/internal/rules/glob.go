@@ -7,7 +7,7 @@
 // resolution the runner actually performs.
 //
 // The two implementations are pinned against each other by a shared
-// fixture: apps/runner/src/lib/rules/testdata/resolution.json. Both
+// fixture: the rules directory's _resolution.json. Both
 // test suites read it, so a change to one matcher that the other does
 // not make fails one of the two suites.
 package rules
