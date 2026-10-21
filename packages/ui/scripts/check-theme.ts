@@ -253,9 +253,9 @@ const scan = scanTokens(repoRoot);
 // check has to fail here rather than report a clean tree it never
 // looked at.
 //
-// The legacy count below reads the same scan, so it only runs on a
-// complete one: on a partial tree it would blame the token source for
-// names the missing root reads. One cause, one diagnosis.
+// The alias-table check below reads the same scan, so it only runs on
+// a complete one: on a partial tree it would blame the token source
+// for names the missing root reads. One cause, one diagnosis.
 if (!scan.complete) {
   for (const scanRoot of scan.missingRoots) {
     fail(

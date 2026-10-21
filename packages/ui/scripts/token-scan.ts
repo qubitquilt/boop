@@ -10,7 +10,7 @@
  *
  * The scan is the shared half of two guards:
  *
- *   - `scripts/check-theme.ts` — the legacy alias count.
+ *   - `scripts/check-theme.ts` — the alias-table check.
  *   - `src/tokens.test.ts` — the declared-read contract.
  *
  * It is a build-time module. Nothing in the app imports it.
@@ -75,7 +75,7 @@ export type TokenScan =
       /** The scan missed a root, so its reads are a partial truth. */
       complete: false;
       /** The roots the scan looked for and did not find. */
-      missingRoots: string[];
+      missingRoots: ScanRoot[];
     };
 
 /** Every file under a directory, skipping the build and install trees. */
@@ -152,7 +152,7 @@ export function fontVariableNames(repoRoot: string): Set<string> {
  */
 export function scanTokens(repoRoot: string): TokenScan {
   const reads = new Map<string, string[]>();
-  const missingRoots: string[] = [];
+  const missingRoots: ScanRoot[] = [];
 
   for (const root of SCAN_ROOTS) {
     if (!existsSync(join(repoRoot, root))) {
