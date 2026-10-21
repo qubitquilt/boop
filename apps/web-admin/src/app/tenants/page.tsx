@@ -35,14 +35,12 @@ export default async function TenantsPage() {
             subtitle="All workspaces on this platform"
           />
         }
-        padding={0}
       >
         {error ? (
           <p
             style={{
               color: "var(--boop-blocking)",
               fontSize: "var(--boop-font-size-sm)",
-              padding: "var(--boop-spacing-lg)",
             }}
           >
             Failed to load tenants: {error}

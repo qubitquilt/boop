@@ -33,7 +33,6 @@ export function RunsTab({ tenantId }: { tenantId: string }) {
           subtitle="The tenant's review jobs"
         />
       }
-      padding={0}
     >
       <DataTable<Run>
         columns={[

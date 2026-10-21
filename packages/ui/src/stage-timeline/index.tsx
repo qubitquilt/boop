@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { fmtDuration } from "../lib/duration";
+
 /**
  * The stage timeline: the one rendering of a run's stages that both
  * consoles use.
@@ -95,14 +97,6 @@ export type StageTimelineProps = {
 const LABEL_W = 150;
 const STATUS_W = 96;
 
-function fmtDuration(ms: number): string {
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  return `${m}m ${Math.round(s - m * 60)}s`;
-}
-
 function stageMs(stage: StageTimelineStage): number | null {
   if (typeof stage.duration_ms === "number") return stage.duration_ms;
   const start = Date.parse(stage.started_at);
@@ -130,6 +124,27 @@ export function stageStatusLabel(stage: StageTimelineStage): string {
       // runner may never have started it.
       return "unknown";
   }
+}
+
+/**
+ * The stage's state, derived once from the end stamp and the status
+ * the runner reported.
+ *
+ * The bar, the label, and the tooltip all read this, so a row cannot
+ * say "passed" beside a hatched "open" bar: the three used to derive
+ * it three ways, and a stage the runner reported as passed but that
+ * nothing stamped an end for landed in the middle.
+ */
+export type StageState = "open" | "unknown" | "closed";
+
+export function stageState(stage: StageTimelineStage): StageState {
+  if (stage.ended_at) return "closed";
+  // The runner reported a terminal outcome but nothing stamped the
+  // end. The outcome is the truth, so the bar is solid.
+  if (stage.status === "passed" || stage.status === "failed") return "closed";
+  // The runner never told us how the stage ended.
+  if (stage.status === "unknown") return "unknown";
+  return "open";
 }
 
 function statusColor(status: string): string {
@@ -207,7 +222,19 @@ export function StageTimeline({
   // A run that has not ended is scaled to now, so the stage in
   // flight has a bar instead of an empty column.
   const runEnd = endedAt ? Date.parse(endedAt) : Date.now();
-  const span = Number.isNaN(runEnd) || Number.isNaN(runStart) ? 0 : runEnd - runStart;
+
+  // The scale. The axis spans the run *and* every stage, so a stage
+  // that starts outside the run's own stamps still has a bar, and the
+  // floor keeps a run whose stamps land in the same millisecond from
+  // collapsing the axis: without it the ticks all read "0ms" and
+  // every bar is zero-width.
+  const stageStarts = stages
+    .map((s) => Date.parse(s.started_at))
+    .filter((n) => !Number.isNaN(n));
+  const anchors = [runStart, ...stageStarts].filter((n) => !Number.isNaN(n));
+  const t0 = anchors.length ? Math.min(...anchors) : 0;
+  const t1 = Math.max(Number.isNaN(runEnd) ? t0 : runEnd, t0);
+  const span = Math.max(1, t1 - t0);
 
   // The axis: elapsed-time ticks on the same origin the bars use, so
   // the reader can size a stage without arithmetic. It shares the
@@ -215,7 +242,7 @@ export function StageTimeline({
   // measures.
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({
     f,
-    label: fmtDuration(Math.max(0, Math.round(span * f))),
+    label: fmtDuration(Math.round(span * f)),
   }));
 
   return (
@@ -253,25 +280,27 @@ export function StageTimeline({
       </div>
       {stages.map((stage) => {
         const status = stageStatusLabel(stage);
+        const state = stageState(stage);
         const ms = stageMs(stage);
         const start = Date.parse(stage.started_at);
-        const left = span > 0 && !Number.isNaN(start) ? (start - runStart) / span : 0;
-        // A stage that has not ended is still open — the bar is
-        // hatched, and the bar's tooltip says "open".
-        const open = !stage.ended_at;
+        const left = Number.isNaN(start) ? 0 : (start - t0) / span;
         // A stage that has not ended has no duration yet, but it has
-        // a width: the time from its start to the run's end, which
-        // for a run that is still open is now. Without this the
+        // a width: the time from its start to the end of the axis,
+        // which for a run that is still open is now. Without this the
         // stage in flight drew a zero-width bar, which is the empty
         // column the scale was supposed to remove.
-        const stageEnd = stage.ended_at ? Date.parse(stage.ended_at) : runEnd;
+        const stageEnd = stage.ended_at ? Date.parse(stage.ended_at) : t1;
         const elapsed =
           Number.isNaN(start) || Number.isNaN(stageEnd) ? null : Math.max(0, stageEnd - start);
-        const width = span > 0 && elapsed !== null ? elapsed / span : 0;
+        const width = elapsed !== null ? elapsed / span : 0;
         // The receiver's stamped duration is the truth for a stage
         // that ended; the elapsed time is the truth for one that has
         // not.
         const duration = ms ?? elapsed;
+        // The tooltip reads the same state the bar does, so a closed
+        // stage never says "open".
+        const tooltip =
+          state === "open" ? "open" : duration !== null ? fmtDuration(duration) : status;
         const stageArtifacts = artifactsFor(stage, artifacts);
         const stageTelemetry = telemetryFor(stage, telemetry);
         const cost = stageTelemetry.reduce((sum, row) => sum + (row.cost_usd || 0), 0);
@@ -323,21 +352,22 @@ export function StageTimeline({
               ))}
               <div
                 data-testid={`stage-bar-${stage.stage}`}
-                title={`${stage.stage} · ${open ? "open" : duration === null ? "unknown" : fmtDuration(duration)}`}
+                title={`${stage.stage} · ${tooltip}`}
                 style={{
                   position: "absolute",
                   left: `${Math.max(0, Math.min(1, left)) * 100}%`,
                   width: `${Math.max(0, Math.min(1, width)) * 100}%`,
                   height: "100%",
-                  // A stage that has not ended is hatched: with a
-                  // stale heartbeat that hatch is the stuck signal.
-                  background: open
-                    ? "repeating-linear-gradient(45deg, var(--boop-border), var(--boop-border) 4px, transparent 4px, transparent 8px)"
-                    : statusColor(status),
+                  // An open stage is hatched: with a stale heartbeat
+                  // that hatch is the stuck signal.
+                  background:
+                    state === "open"
+                      ? "repeating-linear-gradient(45deg, var(--boop-border), var(--boop-border) 4px, transparent 4px, transparent 8px)"
+                      : statusColor(status),
                   // A closed bar fades with its share of the run, so
                   // the dominant stage reads at a glance.
-                  opacity: open ? 1 : 0.35 + Math.min(0.65, width),
-                  border: open ? "1px solid var(--boop-border)" : undefined,
+                  opacity: state === "open" ? 1 : 0.35 + Math.min(0.65, width),
+                  border: state === "open" ? "1px solid var(--boop-border)" : undefined,
                 }}
               />
             </div>

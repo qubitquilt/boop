@@ -348,7 +348,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
               <span>
                 <strong>{s.display_name}</strong>{" "}
                 {s.tier_min !== "solo" ? (
-                  <span style={{ ...muted, border: "1px solid var(--boop-border)", borderRadius: 999, padding: "0 0.4rem" }}>
+                  <span style={{ ...muted, border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius-sm)", padding: "0 0.4rem" }}>
                     {s.tier_min}+
                   </span>
                 ) : null}

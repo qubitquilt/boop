@@ -242,24 +242,38 @@ export const aliases = {
  */
 export const tokens = {
   /* ── Radius ───────────────────────────────────────────────── */
-  /* The shadcn `--radius` root is 4px and the scale derives from it:
-   * sm = radius - 4, md = radius - 2, lg = radius, xl = radius + 4.
-   * The `--boop-radius-*` names are the same scale under the names the
-   * components already read.
+  /* One root, one scale. Every corner in the apps derives from it:
+   * the shadcn steps (sm = root - 4, md = root - 2, lg = root,
+   * xl = root + 4) and the `--boop-radius-*` names the apps read.
+   *
+   * The two sets use the same suffix for the same value, so a
+   * component can pick either and get the same corner: `rounded-sm`
+   * and `var(--boop-radius-sm)` are both 0px, `rounded-md` and
+   * `var(--boop-radius-md)` are both 2px, and `rounded-lg` is the
+   * root. `--boop-radius` is the root under its own name, so it and
+   * `--boop-radius-lg` are the same corner.
    *
    * The root moved down from 14px because the corners were reading as
    * soft, and the soft corners were what made the padding around them
-   * look accidental: a 4px corner exposes a 4px gap. Nothing is round
-   * any more — not the pills, not the badges, not the avatars. The
-   * only round things left are the marketing site's own CTA buttons,
-   * which the landing spec calls for and which live in the site's CSS
-   * rather than in this scale. */
-  "--boop-radius-xs": "0px",
-  "--boop-radius-sm": "2px",
+   * look accidental: a 4px corner exposes a 4px gap. No *corner* in the
+   * consoles is round any more — not the pills, not the badges, not
+   * the avatars. A circle that is a circle — the donut chart, the
+   * language dot — is a shape, not a corner, and keeps its radius.
+   * The only round things left are the marketing site's own CTA
+   * buttons, which the landing spec calls for and which live in the
+   * site's CSS rather than in this scale. */
+  "--boop-radius-sm": "0px",
+  "--boop-radius-md": "2px",
   "--boop-radius": "4px",
-  "--boop-radius-md": "6px",
-  "--boop-radius-lg": "8px",
+  "--boop-radius-lg": "4px",
   "--radius": "0.25rem",
+
+  /* ── The card's body inset ────────────────────────────────── */
+  /* How far a card's content sits from the card's border. The
+   * Surface pads its body by it, a table that breaks out of that
+   * padding carries it on its own rows, and the two are the same
+   * number by construction — one owner, three readers. */
+  "--boop-surface-inset": "16px",
 
   /* ── Spacing (4px base) ───────────────────────────────────── */
   "--boop-spacing-xs": "4px",

@@ -130,14 +130,13 @@ export function ArtifactsTab({
             subtitle="Downloads mint a presigned URL at click time and save the file directly"
           />
         }
-        padding={0}
       >
         <div
           style={{
             display: "flex",
             gap: "var(--boop-spacing-sm)",
             justifyContent: "flex-end",
-            padding: "var(--boop-spacing-sm) var(--boop-spacing-lg)",
+            marginBottom: "var(--boop-spacing-sm)",
           }}
         >
           <Button

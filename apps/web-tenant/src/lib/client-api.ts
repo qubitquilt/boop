@@ -1,5 +1,6 @@
 import { TenantApiClient } from "@boop/api-client/tenant";
 import { BoopApiError } from "@boop/api-client";
+import { fmtDuration } from "@boop/ui/lib/duration";
 
 /**
  * The browser-side API handle. Empty base URL = relative
@@ -13,17 +14,12 @@ export function tenantApi(): TenantApiClient {
 
 export { BoopApiError };
 
+/** fmtDuration renders a millisecond span compactly. */
+export { fmtDuration };
+
 /** fmtUSD renders a dollar figure for cards + tables. */
 export function fmtUSD(v: number): string {
   return `$${v.toFixed(2)}`;
-}
-
-/** fmtDuration renders a millisecond span compactly. */
-export function fmtDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 }
 
 /**

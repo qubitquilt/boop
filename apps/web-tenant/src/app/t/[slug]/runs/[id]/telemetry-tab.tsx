@@ -159,7 +159,6 @@ export function TelemetryTab({ telemetry }: { telemetry: TenantRunTelemetry }) {
             subtitle="Per-lens model usage"
           />
         }
-        padding={0}
       >
         <DataTable<typeof telemetry.lenses[number]>
           columns={[

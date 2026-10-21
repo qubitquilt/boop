@@ -1,6 +1,6 @@
 "use client";
 
-import { KpiCard, Surface, SurfaceHeaderTitle, RunStatusBadge } from "@boop/ui";
+import { Bleed, KpiCard, Surface, SurfaceHeaderTitle, RunStatusBadge } from "@boop/ui";
 import Link from "next/link";
 import type {
   TenantKpi,
@@ -73,14 +73,13 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
             subtitle="The last 8 review jobs"
           />
         }
-        padding={0}
       >
+        <Bleed>
         {runs.error ? (
           <p
             style={{
               color: "var(--boop-blocking)",
               fontSize: "var(--boop-font-size-sm)",
-              padding: "var(--boop-spacing-lg)",
             }}
           >
             {runs.error}
@@ -101,7 +100,7 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
                   gridTemplateColumns: "90px 1fr 110px",
                   alignItems: "center",
                   gap: "var(--boop-spacing-md)",
-                  padding: "10px 16px",
+                  padding: "10px var(--boop-surface-inset)",
                   borderBottom: "1px solid var(--boop-border-soft)",
                   fontSize: "var(--boop-font-size-sm)",
                   color: "var(--boop-fg-soft)",
@@ -171,6 +170,7 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
             ) : null}
           </div>
         ) : null}
+        </Bleed>
       </Surface>
     </div>
   );

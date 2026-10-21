@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
-import { Button, Input, PageContainer, PrStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, Button, Input, PageContainer, PrStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type {
   PRsResponse,
   TrackedPRReviewStatus,
@@ -238,16 +238,16 @@ export default function TenantPRsPage(props: {
             }
           />
         }
-        padding={0}
       >
         {/* Header + rows scroll as one unit — see runs/audit. */}
+        <Bleed>
         <div data-boop-scroll-x style={{ minWidth: 0 }}>
         <div
           style={{
             display: "grid",
             gridTemplateColumns: PRS_GRID,
             gap: "var(--boop-spacing-md)",
-            padding: "10px 16px",
+            padding: "10px var(--boop-surface-inset)",
             color: "var(--boop-fg-muted)",
             fontSize: "var(--boop-font-size-2xs)",
             textTransform: "uppercase",
@@ -273,7 +273,7 @@ export default function TenantPRsPage(props: {
                   gridTemplateColumns: PRS_GRID,
                   alignItems: "center",
                   gap: "var(--boop-spacing-md)",
-                  padding: "10px 16px",
+                  padding: "10px var(--boop-surface-inset)",
                   borderBottom: "1px solid var(--boop-border-soft)",
                   fontSize: "var(--boop-font-size-sm)",
                   color: "var(--boop-fg-soft)",
@@ -358,6 +358,7 @@ export default function TenantPRsPage(props: {
           ) : null}
           </div>
         </div>
+        </Bleed>
       </Surface>
 
       <div

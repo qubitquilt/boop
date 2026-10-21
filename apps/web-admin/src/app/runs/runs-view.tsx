@@ -79,7 +79,6 @@ export function RunsView({ runs, tenants, limit, filters, error }: RunsViewProps
               subtitle="Click a row to inspect it."
             />
           }
-          padding={0}
         >
           <RunsTable
             runs={runs}

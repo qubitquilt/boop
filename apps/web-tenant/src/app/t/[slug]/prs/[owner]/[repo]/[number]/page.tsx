@@ -88,7 +88,7 @@ export default async function PRDetailPage(props: {
               color: "var(--boop-fg-faint)",
               fontSize: "var(--boop-font-size-2xs)",
               border: "1px dashed var(--boop-border-strong)",
-              borderRadius: 999,
+              borderRadius: "var(--boop-radius-sm)",
               padding: "2px 10px",
             }}
           >
@@ -137,7 +137,7 @@ export default async function PRDetailPage(props: {
                 key={l}
                 style={{
                   border: "1px solid var(--boop-border-strong)",
-                  borderRadius: 999,
+                  borderRadius: "var(--boop-radius-sm)",
                   padding: "1px 8px",
                   fontSize: "var(--boop-font-size-2xs)",
                   color: "var(--boop-fg-soft)",

@@ -1,6 +1,7 @@
 "use client";
 
 import { DataTable, RunStatusBadge } from "@boop/ui";
+import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
 import { useNow } from "../../lib/use-now";
@@ -17,12 +18,6 @@ import { useNow } from "../../lib/use-now";
 
 type Run = AdminRunsResponse["runs"][number];
 
-function fmtDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
-}
 
 function runningAge(startedAt: string, now: number | null): string {
   const started = new Date(startedAt).getTime();

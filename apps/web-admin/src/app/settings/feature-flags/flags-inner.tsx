@@ -180,7 +180,6 @@ function FlagsInner() {
             subtitle="A flag reaches a run when enabled AND the run's bucketed user hash is below the rollout percentage. A repo-scoped row overrides the tenant-wide row for that repo. The resolved set rides the Job's BOOP_FEATURE_FLAGS_JSON env var."
           />
         }
-        padding={0}
       >
         <div
           style={{
@@ -188,7 +187,6 @@ function FlagsInner() {
             flexWrap: "wrap",
             gap: "var(--boop-spacing-sm)",
             alignItems: "flex-end",
-            padding: "var(--boop-spacing-lg) var(--boop-spacing-lg) 0",
             marginBottom: "var(--boop-spacing-lg)",
           }}
         >
@@ -240,12 +238,12 @@ function FlagsInner() {
         </div>
 
         {notice ? (
-          <p style={{ color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-sm)", margin: "0 0 var(--boop-spacing-sm)", padding: "0 var(--boop-spacing-lg)" }}>
+          <p style={{ color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-sm)", margin: "0 0 var(--boop-spacing-sm)" }}>
             {notice}
           </p>
         ) : null}
         {err ? (
-          <p style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-sm)", margin: "0 0 var(--boop-spacing-sm)", padding: "0 var(--boop-spacing-lg)" }}>
+          <p style={{ color: "var(--boop-blocking)", fontSize: "var(--boop-font-size-sm)", margin: "0 0 var(--boop-spacing-sm)" }}>
             ⚠ {err}
           </p>
         ) : null}

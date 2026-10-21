@@ -420,23 +420,32 @@ Rules:
   [README.md design principle 5](./README.md#design-principles).
   Page containers read the token — never a hardcoded padding.
 - **Radius:** the shadcn `--radius` root is `0.25rem` (4px), and the
-  scale derives from it — `--radius` for cards and modals, `calc(var(--radius) - 2px)`
-  for buttons, inputs, and badges, `calc(var(--radius) - 4px)` for small
-  chips. **A component never hardcodes a radius.** A hardcoded
-  `border-radius` breaks the scale the moment `--radius` moves.
-  Nothing in the consoles is round: the pills, the badges, the
+  scale derives from it — `calc(var(--radius) - 4px)` for chips,
+  `calc(var(--radius) - 2px)` for buttons, inputs, and badges, and
+  the root for cards and modals. The `--boop-radius-*` names the apps
+  read are those same steps under the names the components already
+  used: `rounded-sm` and `var(--boop-radius-sm)` are the same
+  corner, `rounded-md` and `var(--boop-radius-md)` are the same
+  corner, and `var(--boop-radius)` is the root. **A component never
+  hardcodes a radius.** A hardcoded `border-radius` breaks the scale
+  the moment `--radius` moves.
+  No _corner_ in the consoles is round: the pills, the badges, the
   toggles, and the avatars are all squared off, because a soft corner
   on a dense panel reads as a rounded rectangle and hides how much
-  padding is around the content. The marketing site keeps its pill
-  call-to-action buttons — the landing spec calls for them, and they
-  are the site's own CSS rather than this scale.
-- **Padding inside a card:** the card body is padded by the spacing
-  token (16px), and the header bar is a flex row with 16px of
-  horizontal and 12px of vertical padding. A table inside a card is
-  full-bleed: the card is the only frame, and the rows carry their
-  own 16px inset so the text lines up with the header above it.
-  **One rule, both consoles** — a table is never inset inside a
-  second frame.
+  padding is around the content. A circle that is a circle — the
+  donut chart, the language dot — is a shape, not a corner, and keeps
+  its radius. The marketing site keeps its pill call-to-action
+  buttons: the landing spec calls for them, and they are the site's
+  own CSS rather than this scale.
+  `--boop-radius-pill` is gone: nothing is a pill any more, and a
+  token that promised a round corner would only invite one back.
+- **Padding inside a card:** the card body is padded by
+  `--boop-surface-inset` (16px), and the header bar is a flex row
+  with 16px of horizontal and 12px of vertical padding. A table
+  inside a card is full-bleed: the card is the only frame, and the
+  rows carry their own inset so the text lines up with the header
+  above it. **One rule, both consoles** — a table is never inset
+  inside a second frame, and the inset has one owner: the token.
 - **Elevation:** one level only — `0 1px 2px rgba(0,0,0,0.24),
 0 4px 16px rgba(0,0,0,0.32)` on cards and popovers in dark, and
   `0 1px 2px rgba(16,12,40,0.06), 0 4px 16px rgba(16,12,40,0.08)` in

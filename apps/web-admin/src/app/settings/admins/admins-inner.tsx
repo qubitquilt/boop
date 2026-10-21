@@ -83,7 +83,6 @@ function AdminsInner() {
             subtitle="Not used for sign-in — GitHub org ownership decides access"
           />
         }
-        padding={0}
       >
         <DataTable<PlatformAdmin>
           columns={[

@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { BoopMascot, RunStatusBadge, Surface } from "@boop/ui";
+import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
 
 /**
@@ -20,12 +21,6 @@ export type RunInspectorProps = {
   run: Run | null;
 };
 
-function fmtDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
-}
 
 function runDurationMs(run: Run): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;

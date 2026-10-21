@@ -153,7 +153,6 @@ export default function ReposSettingsPage(props: {
             subtitle={`${repos.length} onboarded`}
           />
         }
-        padding={0}
       >
         <DataTable<TenantRepo>
           columns={[

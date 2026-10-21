@@ -34,7 +34,6 @@ export function ReposTab({ tenantId }: { tenantId: string }) {
           subtitle="Repos this tenant has onboarded"
         />
       }
-      padding={0}
     >
       <DataTable<Repo>
         columns={[

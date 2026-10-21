@@ -24,10 +24,10 @@ import {
  * title, and the actions dropped to a second line underneath instead
  * of beside it.
  *
- * The body is padded by `--boop-spacing-lg` (16px). A surface that
- * holds a table passes `padding={0}`: the table runs full-bleed, the
- * card is the only frame around it, and the rows carry their own 16px
- * inset so the text still lines up with the header above it.
+ * The body is padded by `--boop-surface-inset` (16px). A table
+ * inside the card breaks out of that padding with `Bleed` and
+ * carries the inset on its own rows, so the card is the only frame
+ * around the data and the table's left edge is the header's.
  */
 export type SurfaceProps = {
   children: ReactNode;
@@ -35,7 +35,7 @@ export type SurfaceProps = {
   header?: ReactNode;
   /** Right-side actions. */
   actions?: ReactNode;
-  /** Pad the body. Default: the spacing token. `0` for a full-bleed table. */
+  /** Pad the body. Default: the surface inset. */
   padding?: number | string;
   /** Override the wrapper style. */
   style?: CSSProperties;
@@ -72,7 +72,7 @@ export function Surface({
         className="min-w-0"
         style={
           padding === undefined
-            ? { padding: "var(--boop-spacing-lg)" }
+            ? { padding: "var(--boop-surface-inset)" }
             : { padding }
         }
       >

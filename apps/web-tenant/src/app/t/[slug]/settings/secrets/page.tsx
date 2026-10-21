@@ -98,7 +98,7 @@ export default function SecretsSettingsPage(props: { params: Promise<{ slug: str
           then replace here.
         </p>
         <button
-          style={{ ...{ padding: "0.3rem 0.6rem", border: "1px solid var(--boop-border)", borderRadius: 4, background: "var(--boop-bg)", color: "var(--boop-fg)", cursor: "pointer", width: "fit-content" } }}
+          style={{ ...{ padding: "0.3rem 0.6rem", border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", background: "var(--boop-bg)", color: "var(--boop-fg)", cursor: "pointer", width: "fit-content" } }}
           onClick={() => {
             const suggestion = randomKeySuggestion();
             void navigator.clipboard?.writeText(suggestion);

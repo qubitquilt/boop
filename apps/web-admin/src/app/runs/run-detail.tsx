@@ -10,8 +10,13 @@ import {
 import type { AdminRunWithDiagnostics, components } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
 import type { CostRow } from "@boop/ui";
+import { fmtDuration } from "@boop/ui/lib/duration";
 import type { ReactNode } from "react";
 import { useNow } from "../../lib/use-now";
+
+// The run detail's own re-export: the live wrapper formats the
+// same durations this panel does.
+export { fmtDuration };
 
 // The run-detail presentational pieces. BOOP-133 defined the
 // static snapshot, BOOP-139 made it live, BOOP-142/143 added the
@@ -20,12 +25,6 @@ import { useNow } from "../../lib/use-now";
 
 type LensTelemetryRow = components["schemas"]["LensTelemetryRow"];
 
-export function fmtDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
-}
 
 // runDurationMs prefers the stamped duration_ms and falls back to
 // ended_at - started_at. A run finalised before the receiver stamped

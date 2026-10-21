@@ -37,7 +37,6 @@ export default async function BillingPage() {
             }
           />
         }
-        padding={0}
       >
         <BillingTable rows={data?.tenants ?? []} />
       </Surface>

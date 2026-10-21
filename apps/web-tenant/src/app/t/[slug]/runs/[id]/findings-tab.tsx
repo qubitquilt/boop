@@ -41,7 +41,6 @@ export function FindingsTab({
           subtitle={`${findings.length} findings · ${findings.filter((f) => f.posted).length} posted`}
         />
       }
-      padding={0}
     >
       <DataTable<FindingRow>
         columns={[

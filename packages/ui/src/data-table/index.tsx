@@ -7,14 +7,15 @@
 // cost-shaped, so they share this instead of bending
 // CostTable (which stays for the run-level cost reports).
 //
-// The table is full-bleed inside the card that holds it: the
-// Surface is the only frame around it, and the rows carry the 16px
-// inset themselves. A surface that renders one of these passes
-// `padding={0}` to its Surface — see the Surface doc comment.
+// The table is full-bleed inside the card that holds it: the card is
+// the only frame around it, and the rows carry the surface inset
+// themselves. `Bleed` cancels the Surface's own padding, so a caller
+// does not have to remember to switch the Surface's padding off.
 
 import { useMemo, useState } from "react";
 import { toCsvMatrix, downloadCsvFile } from "../csv";
 import { Tag, TagFilter } from "../tag";
+import { Bleed } from "../bleed";
 import { cn } from "../lib/utils";
 import {
   Table,
@@ -163,17 +164,18 @@ export function DataTable<T>({
 
   // The cell classes. `numeric` right-aligns so the digits line up
   // under the header — the mono font in the cells does the rest.
-  // The 16px inset is the card's own padding: the table runs
-  // full-bleed inside the Surface, so the cells are what carries the
-  // horizontal inset, and they carry the same 16px the header does.
-  const cell = "px-4 py-2.5 text-left text-[length:var(--boop-font-size)] text-muted-foreground";
+  // The inset is the card's own: the table breaks out of the
+  // Surface's padding and carries the inset itself, so the text
+  // lines up with the header above it and the card is the only
+  // frame around the data.
+  const cell = "px-inset py-2.5 text-left text-[length:var(--boop-font-size)] text-muted-foreground";
   const numericCell =
-    "px-4 py-2.5 text-right text-[length:var(--boop-font-size)] text-muted-foreground";
+    "px-inset py-2.5 text-right text-[length:var(--boop-font-size)] text-muted-foreground";
   const head =
-    "h-10 px-4 text-[length:var(--boop-font-size-2xs)] font-medium uppercase tracking-[0.07em] text-muted-foreground";
+    "h-10 px-inset text-[length:var(--boop-font-size-2xs)] font-medium uppercase tracking-[0.07em] text-muted-foreground";
 
   return (
-    <div>
+    <Bleed>
       {filterColumns.map((col) => {
         const counts: Record<string, number> = {};
         for (const row of rows) {
@@ -198,7 +200,7 @@ export function DataTable<T>({
           return (
             <div
               key={col.key}
-              className="mb-2 flex flex-wrap items-center gap-2 px-4"
+              className="mb-2 flex flex-wrap items-center gap-2 px-inset"
             >
               {label}
               <Tag value={values[0] ?? ""} count={counts[values[0]]} />
@@ -206,7 +208,7 @@ export function DataTable<T>({
           );
         }
         return (
-          <div key={col.key} className="mb-2 flex flex-wrap items-center gap-2 px-4">
+          <div key={col.key} className="mb-2 flex flex-wrap items-center gap-2 px-inset">
             {label}
             <TagFilter
               values={values}
@@ -218,10 +220,10 @@ export function DataTable<T>({
         );
       })}
       {/* The export button is the table's toolbar: inside the card's
-          frame, on the table's own 16px inset, above the header row
-          it belongs to. It used to float outside the table's border,
+          frame, on the table's own inset, above the header row it
+          belongs to. It used to float outside the table's border,
           hard against the card's edge. */}
-      <div className="flex justify-end px-4 py-2">
+      <div className="flex justify-end px-inset py-2">
         <button
           type="button"
           onClick={exportCsv}
@@ -275,7 +277,7 @@ export function DataTable<T>({
               <TableRow>
                 <TableCell
                   colSpan={tableColumns.length}
-                  className="px-4 py-5 text-center text-text-faint"
+                  className="px-inset py-5 text-center text-text-faint"
                 >
                   {emptyLabel}
                 </TableCell>
@@ -285,7 +287,7 @@ export function DataTable<T>({
         </Table>
       </div>
       {pages > 1 ? (
-        <div className="mt-2 flex items-center gap-2 px-4 text-[length:var(--boop-font-size-xs)] text-muted-foreground">
+        <div className="mt-2 flex items-center gap-2 px-inset text-[length:var(--boop-font-size-xs)] text-muted-foreground">
           <button
             type="button"
             disabled={current === 0}
@@ -307,6 +309,6 @@ export function DataTable<T>({
           </button>
         </div>
       ) : null}
-    </div>
+    </Bleed>
   );
 }

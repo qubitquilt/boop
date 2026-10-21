@@ -220,7 +220,6 @@ function RetroInner() {
               }
             />
           }
-          padding={0}
         >
           {!populationOK && (
             <p style={{ margin: "0 0 var(--boop-spacing-sm)", color: "var(--boop-fg-soft)", padding: "0 var(--boop-spacing-lg)" }}>
@@ -267,7 +266,6 @@ function RetroInner() {
               subtitle="The rollup, most frequent first. Click a signature to narrow the Runs tab. A theme is evidence to read, never a decision to apply — see the runbook's decision checklist."
             />
           }
-          padding={0}
         >
           <DataTable<Theme>
             columns={[
@@ -327,7 +325,6 @@ function RetroInner() {
               subtitle="Where the retrospective's own reliability shows up. A stratum with zero runs is either structurally empty (nothing is failing) or misconfigured — check the loop before concluding the former."
             />
           }
-          padding={0}
         >
           <DataTable<StratumHealthRow>
             columns={[

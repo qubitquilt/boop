@@ -32,7 +32,6 @@ export function MembersTab({ tenantId }: { tenantId: string }) {
           subtitle="Tenant members on this workspace"
         />
       }
-      padding={0}
     >
       <DataTable<Member>
         columns={[

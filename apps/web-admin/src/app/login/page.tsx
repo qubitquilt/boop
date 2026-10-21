@@ -13,6 +13,19 @@ import { BoopMascot, Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
 // rejected by the sign-in flow itself, before this app renders
 // anything.
 
+// The sign-in page's frame. A definite column: an auto column takes
+// its width from the card inside it, so the card's max-width: 100%
+// resolves against an indefinite box and does nothing — a 420px card
+// stayed 420px wide on a 390px phone.
+const page: React.CSSProperties = {
+  minHeight: "100vh",
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  placeItems: "center",
+  background: "var(--boop-bg)",
+  padding: "var(--boop-gutter)",
+};
+
 export default async function LoginPage(
   props: {
     searchParams?: Promise<{ return?: string }>;
@@ -30,20 +43,7 @@ export default async function LoginPage(
   const target = `/auth/admin/login${safe ? `?return=${encodeURIComponent(safe)}` : ""}`;
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        // A definite column. An auto column takes its width from the
-        // card inside it, so the card's max-width: 100% resolves
-        // against an indefinite box and does nothing — a 420px card
-        // stayed 420px wide on a 390px phone.
-        gridTemplateColumns: "minmax(0, 1fr)",
-        placeItems: "center",
-        background: "var(--boop-bg)",
-        padding: "var(--boop-gutter)",
-      }}
-    >
+    <div style={page}>
       <div style={{ width: "100%", maxWidth: 420 }}>
         <div
           style={{

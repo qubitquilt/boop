@@ -178,7 +178,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           Organization-specific guidance layered on top. The persona honors only the slots it declares; the hard rules are never overridden.
         </p>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: 8, marginBottom: "0.75rem" }}>
+        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
           <legend>Vocabulary overrides</legend>
           {(addendum.vocabulary_overrides ?? []).map((v, i) => (
             <div key={i} style={{ margin: "0.25rem 0" }}>
@@ -197,11 +197,11 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           </div>
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: 8, marginBottom: "0.75rem" }}>
+        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
           <legend>Forbidden terms</legend>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginBottom: "0.5rem" }}>
             {(addendum.forbidden_terms ?? []).map((t) => (
-              <span key={t} style={{ border: "1px solid var(--boop-border)", borderRadius: 999, padding: "0.1rem 0.5rem", fontSize: "0.875rem" }}>
+              <span key={t} style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius-sm)", padding: "0.1rem 0.5rem", fontSize: "0.875rem" }}>
                 {t}{" "}
                 <button type="button" aria-label={`remove ${t}`} onClick={() => removeTerm(t)}>
                   ×
@@ -222,7 +222,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           />
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: 8, marginBottom: "0.75rem" }}>
+        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
           <legend>Tone sliders</legend>
           {TONE_SLIDERS.map((s) => {
             const current = addendum.tone_sliders?.[s.key] ?? 0;
@@ -248,7 +248,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           })}
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: 8, marginBottom: "0.75rem" }}>
+        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
           <legend>Naming conventions</legend>
           <input
             value={addendum.naming_conventions ?? ""}
@@ -258,7 +258,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           />
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: 8, marginBottom: "0.75rem" }}>
+        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
           <legend>
             Notes <span style={{ float: "right", color: notesOver ? "#c00" : "inherit" }}>{notesLen}/{MAX_NOTES}</span>
           </legend>

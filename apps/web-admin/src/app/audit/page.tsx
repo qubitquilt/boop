@@ -131,7 +131,6 @@ export default async function AuditPage(
             subtitle={error ? `Failed to load: ${error}` : `${data?.events.length ?? 0} events`}
           />
         }
-        padding={0}
       >
         <AuditTable events={data?.events ?? []} />
       </Surface>
