@@ -212,7 +212,8 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
       if (err && typeof err === "object") (err as { expert?: string }).expert = name;
       throw err;
     });
-    const parsed = parseExpertResponse(callResult?.text, name);
+    const blocks = featureBlocks(ctx);
+    const parsed = parseExpertResponse(callResult?.text, name, blocks);
     for (const f of parsed.findings) {
       if (f && !f.expert) f.expert = name;
     }
@@ -230,6 +231,12 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
     // the validator and the narrator as if it were real content.
     const screened = await screenUnparsedFindings(findings, ctx, deps);
     findings = screened.findings;
+    // BOOP-320: a custom lens is an expert like any other. Its
+    // verification scripts run under the same guard, and a finding
+    // whose script never ran must not be capped as if it had.
+    if (blocks.verification) {
+      findings = await verifyFindings(findings, ctx, deps);
+    }
     const u = callResult?.usage || {};
     const telemetry: LensTelemetry | null = callResult
       ? {
@@ -372,14 +379,9 @@ export function buildExpertPrompt(
   // BOOP-320 / BOOP-321: the two optional blocks in the output spec.
   // Each rides behind its own flag, so a run with the flag off gets
   // the spec it had before the ticket.
-  const verificationOn = isEnabled(
-    (ctx.featureFlags ?? {}) as Record<string, boolean>,
-    FLAG_VERIFICATION,
-  );
-  const fixOn = isEnabled(
-    (ctx.featureFlags ?? {}) as Record<string, boolean>,
-    FLAG_AUTO_FIX,
-  );
+  const blocks = featureBlocks(ctx);
+  const verificationOn = blocks.verification;
+  const fixOn = blocks.fixInstruction;
   return [
     "# Task",
     "",
@@ -660,7 +662,8 @@ async function defaultExpert(
     if (err && typeof err === "object") (err as { expert?: string }).expert = name;
     throw err;
   }
-  const parsed = parseExpertResponse(callResult?.text, name);
+  const blocks = featureBlocks(ctx);
+  const parsed = parseExpertResponse(callResult?.text, name, blocks);
   for (const f of parsed.findings) {
     if (f && !f.expert) f.expert = name;
   }
@@ -677,7 +680,7 @@ async function defaultExpert(
   // record the receipt on the finding. The script runs under the
   // tool guard, so it is strictly less capable than the
   // `run_command` tool the model already holds.
-  if (isEnabled((ctx.featureFlags ?? {}) as Record<string, boolean>, FLAG_VERIFICATION)) {
+  if (blocks.verification) {
     findings = await verifyFindings(findings, ctx, deps);
   }
   const u = callResult?.usage || {};
@@ -743,7 +746,31 @@ type ParsedFinding = Partial<Finding> & {
   fix_instruction?: unknown;
 };
 
-function parseExpertResponse(text: string | null | undefined, name: string): ParsedExpert {
+/**
+ * The two optional blocks a run accepts, read from the feature flags.
+ *
+ * The prompt spec is gated on the same flags, so a run with a flag
+ * off neither asks for the block nor keeps one the model volunteered.
+ * A block the runner never asked for is still untrusted content, and
+ * a finding whose check was never scheduled is not one the runner may
+ * demote.
+ */
+function featureBlocks(ctx: Ctx): { verification: boolean; fixInstruction: boolean } {
+  const flags = (ctx.featureFlags ?? {}) as Record<string, boolean>;
+  return {
+    verification: isEnabled(flags, FLAG_VERIFICATION),
+    fixInstruction: isEnabled(flags, FLAG_AUTO_FIX),
+  };
+}
+
+function parseExpertResponse(
+  text: string | null | undefined,
+  name: string,
+  blocks: { verification: boolean; fixInstruction: boolean } = {
+    verification: true,
+    fixInstruction: true,
+  },
+): ParsedExpert {
   if (!text || !text.trim()) {
     return { findings: [], demotedSeverity: new Map() };
   }
@@ -773,8 +800,8 @@ function parseExpertResponse(text: string | null | undefined, name: string): Par
     if (severity === "info" && !isSeverity(f.severity)) {
       demotedSeverity.set(f_id, f.severity);
     }
-    const verification = parseVerification(f.verification);
-    const fixInstruction = parseFixInstruction(f.fix_instruction);
+    const verification = blocks.verification ? parseVerification(f.verification) : null;
+    const fixInstruction = blocks.fixInstruction ? parseFixInstruction(f.fix_instruction) : null;
     out.push({
       id: f_id,
       expert: name,

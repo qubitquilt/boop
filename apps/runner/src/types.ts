@@ -216,6 +216,11 @@ export type Ctx = {
   // learningsAvailable, because this field is populated at boot
   // whether or not the `learnings` flag is on.
   learningsFile?: string;
+  // BOOP-320: where a verification script is written, from
+  // BOOP_VERIFICATION_SCRATCH_DIR. Absent means the default: a
+  // sibling of the work tree, so the auto-fixer never stages the
+  // script.
+  verificationScratchDir?: string;
   // BOOP-299: the document has been seeded to learningsFile and is
   // safe to read. This is the switch buildAgentTools keys
   // `read_learnings` off — deliberately NOT learningsFile, which
@@ -1401,6 +1406,16 @@ export type Verification = {
    *  and the execution; the receipt carries no script. */
   script?: string;
 };
+
+/**
+ * BOOP-320: the receipt as the artifacts carry it.
+ *
+ * The runtime's `Verification` also carries the script, between the
+ * parse and the execution. The artifacts never see it: the receipt
+ * is what the finding keeps. The artifact's type is derived from the
+ * runtime's so the two cannot drift.
+ */
+export type VerificationReceipt = Omit<Verification, "script">;
 
 /**
  * BOOP-321: the structured remediation block.

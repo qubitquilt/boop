@@ -335,7 +335,10 @@ describe("runner feature-flag keys", () => {
     // future cleanup reads the two as redundant and drops this,
     // the scanner test above still passes while the walk silently
     // stops seeing the real gates.
-    assert.equal(gates, 19, "expected the nineteen documented gate call sites");
+    // The verification flag has ONE reader — `featureBlocks` in
+    // experts.ts — so it is read once for the output spec and once
+    // for the parse, from the same place.
+    assert.equal(gates, 18, "expected the eighteen documented gate call sites");
   });
 
   it("declares every key exactly once in the key list", () => {

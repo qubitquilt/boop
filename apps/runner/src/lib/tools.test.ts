@@ -1551,7 +1551,19 @@ test("assertSafeScript lets an ordinary script through", () => {
     assertSafeScript("npm test -- src/a.test.ts\n"),
   );
   assert.doesNotThrow(() =>
-    assertSafeScript("python3 -c 'print(1)'\n".replace("python3 -c", "print")),
+    assertSafeScript("python3 src/check.py\n"),
+  );
+});
+
+test("assertSafeScript refuses an inline exec form", () => {
+  // The python one-liner was rewritten before the assertion, which
+  // hid that the guard refuses it. The refusal is deliberate: an
+  // inline exec form is not the script file the guard's model is
+  // built around, and the rule is the same one the command guard
+  // applies.
+  assert.throws(
+    () => assertSafeScript("python3 -c 'print(1)'\n"),
+    /blocked inline exec form 'python3 -c'/,
   );
 });
 

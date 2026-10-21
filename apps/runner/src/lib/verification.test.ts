@@ -36,14 +36,24 @@ function makeDeps(
     stdout?: string;
     stderr?: string;
     exitCode?: number;
+    /** The write of the script fails. */
+    writeFails?: boolean;
   } = {},
 ) {
   const files = new Map<string, string>();
+  // The paths the script was written to, in order. The file itself is
+  // removed once it has run, so the write is only observable here —
+  // and where it landed is the whole point of the isolation contract.
+  const writes: string[] = [];
   const runs: Run[] = [];
   const deps = {
     fs: {
       readFile: async () => "",
       writeFile: async (p: string, body: string) => {
+        if (overrides.writeFails) {
+          throw new Error("EACCES: permission denied");
+        }
+        writes.push(p);
         files.set(p, body);
       },
       unlink: async (p: string) => {
@@ -53,19 +63,27 @@ function makeDeps(
       rm: async () => {},
       stat: async () => ({ mtimeMs: 0, size: 0 }),
     },
-    execFile: async (cmd: string, args: string[]) => {
-      runs.push({ cmd, args });
-      return {
-        stdout: overrides.stdout ?? "",
-        stderr: overrides.stderr ?? "",
-        exitCode: overrides.exitCode ?? 0,
-      };
-    },
+    // The override is consulted: a test that needs the shell to
+    // fail has to be able to say so. A fake that ignored it left the
+    // timeout, the truncation, and the run-throw branches untested.
+    execFile: overrides.execFile
+      ? async (cmd: string, args: string[]) => {
+          runs.push({ cmd, args });
+          return overrides.execFile!(cmd, args);
+        }
+      : async (cmd: string, args: string[]) => {
+          runs.push({ cmd, args });
+          return {
+            stdout: overrides.stdout ?? "",
+            stderr: overrides.stderr ?? "",
+            exitCode: overrides.exitCode ?? 0,
+          };
+        },
     paths: { repoDir: "/work/repo", configSrc: "/config" },
     log: () => {},
     errlog: () => {},
   } as unknown as Deps;
-  return { deps, files, runs };
+  return { deps, files, runs, writes };
 }
 
 function findingWithScript(overrides: Partial<Finding> = {}): Finding {
@@ -97,10 +115,33 @@ test("a script that passes confirms the finding", async () => {
   assert.equal(receipt.description, "runs the failing test");
   assert.match(receipt.output!, /1 test passed/);
   // The command line is runner-built: the interpreter comes from a
-  // closed set, never from the model.
+  // closed set, never from the model. The script path is one quoted
+  // word, so a repo directory with a space in it does not split the
+  // line into three and leave the script unrun.
   assert.equal(runs.length, 1);
   assert.equal(runs[0]!.cmd, "/bin/sh");
-  assert.match(runs[0]!.args[1] ?? "", /sh .*\.script$/);
+  assert.match(runs[0]!.args[1] ?? "", /^sh '.*\.script'$/);
+});
+
+test("the script path is one word even when the path holds a space", async () => {
+  // The scratch dir is a sibling of the work tree, so a parent
+  // directory with a space in it lands in the command line. Unquoted,
+  // the line split into three words, the script never ran, and the
+  // receipt said the script exited 127.
+  const { deps, runs } = makeDeps({ exitCode: 0 });
+  const spaced = {
+    ...deps,
+    paths: { repoDir: "/work dir/repo", configSrc: "/config" },
+  } as unknown as Deps;
+  const receipt = await runVerification(findingWithScript(), CTX, spaced);
+  assert.equal(receipt.status, "confirmed");
+  const line = runs[0]!.args[1] ?? "";
+  assert.match(line, /^sh '.*\.script'$/);
+  // The quoted path is one word: nothing between the quotes is a
+  // separator the shell would split on.
+  const quoted = line.slice("sh '".length, -1);
+  assert.ok(quoted.includes("work dir"), "the path keeps its space");
+  assert.equal(quoted.includes("'"), false, "the path holds no stray quote");
 });
 
 test("a script that fails leaves the finding unverified", async () => {
@@ -163,6 +204,99 @@ test("an interpreter outside the allowed set never runs", async () => {
   assert.equal(runs.length, 0);
 });
 
+test("a script killed for printing too much is not a pass", async () => {
+  // The output cap kills the command, and the killed command reports
+  // exit code 0. The exit code alone would read as a pass, and a
+  // receipt that says "confirmed" for a check that never finished is
+  // the one outcome the receipt must never carry.
+  const { deps, runs } = makeDeps({
+    execFile: async () => {
+      throw Object.assign(new Error("stdout maxBuffer length exceeded"), {
+        code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+      });
+    },
+  });
+  const receipt = await runVerification(findingWithScript(), CTX, deps);
+  assert.equal(receipt.status, "unverified");
+  assert.equal(receipt.exitCode, 0);
+  assert.match(receipt.reason!, /could not complete: output_truncated/);
+  assert.equal(runs.length, 1, "the script did run; it was killed mid-flight");
+});
+
+test("a script that timed out says so", async () => {
+  const { deps } = makeDeps({
+    execFile: async () => {
+      throw Object.assign(new Error("killed"), {
+        killed: true,
+        signal: "SIGTERM",
+      });
+    },
+  });
+  const receipt = await runVerification(findingWithScript(), CTX, deps);
+  assert.equal(receipt.status, "unverified");
+  assert.match(receipt.reason!, /timed out/);
+});
+
+test("a shell that fails to start is not a pass", async () => {
+  // The shell runner catches the failure and reports it as an error
+  // name, so the exit code is 0 and the exit code alone would read
+  // as a pass.
+  const { deps, runs } = makeDeps({
+    execFile: async () => {
+      throw new Error("spawn sh ENOENT");
+    },
+  });
+  const receipt = await runVerification(findingWithScript(), CTX, deps);
+  assert.equal(receipt.status, "unverified");
+  assert.match(receipt.reason!, /could not complete/);
+  assert.equal(runs.length, 1);
+});
+
+test("a command line the guard refuses never runs", async () => {
+  // The command line is runner-built, but the scratch directory is
+  // configurable, and a path the command guard refuses is a path the
+  // script must never be run from. The guard reads the LINE, and a
+  // line over the char budget is refused before anything runs.
+  const { deps, runs } = makeDeps({ exitCode: 0 });
+  const ctx = {
+    verificationScratchDir: "/work/" + "d".repeat(5000),
+  } as unknown as Ctx;
+  const receipt = await runVerification(findingWithScript(), ctx, deps);
+  assert.equal(receipt.status, "unverified");
+  assert.match(receipt.reason!, /could not be run/);
+  assert.equal(runs.length, 0, "a refused command never runs");
+});
+
+test("the configured scratch directory wins over the derived one", async () => {
+  const { deps, writes } = makeDeps({ exitCode: 0 });
+  const ctx = { verificationScratchDir: "/work/verify-here" } as unknown as Ctx;
+  const receipt = await runVerification(findingWithScript(), ctx, deps);
+  assert.equal(receipt.status, "confirmed");
+  assert.equal(writes.length, 1);
+  assert.ok(
+    writes[0]!.startsWith("/work/verify-here" + path.sep),
+    `the script must land under the configured dir: ${writes[0]}`,
+  );
+});
+
+test("a script that could not be written says so", async () => {
+  const { deps, runs } = makeDeps({ exitCode: 0, writeFails: true });
+  const receipt = await runVerification(findingWithScript(), CTX, deps);
+  assert.equal(receipt.status, "unverified");
+  assert.match(receipt.reason!, /could not be written/);
+  assert.equal(runs.length, 0, "a script that was never written never runs");
+});
+
+test("the receipt's output is capped", async () => {
+  const { deps } = makeDeps({ exitCode: 0, stdout: "x".repeat(50_000) });
+  const receipt = await runVerification(findingWithScript(), CTX, deps);
+  assert.equal(receipt.status, "confirmed");
+  assert.ok(
+    (receipt.output ?? "").length <= 4096,
+    `the output must be capped: ${(receipt.output ?? "").length} chars`,
+  );
+});
+
 test("a finding with no script is not run at all", async () => {
   const { deps, runs } = makeDeps();
   const receipt = await runVerification(
@@ -193,15 +327,26 @@ test("the script never rides on the finding", async () => {
 test("the script is written outside the work tree", async () => {
   // The auto-fixer stages with `git add -A`, so a script left in the
   // work tree would be committed with the fix.
-  const { deps, files } = makeDeps({ exitCode: 0 });
+  const { deps, files, writes } = makeDeps({ exitCode: 0 });
   await verifyFindings([findingWithScript()], CTX, deps);
-  const written = [...files.keys()];
-  // The file is removed after the run, so the write is observed
-  // through the scratch directory's path.
-  assert.equal(written.length, 0, "the script is removed once it has run");
+  // The file is removed once it has run, so the write is observed
+  // through the recorded path, not through the file map: the map is
+  // empty whether the script landed in the work tree or beside it.
+  assert.equal(files.size, 0, "the script is removed once it has run");
+  assert.equal(writes.length, 1, "the script was written once");
   const scratch = verificationScratchDir("/work/repo");
   assert.equal(scratch, path.join("/work", ".boop", "verify"));
-  assert.ok(!scratch.startsWith("/work/repo"));
+  // The path the script was written to, not the directory the helper
+  // returns: a scratch dir inside the work tree would satisfy the
+  // first assertion and break the second.
+  assert.ok(
+    writes[0]!.startsWith(scratch + path.sep),
+    `the script must land under the scratch dir: ${writes[0]}`,
+  );
+  assert.ok(
+    !writes[0]!.startsWith(path.join("/work", "repo") + path.sep),
+    `the script must not land inside the work tree: ${writes[0]}`,
+  );
 });
 
 test("the scratch directory is a sibling of the work tree", () => {

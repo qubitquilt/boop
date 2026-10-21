@@ -48,9 +48,59 @@ export const VERIFICATION_INTERPRETERS: Record<string, string> = {
  * with `git add -A`, so a script left in the work tree would be
  * committed with the fix. The pod's root filesystem is read-only, so
  * the writable area is the one the work tree lives in.
+ *
+ * `override` is the configured scratch directory. It wins when it is
+ * set, so a local run can put the scripts somewhere writable on a
+ * workstation instead of beside the checkout.
  */
-export function verificationScratchDir(repoDir: string): string {
+export function verificationScratchDir(repoDir: string, override?: string): string {
+  if (override && override.trim()) {
+    return path.resolve(override.trim());
+  }
   return path.join(path.dirname(path.resolve(repoDir)), ".boop", "verify");
+}
+
+/**
+ * shellQuote renders a path as ONE shell word.
+ *
+ * The script path carries the repo directory, and a repo directory
+ * with a space in it split the command line into three words: the
+ * script never ran, and the receipt said the script exited 127.
+ */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * refused is the receipt for a script the runner never ran, and the
+ * log line that says so.
+ *
+ * The receipt carries the reason into the artifact. The log carries
+ * it to the operator: a script the guard refused, an interpreter
+ * outside the allowed set, a write that failed — none of them is
+ * visible in the run log otherwise, and a check that silently did
+ * not happen looks like a check that passed.
+ */
+function refused(
+  receipt: Verification,
+  deps: Deps,
+  reason: string,
+): Verification {
+  deps.errlog?.("verify", "the script was not run", { reason });
+  return { ...receipt, reason };
+}
+
+/**
+ * isExitCodeName reports whether an error name IS the command's exit
+ * code.
+ *
+ * The shell runner reports a failing command's exit code as the error
+ * name (the production execFile rejects with the numeric code on
+ * `error.code`), so a name that is all digits means the command RAN
+ * and exited. Every other name means it did not run to completion.
+ */
+function isExitCodeName(errorName: string): boolean {
+  return /^\d+$/.test(errorName);
 }
 
 /**
@@ -77,10 +127,11 @@ export async function runVerification(
   }
   const runner = VERIFICATION_INTERPRETERS[interpreter];
   if (!runner) {
-    return {
-      ...receipt,
-      reason: `the interpreter '${interpreter}' is outside the allowed set`,
-    };
+    return refused(
+      receipt,
+      deps,
+      `the interpreter '${interpreter}' is outside the allowed set`,
+    );
   }
   const repoDir = deps.paths?.repoDir || ctx.repoDir;
   if (!repoDir) {
@@ -89,25 +140,27 @@ export async function runVerification(
   try {
     assertSafeScript(script);
   } catch (err) {
-    return {
-      ...receipt,
-      reason: String(err instanceof Error ? err.message : err).slice(0, 200),
-    };
+    return refused(
+      receipt,
+      deps,
+      String(err instanceof Error ? err.message : err).slice(0, 200),
+    );
   }
   if (!deps.fs || !deps.execFile) {
-    return { ...receipt, reason: "no filesystem or shell to run the script" };
+    return refused(receipt, deps, "no filesystem or shell to run the script");
   }
 
-  const scratch = verificationScratchDir(repoDir);
+  const scratch = verificationScratchDir(repoDir, ctx.verificationScratchDir);
   const scriptPath = path.join(scratch, `${sanitizeFileName(finding.id)}.script`);
   try {
     await deps.fs.mkdir(scratch, { recursive: true });
     await deps.fs.writeFile(scriptPath, script, { mode: 0o700 });
   } catch (err) {
-    return {
-      ...receipt,
-      reason: `the script could not be written: ${String(err instanceof Error ? err.message : err).slice(0, 120)}`,
-    };
+    return refused(
+      receipt,
+      deps,
+      `the script could not be written: ${String(err instanceof Error ? err.message : err).slice(0, 120)}`,
+    );
   }
 
   let result: Awaited<ReturnType<typeof runGuardedShellCommand>>;
@@ -115,15 +168,16 @@ export async function runVerification(
     result = await runGuardedShellCommand(
       deps.execFile,
       repoDir,
-      `${runner} ${scriptPath}`,
+      `${runner} ${shellQuote(scriptPath)}`,
       { timeoutMs: VERIFICATION_TIMEOUT_MS, outputCapBytes: VERIFICATION_OUTPUT_CAP_BYTES },
       "review",
     );
   } catch (err) {
-    return {
-      ...receipt,
-      reason: `the script could not be run: ${String(err instanceof Error ? err.message : err).slice(0, 120)}`,
-    };
+    return refused(
+      receipt,
+      deps,
+      `the script could not be run: ${String(err instanceof Error ? err.message : err).slice(0, 120)}`,
+    );
   } finally {
     // The script is not part of the receipt and must not be left in
     // the tree.
@@ -144,6 +198,23 @@ export async function runVerification(
       ...receipt,
       exitCode: result.exitCode,
       reason: "the script timed out",
+      output,
+    };
+  }
+  if (result.errorName !== null && !isExitCodeName(result.errorName)) {
+    deps.errlog?.("verify", "the script did not run to completion", {
+      id: finding.id,
+      reason: result.errorName,
+    });
+    // The command did not run to completion. A script killed for
+    // printing more than the output cap reports exit code 0, so the
+    // exit code alone would read as a pass — and a receipt that says
+    // "confirmed" for a check that never finished is the one outcome
+    // the receipt must never carry.
+    return {
+      ...receipt,
+      exitCode: result.exitCode,
+      reason: `the script could not complete: ${result.errorName}`,
       output,
     };
   }

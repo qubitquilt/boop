@@ -206,14 +206,18 @@ export function buildFixerPrompt(opts: {
   parts.push("\n## Fix tasks\n");
   for (const t of opts.tasks) {
     parts.push(`- ${t.id} — ${t.path}:${t.line} (${t.severity}) — ${t.title}`);
-    // BOOP-321: the structured instruction IS the task. The prose is
-    // the fallback for a finding that carries no instruction —
-    // without it the fixer would have nothing to act on.
+    const body = t.body.length > 600 ? `${t.body.slice(0, 600)}…` : t.body;
     if (t.fixInstruction) {
+      // The instruction is the task. The finding's prose is the
+      // evidence behind it, and it carries what the structured block
+      // does not: the concrete snippet and the observed failure.
+      // Dropping it would leave the fixer to re-derive the edit on a
+      // branch the runner commits. The instruction leads, so the
+      // evidence reads as supporting detail.
       parts.push(renderFixInstruction(t.fixInstruction));
+      parts.push(`  finding: ${body.replaceAll("\n", "\n  ")}`);
       continue;
     }
-    const body = t.body.length > 600 ? `${t.body.slice(0, 600)}…` : t.body;
     parts.push(`  ${body.replaceAll("\n", "\n  ")}`);
   }
   parts.push(

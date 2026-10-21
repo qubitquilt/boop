@@ -2064,6 +2064,65 @@ test("the expert's optional blocks are parsed onto the finding", async () => {
   ]);
 });
 
+test("a block the run never asked for is not kept", async () => {
+  // The prompt spec is gated on the flags, so a run with a flag off
+  // does not ask for the block. A block the model volunteered
+  // anyway must not be kept either: it is unbounded model text, and a
+  // finding whose check was never scheduled is not one the runner may
+  // demote for being unverified.
+  const deps = {
+    callOpenRouter: async () => ({
+      text: JSON.stringify({
+        findings: [
+          {
+            id: "O1",
+            severity: "blocking",
+            title: "the fallback hides the error",
+            body: "The catch swallows the failure.",
+            path: "src/a.ts",
+            line: 12,
+            verification: {
+              description: "runs the failing test",
+              interpreter: "sh",
+              script: "npm test -- src/a.test.ts\n",
+            },
+            fix_instruction: {
+              summary: "rethrow instead of swallowing",
+              kind: "replace",
+              steps: ["replace the catch with a rethrow"],
+              hints: ["src/a.ts"],
+            },
+          },
+        ],
+      }),
+      model: "m",
+      usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+    }),
+    fs: { readFile: async () => "# lens\nReturn JSON {findings:[]}." },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const result = await runExperts(
+    ["silent-fallbacks"],
+    {
+      paths: { configSrc: "/tmp" },
+      openrouterModel: "m",
+      // Both flags off: the run asks for neither block.
+      featureFlags: {},
+    },
+    deps,
+  );
+  assert.equal(result.findings.length, 1);
+  const finding = result.findings[0]!;
+  assert.equal(finding.verification, undefined, "no verification block is kept");
+  assert.equal(finding.fixInstruction, undefined, "no fix instruction is kept");
+  // The severity is untouched: nothing was scheduled, so nothing
+  // demotes the finding.
+  assert.equal(finding.severity, "blocking");
+});
+
 test("a verification block with no script is not a verification", async () => {
   // There is nothing to run, so the finding carries no verification
   // at all rather than an empty one.
