@@ -8356,7 +8356,10 @@ test("the obligations sub-stage appends its findings to the gathered ones (BOOP-
     execFile: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
     callOpenRouter: async (
       _prompt: string,
-      opts: { stage?: string; readCoverage?: { readFiles: Set<string> } },
+      opts: {
+        stage?: string;
+        readCoverage?: { readFiles: Set<string>; openedFiles: Set<string> };
+      },
     ) => {
       if (opts.stage === "obligations:scan") {
         return {
@@ -8368,9 +8371,10 @@ test("the obligations sub-stage appends its findings to the gathered ones (BOOP-
           model: "m",
         };
       }
-      // The read tool's effect: both ends were opened.
-      opts.readCoverage?.readFiles.add("src/a.ts");
-      opts.readCoverage?.readFiles.add("src/b.ts");
+      // The read tool's effect: both ends were OPENED. The trust rule
+      // asks that question, and a diff does not answer it.
+      opts.readCoverage?.openedFiles.add("src/a.ts");
+      opts.readCoverage?.openedFiles.add("src/b.ts");
       return {
         text: JSON.stringify({
           verdict: "violated",

@@ -64,15 +64,25 @@ export type ObligationVerdict =
   | {
       /** The verdict is evidence: both ends were read. */
       trusted: true;
-      verdict: "violated" | "holds" | "unclear";
+      verdict: "violated";
       reason: string;
       /**
        * The line in the `where` file where the reliance happens.
        *
-       * The finding is anchored like every other finding: the kill
-       * filter drops a finding with no path:line, so a violation
-       * without a line never reaches the author.
+       * Required on a violation. The finding is anchored like every
+       * other finding, and the kill filter drops a finding with no
+       * path:line — so a violation without a line never reaches the
+       * author, and the type says so instead of the rule living
+       * only in a runtime branch.
        */
+      line: number;
+    }
+  | {
+      /** The verdict is evidence: both ends were read. */
+      trusted: true;
+      verdict: "holds" | "unclear";
+      reason: string;
+      /** The line, when the answer named one. */
       line?: number;
     }
   | {
@@ -191,11 +201,10 @@ export function parseObligations(text: string | null | undefined): Obligation[] 
 }
 
 /** parseVerdict reads the verifier's JSON. */
-export function parseVerdict(text: string | null | undefined): {
-  verdict: "violated" | "holds" | "unclear";
-  reason: string;
-  line?: number;
-} | null {
+export function parseVerdict(text: string | null | undefined):
+  | { verdict: "violated"; reason: string; line: number }
+  | { verdict: "holds" | "unclear"; reason: string; line?: number }
+  | null {
   const parsed = safeJsonParse<Record<string, unknown> | null>(text, null);
   if (!parsed || typeof parsed !== "object") return null;
   const v = parsed.verdict;
@@ -206,6 +215,14 @@ export function parseVerdict(text: string | null | undefined): {
     typeof parsed.line === "number" && Number.isInteger(parsed.line) && parsed.line > 0
       ? parsed.line
       : undefined;
+  // A violation without an anchor cannot be posted: the kill filter
+  // drops a finding with no path:line. An answer that names no line
+  // is therefore not a usable violation, and saying so here beats
+  // producing a finding that is silently lost downstream.
+  if (v === "violated") {
+    if (line === undefined) return null;
+    return { verdict: "violated", reason, line };
+  }
   return { verdict: v, reason, ...(line ? { line } : {}) };
 }
 
@@ -220,13 +237,24 @@ export async function enumerateObligations(
   const callOpenRouterFn = deps.callOpenRouter || (await import("./openrouter.ts")).callOpenRouter;
   const tools = toolsAvailable(ctx, deps) ? buildAgentTools(ctx, deps) : [];
   const model = stripOpenRouterPrefix(ctx.openrouterModel);
-  const result = await callOpenRouterFn(buildObligationScanPrompt(ctx, deps), {
-    ...deps,
-    model,
-    stage: "obligations:scan",
-    timeoutMs: OBLIGATIONS_TIMEOUT_MS,
-    ...(tools.length > 0 ? { tools } : {}),
-  });
+  let result: { text?: string } | undefined;
+  try {
+    result = await callOpenRouterFn(buildObligationScanPrompt(ctx, deps), {
+      ...deps,
+      model,
+      stage: "obligations:scan",
+      timeoutMs: OBLIGATIONS_TIMEOUT_MS,
+      ...(tools.length > 0 ? { tools } : {}),
+    });
+  } catch (err) {
+    // The SDK throws on a missing key, a failed status, and a
+    // timeout. This function promises never to throw, so the failure
+    // is swallowed here rather than at the one caller that catches it.
+    deps.errlog?.("obligations", "the scan call failed; no triples", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return [];
+  }
   return parseObligations(result?.text);
 }
 
@@ -253,18 +281,27 @@ export async function verifyObligation(
   const verifierDeps = { ...deps, readCoverage: coverage } as Deps;
   const tools = toolsAvailable(ctx, deps) ? buildAgentTools(ctx, verifierDeps) : [];
   const model = stripOpenRouterPrefix(ctx.openrouterModel);
-  const result = await callOpenRouterFn(
-    buildObligationVerifyPrompt(obligation, ctx, deps),
-    {
-      // The verifier's own deps, so the call carries the same read
-      // tracker the tools write to.
-      ...verifierDeps,
-      model,
-      stage: "obligations:verify",
-      timeoutMs: OBLIGATIONS_TIMEOUT_MS,
-      ...(tools.length > 0 ? { tools } : {}),
-    },
-  );
+  let result: { text?: string } | undefined;
+  try {
+    result = await callOpenRouterFn(
+      buildObligationVerifyPrompt(obligation, ctx, deps),
+      {
+        // The verifier's own deps, so the call carries the same read
+        // tracker the tools write to.
+        ...verifierDeps,
+        model,
+        stage: "obligations:verify",
+        timeoutMs: OBLIGATIONS_TIMEOUT_MS,
+        ...(tools.length > 0 ? { tools } : {}),
+      },
+    );
+  } catch (err) {
+    // Same contract as the scan: this function never throws.
+    deps.errlog?.("obligations", "the verifier call failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return { trusted: false, reason: "the verifier could not be run" };
+  }
   const parsed = parseVerdict(result?.text);
   if (!parsed) {
     return { trusted: false, reason: "the verifier's answer was unusable" };

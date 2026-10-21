@@ -56,12 +56,28 @@ export const GENERATED_FILE_GLOBS: readonly string[] = [
 export type ReadCoverage = {
   /** Paths a read tool touched this run. */
   readFiles: Set<string>;
+  /**
+   * Paths a READ TOOL opened, whether or not the read was clipped.
+   *
+   * The coverage nudge and the trust rule want different things, and
+   * one set cannot answer both. A diff shows the model the CHANGES to
+   * a file, not the file: a path-scoped `git_diff` marks the path as
+   * read, which is right for the nudge and wrong for a rule that asks
+   * "did the verifier open this file?". A `read_file` past the cap
+   * shows the model the beginning of the file: not coverage, but an
+   * open. So the opens have their own set.
+   */
+  openedFiles: Set<string>;
   /** True when a whole-diff read happened (`git_diff` with no path). */
   readAll: boolean;
 };
 
 export function createReadCoverage(): ReadCoverage {
-  return { readFiles: new Set<string>(), readAll: false };
+  return {
+    readFiles: new Set<string>(),
+    openedFiles: new Set<string>(),
+    readAll: false,
+  };
 }
 
 /**
@@ -104,12 +120,31 @@ export function markAllRead(coverage: ReadCoverage): void {
 }
 
 /**
- * hasOpenedPath reports whether a read tool opened a specific path.
+ * markPathOpened records that a read tool OPENED a path.
  *
- * A whole-diff read does not answer true: the diff covers the
- * review's range, and a path outside it was never opened. A verifier
- * that has to read both ends of a reliance has to open them — a
- * whole-range diff says nothing about a file the scan named.
+ * A clipped read still opened the file: the model saw its beginning
+ * and worked from that. It is not coverage (the nudge's rule), and it
+ * is an open (the trust rule's).
+ */
+export function markPathOpened(
+  coverage: ReadCoverage,
+  p: string,
+  repoDir?: string,
+): void {
+  if (typeof p !== "string") return;
+  const clean = normalizePath(p, repoDir);
+  if (clean.length === 0) return;
+  coverage.openedFiles.add(clean);
+}
+
+/**
+ * hasOpenedPath reports whether a read tool OPENED a specific path.
+ *
+ * A diff does not answer true, whatever its scope: the diff shows the
+ * CHANGES to a file, not the file, so a path-scoped diff does not mean
+ * the verifier opened it. A verifier that has to read both ends of a
+ * reliance has to open them — a diff says nothing about a file the
+ * scan named.
  */
 export function hasOpenedPath(
   coverage: ReadCoverage | undefined,
@@ -118,7 +153,7 @@ export function hasOpenedPath(
 ): boolean {
   if (!coverage) return false;
   const clean = normalizePath(p, repoDir);
-  return clean.length > 0 && coverage.readFiles.has(clean);
+  return clean.length > 0 && coverage.openedFiles.has(clean);
 }
 
 export function isGeneratedPath(p: string): boolean {

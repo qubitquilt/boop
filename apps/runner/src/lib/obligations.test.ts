@@ -38,6 +38,13 @@ const TRIPLE = {
   property: "the caller keeps the cache key in sync with the value",
 };
 
+/** A second reliance, so a throw on the first does not end the pass. */
+const SECOND_TRIPLE = {
+  where: "src/c.ts",
+  reliesOn: "src/d.ts",
+  property: "the second one still gets checked",
+};
+
 const CTX = {
   prBaseRef: "main",
   prHeadSha: "a".repeat(40),
@@ -73,6 +80,8 @@ function makeDeps(opts: {
   verify?: (obligation: { where: string; reliesOn: string }) => {
     text: string;
     reads?: string[];
+    /** The verifier ran a whole-range diff. */
+    readAll?: boolean;
     throw?: boolean;
   };
 }) {
@@ -82,7 +91,10 @@ function makeDeps(opts: {
   const deps = {
     callOpenRouter: async (
       prompt: string,
-      callOpts: { stage?: string; readCoverage?: { readFiles: Set<string> } },
+      callOpts: {
+        stage?: string;
+        readCoverage?: { readFiles: Set<string>; openedFiles: Set<string> };
+      },
     ) => {
       calls.push({ stage: callOpts.stage, prompt });
       if (callOpts.stage === "obligations:scan") {
@@ -98,9 +110,13 @@ function makeDeps(opts: {
         text: JSON.stringify({ verdict: "holds", reason: "it holds" }),
       };
       if (outcome.throw) throw new Error("the verifier blew up");
-      // The read tool's effect: the paths the verifier opened.
+      // The read tool's effect: the paths the verifier OPENED. The
+      // trust rule asks that question, and a diff does not answer it.
       for (const p of outcome.reads ?? []) {
-        callOpts.readCoverage?.readFiles.add(p);
+        callOpts.readCoverage?.openedFiles.add(p);
+      }
+      if (outcome.readAll && callOpts.readCoverage) {
+        callOpts.readCoverage.readAll = true;
       }
       // The verifier is only resolved once the call returns, so a
       // verifier that starts later sees the count of the ones that
@@ -149,11 +165,33 @@ test("an unusable scan yields no triples", () => {
 });
 
 test("the verdict parser accepts only the three verdicts", () => {
-  assert.deepEqual(parseVerdict('{"verdict":"violated","reason":"x"}'), {
+  // A violation names its anchor. One that does not cannot be
+  // posted — the kill filter drops a finding with no path:line — so
+  // the parser treats it as unusable rather than producing a finding
+  // that is silently lost.
+  assert.deepEqual(parseVerdict('{"verdict":"violated","reason":"x","line":7}'), {
     verdict: "violated",
     reason: "x",
+    line: 7,
   });
+  assert.equal(parseVerdict('{"verdict":"violated","reason":"x"}'), null);
   assert.equal(parseVerdict('{"verdict":"maybe","reason":"x"}'), null);
+  // The line must be a positive integer. A truthy non-integer would
+  // ride past the pass guard and die in the kill filter, which is the
+  // silent-loss shape this file exists to prevent.
+  for (const line of ["0", "4.5", '"42"', "null", "true"]) {
+    assert.equal(
+      parseVerdict(`{"verdict":"violated","reason":"x","line":${line}}`),
+      null,
+      `a line of ${line} is not an anchor`,
+    );
+  }
+  // A line that is not a number at all is dropped, and a verdict
+  // that does not need an anchor still stands.
+  assert.deepEqual(
+    parseVerdict('{"verdict":"holds","reason":"x","line":"nope"}'),
+    { verdict: "holds", reason: "x" },
+  );
   assert.equal(parseVerdict('{"verdict":"holds"}'), null);
   assert.equal(parseVerdict("not json"), null);
 });
@@ -175,15 +213,31 @@ test("a verifier that did not open both ends is not trusted", async () => {
   assert.equal(verdict.trusted, false);
 });
 
+test("a path-scoped diff does not count as opening the file", async () => {
+  // The diff shows the CHANGES to a file, not the file. A verifier
+  // that ran a diff and never opened the file has not read the
+  // reliance, and the trust rule must not take the diff for an open.
+  const { deps } = makeDeps({
+    verify: () => ({ text: VERDICT_OK, reads: [] }),
+  });
+  const verdict = await verifyObligation(TRIPLE, CTX, deps);
+  assert.equal(verdict.trusted, false);
+});
+
 test("a whole-range diff does not count as opening the ends", async () => {
   // The diff covers the review's range. A path the scan invented may
   // be outside it entirely, so a whole-range read says nothing about
   // it.
+  //
+  // The flag goes on the tracker the VERIFIER's tools write to — the
+  // one `verifyObligation` creates — and not on the caller's. The
+  // verifier replaces the caller's tracker with its own, so a flag
+  // set on the caller's never reached the check, and the test passed
+  // with or without the short-circuit it was named for.
   const { deps } = makeDeps({
-    verify: () => ({ text: VERDICT_OK, reads: [] }),
+    verify: (_obligation) => ({ text: VERDICT_OK, reads: [], readAll: true }),
   });
-  const withAll = { ...deps, readCoverage: { readFiles: new Set<string>(), readAll: true } };
-  const verdict = await verifyObligation(TRIPLE, CTX, withAll as Deps);
+  const verdict = await verifyObligation(TRIPLE, CTX, deps);
   assert.equal(verdict.trusted, false);
 });
 
@@ -283,9 +337,24 @@ test("a violation nobody read is not a finding", async () => {
 });
 
 test("a verifier that throws is skipped and the pass continues", async () => {
-  const { deps } = makeDeps({ verify: () => ({ text: "", throw: true }) });
-  // Fail-open: the pass yields nothing rather than throwing.
-  assert.deepEqual(await runObligationsPass(CTX, deps), []);
+  // The second half of the name is the part a single triple cannot
+  // see: a throw on the first verifier must not take the second one
+  // with it.
+  let verifiers = 0;
+  const { deps } = makeDeps({
+    scan: JSON.stringify({ obligations: [TRIPLE, SECOND_TRIPLE] }),
+    verify: () => {
+      verifiers += 1;
+      return verifiers === 1
+        ? { text: "", throw: true }
+        : { text: VERDICT_OK, reads: [SECOND_TRIPLE.where, SECOND_TRIPLE.reliesOn] };
+    },
+  });
+  // Fail-open: the pass yields the second finding rather than
+  // throwing, and the first one is simply skipped.
+  const findings = await runObligationsPass(CTX, deps);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]!.path, SECOND_TRIPLE.where);
 });
 
 test("without tools the pass spends no call at all", async () => {
