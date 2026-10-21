@@ -13,21 +13,22 @@
 import { hexToOklch, normalizeHex } from "../src/lib/color.ts";
 import { aliases, colors, swatchRoles, tokens } from "../src/tokens.source.ts";
 
-export const TOKENS_CSS_PATH = "src/tokens.css";
-export const PALETTE_TS_PATH = "src/brand/palette.ts";
-
 /**
- * The registry item the marketing site publishes.
+ * The generated files, and the root each one is resolved against.
  *
- * It is published by the marketing site, so it is written there — but
- * it is generated here, because the token source is what owns it. A
- * copy step would be a second thing to keep in sync.
+ * Two of them live under the package and one lives under the repo, so
+ * the base is part of the value: a caller that joins the wrong root
+ * resolves a file that was never written, and the failure sends the
+ * author to a path that does not exist.
  *
- * The path lives beside the other two generated files so the generator
- * and the drift check cannot drift apart: one path, written by
- * `gen-theme.ts` and compared by `check-theme.ts`.
+ * The registry item is published by the marketing site, so it is
+ * written there — but it is generated here, because the token source
+ * is what owns it. A copy step would be a second thing to keep in
+ * sync.
  */
-export const REGISTRY_ITEM_PATH = "apps/web-site/public/r/boop-theme.json";
+export const PKG_TOKENS_CSS_PATH = "src/tokens.css";
+export const PKG_PALETTE_TS_PATH = "src/brand/palette.ts";
+export const REPO_REGISTRY_ITEM_PATH = "apps/web-site/public/r/boop-theme.json";
 
 const BANNER = `/*
  * GENERATED FILE — do not edit.

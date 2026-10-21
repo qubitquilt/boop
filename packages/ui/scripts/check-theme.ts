@@ -34,9 +34,9 @@ import {
   buildPaletteTs,
   buildRegistryItem,
   buildTokensCss,
-  PALETTE_TS_PATH,
-  REGISTRY_ITEM_PATH,
-  TOKENS_CSS_PATH,
+  PKG_PALETTE_TS_PATH,
+  PKG_TOKENS_CSS_PATH,
+  REPO_REGISTRY_ITEM_PATH,
 } from "./theme-build.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -56,7 +56,15 @@ function fail(message: string): void {
 
 // ── 1. The generated files match the source ──────────────────────────
 
-function checkGenerated(relativePath: string, expected: string, root = pkgRoot): void {
+/**
+ * Compare a generated file with what the generator produces.
+ *
+ * The root is an argument, not a default: the generated files live
+ * under two different roots, and a caller that joins the wrong one
+ * resolves a file that was never written. Naming the root at every
+ * call site keeps that visible.
+ */
+function checkGenerated(relativePath: string, expected: string, root: string): void {
   const target = join(root, relativePath);
   if (!existsSync(target)) {
     fail(`${relativePath} is missing — run: cd packages/ui && bun scripts/gen-theme.ts`);
@@ -71,9 +79,9 @@ function checkGenerated(relativePath: string, expected: string, root = pkgRoot):
 }
 
 console.log("checking the generated theme files…");
-checkGenerated(TOKENS_CSS_PATH, buildTokensCss());
-checkGenerated(PALETTE_TS_PATH, buildPaletteTs());
-checkGenerated(REGISTRY_ITEM_PATH, buildRegistryItem(), repoRoot);
+checkGenerated(PKG_TOKENS_CSS_PATH, buildTokensCss(), pkgRoot);
+checkGenerated(PKG_PALETTE_TS_PATH, buildPaletteTs(), pkgRoot);
+checkGenerated(REPO_REGISTRY_ITEM_PATH, buildRegistryItem(), repoRoot);
 
 // ── 2. Tailwind scans the shared package ─────────────────────────────
 
@@ -212,12 +220,12 @@ for (const app of APPS) {
   if (!existsSync(entry)) continue;
   checkVarBalance(`${app.name}/globals.css`, readFileSync(entry, "utf8"));
 }
-checkVarBalance("packages/ui/tokens.css", readFileSync(join(pkgRoot, TOKENS_CSS_PATH), "utf8"));
+checkVarBalance("packages/ui/tokens.css", readFileSync(join(pkgRoot, PKG_TOKENS_CSS_PATH), "utf8"));
 
 // ── 5. Every palette entry is reachable ─────────────────────────────
 
 console.log("checking that every palette entry has a Tailwind mapping…");
-const tokensCss = readFileSync(join(pkgRoot, TOKENS_CSS_PATH), "utf8");
+const tokensCss = readFileSync(join(pkgRoot, PKG_TOKENS_CSS_PATH), "utf8");
 const themeBlock = tokensCss.slice(tokensCss.indexOf("@theme inline {"));
 for (const key of ["background", "foreground", "primary", "success", "input", "ring"]) {
   if (!themeBlock.includes(`--color-${key}: var(--${key});`)) {
@@ -244,19 +252,27 @@ const scan = scanTokens(repoRoot);
 // A scan that did not read a root cannot say anything about it. The
 // check has to fail here rather than report a clean tree it never
 // looked at.
-for (const root of scan.missingRoots) {
-  fail(
-    `the token scan did not read ${root} — the check would pass for the wrong reason. ` +
-      `Run it from a checkout that holds the whole workspace.`,
-  );
-}
+//
+// The legacy count below reads the same scan, so it only runs on a
+// complete one: on a partial tree it would blame the token source for
+// names the missing root reads. One cause, one diagnosis.
+if (!scan.complete) {
+  for (const root of scan.missingRoots) {
+    fail(
+      `the token scan did not read ${root} — the check would pass for the wrong reason. ` +
+        `Run it from a checkout that holds the whole workspace.`,
+    );
+  }
+} else {
+  for (const { name, files } of scan.undeclared) {
+    fail(
+      `${name} is read but never declared — it resolves to nothing. ` +
+        `Declare it in packages/ui/src/tokens.source.ts, or read the token that already exists. ` +
+        `Read in: ${files.join(", ")}`,
+    );
+  }
 
-for (const { name, files } of scan.undeclared) {
-  fail(
-    `${name} is read but never declared — it resolves to nothing. ` +
-      `Declare it in packages/ui/src/tokens.source.ts, or read the token that already exists. ` +
-      `Read in: ${files.join(", ")}`,
-  );
+  checkLegacyTokenCount(scan.reads);
 }
 
 // ── 7. The legacy token reads only go down ──────────────────────────
@@ -279,21 +295,23 @@ for (const { name, files } of scan.undeclared) {
  * The count goes down as the migration advances, and the table comes
  * down with it.
  */
-console.log("checking that the legacy token reads only go down…");
+function checkLegacyTokenCount(reads: Map<string, string[]>): void {
+  console.log("checking that the legacy token reads only go down…");
 
-const aliasNames = Object.keys(aliases);
-const legacyReads = [...scan.reads.keys()].filter((name) => aliasNames.includes(name));
-const unreadAliases = aliasNames.filter((name) => !legacyReads.includes(name));
+  const aliasNames = Object.keys(aliases);
+  const legacyReads = [...reads.keys()].filter((name) => aliasNames.includes(name));
+  const unreadAliases = aliasNames.filter((name) => !legacyReads.includes(name));
 
-if (unreadAliases.length > 0) {
-  fail(
-    `the alias table declares ${aliasNames.length} legacy names, and only ${legacyReads.length} are read — ` +
-      `the table holds a name nothing reads: ${unreadAliases.join(", ")}`,
-  );
-} else {
-  console.log(
-    `  ${legacyReads.length} legacy --boop-* names are in use, and the alias table declares them`,
-  );
+  if (unreadAliases.length > 0) {
+    fail(
+      `the alias table declares ${aliasNames.length} legacy names, and only ${legacyReads.length} are read — ` +
+        `the table holds a name nothing reads: ${unreadAliases.join(", ")}`,
+    );
+  } else {
+    console.log(
+      `  ${legacyReads.length} legacy --boop-* names are in use, and the alias table declares them`,
+    );
+  }
 }
 
 // ── 8. The shadcn aliases reach the package ─────────────────────────

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { contrastRatio } from "./lib/color.ts";
@@ -254,6 +256,9 @@ describe("the token reads", () => {
     // loses its colour, and no build error says why. The token source
     // declares the aliases and the structural tokens; next/font
     // declares the two font variables the root layouts hand it.
+    if (!scan.complete) {
+      throw new Error(`the scan did not read: ${scan.missingRoots.join(", ")}`);
+    }
     expect(scan.undeclared).toEqual([]);
   });
 
@@ -262,7 +267,28 @@ describe("the token reads", () => {
     // undeclared name" means nothing when the scan never looked. A
     // checkout that holds only this package would pass the assertion
     // above for the wrong reason.
-    expect({ missingRoots: scan.missingRoots }).toEqual({ missingRoots: [] });
+    expect(scan.complete).toBe(true);
+  });
+
+  test("the scan names the roots it did not find", () => {
+    // The assertion above cannot fail in a full checkout, so the
+    // branch it protects is never taken. A throwaway root that holds
+    // nothing is what a package-only checkout looks like to the scan.
+    const empty = mkdtempSync(join(tmpdir(), "boop-token-scan-"));
+    try {
+      const partial = scanTokens(empty);
+      if (partial.complete) {
+        throw new Error("an empty root scanned complete");
+      }
+      expect([...partial.missingRoots].sort()).toEqual([
+        "apps/web-admin",
+        "apps/web-site",
+        "apps/web-tenant",
+        "packages/ui/src",
+      ]);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
   });
 });
 
@@ -275,15 +301,16 @@ describe("the generated stylesheet", () => {
     // `:root` block, and the dark half in the `.dark` block.
     const css = buildTokensCss();
     const darkStart = css.indexOf(".dark {");
-    const root = css.slice(0, darkStart);
-    const dark = css.slice(darkStart);
+    expect(darkStart).toBeGreaterThan(0);
+    const rootCss = css.slice(0, darkStart);
+    const darkCss = css.slice(darkStart);
 
     for (const [name, value] of Object.entries(tokens)) {
       if (typeof value === "string") continue;
       expect({
         name,
-        inRoot: root.includes(`${name}: ${value.light};`),
-        inDark: dark.includes(`${name}: ${value.dark};`),
+        inRoot: rootCss.includes(`${name}: ${value.light};`),
+        inDark: darkCss.includes(`${name}: ${value.dark};`),
       }).toEqual({ name, inRoot: true, inDark: true });
     }
   });

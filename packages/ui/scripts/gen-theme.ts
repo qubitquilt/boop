@@ -23,9 +23,9 @@ import {
   buildPaletteTs,
   buildRegistryItem,
   buildTokensCss,
-  PALETTE_TS_PATH,
-  REGISTRY_ITEM_PATH,
-  TOKENS_CSS_PATH,
+  PKG_PALETTE_TS_PATH,
+  PKG_TOKENS_CSS_PATH,
+  REPO_REGISTRY_ITEM_PATH,
 } from "./theme-build.ts";
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,6 +38,6 @@ function write(root: string, relativePath: string, contents: string): void {
   console.log(`wrote ${relativePath}`);
 }
 
-write(pkgRoot, TOKENS_CSS_PATH, buildTokensCss());
-write(pkgRoot, PALETTE_TS_PATH, buildPaletteTs());
-write(repoRoot, REGISTRY_ITEM_PATH, buildRegistryItem());
+write(pkgRoot, PKG_TOKENS_CSS_PATH, buildTokensCss());
+write(pkgRoot, PKG_PALETTE_TS_PATH, buildPaletteTs());
+write(repoRoot, REPO_REGISTRY_ITEM_PATH, buildRegistryItem());

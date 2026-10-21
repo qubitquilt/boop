@@ -31,27 +31,43 @@ export const APPS = [
 /**
  * The roots the scan reads: the shared package and the three apps.
  *
- * The roots are named one by one, not as a loose `apps` directory, so
- * the scan can say which surface it did not read. A guard over a
- * partial tree reports success for the wrong reason, and the report
- * of what was missing is what tells the two apart.
+ * The roots are derived from the app inventory, not written out a
+ * second time. An app that joins `APPS` is picked up by every other
+ * check and by `fontVariableNames`; a list written out here would let
+ * it slip past the scan, and `missingRoots` could not report it
+ * because the root would not be in the list.
  */
-export const SCAN_ROOTS = [
-  "packages/ui/src",
-  "apps/web-admin",
-  "apps/web-tenant",
-  "apps/web-site",
-] as const;
+export const SCAN_ROOTS = ["packages/ui/src", ...APPS.map((app) => app.dir)];
 
-/** What the scan found, and what it did not look at. */
-export type TokenScan = {
-  /** The `--boop-*` names the code reads, and the files that read them. */
-  reads: Map<string, string[]>;
-  /** The roots the scan looked for and did not find. */
-  missingRoots: string[];
-  /** The reads that name a property nobody declares. */
-  undeclared: { name: string; files: string[] }[];
-};
+/** A workspace-relative directory the scan reads. */
+export type ScanRoot = (typeof SCAN_ROOTS)[number];
+
+/** A read of a custom property nobody declares. */
+export type UndeclaredRead = { name: string; files: string[] };
+
+/**
+ * What the scan found, and what it did not look at.
+ *
+ * The two cases are separate types on purpose. A scan that did not
+ * read every root has nothing to say about the names it did not see,
+ * so the incomplete case carries no reads at all — a caller cannot
+ * read them without first dealing with the roots that are missing.
+ */
+export type TokenScan =
+  | {
+      /** The scan read every root, so its reads are the whole truth. */
+      complete: true;
+      /** The `--boop-*` names the code reads, and the files that read them. */
+      reads: Map<string, string[]>;
+      /** The reads that name a property nobody declares. */
+      undeclared: UndeclaredRead[];
+    }
+  | {
+      /** The scan missed a root, so its reads are a partial truth. */
+      complete: false;
+      /** The roots the scan looked for and did not find. */
+      missingRoots: string[];
+    };
 
 /** Every file under a directory, skipping the build and install trees. */
 export function walk(dir: string): string[] {
@@ -73,8 +89,9 @@ export function walk(dir: string): string[] {
  * The names are distinct; the files are every place a name appears,
  * so a failure can point at the call site that has to change.
  */
-function readTokenNames(repoRoot: string, root: string, reads: Map<string, string[]>): void {
-  for (const file of walk(root)) {
+function readTokenNames(repoRoot: string, root: ScanRoot, reads: Map<string, string[]>): void {
+  const dir = join(repoRoot, root);
+  for (const file of walk(dir)) {
     if (!/\.(tsx|ts|css)$/.test(file)) continue;
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(/var\((--boop-[a-z0-9-]+)/g)) {
@@ -129,21 +146,24 @@ export function scanTokens(repoRoot: string): TokenScan {
   const missingRoots: string[] = [];
 
   for (const root of SCAN_ROOTS) {
-    const base = join(repoRoot, root);
-    if (!existsSync(base)) {
+    if (!existsSync(join(repoRoot, root))) {
       missingRoots.push(root);
       continue;
     }
-    readTokenNames(repoRoot, base, reads);
+    readTokenNames(repoRoot, root, reads);
+  }
+
+  if (missingRoots.length > 0) {
+    return { complete: false, missingRoots };
   }
 
   const declared = declaredTokenNames();
   const fonts = fontVariableNames(repoRoot);
-  const undeclared: { name: string; files: string[] }[] = [];
+  const undeclared: UndeclaredRead[] = [];
   for (const [name, files] of reads) {
     if (declared.has(name) || fonts.has(name)) continue;
     undeclared.push({ name, files: [...new Set(files)] });
   }
 
-  return { reads, missingRoots, undeclared };
+  return { complete: true, reads, undeclared };
 }
