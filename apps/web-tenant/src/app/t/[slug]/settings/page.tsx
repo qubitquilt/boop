@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { PageContainer, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 const sections = [
   { href: "persona", title: "Persona", detail: "Voice + forbidden terms + addendum." },
@@ -22,12 +22,7 @@ export default async function SettingsIndexPage(props: {
   const { slug } = await props.params;
   const base = `/t/${encodeURIComponent(slug)}/settings`;
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 980,
-      }}
-    >
+    <PageContainer gap="gap-6" maxWidth={980}>
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -78,6 +73,6 @@ export default async function SettingsIndexPage(props: {
           ))}
         </div>
       </Surface>
-    </div>
+    </PageContainer>
   );
 }

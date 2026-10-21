@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import { SecretInput } from "@boop/ui";
+import { PageContainer, SecretInput } from "@boop/ui";
 import type { TenantAuditResponse, TenantSecretStamp } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
@@ -16,17 +16,17 @@ import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
  * listTenantAudit?action=secret.update.
  */
 
-const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "1.5rem", maxWidth: 640 };
+
 const block: React.CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
   padding: "var(--boop-gutter)",
   display: "flex",
   flexDirection: "column",
   gap: "0.5rem",
 };
-const auditRow: React.CSSProperties = { fontSize: "0.875rem", borderBottom: "1px solid var(--boop-color-border)", padding: "0.3rem 0" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const auditRow: React.CSSProperties = { fontSize: "0.875rem", borderBottom: "1px solid var(--boop-border)", padding: "0.3rem 0" };
+const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
 
@@ -75,7 +75,7 @@ export default function SecretsSettingsPage(props: { params: Promise<{ slug: str
   const openrouter = stamps.find((s) => s.kind === "openrouter");
 
   return (
-    <div style={page}>
+    <PageContainer gap="gap-6" maxWidth={640}>
       {loadError ? <p role="alert">{loadError}</p> : null}
 
       <section style={block}>
@@ -98,7 +98,7 @@ export default function SecretsSettingsPage(props: { params: Promise<{ slug: str
           then replace here.
         </p>
         <button
-          style={{ ...{ padding: "0.3rem 0.6rem", border: "1px solid var(--boop-color-border)", borderRadius: 4, background: "var(--boop-color-bg, #fff)", color: "var(--boop-color-fg)", cursor: "pointer", width: "fit-content" } }}
+          style={{ ...{ padding: "0.3rem 0.6rem", border: "1px solid var(--boop-border)", borderRadius: 4, background: "var(--boop-bg)", color: "var(--boop-fg)", cursor: "pointer", width: "fit-content" } }}
           onClick={() => {
             const suggestion = randomKeySuggestion();
             void navigator.clipboard?.writeText(suggestion);
@@ -130,6 +130,6 @@ export default function SecretsSettingsPage(props: { params: Promise<{ slug: str
           {audit.length === 0 ? <p style={{ ...muted, margin: 0 }}>No secret writes yet.</p> : null}
         </div>
       </section>
-    </div>
+    </PageContainer>
   );
 }

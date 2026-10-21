@@ -19,6 +19,8 @@
  * flow (design §What the funnel never does).
  */
 
+import { CornerThemeToggle } from "@boop/ui";
+
 const page: React.CSSProperties = {
   minHeight: "100vh",
   display: "flex",
@@ -30,7 +32,7 @@ const page: React.CSSProperties = {
 };
 
 const card: React.CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
   padding: "2rem",
   maxWidth: 460,
@@ -41,25 +43,25 @@ const card: React.CSSProperties = {
 
 const banner: React.CSSProperties = {
   borderRadius: "var(--boop-radius-sm, 4px)",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   padding: "0.5rem 0.9rem",
   fontSize: "0.875rem",
-  color: "var(--boop-color-fg-muted, #666)",
+  color: "var(--boop-fg-muted)",
 };
 
 const button: React.CSSProperties = {
   display: "inline-block",
   padding: "0.7rem 1.3rem",
   borderRadius: "var(--boop-radius-md, 8px)",
-  background: "var(--boop-color-fg)",
-  color: "var(--boop-color-bg, #fff)",
+  background: "var(--boop-fg)",
+  color: "var(--boop-bg)",
   textDecoration: "none",
   fontWeight: 600,
   textAlign: "center",
 };
 
 const ghostLink: React.CSSProperties = {
-  color: "var(--boop-color-fg-muted, #666)",
+  color: "var(--boop-fg-muted)",
   marginTop: "-0.75rem",
   textAlign: "center",
   fontSize: "0.9375rem",
@@ -71,7 +73,7 @@ const steps: React.CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: "0.4rem",
-  color: "var(--boop-color-fg-muted, #666)",
+  color: "var(--boop-fg-muted)",
   fontSize: "0.9375rem",
 };
 
@@ -83,6 +85,7 @@ export default function SignupPage() {
   // list: the copy states the flow the receiver now runs.
   return (
     <div style={page}>
+      <CornerThemeToggle />
       <div style={card}>
         <strong style={{ fontSize: "1.4rem" }}>boop</strong>
         <div style={banner}>

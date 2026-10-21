@@ -1,158 +1,318 @@
 /*
- * Design tokens — BoopPr dark + lavender surface (all three surfaces).
- * Source of truth: docs/design/styleguide.md (revision 3).
- * Loaded once per app root (next layout). All primitives reference these vars.
+ * GENERATED FILE — do not edit.
  *
- * apps/web-site imports this file too and layers its own rules on top in
- * src/app/globals.css. There is one theme — no light override.
+ * Source:  packages/ui/src/tokens.source.ts
+ * Generate: cd packages/ui && bun scripts/gen-theme.ts
+ * Check:    cd packages/ui && bun scripts/check-theme.ts
+ *
+ * The contract is docs/design/styleguide.md revision 4.
  */
 
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * The light theme. The .dark block below overrides the same names, so
+ * every alias and every structural token follows the theme without
+ * being declared twice.
+ */
 :root {
-  /* ───── Surfaces ─────────────────────────────────────────── */
-  --boop-bg: #111113;            /* page background — near-black */
-  --boop-surface: #161618;       /* cards, tables, modals (slightly lifted) */
-  --boop-surface-2: #1b1b1e;     /* raised cards, usage card, banners */
-  --boop-surface-3: #1e1e21;     /* inputs, hovered nav rows, search trigger */
-  --boop-surface-hover: #19191c; /* table-row hover, list-row hover */
-  --boop-border: #29292d;        /* default 1px border */
-  --boop-border-strong: #303035;/* inset border on active nav, icon buttons */
-  --boop-border-soft: #252529;   /* row separators inside surfaces */
+  --background: oklch(0.9783 0.0067 295.45);
+  --foreground: oklch(0.2020 0.0507 293.77);
+  --card: oklch(1.0000 0.0000 89.88);
+  --card-foreground: oklch(0.2020 0.0507 293.77);
+  --popover: oklch(1.0000 0.0000 89.88);
+  --popover-foreground: oklch(0.2020 0.0507 293.77);
+  --primary: oklch(0.5413 0.2466 293.01);
+  --primary-foreground: oklch(1.0000 0.0000 89.88);
+  --secondary: oklch(0.9579 0.0163 297.52);
+  --secondary-foreground: oklch(0.4320 0.2106 292.76);
+  --muted: oklch(0.9636 0.0149 298.57);
+  --muted-foreground: oklch(0.4710 0.0615 296.04);
+  --accent: oklch(0.9433 0.0284 294.59);
+  --accent-foreground: oklch(0.3796 0.1783 293.74);
+  --success: oklch(0.6959 0.1491 162.48);
+  --success-foreground: oklch(0.5081 0.1049 165.61);
+  --destructive: oklch(0.5771 0.2152 27.33);
+  --destructive-foreground: oklch(1.0000 0.0000 89.88);
+  --border: oklch(0.9109 0.0358 297.99);
+  --input: oklch(0.6287 0.1109 296.12);
+  --ring: oklch(0.6056 0.2189 292.72);
+  --link: oklch(0.4907 0.2412 292.58);
+  --brand: oklch(0.6056 0.2189 292.72);
+  --sidebar: oklch(1.0000 0.0000 89.88);
+  --sidebar-foreground: oklch(0.2020 0.0507 293.77);
+  --sidebar-primary: oklch(0.5413 0.2466 293.01);
+  --sidebar-primary-foreground: oklch(1.0000 0.0000 89.88);
+  --sidebar-accent: oklch(0.9433 0.0284 294.59);
+  --sidebar-accent-foreground: oklch(0.3796 0.1783 293.74);
+  --sidebar-border: oklch(0.9109 0.0358 297.99);
+  --sidebar-ring: oklch(0.6056 0.2189 292.72);
+  --border-soft: oklch(0.9453 0.0207 301.14);
+  --text-soft: oklch(0.3862 0.0738 291.97);
+  --text-faint: oklch(0.5194 0.0600 295.10);
+  --text-disabled: oklch(0.6217 0.0457 298.79);
+  --tier-blocking: oklch(0.5551 0.1348 32.93);
+  --tier-blocking-bg: oklch(0.9645 0.0147 33.07);
+  --tier-blocking-border: oklch(0.8555 0.0532 35.73);
+  --tier-followup: oklch(0.5300 0.1001 84.01);
+  --tier-followup-bg: oklch(0.9703 0.0233 90.75);
+  --tier-followup-border: oklch(0.8855 0.0660 93.07);
+  --tier-optional: oklch(0.5292 0.1031 156.22);
+  --tier-optional-bg: oklch(0.9612 0.0173 159.12);
+  --tier-optional-border: oklch(0.8775 0.0524 161.68);
+  --tier-info: oklch(0.5345 0.1290 252.33);
+  --tier-info-bg: oklch(0.9588 0.0154 257.20);
+  --tier-info-border: oklch(0.8659 0.0468 255.37);
+  --status-pending-fg: oklch(0.4710 0.0615 296.04);
+  --status-pending-bg: oklch(0.9530 0.0178 300.06);
+  --status-running-fg: oklch(0.5345 0.1290 252.33);
+  --status-running-bg: oklch(0.9588 0.0154 257.20);
+  --status-succeeded-fg: oklch(0.5292 0.1031 156.22);
+  --status-succeeded-bg: oklch(0.9612 0.0173 159.12);
+  --status-failed-fg: oklch(0.5551 0.1348 32.93);
+  --status-failed-bg: oklch(0.9645 0.0147 33.07);
+  --status-canceled-fg: oklch(0.5098 0.0596 64.90);
+  --status-canceled-bg: oklch(0.9549 0.0114 71.90);
 
-  /* ───── Text ─────────────────────────────────────────────── */
-  --boop-fg: #f4f4f5;            /* primary text on surfaces */
-  --boop-fg-strong: #efeff1;     /* h1/h2 headings */
-  --boop-fg-soft: #d7d7db;       /* secondary text */
-  --boop-fg-muted: #93939b;      /* tertiary, breadcrumbs, nav labels */
-  --boop-fg-faint: #6f6f76;      /* timestamps, placeholders */
-  --boop-fg-disabled: #55555c;   /* disabled controls */
+  /* ── The legacy --boop-* names ──────────────────────────────
+   * One declaration covers both themes: a custom property reference
+   * resolves at computed-value time, so --boop-bg picks up the .dark
+   * value of --background without a second rule. BOOP-425 retires
+   * this block once the call sites have migrated. */
+  --boop-bg: var(--background);
+  --boop-surface: var(--card);
+  --boop-surface-2: var(--popover);
+  --boop-surface-3: var(--muted);
+  --boop-surface-hover: var(--accent);
+  --boop-border: var(--border);
+  --boop-border-strong: var(--input);
+  --boop-border-soft: var(--border-soft);
+  --boop-fg: var(--foreground);
+  --boop-fg-strong: var(--foreground);
+  --boop-fg-soft: var(--text-soft);
+  --boop-fg-muted: var(--muted-foreground);
+  --boop-fg-faint: var(--text-faint);
+  --boop-fg-disabled: var(--text-disabled);
+  --boop-accent: var(--primary);
+  --boop-accent-strong: var(--primary);
+  --boop-accent-ink: var(--primary-foreground);
+  --boop-accent-soft: var(--accent);
+  --boop-accent-on-soft: var(--accent-foreground);
+  --boop-blocking: var(--tier-blocking);
+  --boop-blocking-bg: var(--tier-blocking-bg);
+  --boop-blocking-border: var(--tier-blocking-border);
+  --boop-followup: var(--tier-followup);
+  --boop-followup-bg: var(--tier-followup-bg);
+  --boop-followup-border: var(--tier-followup-border);
+  --boop-optional: var(--tier-optional);
+  --boop-optional-bg: var(--tier-optional-bg);
+  --boop-optional-border: var(--tier-optional-border);
+  --boop-accent-good: var(--tier-optional);
+  --boop-accent-warn: var(--tier-followup);
+  --boop-accent-bad: var(--tier-blocking);
+  --boop-status-pending-fg: var(--status-pending-fg);
+  --boop-status-running-fg: var(--status-running-fg);
+  --boop-status-succeeded-fg: var(--status-succeeded-fg);
+  --boop-status-failed-fg: var(--status-failed-fg);
 
-  /* ───── Accent (lavender purple) ────────────────────────── */
-  --boop-accent: #8977df;            /* primary accent — purple */
-  --boop-accent-strong: #7869c2;     /* gradient stop for primary buttons */
-  --boop-accent-softer: #6759ae;     /* gradient stop for primary buttons */
-  --boop-accent-ink: #faf9ff;        /* text on accent */
-  --boop-accent-soft: #211f2a;       /* selected row wash */
-  --boop-accent-wash: #2d2c33;       /* banner/header gradient border */
-  --boop-accent-on-soft: #a59beb;    /* accent text on accent-soft */
-
-  /* Brand mark — the fawn disc behind the transparent boop-mark.png
-   * in every workspace switcher / nav lockup. Single source so the
-   * amber can't drift between AppShell and the marketing site. */
-  --boop-brand-mark: #f2c27d;
-
-  /* ───── Finding tiers (semantic — same in any theme) ────── */
-  --boop-blocking: #c76f58;          /* 🔴 blocking finding / failed run */
-  --boop-blocking-bg: #38221e;
-  --boop-blocking-border: #5f3227;
-  --boop-followup: #d0ae5c;          /* 🟡 follow-up / warning */
-  --boop-followup-bg: #352f1e;
-  --boop-followup-border: #544926;
-  --boop-optional: #6cc393;          /* 🟢 optional / succeeded */
-  --boop-optional-bg: #193026;
-  --boop-optional-border: #29503b;
-  --boop-info: #6c98e0;              /* running, neutral notice */
-
-  /* ───── Status aliases (maps to RunStatusBadge / PrStatusBadge) */
-  --boop-status-pending-fg: #92919a;
-  --boop-status-pending-bg: #313136;
-  --boop-status-running-fg: var(--boop-info);
-  --boop-status-running-bg: #1a2436;
-  --boop-status-succeeded-fg: var(--boop-optional);
-  --boop-status-succeeded-bg: var(--boop-optional-bg);
-  --boop-status-failed-fg: var(--boop-blocking);
-  --boop-status-failed-bg: var(--boop-blocking-bg);
-  --boop-status-canceled-fg: #b4947b;
-  --boop-status-canceled-bg: #2e2620;
-
-  --boop-accent-good: var(--boop-optional);
-  --boop-accent-warn: var(--boop-followup);
-  --boop-accent-bad: var(--boop-blocking);
-
-  /* ───── Radius ──────────────────────────────────────────── */
-  --boop-radius-xs: 3px;
-  --boop-radius-sm: 4px;
-  --boop-radius: 6px;          /* default — buttons, inputs */
-  --boop-radius-md: 8px;       /* cards, modals, surfaces */
-  --boop-radius-lg: 10px;      /* hero cards, large surfaces */
-  --boop-radius-pill: 999px;   /* badges, chips, toggles */
-
-  /* ───── Spacing (4px base) ──────────────────────────────── */
+  /* ── Structural tokens ───────────────────────────────────── */
+  --boop-radius-xs: 6px;
+  --boop-radius-sm: 10px;
+  --boop-radius: 12px;
+  --boop-radius-md: 14px;
+  --boop-radius-lg: 18px;
+  --boop-radius-pill: 999px;
+  --radius: 0.875rem;
   --boop-spacing-xs: 4px;
   --boop-spacing-sm: 8px;
   --boop-spacing-md: 12px;
   --boop-spacing-lg: 16px;
   --boop-spacing-xl: 24px;
   --boop-spacing-2xl: 32px;
-
-  /* ───── Typography ────────────────────────────────────── */
-  /* Readability floor. The first redesign shipped an 8/9/10/11px
-   * scale on the theory that dense apps want tiny type; in practice
-   * 11px body and 8px labels were hard to read and the apps felt
-   * cramped. This scale is still dense — nothing below 11px, body
-   * at 14px — but every step is legible without zooming.
-   *
-   * 2xs is the floor and it is labels-only: uppercase,
-   * letterspaced micro-labels and table column headers where the
-   * context carries the meaning. If a read needs prose, step up to
-   * xs or sm. Never put sentence case at 2xs. */
-  --boop-font-size-2xs: 11px;  /* micro labels, column headers */
-  --boop-font-size-xs: 12px;   /* timestamps, captions */
-  --boop-font-size-sm: 13px;   /* secondary text, table cells */
-  --boop-font-size: 14px;      /* default body */
-  --boop-font-size-md: 15px;   /* emphasized body, nav labels */
+  --boop-font-size-2xs: 11px;
+  --boop-font-size-xs: 12px;
+  --boop-font-size-sm: 13px;
+  --boop-font-size: 14px;
+  --boop-font-size-md: 15px;
   --boop-font-size-lg: 16px;
-  --boop-font-size-xl: 19px;   /* h3 */
-  --boop-font-size-2xl: 22px;  /* page titles */
-  --boop-font-size-3xl: 28px;  /* kpi values */
-
-  /* Families. The apps override these in their root layout with
-   * next/font (Inter + JetBrains Mono); the fallbacks here keep
-   * text rendering if a font fails to load, and they are what
-   * Storybook / tests / any consumer of tokens.css alone sees. */
-  --boop-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI",
-    Roboto, "Helvetica Neue", Arial, sans-serif;
-  --boop-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo,
-    Consolas, "Liberation Mono", monospace;
-
-  /* ───── Shadows / overlays ──────────────────────────────── */
-  --boop-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
-  --boop-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.32);
-  --boop-shadow-lg: 0 12px 35px rgba(0, 0, 0, 0.32);
-  --boop-shadow-toast: 0 16px 50px rgba(0, 0, 0, 0.6);
-
-  /* ───── Gradients (used by metric cards, hero cards) ────── */
-  --boop-gradient-card: linear-gradient(145deg, #18181b, #151517);
-  --boop-gradient-summary: linear-gradient(135deg, #1b1a20, #18181b);
-  --boop-gradient-banner: linear-gradient(100deg, #1b1922, #17171a);
-  --boop-gradient-button: linear-gradient(#7869c2, #6759ae);
-  --boop-gradient-bar: linear-gradient(#8e7ee3, #514879);
-
-  /* ───── Layout dimensions ───────────────────────────────── */
-  /* These are the knobs the responsive layer below drives. Keep the
-   * desktop values here and let the media queries at the bottom of
-   * this file override them — do not hardcode a second width in a
-   * component. */
+  --boop-font-size-xl: 19px;
+  --boop-font-size-2xl: 22px;
+  --boop-font-size-3xl: 28px;
+  --boop-font-ui: 'Atkinson Hyperlegible Next', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --boop-font-mono: 'Source Code Pro', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
+  --boop-gradient-button: linear-gradient(#7C3AED, #6D28D9);
   --boop-sidebar-width: 234px;
+  --boop-sidebar-width-icon: 60px;
   --boop-topbar-height: 59px;
   --boop-tabbar-height: 40px;
   --boop-gutter: 24px;
 
-  /* ───── Legacy aliases (BOOP-35 rev 3 migration) ───────── */
-  /* The pre-redesign light theme named its tokens --boop-color-*.
-   * Pages that have not ported to the dark vocabulary yet (the
-   * tenant settings sub-pages, signup, the admin charts lib) still
-   * read these names; without the aliases their inline styles
-   * resolve to unset custom properties and the text/borders
-   * disappear. Each alias maps to the closest dark-surface token.
-   * Delete this block when the last `var(--boop-color-` read is
-   * gone from apps/ — grep for it before removing. */
-  --boop-color-fg: var(--boop-fg);
-  --boop-color-fg-muted: var(--boop-fg-muted);
-  --boop-color-muted: var(--boop-fg-muted);
-  --boop-color-border: var(--boop-border);
-  --boop-color-bg: var(--boop-bg);
-  --boop-color-bg-alt: var(--boop-surface-2);
-  --boop-color-accent: var(--boop-accent);
+  /* ── The structural tokens that differ per theme ─────────────
+   * A shadow and a gradient are not one value in both themes: the
+   * light canvas throws a soft shadow and the dark canvas throws a
+   * deep one. The light half belongs here, in :root — a themed token
+   * that is only declared in .dark is undefined in the light theme,
+   * and every read of it falls back to nothing. */
+  --boop-shadow-sm: 0 1px 2px rgba(16, 12, 40, 0.06);
+  --boop-shadow-md: 0 4px 16px rgba(16, 12, 40, 0.08);
+  --boop-shadow-lg: 0 12px 35px rgba(16, 12, 40, 0.12);
+  --boop-shadow-toast: 0 16px 50px rgba(16, 12, 40, 0.18);
+  --boop-gradient-card: linear-gradient(145deg, #FFFFFF, #FAF8FE);
+  --boop-gradient-summary: linear-gradient(135deg, #F4F0FF, #FAF8FE);
+  --boop-gradient-banner: linear-gradient(100deg, #F2EEFF, #FAF8FE);
+  --boop-gradient-bar: linear-gradient(#8B5CF6, #5B21B6);
+}
+
+/*
+ * The dark theme. The structural tokens that differ per theme are
+ * declared here; the rest are inherited from :root.
+ */
+.dark {
+  --background: oklch(0.1487 0.0236 291.71);
+  --foreground: oklch(0.9618 0.0202 295.19);
+  --card: oklch(0.1859 0.0419 290.48);
+  --card-foreground: oklch(0.9618 0.0202 295.19);
+  --popover: oklch(0.2334 0.0564 290.55);
+  --popover-foreground: oklch(0.9618 0.0202 295.19);
+  --primary: oklch(0.5413 0.2466 293.01);
+  --primary-foreground: oklch(1.0000 0.0000 89.88);
+  --secondary: oklch(0.2300 0.0583 289.94);
+  --secondary-foreground: oklch(0.8112 0.1013 293.57);
+  --muted: oklch(0.2067 0.0467 291.35);
+  --muted-foreground: oklch(0.7137 0.0192 261.32);
+  --accent: oklch(0.2588 0.0571 290.75);
+  --accent-foreground: oklch(0.8112 0.1013 293.57);
+  --success: oklch(0.6959 0.1491 162.48);
+  --success-foreground: oklch(0.7729 0.1535 163.22);
+  --destructive: oklch(0.7106 0.1661 22.22);
+  --destructive-foreground: oklch(0.1487 0.0236 291.71);
+  --border: oklch(0.2645 0.0655 291.50);
+  --input: oklch(0.5231 0.1172 290.21);
+  --ring: oklch(0.7090 0.1592 293.54);
+  --link: oklch(0.7090 0.1592 293.54);
+  --brand: oklch(0.6056 0.2189 292.72);
+  --sidebar: oklch(0.1859 0.0419 290.48);
+  --sidebar-foreground: oklch(0.9618 0.0202 295.19);
+  --sidebar-primary: oklch(0.5413 0.2466 293.01);
+  --sidebar-primary-foreground: oklch(1.0000 0.0000 89.88);
+  --sidebar-accent: oklch(0.2588 0.0571 290.75);
+  --sidebar-accent-foreground: oklch(0.8112 0.1013 293.57);
+  --sidebar-border: oklch(0.2645 0.0655 291.50);
+  --sidebar-ring: oklch(0.7090 0.1592 293.54);
+  --border-soft: oklch(0.2385 0.0508 290.52);
+  --text-soft: oklch(0.8642 0.0361 296.21);
+  --text-faint: oklch(0.6460 0.0462 293.94);
+  --text-disabled: oklch(0.5192 0.0442 294.64);
+  --tier-blocking: oklch(0.6687 0.1216 36.64);
+  --tier-blocking-bg: oklch(0.2741 0.0434 31.29);
+  --tier-blocking-border: oklch(0.3561 0.0675 35.02);
+  --tier-followup: oklch(0.7825 0.1115 87.91);
+  --tier-followup-bg: oklch(0.2949 0.0357 91.61);
+  --tier-followup-border: oklch(0.3866 0.0466 89.38);
+  --tier-optional: oklch(0.7311 0.1233 156.00);
+  --tier-optional-bg: oklch(0.2826 0.0451 153.79);
+  --tier-optional-border: oklch(0.3919 0.0649 158.07);
+  --tier-info: oklch(0.6784 0.1176 259.89);
+  --tier-info-bg: oklch(0.2602 0.0454 260.49);
+  --tier-info-border: oklch(0.3642 0.0644 251.44);
+  --status-pending-fg: oklch(0.7137 0.0192 261.32);
+  --status-pending-bg: oklch(0.2336 0.0492 290.93);
+  --status-running-fg: oklch(0.6784 0.1176 259.89);
+  --status-running-bg: oklch(0.2602 0.0454 260.49);
+  --status-succeeded-fg: oklch(0.7311 0.1233 156.00);
+  --status-succeeded-bg: oklch(0.2826 0.0451 153.79);
+  --status-failed-fg: oklch(0.6687 0.1216 36.64);
+  --status-failed-bg: oklch(0.2741 0.0434 31.29);
+  --status-canceled-fg: oklch(0.6893 0.0522 59.76);
+  --status-canceled-bg: oklch(0.2756 0.0162 58.90);
+
+  --boop-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --boop-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.32);
+  --boop-shadow-lg: 0 12px 35px rgba(0, 0, 0, 0.32);
+  --boop-shadow-toast: 0 16px 50px rgba(0, 0, 0, 0.6);
+  --boop-gradient-card: linear-gradient(145deg, #18132B, #151024);
+  --boop-gradient-summary: linear-gradient(135deg, #1B1435, #18132B);
+  --boop-gradient-banner: linear-gradient(100deg, #1B1435, #17171A);
+  --boop-gradient-bar: linear-gradient(#A78BFA, #514879);
+}
+
+/*
+ * The Tailwind mapping. The "inline" option makes the utilities emit
+ * the var() reference rather than a build-time value, so a .dark
+ * override actually reaches the class.
+ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-brand: var(--brand);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-border-soft: var(--border-soft);
+  --color-text-soft: var(--text-soft);
+  --color-text-faint: var(--text-faint);
+  --color-text-disabled: var(--text-disabled);
+  --color-tier-blocking: var(--tier-blocking);
+  --color-tier-blocking-bg: var(--tier-blocking-bg);
+  --color-tier-blocking-border: var(--tier-blocking-border);
+  --color-tier-followup: var(--tier-followup);
+  --color-tier-followup-bg: var(--tier-followup-bg);
+  --color-tier-followup-border: var(--tier-followup-border);
+  --color-tier-optional: var(--tier-optional);
+  --color-tier-optional-bg: var(--tier-optional-bg);
+  --color-tier-optional-border: var(--tier-optional-border);
+  --color-tier-info: var(--tier-info);
+  --color-tier-info-bg: var(--tier-info-bg);
+  --color-tier-info-border: var(--tier-info-border);
+  --color-status-pending-fg: var(--status-pending-fg);
+  --color-status-pending-bg: var(--status-pending-bg);
+  --color-status-running-fg: var(--status-running-fg);
+  --color-status-running-bg: var(--status-running-bg);
+  --color-status-succeeded-fg: var(--status-succeeded-fg);
+  --color-status-succeeded-bg: var(--status-succeeded-bg);
+  --color-status-failed-fg: var(--status-failed-fg);
+  --color-status-failed-bg: var(--status-failed-bg);
+  --color-status-canceled-fg: var(--status-canceled-fg);
+  --color-status-canceled-bg: var(--status-canceled-bg);
+
+  --font-sans: var(--boop-font-ui);
+  --font-mono: var(--boop-font-mono);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --shadow-sm: var(--boop-shadow-sm);
+  --shadow-md: var(--boop-shadow-md);
+  --shadow-lg: var(--boop-shadow-lg);
 }
 
 /* "running" indicator pulse (RunStatusBadge, provisioning badges) */
@@ -166,11 +326,13 @@
   }
 }
 
-/* The <Input> primitive's focus ring. It lives here rather than in an
+/*
+ * The <Input> primitive's focus ring. It lives here rather than in an
  * injected onFocus handler so the component stays free of event
- * handlers and can render inside a Server Component. */
+ * handlers and can render inside a Server Component.
+ */
 .boop-input:focus {
-  border-color: var(--boop-accent);
+  border-color: var(--ring);
 }
 .boop-input::placeholder {
   color: var(--boop-fg-faint);

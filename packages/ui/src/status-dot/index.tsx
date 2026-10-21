@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+
 /**
  * The 19px status dot — passed (green) or attention (orange).
  * Sits at the head of a list row (review list, run row). The
@@ -12,22 +14,10 @@ export type StatusDotProps = {
   icon?: ReactNode;
 };
 
-const palette: Record<StatusDotProps["status"], { fg: string; bg: string; border: string }> = {
-  passed: {
-    fg: "var(--boop-optional)",
-    bg: "var(--boop-optional-bg)",
-    border: "var(--boop-optional-border)",
-  },
-  attention: {
-    fg: "var(--boop-blocking)",
-    bg: "var(--boop-blocking-bg)",
-    border: "var(--boop-blocking-border)",
-  },
-  info: {
-    fg: "var(--boop-info)",
-    bg: "var(--boop-status-running-bg)",
-    border: "var(--boop-info)",
-  },
+const palette: Record<StatusDotProps["status"], string> = {
+  passed: "text-tier-optional bg-tier-optional-bg border-tier-optional-border",
+  attention: "text-tier-blocking bg-tier-blocking-bg border-tier-blocking-border",
+  info: "text-tier-info bg-tier-info-bg border-tier-info-border",
 };
 
 function Glyph({ status, size }: { status: StatusDotProps["status"]; size: number }) {
@@ -58,22 +48,14 @@ function Glyph({ status, size }: { status: StatusDotProps["status"]; size: numbe
 }
 
 export function StatusDot({ status, size = 19, icon }: StatusDotProps): ReactNode {
-  const p = palette[status];
   return (
     <span
       data-testid={`boop-status-dot-${status}`}
-      style={{
-        width: size,
-        height: size,
-        minWidth: size,
-        borderRadius: "50%",
-        display: "grid",
-        placeItems: "center",
-        color: p.fg,
-        background: p.bg,
-        border: `1px solid ${p.border}`,
-        flexShrink: 0,
-      }}
+      style={{ width: size, height: size, minWidth: size }}
+      className={cn(
+        "grid shrink-0 place-items-center rounded-full border",
+        palette[status],
+      )}
     >
       {icon ?? <Glyph status={status} size={size} />}
     </span>

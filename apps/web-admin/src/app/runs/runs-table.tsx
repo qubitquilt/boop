@@ -5,11 +5,15 @@ import type { AdminRunsResponse } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
 import { useNow } from "../../lib/use-now";
 
-// BOOP-133: the cross-tenant runs table. Rows link into the
-// run detail; the tenant cell links into the tenant page; the
-// PR cell links to GitHub. A running row's duration renders
-// as a live age ("running · 4m") computed at render — this is
-// a fetch-on-mount page, not a live one (BOOP-139).
+// BOOP-133: the cross-tenant runs table. The tenant cell links into
+// the tenant page; the PR cell links to GitHub. A running row's
+// duration renders as a live age ("running · 4m") computed at
+// render — this is a fetch-on-mount page, not a live one (BOOP-139).
+//
+// Clicking a row selects it for the inspector beside the table. The
+// inspector's "Open the run" leads to the full trace. A split view
+// is for comparing runs without losing your place, so the click
+// previews and the link navigates.
 
 type Run = AdminRunsResponse["runs"][number];
 
@@ -38,7 +42,15 @@ function runDurationMs(run: Run): number | null {
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
-export function RunsTable({ runs }: { runs: Run[] }) {
+export type RunsTableProps = {
+  runs: Run[];
+  /** The row the inspector is showing. */
+  selectedId?: string | null;
+  /** Called with the clicked row. */
+  onSelect?(run: Run): void;
+};
+
+export function RunsTable({ runs, selectedId = null, onSelect }: RunsTableProps) {
   const router = useRouter();
   // The live age of running rows reads the wall clock — gated
   // behind the mounted clock so SSR and the client's first
@@ -141,7 +153,8 @@ export function RunsTable({ runs }: { runs: Run[] }) {
       ]}
       rows={runs}
       rowKey={(r) => r.id}
-      onRowClick={(r) => router.push(`/runs/${encodeURIComponent(r.id)}`)}
+      onRowClick={onSelect}
+      isRowSelected={selectedId ? (r) => r.id === selectedId : undefined}
       emptyLabel="No runs match the filters."
       csvFilename="runs.csv"
       defaultSortKey="started_at"

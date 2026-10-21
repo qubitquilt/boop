@@ -3,6 +3,7 @@
 import { useEffect, useState, use } from "react";
 import { modelsSchema, MODEL_STAGES, type ModelsDoc } from "@/lib/config-schemas";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
+import { PageContainer } from "@boop/ui";
 
 /**
  * BOOP-39 / D6: the per-stage models screen. One row per
@@ -16,7 +17,7 @@ import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
  * merge).
  */
 
-const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "1rem", maxWidth: 860 };
+
 const rowStyle: React.CSSProperties = {
   display: "grid",
   // Six fixed tracks do not fit a narrow pane: the stage name and
@@ -31,24 +32,24 @@ const rowStyle: React.CSSProperties = {
 };
 const input: React.CSSProperties = {
   padding: "0.3rem 0.5rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
+  background: "var(--boop-bg)",
+  color: "var(--boop-fg)",
   width: "100%",
   boxSizing: "border-box",
 };
 const button: React.CSSProperties = {
   padding: "0.3rem 0.6rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
+  background: "var(--boop-bg)",
+  color: "var(--boop-fg)",
   cursor: "pointer",
   whiteSpace: "nowrap",
 };
-const buttonPrimary: React.CSSProperties = { ...button, background: "var(--boop-color-fg)", color: "var(--boop-color-bg, #fff)" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const buttonPrimary: React.CSSProperties = { ...button, background: "var(--boop-fg)", color: "var(--boop-bg)" };
+const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
 
@@ -149,7 +150,7 @@ export default function ModelsSettingsPage(props: { params: Promise<{ slug: stri
   }
 
   return (
-    <div style={page}>
+    <PageContainer gap="gap-4" maxWidth={860}>
       <h3 style={{ margin: 0 }}>Per-stage models</h3>
       {loadError ? <p role="alert">{loadError}</p> : null}
       <p style={{ ...muted, margin: 0 }}>
@@ -220,6 +221,6 @@ export default function ModelsSettingsPage(props: { params: Promise<{ slug: stri
         {saveError ? <span style={err}>{saveError}</span> : null}
         {!saved && !saveError && dirty ? <span style={muted}>Unsaved changes</span> : null}
       </div>
-    </div>
+    </PageContainer>
   );
 }

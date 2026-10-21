@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import type { CSSProperties } from "react";
 import { Button, Input, TimeRangePicker } from "@boop/ui";
+import { cn } from "@boop/ui/lib/utils";
 import type { AdminTenantEntry } from "@boop/api-client/admin";
 
 // The /runs filter bar. Everything rides the URL query string
@@ -53,76 +53,60 @@ export function RunsFilters(props: RunsFiltersProps) {
     router.push(s ? `/runs?${s}` : "/runs");
   }
 
-  const labelStyle: CSSProperties = {
-    display: "flex",
-    flexDirection: "column",
-    gap: 4,
-    minWidth: 160,
-  };
-  const captionStyle: CSSProperties = {
-    fontSize: "var(--boop-font-size-2xs)",
-    color: "var(--boop-fg-muted)",
-    textTransform: "uppercase",
-    letterSpacing: "0.06em",
-  };
+  const caption =
+    "text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-primary";
 
   return (
     <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-md)",
-      }}
+      className="flex flex-col gap-4"
       data-testid="runs-filters"
     >
-      <div style={{ display: "flex", gap: "var(--boop-spacing-sm)", flexWrap: "wrap" }}>
-        {STATUS_PILLS.map((p) => (
-          <button
-            key={p.key}
-            type="button"
-            onClick={() => push({ status: p.key })}
-            data-testid={`runs-status-${p.key || "all"}`}
-            style={{
-              padding: "4px 12px",
-              borderRadius: "var(--boop-radius-pill)",
-              border: `1px solid ${props.status === p.key ? "var(--boop-accent)" : "var(--boop-border)"}`,
-              background: props.status === p.key ? "var(--boop-accent-soft)" : "var(--boop-surface)",
-              color: props.status === p.key ? "var(--boop-accent-on-soft)" : "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-xs)",
-              fontWeight: 500,
-              cursor: "pointer",
-            }}
-          >
-            {p.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {STATUS_PILLS.map((p) => {
+            const active = props.status === p.key;
+            return (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => push({ status: p.key })}
+                data-testid={`runs-status-${p.key || "all"}`}
+                className={cn(
+                  "cursor-pointer rounded-full px-3 py-1 text-[length:var(--boop-font-size-xs)] font-bold transition-colors",
+                  active
+                    ? "bg-primary text-primary-foreground shadow-md shadow-primary/30"
+                    : "border border-border bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                )}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className={caption}>Window</span>
+          <TimeRangePicker
+            value={{ from: props.from, to: props.to }}
+            onChange={(range) => push({ from: range.from, to: range.to })}
+          />
+        </div>
       </div>
+
       <form
         method="GET"
         action="/runs"
-        style={{
-          display: "flex",
-          gap: "var(--boop-spacing-md)",
-          flexWrap: "wrap",
-          alignItems: "flex-end",
-        }}
+        className="flex flex-wrap items-end gap-3"
       >
         {props.status ? <input type="hidden" name="status" value={props.status} /> : null}
         {props.from ? <input type="hidden" name="from" value={props.from} /> : null}
         {props.to ? <input type="hidden" name="to" value={props.to} /> : null}
-        <label style={labelStyle}>
-          <span style={captionStyle}>Tenant</span>
+        <label className="flex min-w-40 flex-col gap-1">
+          <span className={caption}>Tenant</span>
           <select
             name="tenant"
             defaultValue={props.tenant}
-            style={{
-              padding: "6px 10px",
-              borderRadius: "var(--boop-radius-sm)",
-              border: "1px solid var(--boop-border)",
-              background: "var(--boop-surface)",
-              color: "var(--boop-fg)",
-              fontSize: "var(--boop-font-size-sm)",
-            }}
+            className="h-8 w-full rounded-xl border border-input bg-background px-3 py-2 text-[length:var(--boop-font-size-xs)] font-code text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             <option value="">All tenants</option>
             {props.tenants.map((t) => (
@@ -132,27 +116,25 @@ export function RunsFilters(props: RunsFiltersProps) {
             ))}
           </select>
         </label>
-        <label style={labelStyle}>
-          <span style={captionStyle}>Owner</span>
+        <label className="flex min-w-40 flex-col gap-1">
+          <span className={caption}>Owner</span>
           <Input name="owner" defaultValue={props.owner} placeholder="acme" />
         </label>
-        <label style={labelStyle}>
-          <span style={captionStyle}>Repo</span>
-          <Input name="repo" defaultValue={props.repo} placeholder="boop" />
+        <label className="flex min-w-40 flex-col gap-1">
+          <span className={caption}>Repo / PR #</span>
+          <Input name="repo" defaultValue={props.repo} placeholder="boop or #650" />
         </label>
         <Button type="submit" variant="primary">
           Filter
         </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => router.push("/runs")}
+        >
+          Reset filters
+        </Button>
       </form>
-      <div>
-        <span style={captionStyle}>Window</span>
-        <div style={{ marginTop: 4 }}>
-          <TimeRangePicker
-            value={{ from: props.from, to: props.to }}
-            onChange={(range) => push({ from: range.from, to: range.to })}
-          />
-        </div>
-      </div>
     </div>
   );
 }

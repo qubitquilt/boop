@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+
 /**
  * The "All runs / Needs attention" tab-bar pattern from the
  * prototype. 40px tall, no border (the parent surface carries it),
@@ -29,15 +31,7 @@ export function FilterPills({
   trailing,
 }: FilterPillsProps): ReactNode {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "var(--boop-spacing-lg)",
-        height: "var(--boop-tabbar-height)",
-        padding: "0 var(--boop-spacing-md)",
-      }}
-    >
+    <div className="flex h-10 items-center gap-4 px-3">
       {pills.map((p) => {
         const active = p.key === activeKey;
         return (
@@ -46,55 +40,28 @@ export function FilterPills({
             type="button"
             onClick={() => onChange(p.key)}
             data-testid={`boop-filter-${p.key}`}
-            style={{
-              position: "relative",
-              height: "var(--boop-tabbar-height)",
-              padding: 0,
-              border: 0,
-              background: "transparent",
-              color: active ? "var(--boop-fg)" : "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-sm)",
-              fontWeight: 500,
-              cursor: "pointer",
-              fontFamily: "inherit",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-            }}
+            className={cn(
+              "relative inline-flex h-10 cursor-pointer items-center gap-1.5 bg-transparent p-0",
+              "text-[length:var(--boop-font-size-sm)] font-medium",
+              active ? "text-foreground" : "text-muted-foreground",
+            )}
           >
             {p.label}
             {p.count != null ? (
-              <span
-                style={{
-                  background: "var(--boop-followup-bg)",
-                  color: "var(--boop-followup)",
-                  borderRadius: "var(--boop-radius-pill)",
-                  padding: "0 5px",
-                  fontSize: "var(--boop-font-size-2xs)",
-                }}
-              >
+              <span className="rounded-full bg-tier-followup-bg px-1.5 text-[length:var(--boop-font-size-2xs)] text-tier-followup">
                 {p.count}
               </span>
             ) : null}
             {active ? (
               <span
                 aria-hidden
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 1,
-                  background: "var(--boop-accent)",
-                }}
+                className="absolute inset-x-0 bottom-0 h-px bg-primary"
               />
             ) : null}
           </button>
         );
       })}
-      {trailing ? (
-        <div style={{ marginLeft: "auto", display: "flex" }}>{trailing}</div>
-      ) : null}
+      {trailing ? <div className="ml-auto flex">{trailing}</div> : null}
     </div>
   );
 }

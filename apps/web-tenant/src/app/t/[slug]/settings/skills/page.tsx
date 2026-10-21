@@ -9,6 +9,7 @@ import {
 } from "@/lib/config-schemas";
 import { isDraftDirty, lensWriteRefusal, mergeLensDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
+import { PageContainer } from "@boop/ui";
 
 /**
  * BOOP-39 / D4: the skills screen. The ticket's "lenses /
@@ -21,10 +22,10 @@ import { BoopApiError, tenantApi } from "@/lib/client-api";
  * plus an optional per-lens model / temperature.
  */
 
-const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "1.5rem", maxWidth: 760 };
+
 const list: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))", gap: "0.5rem" };
 const item: React.CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
   padding: "0.5rem 0.7rem",
   display: "flex",
@@ -34,31 +35,31 @@ const item: React.CSSProperties = {
 };
 const button: React.CSSProperties = {
   padding: "0.3rem 0.6rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
+  background: "var(--boop-bg)",
+  color: "var(--boop-fg)",
   cursor: "pointer",
 };
-const buttonPrimary: React.CSSProperties = { ...button, background: "var(--boop-color-fg)", color: "var(--boop-color-bg, #fff)" };
+const buttonPrimary: React.CSSProperties = { ...button, background: "var(--boop-fg)", color: "var(--boop-bg)" };
 const input: React.CSSProperties = {
   padding: "0.3rem 0.5rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
+  background: "var(--boop-bg)",
+  color: "var(--boop-fg)",
   width: "100%",
   boxSizing: "border-box",
   fontFamily: "ui-monospace, monospace",
   fontSize: "0.875rem",
 };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
 const warn: React.CSSProperties = {
   color: "var(--boop-status-failed-fg, #a02020)",
   fontSize: "0.875rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
   padding: "0.5rem 0.7rem",
 };
@@ -320,7 +321,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   const lensesAtOrPastCeiling = quota > 0 && customs.length >= quota;
 
   return (
-    <div style={page}>
+    <PageContainer gap="gap-6" maxWidth={760}>
       <div>
         <h3 style={{ margin: "0 0 0.25rem" }}>Review skills</h3>
         <p style={{ ...muted, margin: "0 0 0.75rem" }}>
@@ -347,7 +348,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
               <span>
                 <strong>{s.display_name}</strong>{" "}
                 {s.tier_min !== "solo" ? (
-                  <span style={{ ...muted, border: "1px solid var(--boop-color-border)", borderRadius: 999, padding: "0 0.4rem" }}>
+                  <span style={{ ...muted, border: "1px solid var(--boop-border)", borderRadius: 999, padding: "0 0.4rem" }}>
                     {s.tier_min}+
                   </span>
                 ) : null}
@@ -466,6 +467,6 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
       </div>
 
       {status ? <p style={status.kind === "ok" ? ok : err}>{status.text}</p> : null}
-    </div>
+    </PageContainer>
   );
 }

@@ -67,7 +67,7 @@ function statusStyle(status: string) {
     case "succeeded":
       return { color: "var(--boop-fg)", fontWeight: 600 };
     case "failed":
-      return { color: "var(--boop-danger, #b42318)", fontWeight: 600 };
+      return { color: "var(--status-failed-fg)", fontWeight: 600 };
     case "skipped":
       return { color: "var(--boop-fg-soft)", fontStyle: "italic" };
     case "running":

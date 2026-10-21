@@ -8,25 +8,46 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./tokens.css": "./src/tokens.css"
+    "./tokens.css": "./src/tokens.css",
+    "./theme": "./src/theme.tsx",
+    "./theme-toggle": "./src/theme-toggle.tsx",
+    "./lib/utils": "./src/lib/utils.ts",
+    "./lib/color": "./src/lib/color.ts",
+    "./lib/*": "./src/lib/*.ts",
+    "./hooks/*": "./src/hooks/*.ts",
+    "./components/ui/*": "./src/components/ui/*.tsx",
+    "./brand/palette": "./src/brand/palette.ts",
+    "./brand/mascot": "./src/brand/mascot.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src",
-    "test": "echo no tests yet"
+    "lint": "eslint src scripts",
+    "test": "bun test src",
+    "gen:theme": "bun scripts/gen-theme.ts",
+    "check:theme": "bun scripts/check-theme.ts"
   },
   "peerDependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.0",
+    "lucide-react": "^1.59.0",
+    "next-themes": "0.4.6",
+    "radix-ui": "^1.8.1",
+    "sonner": "^2.0.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@boop/api-client": "workspace:*",
+    "@tailwindcss/postcss": "4.3.3",
+    "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
+    "postcss": "8.5.16",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tailwindcss": "4.3.3",
     "typescript": "^7.0.2"
   }
 }

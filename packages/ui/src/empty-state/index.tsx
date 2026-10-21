@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+
 /**
  * Empty / error / loading / not-authorized state. Single
  * column, one sentence, one action button, optional mascot
@@ -23,10 +25,13 @@ export type EmptyStateProps = {
   align?: "start" | "center";
 };
 
-const tones: Record<NonNullable<EmptyStateProps["tone"]>, { title: string; description: string }> = {
-  neutral: { title: "var(--boop-fg)", description: "var(--boop-fg-muted)" },
-  error: { title: "var(--boop-blocking)", description: "var(--boop-fg-soft)" },
-  success: { title: "var(--boop-accent-good)", description: "var(--boop-fg-soft)" },
+const tones: Record<
+  NonNullable<EmptyStateProps["tone"]>,
+  { title: string; description: string }
+> = {
+  neutral: { title: "text-foreground", description: "text-muted-foreground" },
+  error: { title: "text-tier-blocking", description: "text-text-soft" },
+  success: { title: "text-tier-optional", description: "text-text-soft" },
 };
 
 export function EmptyState({
@@ -41,43 +46,35 @@ export function EmptyState({
   return (
     <div
       data-testid="boop-empty-state"
-      style={{
-        display: "flex",
-        flexDirection: "column",
+      className={cn(
+        "flex min-h-55 flex-col justify-start gap-1.5 py-8",
         // Left-aligned by default: the apps favor the left edge, and
         // a centered empty state reads as a splash screen. Pass
         // align="center" for a card that genuinely wants it.
-        alignItems: align === "center" ? "center" : "flex-start",
-        justifyContent: "flex-start",
-        gap: 6,
-        padding: "var(--boop-spacing-2xl) var(--boop-spacing-lg)",
-        textAlign: align,
-        minHeight: 220,
-      }}
+        align === "center" ? "items-center text-center" : "items-start text-left",
+      )}
+      style={{ padding: "var(--boop-spacing-2xl) var(--boop-spacing-lg)" }}
     >
-      {image ? <div style={{ marginBottom: 4 }}>{image}</div> : null}
+      {image ? <div className="mb-1">{image}</div> : null}
       <strong
-        style={{
-          color: t.title,
-          fontSize: "var(--boop-font-size-md)",
-          fontWeight: 560,
-        }}
+        className={cn(
+          "text-[length:var(--boop-font-size-md)] font-semibold",
+          t.title,
+        )}
       >
         {title}
       </strong>
       {description ? (
         <p
-          style={{
-            color: t.description,
-            fontSize: "var(--boop-font-size-sm)",
-            maxWidth: 360,
-            lineHeight: 1.5,
-          }}
+          className={cn(
+            "max-w-[360px] text-[length:var(--boop-font-size-sm)] leading-relaxed",
+            t.description,
+          )}
         >
           {description}
         </p>
       ) : null}
-      {action ? <div style={{ marginTop: 8 }}>{action}</div> : null}
+      {action ? <div className="mt-2">{action}</div> : null}
     </div>
   );
 }

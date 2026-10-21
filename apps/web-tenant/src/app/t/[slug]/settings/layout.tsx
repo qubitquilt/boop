@@ -28,9 +28,9 @@ const nav: React.CSSProperties = {
   flexWrap: "wrap",
   fontSize: "0.875rem",
   padding: "0 1rem 0.75rem",
-  borderBottom: "1px solid var(--boop-color-border)",
+  borderBottom: "1px solid var(--boop-border)",
 };
-const link: React.CSSProperties = { color: "var(--boop-color-fg)", textDecoration: "none" };
+const link: React.CSSProperties = { color: "var(--boop-fg)", textDecoration: "none" };
 
 const SECTIONS = [
   ["persona", "Persona"],
@@ -90,7 +90,7 @@ export default async function SettingsLayout(
             {label}
           </Link>
         ))}
-        <Link href={`/t/${encodeURIComponent(slug)}/audit`} style={{ ...link, color: "var(--boop-color-fg-muted, #666)" }}>
+        <Link href={`/t/${encodeURIComponent(slug)}/audit`} style={{ ...link, color: "var(--boop-fg-muted)" }}>
           Audit log →
         </Link>
       </nav>

@@ -2,13 +2,7 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
-import {
-  Button,
-  Input,
-  PrStatusBadge,
-  Surface,
-  SurfaceHeaderTitle,
-} from "@boop/ui";
+import { Button, Input, PageContainer, PrStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type {
   PRsResponse,
   TrackedPRReviewStatus,
@@ -138,14 +132,7 @@ export default function TenantPRsPage(props: {
   }
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
-    >
+    <PageContainer gap="gap-4">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -379,6 +366,6 @@ export default function TenantPRsPage(props: {
           {loading ? "Loading…" : cursor ? "Load more" : "End of list"}
         </Button>
       </div>
-    </div>
+    </PageContainer>
   );
 }

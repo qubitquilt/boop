@@ -1,14 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import {
-  Button,
-  DataTable,
-  Input,
-  RunStatusBadge,
-  Surface,
-  SurfaceHeaderTitle,
-} from "@boop/ui";
+import { Button, DataTable, Input, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantRepo } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
@@ -140,15 +133,7 @@ export default function ReposSettingsPage(props: {
   }
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1100,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-xl)",
-      }}
-    >
+    <PageContainer gap="gap-6" maxWidth={1100}>
       {loadError ? (
         <p
           role="alert"
@@ -314,6 +299,6 @@ export default function ReposSettingsPage(props: {
           deletes from this screen).
         </p>
       </Surface>
-    </div>
+    </PageContainer>
   );
 }

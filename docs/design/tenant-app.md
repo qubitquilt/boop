@@ -6,9 +6,9 @@
 > [styleguide](./styleguide.md); only page-specific layout and flow
 > live here.
 >
-> **Revision 3** adopts the dark + lavender `AppShell` (234px
-> sidebar + main pane). The prior light chrome is gone. The
-> shell is `TenantShell` in
+> **Revision 4** adopts the `AppShell` (234px sidebar + main pane) on
+> the violet + mint identity, in both themes. The prior light chrome
+> is gone. The shell is `TenantShell` in
 > [`apps/web-tenant/src/app/_components/tenant-shell.tsx`],
 > which mounts `AppShell` from
 > [`packages/ui/src/app-shell/`](../../packages/ui/src/app-shell/).
@@ -71,7 +71,8 @@ disabled-menu teasing).
   percentage, a `SpendingBar`, and a detail line. Omitted when the
   layout has no usage figure to report.
 - **User row:** avatar, name, subtitle at the bottom of the sidebar.
-  There is no theme toggle; dark + lavender is the only theme.
+  The theme toggle sits in the topbar, not here — it is a global
+  control, not a per-workspace one.
 - **Topbar (59px, `Topbar`):** eyebrow + chevron + page title on the
   left, page actions on the right, `--boop-surface-2` fill over a
   1px `--boop-border` bottom edge. The `AppShell` has no top bar of

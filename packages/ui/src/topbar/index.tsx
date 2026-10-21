@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
 
+import { ThemeToggle } from "../theme-toggle";
+
 /**
  * The 59px-tall topbar. Left: breadcrumbs (eyebrow text + chevron
- * + page title). Right: an actions slot (search trigger, buttons).
+ * + page title). Right: the theme toggle, then an actions slot
+ * (search trigger, buttons).
  */
 export type TopbarProps = {
   /** Eyebrow text (lighter, on the left, e.g. "Reviews"). */
@@ -90,6 +93,16 @@ export function Topbar({ eyebrow, title, actions }: TopbarProps): ReactNode {
           {actions}
         </div>
       ) : null}
+      <div
+        style={{
+          display: "flex",
+          gap: 7,
+          alignItems: "center",
+          flexShrink: 0,
+        }}
+      >
+        <ThemeToggle />
+      </div>
     </header>
   );
 }

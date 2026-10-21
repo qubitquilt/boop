@@ -1,4 +1,9 @@
-import { clickUntilUrl, openTenant, seeTextLoose } from "./support.js";
+import {
+  clickUntilUrl,
+  expectTokenColor,
+  openTenant,
+  seeTextLoose,
+} from "./support.js";
 
 /**
  * The tenant settings surface: the index plus every section the sidebar
@@ -43,15 +48,9 @@ Scenario("the sidebar marks the active settings section", async ({ I }) => {
   for (const slug of ["budget", "runner", "repos"]) {
     await openTenant(I, { path: `/settings/${slug}` });
     I.waitForElement("[data-boop-shell]", 30);
-    await I.usePlaywrightTo(`read the ${slug} nav color`, async ({ page }) => {
-      const color = await page
-        .locator(`[data-testid="boop-nav-${slug}"]`)
-        .first()
-        .evaluate((el) => getComputedStyle(el).color);
-      if (color !== "rgb(239, 239, 241)") {
-        throw new Error(`${slug} nav is not active-colored: ${color}`);
-      }
-    });
+    // The colour is compared against the token, not a hex: the
+    // palette moves, and a hex in the test goes stale with it.
+    await expectTokenColor(I, `[data-testid="boop-nav-${slug}"]`, "--boop-fg-strong");
   }
 });
 

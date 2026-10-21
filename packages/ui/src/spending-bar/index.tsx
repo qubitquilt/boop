@@ -1,5 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 
+import { cn } from "../lib/utils";
+
 /**
  * The spend / usage / progress bar. 10px tall, 5px radius,
  * fills with the accent color. Used in the usage card, the
@@ -9,11 +11,11 @@ import type { CSSProperties, ReactNode } from "react";
 export type SpendingBarProps = {
   /** 0–1 (clamped). */
   value: number;
-  /** Optional color override; defaults to --boop-accent. */
+  /** Optional color override; defaults to the primary. */
   color?: string;
   /** Bar height in px; defaults to 10. */
   height?: number;
-  /** Track background; defaults to --boop-border. */
+  /** Track background; defaults to the border colour. */
   trackColor?: string;
   style?: CSSProperties;
 };
@@ -32,23 +34,18 @@ export function SpendingBar({
       aria-valuenow={Math.round(pct * 100)}
       aria-valuemin={0}
       aria-valuemax={100}
+      className={cn("relative overflow-hidden rounded-full")}
       style={{
-        position: "relative",
         height,
         background: trackColor ?? "var(--boop-border)",
-        borderRadius: "var(--boop-radius-pill)",
-        overflow: "hidden",
         ...style,
       }}
     >
       <span
+        className="block h-full rounded-[inherit] transition-[width] duration-200"
         style={{
-          display: "block",
           width: `${pct * 100}%`,
-          height: "100%",
           background: color ?? "var(--boop-accent)",
-          borderRadius: "inherit",
-          transition: "width 0.2s ease",
         }}
       />
     </div>

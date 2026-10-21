@@ -28,6 +28,7 @@ const pageMeta: Record<string, { eyebrow: string; title: string }> = {
   "/settings/feature-flags": { eyebrow: "Settings", title: "Feature flags" },
   "/settings/secret-rotation": { eyebrow: "Settings", title: "Secret rotation" },
   "/settings/persona-preview": { eyebrow: "Settings", title: "Persona preview" },
+  "/settings/brand": { eyebrow: "Settings", title: "Brand kit" },
   // BOOP-103. "Platform", not "Settings": retrospectives are platform data
   // and the tenant console never reads them.
   "/retrospectives": { eyebrow: "Platform", title: "Retrospectives" },

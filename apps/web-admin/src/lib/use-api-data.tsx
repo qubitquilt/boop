@@ -46,4 +46,4 @@ export function useApiData<T>(path: string | null): {
 }
 
 export const errorText: React.CSSProperties = { color: "var(--boop-accent-bad)" };
-export const mutedText: React.CSSProperties = { color: "var(--boop-color-muted)" };
+export const mutedText: React.CSSProperties = { color: "var(--boop-fg-muted)" };

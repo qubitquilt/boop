@@ -3,7 +3,13 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { tenantLoginURL, type MeTenantsResponse } from "@boop/api-client/tenant";
-import { Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import {
+  BoopMascot,
+  Button,
+  CornerThemeToggle,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import Link from "next/link";
 
 /**
@@ -70,6 +76,7 @@ function LoginInner() {
 
   return (
     <div style={{ width: 420, maxWidth: "100%" }}>
+      <CornerThemeToggle />
       <div
         style={{
           display: "flex",
@@ -84,19 +91,12 @@ function LoginInner() {
             width: 36,
             height: 36,
             borderRadius: "var(--boop-radius-md)",
-            background: "#f2c27d",
-            boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.12)",
+            overflow: "hidden",
             display: "grid",
             placeItems: "center",
           }}
         >
-          <img
-            src="/boop-mark.png"
-            alt=""
-            width={46}
-            height={46}
-            style={{ width: 46, height: 46, objectFit: "contain" }}
-          />
+          <BoopMascot variant="head" size={36} />
         </span>
         <div style={{ display: "flex", flexDirection: "column" }}>
           <strong
@@ -298,6 +298,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <div style={page}>
+          <CornerThemeToggle />
           <p
             style={{
               color: "var(--boop-fg-faint)",

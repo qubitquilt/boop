@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { RunStatusBadge } from "@boop/ui";
+import { PageContainer, RunStatusBadge } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import type {
   FeedbackListResponse,
@@ -87,14 +87,7 @@ export default async function RunDetailPage(
   // prURL computed but unused
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
-    >
+    <PageContainer gap="gap-4">
       <header
         style={{
           display: "flex",
@@ -181,6 +174,6 @@ export default async function RunDetailPage(
           <HistoryTab slug={slug} runID={runID} history={prHistory} />
         ) : null}
       </div>
-    </div>
+    </PageContainer>
   );
 }

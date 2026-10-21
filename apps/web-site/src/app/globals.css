@@ -1,17 +1,33 @@
-/* BoopPr public site — dark + purple surface.
- * Source of truth: docs/design/styleguide.md (revision 3, the
- * prototype bootstrap). The site drops the Paper/fawn theme;
- * the same dark + #8977df lavender that the apps use carries
- * over here.
+/* BoopPr public site — the Alabaster Light / Obsidian Dark surface.
+ * Source of truth: docs/design/styleguide.md (revision 4).
+ *
+ * The token layer comes from @boop/ui/tokens.css, which is also the
+ * Tailwind entry: it imports Tailwind, declares the token contract,
+ * and maps the tokens into Tailwind's namespace. The `@source` below
+ * scans this app's own source; the package carries its own.
  *
  * Mascots (boop-default.jpeg etc.) are baked JPEG with a white
  * background. Blend modes cannot fix that on a dark canvas —
- * multiply swallows the pug into the background, screen keeps
- * the white plate — so the photographic mascots sit in
- * `.mascot-wrap`, a warm cream matte that frames the white plate
- * as a deliberate photo card. (The square `boop-mark.png` used in
- * the nav is transparent and needs no matte.)
+ * multiply swallows the pug into the background, screen keeps the
+ * white plate — so the photographic mascots sit in `.mascot-wrap`, a
+ * warm cream matte that frames the white plate as a deliberate photo
+ * card. (The vector mark used in the nav has no plate and needs no
+ * matte.)
  */
+
+@import "@boop/ui/tokens.css";
+
+/*
+ * The two @source directives are what make Tailwind scan this app and
+ * the shared package. Tailwind v4 ignores gitignored paths, and
+ * `node_modules` is gitignored, so a class used only inside `@boop/ui`
+ * emits no CSS unless the package is registered as a source. A missing
+ * @source renders the site unstyled, with no build error.
+ *
+ * The paths are relative to this file. `packages/ui` is four levels up.
+ */
+@source "../../src";
+@source "../../../../packages/ui/src";
 
 :root {
   --maxw: 1120px;
@@ -22,8 +38,8 @@
 html { scroll-behavior: smooth; }
 body {
   margin: 0;
-  background: var(--boop-bg, #111113);
-  color: var(--boop-fg, #f4f4f5);
+  background: var(--boop-bg);
+  color: var(--boop-fg);
   font: 400 16px/1.65 var(--boop-font-ui);
   -webkit-font-smoothing: antialiased;
 }
@@ -32,7 +48,7 @@ h1 { font-size: 32px; letter-spacing: -0.02em; }
 h2 { font-size: 24px; letter-spacing: -0.01em; }
 h3 { font-size: 18px; }
 p { margin: 0; }
-a { color: var(--boop-accent-on-soft, #a59beb); text-decoration: none; }
+a { color: var(--boop-accent-on-soft); text-decoration: none; }
 small { font-size: 14px; }
 code { font: 400 14px/1.5 var(--boop-font-mono); }
 
@@ -43,15 +59,15 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
   font: 500 12px/1 var(--boop-font-mono);
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--boop-fg-muted, #93939b);
+  color: var(--boop-fg-muted);
   margin-bottom: 16px;
 }
 
 /* ---- nav ---- */
 .nav {
   position: sticky; top: 0; z-index: 50;
-  background: var(--boop-bg, #111113);
-  border-bottom: 1px solid var(--boop-border, #29292d);
+  background: var(--boop-bg);
+  border-bottom: 1px solid var(--boop-border);
 }
 .nav-inner {
   max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter);
@@ -59,11 +75,17 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
 }
 .wordmark {
   display: flex; align-items: center; gap: 10px;
-  font-weight: 650; font-size: 18px; color: var(--boop-fg, #f4f4f5);
+  font-weight: 650; font-size: 18px; color: var(--boop-fg);
 }
 .nav-links { display: flex; gap: 24px; margin-left: auto; align-items: center; }
-.nav-links a { color: var(--boop-fg-soft, #d7d7db); font-size: 14px; }
-.nav-links a:hover { color: var(--boop-fg, #f4f4f5); }
+/* `:not(.btn)` so the CTA styles itself. A plain `.nav-links a` is
+ * more specific than `.btn-dark` (0,1,1 against 0,1,0), so it used
+ * to win the label colour — which was invisible in the dark theme
+ * because the muted text was a light grey, and unreadable in the
+ * light theme, where the muted text is a dark violet on a violet
+ * fill: 1.76:1. */
+.nav-links a:not(.btn) { color: var(--boop-fg-soft); font-size: 14px; }
+.nav-links a:not(.btn):hover { color: var(--boop-fg); }
 
 /* Below 768px the in-page links have no room and wrap mid-word.
  * Drop them — every one is also reachable from the page body or
@@ -85,10 +107,10 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
 }
 .btn:hover { transform: translateY(-1px); }
 .btn-dark {
-  background: var(--boop-gradient-button, linear-gradient(#7869c2, #6759ae));
-  color: var(--boop-accent-ink, #faf9ff);
-  border: 1px solid var(--boop-accent-strong, #7869c2);
-  box-shadow: 0 1px 2px rgba(0,0,0,0.24), inset 0 1px rgba(255,255,255,0.14);
+  background: var(--boop-gradient-button);
+  color: var(--boop-accent-ink);
+  border: 1px solid var(--boop-accent-strong);
+  box-shadow: var(--boop-shadow-sm), inset 0 1px rgba(255,255,255,0.14);
 }
 .btn-sm { padding: 8px 14px; font-size: 14px; }
 
@@ -96,9 +118,9 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
 .hero {
   position: relative; overflow: hidden;
   background:
-    radial-gradient(1200px 500px at 70% -10%, var(--boop-accent-soft, #211f2a), transparent 60%),
-    var(--boop-bg, #111113);
-  border-bottom: 1px solid var(--boop-border, #29292d);
+    radial-gradient(1200px 500px at 70% -10%, var(--boop-accent-soft), transparent 60%),
+    var(--boop-bg);
+  border-bottom: 1px solid var(--boop-border);
 }
 .hero-inner {
   position: relative;
@@ -108,73 +130,74 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
 @media (min-width: 1024px) {
   .hero-inner { grid-template-columns: minmax(0, 60ch) 1fr; align-items: center; }
 }
-.hero h1 { font-size: 46px; letter-spacing: -0.025em; margin: 14px 0 20px; color: var(--boop-fg-strong, #efeff1); }
-.hero h1 .accent-line { display: block; color: var(--boop-accent, #8977df); }
-.hero .sub { font-size: 17px; color: var(--boop-fg-soft, #d7d7db); max-width: 54ch; margin-bottom: 28px; }
+.hero h1 { font-size: 46px; letter-spacing: -0.025em; margin: 14px 0 20px; color: var(--boop-fg-strong); }
+.hero h1 .accent-line { display: block; color: var(--boop-accent); }
+.hero .sub { font-size: 17px; color: var(--boop-fg-soft); max-width: 54ch; margin-bottom: 28px; }
 .hero-ctas { display: flex; gap: 12px; flex-wrap: wrap; }
 .hero-mascot { display: none; justify-self: center; }
 @media (min-width: 1024px) { .hero-mascot { display: block; } }
 
 /* ---- mascot photo card ----
- * The JPEG mascots carry a baked white plate. On this dark canvas
- * they sit in a warm cream matte (the paper theme's bg) so the
- * plate reads as the photo's own background instead of a render
- * bug. The nav's boop-mark.png is transparent and renders in the
- * amber disc inside nav.tsx, not here. */
+ * The JPEG mascots carry a baked white plate. On this canvas they sit
+ * in a warm cream matte (the paper theme's bg) so the plate reads as
+ * the photo's own background instead of a render bug. The matte is
+ * the same in both themes: it is the photo's own paper, not a
+ * surface, and a themed one would fight the JPEG. The nav's mark is
+ * the vector pug, which has no plate and needs no matte. */
 .mascot-wrap {
   display: inline-block;
   padding: 20px;
   background: #faf7f2;
-  border: 1px solid var(--boop-border, #29292d);
-  border-radius: var(--boop-radius-lg, 10px);
-  box-shadow: 0 12px 35px rgba(0,0,0,0.32);
+  border: 1px solid var(--boop-border);
+  border-radius: var(--boop-radius-lg);
+  box-shadow: var(--boop-shadow-lg);
 }
-.mascot-img { width: 300px; max-width: 100%; height: auto; display: block; border-radius: var(--boop-radius-md, 8px); }
+.mascot-img { width: 300px; max-width: 100%; height: auto; display: block; border-radius: var(--boop-radius-md); }
 
 /* ---- sections ---- */
 section.block { padding: 72px 0; }
-section.block + section.block { border-top: 1px solid var(--boop-border, #29292d); }
+section.block + section.block { border-top: 1px solid var(--boop-border); }
 section[id] { scroll-margin-top: 80px; }
-.block h2 { margin-bottom: 24px; color: var(--boop-fg-strong, #efeff1); }
-.block .lead { color: var(--boop-fg-soft, #d7d7db); max-width: 60ch; margin-bottom: 32px; }
+.block h2 { margin-bottom: 24px; color: var(--boop-fg-strong); }
+.block .lead { color: var(--boop-fg-soft); max-width: 60ch; margin-bottom: 32px; }
 
 .card {
-  background: var(--boop-surface, #161618);
-  border: 1px solid var(--boop-border, #29292d);
-  border-radius: var(--boop-radius-lg, 10px);
-  box-shadow: 0 1px 2px rgba(0,0,0,0.24), 0 4px 16px rgba(0,0,0,0.32);
+  background: var(--boop-surface);
+  border: 1px solid var(--boop-border);
+  border-radius: var(--boop-radius-lg);
+  box-shadow: var(--boop-shadow-sm), var(--boop-shadow-md);
 }
 .card-pad { padding: 24px; }
 
-.caption { margin-top: 12px; color: var(--boop-fg-faint, #6f6f76); font-size: 14px; text-align: center; }
+.caption { margin-top: 12px; color: var(--boop-fg-faint); font-size: 14px; text-align: center; }
 
 .cols-3 { display: grid; gap: 16px; grid-template-columns: 1fr; }
 @media (min-width: 768px) { .cols-3 { grid-template-columns: repeat(3, 1fr); } }
 
 .step .step-num {
   font: 500 12px/1 var(--boop-font-mono);
-  color: var(--boop-accent, #8977df);
+  color: var(--boop-accent);
   letter-spacing: 0.12em; margin-bottom: 10px;
 }
-.step h3 { margin-bottom: 8px; color: var(--boop-fg, #f4f4f5); }
-.step p { color: var(--boop-fg-soft, #d7d7db); font-size: 15px; }
+.step h3 { margin-bottom: 8px; color: var(--boop-fg); }
+.step p { color: var(--boop-fg-soft); font-size: 15px; }
 
 /* ---- honesty list ---- */
 .never { display: grid; gap: 12px; grid-template-columns: 1fr; }
 @media (min-width: 800px) { .never { grid-template-columns: 1fr 1fr; } }
-.never .item { display: flex; gap: 10px; font-size: 15px; color: var(--boop-fg-soft, #d7d7db); }
-.never .item b { color: var(--boop-fg, #f4f4f5); }
-.never .item::before { content: "✕"; color: var(--boop-blocking, #c76f58); font-weight: 700; font-size: 14px; }
+.never .item { display: flex; gap: 10px; font-size: 15px; color: var(--boop-fg-soft); }
+.never .item b { color: var(--boop-fg); }
+.never .item::before { content: "✕"; color: var(--boop-blocking); font-weight: 700; font-size: 14px; }
 
 /* ---- final CTA band ---- */
 .cta-band {
-  background: var(--boop-gradient-banner, linear-gradient(100deg, #1b1922, #17171a));
-  border-top: 1px solid var(--boop-border, #29292d);
+  background: var(--boop-gradient-banner);
+  border-top: 1px solid var(--boop-border);
   text-align: center;
   padding: 80px 0;
   position: relative;
 }
-.cta-band h2 { font-size: 32px; margin-bottom: 20px; color: var(--boop-fg-strong, #efeff1); }
+.cta-band h2 { font-size: 32px; margin-bottom: 20px; color: var(--boop-fg-strong); }
 /* One flourish, per the usage cap: a paw chip straddling the band's
  * top edge, centered over the headline. Direct child of the band (not
  * of .wrap) so 50% resolves against the band, not the content column.
@@ -188,11 +211,11 @@ section[id] { scroll-margin-top: 80px; }
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: var(--boop-accent-soft, #211f2a);
-  border: 1px solid var(--boop-accent, #8977df);
+  background: var(--boop-accent-soft);
+  border: 1px solid var(--boop-accent);
   border-radius: 999px;
   padding: 6px 14px;
-  color: var(--boop-accent-on-soft, #a59beb);
+  color: var(--boop-accent-on-soft);
   font-size: 13px;
   font-weight: 600;
 }
@@ -206,13 +229,13 @@ section[id] { scroll-margin-top: 80px; }
 
 /* ---- footer ---- */
 footer {
-  border-top: 1px solid var(--boop-border, #29292d);
+  border-top: 1px solid var(--boop-border);
   padding: 32px 0 48px;
-  color: var(--boop-fg-soft, #d7d7db);
+  color: var(--boop-fg-soft);
 }
 footer .row { display: flex; flex-wrap: wrap; gap: 20px; font-size: 14px; align-items: center; }
-footer a { color: var(--boop-fg-soft, #d7d7db); }
-footer a:hover { color: var(--boop-fg, #f4f4f5); }
+footer a { color: var(--boop-fg-soft); }
+footer a:hover { color: var(--boop-fg); }
 
 @media (max-width: 768px) {
   .hero h1 { font-size: 34px; }

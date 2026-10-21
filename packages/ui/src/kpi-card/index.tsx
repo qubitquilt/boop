@@ -1,4 +1,6 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
+
+import { cn } from "../lib/utils";
 
 export type KpiCardProps = {
   label: string;
@@ -11,14 +13,11 @@ export type KpiCardProps = {
   accent?: "default" | "good" | "warn" | "bad";
 };
 
-const accents: Record<
-  NonNullable<KpiCardProps["accent"]>,
-  string | undefined
-> = {
-  default: undefined,
-  good: "var(--boop-accent-good)",
-  warn: "var(--boop-accent-warn)",
-  bad: "var(--boop-accent-bad)",
+const accents: Record<NonNullable<KpiCardProps["accent"]>, string> = {
+  default: "text-foreground",
+  good: "text-tier-optional",
+  warn: "text-tier-followup",
+  bad: "text-tier-blocking",
 };
 
 function Sparkline({ series }: { series: number[] }) {
@@ -53,7 +52,7 @@ function Sparkline({ series }: { series: number[] }) {
 /**
  * The metric card surfaces a single labelled number with an optional
  * sparkline + delta caption. It mirrors the prototype's <Metric> —
- * compact, dense, dark.
+ * compact, dense.
  */
 export function KpiCard({
   label,
@@ -63,59 +62,33 @@ export function KpiCard({
   icon,
   accent = "default",
 }: KpiCardProps): ReactNode {
-  const card: CSSProperties = {
-    minHeight: 116,
-    padding: 15,
-    border: "1px solid var(--boop-border)",
-    borderRadius: "var(--boop-radius-md)",
-    background: "var(--boop-gradient-card)",
-    display: "flex",
-    flexDirection: "column",
-    gap: "var(--boop-spacing-sm)",
-  };
-  const labelStyle: CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    color: "var(--boop-fg-muted)",
-    fontSize: "var(--boop-font-size-xs)",
-  };
-  const val: CSSProperties = {
-    color: "var(--boop-fg)",
-    fontSize: "var(--boop-font-size-3xl)",
-    fontWeight: 540,
-    letterSpacing: "-0.03em",
-    lineHeight: 1.1,
-  };
-  if (accents[accent]) {
-    val.color = accents[accent];
-  }
-  const trendStyle: CSSProperties = {
-    color:
-      delta?.direction === "down"
-        ? "var(--boop-fg-muted)"
-        : "var(--boop-accent-good)",
-    fontSize: "var(--boop-font-size-2xs)",
-    marginTop: "var(--boop-spacing-xs)",
-  };
   return (
-    <div style={card} data-testid="kpi-card">
-      <span style={labelStyle}>
+    <div
+      data-testid="kpi-card"
+      className="flex min-h-[116px] flex-col gap-2 rounded-lg border border-border bg-[var(--boop-gradient-card)] p-3.5"
+    >
+      <span className="flex items-center justify-between text-[length:var(--boop-font-size-xs)] text-muted-foreground">
         <span>{label}</span>
-        {icon ? <span style={{ color: "var(--boop-fg-disabled)" }}>{icon}</span> : null}
+        {icon ? <span className="text-text-disabled">{icon}</span> : null}
       </span>
-      <strong style={val} data-testid="kpi-value">{value}</strong>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--boop-spacing-sm)",
-          color: "var(--boop-fg-muted)",
-        }}
+      <strong
+        data-testid="kpi-value"
+        className={cn(
+          "text-[length:var(--boop-font-size-3xl)] font-semibold leading-[1.1] tracking-[-0.03em]",
+          accents[accent],
+        )}
       >
+        {value}
+      </strong>
+      <div className="flex items-center gap-2 text-muted-foreground">
         {series ? <Sparkline series={series} /> : null}
         {delta ? (
-          <span style={trendStyle}>
+          <span
+            className={cn(
+              "mt-0.5 text-[length:var(--boop-font-size-2xs)]",
+              delta.direction === "down" ? "text-muted-foreground" : "text-tier-optional",
+            )}
+          >
             {delta.direction === "up" ? "↑ " : delta.direction === "down" ? "↓ " : ""}
             {delta.pct}%{delta.caption ? ` ${delta.caption}` : ""}
           </span>

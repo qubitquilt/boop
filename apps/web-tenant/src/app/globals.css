@@ -1,0 +1,26 @@
+/*
+ * The app's stylesheet entry.
+ *
+ * `@boop/ui/tokens.css` is the Tailwind entry: it imports Tailwind
+ * itself, declares the token contract, and maps the tokens into
+ * Tailwind's namespace.
+ *
+ * The two `@source` directives below are what make Tailwind scan this
+ * app and the shared package. Both are needed: Tailwind v4 ignores
+ * gitignored paths, and `node_modules` is gitignored, so a class used
+ * only inside `@boop/ui` emits no CSS unless the package is registered
+ * as a source. A missing `@source` renders the app unstyled, with no
+ * build error.
+ *
+ * The paths are relative to this file. `packages/ui` is four levels up
+ * — one per directory between the repository root and this one.
+ *
+ * `bun scripts/check-theme.ts` in packages/ui compiles this stylesheet
+ * for real and asserts a probe class from inside the shared package
+ * reaches the output. The `theme-drift` workflow runs it on every PR.
+ */
+
+@import "@boop/ui/tokens.css";
+
+@source "../../src";
+@source "../../../../packages/ui/src";

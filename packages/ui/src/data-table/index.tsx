@@ -10,6 +10,15 @@
 import { useMemo, useState } from "react";
 import { toCsvMatrix, downloadCsvFile } from "../csv";
 import { Tag, TagFilter } from "../tag";
+import { cn } from "../lib/utils";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
 
 export type DataTableColumn<T> = {
   key: string;
@@ -41,6 +50,11 @@ export type DataTableProps<T> = {
   /** Whole-row click (e.g. navigate to the detail page). */
   onRowClick?: (row: T) => void;
   /**
+   * Marks a row as the selected one — a split view's table, where a
+   * panel beside the table shows what the selected row is.
+   */
+  isRowSelected?: (row: T) => boolean;
+  /**
    * Column the table opens sorted by. Defaults to the first column.
    * The runs list wants newest-first (`started_at` desc), which a
    * keyset feed cannot express through column order alone.
@@ -68,6 +82,7 @@ export function DataTable<T>({
   csvFilename = "export.csv",
   onExportCsv,
   onRowClick,
+  isRowSelected,
   defaultSortKey,
   defaultSortDir = "asc",
 }: DataTableProps<T>) {
@@ -141,13 +156,13 @@ export function DataTable<T>({
     setPage(0);
   };
 
-  const cell: React.CSSProperties = {
-    padding: "10px 14px",
-    textAlign: "left",
-    fontSize: "var(--boop-font-size)",
-    color: "var(--boop-fg-soft)",
-  };
-  const numericCell: React.CSSProperties = { ...cell, textAlign: "right" };
+  // The cell classes. `numeric` right-aligns so the digits line up
+  // under the header — the mono font in the cells does the rest.
+  const cell = "px-3.5 py-2.5 text-left text-[length:var(--boop-font-size)] text-muted-foreground";
+  const numericCell =
+    "px-3.5 py-2.5 text-right text-[length:var(--boop-font-size)] text-muted-foreground";
+  const head =
+    "h-10 px-3.5 text-[length:var(--boop-font-size-2xs)] font-medium uppercase tracking-[0.07em] text-muted-foreground";
 
   return (
     <div>
@@ -162,6 +177,11 @@ export function DataTable<T>({
         const values = Object.keys(counts).sort((a, b) =>
           counts[b] - counts[a] || a.localeCompare(b),
         );
+        const label = (
+          <span className="text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-[0.07em] text-muted-foreground">
+            {col.header}
+          </span>
+        );
         if (values.length <= 1) {
           // One distinct value cannot filter anything, but the
           // dimension's value must stay VISIBLE — a run with one
@@ -170,48 +190,16 @@ export function DataTable<T>({
           return (
             <div
               key={col.key}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "var(--boop-spacing-sm)",
-                marginBottom: "var(--boop-spacing-sm)",
-              }}
+              className="mb-2 flex flex-wrap items-center gap-2"
             >
-              <span
-                style={{
-                  color: "var(--boop-fg-muted)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.07em",
-                }}
-              >
-                {col.header}
-              </span>
+              {label}
               <Tag value={values[0] ?? ""} count={counts[values[0]]} />
             </div>
           );
         }
         return (
-          <div
-            key={col.key}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "var(--boop-spacing-sm)",
-              marginBottom: "var(--boop-spacing-sm)",
-              flexWrap: "wrap",
-            }}
-          >
-            <span
-              style={{
-                color: "var(--boop-fg-muted)",
-                fontSize: "var(--boop-font-size-2xs)",
-                textTransform: "uppercase",
-                letterSpacing: "0.07em",
-              }}
-            >
-              {col.header}
-            </span>
+          <div key={col.key} className="mb-2 flex flex-wrap items-center gap-2">
+            {label}
             <TagFilter
               values={values}
               selected={filters[col.key] || []}
@@ -221,156 +209,85 @@ export function DataTable<T>({
           </div>
         );
       })}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "flex-end",
-          marginBottom: "var(--boop-spacing-sm)",
-        }}
-      >
+      <div className="mb-2 flex justify-end">
         <button
           type="button"
           onClick={exportCsv}
-          style={{
-            background: "transparent",
-            border: "1px solid var(--boop-border-strong)",
-            color: "var(--boop-fg-soft)",
-            borderRadius: "var(--boop-radius-sm)",
-            padding: "4px 10px",
-            fontSize: "var(--boop-font-size-xs)",
-            cursor: "pointer",
-          }}
+          className="cursor-pointer rounded-sm border border-input px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-muted-foreground hover:bg-accent hover:text-accent-foreground"
         >
           Export CSV
         </button>
       </div>
       <div
         data-boop-scroll-x
-        style={{
-          border: "1px solid var(--boop-border)",
-          borderRadius: "var(--boop-radius-md)",
-          background: "var(--boop-surface)",
-          // hidden on the container clips the rounded corners;
-          // the responsive layer adds overflow-x below 900px so a
-          // dense table scrolls inside its own box instead of
-          // pushing the page sideways.
-          overflow: "hidden",
-        }}
+        className={cn(
+          "overflow-x-auto rounded-lg border border-border bg-card",
+          // The table scrolls inside its own box at every width. A
+          // dense table in a split view does not fit, and clipping
+          // the last columns is worse than a scrollbar: the reader
+          // cannot tell that the data is there.
+        )}
       >
-        <table
-          style={{
-            borderCollapse: "collapse",
-            width: "100%",
-            fontSize: "var(--boop-font-size)",
-          }}
-        >
-          <thead>
-            <tr>
+        <Table className="w-full text-[length:var(--boop-font-size)]">
+          <TableHeader>
+            <TableRow className="bg-muted hover:bg-muted">
               {tableColumns.map((c) => (
-                <th
+                <TableHead
                   key={c.key}
                   onClick={() => toggleSort(c.key)}
-                  style={{
-                    ...(c.align === "right" ? numericCell : cell),
-                    cursor: "pointer",
-                    background: "var(--boop-bg)",
-                    color: "var(--boop-fg-muted)",
-                    fontWeight: 500,
-                    fontSize: "var(--boop-font-size-2xs)",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.07em",
-                    borderBottom: "1px solid var(--boop-border)",
-                  }}
                   title={`Sort by ${c.header}`}
+                  className={cn(
+                    head,
+                    c.align === "right" ? "text-right" : "text-left",
+                    "cursor-pointer select-none",
+                  )}
                 >
                   {c.header}{" "}
                   {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}
-                </th>
+                </TableHead>
               ))}
-            </tr>
-          </thead>
-          <tbody>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {visible.map((row) => (
-              <tr
+              <TableRow
                 key={rowKey(row)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
-                style={
-                  onRowClick
-                    ? { cursor: "pointer" }
-                    : undefined
-                }
-                onMouseEnter={
-                  onRowClick
-                    ? (e) => {
-                        (e.currentTarget as HTMLElement).style.background =
-                          "var(--boop-surface-hover)";
-                      }
-                    : undefined
-                }
-                onMouseLeave={
-                  onRowClick
-                    ? (e) => {
-                        (e.currentTarget as HTMLElement).style.background =
-                          "transparent";
-                      }
-                    : undefined
-                }
+                className={cn(
+                  onRowClick && "cursor-pointer hover:bg-accent",
+                  isRowSelected?.(row) && "bg-accent",
+                )}
               >
                 {tableColumns.map((c) => (
-                  <td
+                  <TableCell
                     key={c.key}
-                    style={{
-                      ...(c.align === "right" ? numericCell : cell),
-                      borderBottom: "1px solid var(--boop-border-soft)",
-                    }}
+                    className={cn(c.align === "right" ? numericCell : cell)}
                   >
                     {c.render ? c.render(row) : (cellValue(c, row) ?? "—")}
-                  </td>
+                  </TableCell>
                 ))}
-              </tr>
+              </TableRow>
             ))}
             {visible.length === 0 ? (
-              <tr>
-                <td
+              <TableRow>
+                <TableCell
                   colSpan={tableColumns.length}
-                  style={{
-                    ...cell,
-                    textAlign: "center",
-                    color: "var(--boop-fg-faint)",
-                    padding: "20px 14px",
-                  }}
+                  className="px-3.5 py-5 text-center text-text-faint"
                 >
                   {emptyLabel}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ) : null}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
       {pages > 1 ? (
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-sm)",
-            marginTop: "var(--boop-spacing-sm)",
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-xs)",
-            alignItems: "center",
-          }}
-        >
+        <div className="mt-2 flex items-center gap-2 text-[length:var(--boop-font-size-xs)] text-muted-foreground">
           <button
             type="button"
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
-            style={{
-              background: "transparent",
-              border: "1px solid var(--boop-border-strong)",
-              color: "var(--boop-fg-soft)",
-              borderRadius: "var(--boop-radius-sm)",
-              padding: "3px 9px",
-              cursor: current === 0 ? "default" : "pointer",
-              opacity: current === 0 ? 0.4 : 1,
-            }}
+            className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40"
           >
             Prev
           </button>
@@ -381,15 +298,7 @@ export function DataTable<T>({
             type="button"
             disabled={current >= pages - 1}
             onClick={() => setPage(current + 1)}
-            style={{
-              background: "transparent",
-              border: "1px solid var(--boop-border-strong)",
-              color: "var(--boop-fg-soft)",
-              borderRadius: "var(--boop-radius-sm)",
-              padding: "3px 9px",
-              cursor: current >= pages - 1 ? "default" : "pointer",
-              opacity: current >= pages - 1 ? 0.4 : 1,
-            }}
+            className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40"
           >
             Next
           </button>

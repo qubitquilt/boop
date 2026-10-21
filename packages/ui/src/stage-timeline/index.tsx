@@ -234,7 +234,7 @@ export function StageTimeline({
             <div
               style={{
                 fontSize: 12,
-                color: "var(--boop-text-dim)",
+                color: "var(--boop-fg-faint)",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
@@ -265,7 +265,7 @@ export function StageTimeline({
             {showArtifacts && stageArtifacts.length > 0 ? (
               <div
                 data-testid={`stage-artifacts-${stage.stage}`}
-                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-text-dim)" }}
+                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-fg-faint)" }}
               >
                 {stageArtifacts.map((a) => a.kind).join(", ")}
               </div>
@@ -273,7 +273,7 @@ export function StageTimeline({
             {showTelemetry && stageTelemetry.length > 0 ? (
               <div
                 data-testid={`stage-telemetry-${stage.stage}`}
-                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-text-dim)" }}
+                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-fg-faint)" }}
               >
                 {stageTelemetry.length} lens rows · {tokens} tokens · ${cost.toFixed(4)}
               </div>
@@ -281,7 +281,7 @@ export function StageTimeline({
             {showMeta && stage.meta ? (
               <div
                 data-testid={`stage-meta-${stage.stage}`}
-                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-text-dim)" }}
+                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-fg-faint)" }}
               >
                 {stage.meta}
               </div>

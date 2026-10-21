@@ -2,13 +2,7 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Button,
-  Input,
-  RunStatusBadge,
-  Surface,
-  SurfaceHeaderTitle,
-} from "@boop/ui";
+import { Button, Input, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type {
   RunStatus,
   TenantRun,
@@ -143,19 +137,7 @@ export default function TenantRunsPage(props: {
   }, [load]);
 
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        // Left-aligned, not centered: at wide viewports the
-        // sidebar already anchors the left edge, so `margin: 0 auto`
-        // pushed the runs table into the middle of the content area
-        // and left a dead gap between the nav and the first column.
-        margin: 0,
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--boop-spacing-lg)",
-      }}
-    >
+    <PageContainer gap="gap-4">
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -355,6 +337,6 @@ export default function TenantRunsPage(props: {
           {loading ? "Loading…" : cursor ? "Load more" : "End of list"}
         </Button>
       </div>
-    </div>
+    </PageContainer>
   );
 }

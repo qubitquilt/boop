@@ -4,13 +4,23 @@
 > everything a human sees in a browser: the public site, the signup
 > funnel, the tenant app, and the super-admin app.
 
-Status: **active, and shipped.** The three surfaces were ticketed as
+Status: **active, and shipping.** The three surfaces were ticketed as
 BOOP-34 through BOOP-44 and the dark + lavender redesign landed
-across all of them in October 2026. `packages/ui` carries the tokens
+across all of them in October 2026. The violet + mint rebrand onto
+Tailwind v4 + shadcn/ui is landing now, under BOOP-417. `packages/ui` carries the tokens
 and the primitives; `apps/web-site`, `apps/web-tenant`, and
 `apps/web-admin` consume them. This directory is the design contract
 and the shipped apps are the implementation — where the two disagree,
 the apps win and the fix lands here.
+
+**Revision 4 of the styleguide is landing now** under BOOP-417: the
+rebrand onto Tailwind CSS v4 + shadcn/ui, with Alabaster Light and
+Obsidian Dark as the two themes, Boop Violet `#8B5CF6` and PR Pass
+Mint `#10B981` as the identity, Atkinson Hyperlegible Next and Source
+Code Pro, and the vector Boop pug in the apps. The token table is
+generated from
+[`packages/ui/src/tokens.source.ts`](../../packages/ui/src/tokens.source.ts)
+— that file is the only place a colour is written by hand.
 
 ## The three surfaces
 
@@ -22,7 +32,7 @@ the apps win and the fix lands here.
 
 One product, three front doors. The public site sells. The tenant
 app is where customers live. The admin app is where we run the
-platform. All three share the same dark + lavender visual language
+platform. All three share the same two-theme visual language
 (see [styleguide.md §0](./styleguide.md#0-design-direction)), and the
 public site carries a fourth door into the tenant app.
 

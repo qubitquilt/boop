@@ -5,13 +5,13 @@
 > to build against. It follows the
 > [voice rules](./styleguide.md#2-voice-on-the-web-surface).
 >
-> **Revision 3** drops the old cream canvas — the site now ships
-> on the same dark + lavender surface as the apps
+> **Revision 4** puts the site on the violet + mint identity, in
+> both themes, on the same token layer as the apps
 > ([styleguide §0](./styleguide.md#0-design-direction)). The
 > photographic pug mascots and the numbered-section structure
-> stay. The implementation is `apps/web-site` (:3003) — section
-> components map 1:1 to the sections below, and this spec is the
-> draft they were built against.
+> stay; the nav's mark is the vector pug. The implementation is
+> `apps/web-site` (:3003) — section components map 1:1 to the sections
+> below, and this spec is the draft they were built against.
 
 ## Page at a glance
 
@@ -24,7 +24,7 @@ see [README.md design principle 5](./README.md#design-principles).)
 │ NAV          ▣ BoopPr   How it works  Pricing  Docs     │
 │                             Sign in      [Get Boop]     │
 ├──────────────────────────────────────────────────────────┤
-│ HERO (lavender radial wash, mascot photo card right)     │
+│ HERO (violet radial wash, mascot photo card right)     │
 │   eyebrow: AI PR REVIEW                                  │
 │   A loyal little pug who                                 │
 │   reviews your pull requests.          (accent line)     │
@@ -53,12 +53,11 @@ Centered on the same 1120px column as the page: `.wrap` is
 `margin: 0 auto`, so the wordmark and the link row align with every
 other band.
 
-- Left: the square `boop-mark.png` on its `--boop-brand-mark` disc
-  (32px) + **BoopPr** wordmark, links to `/`.
+- Left: the vector pug (32px) + **BoopPr** wordmark, links to `/`.
 - Center-right links: **How it works** (`#how`), **Pricing**
   (`#pricing`), **Docs** (→ the repo on GitHub), **Sign in** (→
   `app.booppr.com/login`).
-- Right: **Get Boop** — the lavender gradient pill (`.btn-dark` →
+- Right: **Get Boop** — the violet gradient pill (`.btn-dark` →
   `--boop-gradient-button`), linking to the signup funnel on
   `app.booppr.com`. One primary action in the nav.
 - `Sign in` and **Docs** are both on-site links in the nav row; the
@@ -73,7 +72,7 @@ other band.
 Editorial flow: headline left/single-column up to 60ch, mascot
 sitting on the right at ≥1024px, wash behind everything.
 
-- **Background:** the dark page canvas with a wide lavender radial
+- **Background:** the page canvas with a wide violet radial
   wash behind the mascot (`--boop-accent-soft` fading out at 60%),
   1px `--boop-border` along the bottom. No illustration except the
   mascot.
@@ -92,7 +91,7 @@ sitting on the right at ≥1024px, wash behind everything.
 - **Subline** (unchanged from rev 1): "Boop reads every PR, posts the
   findings as line comments, and sums up what matters in one review.
   Your human reviewers start where Boop leaves off."
-- **CTAs:** `Get Boop` (lavender gradient pill → the signup funnel) +
+- **CTAs:** `Get Boop` (violet gradient pill → the signup funnel) +
   `Read a sample review ↓` (`--boop-surface-3` pill with a
   `--boop-border-strong` edge → §artifact).
 - **Mascot:** `assets/boop-default.jpeg` at 300px inside the cream

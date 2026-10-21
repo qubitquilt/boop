@@ -3,6 +3,7 @@
 import { useEffect, useState, use } from "react";
 import { validateSetupManifestYAML, type SetupIssue } from "@/lib/setup-manifest";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
+import { PageContainer } from "@boop/ui";
 
 /**
  * BOOP-40 / D3: the .boop/setup.yaml editor. The parse +
@@ -14,7 +15,7 @@ import { BoopApiError, tenantApi } from "@/lib/client-api";
  * ticket).
  */
 
-const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "0.75rem", maxWidth: 820 };
+
 const textarea: React.CSSProperties = {
   width: "100%",
   minHeight: 320,
@@ -22,28 +23,28 @@ const textarea: React.CSSProperties = {
   fontFamily: "ui-monospace, monospace",
   fontSize: "0.875rem",
   padding: "0.6rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
+  background: "var(--boop-bg)",
+  color: "var(--boop-fg)",
 };
 const button: React.CSSProperties = {
   padding: "0.4rem 0.9rem",
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-fg)",
-  color: "var(--boop-color-bg, #fff)",
+  background: "var(--boop-fg)",
+  color: "var(--boop-bg)",
   cursor: "pointer",
 };
 const buttonGhost: React.CSSProperties = {
   ...button,
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg-muted, #666)",
+  background: "var(--boop-bg)",
+  color: "var(--boop-fg-muted)",
   cursor: "not-allowed",
 };
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
 
 const DEFAULT_YAML = `version: 1
 env:
@@ -118,7 +119,7 @@ export default function SetupSettingsPage(props: { params: Promise<{ slug: strin
   }
 
   return (
-    <div style={page}>
+    <PageContainer gap="gap-3" maxWidth={820}>
       <h3 style={{ margin: 0 }}>.boop/setup.yaml</h3>
       <p style={{ ...muted, margin: 0 }}>
         YAML or JSON. Validated in the browser against the runner&apos;s manifest shape (version 1; steps need name +
@@ -133,7 +134,7 @@ export default function SetupSettingsPage(props: { params: Promise<{ slug: strin
           Test on a sample PR
         </button>
         <button
-          style={{ ...button, background: "var(--boop-color-bg, #fff)", color: "var(--boop-color-fg)" }}
+          style={{ ...button, background: "var(--boop-bg)", color: "var(--boop-fg)" }}
           onClick={runValidation}
         >
           Validate
@@ -156,6 +157,6 @@ export default function SetupSettingsPage(props: { params: Promise<{ slug: strin
           ))}
         </ul>
       ) : null}
-    </div>
+    </PageContainer>
   );
 }

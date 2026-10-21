@@ -1,5 +1,8 @@
 import type { components } from "@boop/api-client";
 
+import { cn } from "../lib/utils";
+import { Badge } from "../components/ui/badge";
+
 type RunStatus = components["schemas"]["RunStatus"];
 
 export type RunStatusBadgeProps = {
@@ -7,31 +10,33 @@ export type RunStatusBadgeProps = {
   status: RunStatus | "canceled";
 };
 
-// BOOP-35 278b: fixed color + glyph pair per state. Dot-first to match
+// BOOP-35 278b: fixed colour + glyph pair per state. Dot-first to match
 // the prototype's status-dot pattern; the word trails it. The running
 // state pulses the dot.
+//
+// The colours are the status tokens, not the shadcn badge variants: a
+// run status is a meaning, and the badge's `default` / `destructive`
+// slots are not that vocabulary. The tint is transparent because the
+// status sits on a table row, not on a card.
 const states: Record<
   RunStatusBadgeProps["status"],
-  { fg: string; bg: string; border: string; glyph: string; label: string }
+  { fg: string; border: string; glyph: string; label: string }
 > = {
   pending: {
-    fg: "var(--boop-status-pending-fg)",
-    bg: "transparent",
-    border: "var(--boop-border)",
+    fg: "text-status-pending-fg",
+    border: "border-border",
     glyph: "○",
     label: "Pending",
   },
   running: {
-    fg: "var(--boop-status-running-fg)",
-    bg: "transparent",
-    border: "var(--boop-info)",
+    fg: "text-status-running-fg",
+    border: "border-status-running-fg/40",
     glyph: "●",
     label: "Running",
   },
   succeeded: {
-    fg: "var(--boop-status-succeeded-fg)",
-    bg: "transparent",
-    border: "var(--boop-optional-border)",
+    fg: "text-status-succeeded-fg",
+    border: "border-tier-optional-border",
     glyph: "✓",
     // BOOP-130: "succeeded" reads as a warning to a tenant —
     // something might have failed. "Completed" does not. Display
@@ -40,16 +45,14 @@ const states: Record<
     label: "Completed",
   },
   failed: {
-    fg: "var(--boop-status-failed-fg)",
-    bg: "transparent",
-    border: "var(--boop-blocking-border)",
+    fg: "text-status-failed-fg",
+    border: "border-tier-blocking-border",
     glyph: "✕",
     label: "Failed",
   },
   canceled: {
-    fg: "var(--boop-status-canceled-fg)",
-    bg: "transparent",
-    border: "var(--boop-status-canceled-bg)",
+    fg: "text-status-canceled-fg",
+    border: "border-status-canceled-bg",
     glyph: "—",
     label: "Canceled",
   },
@@ -58,33 +61,22 @@ const states: Record<
 export function RunStatusBadge({ status }: RunStatusBadgeProps) {
   const s = states[status] ?? states.pending;
   return (
-    <span
+    <Badge
+      variant="outline"
       data-testid={`run-status-${status}`}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        padding: "1px 7px",
-        borderRadius: "var(--boop-radius-sm)",
-        border: `1px solid ${s.border}`,
-        fontSize: "var(--boop-font-size-xs)",
-        fontWeight: 550,
-        color: s.fg,
-        background: s.bg,
-        whiteSpace: "nowrap",
-      }}
+      className={cn(
+        "gap-1.5 rounded-sm bg-transparent px-1.5 py-0 font-medium",
+        s.fg,
+        s.border,
+      )}
     >
       <span
         aria-hidden
-        style={
-          status === "running"
-            ? { animation: "boop-pulse 1.2s infinite" }
-            : undefined
-        }
+        className={cn(status === "running" && "animate-[boop-pulse_1.2s_infinite]")}
       >
         {s.glyph}
       </span>
       {s.label}
-    </span>
+    </Badge>
   );
 }

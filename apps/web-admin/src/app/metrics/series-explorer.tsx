@@ -27,7 +27,7 @@ export function SeriesExplorer({ overlayErrors = false }: { overlayErrors?: bool
       {series.error ? <p style={errorText}>{series.error}</p> : null}
       {series.data ? <SeriesChart points={series.data.points ?? []} overlayErrors={overlayErrors} /> : null}
       {series.data ? (
-        <p style={{ color: "var(--boop-color-muted)" }}>
+        <p style={{ color: "var(--boop-fg-muted)" }}>
           {series.data.points?.length ?? 0} buckets · {series.data.bucket} · window{" "}
           {series.data.from?.slice(0, 10)} → {series.data.to?.slice(0, 10)}
         </p>
