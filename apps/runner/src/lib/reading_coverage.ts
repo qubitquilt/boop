@@ -103,6 +103,25 @@ export function markAllRead(coverage: ReadCoverage): void {
   coverage.readAll = true;
 }
 
+/**
+ * hasPathRead reports whether a read tool touched a path.
+ *
+ * The comparison is the same normalization `markPathRead` applies, so
+ * an absolute path, a relative path, and a path with a `./` prefix
+ * all answer the same question. A whole-diff read answers true for
+ * every path: the model saw the code.
+ */
+export function hasPathRead(
+  coverage: ReadCoverage | undefined,
+  p: string,
+  repoDir?: string,
+): boolean {
+  if (!coverage) return false;
+  if (coverage.readAll) return true;
+  const clean = normalizePath(p, repoDir);
+  return clean.length > 0 && coverage.readFiles.has(clean);
+}
+
 export function isGeneratedPath(p: string): boolean {
   return matchGlobs(p, GENERATED_FILE_GLOBS) !== null;
 }

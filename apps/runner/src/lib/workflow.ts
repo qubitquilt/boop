@@ -82,6 +82,8 @@ import {
   FLAG_DIFF_SIZE_ROUTING,
   FLAG_REVIEW_DEPTH,
   FLAG_RULES,
+  FLAG_VERIFICATION,
+  FLAG_OBLIGATIONS,
   isEnabled,
 } from "./flags.ts";
 import {
@@ -89,6 +91,7 @@ import {
   loadRuleCatalog,
   resolveRules,
 } from "./rules/rules.ts";
+import { runObligationsPass } from "./obligations.ts";
 import {
   routeByDiffSize,
   routingLensRow,
@@ -303,6 +306,7 @@ type SubStageId =
   | "classify"
   | "dispatch"
   | "gather"
+  | "obligations"
   | "kill-filter"
   | "prior-findings"
   | "relevance-provenance"
@@ -601,6 +605,19 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     failureMode: "closed",
     gate: gatherGate,
     run: gatherSubStage,
+  },
+  {
+    id: "obligations",
+    statusStage: null,
+    description:
+      "BOOP-319: enumerate the change's cross-location reliance triples (where / relies_on / property) and check each one with a small verifier that must physically read both ends. A violated obligation becomes a finding. Bounded (a cap on the triples and on the verifiers) and fail-open: any failure yields nothing and the review proceeds. Flag-gated; a silent no-op when the flag is off.",
+    input: "ctx.featureFlags, ctx.diffRange, deps.paths.repoDir, deps.fs, deps.execFile, state.findings",
+    output: "state.findings (plus the obligation findings)",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: obligationsGate,
+    run: obligationsSubStage,
   },
   {
     id: "kill-filter",
@@ -2579,6 +2596,43 @@ async function repoContextSubStage(
   } catch (err) {
     // Fail-soft: repository context is an enhancement, never a gate.
     deps.errlog("repo-context", "repository context skipped (fail-soft)", {
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
+  }
+}
+
+// --- obligations sub-stage (BOOP-319) ------------------------------------
+
+async function obligationsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  // Optional pass: gates open and no-ops in run. A failed scan must
+  // never abort a review.
+  return { ok: true };
+}
+
+async function obligationsSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_OBLIGATIONS)) {
+    deps.log("obligations", "flag off; skipping");
+    return;
+  }
+  try {
+    const findings = await runObligationsPass(ctx, deps);
+    if (findings.length === 0) {
+      deps.log("obligations", "no violated obligation");
+      return;
+    }
+    // The findings join the gathered ones, so they meet the same
+    // gates every other finding meets: the kill filter, the
+    // validator, the narrator.
+    state.findings = [...(state.findings ?? []), ...findings];
+    deps.log("obligations", "obligations checked", { findings: findings.length });
+  } catch (err) {
+    // Fail-open: the pass is an enhancement, never a gate.
+    deps.errlog("obligations", "obligations pass skipped (fail-open)", {
       err: String(err instanceof Error ? err.message : err).slice(0, 200),
     });
   }
