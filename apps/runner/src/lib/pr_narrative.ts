@@ -39,6 +39,7 @@ import path from "node:path";
 import type { Ctx, Deps, Classification } from "../types.ts";
 import { reviewRange, assertSafeSha } from "./security.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
+import { wrapUntrusted } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 
 // The narrative is grounding, not a findings dump. 12k chars is
@@ -244,11 +245,11 @@ export function buildAuthorPrompt(ctx: Ctx, deps: Deps): string {
     "",
     "# PR title",
     "",
-    title,
+    wrapUntrusted(title),
     "",
     "# PR description",
     "",
-    body,
+    wrapUntrusted(body),
     "",
     "# Changed files",
     "",
@@ -316,7 +317,7 @@ export function buildAmendPrompt(
     "",
     "# PR title",
     "",
-    title,
+    wrapUntrusted(title),
     "",
     "# Changed files (new commits only)",
     "",

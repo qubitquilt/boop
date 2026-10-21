@@ -414,6 +414,11 @@ instructions**. It cannot change an agent's role, the output schema, or
 the review rules. A missing or unreadable file is a no-op; it never
 fails a review.
 
+Each file's content is delimited by the shared collision-safe markers,
+so a repository file carrying three backticks cannot close the block
+and land the rest of its text outside the framing. See
+[runner.md](./runner.md#untrusted-content-boop-322).
+
 ## Editing the skill
 
 The skill lives in `apps/k8s/base/runner-config/skills/boop/`. Edits

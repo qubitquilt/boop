@@ -20,6 +20,7 @@
 import path from "node:path";
 import type { ExecFileLike, FsLike } from "../types.ts";
 import { matchGlobs } from "./selection.ts";
+import { wrapUntrusted } from "./prompt_parts.ts";
 
 /** Root conventions file. */
 export const REPO_AGENTS_FILE = "AGENTS.md";
@@ -194,10 +195,15 @@ export function renderRepoContextBlock(context: RepoContext | undefined | null):
     "",
   ];
   if (context.agentsMd) {
-    lines.push("### AGENTS.md", "", "```markdown", context.agentsMd, "```", "");
+    lines.push("### AGENTS.md", "", wrapUntrusted(context.agentsMd), "");
   }
   for (const s of context.skills) {
-    lines.push(`### Repository skill: ${s.path}`, "", "```markdown", s.body, "```", "");
+    lines.push(
+      `### Repository skill: ${s.path}`,
+      "",
+      wrapUntrusted(s.body),
+      "",
+    );
   }
   if (context.omitted > 0) {
     lines.push(
