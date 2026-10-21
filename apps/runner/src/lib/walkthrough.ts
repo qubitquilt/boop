@@ -176,6 +176,11 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
 export async function generateWalkthrough(
   ctx: Ctx,
   deps: Deps,
+  // The PR's changed files. A walkthrough that cites a changed
+  // file by its bare name has not hallucinated it — it
+  // abbreviated it — and the reference checker needs the set to
+  // tell the two apart.
+  knownPaths?: readonly string[],
 ): Promise<{ walkthrough: string; telemetry: Telemetry | null }> {
   const prompt = buildWalkthroughPrompt(ctx, deps);
   const toolsOn = toolsAvailable(ctx, deps);
@@ -228,6 +233,7 @@ export async function generateWalkthrough(
     deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir,
     deps.fs,
     deps.log,
+    knownPaths,
   );
   // BOOP-327: if verification dropped every line, do NOT fall back to
   // the raw text — that is the unfiltered walkthrough this step exists

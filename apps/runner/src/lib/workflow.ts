@@ -2690,7 +2690,15 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   // BOOP-65: the walkthrough's SDK call streams to
   // streams/<runId>/walkthrough/ when the run has an artifact
   // dir (deps.streamsDir + deps.runId); a no-op otherwise.
-  const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
+  //
+  // The selection's file set rides along so the reference checker
+  // can tell an abbreviated path from a hallucinated one. A
+  // deleted file is excluded: it is in the diff but not in the
+  // worktree, so a pointer to it is genuinely broken.
+  const knownPaths = (state.selection?.decisions ?? [])
+    .filter((d) => d && typeof d.path === "string" && d.reason !== "deleted")
+    .map((d) => d.path);
+  const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"), knownPaths);
   state.walkthrough = walkthrough;
   state.walkthroughTelemetry = telemetry;
   deps.log("walkthrough", "walkthrough generated", {

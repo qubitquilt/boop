@@ -467,6 +467,7 @@ export type Deps = {
   generateWalkthrough?: (
     ctx: Ctx,
     deps: Deps,
+    knownPaths?: readonly string[],
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   sleep?: (ms: number) => Promise<void>;
   // Pre-computed diff range forwarded by the caller (e.g. the
@@ -965,6 +966,7 @@ export type Overrides = {
   generateWalkthrough?: (
     ctx: Ctx,
     deps: Deps,
+    knownPaths?: readonly string[],
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   cleanupPriorReview?: (token: string, ctx: Ctx, deps: Deps) => Promise<CleanupResult>;
   postStage?: (

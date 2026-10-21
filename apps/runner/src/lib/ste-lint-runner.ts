@@ -276,15 +276,14 @@ export async function runSteLint(
     bestDrift <= POLISHER_SMALL_DRIFT
       ? Math.min(POLISHER_SMALL_DRIFT_MAX_ITERATIONS, maxIterations)
       : maxIterations;
-  // BOOP-72: the small-drift regime is decided once, on the
-  // INITIAL drift. In this regime one no-improvement iteration
-  // is already the strongest signal the model cannot fix the
-  // draft (the canon#5 run burned both small-drift iterations on
-  // a one-violation draft, drift untouched), so the first
-  // driftAfter >= driftBefore iteration ends the loop instead of
-  // the second.
-  const smallDrift = bestDrift <= POLISHER_SMALL_DRIFT;
-  let prevDrift = bestDrift;
+  // BOOP-72: in the small-drift regime (≤ 2 violations) one
+  // no-improvement iteration is already the strongest signal the
+  // model cannot fix the draft (the canon#5 run burned both
+  // small-drift iterations on a one-violation draft, drift
+  // untouched), so the first driftAfter >= driftBefore iteration
+  // ends the loop instead of the second. The regime is read from
+  // the CURRENT draft on every iteration — a loop can start above
+  // the band and reach it — see the plateau rule below.
   let plateau = 0;
   let consecutiveFailures = 0;
   const iterations: SteLintIteration[] = [];
@@ -462,18 +461,29 @@ export async function runSteLint(
     // two-consecutive-iteration plateau. A parse failure
     // never counts as no-improvement (one transient failure
     // still retries — see the consecutive-failure stop).
-    const plateauStop = plateau >= (smallDrift ? 1 : 2);
+    //
+    // The band is re-evaluated on every iteration, not decided
+    // once on the initial drift. A draft can START above the
+    // band and reach it: the 2026-10-21 local run began at 9
+    // violations, dropped to 1 on the first iteration, then
+    // sat at 1 for three more — two of which were 60s timeouts
+    // that produced nothing. A draft sitting at 1 violation is
+    // in exactly the situation BOOP-72 measured (the canon#5
+    // run burned both small-drift iterations on a one-violation
+    // draft, drift untouched), so one no-improvement iteration
+    // ends the loop there too. Deciding the regime once left
+    // that case paying the full budget for zero improvement.
+    const plateauStop = plateau >= (after <= POLISHER_SMALL_DRIFT ? 1 : 2);
     if (plateauStop || noImprovement) {
       deps.log?.("ste-polisher", "no improvement; stopping loop", {
         iteration: i,
         drift: bestDrift,
         plateau,
         noImprovement,
-        smallDrift,
+        smallDrift: after <= POLISHER_SMALL_DRIFT,
       });
       break;
     }
-    prevDrift = before;
   }
 
   return {

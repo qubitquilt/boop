@@ -123,23 +123,63 @@ export type VerifiedWalkthrough = {
 };
 
 /**
+ * knownBasenameIndex maps a bare filename to the repo-relative
+ * paths that carry it.
+ *
+ * A walkthrough cites `OptionSummary.module.scss` far more often
+ * than the full `lib/components/showroom2/checkout/optionSummary/
+ * OptionSummary.module.scss`. The bare name does not resolve at
+ * the repo root, so the checker called it missing and dropped the
+ * line — losing the model's analysis of a file the PR really does
+ * change. On 2026-10-21 that cost 4 of the PR's 14 changed files
+ * their walkthrough coverage.
+ *
+ * The index is the PR's own changed-file set: a bare name that
+ * exactly one changed file carries resolves to that file. A name
+ * several changed files share stays unresolved — the reference is
+ * genuinely ambiguous, and the checker's usual verdict applies.
+ */
+function knownBasenameIndex(knownPaths: readonly string[] | undefined): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  if (!knownPaths || knownPaths.length === 0) return index;
+  for (const p of knownPaths) {
+    if (typeof p !== "string" || !p.includes("/")) continue;
+    const base = p.slice(p.lastIndexOf("/") + 1);
+    if (!base) continue;
+    const bucket = index.get(base);
+    if (bucket) bucket.push(p);
+    else index.set(base, [p]);
+  }
+  return index;
+}
+
+/**
  * verifyWalkthroughReferences drops every line that cites a path which
  * does not exist in the checkout. Never throws; on an unexpected error
  * the original text is returned.
+ *
+ * `knownPaths` is the PR's changed-file set. A bare filename that
+ * exactly one of those files carries resolves to it — the model
+ * abbreviated the path, and the file is real.
  */
 export async function verifyWalkthroughReferences(
   walkthrough: string,
   repoDir: string | null | undefined,
   fs: (Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>) | null | undefined,
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+  knownPaths?: readonly string[],
 ): Promise<VerifiedWalkthrough> {
   const original: VerifiedWalkthrough = { walkthrough, invalid: [] };
   if (!walkthrough || !repoDir || !fs) return original;
   try {
     const candidates = extractReferenceCandidates(walkthrough);
     if (candidates.length === 0) return original;
+    const known = knownBasenameIndex(knownPaths);
     const invalid: string[] = [];
     for (const rel of candidates) {
+      // A bare filename that exactly one changed file carries is
+      // that file, abbreviated. It is not missing.
+      if (!rel.includes("/") && known.get(rel)?.length === 1) continue;
       if ((await pathState(fs, repoDir, rel, log)) === "missing") invalid.push(rel);
     }
     if (invalid.length === 0) return original;

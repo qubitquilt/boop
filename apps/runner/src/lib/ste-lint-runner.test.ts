@@ -366,11 +366,65 @@ test("runSteLint keeps iterating when failures do not repeat consecutively", asy
   // Uses a drift-3 review so the BOOP-66 small-drift budget cap
   // does not bind — this test exercises the full-budget path.
   const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
-  const cleanRewrite =
+  // The rewrite fixes ONE contraction (drift 5 -> 4) and stays
+  // above the small-drift band. A rewrite that dropped to drift 0
+  // would put the loop in the small-drift regime, where one
+  // no-improvement iteration ends it — that would test the
+  // plateau rule, not this test's subject.
+  const partialRewrite =
     "=== SUMMARY ===\n" +
     "## Summary\n\n" +
     "It is a small fix for the runner. The check passes and the " +
-    "test runner cleans up after itself when the run finishes.\n\n" +
+    "test runner cleans up after itself when the run finishes. " +
+    "Don't ship it without the flag; the exit code won't lie.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Don't do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([
+      "this is broken",
+      partialRewrite,
+      "this is broken",
+      partialRewrite,
+      "this is broken",
+    ]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW_3, ctx, deps);
+  // Iter 1: broken (failure=1). Iter 2: success (failure=0,
+  // drift 5->4, plateau=0 — an improvement). Iter 3: broken
+  // (failure=1). Iter 4: success (failure=0, plateau=1, equal
+  // drift, still in the normal band). Iter 5: broken
+  // (failure=1). Budget exhausted.
+  assert.equal(result.iterations, 5, `expected full budget, got ${result.iterations}`);
+  assert.equal(result.finalDrift, 4, "the loop must keep the best draft it saw");
+  assert.equal(result.review.summary.includes("It is a small fix"), true);
+});
+
+test("runSteLint stops once the loop REACHES the small-drift band (2026-10-21)", async () => {
+  // The small-drift regime used to be decided once, on the
+  // INITIAL drift. A loop that started above the band and
+  // dropped into it kept the normal band's two-iteration
+  // plateau — so a draft sitting at ONE violation burned two
+  // more 60s timeouts for zero improvement. The 2026-10-21 local
+  // run of higharc/product#25586 did exactly that: drift 9 -> 1
+  // on the first iteration, then 1 -> 1, then two timed-out
+  // polisher calls (2 minutes and 4 MB of stream) before the
+  // loop gave up shipping the same drift-1 draft.
+  //
+  // The band is read from the current draft on every iteration,
+  // so reaching it ends the loop on the first no-improvement
+  // iteration.
+  const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
+  // drift 1: one contraction in the summary, a clean inline.
+  const almostClean =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes. " +
+    "Don't ship it without the flag.\n\n" +
     "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
     "=== INLINE COMMENTS ===\n" +
     "src/foo.ts:1: Do not do this.\n" +
@@ -379,21 +433,20 @@ test("runSteLint keeps iterating when failures do not repeat consecutively", asy
     "=== END ===";
   const deps = fakeDeps({
     callOpenRouter: callOpenRouterReturning([
-      "this is broken",
-      cleanRewrite,
-      "this is broken",
-      cleanRewrite,
-      "this is broken",
+      almostClean,   // iter 1: drift 5 -> 1, an improvement
+      almostClean,   // iter 2: drift 1 -> 1, no improvement
+      almostClean,   // iter 3: must never run
+      almostClean,
     ]),
   });
   const result = await runSteLint(DIRTY_REVIEW_3, ctx, deps);
-  // Iter 1: broken (failure=1). Iter 2: success (failure=0,
-  // drift 2->0, plateau=0 — an improvement). Iter 3: broken
-  // (failure=1). Iter 4: success (failure=0, plateau=1, equal
-  // drift). Iter 5: broken (failure=1). Budget exhausted.
-  assert.equal(result.iterations, 5, `expected full budget, got ${result.iterations}`);
-  assert.equal(result.finalDrift, 0);
-  assert.equal(result.review.summary.includes("It is a small fix"), true);
+  assert.equal(
+    result.iterations,
+    2,
+    `the loop must stop when it reaches the small-drift band, got ${result.iterations}`,
+  );
+  assert.equal(result.finalDrift, 1, "the best draft seen is the drift-1 rewrite");
+  assert.match(result.review.summary, /It is a small fix for the runner/);
 });
 
 test("runSteLint returns the improved version after a non-improving iteration", async () => {
@@ -510,11 +563,17 @@ test("runSteLint returns the best version seen, not the last version", async () 
   // does not bind — this test exercises best-keeping across a
   // plateau break, which needs 3 iterations.
   const result = await runSteLint(DIRTY_REVIEW_3, ctx, deps);
-  // Iter 1: drift 3 -> 0 (best, but -1 threshold means we
-  // don't break). iter 2: drift 0 -> 1 (regression,
-  // plateau=1). iter 3: drift 1 -> 1 (plateau=2, break).
-  // The runner must return iter 1.
-  assert.equal(result.iterations, 3, `expected plateau break at iter 3, got ${result.iterations}`);
+  // Iter 1: drift 5 -> 0 (best, but -1 threshold means we
+  // don't break). iter 2: drift 0 -> 1 (regression, no
+  // improvement). The candidate sits at drift 1 — the
+  // small-drift band — where one no-improvement iteration ends
+  // the loop, so the loop stops here rather than taking a third
+  // iteration. The runner must return iter 1 either way: the
+  // best draft, not the last.
+  //
+  // The normal-drift plateau (two no-improvement iterations) has
+  // its own test above.
+  assert.equal(result.iterations, 2, `expected small-drift plateau break at iter 2, got ${result.iterations}`);
   assert.equal(result.finalDrift, 0, "must keep the lowest-drift version, not the last");
   assert.match(
     result.review.summary,

@@ -157,3 +157,27 @@ test("the stats schema accepts only the three depth tiers (BOOP-329)", () => {
   });
   assert.equal(bad.success, false, "an unknown depth must not pass the schema");
 });
+
+test("collectRepoShape gives ls-files room for a monorepo's file list", async () => {
+  // `git ls-files` prints one line per tracked file, and a monorepo
+  // carries well over 10,000 of them. Node's default 1 MB buffer
+  // overflows on those repos, and the overflow arrives as
+  // "stdout maxBuffer length exceeded" — the file count is then
+  // simply absent, with no hint that the repo was too big rather
+  // than the count broken. On 2026-10-21 a 10,801-file repo lost
+  // its file count this way.
+  let seen: Record<string, unknown> | undefined;
+  const execFile = (async (cmd: string, args: string[], opts?: Record<string, unknown>) => {
+    if (cmd === "git" && args[0] === "ls-files") {
+      seen = opts;
+      return { stdout: "a.ts\n", stderr: "", exitCode: 0 };
+    }
+    return { stdout: "", stderr: "", exitCode: 0 };
+  }) as ExecFileLike;
+  await collectRepoShape(execFile, "/work/repo");
+  assert.ok(seen, "expected the ls-files call to run");
+  assert.ok(
+    Number(seen?.maxBuffer) > 1024 * 1024,
+    "ls-files needs a buffer larger than Node's 1 MB default",
+  );
+});

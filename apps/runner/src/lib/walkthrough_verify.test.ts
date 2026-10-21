@@ -119,6 +119,60 @@ test("one invalid bare name does not drop a line citing a valid path", async () 
   assert.deepEqual(out.invalid, ["README.md"]);
 });
 
+test("a changed file cited by its bare name is not dropped", async () => {
+  // The model abbreviates: `OptionSummary.module.scss` instead of
+  // `lib/components/showroom2/checkout/optionSummary/
+  // OptionSummary.module.scss`. The bare name does not resolve at
+  // the repo root, so the checker called it missing and dropped the
+  // line — losing the model's analysis of a file the PR really
+  // does change. On 2026-10-21 that cost 4 of the PR's 14 changed
+  // files their walkthrough coverage.
+  //
+  // The changed-file set tells the two apart: a bare name exactly
+  // one changed file carries IS that file.
+  const text = [
+    "- `OptionSummary.module.scss` swaps the legacy token names.",
+    "- `Ghost.ts` renames the parser.",
+  ].join("\n");
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs([]),
+    undefined,
+    ["lib/components/showroom2/checkout/optionSummary/OptionSummary.module.scss"],
+  );
+  assert.match(out.walkthrough, /OptionSummary\.module\.scss/);
+  assert.doesNotMatch(out.walkthrough, /Ghost\.ts/);
+  assert.deepEqual(out.invalid, ["Ghost.ts"]);
+});
+
+test("a bare name several changed files share stays unresolved", async () => {
+  // The reference is ambiguous — the checker cannot tell which of
+  // the two files the model meant — so the usual verdict applies.
+  const text = "- `index.ts` changes the export.";
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs([]),
+    undefined,
+    ["src/a/index.ts", "src/b/index.ts"],
+  );
+  assert.deepEqual(out.invalid, ["index.ts"]);
+});
+
+test("a changed file cited by its full path still resolves", async () => {
+  const text = "- `src/lib/real.ts` adds the guard.";
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs(["/work/repo/src/lib/real.ts"]),
+    undefined,
+    ["src/lib/real.ts"],
+  );
+  assert.match(out.walkthrough, /real\.ts/);
+  assert.deepEqual(out.invalid, []);
+});
+
 test("a relative repo root still resolves real files", async () => {
   const out = await verifyWalkthroughReferences(
     "- `src/a.ts` changed.",
