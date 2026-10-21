@@ -110,8 +110,20 @@ func TestBOOP305_TheConfigMapGeneratesEveryRuleKey(t *testing.T) {
 		t.Fatalf("read %s: %v", kustomization, err)
 	}
 	// The `files` entries are `- <key>=<path>`, one per line.
+	//
+	// The scan stops at the generated review-skills block: that block
+	// belongs to gen-skill-index.ts, which rewrites it wholesale and
+	// would delete a hand-written entry inside it. The Job's `items`
+	// would still name the key, and with `items` set the kubelet fails
+	// the whole `runner-config` volume — so the review never starts.
+	// The rule entries are hand-written and must sit ABOVE the
+	// marker, which is where the file's own comments say they belong.
+	const generatedBlockMarker = "# BEGIN review-skills (generated)"
 	generated := map[string]string{}
 	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, generatedBlockMarker) {
+			break
+		}
 		trimmed := strings.TrimSpace(line)
 		if !strings.HasPrefix(trimmed, "- ") {
 			continue

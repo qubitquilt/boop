@@ -15,6 +15,7 @@ import {
 } from "./workflow.ts";
 import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
+import { selectRuleBindings } from "./rules/rules.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
 import { SKILL_NAMES, configureDispatchCeiling, configureResolvedSkills } from "./experts/registry.ts";
@@ -337,6 +338,70 @@ test("rules sub-stage binds the rule catalog to the selected files (BOOP-305)", 
     ],
   );
   assert.equal(state.ruleCatalog.files.length, 2);
+});
+
+test("a chunk narrows the rule layer the way the selection does (BOOP-305)", async () => {
+  // The sub-stage binds the rules against the selection's REVIEWED
+  // paths; a chunk narrows them through the selection's DECISIONS.
+  // Two projections of the same object, and if they ever normalize
+  // differently every chunk narrows to zero bindings — the language
+  // layer vanishes, and only a log line says so.
+  //
+  // The fixture carries a real selection: both projections, the same
+  // paths, and the decisions the chunk plan reads.
+  const deps = rulesDeps({ env: { BOOP_CHUNK_MAX_FILES: "1" } });
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo", configSrc: "/config" },
+    featureFlags: { rules: true, chunking: true },
+  };
+  const state: any = {
+    passed: [],
+    sub: {},
+    selection: {
+      range: "main...head",
+      decisions: [
+        { path: "src/app.ts", willReview: true, reason: "review", changedLines: 10 },
+        { path: "cmd/main.go", willReview: true, reason: "review", changedLines: 10 },
+      ],
+      reviewedPaths: ["src/app.ts", "cmd/main.go"],
+      excludedDecisions: [],
+    },
+  };
+  const rulesStage = REVIEW_SUB_STAGES.find((s) => s.id === "rules")!;
+  await rulesStage.run(ctx, deps as never, {} as never, state);
+  assert.equal(ctx.ruleBindings.length, 2, "both languages bind");
+
+  // The chunked dispatch: each chunk carries the layer for its own
+  // files, and only those.
+  const chunkPaths: string[][] = [];
+  const dispatchStage = REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!;
+  await dispatchStage.run(
+    ctx,
+    deps as never,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async (_names: string[], _c: unknown, _d: unknown, shared: any) => {
+        chunkPaths.push(shared.chunkPaths);
+        return { findings: [], lensTelemetry: [], failed: [] };
+      },
+    } as never,
+    state,
+  );
+  assert.equal(chunkPaths.length, 2, "the change set must be split into two chunks");
+  // A chunk's layer is the layer narrowed to the chunk's files. The Go
+  // chunk carries no TypeScript checklist, and the TypeScript chunk
+  // carries no Go one.
+  const layers = chunkPaths.map((paths) => ({
+    paths,
+    languages: selectRuleBindings(ctx.ruleBindings, paths).map(
+      (b: { language: string }) => b.language,
+    ),
+  }));
+  assert.deepEqual(layers, [
+    { paths: ["src/app.ts"], languages: ["typescript"] },
+    { paths: ["cmd/main.go"], languages: ["go"] },
+  ]);
 });
 
 test("rules sub-stage is inert when the flag is off (BOOP-305)", async () => {
