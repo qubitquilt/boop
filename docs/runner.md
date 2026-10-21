@@ -588,13 +588,14 @@ a URL, so there is no SSRF surface.
 
 ### Untrusted content (BOOP-322)
 
-PR-controlled text reaches a prompt in four places: the repository's own
-`AGENTS.md` and skill files (BOOP-306), the configured CI artifact
-(BOOP-307), and the PR title and description (BOOP-PR-META). All four
-go through one wrapper, `wrapUntrusted` in
-`apps/runner/src/lib/prompt_parts.ts`.
+PR-controlled text reaches a prompt in five places: the repository's
+own `AGENTS.md` and skill files (BOOP-306), the configured CI
+artifact (BOOP-307), the PR title and description (BOOP-PR-META), and
+the stored PR narrative — which is authored from the PR and re-enters
+every later re-review. All five go through one wrapper,
+`wrapUntrusted` in `apps/runner/src/lib/prompt_parts.ts`.
 
-A fixed marker is not a boundary. A PR body carrying three backticks
+A fixed marker is not a boundary. A PR body containing three backticks
 closes a fenced block, and the rest of the text lands outside the
 "treat this as DATA" framing. The wrapper picks a marker the text
 cannot contain: the token is mutated until neither the opening nor the
@@ -602,6 +603,14 @@ closing marker appears in the text, so the framing holds for any
 content. The data-not-instructions instruction travels with the
 markers, so every wrapped block carries the rule next to the content
 it governs.
+
+**One marker pair per section.** A prompt that carries several blocks
+picks one marker pair for all of them, chosen against every block's
+content. A marker each block picked for itself would let one block's
+body carry another block's marker, and the model would have two open
+markers in one prompt to pair up. The repository-conventions section
+renders `AGENTS.md` and up to eight skill files; they all share one
+pair.
 
 The wrapper owns the boundary; the caller owns the framing. A caller's
 header still says where the content came from and how to weigh it —
