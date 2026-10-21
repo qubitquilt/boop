@@ -422,7 +422,10 @@ export async function generateNarrative(
 // renderNarrativeBlock is the prompt-facing form of the narrative
 // (the prNarrativeBlock the narrator + experts see). Empty string
 // when there is no narrative.
-export function renderNarrativeBlock(narrative: StoredNarrative | null | undefined): string {
+export function renderNarrativeBlock(
+  narrative: StoredNarrative | null | undefined,
+  delimiters?: { open: string; close: string },
+): string {
   if (!narrative || !narrative.text) return "";
   return [
     "### Established PR narrative",
@@ -432,7 +435,7 @@ export function renderNarrativeBlock(narrative: StoredNarrative | null | undefin
     // The narrative is authored from the PR, so it is PR-derived
     // content: it re-enters every later re-review, and it has to
     // carry the framing with it.
-    wrapUntrusted(narrative.text),
+    wrapUntrusted(narrative.text, delimiters),
   ].join("\n");
 }
 

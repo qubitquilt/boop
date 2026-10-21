@@ -155,6 +155,7 @@ import {
 import { isDecisionEnabled } from "./decisions/policy.ts";
 import { stageKey, verdictKey, writeDurableStageState } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
+import { untrustedDelimiters } from "./prompt_parts.ts";
 import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { reviewDelta } from "./git.ts";
 import { escalateFindings } from "./rule_escalate.ts";
@@ -449,9 +450,9 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "repo-context",
     statusStage: null,
     description:
-      "BOOP-306: read the repository's own AGENTS.md and its skill files (nested SKILL.md files and the .boop skills directory) and render a capped DATA block the walkthrough, experts, and narrator consume. A missing file is a no-op; prompt-injection containment is the block's explicit untrusted header.",
+      "BOOP-306: read the repository's own AGENTS.md and its skill files (nested SKILL.md files and the .boop skills directory) and render a capped DATA block the walkthrough, experts, and narrator consume. A missing file is a no-op; prompt-injection containment is the block's explicit untrusted header. The block itself is rendered by the walkthrough stage, which settles the prompt's one marker pair.",
     input: "deps.paths.repoDir, deps.fs, deps.execFile",
-    output: "state.repoContext; ctx.repoContextBlock",
+    output: "state.repoContext",
     idempotent: true,
     retryable: false,
     failureMode: "forward",
@@ -462,9 +463,9 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "ci-artifact",
     statusStage: null,
     description:
-      "BOOP-307: read the repo-relative CI artifact named by BOOP_CI_ARTIFACT_PATH and render it as clearly delimited untrusted data for the experts and narrator. A missing path, missing file, or unreadable file is a no-op; the block cannot change role, schema, or instructions.",
+      "BOOP-307: read the repo-relative CI artifact named by BOOP_CI_ARTIFACT_PATH and render it as clearly delimited untrusted data for the experts and narrator. A missing path, missing file, or unreadable file is a no-op; the block cannot change role, schema, or instructions. The block itself is rendered by the walkthrough stage, which settles the prompt's one marker pair.",
     input: "ctx.ciArtifactPath, deps.paths.repoDir, deps.fs",
-    output: "state.ciArtifact; ctx.ciArtifactBlock",
+    output: "state.ciArtifact",
     idempotent: true,
     retryable: false,
     failureMode: "forward",
@@ -490,7 +491,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     description:
       "Load or author the PR grounding narrative (BOOP-PR-META). Reuses the narrative verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Local flow reads the meta dir; production (BOOP-124) reads the PR's latest pr_summaries row back from the receiver and reuses or amends that. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when neither source has prior context.",
     input: "ctx.prMetaDir | dashboardUrl, ctx.prHeadSha, state.openrouterApiKey, /work/repo",
-    output: "state.prNarrative; ctx.prNarrativeBlock",
+    output: "state.prNarrative",
     idempotent: false,
     retryable: true,
     failureMode: "forward",
@@ -503,7 +504,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     description:
       "Generate a human-readable walkthrough of the PR (what it does, in 10-20 sentences). Every expert consumes the walkthrough as shared context. Failure here is non-fatal: experts fall back to reading the diff directly.",
     input: "ctx (diff range, paths, head SHA), state.openrouterApiKey",
-    output: "state.walkthrough = string; state.walkthroughTelemetry = telemetry",
+    output: "state.walkthrough = string; state.walkthroughTelemetry = telemetry; ctx.repoContextBlock; ctx.ciArtifactBlock; ctx.prNarrativeBlock",
     idempotent: false,
     retryable: true,
     failureMode: "forward",
@@ -2538,7 +2539,6 @@ async function ciArtifactSubStage(
       });
       return;
     }
-    ctx.ciArtifactBlock = renderCiArtifactBlock(state.ciArtifact);
     deps.log("ci-artifact", "CI artifact injected as untrusted data", {
       path: state.ciArtifact.path,
       chars: state.ciArtifact.body.length,
@@ -2576,7 +2576,6 @@ async function repoContextSubStage(
       repoDir,
       deps.log,
     );
-    ctx.repoContextBlock = renderRepoContextBlock(state.repoContext);
   } catch (err) {
     // Fail-soft: repository context is an enhancement, never a gate.
     deps.errlog("repo-context", "repository context skipped (fail-soft)", {
@@ -2712,7 +2711,6 @@ async function prNarrativeSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
         return;
       }
     }
-    ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative);
     return;
   }
   const prior = await readNarrative(metaDir);
@@ -2750,7 +2748,6 @@ async function prNarrativeSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
       return;
     }
   }
-  ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative);
 }
 
 async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
@@ -2761,6 +2758,26 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 }
 
 async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-322: ONE marker pair for the whole prompt.
+  //
+  // The three untrusted blocks — the repository conventions, the CI
+  // artifact, and the PR narrative — are rendered together, with a
+  // pair chosen against every body they carry. A pair each block
+  // picked for itself would let one block's body carry another
+  // block's marker, and the model would have two open markers in one
+  // prompt to pair up. This stage is the last one before any prompt
+  // carries all three, so it is where the framing is settled.
+  const promptDelimiters = untrustedDelimiters(
+    [
+      state.repoContext?.agentsMd ?? "",
+      ...(state.repoContext?.skills ?? []).map((s) => s.body),
+      state.ciArtifact?.body ?? "",
+      state.prNarrative?.text ?? "",
+    ].join("\n"),
+  );
+  ctx.repoContextBlock = renderRepoContextBlock(state.repoContext, promptDelimiters);
+  ctx.ciArtifactBlock = renderCiArtifactBlock(state.ciArtifact, promptDelimiters);
+  ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative, promptDelimiters);
   const gen = overrides.generateWalkthrough || defaultGenerateWalkthrough;
   // BOOP-65: the walkthrough's SDK call streams to
   // streams/<runId>/walkthrough/ when the run has an artifact

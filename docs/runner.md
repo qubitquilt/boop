@@ -604,13 +604,22 @@ content. The data-not-instructions instruction travels with the
 markers, so every wrapped block carries the rule next to the content
 it governs.
 
-**One marker pair per section.** A prompt that carries several blocks
-picks one marker pair for all of them, chosen against every block's
-content. A marker each block picked for itself would let one block's
-body carry another block's marker, and the model would have two open
-markers in one prompt to pair up. The repository-conventions section
-renders `AGENTS.md` and up to eight skill files; they all share one
+**One marker pair per prompt.** The three untrusted blocks — the
+repository conventions, the CI artifact, and the PR narrative — are
+rendered together, with one marker pair for all of them, chosen against
+every body they carry (and every path they render, since a path is
+PR-controlled too). A marker each block picked for itself would let one
+block's body carry another block's marker, and the model would have two
+open markers in one prompt to pair up. The repository-conventions block
+renders `AGENTS.md` and up to eight skill files; they all share the
 pair.
+
+The blocks are rendered by the `walkthrough` stage — the last stage
+before any prompt carries all three — and the three stages that
+produce the content (repository context, CI artifact, PR narrative) keep
+it in the state. The pair is settled once per run, so the walkthrough
+prompt, every expert prompt, and the narrator prompt all quote the same
+markers.
 
 The wrapper owns the boundary; the caller owns the framing. A caller's
 header still says where the content came from and how to weigh it —
