@@ -119,6 +119,13 @@ export const FLAG_REVIEW_DEPTH = "review_depth";
 // skill contract. Flag off → the sub-stage logs one skip line and
 // the expert prompt is byte-identical to pre-BOOP-305 runs.
 export const FLAG_RULES = "rules";
+// BOOP-320: the verification receipts. Flag on → the expert output
+// spec asks for a verification script, the runner executes the script
+// under the tool guard, and the finding carries the receipt. A finding
+// whose verification did not confirm is not trusted as Blocking.
+// Flag off → the spec is unchanged, no script runs, and the expert
+// prompt is byte-identical to a pre-BOOP-320 run.
+export const FLAG_VERIFICATION = "verification";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -133,4 +140,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_DIFF_SIZE_ROUTING,
   FLAG_REVIEW_DEPTH,
   FLAG_RULES,
+  FLAG_VERIFICATION,
 ];

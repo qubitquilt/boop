@@ -1129,6 +1129,17 @@ export type Finding = {
   body: string;
   path?: string;
   line?: number;
+  // BOOP-320: the executed verification result. Present when the
+  // expert supplied a script and the runner ran it. `confirmed` means
+  // the script passed; `unverified` means the finding was not
+  // confirmed — the script failed, the guard refused it, or it timed
+  // out — and a finding in that state is not trusted as Blocking. A
+  // finding with no verification block was never checked, which is a
+  // different fact.
+  verification?: Verification;
+  // BOOP-321: the structured remediation block. The auto-fixer
+  // reads this instead of re-deriving the fix from the finding prose.
+  fixInstruction?: FixInstruction;
   // BOOP-301: the verbatim post-diff code the finding's inline anchored
   // to, copied from the narrator's `existing_code` snippet. This is the
   // line-independent half of the pr_findings key: a finding that moves
@@ -1354,6 +1365,70 @@ export type FindingVerdict = {
   severity?: Finding["severity"];
   reason?: string;
 };
+
+/**
+ * BOOP-320: the executed verification result.
+ *
+ * The receipt, not the script. The script is PR-derived content the
+ * runner executed and then dropped; what survives is what the script
+ * checked, whether it passed, and what it printed.
+ */
+export type Verification = {
+  /** One line, in the expert's words: what the script checked. */
+  description: string;
+  /** The interpreter the expert asked for. The runner accepts only
+   *  "sh" and "python3"; anything else leaves the finding unverified. */
+  interpreter: string;
+  /**
+   * "confirmed" — the script ran and passed.
+   * "unverified" — the finding was not confirmed: the script ran and
+   *   did not pass, or the guard refused it, or it timed out, or it
+   *   could not be written. A finding in this state is not trusted as
+   *   Blocking.
+   *
+   * A finding with no verification block at all was never checked, and
+   * that is a different fact: it is not demoted.
+   */
+  status: "confirmed" | "unverified";
+  /** The script's exit code, when it ran. */
+  exitCode?: number;
+  /** Why the finding was not confirmed, when it was not. */
+  reason?: string;
+  /** A capped excerpt of what the script printed. Never reaches a
+   *  prompt: it lives in the findings artifact. */
+  output?: string;
+  /** The script the expert supplied. Present only between the parse
+   *  and the execution; the receipt carries no script. */
+  script?: string;
+};
+
+/**
+ * BOOP-321: the structured remediation block.
+ *
+ * A machine-readable instruction, not prose. The auto-fixer reads it
+ * instead of re-deriving the fix from the finding's body.
+ */
+export type FixInstruction = {
+  /** One line: what to change. */
+  summary: string;
+  /** The class of fix. A closed vocabulary, so a consumer can branch
+   *  on it; an unrecognised value is normalized to "other". */
+  kind: FixKind;
+  /** The steps, in order. */
+  steps: string[];
+  /** Optional pointers: file paths, symbol names, test names. */
+  hints: string[];
+};
+
+/** The classes of fix a fix instruction can name. */
+export type FixKind =
+  | "replace"
+  | "guard"
+  | "extract"
+  | "rename"
+  | "remove"
+  | "add"
+  | "other";
 
 export type ValidateFindingsFn = (
   findings: Finding[],

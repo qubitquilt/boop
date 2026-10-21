@@ -1967,3 +1967,137 @@ test("buildExpertPrompt carries no chunk block outside a chunked review (BOOP-30
   const prompt = buildExpertPrompt("naming-readability", ctx as never, {} as never, "brief");
   assert.doesNotMatch(prompt, /# Review chunk/);
 });
+
+// --- BOOP-320 / BOOP-321: the two optional blocks -------------------------
+
+test("the expert output spec carries the two optional blocks behind their flags", () => {
+  // The spec is the only place the model learns the wire names, so
+  // with a flag off the model never emits the block.
+  const off = buildExpertPrompt(
+    "silent-fallbacks",
+    { featureFlags: {} } as never,
+    {} as never,
+    "brief",
+  );
+  assert.doesNotMatch(off, /"verification"/);
+  assert.doesNotMatch(off, /"fix_instruction"/);
+
+  const verificationOn = buildExpertPrompt(
+    "silent-fallbacks",
+    { featureFlags: { verification: true } } as never,
+    {} as never,
+    "brief",
+  );
+  assert.match(verificationOn, /"verification"/);
+  assert.match(verificationOn, /"interpreter": "sh \| python3"/);
+  assert.doesNotMatch(verificationOn, /"fix_instruction"/);
+
+  const both = buildExpertPrompt(
+    "silent-fallbacks",
+    { featureFlags: { verification: true, auto_fix: true } } as never,
+    {} as never,
+    "brief",
+  );
+  assert.match(both, /"fix_instruction"/);
+  assert.match(both, /"kind": "replace \| guard/);
+});
+
+test("the expert's optional blocks are parsed onto the finding", async () => {
+  const deps = {
+    callOpenRouter: async () => ({
+      text: JSON.stringify({
+        findings: [
+          {
+            id: "O1",
+            severity: "blocking",
+            title: "the fallback hides the error",
+            body: "The catch swallows the failure.",
+            path: "src/a.ts",
+            line: 12,
+            verification: {
+              description: "runs the failing test",
+              interpreter: "sh",
+              script: "npm test -- src/a.test.ts\n",
+            },
+            fix_instruction: {
+              summary: "rethrow instead of swallowing",
+              kind: "replace",
+              steps: ["replace the catch with a rethrow"],
+              hints: ["src/a.ts"],
+            },
+          },
+        ],
+      }),
+      model: "m",
+      usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+    }),
+    fs: { readFile: async () => "# lens\nReturn JSON {findings:[]}." },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const result = await runExperts(
+    ["silent-fallbacks"],
+    {
+      paths: { configSrc: "/tmp" },
+      openrouterModel: "m",
+      // The verification flag is on, but the script never runs here:
+      // the deps carry no shell, so the receipt is "unverified".
+      featureFlags: { verification: true, auto_fix: true },
+    },
+    deps,
+  );
+  assert.equal(result.findings.length, 1);
+  const finding = result.findings[0]!;
+  assert.ok(finding.verification);
+  assert.equal(finding.verification!.description, "runs the failing test");
+  assert.equal(finding.verification!.interpreter, "sh");
+  // The script is dropped once it has run: the receipt is what the
+  // finding keeps.
+  assert.equal(finding.verification!.script, undefined);
+  assert.ok(finding.fixInstruction);
+  assert.equal(finding.fixInstruction!.summary, "rethrow instead of swallowing");
+  assert.equal(finding.fixInstruction!.kind, "replace");
+  assert.deepEqual(finding.fixInstruction!.steps, [
+    "replace the catch with a rethrow",
+  ]);
+});
+
+test("a verification block with no script is not a verification", async () => {
+  // There is nothing to run, so the finding carries no verification
+  // at all rather than an empty one.
+  const deps = {
+    callOpenRouter: async () => ({
+      text: JSON.stringify({
+        findings: [
+          {
+            id: "O1",
+            severity: "optional",
+            title: "t",
+            body: "b",
+            verification: { description: "nothing to run", interpreter: "sh" },
+          },
+        ],
+      }),
+      model: "m",
+      usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+    }),
+    fs: { readFile: async () => "# lens\nReturn JSON {findings:[]}." },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const result = await runExperts(
+    ["silent-fallbacks"],
+    {
+      paths: { configSrc: "/tmp" },
+      openrouterModel: "m",
+      featureFlags: { verification: true },
+    },
+    deps,
+  );
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0]!.verification, undefined);
+});

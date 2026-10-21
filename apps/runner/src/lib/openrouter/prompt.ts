@@ -787,6 +787,12 @@ ctx.priorFindingsBlock
                   (f, i) =>
                     `${i + 1}. **[${f.expert || "skill"} | ${f.severity || "info"}]** ${f.title || "(no title)"}\n` +
                     `   ${f.path ? `path: ${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}\n` : ""}` +
+                    // BOOP-320: the receipt, so the comment arrives
+                    // with evidence. The status is runner-controlled;
+                    // the description is the expert's one line about
+                    // what its script checked. The script's output
+                    // stays in the artifact and never reaches here.
+                    `   ${f.verification ? `verification: ${f.verification.status}${f.verification.description ? ` — ${f.verification.description}` : ""}\n` : ""}` +
                     `   ${f.body || ""}`,
                 )
                 .join("\n\n")

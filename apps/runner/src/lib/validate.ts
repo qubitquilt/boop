@@ -48,6 +48,7 @@ import type {
   Finding,
   FindingVerdict,
 } from "../types.ts";
+import { SEVERITY_ORDER } from "../types.ts";
 import { reviewRange } from "./security.ts";
 import { buildEvidencePack } from "./evidence.ts";
 import {
@@ -487,6 +488,23 @@ function verdictReason(
   return parts.join(" ");
 }
 
+/**
+ * BOOP-320: cap the severity of a finding whose verification did not
+ * confirm.
+ *
+ * The finding is real enough to report, but nothing checked it, so it
+ * does not get to block a merge. The cap is applied where the
+ * severity is final, so a validator revision cannot lift it back.
+ * A finding with no verification block was never checked, which is a
+ * different fact, and keeps its severity.
+ */
+function cappedSeverity(f: Finding): Finding["severity"] {
+  if (f.verification?.status !== "unverified") return f.severity;
+  const current = SEVERITY_ORDER.indexOf(f.severity);
+  const cap = SEVERITY_ORDER.indexOf("follow-up");
+  return current >= 0 && current < cap ? "follow-up" : f.severity;
+}
+
 // applyVerdicts folds the validator's verdicts into the
 // findings list. Rejected findings are returned separately
 // (with rejected_reason stamped) so the caller can move them
@@ -527,6 +545,7 @@ export function applyVerdicts(
       const unavailable = v?.reason === VALIDATOR_FALLBACK_REASON;
       kept.push({
         ...f,
+        severity: cappedSeverity(f),
         validatorVerdict: v ? (unavailable ? "unavailable" : "confirmed") : undefined,
         ...(v?.reason && !unavailable ? { validatorReason: v.reason } : {}),
       });
@@ -556,7 +575,7 @@ export function applyVerdicts(
       revised += 1;
       kept.push({
         ...f,
-        severity: v.severity,
+        severity: cappedSeverity({ ...f, severity: v.severity }),
         body: `${stripRevisionAnnotation(f.body)}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
         // Same BOOP-97 rule as the confirmed branch: a fallback revision
         // did not happen, so the verdict says unavailable.
@@ -566,6 +585,7 @@ export function applyVerdicts(
     } else {
       kept.push({
         ...f,
+        severity: cappedSeverity(f),
         validatorVerdict: revisedUnavailable ? "unavailable" : "revised",
         ...(v.reason && !revisedUnavailable ? { validatorReason: v.reason } : {}),
       });

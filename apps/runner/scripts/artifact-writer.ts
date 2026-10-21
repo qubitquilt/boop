@@ -231,6 +231,25 @@ export async function writeArtifact(
     line?: number;
     validator_reason?: string;
     reject_stage?: string;
+    // BOOP-320: the verification receipt. The script never rides
+    // along — only what the script checked, whether it passed, and
+    // what it printed. The names are the ones the runtime writes:
+    // the artifact serializes the finding verbatim.
+    verification?: {
+      description: string;
+      interpreter: string;
+      status: string;
+      exitCode?: number;
+      reason?: string;
+      output?: string;
+    };
+    // BOOP-321: the structured remediation block.
+    fixInstruction?: {
+      summary: string;
+      kind: string;
+      steps: string[];
+      hints: string[];
+    };
   }>,
   findingsRejected: Array<{
     id: string;
