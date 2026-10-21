@@ -323,7 +323,10 @@ export async function readDiffFingerprint(
   deps: Deps,
   scope: DiffScope,
 ): Promise<DiffFingerprint | null> {
-  const repoDir = deps.paths?.repoDir;
+  // The repo dir comes from the same slice the scope used, so a
+  // scope that resolved through `ctx.repoDir` (the local run path)
+  // does not leave the classifier without one.
+  const repoDir = scopeDepsFrom(deps, ctx).repoDir;
   const execFile = deps.execFile;
   if (!repoDir || typeof execFile !== "function") {
     return null;

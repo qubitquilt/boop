@@ -22,6 +22,13 @@ export type RunStatsDraft = {
   diffFiles?: number;
   diffInsertions?: number;
   diffDeletions?: number;
+  /**
+   * The range the diff numbers describe. The fetch stage measures the
+   * PR's full range; the scope sub-stage re-measures when the scope
+   * names a different one, so the numbers always describe the diff
+   * the review read.
+   */
+  diffRange?: string;
   codeGraphError?: string;
   // BOOP-329: the depth tier the run was reviewed at.
   reviewDepth?: import("./review_depth.ts").ReviewDepth;

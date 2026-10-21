@@ -8,6 +8,7 @@ import {
   runStages,
   runSubWorkflow,
   checklistUpdatesForStage,
+  checkpointSubStage,
   priorFindingsSubStage,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_BACKOFF_BASE_MS,
@@ -167,6 +168,114 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   );
 });
 
+// --- the checkpoint gate and the scope (BOOP-358) -------------------------
+
+test("the checkpoint does not read the scope's answer as a caller pin", async () => {
+  // `ctx.diffRange` is the CALLER's pin. The scope's answer lives in
+  // `ctx.scope`, so a gate that re-runs after the scope resolved
+  // still gets to decide whether the review narrows to the delta. A
+  // single field per coordinate: the gate reads the pin, the scope
+  // writes the scope, and neither can be mistaken for the other.
+  const deps = recordingDeps();
+  const previous = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const withScope: any = {
+    ...fakeCtx,
+    reviewNumber: 2,
+    previousHeadSha: previous,
+    scope: {
+      range: `main...${fakeCtx.prHeadSha}`,
+      changedFiles: ["src/app.ts"],
+      crossChecked: false,
+    },
+  };
+  await checkpointSubStage(withScope, deps as never, {} as never, {} as never);
+  assert.notEqual(
+    withScope.checkpointAllowsNarrowing,
+    undefined,
+    "a resolved scope must not look like a caller pin: the gate decides",
+  );
+
+  // A real pin still wins the gate outright: the gate decides between
+  // previousHead and base, not against an explicit pin.
+  const withPin: any = {
+    ...fakeCtx,
+    reviewNumber: 2,
+    previousHeadSha: previous,
+    diffRange: "pinned..range",
+  };
+  await checkpointSubStage(withPin, deps as never, {} as never, {} as never);
+  assert.equal(
+    withPin.checkpointAllowsNarrowing,
+    undefined,
+    "a caller pin wins the gate outright",
+  );
+});
+
+test("the scope sub-stage re-measures the diff shape over the scope's range (BOOP-358)", async () => {
+  // The fetch stage measures the PR's full range, before the
+  // checkpoint gate can narrow a re-review to the delta. When the
+  // scope names a different range, the numbers describe a diff the
+  // review did not read, so the shape is measured again over the
+  // scope's range. The chunk budget and the run-stats artifact then
+  // describe the review's own coverage.
+  const sha = fakeCtx.prHeadSha;
+  const prev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const numstatCalls: string[] = [];
+  const deps = recordingDeps({
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) {
+        numstatCalls.push(args[args.length - 1] ?? "");
+        return { stdout: "1\t0\tsrc/app.ts\n", stderr: "", exitCode: 0 };
+      }
+      if (args.includes("--name-only")) {
+        return { stdout: "src/app.ts\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "scope")!;
+
+  // A narrowed re-review: the scope is the delta, the fetch stage
+  // measured the whole PR.
+  const narrowed: any = {
+    ...fakeCtx,
+    reviewNumber: 2,
+    previousHeadSha: prev,
+    checkpointAllowsNarrowing: true,
+  };
+  const narrowedState: any = {
+    runStatsDraft: {
+      diffFiles: 900,
+      diffInsertions: 8000,
+      diffDeletions: 200,
+      diffRange: `main...${sha}`,
+    },
+  };
+  await stage.run(narrowed, deps as never, {} as never, narrowedState);
+  assert.equal(narrowedState.runStatsDraft.diffFiles, 1, "the shape describes the scope's range");
+  assert.equal(narrowedState.runStatsDraft.diffRange, `${prev}...${sha}`);
+
+  // A first review: the scope IS the range the fetch stage measured,
+  // so the numbers stand and no second measurement is taken.
+  const first: any = { ...fakeCtx };
+  const firstState: any = {
+    runStatsDraft: {
+      diffFiles: 900,
+      diffInsertions: 8000,
+      diffDeletions: 200,
+      diffRange: `main...${sha}`,
+    },
+  };
+  const before = numstatCalls.length;
+  await stage.run(first, deps as never, {} as never, firstState);
+  assert.equal(firstState.runStatsDraft.diffFiles, 900, "the fetch stage's numbers stand");
+  assert.equal(
+    numstatCalls.length,
+    before,
+    "no second measurement when the scope names the range already measured",
+  );
+});
+
 // --- BOOP-297: select sub-stage ------------------------------------------
 //
 // BOOP-358: the select stage no longer derives a range. The scope
@@ -225,10 +334,11 @@ test("select sub-stage records decisions and renders the scope block (BOOP-297)"
   assert.equal(deps.readCoverage, state.readCoverage);
 });
 
-test("select sub-stage is fail-soft when the scope was never resolved (BOOP-358)", async () => {
-  // A pod whose scope a prior pod resolved resumes without one.
-  // The whole diff is in scope then, which is the pre-BOOP-358
-  // behaviour, and the summary says so.
+test("select sub-stage is fail-soft when the scope cannot be resolved (BOOP-358)", async () => {
+  // A pod that resumes past the scope sub-stage resolves the scope
+  // here, through the same memoized resolver. When even that fails,
+  // the whole diff is in scope — the pre-BOOP-358 behaviour — and
+  // the summary says so.
   const deps = recordingDeps({
     execFile: async () => ({ stdout: "", stderr: "boom", exitCode: 128 }),
   });
@@ -240,7 +350,7 @@ test("select sub-stage is fail-soft when the scope was never resolved (BOOP-358)
   assert.equal(ctx.reviewScopeBlock, undefined);
   // A degraded run must be visible. The reason lands on
   // state so the summary stage can append the degraded coverage note.
-  assert.match(state.selectionDegradedReason, /the review scope was never resolved/);
+  assert.match(state.selectionDegradedReason, /the review scope could not be resolved/);
 });
 
 test("select sub-stage reviews the scope's files when the metadata read fails (BOOP-358)", async () => {
@@ -1345,8 +1455,16 @@ test("code-graph no-ops silently when the repo has no index", async () => {
   assert.equal(ctx.codeGraphBlock, undefined);
 });
 
-test("code-graph no-ops when there is no diff range", async () => {
-  const { ctx } = await runCodeGraph({ featureFlags: { code_graph: true }, diffRange: undefined });
+test("code-graph no-ops when there is no range to read", async () => {
+  // BOOP-358: the range comes from the review scope, and from the
+  // coordinates when there is no scope. With neither there is nothing
+  // to read, and the stage no-ops.
+  const { ctx } = await runCodeGraph({
+    featureFlags: { code_graph: true },
+    diffRange: undefined,
+    prBaseRef: "",
+    prHeadSha: "",
+  });
   assert.equal(ctx.codeGraphBlock, undefined);
 });
 

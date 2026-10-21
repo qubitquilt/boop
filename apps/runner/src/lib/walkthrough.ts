@@ -54,7 +54,7 @@
 
 import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
-import { reviewRange } from "./security.ts";
+import { scopeRange } from "./diff_scope.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { verifyWalkthroughReferences } from "./walkthrough_verify.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
@@ -69,8 +69,8 @@ const WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS = 10 * 60 * 1000;
 const WALKTHROUGH_TIMEOUT_MS_NO_TOOLS = 60_000;
 
 export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
-  const { diffRange, paths } = ctx;
-  const range = diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const { paths } = ctx;
+  const range = scopeRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
   const toolsOn = toolsAvailable(ctx, deps);
   // BOOP-PR-META: the grounding narrative (when present) orients
   // the walkthrough call so it refines the established analysis

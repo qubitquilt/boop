@@ -231,8 +231,17 @@ changed. It runs after `checkpoint` (so a re-review the gate
 permitted to narrow is scoped to the delta) and before `select` (the
 selection is made _about_ the scope). The surface is
 `lib/diff_scope.ts`; `resolveDiffScope(ctx, deps)` returns
-`{ range, changedFiles, crossChecked }` and writes it to
-`ctx.scope` and `ctx.diffRange`.
+`{ range, changedFiles, crossChecked }` and writes it to `ctx.scope`.
+
+**One field carries one coordinate.** `ctx.scope` holds the resolved
+scope; `ctx.diffRange` holds the _caller's_ pin and nothing else
+writes it. The checkpoint gate reads `ctx.diffRange` to decide whether
+a caller pinned the range, so the scope's own answer must not be able
+to look like a pin — otherwise a gate that re-runs after the scope
+resolved would skip its narrowing decision and silently widen the
+review. Every range consumer reads the scope's range through
+`scopeRange(ctx)` (`lib/diff_scope.ts`), which prefers the scope, then
+the caller's pin, then the coordinate range.
 
 There is **one owner** for the changed-file set. Before BOOP-358 the
 runner derived the range in several places, and the file set in
@@ -264,13 +273,33 @@ Two shapes of failure are handled on the way:
   (`git fetch --depth 500 origin <base> <head>`) once and retries the
   diff. The recovery moved here from the classifier so the scope owns
   the one mechanism that makes its range resolvable.
-- **A clone whose base is wrong.** When the run has an API client, the
-  resolver cross-checks the clone's file list against the PR's
+- **A clone whose base is wrong.** The resolver cross-checks the
+  clone's file list against the PR's
   (`GET /repos/{o}/{r}/pulls/{n}/files`, paginated). A path the clone
-  reports and the API does not is a path the PR never changed, so the
+  reports and the PR does not is a path the PR never changed, so the
   run is refused. The check is skipped — never failed — when it cannot
-  be trusted: no API client, a PR whose head moved under the clone, a
-  failed API call, or a file list GitHub truncated at 3,000 files.
+  be trusted: no file list, a PR whose head moved under the clone, a
+  failed read, or a file list GitHub truncated at 3,000 files.
+
+  The production run reads the list through its Octokit client. The
+  local `bun run review` path holds no client, so it provides the
+  same list through `gh` (`lib/diff_scope.ts`'s `listPrFiles` seam). A
+  dry run therefore exercises the same check the run does, rather than
+  being optimistic where the run would refuse.
+
+The sub-stage is the only place that **refuses**. A pod that resumes
+past it resolves the scope through the same memoized resolver
+(`scopeForRun`), so the selection, the classifier, and the validator
+are never working about a different scope than the rest of the run.
+
+The diff shape the `fetch` stage measured describes the PR's _full_
+range, which is not the range the review read when the checkpoint gate
+narrowed a re-review to the delta. The scope sub-stage measures the
+shape again over the scope's range when the two differ, so the chunk
+budget and the run-stats artifact describe the review's own coverage.
+The model routing keeps the full PR's size on purpose (BOOP-309): the
+routing has to land before the checkpoint gate, whose config
+fingerprint includes the model.
 
 ### Deterministic file selection (BOOP-297)
 

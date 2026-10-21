@@ -471,8 +471,11 @@ async function main() {
   // "this PR changes nothing reviewable".
   //
   // BOOP-358: the preview resolves the scope the same way the run
-  // does, so a dry run cannot agree with the real run about what was
-  // in scope.
+  // does — including the cross-check against the PR's own file list,
+  // read through `gh` because the local path holds no Octokit client.
+  // A dry run that agreed with the review about the file set but not
+  // about whether the review would run at all would be a worse
+  // preview than none.
   if (args.preview) {
     const scopeCtx = {
       prOwner: pr.owner,
@@ -493,6 +496,38 @@ async function main() {
       scope = await resolveDiffScope(scopeCtx, {
         execFile,
         repoDir,
+        // The PR's changed-file list, read the way the production run
+        // reads it. The list describes the PR's CURRENT head, so a
+        // head that moved past the clone's makes the comparison
+        // meaningless — the list is skipped rather than believed.
+        listPrFiles: async (c) => {
+          const { stdout: head } = await execFile(
+            "gh",
+            [
+              "api",
+              `repos/${c.prOwner}/${c.prRepo}/pulls/${c.prNumber}`,
+              "--jq",
+              ".head.sha",
+            ],
+            { maxBuffer: 1 << 20 },
+          );
+          if (head.trim() !== c.prHeadSha) return null;
+          const { stdout } = await execFile(
+            "gh",
+            [
+              "api",
+              "--paginate",
+              `repos/${c.prOwner}/${c.prRepo}/pulls/${c.prNumber}/files`,
+              "--jq",
+              ".[].filename",
+            ],
+            { maxBuffer: 8 << 20 },
+          );
+          return stdout
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean);
+        },
         errlog: (stage, msg, extra) =>
           console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
       });

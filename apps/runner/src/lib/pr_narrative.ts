@@ -37,8 +37,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { Ctx, Deps, Classification } from "../types.ts";
-import { reviewRange, assertSafeSha } from "./security.ts";
-import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
+import { assertSafeSha } from "./security.ts";
+import { scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
 import { untrustedDelimiters, wrapUntrusted } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
@@ -152,11 +152,12 @@ async function diffContext(
 ): Promise<{ range: string; files: string[]; shortstat: string } | null> {
   // BOOP-358: the scope owns the changed-file set. The narrative
   // reads it instead of asking git for a list of its own.
-  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
-  const range = scope?.range;
-  const repoDir = deps.paths?.repoDir;
+  const scopeDeps = scopeDepsFrom(deps, ctx);
+  const scope = await scopeForRun(ctx, scopeDeps);
+  const repoDir = scopeDeps.repoDir;
   const execFile = deps.execFile;
-  if (!range || !repoDir || typeof execFile !== "function") return null;
+  if (!scope || !repoDir || typeof execFile !== "function") return null;
+  const range = scope.range;
   const files = scope.changedFiles;
   let shortstat = "";
   try {
@@ -197,7 +198,7 @@ export function buildAuthorPrompt(ctx: Ctx, deps: Deps): string {
   const dc = diffContextCache.get(ctx);
   const files = dc?.files ?? [];
   const shortstat = dc?.shortstat ?? "";
-  const range = dc?.range ?? ctx.diffRange ?? reviewRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const range = dc?.range ?? scopeRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   const body = (ctx.prBody || "").trim() || "(no PR description)";
   // One marker pair for the title and the description, chosen
@@ -276,7 +277,7 @@ export function buildAmendPrompt(
   const dc = diffContextCache.get(ctx);
   const files = dc?.files ?? [];
   const shortstat = dc?.shortstat ?? "";
-  const range = dc?.range ?? ctx.diffRange ?? reviewRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const range = dc?.range ?? scopeRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
   const prevSha = ctx.previousHeadSha || prior.authoredAgainstSha;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   // One marker pair for the title and the established narrative,

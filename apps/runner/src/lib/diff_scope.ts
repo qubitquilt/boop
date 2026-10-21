@@ -96,6 +96,17 @@ export type DiffScopeDeps = {
   gitconfig?: string;
   /** The API client, when the run has one. */
   octokit?: OctokitLike | null;
+  /**
+   * Reads the PR's changed-file list when the run has no Octokit
+   * client. The local `bun run review` path provides it through
+   * `gh`.
+   *
+   * It returns null when the list cannot be trusted as a description
+   * of THIS clone's head, which skips the cross-check. A reader that
+   * throws is treated the same way: the check is skipped, never
+   * failed.
+   */
+  listPrFiles?: (ctx: Ctx) => Promise<string[] | null>;
   log?: LogFn;
   errlog?: LogFn;
 };
@@ -129,8 +140,28 @@ export async function resolveDiffScope(
     );
   }
   const changedFiles = await readChangedFiles(ctx, deps, range);
-  const crossChecked = await crossCheckAgainstApi(ctx, deps, changedFiles);
+  const crossChecked = await crossCheckAgainstPr(ctx, deps, changedFiles);
   return { range, changedFiles, crossChecked };
+}
+
+/**
+ * scopeRange is the range the review walks.
+ *
+ * The resolved scope's range when there is one — it already accounts
+ * for a caller pin, because the resolver derives its range from the
+ * same helper. The caller's pin when the scope has not been resolved.
+ * The coordinate range otherwise.
+ *
+ * One field carries one coordinate: `ctx.diffRange` is the CALLER's
+ * pin and nothing else writes it, so the checkpoint gate can read it
+ * without mistaking the scope's own answer for a pin.
+ */
+export function scopeRange(
+  ctx: Partial<Ctx> | undefined | null,
+  /** A caller-level pin, when the caller carries one on its deps. */
+  callerPin?: string,
+): string | undefined {
+  return ctx?.scope?.range ?? ctx?.diffRange ?? callerPin ?? reviewRange(ctx);
 }
 
 /**
@@ -153,7 +184,6 @@ export async function scopeForRun(
   try {
     const scope = await resolveDiffScope(ctx, deps);
     ctx.scope = scope;
-    ctx.diffRange = scope.range;
     return scope;
   } catch (err) {
     deps.errlog?.("scope", "the scope could not be resolved", {
@@ -253,7 +283,7 @@ const API_FILES_MAX = 3000;
 const API_FILES_PAGE_SIZE = 100;
 
 /**
- * crossCheckAgainstApi compares the clone's file set with the PR's.
+ * crossCheckAgainstPr compares the clone's file set with the PR's.
  *
  * The check is one-directional on purpose: every path the CLONE
  * reports must be a path the PR changed. The reverse does not hold —
@@ -266,27 +296,15 @@ const API_FILES_PAGE_SIZE = 100;
  * under the clone, or a file list the API truncated. Each skip is
  * logged, because a silent skip reads like a check that passed.
  */
-async function crossCheckAgainstApi(
+async function crossCheckAgainstPr(
   ctx: Ctx,
   deps: DiffScopeDeps,
   changedFiles: string[],
 ): Promise<boolean> {
-  const octokit = deps.octokit;
-  if (!octokit || typeof octokit.rest?.pulls?.listFiles !== "function") {
-    return false;
-  }
   if (!ctx.prOwner || !ctx.prRepo || ctx.prNumber === undefined || ctx.prNumber === "") {
     return false;
   }
-  let apiFiles: string[] | null;
-  try {
-    apiFiles = await readApiChangedFiles(octokit, ctx);
-  } catch (err) {
-    deps.errlog?.("scope", "the API cross-check could not run; the scope stands on the clone alone", {
-      err: errText(err),
-    });
-    return false;
-  }
+  const apiFiles = await readPrFileList(ctx, deps);
   if (!apiFiles) {
     return false;
   }
@@ -310,6 +328,44 @@ async function crossCheckAgainstApi(
     files: changedFiles.length,
   });
   return true;
+}
+
+/**
+ * readPrFileList reads the PR's changed-file list, or null when the
+ * list cannot be trusted as a description of THIS clone's head.
+ *
+ * Two readers answer the same question. The production run holds an
+ * Octokit client; the local `bun run review` path provides the seam
+ * and reads the list through `gh`. Both return null when the list
+ * describes a different head than the clone's, and a reader that
+ * throws is treated the same way: the check is skipped, never failed.
+ */
+async function readPrFileList(
+  ctx: Ctx,
+  deps: DiffScopeDeps,
+): Promise<string[] | null> {
+  if (deps.listPrFiles) {
+    try {
+      return await deps.listPrFiles(ctx);
+    } catch (err) {
+      deps.errlog?.("scope", "the PR file list could not be read; the cross-check was skipped", {
+        err: errText(err),
+      });
+      return null;
+    }
+  }
+  const octokit = deps.octokit;
+  if (!octokit || typeof octokit.rest?.pulls?.listFiles !== "function") {
+    return null;
+  }
+  try {
+    return await readApiChangedFiles(octokit, ctx);
+  } catch (err) {
+    deps.errlog?.("scope", "the API cross-check could not run; the scope stands on the clone alone", {
+      err: errText(err),
+    });
+    return null;
+  }
 }
 
 /**

@@ -276,7 +276,11 @@ export type Ctx = {
   // row whose Summary cell lists the surfaces; the inlines
   // carry the per-surface detail.
   testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
-  // Optional: pre-computed diff range forwarded by the caller.
+  // BOOP-358: the CALLER's pre-computed diff range, when the caller
+  // forwards one. It is the caller's pin and nothing else writes it:
+  // the resolved scope lives in `ctx.scope`, so the checkpoint gate
+  // can read this field to decide whether a caller pinned the range
+  // without mistaking the scope's own answer for a pin.
   diffRange?: string;
   // BOOP-358: the resolved review scope — the range the review walks
   // and the authoritative changed-file set. Written once by the scope

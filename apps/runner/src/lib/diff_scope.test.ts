@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import {
   resolveDiffScope,
   scopeForRun,
+  scopeRange,
   ScopeError,
   type DiffScopeDeps,
 } from "./diff_scope.ts";
@@ -78,6 +79,11 @@ function deps(over: Partial<DiffScopeDeps> = {}): DiffScopeDeps {
     errlog: () => {},
     ...over,
   };
+}
+
+/** A scope over the given range and file set. */
+function scopeOf(range: string, changedFiles: string[]) {
+  return { range, changedFiles, crossChecked: false };
 }
 
 /** A fake Octokit whose PR lists the given files. */
@@ -265,6 +271,80 @@ test("a failed API call skips the cross-check rather than refusing the run", asy
   assert.deepEqual(scope.changedFiles, ["src/app.ts"]);
 });
 
+// --- the `gh` seam -------------------------------------------------------
+
+test("the cross-check runs through the listPrFiles seam", async () => {
+  // The local `bun run review` path holds no Octokit client, so it
+  // provides the PR's file list through `gh`. The check is the same
+  // one the production path runs.
+  const scope = await resolveDiffScope(
+    makeCtx(),
+    deps({
+      execFile: execListing(["src/app.ts"]),
+      listPrFiles: async () => ["src/app.ts", "src/other.ts"],
+    }),
+  );
+  assert.equal(scope.crossChecked, true);
+});
+
+test("a path the PR never changed refuses the run through the seam too", async () => {
+  await assert.rejects(
+    () =>
+      resolveDiffScope(
+        makeCtx(),
+        deps({
+          execFile: execListing(["src/app.ts", "src/not-in-the-pr.ts"]),
+          listPrFiles: async () => ["src/app.ts"],
+        }),
+      ),
+    /cannot scope diff/,
+  );
+});
+
+test("a seam that cannot describe this clone's head skips the check", async () => {
+  const scope = await resolveDiffScope(
+    makeCtx(),
+    deps({
+      execFile: execListing(["src/app.ts"]),
+      listPrFiles: async () => null,
+    }),
+  );
+  assert.equal(scope.crossChecked, false);
+  assert.deepEqual(scope.changedFiles, ["src/app.ts"]);
+});
+
+test("a seam that throws skips the check rather than failing the run", async () => {
+  const scope = await resolveDiffScope(
+    makeCtx(),
+    deps({
+      execFile: execListing(["src/app.ts"]),
+      listPrFiles: async () => {
+        throw new Error("gh: not authenticated");
+      },
+    }),
+  );
+  assert.equal(scope.crossChecked, false);
+});
+
+// --- the range helper -----------------------------------------------------
+
+test("scopeRange answers the scope's range, then the caller's pin", () => {
+  // One field carries one coordinate. `ctx.diffRange` is the CALLER's
+  // pin; `ctx.scope` is the resolved scope. The scope's range already
+  // accounts for a pin, because the resolver derives its range from
+  // the same helper.
+  const pinned = { prBaseRef: "main", prHeadSha: HEAD, diffRange: "pinned..range" };
+  assert.equal(scopeRange(pinned), "pinned..range");
+  const scoped = { ...pinned, scope: scopeOf(RANGE, ["src/app.ts"]) };
+  assert.equal(scopeRange(scoped), RANGE);
+  // A scope that was resolved without a pin answers the coordinate
+  // range when there is no scope.
+  assert.equal(scopeRange({ prBaseRef: "main", prHeadSha: HEAD }), RANGE);
+  // A caller-level pin sits between the context's pin and the
+  // coordinate range.
+  assert.equal(scopeRange({ prBaseRef: "main", prHeadSha: HEAD }, "deps..pin"), "deps..pin");
+});
+
 // --- the memoized entry point ---------------------------------------------
 
 test("scopeForRun resolves once and memoizes on the context", async () => {
@@ -282,9 +362,15 @@ test("scopeForRun resolves once and memoizes on the context", async () => {
   assert.ok(first);
   assert.equal(second, first, "the second read must return the same scope");
   assert.equal(reads, 1, "the scope is read once per pod");
-  // The resolved range reaches the context, so the consumers that
-  // quote it read the scope's range.
-  assert.equal(ctx.diffRange, RANGE);
+  // The scope reaches the context, so the consumers that quote it
+  // read the scope's range.
+  assert.equal(ctx.scope, first);
+  assert.equal(scopeRange(ctx), RANGE);
+  // The caller's pin is a different field, and the scope never writes
+  // it: the checkpoint gate reads that field to decide whether a
+  // caller pinned the range, and the scope's own answer must not
+  // look like a pin.
+  assert.equal(ctx.diffRange, undefined);
 });
 
 test("scopeForRun answers null when the scope cannot be established", async () => {

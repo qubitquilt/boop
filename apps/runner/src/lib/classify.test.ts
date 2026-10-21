@@ -7,6 +7,7 @@ import {
   defaultRankedForType,
   rankSkillsByProbability,
   confidenceFromProbability,
+  readDiffFingerprint,
   readPrType,
   PR_TYPE_DEFAULT_POOLS,
 } from "./classify.ts";
@@ -284,6 +285,38 @@ test("defaultClassify falls back to unknown/low when the answer carries no type"
   const result = await defaultClassify(ctx as never, deps as never);
   assert.equal(result.type, "unknown");
   assert.equal(result.confidence, "low");
+});
+
+test("readDiffFingerprint reads the repo dir the scope used", async () => {
+  // BOOP-358: the scope resolves the repo dir from one slice
+  // (deps.paths, then ctx.paths, then ctx.repoDir). The fingerprint
+  // must use the same one, or a scope that resolved through
+  // `ctx.repoDir` — the local run path — leaves the classifier
+  // without a file list and shrinks the expert pool.
+  const ctx = {
+    prOwner: "qubitquilt",
+    prRepo: "boop",
+    prNumber: 1,
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    prBaseRef: "main",
+    repoDir: "/work/repo",
+  };
+  const deps = {
+    paths: {},
+    execFile: async () => ({
+      stdout: "2 files changed, 10 insertions(+), 1 deletion(-)",
+      stderr: "",
+    }),
+    log: () => {},
+  };
+  const fingerprint = await readDiffFingerprint(ctx as never, deps as never, {
+    range: "main...0123456789abcdef0123456789abcdef01234567",
+    changedFiles: ["a.ts", "b.ts"],
+    crossChecked: false,
+  });
+  assert.ok(fingerprint, "the fingerprint must be built from the scope");
+  assert.deepEqual(fingerprint.files, ["a.ts", "b.ts"]);
+  assert.match(fingerprint.shortstat, /2 files changed/);
 });
 
 test("defaultClassify falls back to unknown/low when git diff fails (no clone / invalid range)", async () => {

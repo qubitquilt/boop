@@ -15,6 +15,7 @@
 
 import type { Ctx, Deps, State } from "../types.ts";
 import { changedFilesInRange } from "./codegraph.ts";
+import { scopeRange } from "./diff_scope.ts";
 
 export type SummaryArtifact = {
   head_sha: string;
@@ -74,9 +75,12 @@ export async function buildSummaryArtifact(
   // without a scope.
   let filesTouched: string[] = ctx.scope?.changedFiles ?? [];
   const repoDir = ctx.repoDir || deps.paths?.repoDir;
-  if (filesTouched.length === 0 && repoDir && ctx.diffRange && deps.execFile) {
+  const range = scopeRange(ctx);
+  // The scope's presence is what separates "no scope" from "a scope
+  // that named no files". Only the first is a reason to re-read.
+  if (!ctx.scope && repoDir && range && deps.execFile) {
     try {
-      filesTouched = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
+      filesTouched = await changedFilesInRange(deps.execFile, repoDir, range);
     } catch (err) {
       deps.log?.("summary-artifact", "files-touched read failed", {
         err: String(err instanceof Error ? err.message : err),
