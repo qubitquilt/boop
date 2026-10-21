@@ -326,11 +326,34 @@ test("the shipped rule files load and resolve", async () => {
     realFs as unknown as Parameters<typeof loadRuleCatalog>[0],
     REAL_RULES_DIR,
   );
-  assert.ok(catalog.files.length > 0, "the rules directory must not be empty");
+  // The EXPECTED language set, not "whatever survived the parse". A
+  // file whose frontmatter drifts is skipped by the loader, so a
+  // suite that only inspects what survived cannot see it: the
+  // directory is not empty, and every file that made it in is fine.
+  // The set is what catches the dropped one.
+  assert.deepEqual(
+    catalog.files.map((f) => f.language).sort(),
+    ["go", "javascript", "python", "rust", "typescript"],
+    "the shipped rule files must name exactly these languages",
+  );
   for (const f of catalog.files) {
     assert.ok(f.language, `${f.source} must name a language`);
     assert.ok(f.globs.length > 0, `${f.source} must name its globs`);
     assert.ok(f.body.length > 0, `${f.source} must carry a body`);
+  }
+  // One path per language resolves to that language's rule. A file
+  // that parsed but binds to nothing is as inert as one that did not
+  // parse at all.
+  for (const [path, language] of [
+    ["src/app.ts", "typescript"],
+    ["src/app.js", "javascript"],
+    ["cmd/main.go", "go"],
+    ["script.py", "python"],
+    ["src/main.rs", "rust"],
+  ] as const) {
+    const [rule] = resolveRules(catalog, [path]);
+    assert.ok(rule, `${path} must resolve to a rule`);
+    assert.equal(rule.language, language, `${path} must resolve to the ${language} rule`);
   }
   // A TypeScript file resolves to the TypeScript rule, and a Go file
   // to the Go rule.

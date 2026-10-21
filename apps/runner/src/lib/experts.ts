@@ -553,10 +553,21 @@ async function defaultExpert(
   // files, so an expert never carries a checklist for a language its
   // scope does not contain.
   const scopedRules = selectRuleBindings(ctx.ruleBindings, shared.chunkPaths);
-  if (shared.chunkPaths && shared.chunkPaths.length > 0 && scopedRules.length === 0) {
+  if (
+    ctx.ruleBindings &&
+    ctx.ruleBindings.length > 0 &&
+    shared.chunkPaths &&
+    shared.chunkPaths.length > 0 &&
+    scopedRules.length === 0
+  ) {
     // The scope matched no rule. A path-string mismatch between the
     // chunk plan and the selection lands here, and it is invisible
     // otherwise: the pass simply carries no language layer.
+    //
+    // The run must HAVE rules for this to say anything. With the
+    // rules flag off there are none, and the warning would fire on
+    // every expert of every chunk — a normal rollout state, and a
+    // line that buries the case it exists for.
     deps.log?.("rules", "no rule matched this pass's scope", {
       files: shared.chunkPaths.length,
     });

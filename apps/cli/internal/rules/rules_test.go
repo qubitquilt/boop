@@ -3,6 +3,7 @@ package rules_test
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -57,9 +58,12 @@ func TestTheShippedRuleFilesLoadAndResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCatalog: %v", err)
 	}
-	if len(catalog.Files) == 0 {
-		t.Fatal("the rules directory must not be empty")
-	}
+	// The EXPECTED language set, not "whatever survived the parse". A
+	// file whose frontmatter drifts is skipped by the loader, so a
+	// suite that only inspects what survived cannot see it: the
+	// directory is not empty, and every file that made it in is fine.
+	// The set is what catches the dropped one.
+	languages := make([]string, 0, len(catalog.Files))
 	for _, f := range catalog.Files {
 		if f.Language == "" {
 			t.Errorf("%s must name a language", f.Source)
@@ -70,10 +74,36 @@ func TestTheShippedRuleFilesLoadAndResolve(t *testing.T) {
 		if f.Body == "" {
 			t.Errorf("%s must carry a body", f.Source)
 		}
+		languages = append(languages, f.Language)
 	}
-	rule, ok := catalog.Resolve("src/app.ts")
-	if !ok || rule.Language != "typescript" {
-		t.Errorf("Resolve(src/app.ts) = %+v, want the typescript rule", rule)
+	sort.Strings(languages)
+	want := []string{"go", "javascript", "python", "rust", "typescript"}
+	if len(languages) != len(want) {
+		t.Fatalf("the shipped rule files name %v, want %v", languages, want)
+	}
+	for i := range want {
+		if languages[i] != want[i] {
+			t.Fatalf("the shipped rule files name %v, want %v", languages, want)
+		}
+	}
+	// One path per language resolves to that language's rule. A file
+	// that parsed but binds to nothing is as inert as one that did not
+	// parse at all.
+	for _, c := range []struct{ path, language string }{
+		{"src/app.ts", "typescript"},
+		{"src/app.js", "javascript"},
+		{"cmd/main.go", "go"},
+		{"script.py", "python"},
+		{"src/main.rs", "rust"},
+	} {
+		rule, ok := catalog.Resolve(c.path)
+		if !ok {
+			t.Errorf("%s must resolve to a rule", c.path)
+			continue
+		}
+		if rule.Language != c.language {
+			t.Errorf("Resolve(%s) = %+v, want the %s rule", c.path, rule, c.language)
+		}
 	}
 }
 

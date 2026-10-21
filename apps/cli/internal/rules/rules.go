@@ -149,8 +149,11 @@ func LoadCatalog(dir string) (Catalog, error) {
 		files = append(files, rule)
 	}
 	// Byte order, not locale order: the runner sorts the same way,
-	// and the two catalogs must resolve in the same order.
-	sort.Slice(files, func(i, j int) bool { return files[i].Language < files[j].Language })
+	// and the two catalogs must resolve in the same order. The sort is
+	// STABLE: two rule files sharing a language (go.md and go-tests.md,
+	// say) would otherwise resolve in an unspecified order here, and
+	// `boop rules check` could name a winner the runner does not pick.
+	sort.SliceStable(files, func(i, j int) bool { return files[i].Language < files[j].Language })
 	return Catalog{Files: files}, nil
 }
 
