@@ -31,8 +31,15 @@ import {
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(pkgRoot, "../..");
 
-function write(root: string, relativePath: string, contents: string): void {
-  const target = join(root, relativePath);
+/**
+ * Write a generated file under a base directory.
+ *
+ * The base is an argument because the generated files live under two
+ * of them: the package root and the repo root. The path constant says
+ * which one it is — `PKG_` or `REPO_`.
+ */
+function write(baseDir: string, relativePath: string, contents: string): void {
+  const target = join(baseDir, relativePath);
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, contents, "utf8");
   console.log(`wrote ${relativePath}`);

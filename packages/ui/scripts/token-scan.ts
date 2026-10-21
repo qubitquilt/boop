@@ -37,10 +37,19 @@ export const APPS = [
  * it slip past the scan, and `missingRoots` could not report it
  * because the root would not be in the list.
  */
-export const SCAN_ROOTS = ["packages/ui/src", ...APPS.map((app) => app.dir)];
+export const SCAN_ROOTS: readonly ScanRoot[] = [
+  "packages/ui/src",
+  ...APPS.map((app) => app.dir),
+];
 
-/** A workspace-relative directory the scan reads. */
-export type ScanRoot = (typeof SCAN_ROOTS)[number];
+/**
+ * A workspace-relative directory the scan reads.
+ *
+ * The union is closed on purpose: the scan walks a known set of
+ * surfaces, and a path that is not one of them is a mistake the
+ * compiler should refuse rather than the disk should refuse.
+ */
+export type ScanRoot = "packages/ui/src" | (typeof APPS)[number]["dir"];
 
 /** A read of a custom property nobody declares. */
 export type UndeclaredRead = { name: string; files: string[] };
@@ -70,7 +79,7 @@ export type TokenScan =
     };
 
 /** Every file under a directory, skipping the build and install trees. */
-export function walk(dir: string): string[] {
+function walk(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".git") {

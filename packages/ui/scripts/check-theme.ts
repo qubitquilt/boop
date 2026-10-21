@@ -59,13 +59,13 @@ function fail(message: string): void {
 /**
  * Compare a generated file with what the generator produces.
  *
- * The root is an argument, not a default: the generated files live
- * under two different roots, and a caller that joins the wrong one
- * resolves a file that was never written. Naming the root at every
- * call site keeps that visible.
+ * The base directory is an argument, not a default: the generated
+ * files live under two different roots, and a caller that joins the
+ * wrong one resolves a file that was never written. Naming the base at
+ * every call site keeps that visible.
  */
-function checkGenerated(relativePath: string, expected: string, root: string): void {
-  const target = join(root, relativePath);
+function checkGenerated(relativePath: string, expected: string, baseDir: string): void {
+  const target = join(baseDir, relativePath);
   if (!existsSync(target)) {
     fail(`${relativePath} is missing — run: cd packages/ui && bun scripts/gen-theme.ts`);
     return;
@@ -257,9 +257,9 @@ const scan = scanTokens(repoRoot);
 // complete one: on a partial tree it would blame the token source for
 // names the missing root reads. One cause, one diagnosis.
 if (!scan.complete) {
-  for (const root of scan.missingRoots) {
+  for (const scanRoot of scan.missingRoots) {
     fail(
-      `the token scan did not read ${root} — the check would pass for the wrong reason. ` +
+      `the token scan did not read ${scanRoot} — the check would pass for the wrong reason. ` +
         `Run it from a checkout that holds the whole workspace.`,
     );
   }
@@ -272,7 +272,7 @@ if (!scan.complete) {
     );
   }
 
-  checkLegacyTokenCount(scan.reads);
+  checkAliasTableInUse(scan.reads);
 }
 
 // ── 7. The legacy token reads only go down ──────────────────────────
@@ -285,17 +285,15 @@ if (!scan.complete) {
  * path, not a destination: every name retired is one fewer thing that
  * has to be kept in sync with the contract.
  *
- * The count is the number of legacy names still in use, and the alias
- * table in `tokens.source.ts` is what declares them. The reads here
- * are the ones the table declares, so the check fires in one
- * direction: a name in the table that nothing reads — a retired name
- * left behind in the declaration. The other direction, a read the
- * table does not declare, is §6's job.
+ * The table in `tokens.source.ts` declares the legacy names, and every
+ * one of them has to be read somewhere: a name in the table that
+ * nothing reads is a retired name left behind in the declaration. The
+ * other direction, a read the table does not declare, is §6's job.
  *
  * The count goes down as the migration advances, and the table comes
  * down with it.
  */
-function checkLegacyTokenCount(reads: Map<string, string[]>): void {
+function checkAliasTableInUse(reads: Map<string, string[]>): void {
   console.log("checking that the legacy token reads only go down…");
 
   const aliasNames = Object.keys(aliases);
