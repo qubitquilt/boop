@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Input, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, Button, Input, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type {
   RunStatus,
   TenantRun,
@@ -221,13 +221,14 @@ export default function TenantRunsPage(props: {
         {/* One scroll container around the header row AND the body
             rows: they share a fixed grid template, so they have to
             scroll as one unit or the columns drift apart. */}
+        <Bleed>
         <div data-boop-scroll-x style={{ minWidth: 0 }}>
           <div
             style={{
               display: "grid",
               gridTemplateColumns: RUNS_GRID,
             gap: "var(--boop-spacing-md)",
-            padding: "10px 14px",
+            padding: "10px var(--boop-surface-inset)",
             color: "var(--boop-fg-muted)",
             fontSize: "var(--boop-font-size-2xs)",
             textTransform: "uppercase",
@@ -260,7 +261,7 @@ export default function TenantRunsPage(props: {
                 gridTemplateColumns: RUNS_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
-                padding: "10px 14px",
+                padding: "10px var(--boop-surface-inset)",
                 borderBottom: "1px solid var(--boop-border-soft)",
                 fontSize: "var(--boop-font-size-sm)",
                 color: "var(--boop-fg-soft)",
@@ -330,6 +331,7 @@ export default function TenantRunsPage(props: {
           ) : null}
           </div>
         </div>
+        </Bleed>
       </Surface>
 
       <div style={{ display: "flex", justifyContent: "flex-end" }}>

@@ -6,10 +6,16 @@
 // render plan- or entry-shaped rows — none of them are
 // cost-shaped, so they share this instead of bending
 // CostTable (which stays for the run-level cost reports).
+//
+// The table is full-bleed inside the card that holds it: the card is
+// the only frame around it, and the rows carry the surface inset
+// themselves. `Bleed` cancels the Surface's own padding, so a caller
+// does not have to remember to switch the Surface's padding off.
 
 import { useMemo, useState } from "react";
 import { toCsvMatrix, downloadCsvFile } from "../csv";
 import { Tag, TagFilter } from "../tag";
+import { Bleed } from "../bleed";
 import { cn } from "../lib/utils";
 import {
   Table,
@@ -158,14 +164,18 @@ export function DataTable<T>({
 
   // The cell classes. `numeric` right-aligns so the digits line up
   // under the header — the mono font in the cells does the rest.
-  const cell = "px-3.5 py-2.5 text-left text-[length:var(--boop-font-size)] text-muted-foreground";
+  // The inset is the card's own: the table breaks out of the
+  // Surface's padding and carries the inset itself, so the text
+  // lines up with the header above it and the card is the only
+  // frame around the data.
+  const cell = "px-inset py-2.5 text-left text-[length:var(--boop-font-size)] text-muted-foreground";
   const numericCell =
-    "px-3.5 py-2.5 text-right text-[length:var(--boop-font-size)] text-muted-foreground";
+    "px-inset py-2.5 text-right text-[length:var(--boop-font-size)] text-muted-foreground";
   const head =
-    "h-10 px-3.5 text-[length:var(--boop-font-size-2xs)] font-medium uppercase tracking-[0.07em] text-muted-foreground";
+    "h-10 px-inset text-[length:var(--boop-font-size-2xs)] font-medium uppercase tracking-[0.07em] text-muted-foreground";
 
   return (
-    <div>
+    <Bleed>
       {filterColumns.map((col) => {
         const counts: Record<string, number> = {};
         for (const row of rows) {
@@ -190,7 +200,7 @@ export function DataTable<T>({
           return (
             <div
               key={col.key}
-              className="mb-2 flex flex-wrap items-center gap-2"
+              className="mb-2 flex flex-wrap items-center gap-2 px-inset"
             >
               {label}
               <Tag value={values[0] ?? ""} count={counts[values[0]]} />
@@ -198,7 +208,7 @@ export function DataTable<T>({
           );
         }
         return (
-          <div key={col.key} className="mb-2 flex flex-wrap items-center gap-2">
+          <div key={col.key} className="mb-2 flex flex-wrap items-center gap-2 px-inset">
             {label}
             <TagFilter
               values={values}
@@ -209,7 +219,11 @@ export function DataTable<T>({
           </div>
         );
       })}
-      <div className="mb-2 flex justify-end">
+      {/* The export button is the table's toolbar: inside the card's
+          frame, on the table's own inset, above the header row it
+          belongs to. It used to float outside the table's border,
+          hard against the card's edge. */}
+      <div className="flex justify-end px-inset py-2">
         <button
           type="button"
           onClick={exportCsv}
@@ -218,16 +232,7 @@ export function DataTable<T>({
           Export CSV
         </button>
       </div>
-      <div
-        data-boop-scroll-x
-        className={cn(
-          "overflow-x-auto rounded-lg border border-border bg-card",
-          // The table scrolls inside its own box at every width. A
-          // dense table in a split view does not fit, and clipping
-          // the last columns is worse than a scrollbar: the reader
-          // cannot tell that the data is there.
-        )}
-      >
+      <div data-boop-scroll-x className="overflow-x-auto">
         <Table className="w-full text-[length:var(--boop-font-size)]">
           <TableHeader>
             <TableRow className="bg-muted hover:bg-muted">
@@ -272,7 +277,7 @@ export function DataTable<T>({
               <TableRow>
                 <TableCell
                   colSpan={tableColumns.length}
-                  className="px-3.5 py-5 text-center text-text-faint"
+                  className="px-inset py-5 text-center text-text-faint"
                 >
                   {emptyLabel}
                 </TableCell>
@@ -282,7 +287,7 @@ export function DataTable<T>({
         </Table>
       </div>
       {pages > 1 ? (
-        <div className="mt-2 flex items-center gap-2 text-[length:var(--boop-font-size-xs)] text-muted-foreground">
+        <div className="mt-2 flex items-center gap-2 px-inset text-[length:var(--boop-font-size-xs)] text-muted-foreground">
           <button
             type="button"
             disabled={current === 0}
@@ -304,6 +309,6 @@ export function DataTable<T>({
           </button>
         </div>
       ) : null}
-    </div>
+    </Bleed>
   );
 }

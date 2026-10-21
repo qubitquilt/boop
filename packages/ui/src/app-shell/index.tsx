@@ -251,7 +251,7 @@ function NavList({
                   padding: "1px 6px",
                   color: "var(--boop-fg-muted)",
                   background: "var(--boop-surface-3)",
-                  borderRadius: "var(--boop-radius-pill)",
+                  borderRadius: "var(--boop-radius-sm)",
                   fontSize: "var(--boop-font-size-2xs)",
                 }}
               >

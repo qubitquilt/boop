@@ -24,10 +24,34 @@ import Link from "next/link";
 const page: React.CSSProperties = {
   minHeight: "100vh",
   display: "grid",
+  // A definite column. An auto column takes its width from the card
+  // inside it, so the card's max-width: 100% resolves against an
+  // indefinite box and does nothing — a 420px card stayed 420px wide
+  // on a 390px phone and the page scrolled sideways.
+  gridTemplateColumns: "minmax(0, 1fr)",
   placeItems: "center",
   background: "var(--boop-bg)",
-  padding: "var(--boop-spacing-2xl)",
+  padding: "var(--boop-gutter)",
 };
+
+/**
+ * The login page's frame.
+ *
+ * The centred page and its column are written once, so the loading
+ * state and the loaded state cannot drift apart: a change to the
+ * frame in one path used to leave the other rendering the card in
+ * the top-left corner.
+ */
+function LoginFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={page}>
+      <div style={{ width: "100%", maxWidth: 420 }}>
+        <CornerThemeToggle />
+        {children}
+      </div>
+    </div>
+  );
+}
 
 function LoginInner() {
   const params = useSearchParams();
@@ -75,8 +99,7 @@ function LoginInner() {
   }, []);
 
   return (
-    <div style={{ width: 420, maxWidth: "100%" }}>
-      <CornerThemeToggle />
+    <LoginFrame>
       <div
         style={{
           display: "flex",
@@ -289,7 +312,7 @@ function LoginInner() {
           </div>
         ) : null}
       </Surface>
-    </div>
+    </LoginFrame>
   );
 }
 
@@ -297,8 +320,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div style={page}>
-          <CornerThemeToggle />
+        <LoginFrame>
           <p
             style={{
               color: "var(--boop-fg-faint)",
@@ -307,7 +329,7 @@ export default function LoginPage() {
           >
             Loading…
           </p>
-        </div>
+        </LoginFrame>
       }
     >
       <LoginInner />

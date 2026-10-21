@@ -56,13 +56,14 @@ of them. Two rules keep the layer honest:
 ### 0.2 What it looks like
 
 Reference captures are in [`assets/rebrand/`](./assets/rebrand/) — the
-marketing site, the admin runs split view, the brand kit, and the tenant
-console, in both themes.
+marketing site, the admin welcome page and runs split view, the brand
+kit, and the tenant console, in both themes.
 
-| Marketing                                                                 | Admin runs                                                                             | Brand kit                                                                        |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| ![The marketing site in the dark theme](./assets/rebrand/site-dark.png)   | ![The admin runs split view](./assets/rebrand/admin-runs-dark.png)                     | ![The brand kit](./assets/rebrand/admin-brand-kit.png)                           |
-| ![The marketing site in the light theme](./assets/rebrand/site-light.png) | ![The admin runs split view in the light theme](./assets/rebrand/admin-runs-light.png) | ![The tenant console in the light theme](./assets/rebrand/tenant-home-light.png) |
+| Marketing                                                                         | Admin runs                                                                             | Brand kit                                                                        |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| ![The marketing site in the dark theme](./assets/rebrand/site-dark.png)           | ![The admin runs split view](./assets/rebrand/admin-runs-dark.png)                     | ![The brand kit](./assets/rebrand/admin-brand-kit.png)                           |
+| ![The marketing site in the light theme](./assets/rebrand/site-light.png)         | ![The admin runs split view in the light theme](./assets/rebrand/admin-runs-light.png) | ![The tenant console in the light theme](./assets/rebrand/tenant-home-light.png) |
+| ![The admin welcome page in the dark theme](./assets/rebrand/admin-home-dark.png) | ![The admin welcome page in the light theme](./assets/rebrand/admin-home-light.png)    | ![The tenant console in the dark theme](./assets/rebrand/tenant-home-dark.png)   |
 
 ## 1. Brand
 
@@ -210,30 +211,30 @@ imports the package tokens and no longer ships its own `:root` block.
 The shadcn names are canonical. A component reads them; a Tailwind utility
 (`bg-primary`, `text-muted-foreground`) resolves to them.
 
-| shadcn token               | Light      | Dark       | Use                                     |
-| -------------------------- | ---------- | ---------- | --------------------------------------- |
-| `--background`             | `#F8F7FC`  | `#0B0914`  | page background                         |
-| `--foreground`             | `#18112B`  | `#F3F0FF`  | primary text                            |
-| `--card`                   | `#FFFFFF`  | `#130F24`  | cards, tables, modals                   |
-| `--card-foreground`        | `#18112B`  | `#F3F0FF`  | text on a card                          |
-| `--popover`                | `#FFFFFF`  | `#1E1836`  | popovers, dropdowns, tooltips           |
-| `--primary`                | `#7C3AED`  | `#7C3AED`  | the one primary action per screen       |
-| `--primary-foreground`     | `#FFFFFF`  | `#FFFFFF`  | text on primary                         |
-| `--secondary`              | `#F2EFFB`  | `#1D1736`  | raised surfaces, quiet buttons          |
-| `--secondary-foreground`   | `#5B21B6`  | `#C4B5FD`  | text on secondary                       |
-| `--muted`                  | `#F4F1FC`  | `#18132B`  | inputs, table headers                   |
-| `--muted-foreground`       | `#5E547A`  | `#9CA3AF`  | tertiary text, nav labels, placeholders |
-| `--accent`                 | `#EDE9FE`  | `#241E3D`  | hover and selected surfaces             |
-| `--accent-foreground`      | `#4C1D95`  | `#C4B5FD`  | text on accent                          |
-| `--success`                | `#10B981`  | `#10B981`  | PR Pass Mint — merged, passed, healthy  |
-| `--success-foreground`     | `#047857`  | `#34D399`  | text on a success surface               |
-| `--destructive`            | `#DC2626`  | `#F87171`  | failed runs, destructive actions        |
-| `--destructive-foreground` | `#FFFFFF`  | `#0B0914`  | text on destructive                     |
-| `--border`                 | `#E4DDF7`  | `#261E42`  | default 1px border                      |
-| `--input`                  | `#8F7AC4`  | `#6A5CA8`  | form-field boundary                     |
-| `--ring`                   | `#8B5CF6`  | `#A78BFA`  | focus ring                              |
-| `--link`                   | `#6D28D9`  | `#A78BFA`  | links and brand-coloured text           |
-| `--radius`                 | `0.875rem` | `0.875rem` | the radius scale root                   |
+| shadcn token               | Light     | Dark      | Use                                     |
+| -------------------------- | --------- | --------- | --------------------------------------- |
+| `--background`             | `#F8F7FC` | `#0B0914` | page background                         |
+| `--foreground`             | `#18112B` | `#F3F0FF` | primary text                            |
+| `--card`                   | `#FFFFFF` | `#130F24` | cards, tables, modals                   |
+| `--card-foreground`        | `#18112B` | `#F3F0FF` | text on a card                          |
+| `--popover`                | `#FFFFFF` | `#1E1836` | popovers, dropdowns, tooltips           |
+| `--primary`                | `#7C3AED` | `#7C3AED` | the one primary action per screen       |
+| `--primary-foreground`     | `#FFFFFF` | `#FFFFFF` | text on primary                         |
+| `--secondary`              | `#F2EFFB` | `#1D1736` | raised surfaces, quiet buttons          |
+| `--secondary-foreground`   | `#5B21B6` | `#C4B5FD` | text on secondary                       |
+| `--muted`                  | `#F4F1FC` | `#18132B` | inputs, table headers                   |
+| `--muted-foreground`       | `#5E547A` | `#9CA3AF` | tertiary text, nav labels, placeholders |
+| `--accent`                 | `#EDE9FE` | `#241E3D` | hover and selected surfaces             |
+| `--accent-foreground`      | `#4C1D95` | `#C4B5FD` | text on accent                          |
+| `--success`                | `#10B981` | `#10B981` | PR Pass Mint — merged, passed, healthy  |
+| `--success-foreground`     | `#047857` | `#34D399` | text on a success surface               |
+| `--destructive`            | `#DC2626` | `#F87171` | failed runs, destructive actions        |
+| `--destructive-foreground` | `#FFFFFF` | `#0B0914` | text on destructive                     |
+| `--border`                 | `#E4DDF7` | `#261E42` | default 1px border                      |
+| `--input`                  | `#8F7AC4` | `#6A5CA8` | form-field boundary                     |
+| `--ring`                   | `#8B5CF6` | `#A78BFA` | focus ring                              |
+| `--link`                   | `#6D28D9` | `#A78BFA` | links and brand-coloured text           |
+| `--radius`                 | `0.25rem` | `0.25rem` | the radius scale root                   |
 
 ### 3.2 The three-role violet
 
@@ -418,12 +419,33 @@ Rules:
   toward the middle of a wide window. See
   [README.md design principle 5](./README.md#design-principles).
   Page containers read the token — never a hardcoded padding.
-- **Radius:** the shadcn `--radius` root is `0.875rem` (14px), and the
-  scale derives from it — `--radius` for cards and modals, `calc(var(--radius) - 2px)`
-  for buttons, inputs, and badges, `calc(var(--radius) - 4px)` for small
-  chips, `999` for pills and toggles. **A component never hardcodes a
-  radius.** A hardcoded `border-radius` breaks the scale the moment
-  `--radius` moves.
+- **Radius:** the shadcn `--radius` root is `0.25rem` (4px), and the
+  scale derives from it — `calc(var(--radius) - 4px)` for chips,
+  `calc(var(--radius) - 2px)` for buttons, inputs, and badges, and
+  the root for cards and modals. The `--boop-radius-*` names the apps
+  read are those same steps under the names the components already
+  used: `rounded-sm` and `var(--boop-radius-sm)` are the same
+  corner, `rounded-md` and `var(--boop-radius-md)` are the same
+  corner, and `var(--boop-radius)` is the root. **A component never
+  hardcodes a radius.** A hardcoded `border-radius` breaks the scale
+  the moment `--radius` moves.
+  No _corner_ in the consoles is round: the pills, the badges, the
+  toggles, and the avatars are all squared off, because a soft corner
+  on a dense panel reads as a rounded rectangle and hides how much
+  padding is around the content. A circle that is a circle — the
+  donut chart, the language dot — is a shape, not a corner, and keeps
+  its radius. The marketing site keeps its pill call-to-action
+  buttons: the landing spec calls for them, and they are the site's
+  own CSS rather than this scale.
+  `--boop-radius-pill` is gone: nothing is a pill any more, and a
+  token that promised a round corner would only invite one back.
+- **Padding inside a card:** the card body is padded by
+  `--boop-surface-inset` (16px), and the header bar is a flex row
+  with 16px of horizontal and 12px of vertical padding. A table
+  inside a card is full-bleed: the card is the only frame, and the
+  rows carry their own inset so the text lines up with the header
+  above it. **One rule, both consoles** — a table is never inset
+  inside a second frame, and the inset has one owner: the token.
 - **Elevation:** one level only — `0 1px 2px rgba(0,0,0,0.24),
 0 4px 16px rgba(0,0,0,0.32)` on cards and popovers in dark, and
   `0 1px 2px rgba(16,12,40,0.06), 0 4px 16px rgba(16,12,40,0.08)` in
@@ -529,7 +551,7 @@ Two rules:
 | `Surface`, `SurfaceHeaderTitle`                                 | new      | the standard card, over the shadcn `Card`. `tone="danger"` tints the title.                                                                                             |
 | `Button`                                                        | new      | `primary` / `secondary` / `danger` / `ghost`, `sm` and `md`.                                                                                                            |
 | `IconButton`                                                    | new      | 25×25 / 28×28 quiet button.                                                                                                                                             |
-| `Toggle`                                                        | new      | 29×17 pill switch.                                                                                                                                                      |
+| `Toggle`                                                        | new      | 29×17 switch.                                                                                                                                                           |
 | `Tabs`                                                          | new      | underline-style tabs with 1px accent indicator.                                                                                                                         |
 | `FilterPills`                                                   | new      | the "All runs / Needs attention" pattern.                                                                                                                               |
 | `EmptyState`                                                    | new      | title + description + action + optional image.                                                                                                                          |

@@ -82,8 +82,8 @@ export function MixBars({
       {rows.map((r) => (
         <div key={r.label} style={{ display: "grid", gridTemplateColumns: "minmax(80px, 220px) 1fr auto", gap: 8, alignItems: "center" }}>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
-          <div style={{ position: "relative", background: "var(--boop-border)", height: 10, borderRadius: 5 }}>
-            <div style={{ position: "absolute", inset: 0, width: `${(r.value / max) * 100}%`, background: barColor, opacity: 0.8, borderRadius: 5 }} />
+          <div style={{ position: "relative", background: "var(--boop-border)", height: 10, borderRadius: "var(--boop-radius-sm)" }}>
+            <div style={{ position: "absolute", inset: 0, width: `${(r.value / max) * 100}%`, background: barColor, opacity: 0.8, borderRadius: "var(--boop-radius-sm)" }} />
           </div>
           <span style={{ color: "var(--boop-fg-muted)", fontVariantNumeric: "tabular-nums" }}>
             {r.value} {unit}{r.caption ? ` · ${r.caption}` : ""}
@@ -109,8 +109,8 @@ export function BudgetBar({
   const color = clamped <= 25 ? "var(--boop-accent-bad)" : clamped <= 50 ? "var(--boop-accent-warn)" : "var(--boop-accent-good)";
   return (
     <div>
-      <div style={{ position: "relative", background: "var(--boop-border)", height: 12, borderRadius: 6, maxWidth: 420 }}>
-        <div style={{ position: "absolute", inset: 0, width: `${clamped}%`, background: color, borderRadius: 6 }} />
+      <div style={{ position: "relative", background: "var(--boop-border)", height: 12, borderRadius: "var(--boop-radius-sm)", maxWidth: 420 }}>
+        <div style={{ position: "absolute", inset: 0, width: `${clamped}%`, background: color, borderRadius: "var(--boop-radius-sm)" }} />
       </div>
       <p data-testid={`${testId}-caption`} style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>
         {caption ?? `${clamped.toFixed(0)}% of the 95%-success error budget remains`}

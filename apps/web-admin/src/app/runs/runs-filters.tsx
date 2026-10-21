@@ -72,7 +72,7 @@ export function RunsFilters(props: RunsFiltersProps) {
                 onClick={() => push({ status: p.key })}
                 data-testid={`runs-status-${p.key || "all"}`}
                 className={cn(
-                  "cursor-pointer rounded-full px-3 py-1 text-[length:var(--boop-font-size-xs)] font-bold transition-colors",
+                  "cursor-pointer rounded-sm px-3 py-1 text-[length:var(--boop-font-size-xs)] font-bold transition-colors",
                   active
                     ? "bg-primary text-primary-foreground shadow-md shadow-primary/30"
                     : "border border-border bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground",
@@ -106,7 +106,7 @@ export function RunsFilters(props: RunsFiltersProps) {
           <select
             name="tenant"
             defaultValue={props.tenant}
-            className="h-8 w-full rounded-xl border border-input bg-background px-3 py-2 text-[length:var(--boop-font-size-xs)] font-code text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="h-8 w-full rounded-md border border-input bg-background px-3 py-2 text-[length:var(--boop-font-size-xs)] font-code text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             <option value="">All tenants</option>
             {props.tenants.map((t) => (

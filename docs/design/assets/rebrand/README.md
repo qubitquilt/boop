@@ -9,6 +9,8 @@ claims have something to point at.
 | ----------------------- | --------- | ----- | ----------------------------------------------------------------------------------------------------- |
 | `site-dark.png`         | Marketing | Dark  | The hero, the nav lockup with the vector mark, the photographic pug on its cream matte                |
 | `site-light.png`        | Marketing | Light | The same page in the Alabaster Light theme                                                            |
+| `admin-home-dark.png`   | Admin     | Dark  | The platform welcome page: the KPI strip and the quick links                                          |
+| `admin-home-light.png`  | Admin     | Light | The same page in the light theme                                                                      |
 | `admin-runs-dark.png`   | Admin     | Dark  | The runs split view: the KPI strip, the filter card, the table, and the inspector with a run selected |
 | `admin-runs-light.png`  | Admin     | Light | The same page in the light theme                                                                      |
 | `admin-brand-kit.png`   | Admin     | Dark  | `/settings/brand` — the vector Boop at every scale, the palette, the type specimens                   |

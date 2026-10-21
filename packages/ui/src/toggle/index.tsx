@@ -67,11 +67,11 @@ export function Toggle({
         disabled && "cursor-default opacity-50",
         className,
       )}
-      style={{ height: 17, borderRadius: "var(--boop-radius-pill)" }}
+      style={{ height: 17, borderRadius: "var(--boop-radius-sm)" }}
     >
       <span
         className={cn(
-          "block h-[13px] w-[13px] rounded-full transition-[transform,background] duration-200",
+          "block h-[13px] w-[13px] rounded-sm transition-[transform,background] duration-200",
           on ? "translate-x-[12px] bg-primary-foreground" : "translate-x-0 bg-muted-foreground",
         )}
       />

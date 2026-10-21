@@ -10,8 +10,32 @@
  * order, so a diff shows a real change and nothing else.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { hexToOklch, normalizeHex } from "../src/lib/color.ts";
 import { aliases, colors, swatchRoles, tokens } from "../src/tokens.source.ts";
+
+/**
+ * The authored half of the stylesheet.
+ *
+ * `base.css` sits beside `src/` and holds the rules that are about
+ * the apps rather than about the palette: the focus ring on the
+ * `<Input>` primitive, the running pulse, and the responsive layer.
+ * The generator concatenates it after the generated tokens, so the
+ * apps still import one stylesheet and the token module stays a pure
+ * function of the token source.
+ */
+const BASE_CSS_PATH = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "base.css",
+);
+
+function baseCss(): string {
+  return readFileSync(BASE_CSS_PATH, "utf8").trim();
+}
 
 /**
  * The generated files, and the root each one is resolved against.
@@ -212,6 +236,11 @@ ${themeBlock()}
   --font-sans: var(--boop-font-ui);
   --font-mono: var(--boop-font-mono);
 
+  /* The card's body inset, as a spacing step. The px-inset and
+   * mx-inset utilities are the same 16px the Surface pads its body
+   * by, so the two cannot drift. */
+  --spacing-inset: var(--boop-surface-inset);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -222,129 +251,8 @@ ${themeBlock()}
   --shadow-lg: var(--boop-shadow-lg);
 }
 
-/* "running" indicator pulse (RunStatusBadge, provisioning badges) */
-@keyframes boop-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.3;
-  }
-}
+${baseCss()}
 
-/*
- * The <Input> primitive's focus ring. It lives here rather than in an
- * injected onFocus handler so the component stays free of event
- * handlers and can render inside a Server Component.
- */
-.boop-input:focus {
-  border-color: var(--ring);
-}
-.boop-input::placeholder {
-  color: var(--boop-fg-faint);
-}
-
-/* ═══════ Responsive layer ═══════════════════════════════════
- *
- * The whole UI is inline styles, so the breakpoints live here as
- * CSS custom-property overrides plus a handful of rules for the
- * structural cases media queries cannot reach through a var
- * (sidebar label visibility, wide-table scroll, touch targets).
- *
- * Components must read these tokens — never hardcode a width, a
- * gutter, or a media query of their own. If a new component needs
- * to react to a breakpoint, add a token here first.
- */
-
-/* Tablet: the 234px sidebar plus content stops fitting comfortably
- * against a data table. Collapse to an icon rail. */
-@media (max-width: 900px) {
-  :root {
-    --boop-sidebar-width: 60px;
-    --boop-gutter: 20px;
-  }
-}
-
-/* Phone: no room for a rail either. The rail stays (it is the only
- * nav) but the content gutter tightens and the topbar drops so a
- * data table gets the vertical room instead. */
-@media (max-width: 640px) {
-  :root {
-    --boop-gutter: 14px;
-    --boop-topbar-height: 54px;
-  }
-}
-
-/* Structural rules the tokens cannot express. */
-
-@media (max-width: 900px) {
-  /* Rail mode: hide every text label in the sidebar. Elements are
-   * marked data-boop-rail-hide by AppShell. */
-  [data-boop-shell] [data-boop-rail-hide] {
-    display: none !important;
-  }
-  /* Centre the remaining icons. */
-  [data-boop-shell] [data-boop-rail] {
-    justify-content: center !important;
-    padding-left: 0 !important;
-    padding-right: 0 !important;
-  }
-}
-
-/* Every table in the apps is dense by design. Below tablet, let the
- * table scroll inside its own container instead of pushing the page
- * sideways — a horizontally scrolling page loses the sidebar and the
- * topbar with it.
- *
- * min-width: max-content is scoped to real <table> children on
- * purpose. Applying it to every child would stop prose and form
- * fields from ever wrapping. */
-@media (max-width: 900px) {
-  [data-boop-scroll-x] {
-    overflow-x: auto !important;
-    -webkit-overflow-scrolling: touch;
-  }
-  [data-boop-scroll-x] > table {
-    min-width: max-content;
-  }
-}
-
-/* Touch targets. Pointer:coarse keeps this off desktop mice, where
- * a 28px target is correct for a dense admin tool. */
-@media (pointer: coarse) {
-  [data-boop-touch] {
-    min-height: 40px !important;
-    min-width: 40px !important;
-  }
-  [data-boop-scroll-x] {
-    /* Room for a scrollbar-less flick gesture without a sticky
-     * hover state catching the wrong row. */
-    scroll-snap-type: x proximity;
-  }
-}
-
-/* Long unbroken strings — repo paths, SHAs, URLs — are the main
- * cause of overflow in a narrow column. Break them rather than let
- * them set a min-content floor. */
-@media (max-width: 900px) {
-  [data-boop-break] {
-    overflow-wrap: anywhere;
-    word-break: break-word;
-    min-width: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
 `;
 }
 
@@ -396,7 +304,7 @@ export function buildRegistryItem(): string {
         theme: {
           "font-sans": "'Atkinson Hyperlegible Next', sans-serif",
           "font-mono": "'Source Code Pro', monospace",
-          radius: "0.875rem",
+          radius: tokens["--radius"],
         },
         light: vars("light"),
         dark: vars("dark"),

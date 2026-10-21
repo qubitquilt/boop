@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
-import { Button, Input, PageContainer, PrStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, Button, Input, PageContainer, PrStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type {
   PRsResponse,
   TrackedPRReviewStatus,
@@ -240,13 +240,14 @@ export default function TenantPRsPage(props: {
         }
       >
         {/* Header + rows scroll as one unit — see runs/audit. */}
+        <Bleed>
         <div data-boop-scroll-x style={{ minWidth: 0 }}>
         <div
           style={{
             display: "grid",
             gridTemplateColumns: PRS_GRID,
             gap: "var(--boop-spacing-md)",
-            padding: "10px 14px",
+            padding: "10px var(--boop-surface-inset)",
             color: "var(--boop-fg-muted)",
             fontSize: "var(--boop-font-size-2xs)",
             textTransform: "uppercase",
@@ -272,33 +273,39 @@ export default function TenantPRsPage(props: {
                   gridTemplateColumns: PRS_GRID,
                   alignItems: "center",
                   gap: "var(--boop-spacing-md)",
-                  padding: "10px 14px",
+                  padding: "10px var(--boop-surface-inset)",
                   borderBottom: "1px solid var(--boop-border-soft)",
                   fontSize: "var(--boop-font-size-sm)",
                   color: "var(--boop-fg-soft)",
                 }}
               >
-                <span>
-                  {/* BOOP-129: the row lands on the PR detail view,
-                      not GitHub — the PR is the entity now. GitHub
-                      stays one click away from the detail header. */}
+                <span style={{ minWidth: 0 }}>
+                  {/* BOOP-129: the title is the heading and
+                      owner/repo#N rides beneath as the subtitle —
+                      the same order the runs list uses. The title
+                      says what the change is; the number says where
+                      to find it. */}
                   <Link
                     href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
-                    style={{ color: "var(--boop-fg)" }}
+                    style={{
+                      display: "block",
+                      color: "var(--boop-fg)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {pr.title || `${pr.owner}/${pr.repo}#${pr.pr_number}`}
+                  </Link>
+                  <span
+                    style={{
+                      display: "block",
+                      color: "var(--boop-fg-faint)",
+                      fontSize: "var(--boop-font-size-2xs)",
+                    }}
                   >
                     {pr.owner}/{pr.repo}#{pr.pr_number}
-                  </Link>
-                  {pr.title ? (
-                    <div
-                      style={{
-                        color: "var(--boop-fg-faint)",
-                        fontSize: "var(--boop-font-size-2xs)",
-                        marginTop: 2,
-                      }}
-                    >
-                      {pr.title}
-                    </div>
-                  ) : null}
+                  </span>
                 </span>
                 <span>
                   {pr.author_login ? (
@@ -351,6 +358,7 @@ export default function TenantPRsPage(props: {
           ) : null}
           </div>
         </div>
+        </Bleed>
       </Surface>
 
       <div

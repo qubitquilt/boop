@@ -48,7 +48,7 @@ export function FilterPills({
           >
             {p.label}
             {p.count != null ? (
-              <span className="rounded-full bg-tier-followup-bg px-1.5 text-[length:var(--boop-font-size-2xs)] text-tier-followup">
+              <span className="rounded-sm bg-tier-followup-bg px-1.5 text-[length:var(--boop-font-size-2xs)] text-tier-followup">
                 {p.count}
               </span>
             ) : null}

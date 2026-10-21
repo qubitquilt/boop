@@ -53,7 +53,7 @@ export function StatusDot({ status, size = 19, icon }: StatusDotProps): ReactNod
       data-testid={`boop-status-dot-${status}`}
       style={{ width: size, height: size, minWidth: size }}
       className={cn(
-        "grid shrink-0 place-items-center rounded-full border",
+        "grid shrink-0 place-items-center rounded-sm border",
         palette[status],
       )}
     >

@@ -21,6 +21,7 @@ export * from "./button";
 export * from "./icon-button";
 export * from "./toggle";
 export * from "./surface";
+export * from "./bleed";
 export * from "./page-container";
 export * from "./status-dot";
 export * from "./avatar";

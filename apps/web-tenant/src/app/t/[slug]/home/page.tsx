@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtDuration, runDurationMs } from "@/lib/client-api";
 
@@ -124,13 +124,14 @@ export default async function TenantHome(props: {
           />
         }
       >
+        <Bleed>
         <div data-testid="home-recent-runs">
         <div
           style={{
             display: "grid",
             gridTemplateColumns: HOME_RECENT_GRID,
             gap: "var(--boop-spacing-md)",
-            padding: "10px 14px",
+            padding: "10px var(--boop-surface-inset)",
             color: "var(--boop-fg-muted)",
             fontSize: "var(--boop-font-size-2xs)",
             textTransform: "uppercase",
@@ -153,7 +154,7 @@ export default async function TenantHome(props: {
                 gridTemplateColumns: HOME_RECENT_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
-                padding: "10px 14px",
+                padding: "10px var(--boop-surface-inset)",
                 borderBottom: "1px solid var(--boop-border-soft)",
                 fontSize: "var(--boop-font-size-sm)",
                 color: "var(--boop-fg-soft)",
@@ -201,6 +202,7 @@ export default async function TenantHome(props: {
           ) : null}
         </div>
         </div>
+        </Bleed>
       </Surface>
     </PageContainer>
   );

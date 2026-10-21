@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import { Button, Input, PageContainer, Surface, SurfaceHeaderTitle, TimeRangePicker } from "@boop/ui";
+import { Bleed, Button, Input, PageContainer, Surface, SurfaceHeaderTitle, TimeRangePicker } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
@@ -171,13 +171,14 @@ export default function TenantAuditPage(props: {
       >
         {/* Header row + body rows share a fixed grid, so they scroll as
             one unit or the columns drift apart. */}
+        <Bleed>
         <div data-boop-scroll-x style={{ minWidth: 0 }}>
           <div
             style={{
               display: "grid",
               gridTemplateColumns: AUDIT_GRID,
               gap: "var(--boop-spacing-md)",
-              padding: "10px 14px",
+              padding: "10px var(--boop-surface-inset)",
               color: "var(--boop-fg-muted)",
               fontSize: "var(--boop-font-size-2xs)",
               textTransform: "uppercase",
@@ -201,7 +202,7 @@ export default function TenantAuditPage(props: {
                 gridTemplateColumns: AUDIT_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
-                padding: "10px 14px",
+                padding: "10px var(--boop-surface-inset)",
                 fontSize: "var(--boop-font-size-sm)",
                 color: "var(--boop-fg-soft)",
                 background: "transparent",
@@ -249,6 +250,7 @@ export default function TenantAuditPage(props: {
           ) : null}
           </div>
         </div>
+        </Bleed>
       </Surface>
 
       <div style={{ display: "flex", justifyContent: "flex-end" }}>

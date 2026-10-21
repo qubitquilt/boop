@@ -16,6 +16,18 @@ import {
  * `header` renders in a bar with a divider; `actions` renders on the
  * right of that bar, or in a slim right-aligned bar above the body
  * when there is no header — the controls are never silently dropped.
+ *
+ * The header is one flex row: the title block on the left, the
+ * actions on the right, both centered on the same line. It used to be
+ * a two-row grid, so the title sat against the card's top edge with
+ * no padding above it, the leftover height of the bar fell below the
+ * title, and the actions dropped to a second line underneath instead
+ * of beside it.
+ *
+ * The body is padded by `--boop-surface-inset` (16px). A table
+ * inside the card breaks out of that padding with `Bleed` and
+ * carries the inset on its own rows, so the card is the only frame
+ * around the data and the table's left edge is the header's.
  */
 export type SurfaceProps = {
   children: ReactNode;
@@ -23,7 +35,7 @@ export type SurfaceProps = {
   header?: ReactNode;
   /** Right-side actions. */
   actions?: ReactNode;
-  /** Pad the body. Default: the spacing token. */
+  /** Pad the body. Default: the surface inset. */
   padding?: number | string;
   /** Override the wrapper style. */
   style?: CSSProperties;
@@ -49,18 +61,18 @@ export function Surface({
       {...rest}
     >
       {header ? (
-        <CardHeader className="min-h-16 flex-row items-center justify-between gap-3 border-b py-0 px-4">
+        <CardHeader className="flex items-center justify-between gap-3 border-b px-4 py-3">
           <div className="flex min-w-0 flex-col gap-1">{header}</div>
-          {actions ? <div className="flex gap-1.5">{actions}</div> : null}
+          {actions ? <div className="flex shrink-0 gap-1.5">{actions}</div> : null}
         </CardHeader>
       ) : actions ? (
-        <div className="flex justify-end gap-1.5 px-4 pt-3">{actions}</div>
+        <div className="flex justify-end gap-1.5 border-b px-4 py-3">{actions}</div>
       ) : null}
       <CardContent
         className="min-w-0"
         style={
           padding === undefined
-            ? { padding: "var(--boop-spacing-lg)" }
+            ? { padding: "var(--boop-surface-inset)" }
             : { padding }
         }
       >

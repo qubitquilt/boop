@@ -128,7 +128,7 @@ export function BarSeriesChart({
                 <div
                   style={{
                     height: 10,
-                    borderRadius: "var(--boop-radius-xs)",
+                    borderRadius: "var(--boop-radius-sm)",
                     background: "var(--boop-gradient-bar)",
                     opacity: 0.85,
                     width: `${Math.max((e.value / span) * 100, 1)}%`,

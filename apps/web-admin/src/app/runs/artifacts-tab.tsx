@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { EmptyState, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, EmptyState, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { AdminRunWithDiagnostics } from "@boop/api-client/admin";
 
 // The run's artifacts as a file browser: a grouped file list on the
@@ -102,11 +102,11 @@ export function ArtifactsTab({
 
   return (
     <Surface
-      padding={0}
       header={
         <SurfaceHeaderTitle title="Artifacts" subtitle={`${artifacts.length} files · downloads are same-origin`} />
       }
     >
+      <Bleed>
       <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 300px) 1fr", minHeight: 420 }}>
         {/* File tree: one group per artifact kind, each row carries a
             download affordance. */}
@@ -223,6 +223,7 @@ export function ArtifactsTab({
           )}
         </div>
       </div>
+      </Bleed>
     </Surface>
   );
 }

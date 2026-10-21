@@ -118,13 +118,12 @@
   --boop-status-failed-fg: var(--status-failed-fg);
 
   /* ── Structural tokens ───────────────────────────────────── */
-  --boop-radius-xs: 6px;
-  --boop-radius-sm: 10px;
-  --boop-radius: 12px;
-  --boop-radius-md: 14px;
-  --boop-radius-lg: 18px;
-  --boop-radius-pill: 999px;
-  --radius: 0.875rem;
+  --boop-radius-sm: 0px;
+  --boop-radius-md: 2px;
+  --boop-radius: 4px;
+  --boop-radius-lg: 4px;
+  --radius: 0.25rem;
+  --boop-surface-inset: 16px;
   --boop-spacing-xs: 4px;
   --boop-spacing-sm: 8px;
   --boop-spacing-md: 12px;
@@ -305,6 +304,11 @@
   --font-sans: var(--boop-font-ui);
   --font-mono: var(--boop-font-mono);
 
+  /* The card's body inset, as a spacing step. The px-inset and
+   * mx-inset utilities are the same 16px the Surface pads its body
+   * by, so the two cannot drift. */
+  --spacing-inset: var(--boop-surface-inset);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -315,6 +319,21 @@
   --shadow-lg: var(--boop-shadow-lg);
 }
 
+/*
+ * The authored base CSS.
+ *
+ * The tokens are generated from `src/tokens.source.ts`; this file is
+ * the hand-written half of the stylesheet the apps import. It holds
+ * the rules that are about the apps rather than about the palette:
+ * the focus ring on the <Input> primitive, the running pulse, and the
+ * responsive layer.
+ *
+ * It lives outside `src/` on purpose. The apps point Tailwind's
+ * `@source` at `packages/ui/src`, and a file in that directory is
+ * scanned for class names — a stylesheet sitting there would have
+ * its own selectors extracted as utility candidates and emitted a
+ * second time.
+ */
 /* "running" indicator pulse (RunStatusBadge, provisioning badges) */
 @keyframes boop-pulse {
   0%,
@@ -390,15 +409,20 @@
  * sideways — a horizontally scrolling page loses the sidebar and the
  * topbar with it.
  *
- * min-width: max-content is scoped to real <table> children on
+ * min-width: max-content is scoped to real <table> elements on
  * purpose. Applying it to every child would stop prose and form
- * fields from ever wrapping. */
+ * fields from ever wrapping.
+ *
+ * The selector is a descendant, not a child: the shadcn Table wraps
+ * the <table> in its own scroll container, so a direct-child selector
+ * never matched it and the dense tables squished on a phone instead
+ * of scrolling. */
 @media (max-width: 900px) {
   [data-boop-scroll-x] {
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
   }
-  [data-boop-scroll-x] > table {
+  [data-boop-scroll-x] table {
     min-width: max-content;
   }
 }
@@ -438,3 +462,4 @@
     scroll-behavior: auto !important;
   }
 }
+

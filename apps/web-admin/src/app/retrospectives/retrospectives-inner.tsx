@@ -222,7 +222,7 @@ function RetroInner() {
           }
         >
           {!populationOK && (
-            <p style={{ margin: "0 0 var(--boop-spacing-sm)", color: "var(--boop-fg-soft)" }}>
+            <p style={{ margin: "0 0 var(--boop-spacing-sm)", color: "var(--boop-fg-soft)", padding: "0 var(--boop-spacing-lg)" }}>
               {stratum
                 ? `Population figures are hidden: ${stratum} is over-sampled.`
                 : "Population figures are hidden for this unscoped read."}
@@ -354,7 +354,7 @@ function chipStyle(active: boolean): React.CSSProperties {
     font: "inherit",
     fontSize: "0.8125rem",
     padding: "0.25rem 0.625rem",
-    borderRadius: "999px",
+    borderRadius: "var(--boop-radius-sm)",
     cursor: "pointer",
     border: `1px solid ${active ? "var(--boop-fg)" : "var(--boop-border)"}`,
     background: active ? "var(--boop-fg)" : "transparent",

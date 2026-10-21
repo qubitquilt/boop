@@ -65,7 +65,7 @@ export function Avatar({
           background: tones[tone],
           color: "var(--boop-fg)",
         }}
-        className={cn("rounded-full")}
+        className={cn("rounded-md")}
       >
         {initials}
       </AvatarFallback>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { BoopMascot, RunStatusBadge, Surface } from "@boop/ui";
+import { fmtDuration } from "@boop/ui/lib/duration";
 import type { AdminRunsResponse } from "@boop/api-client/admin";
 
 /**
@@ -20,12 +21,6 @@ export type RunInspectorProps = {
   run: Run | null;
 };
 
-function fmtDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
-}
 
 function runDurationMs(run: Run): number | null {
   if (typeof run.duration_ms === "number" && run.duration_ms > 0) return run.duration_ms;
@@ -84,8 +79,8 @@ export function RunInspector({ run }: RunInspectorProps) {
         <div
           className={
             passed
-              ? "mt-4 rounded-xl border border-tier-optional-border bg-tier-optional-bg p-4"
-              : "mt-4 rounded-xl border border-tier-blocking-border bg-tier-blocking-bg p-4"
+              ? "mt-4 rounded-md border border-tier-optional-border bg-tier-optional-bg p-4"
+              : "mt-4 rounded-md border border-tier-blocking-border bg-tier-blocking-bg p-4"
           }
         >
           <div className="mb-2 flex items-center justify-between">
@@ -154,7 +149,7 @@ export function RunInspector({ run }: RunInspectorProps) {
         <Link
           href={`/runs/${encodeURIComponent(run.id)}`}
           data-testid="run-inspector-open"
-          className="inline-flex items-center gap-1 rounded-xl border border-input bg-card px-3 py-1.5 text-[length:var(--boop-font-size-xs)] font-bold text-foreground hover:bg-accent hover:text-accent-foreground"
+          className="inline-flex items-center gap-1 rounded-md border border-input bg-card px-3 py-1.5 text-[length:var(--boop-font-size-xs)] font-bold text-foreground hover:bg-accent hover:text-accent-foreground"
         >
           Open the run
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden>
