@@ -129,7 +129,7 @@ export function RunsKpis({ runs, limit }: RunsKpisProps) {
       {kpis.map((kpi) => (
         <div
           key={kpi.label}
-          className="flex items-center justify-between rounded-2xl border border-border bg-card p-4"
+          className="flex items-center justify-between rounded-lg border border-border bg-card p-4"
         >
           <div>
             <div className="text-[length:var(--boop-font-size-2xs)] font-bold uppercase tracking-wider text-muted-foreground">
@@ -155,10 +155,10 @@ export function RunsKpis({ runs, limit }: RunsKpisProps) {
           <div
             className={
               kpi.tone === "good"
-                ? "grid h-10 w-10 place-items-center rounded-xl border border-tier-optional-border bg-tier-optional-bg text-tier-optional"
+                ? "grid h-10 w-10 place-items-center rounded-md border border-tier-optional-border bg-tier-optional-bg text-tier-optional"
                 : kpi.tone === "bad"
-                  ? "grid h-10 w-10 place-items-center rounded-xl border border-tier-blocking-border bg-tier-blocking-bg text-tier-blocking"
-                  : "grid h-10 w-10 place-items-center rounded-xl border border-primary/30 bg-primary/15 text-primary"
+                  ? "grid h-10 w-10 place-items-center rounded-md border border-tier-blocking-border bg-tier-blocking-bg text-tier-blocking"
+                  : "grid h-10 w-10 place-items-center rounded-md border border-primary/30 bg-primary/15 text-primary"
             }
           >
             {kpi.icon}

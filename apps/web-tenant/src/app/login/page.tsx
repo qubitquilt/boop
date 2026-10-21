@@ -24,9 +24,14 @@ import Link from "next/link";
 const page: React.CSSProperties = {
   minHeight: "100vh",
   display: "grid",
+  // A definite column. An auto column takes its width from the card
+  // inside it, so the card's max-width: 100% resolves against an
+  // indefinite box and does nothing — a 420px card stayed 420px wide
+  // on a 390px phone and the page scrolled sideways.
+  gridTemplateColumns: "minmax(0, 1fr)",
   placeItems: "center",
   background: "var(--boop-bg)",
-  padding: "var(--boop-spacing-2xl)",
+  padding: "var(--boop-gutter)",
 };
 
 function LoginInner() {
@@ -75,86 +80,57 @@ function LoginInner() {
   }, []);
 
   return (
-    <div style={{ width: 420, maxWidth: "100%" }}>
-      <CornerThemeToggle />
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          marginBottom: "var(--boop-spacing-xl)",
-          justifyContent: "center",
-        }}
-      >
-        <span
+    // The same centred page the Suspense fallback uses. Without it
+    // the card sat in the top-left corner of the window.
+    <div style={page}>
+      <div style={{ width: "100%", maxWidth: 420 }}>
+        <CornerThemeToggle />
+        <div
           style={{
-            width: 36,
-            height: 36,
-            borderRadius: "var(--boop-radius-md)",
-            overflow: "hidden",
-            display: "grid",
-            placeItems: "center",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            marginBottom: "var(--boop-spacing-xl)",
+            justifyContent: "center",
           }}
         >
-          <BoopMascot variant="head" size={36} />
-        </span>
-        <div style={{ display: "flex", flexDirection: "column" }}>
-          <strong
-            style={{
-              color: "var(--boop-fg)",
-              fontSize: "var(--boop-font-size-lg)",
-              fontWeight: 600,
-            }}
-          >
-            BoopPr
-          </strong>
           <span
             style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-xs)",
+              width: 36,
+              height: 36,
+              borderRadius: "var(--boop-radius-md)",
+              overflow: "hidden",
+              display: "grid",
+              placeItems: "center",
             }}
           >
-            Sign in to your workspace
+            <BoopMascot variant="head" size={36} />
           </span>
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <strong
+              style={{
+                color: "var(--boop-fg)",
+                fontSize: "var(--boop-font-size-lg)",
+                fontWeight: 600,
+              }}
+            >
+              BoopPr
+            </strong>
+            <span
+              style={{
+                color: "var(--boop-fg-faint)",
+                fontSize: "var(--boop-font-size-xs)",
+              }}
+            >
+              Sign in to your workspace
+            </span>
+          </div>
         </div>
-      </div>
-      <Surface
-        header={<SurfaceHeaderTitle title="Sign in" subtitle="GitHub OAuth via the receiver" />}
-        padding="var(--boop-spacing-xl)"
-      >
-        {state === "loading" ? (
-          <p
-            style={{
-              color: "var(--boop-fg-soft)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: 0,
-            }}
-          >
-            Checking your session…
-          </p>
-        ) : null}
-        {state === "unavailable" ? (
-          <p
-            role="alert"
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: 0,
-            }}
-          >
-            Could not check your session right now — the receiver is not
-            answering. Try again shortly.
-          </p>
-        ) : null}
-
-        {state === "signed-out" ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--boop-spacing-md)",
-            }}
-          >
+        <Surface
+          header={<SurfaceHeaderTitle title="Sign in" subtitle="GitHub OAuth via the receiver" />}
+          padding="var(--boop-spacing-xl)"
+        >
+          {state === "loading" ? (
             <p
               style={{
                 color: "var(--boop-fg-soft)",
@@ -162,23 +138,66 @@ function LoginInner() {
                 margin: 0,
               }}
             >
-              Sign in with GitHub to review your tenant&apos;s runs.
+              Checking your session…
             </p>
-            {slug ? (
-              <div
+          ) : null}
+          {state === "unavailable" ? (
+            <p
+              role="alert"
+              style={{
+                color: "var(--boop-blocking)",
+                fontSize: "var(--boop-font-size-sm)",
+                margin: 0,
+              }}
+            >
+              Could not check your session right now — the receiver is not
+              answering. Try again shortly.
+            </p>
+          ) : null}
+
+          {state === "signed-out" ? (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "var(--boop-spacing-md)",
+              }}
+            >
+              <p
                 style={{
-                  display: "flex",
-                  justifyContent: "flex-end",
+                  color: "var(--boop-fg-soft)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  margin: 0,
                 }}
               >
-                <Link
-                  href={tenantLoginURL(slug)}
-                  style={{ textDecoration: "none" }}
+                Sign in with GitHub to review your tenant&apos;s runs.
+              </p>
+              {slug ? (
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "flex-end",
+                  }}
                 >
-                  <Button variant="primary">Sign in with GitHub</Button>
-                </Link>
-              </div>
-            ) : (
+                  <Link
+                    href={tenantLoginURL(slug)}
+                    style={{ textDecoration: "none" }}
+                  >
+                    <Button variant="primary">Sign in with GitHub</Button>
+                  </Link>
+                </div>
+              ) : (
+                <p
+                  style={{
+                    color: "var(--boop-fg-faint)",
+                    fontSize: "var(--boop-font-size-2xs)",
+                    margin: 0,
+                  }}
+                >
+                  Open your tenant&apos;s URL (like /t/&lt;slug&gt;/home)
+                  and you&apos;ll be asked to sign in.
+                </p>
+              )}
               <p
                 style={{
                   color: "var(--boop-fg-faint)",
@@ -186,74 +205,12 @@ function LoginInner() {
                   margin: 0,
                 }}
               >
-                Open your tenant&apos;s URL (like /t/&lt;slug&gt;/home)
-                and you&apos;ll be asked to sign in.
+                Signing in returns you to {returnTo}
               </p>
-            )}
-            <p
-              style={{
-                color: "var(--boop-fg-faint)",
-                fontSize: "var(--boop-font-size-2xs)",
-                margin: 0,
-              }}
-            >
-              Signing in returns you to {returnTo}
-            </p>
-          </div>
-        ) : null}
+            </div>
+          ) : null}
 
-        {state === "no-tenants" ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--boop-spacing-sm)",
-            }}
-          >
-            <p
-              style={{
-                color: "var(--boop-fg)",
-                fontSize: "var(--boop-font-size-sm)",
-                margin: 0,
-              }}
-            >
-              <strong>
-                You&apos;re signed in, but you&apos;re not a member of any
-                tenant yet.
-              </strong>
-            </p>
-            <p
-              style={{
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-sm)",
-                lineHeight: 1.55,
-                margin: 0,
-              }}
-            >
-              Ask a tenant admin to invite you by your GitHub login
-              (Members screen), or install the BoopPr GitHub App on
-              your own repositories to start a tenant.
-            </p>
-          </div>
-        ) : null}
-
-        {state === "has-tenants" ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--boop-spacing-sm)",
-            }}
-          >
-            <p
-              style={{
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-sm)",
-                margin: 0,
-              }}
-            >
-              Your tenants:
-            </p>
+          {state === "no-tenants" ? (
             <div
               style={{
                 display: "flex",
@@ -261,34 +218,86 @@ function LoginInner() {
                 gap: "var(--boop-spacing-sm)",
               }}
             >
-              {tenants.map((t) => (
-                <Link
-                  key={t.id}
-                  href={`/t/${encodeURIComponent(t.id)}/home`}
-                  style={{ textDecoration: "none" }}
-                >
-                  <Button
-                    variant="secondary"
-                    fullWidth
-                    icon={
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
-                        <path
-                          d="M3 7h18M3 12h18M3 17h18"
-                          stroke="currentColor"
-                          strokeWidth="1.7"
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    }
-                  >
-                    {t.id}
-                  </Button>
-                </Link>
-              ))}
+              <p
+                style={{
+                  color: "var(--boop-fg)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  margin: 0,
+                }}
+              >
+                <strong>
+                  You&apos;re signed in, but you&apos;re not a member of any
+                  tenant yet.
+                </strong>
+              </p>
+              <p
+                style={{
+                  color: "var(--boop-fg-soft)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  lineHeight: 1.55,
+                  margin: 0,
+                }}
+              >
+                Ask a tenant admin to invite you by your GitHub login
+                (Members screen), or install the BoopPr GitHub App on
+                your own repositories to start a tenant.
+              </p>
             </div>
-          </div>
-        ) : null}
-      </Surface>
+          ) : null}
+
+          {state === "has-tenants" ? (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "var(--boop-spacing-sm)",
+              }}
+            >
+              <p
+                style={{
+                  color: "var(--boop-fg-soft)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  margin: 0,
+                }}
+              >
+                Your tenants:
+              </p>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "var(--boop-spacing-sm)",
+                }}
+              >
+                {tenants.map((t) => (
+                  <Link
+                    key={t.id}
+                    href={`/t/${encodeURIComponent(t.id)}/home`}
+                    style={{ textDecoration: "none" }}
+                  >
+                    <Button
+                      variant="secondary"
+                      fullWidth
+                      icon={
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+                          <path
+                            d="M3 7h18M3 12h18M3 17h18"
+                            stroke="currentColor"
+                            strokeWidth="1.7"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      }
+                    >
+                      {t.id}
+                    </Button>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </Surface>
+      </div>
     </div>
   );
 }

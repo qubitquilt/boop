@@ -40,13 +40,15 @@ export default async function SecretRotationPage() {
             }
           />
         }
+        padding={0}
       >
         <SecretRotationTable secrets={secrets} />
         <p
           style={{
             color: "var(--boop-fg-faint)",
             fontSize: "var(--boop-font-size-2xs)",
-            margin: "var(--boop-spacing-md) 0 0",
+            margin: 0,
+            padding: "var(--boop-spacing-md) var(--boop-spacing-lg) var(--boop-spacing-lg)",
           }}
         >
           Rotation runbooks live in docs/secrets.md. A secret that is

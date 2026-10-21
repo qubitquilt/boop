@@ -59,6 +59,7 @@ export function PRDetailTables({
             subtitle={`every review of this PR, newest first · ${detail.runs.length}`}
           />
         }
+        padding={0}
       >
         <DataTable
           columns={[
@@ -125,6 +126,7 @@ export function PRDetailTables({
             }`}
           />
         }
+        padding={0}
       >
         <FindingsTable owner={owner} repo={repo} number={number} findings={detail.findings} />
       </Surface>

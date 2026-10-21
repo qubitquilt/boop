@@ -64,10 +64,12 @@ export default async function PRDetailPage(props: {
             letterSpacing: "-0.025em",
           }}
         >
-          {/* The link out to GitHub stays — this view replaces the
-              default destination, not GitHub itself. */}
+          {/* The title is the heading; owner/repo#N rides beneath it
+              as the subtitle. The link out to GitHub stays — this
+              view replaces the default destination, not GitHub
+              itself. */}
           <a href={githubURL} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>
-            {owner}/{repo}#{number}
+            {p.title || `${owner}/${repo}#${number}`}
           </a>
         </h1>
         <PrStatusBadge status={p.review_status} />
@@ -105,9 +107,9 @@ export default async function PRDetailPage(props: {
           fontSize: "var(--boop-font-size-sm)",
         }}
       >
-        {p.title ? (
-          <strong style={{ color: "var(--boop-fg)", fontWeight: 540 }}>{p.title}</strong>
-        ) : null}
+        <span style={{ fontFamily: "var(--boop-font-mono, monospace)" }}>
+          {owner}/{repo}#{number}
+        </span>
         {p.author_login ? (
           <span>
             @{p.author_login}

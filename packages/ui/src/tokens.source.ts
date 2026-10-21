@@ -242,17 +242,24 @@ export const aliases = {
  */
 export const tokens = {
   /* ── Radius ───────────────────────────────────────────────── */
-  /* The shadcn `--radius` root is 14px and the scale derives from it:
+  /* The shadcn `--radius` root is 4px and the scale derives from it:
    * sm = radius - 4, md = radius - 2, lg = radius, xl = radius + 4.
    * The `--boop-radius-*` names are the same scale under the names the
-   * components already read. */
-  "--boop-radius-xs": "6px",
-  "--boop-radius-sm": "10px",
-  "--boop-radius": "12px",
-  "--boop-radius-md": "14px",
-  "--boop-radius-lg": "18px",
-  "--boop-radius-pill": "999px",
-  "--radius": "0.875rem",
+   * components already read.
+   *
+   * The root moved down from 14px because the corners were reading as
+   * soft, and the soft corners were what made the padding around them
+   * look accidental: a 4px corner exposes a 4px gap. Nothing is round
+   * any more — not the pills, not the badges, not the avatars. The
+   * only round things left are the marketing site's own CTA buttons,
+   * which the landing spec calls for and which live in the site's CSS
+   * rather than in this scale. */
+  "--boop-radius-xs": "0px",
+  "--boop-radius-sm": "2px",
+  "--boop-radius": "4px",
+  "--boop-radius-md": "6px",
+  "--boop-radius-lg": "8px",
+  "--radius": "0.25rem",
 
   /* ── Spacing (4px base) ───────────────────────────────────── */
   "--boop-spacing-xs": "4px",

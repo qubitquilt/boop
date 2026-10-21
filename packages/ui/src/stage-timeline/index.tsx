@@ -11,6 +11,11 @@ import type { ReactNode } from "react";
  * same rows, with the same status, the same duration, the same
  * artifacts, and the same telemetry.
  *
+ * The rows sit on one shared time axis, so the chart and the list are
+ * the same thing: one stage, one bar, one row. The admin console
+ * used to draw the waterfall and then draw the same stages again
+ * below it — the same seven stages, twice, on one screen.
+ *
  * The component takes plain data, not the generated API types, so the
  * admin projection (AdminRunWithDiagnostics) and the tenant
  * projection (TenantRun) can both feed it without a cast.
@@ -171,6 +176,20 @@ function telemetryFor(
   return telemetry.filter((t) => t.stage === stage.stage);
 }
 
+/**
+ * The stage's metadata, pretty-printed. The runner writes it as
+ * opaque JSON, so it is passed through as JSON and never parsed into
+ * meaning — the pretty-printing is a reading convenience, not an
+ * interpretation. A blob that is not JSON is shown as it arrived.
+ */
+function prettyMeta(meta: string): string {
+  try {
+    return JSON.stringify(JSON.parse(meta), null, 2);
+  } catch {
+    return meta;
+  }
+}
+
 export function StageTimeline({
   stages,
   artifacts = [],
@@ -190,13 +209,56 @@ export function StageTimeline({
   const runEnd = endedAt ? Date.parse(endedAt) : Date.now();
   const span = Number.isNaN(runEnd) || Number.isNaN(runStart) ? 0 : runEnd - runStart;
 
+  // The axis: elapsed-time ticks on the same origin the bars use, so
+  // the reader can size a stage without arithmetic. It shares the
+  // rows' grid template, which is what keeps a tick above the bar it
+  // measures.
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({
+    f,
+    label: fmtDuration(Math.max(0, Math.round(span * f))),
+  }));
+
   return (
     <div data-testid="stage-timeline" style={{ display: "flex", flexDirection: "column" }}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: `${LABEL_W}px 1fr ${STATUS_W}px`,
+          gap: 8,
+          alignItems: "end",
+          height: 18,
+          marginBottom: 4,
+        }}
+      >
+        <div />
+        <div style={{ position: "relative" }}>
+          {ticks.map((t) => (
+            <span
+              key={t.f}
+              style={{
+                position: "absolute",
+                left: `${t.f * 100}%`,
+                transform:
+                  t.f === 0 ? "none" : t.f === 1 ? "translateX(-100%)" : "translateX(-50%)",
+                fontSize: "var(--boop-font-size-2xs)",
+                color: "var(--boop-fg-faint)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {t.label}
+            </span>
+          ))}
+        </div>
+        <div />
+      </div>
       {stages.map((stage) => {
         const status = stageStatusLabel(stage);
         const ms = stageMs(stage);
         const start = Date.parse(stage.started_at);
         const left = span > 0 && !Number.isNaN(start) ? (start - runStart) / span : 0;
+        // A stage that has not ended is still open — the bar is
+        // hatched, and the bar's tooltip says "open".
+        const open = !stage.ended_at;
         // A stage that has not ended has no duration yet, but it has
         // a width: the time from its start to the run's end, which
         // for a run that is still open is now. Without this the
@@ -243,16 +305,39 @@ export function StageTimeline({
               {stage.scope ? `${stage.scope} · ${stage.stage}` : stage.stage}
             </div>
             <div style={{ position: "relative", height: 14, background: "var(--boop-border-soft)" }}>
+              {/* Quarter gridlines behind the bars. */}
+              {[25, 50, 75].map((g) => (
+                <span
+                  key={g}
+                  aria-hidden
+                  style={{
+                    position: "absolute",
+                    left: `${g}%`,
+                    top: 0,
+                    bottom: 0,
+                    width: 1,
+                    background: "var(--boop-border)",
+                    opacity: 0.5,
+                  }}
+                />
+              ))}
               <div
                 data-testid={`stage-bar-${stage.stage}`}
-                title={`${stage.stage} · ${duration === null ? "open" : fmtDuration(duration)}`}
+                title={`${stage.stage} · ${open ? "open" : duration === null ? "unknown" : fmtDuration(duration)}`}
                 style={{
                   position: "absolute",
                   left: `${Math.max(0, Math.min(1, left)) * 100}%`,
                   width: `${Math.max(0, Math.min(1, width)) * 100}%`,
                   height: "100%",
-                  background: statusColor(status),
-                  opacity: duration === null ? 0.6 : 0.9,
+                  // A stage that has not ended is hatched: with a
+                  // stale heartbeat that hatch is the stuck signal.
+                  background: open
+                    ? "repeating-linear-gradient(45deg, var(--boop-border), var(--boop-border) 4px, transparent 4px, transparent 8px)"
+                    : statusColor(status),
+                  // A closed bar fades with its share of the run, so
+                  // the dominant stage reads at a glance.
+                  opacity: open ? 1 : 0.35 + Math.min(0.65, width),
+                  border: open ? "1px solid var(--boop-border)" : undefined,
                 }}
               />
             </div>
@@ -279,11 +364,32 @@ export function StageTimeline({
               </div>
             ) : null}
             {showMeta && stage.meta ? (
-              <div
-                data-testid={`stage-meta-${stage.stage}`}
-                style={{ gridColumn: "2 / 4", fontSize: 11, color: "var(--boop-fg-faint)" }}
-              >
-                {stage.meta}
+              <div data-testid={`stage-meta-${stage.stage}`} style={{ gridColumn: "2 / 4" }}>
+                <details>
+                  <summary
+                    style={{
+                      fontSize: "var(--boop-font-size-2xs)",
+                      color: "var(--boop-fg-muted)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {stage.stage} meta
+                  </summary>
+                  <pre
+                    style={{
+                      fontSize: "var(--boop-font-size-2xs)",
+                      background: "var(--boop-surface-2, var(--boop-surface))",
+                      border: "1px solid var(--boop-border)",
+                      borderRadius: "var(--boop-radius-sm)",
+                      padding: 8,
+                      overflowX: "auto",
+                      maxHeight: 240,
+                      whiteSpace: "pre-wrap",
+                    }}
+                  >
+                    {prettyMeta(stage.meta)}
+                  </pre>
+                </details>
               </div>
             ) : null}
           </div>

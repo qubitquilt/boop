@@ -220,9 +220,10 @@ function RetroInner() {
               }
             />
           }
+          padding={0}
         >
           {!populationOK && (
-            <p style={{ margin: "0 0 var(--boop-spacing-sm)", color: "var(--boop-fg-soft)" }}>
+            <p style={{ margin: "0 0 var(--boop-spacing-sm)", color: "var(--boop-fg-soft)", padding: "0 var(--boop-spacing-lg)" }}>
               {stratum
                 ? `Population figures are hidden: ${stratum} is over-sampled.`
                 : "Population figures are hidden for this unscoped read."}
@@ -266,6 +267,7 @@ function RetroInner() {
               subtitle="The rollup, most frequent first. Click a signature to narrow the Runs tab. A theme is evidence to read, never a decision to apply — see the runbook's decision checklist."
             />
           }
+          padding={0}
         >
           <DataTable<Theme>
             columns={[
@@ -325,6 +327,7 @@ function RetroInner() {
               subtitle="Where the retrospective's own reliability shows up. A stratum with zero runs is either structurally empty (nothing is failing) or misconfigured — check the loop before concluding the former."
             />
           }
+          padding={0}
         >
           <DataTable<StratumHealthRow>
             columns={[
@@ -354,7 +357,7 @@ function chipStyle(active: boolean): React.CSSProperties {
     font: "inherit",
     fontSize: "0.8125rem",
     padding: "0.25rem 0.625rem",
-    borderRadius: "999px",
+    borderRadius: "var(--boop-radius-sm)",
     cursor: "pointer",
     border: `1px solid ${active ? "var(--boop-fg)" : "var(--boop-border)"}`,
     background: active ? "var(--boop-fg)" : "transparent",

@@ -34,12 +34,17 @@ export default async function LoginPage(
       style={{
         minHeight: "100vh",
         display: "grid",
+        // A definite column. An auto column takes its width from the
+        // card inside it, so the card's max-width: 100% resolves
+        // against an indefinite box and does nothing — a 420px card
+        // stayed 420px wide on a 390px phone.
+        gridTemplateColumns: "minmax(0, 1fr)",
         placeItems: "center",
         background: "var(--boop-bg)",
-        padding: "var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
       }}
     >
-      <div style={{ width: 420, maxWidth: "100%" }}>
+      <div style={{ width: "100%", maxWidth: 420 }}>
         <div
           style={{
             display: "flex",

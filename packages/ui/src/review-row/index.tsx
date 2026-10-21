@@ -124,7 +124,7 @@ export function ReviewRow({
             border: findings
               ? "1px solid var(--boop-blocking-border)"
               : "1px solid transparent",
-            borderRadius: "var(--boop-radius-pill)",
+            borderRadius: "var(--boop-radius-sm)",
             display: "grid",
             placeItems: "center",
             fontSize: "var(--boop-font-size-2xs)",

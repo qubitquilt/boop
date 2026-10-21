@@ -157,6 +157,7 @@ export default async function MetricsPage() {
             subtitle="Top tenants by activity"
           />
         }
+        padding={0}
       >
         {byTenant ? <LeaderboardTable rows={byTenant.tenants ?? []} /> : null}
       </Surface>

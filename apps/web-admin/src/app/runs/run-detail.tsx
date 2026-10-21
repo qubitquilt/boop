@@ -18,7 +18,6 @@ import { useNow } from "../../lib/use-now";
 // controls. The page is now tabbed (the live wrapper owns the tab
 // plus polling); these are the panels it renders.
 
-type RunStage = components["schemas"]["RunStage"];
 type LensTelemetryRow = components["schemas"]["LensTelemetryRow"];
 
 export function fmtDuration(ms: number): string {
@@ -78,7 +77,7 @@ function MetaChip({ children }: { children: ReactNode }) {
     <span
       style={{
         border: "1px solid var(--boop-border)",
-        borderRadius: "var(--boop-radius-pill)",
+        borderRadius: "var(--boop-radius-sm)",
         padding: "1px 8px",
       }}
     >
@@ -162,7 +161,7 @@ export function RunHeader({
               }}
               style={{
                 padding: "1px 8px",
-                borderRadius: "var(--boop-radius-pill)",
+                borderRadius: "var(--boop-radius-sm)",
                 border: "1px solid var(--boop-status-pending-fg)",
                 color: "var(--boop-status-pending-fg)",
                 fontSize: "var(--boop-font-size-xs)",
@@ -229,182 +228,10 @@ export function RunHeader({
   );
 }
 
-// StageWaterfall renders one bar per stage on a shared time axis.
-// The axis is labelled with elapsed seconds so the reader can size a
-// stage without arithmetic. An open stage (no ended_at) is hatched
-// to the axis end — with a stale heartbeat that is the stuck signal
-// (BOOP-139 keeps it live). Bars are coloured by their share of the
-// total so the dominant stage reads at a glance.
-export function StageWaterfall({
-  stages,
-  run,
-}: {
-  stages: RunStage[];
-  run: AdminRunWithDiagnostics;
-}) {
-  if (stages.length === 0) {
-    return (
-      <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>
-        No stage rows recorded for this run.
-      </p>
-    );
-  }
-  const starts = stages.map((s) => new Date(s.started_at).getTime());
-  const runEnd = runEndMs(run);
-  const t0 = Math.min(...starts, new Date(run.started_at).getTime());
-  const t1 = Math.max(runEnd ?? Number.NEGATIVE_INFINITY, ...starts);
-  const span = Math.max(1, t1 - t0);
-  const LABEL_W = 150;
-
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({
-    f,
-    label: fmtDuration(Math.round(span * f)),
-  }));
-
-  return (
-    <div data-testid="stage-waterfall" style={{ display: "flex", flexDirection: "column" }}>
-      {/* Axis: elapsed-time ticks on the same origin the bars use. */}
-      <div style={{ display: "flex", height: 18, marginBottom: 4 }}>
-        <div style={{ width: LABEL_W, flexShrink: 0 }} />
-        <div style={{ position: "relative", flex: 1 }}>
-          {ticks.map((t) => (
-            <span
-              key={t.f}
-              style={{
-                position: "absolute",
-                left: `${t.f * 100}%`,
-                transform: t.f === 0 ? "none" : t.f === 1 ? "translateX(-100%)" : "translateX(-50%)",
-                fontSize: "var(--boop-font-size-2xs)",
-                color: "var(--boop-fg-faint)",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {t.label}
-            </span>
-          ))}
-        </div>
-      </div>
-      {stages.map((s) => {
-        const start = new Date(s.started_at).getTime();
-        const open = s.ended_at == null;
-        const dur = s.duration_ms ?? (open ? Math.max(0, t1 - start) : 0);
-        const left = ((start - t0) / span) * 100;
-        const width = Math.max(0.75, (dur / span) * 100);
-        const share = dur / span;
-        return (
-          <div key={s.id} style={{ display: "flex", alignItems: "center", height: 30 }}>
-            <div
-              title={s.stage}
-              style={{
-                width: LABEL_W,
-                flexShrink: 0,
-                fontSize: "var(--boop-font-size-xs)",
-                color: "var(--boop-fg)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                textAlign: "right",
-                paddingRight: 10,
-              }}
-            >
-              {s.stage}
-            </div>
-            <div
-              style={{
-                position: "relative",
-                flex: 1,
-                height: 22,
-                background: "var(--boop-surface-2, var(--boop-surface))",
-                borderRadius: 4,
-              }}
-            >
-              {/* Half/quarter gridlines behind the bars. */}
-              {[25, 50, 75].map((g) => (
-                <span
-                  key={g}
-                  aria-hidden
-                  style={{
-                    position: "absolute",
-                    left: `${g}%`,
-                    top: 0,
-                    bottom: 0,
-                    width: 1,
-                    background: "var(--boop-border)",
-                    opacity: 0.5,
-                  }}
-                />
-              ))}
-              <div
-                data-testid={`stage-bar-${s.stage}`}
-                title={`${s.stage} · ${open ? "open" : fmtDuration(dur)}`}
-                style={{
-                  position: "absolute",
-                  left: `${left}%`,
-                  width: `${width}%`,
-                  top: 2,
-                  bottom: 2,
-                  borderRadius: 3,
-                  background: open
-                    ? "repeating-linear-gradient(45deg, var(--boop-border), var(--boop-border) 4px, transparent 4px, transparent 8px)"
-                    : "var(--boop-accent)",
-                  opacity: open ? 1 : 0.35 + Math.min(0.65, share),
-                  border: `1px solid ${open ? "var(--boop-border)" : "var(--boop-accent-on-soft, var(--boop-accent))"}`,
-                }}
-              />
-            </div>
-            <div
-              style={{
-                width: 72,
-                flexShrink: 0,
-                textAlign: "right",
-                fontFamily: "var(--boop-font-mono, monospace)",
-                fontSize: "var(--boop-font-size-2xs)",
-                color: open ? "var(--boop-status-pending-fg)" : "var(--boop-fg-muted)",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {open ? "open" : fmtDuration(dur)}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// StageMeta renders the opaque meta blob as expandable JSON —
-// opaque by contract, so pass through pretty-printed, never parsed
-// into meaning.
-function StageMeta({ stage, meta }: { stage: string; meta: string }) {
-  if (!meta) return null;
-  let pretty = meta;
-  try {
-    pretty = JSON.stringify(JSON.parse(meta), null, 2);
-  } catch {
-    // not JSON — show the raw string
-  }
-  return (
-    <details style={{ marginLeft: 160, marginTop: 2, marginBottom: 6 }}>
-      <summary style={{ fontSize: "var(--boop-font-size-2xs)", color: "var(--boop-fg-muted)", cursor: "pointer" }}>
-        {stage} meta
-      </summary>
-      <pre
-        style={{
-          fontSize: "var(--boop-font-size-2xs)",
-          background: "var(--boop-surface-2, var(--boop-surface))",
-          border: "1px solid var(--boop-border)",
-          borderRadius: "var(--boop-radius-sm)",
-          padding: 8,
-          overflowX: "auto",
-          maxHeight: 240,
-        }}
-      >
-        {pretty}
-      </pre>
-    </details>
-  );
-}
-
+// StagesPanel is the run's stage list. The waterfall chart and the
+// stage rows are one component: the shared StageTimeline draws both,
+// on one time axis, so the seven stages of a run are drawn once
+// rather than once as a chart and again as a list.
 export function StagesPanel({ run }: { run: AdminRunWithDiagnostics }) {
   return (
     <Surface
@@ -412,24 +239,14 @@ export function StagesPanel({ run }: { run: AdminRunWithDiagnostics }) {
         <SurfaceHeaderTitle title="Stage waterfall" subtitle="Receiver-stamped; one clock for the whole run" />
       }
     >
-      <div style={{ display: "flex", flexDirection: "column" }}>
-        <StageWaterfall stages={run.stages} run={run} />
-        {/* BOOP-374: the stage list with each stage's outcome, the
-            artifacts it produced, and the telemetry it spent. The
-            tenant console renders the same component, so the two
-            surfaces match. */}
-        <StageTimeline
-          stages={run.stages}
-          artifacts={run.artifacts}
-          telemetry={run.lens_telemetry}
-          startedAt={run.started_at}
-          endedAt={run.ended_at}
-          showMeta
-        />
-        {run.stages.map((s) => (
-          <StageMeta key={s.id} stage={s.stage} meta={s.meta ?? ""} />
-        ))}
-      </div>
+      <StageTimeline
+        stages={run.stages}
+        artifacts={run.artifacts}
+        telemetry={run.lens_telemetry}
+        startedAt={run.started_at}
+        endedAt={run.ended_at}
+        showMeta
+      />
     </Surface>
   );
 }

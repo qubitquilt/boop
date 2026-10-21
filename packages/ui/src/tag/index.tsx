@@ -36,7 +36,7 @@ export function Tag({ value, selected, count, onClick }: TagProps): ReactNode {
       data-testid={`boop-tag-${value}`}
       aria-pressed={interactive ? active : undefined}
       className={cn(
-        "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5",
+        "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-0.5",
         "text-[length:var(--boop-font-size-2xs)] font-medium whitespace-nowrap",
         "transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
         "disabled:cursor-default disabled:opacity-100",

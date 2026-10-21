@@ -118,13 +118,12 @@
   --boop-status-failed-fg: var(--status-failed-fg);
 
   /* ── Structural tokens ───────────────────────────────────── */
-  --boop-radius-xs: 6px;
-  --boop-radius-sm: 10px;
-  --boop-radius: 12px;
-  --boop-radius-md: 14px;
-  --boop-radius-lg: 18px;
-  --boop-radius-pill: 999px;
-  --radius: 0.875rem;
+  --boop-radius-xs: 0px;
+  --boop-radius-sm: 2px;
+  --boop-radius: 4px;
+  --boop-radius-md: 6px;
+  --boop-radius-lg: 8px;
+  --radius: 0.25rem;
   --boop-spacing-xs: 4px;
   --boop-spacing-sm: 8px;
   --boop-spacing-md: 12px;
@@ -390,15 +389,20 @@
  * sideways — a horizontally scrolling page loses the sidebar and the
  * topbar with it.
  *
- * min-width: max-content is scoped to real <table> children on
+ * min-width: max-content is scoped to real <table> elements on
  * purpose. Applying it to every child would stop prose and form
- * fields from ever wrapping. */
+ * fields from ever wrapping.
+ *
+ * The selector is a descendant, not a child: the shadcn Table wraps
+ * the <table> in its own scroll container, so a direct-child selector
+ * never matched it and the dense tables squished on a phone instead
+ * of scrolling. */
 @media (max-width: 900px) {
   [data-boop-scroll-x] {
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
   }
-  [data-boop-scroll-x] > table {
+  [data-boop-scroll-x] table {
     min-width: max-content;
   }
 }

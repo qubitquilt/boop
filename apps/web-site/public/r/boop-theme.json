@@ -8,7 +8,7 @@
     "theme": {
       "font-sans": "'Atkinson Hyperlegible Next', sans-serif",
       "font-mono": "'Source Code Pro', monospace",
-      "radius": "0.875rem"
+      "radius": "0.25rem"
     },
     "light": {
       "background": "oklch(0.9783 0.0067 295.45)",

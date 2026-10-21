@@ -34,7 +34,7 @@ export function SpendingBar({
       aria-valuenow={Math.round(pct * 100)}
       aria-valuemin={0}
       aria-valuemax={100}
-      className={cn("relative overflow-hidden rounded-full")}
+      className={cn("relative overflow-hidden rounded-sm")}
       style={{
         height,
         background: trackColor ?? "var(--boop-border)",

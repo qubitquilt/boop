@@ -84,8 +84,8 @@ export function RunInspector({ run }: RunInspectorProps) {
         <div
           className={
             passed
-              ? "mt-4 rounded-xl border border-tier-optional-border bg-tier-optional-bg p-4"
-              : "mt-4 rounded-xl border border-tier-blocking-border bg-tier-blocking-bg p-4"
+              ? "mt-4 rounded-md border border-tier-optional-border bg-tier-optional-bg p-4"
+              : "mt-4 rounded-md border border-tier-blocking-border bg-tier-blocking-bg p-4"
           }
         >
           <div className="mb-2 flex items-center justify-between">
@@ -154,7 +154,7 @@ export function RunInspector({ run }: RunInspectorProps) {
         <Link
           href={`/runs/${encodeURIComponent(run.id)}`}
           data-testid="run-inspector-open"
-          className="inline-flex items-center gap-1 rounded-xl border border-input bg-card px-3 py-1.5 text-[length:var(--boop-font-size-xs)] font-bold text-foreground hover:bg-accent hover:text-accent-foreground"
+          className="inline-flex items-center gap-1 rounded-md border border-input bg-card px-3 py-1.5 text-[length:var(--boop-font-size-xs)] font-bold text-foreground hover:bg-accent hover:text-accent-foreground"
         >
           Open the run
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden>

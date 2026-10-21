@@ -217,6 +217,7 @@ export default function TenantRunsPage(props: {
             }
           />
         }
+        padding={0}
       >
         {/* One scroll container around the header row AND the body
             rows: they share a fixed grid template, so they have to
@@ -227,7 +228,7 @@ export default function TenantRunsPage(props: {
               display: "grid",
               gridTemplateColumns: RUNS_GRID,
             gap: "var(--boop-spacing-md)",
-            padding: "10px 14px",
+            padding: "10px 16px",
             color: "var(--boop-fg-muted)",
             fontSize: "var(--boop-font-size-2xs)",
             textTransform: "uppercase",
@@ -260,7 +261,7 @@ export default function TenantRunsPage(props: {
                 gridTemplateColumns: RUNS_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
-                padding: "10px 14px",
+                padding: "10px 16px",
                 borderBottom: "1px solid var(--boop-border-soft)",
                 fontSize: "var(--boop-font-size-sm)",
                 color: "var(--boop-fg-soft)",

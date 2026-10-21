@@ -148,6 +148,7 @@ export default function MembersSettingsPage(props: {
             subtitle={`${members.length} on this workspace`}
           />
         }
+        padding={0}
       >
         <DataTable<TenantMember>
           columns={[

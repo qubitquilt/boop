@@ -168,6 +168,7 @@ export default function TenantAuditPage(props: {
             }
           />
         }
+        padding={0}
       >
         {/* Header row + body rows share a fixed grid, so they scroll as
             one unit or the columns drift apart. */}
@@ -177,7 +178,7 @@ export default function TenantAuditPage(props: {
               display: "grid",
               gridTemplateColumns: AUDIT_GRID,
               gap: "var(--boop-spacing-md)",
-              padding: "10px 14px",
+              padding: "10px 16px",
               color: "var(--boop-fg-muted)",
               fontSize: "var(--boop-font-size-2xs)",
               textTransform: "uppercase",
@@ -201,7 +202,7 @@ export default function TenantAuditPage(props: {
                 gridTemplateColumns: AUDIT_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
-                padding: "10px 14px",
+                padding: "10px 16px",
                 fontSize: "var(--boop-font-size-sm)",
                 color: "var(--boop-fg-soft)",
                 background: "transparent",

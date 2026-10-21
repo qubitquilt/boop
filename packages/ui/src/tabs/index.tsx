@@ -52,7 +52,7 @@ export function Tabs({ tabs, activeKey, onChange }: TabsProps): ReactNode {
           >
             {t.label}
             {t.badge != null ? (
-              <span className="rounded-full bg-popover px-1.5 text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+              <span className="rounded-sm bg-popover px-1.5 text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
                 {t.badge}
               </span>
             ) : null}

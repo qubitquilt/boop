@@ -36,6 +36,7 @@ export function AuditTab({ tenantId }: { tenantId: string }) {
           subtitle="Events scoped to this tenant"
         />
       }
+      padding={0}
     >
       <DataTable<Event>
         columns={[

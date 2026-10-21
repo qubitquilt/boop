@@ -297,15 +297,20 @@ ${themeBlock()}
  * sideways — a horizontally scrolling page loses the sidebar and the
  * topbar with it.
  *
- * min-width: max-content is scoped to real <table> children on
+ * min-width: max-content is scoped to real <table> elements on
  * purpose. Applying it to every child would stop prose and form
- * fields from ever wrapping. */
+ * fields from ever wrapping.
+ *
+ * The selector is a descendant, not a child: the shadcn Table wraps
+ * the <table> in its own scroll container, so a direct-child selector
+ * never matched it and the dense tables squished on a phone instead
+ * of scrolling. */
 @media (max-width: 900px) {
   [data-boop-scroll-x] {
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
   }
-  [data-boop-scroll-x] > table {
+  [data-boop-scroll-x] table {
     min-width: max-content;
   }
 }
@@ -396,7 +401,7 @@ export function buildRegistryItem(): string {
         theme: {
           "font-sans": "'Atkinson Hyperlegible Next', sans-serif",
           "font-mono": "'Source Code Pro', monospace",
-          radius: "0.875rem",
+          radius: tokens["--radius"],
         },
         light: vars("light"),
         dark: vars("dark"),

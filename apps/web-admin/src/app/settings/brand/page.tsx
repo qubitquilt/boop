@@ -96,7 +96,7 @@ export default function BrandPage(): ReactNode {
           {swatches.map((s) => (
             <div
               key={s.name}
-              className="overflow-hidden rounded-2xl border border-border bg-card"
+              className="overflow-hidden rounded-lg border border-border bg-card"
             >
               <div
                 className="flex h-24 w-full items-end justify-between p-3"

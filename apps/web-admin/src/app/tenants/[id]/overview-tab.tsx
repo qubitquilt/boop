@@ -73,12 +73,14 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
             subtitle="The last 8 review jobs"
           />
         }
+        padding={0}
       >
         {runs.error ? (
           <p
             style={{
               color: "var(--boop-blocking)",
               fontSize: "var(--boop-font-size-sm)",
+              padding: "var(--boop-spacing-lg)",
             }}
           >
             {runs.error}
@@ -99,7 +101,7 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
                   gridTemplateColumns: "90px 1fr 110px",
                   alignItems: "center",
                   gap: "var(--boop-spacing-md)",
-                  padding: "10px 14px",
+                  padding: "10px 16px",
                   borderBottom: "1px solid var(--boop-border-soft)",
                   fontSize: "var(--boop-font-size-sm)",
                   color: "var(--boop-fg-soft)",

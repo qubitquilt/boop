@@ -119,8 +119,9 @@ table's columns, plus:
   `prs`), `Triggered by me` toggle, `<TimeRangePicker>`.
   Filters compose; the URL carries them (`?repo=api&status=failed`)
   so a filter view is shareable.
-- **Row:** status, repo#PR, title, author, model, findings count
-  broken down `1🔴 2🟡 3🟢` (dots + counts), cost, duration, started.
+- **Row:** the PR title as the heading, `owner/repo#PR` beneath it
+  as the sub-heading, status, author, model, findings count broken
+  down `1🔴 2🟡 3🟢` (dots + counts), cost, duration, started.
 - **Empty (filter) state:** "No failed runs in this window. Good
   stretch." + `Clear filters`.
 
@@ -151,8 +152,9 @@ rate-limited reply explains the daily cap when hit).
 
 ## `/t/<slug>/prs`
 
-Tracked PRs across the tenant's repos: status badge (`open`,
-`merged`, `closed`), repo#number, title, author, last Boop review
+Tracked PRs across the tenant's repos: the PR title as the row's
+heading, `owner/repo#number` beneath it as the sub-heading, status
+badge (`open`, `merged`, `closed`), author, last Boop review
 (status + age), and a **`Review now`** button per open row
 (BOOP-42). Clicking → inline spinner on the button → toast "Boop is
 on the case 🐾" → the row's last-review cell updates to `running`.
