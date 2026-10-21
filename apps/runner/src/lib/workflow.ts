@@ -64,7 +64,6 @@ import {
 } from "./experts.ts";
 import {
   buildCodeGraphBriefing,
-  changedFilesInRange,
   codeGraphAffected,
   codeGraphSync,
   codeGraphIndexPresent,
@@ -159,7 +158,7 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { stageKey, verdictKey, writeDurableStageState } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
-import { reviewRange, reviewRangeCandidates } from "./security.ts";
+import { reviewRange } from "./security.ts";
 import { resolveDiffScope, scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
 import { reviewDelta } from "./git.ts";
 import { escalateFindings } from "./rule_escalate.ts";
@@ -2034,13 +2033,10 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
       log: deps.log,
       errlog: deps.errlog,
     });
-    // The range the numbers describe. The scope sub-stage compares it
-    // with the scope's range and re-measures when they differ.
-    state.runStatsDraft = {
-      ...(state.runStatsDraft ?? {}),
-      ...diffShape,
-      diffRange: statsRange,
-    };
+    // The shape carries the range it measured, so the scope
+    // sub-stage can tell whether the numbers describe the scope's
+    // range and re-measure when they do not.
+    state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
   }
   // BOOP-309: pick the model for this run from the size of the
   // diff. It happens here, in the fetch stage, for two reasons:
@@ -2499,19 +2495,30 @@ async function scopeSubStage(
   // deliberate (BOOP-309): the routing has to land before the
   // checkpoint gate, whose config fingerprint includes the model.
   const draft = state.runStatsDraft ?? {};
-  if (draft.diffRange !== scope.range) {
+  if (draft.measuredRange !== scope.range) {
     const shape = await collectDiffShape(
       deps.execFile,
       scopeDeps.repoDir,
       scope.range,
       { log: deps.log, errlog: deps.errlog },
     );
+    if (shape.measuredRange === undefined) {
+      // The read failed. The previous numbers stand, and with them the
+      // range they describe.
+      state.runStatsDraft = { ...draft, ...shape };
+      return;
+    }
     state.runStatsDraft = {
       ...draft,
       ...shape,
-      // A failed measurement leaves the previous numbers in place, and
-      // with them the range they describe.
-      diffRange: shape.diffFiles === undefined ? draft.diffRange : scope.range,
+      // A measurement that succeeded replaces the previous numbers even
+      // when the range touches no files: an empty delta is a fact, not
+      // a missing measurement, and the chunk budget must budget for
+      // the delta the review reads rather than the whole PR.
+      diffFiles: shape.diffFiles ?? 0,
+      diffInsertions: shape.diffInsertions ?? 0,
+      diffDeletions: shape.diffDeletions ?? 0,
+      measuredRange: scope.range,
     };
   }
 }
@@ -2946,17 +2953,23 @@ async function codeGraphGate(): Promise<GateResult> {
 
 async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   const repoDir = ctx.paths?.repoDir;
-  const range = scopeRange(ctx);
-  if (!repoDir || !range) {
+  if (!repoDir) {
     return;
   }
+  // BOOP-358: the stage reads the review scope, resolved through the
+  // same memoized resolver every other consumer uses. A pod that
+  // resumes past the scope sub-stage therefore works about the SAME
+  // scope as the rest of the run. Deriving a range of its own here
+  // would put the graph and the co-change mining over
+  // `base...head` while the review reads the delta — the exact
+  // disagreement this PR closes.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
+    return;
+  }
+  const range = scope.range;
   // Resolve the changed-file set ONCE. Both consumers below need it.
-  // BOOP-358: the scope owns the set, so the scope's list is used
-  // when there is one; the git read is the fallback for a pod
-  // without a scope.
-  const changed =
-    ctx.scope?.changedFiles ??
-    (await changedFilesInRange(deps.execFile, repoDir, range));
+  const changed = scope.changedFiles;
 
   // BOOP-323: co-change mining is independent of the graph. It needs
   // commit history, not the flag or the `.codegraph` index, so it runs
@@ -5192,11 +5205,15 @@ async function riskAreasSubStage(
   // to test, so the stage shows nothing — it fails closed rather
   // than showing every risk area in every changed file.
   const repoDir = deps.paths?.repoDir;
-  const range = scopeRange(ctx);
-  if (!repoDir || !range) {
-    deps.log("risk-areas", "no diff range; skipping");
+  // BOOP-358: the same scope every other consumer reads, resolved
+  // through the same memoized resolver. A stage that derived a range
+  // of its own would look at a different diff than the review.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!repoDir || !scope) {
+    deps.log("risk-areas", "no review scope; skipping");
     return;
   }
+  const range = scope.range;
   const ranges = await changedLineRanges(deps.execFile, repoDir, range);
   if (ranges.size === 0) {
     deps.log("risk-areas", "no changed line ranges; skipping");

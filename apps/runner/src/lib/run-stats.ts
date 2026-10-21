@@ -23,12 +23,16 @@ export type RunStatsDraft = {
   diffInsertions?: number;
   diffDeletions?: number;
   /**
-   * The range the diff numbers describe. The fetch stage measures the
-   * PR's full range; the scope sub-stage re-measures when the scope
-   * names a different one, so the numbers always describe the diff
-   * the review read.
+   * The range the diff numbers describe, and the proof that they were
+   * measured at all. The fetch stage measures the PR's full range; the
+   * scope sub-stage re-measures when the scope names a different one,
+   * so the numbers always describe the diff the review read.
+   *
+   * Absent means "not measured": a failed numstat read leaves no
+   * range, which is how an empty delta (measured, and zero files) is
+   * told from a read that never happened.
    */
-  diffRange?: string;
+  measuredRange?: string;
   codeGraphError?: string;
   // BOOP-329: the depth tier the run was reviewed at.
   reviewDepth?: import("./review_depth.ts").ReviewDepth;
@@ -159,6 +163,10 @@ export async function collectDiffShape(
       draft.diffInsertions = insertions;
       draft.diffDeletions = deletions;
     }
+    // The read worked. The range it measured is recorded even when it
+    // touched no files: an empty delta is a fact, and the numbers
+    // that follow must describe it.
+    draft.measuredRange = range;
   } catch (err) {
     counters.errlog?.("run-stats", "numstat failed", { err: String(err instanceof Error ? err.message : err) });
   }

@@ -289,17 +289,22 @@ Two shapes of failure are handled on the way:
 
 The sub-stage is the only place that **refuses**. A pod that resumes
 past it resolves the scope through the same memoized resolver
-(`scopeForRun`), so the selection, the classifier, and the validator
-are never working about a different scope than the rest of the run.
+(`scopeForRun`), so the selection, the classifier, the validator, the
+code-graph stage, and the risk-areas stage are never working about a
+different scope than the rest of the run. No stage derives a range or
+a file list of its own: the scope's list is the only one.
 
 The diff shape the `fetch` stage measured describes the PR's _full_
 range, which is not the range the review read when the checkpoint gate
 narrowed a re-review to the delta. The scope sub-stage measures the
 shape again over the scope's range when the two differ, so the chunk
 budget and the run-stats artifact describe the review's own coverage.
-The model routing keeps the full PR's size on purpose (BOOP-309): the
-routing has to land before the checkpoint gate, whose config
-fingerprint includes the model.
+A measurement that succeeded replaces the numbers even when the range
+touches no files: an empty delta is a fact, not a missing
+measurement. A measurement that FAILED leaves the previous numbers and
+the range they describe. The model routing keeps the full PR's size on
+purpose (BOOP-309): the routing has to land before the checkpoint
+gate, whose config fingerprint includes the model.
 
 ### Deterministic file selection (BOOP-297)
 

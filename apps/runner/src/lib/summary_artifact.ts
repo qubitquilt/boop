@@ -14,8 +14,7 @@
 // production).
 
 import type { Ctx, Deps, State } from "../types.ts";
-import { changedFilesInRange } from "./codegraph.ts";
-import { scopeRange } from "./diff_scope.ts";
+import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 
 export type SummaryArtifact = {
   head_sha: string;
@@ -73,20 +72,11 @@ export async function buildSummaryArtifact(
   // BOOP-358: the scope owns the changed-file set, so the artifact
   // reports the scope's files. The git read is the fallback for a pod
   // without a scope.
-  let filesTouched: string[] = ctx.scope?.changedFiles ?? [];
-  const repoDir = ctx.repoDir || deps.paths?.repoDir;
-  const range = scopeRange(ctx);
-  // The scope's presence is what separates "no scope" from "a scope
-  // that named no files". Only the first is a reason to re-read.
-  if (!ctx.scope && repoDir && range && deps.execFile) {
-    try {
-      filesTouched = await changedFilesInRange(deps.execFile, repoDir, range);
-    } catch (err) {
-      deps.log?.("summary-artifact", "files-touched read failed", {
-        err: String(err instanceof Error ? err.message : err),
-      });
-    }
-  }
+  // BOOP-358: the scope's set, resolved through the same resolver
+  // every other consumer uses. A pod that resumes without one reads
+  // the diff it can, and says so in the artifact.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  const filesTouched: string[] = scope?.changedFiles ?? [];
 
   const classification = state.prNarrative?.classification || state.classification || null;
 

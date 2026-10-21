@@ -176,18 +176,32 @@ test("the checkpoint does not read the scope's answer as a caller pin", async ()
   // still gets to decide whether the review narrows to the delta. A
   // single field per coordinate: the gate reads the pin, the scope
   // writes the scope, and neither can be mistaken for the other.
-  const deps = recordingDeps();
+  //
+  // The scope sub-stage runs FIRST here — it is the writer this test
+  // protects, and a hand-built scope fixture would not notice a
+  // regression that wrote the scope's answer into `ctx.diffRange`.
+  const deps = recordingDeps({
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--name-only")) {
+        return { stdout: "src/app.ts\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
   const previous = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   const withScope: any = {
     ...fakeCtx,
     reviewNumber: 2,
     previousHeadSha: previous,
-    scope: {
-      range: `main...${fakeCtx.prHeadSha}`,
-      changedFiles: ["src/app.ts"],
-      crossChecked: false,
-    },
   };
+  const scopeStage = REVIEW_SUB_STAGES.find((s) => s.id === "scope")!;
+  await scopeStage.run(withScope, deps as never, {} as never, {} as never);
+  assert.ok(withScope.scope, "the scope sub-stage must resolve the scope");
+  assert.equal(
+    withScope.diffRange,
+    undefined,
+    "the scope must not write the caller's pin: the gate reads that field",
+  );
   await checkpointSubStage(withScope, deps as never, {} as never, {} as never);
   assert.notEqual(
     withScope.checkpointAllowsNarrowing,
@@ -209,6 +223,94 @@ test("the checkpoint does not read the scope's answer as a caller pin", async ()
     undefined,
     "a caller pin wins the gate outright",
   );
+});
+
+test("the code-graph stage reads the scope's file set, not a range of its own (BOOP-358)", async () => {
+  // A pod that resumes past the scope sub-stage has no scope of its
+  // own, and the stage resolves the SAME scope every other consumer
+  // reads. Deriving a range here would put the graph and the
+  // co-change mining over `base...head` while the review reads the
+  // delta — the exact disagreement this PR closes.
+  const calls: string[][] = [];
+  const deps = codeGraphDeps({ symbols: {}, changed: "src/from-git.ts\n" });
+  const inner = deps.execFile;
+  deps.execFile = (async (cmd: string, args: string[]) => {
+    calls.push([cmd, ...args]);
+    return inner(cmd, args);
+  }) as typeof deps.execFile;
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { code_graph: true },
+    scope: {
+      range: `main...${fakeCtx.prHeadSha}`,
+      changedFiles: ["src/scoped.ts"],
+      crossChecked: false,
+    },
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
+  await stage.run(ctx, deps as never, {} as never, {});
+  const affected = calls.find((c) => c[0] !== "git" && c.includes("affected"));
+  assert.ok(affected, "the affected-test query must run");
+  assert.ok(
+    affected.includes("src/scoped.ts"),
+    "the query must carry the scope's files",
+  );
+  assert.ok(
+    !affected.includes("src/from-git.ts"),
+    "the stage must not re-derive the file set from a range of its own",
+  );
+});
+
+test("the risk-areas stage reads the scope's range, not a range of its own (BOOP-358)", async () => {
+  // The same shape as the code-graph stage: a stage that derived a
+  // range would look at a different diff than the review.
+  const calls: string[][] = [];
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      if (args.includes("--unified=0")) {
+        return { stdout: "", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([
+        { path: "src/a.ts", line_start: 1, line_end: 5, tenant_id: "t", owner: "o", repo: "r" },
+      ]),
+      json: async () => [],
+    }),
+  });
+  const delta = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  // A pod that resumes past the scope sub-stage: no scope of its own.
+  const ctx: any = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    featureFlags: { risk_areas: true },
+    dashboardUrl: "https://dashboard.example",
+    dashboardToken: "token",
+    reviewNumber: 2,
+    previousHeadSha: delta,
+    checkpointAllowsNarrowing: true,
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "risk-areas")!;
+  await stage.run(ctx, deps as never, {} as never, {});
+  // The stage works about the RUN's scope: it resolves the same scope
+  // every other consumer reads, rather than deriving a range of its
+  // own and working about a different diff than the review.
+  assert.equal(ctx.scope?.range, `${delta}...${fakeCtx.prHeadSha}`);
+  const diff = calls.find((c) => c.includes("--unified=0"));
+  assert.ok(diff, "the changed-line read must run");
+  assert.ok(
+    diff.includes(`${delta}...${fakeCtx.prHeadSha}`),
+    `the read must carry the scope's range: ${diff.join(" ")}`,
+  );
+  // The scope's list is the only one: the resolver reads it once, and
+  // a stage that derived a range of its own would read it again.
+  const listReads = calls.filter((c) => c.includes("--name-only"));
+  assert.equal(listReads.length, 1, "the file list is read once, by the scope");
 });
 
 test("the scope sub-stage re-measures the diff shape over the scope's range (BOOP-358)", async () => {
@@ -248,12 +350,20 @@ test("the scope sub-stage re-measures the diff shape over the scope's range (BOO
       diffFiles: 900,
       diffInsertions: 8000,
       diffDeletions: 200,
-      diffRange: `main...${sha}`,
+      measuredRange: `main...${sha}`,
     },
   };
   await stage.run(narrowed, deps as never, {} as never, narrowedState);
   assert.equal(narrowedState.runStatsDraft.diffFiles, 1, "the shape describes the scope's range");
-  assert.equal(narrowedState.runStatsDraft.diffRange, `${prev}...${sha}`);
+  assert.equal(narrowedState.runStatsDraft.measuredRange, `${prev}...${sha}`);
+  // The measurement ran over the SCOPE's range, not over the range the
+  // draft was labelled with: a re-measure that passed the label would
+  // measure the wrong diff and the numbers would look right.
+  assert.equal(
+    numstatCalls.at(-1),
+    `${prev}...${sha}`,
+    "the measurement must run over the scope's range",
+  );
 
   // A first review: the scope IS the range the fetch stage measured,
   // so the numbers stand and no second measurement is taken.
@@ -263,7 +373,7 @@ test("the scope sub-stage re-measures the diff shape over the scope's range (BOO
       diffFiles: 900,
       diffInsertions: 8000,
       diffDeletions: 200,
-      diffRange: `main...${sha}`,
+      measuredRange: `main...${sha}`,
     },
   };
   const before = numstatCalls.length;
@@ -273,6 +383,78 @@ test("the scope sub-stage re-measures the diff shape over the scope's range (BOO
     numstatCalls.length,
     before,
     "no second measurement when the scope names the range already measured",
+  );
+});
+
+test("an empty delta is measured, and the numbers say so (BOOP-358)", async () => {
+  // A re-review of an unchanged head gives an empty delta. The
+  // measurement succeeded and found nothing, which is a fact: the
+  // chunk budget must budget for the delta the review reads, not for
+  // the whole PR the fetch stage measured.
+  const sha = fakeCtx.prHeadSha;
+  const prev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const deps = recordingDeps({
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) return { stdout: "", stderr: "", exitCode: 0 };
+      if (args.includes("--name-only")) return { stdout: "", stderr: "", exitCode: 0 };
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "scope")!;
+  const ctx: any = {
+    ...fakeCtx,
+    reviewNumber: 2,
+    previousHeadSha: prev,
+    checkpointAllowsNarrowing: true,
+  };
+  const state: any = {
+    runStatsDraft: {
+      diffFiles: 900,
+      diffInsertions: 8000,
+      diffDeletions: 200,
+      measuredRange: `main...${sha}`,
+    },
+  };
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.runStatsDraft.diffFiles, 0, "an empty delta measures zero files");
+  assert.equal(state.runStatsDraft.diffInsertions, 0);
+  assert.equal(state.runStatsDraft.measuredRange, `${prev}...${sha}`);
+});
+
+test("a failed measurement leaves the previous numbers and their range (BOOP-358)", async () => {
+  // The numstat read failed. The previous numbers stand, and with them
+  // the range they describe: labelling them with the scope's range
+  // would claim a measurement that never happened.
+  const sha = fakeCtx.prHeadSha;
+  const prev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const deps = recordingDeps({
+    execFile: async (_bin: string, args: string[]) => {
+      if (args.includes("--numstat")) throw new Error("git: numstat failed");
+      if (args.includes("--name-only")) return { stdout: "src/app.ts\n", stderr: "", exitCode: 0 };
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "scope")!;
+  const ctx: any = {
+    ...fakeCtx,
+    reviewNumber: 2,
+    previousHeadSha: prev,
+    checkpointAllowsNarrowing: true,
+  };
+  const state: any = {
+    runStatsDraft: {
+      diffFiles: 900,
+      diffInsertions: 8000,
+      diffDeletions: 200,
+      measuredRange: `main...${sha}`,
+    },
+  };
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.runStatsDraft.diffFiles, 900, "the previous numbers stand");
+  assert.equal(
+    state.runStatsDraft.measuredRange,
+    `main...${sha}`,
+    "the range the numbers describe does not change",
   );
 });
 

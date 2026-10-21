@@ -537,6 +537,16 @@ async function main() {
       );
       process.exit(previewExitCode(false));
     }
+    // The scope line says whether the cross-check ran. A `gh` that is
+    // missing, unauthenticated, or slow skips it, and a skipped check
+    // is not a passed one: without this line the preview reads exactly
+    // like the pre-BOOP-358 one.
+    console.log(
+      `[review] scope: ${scope.changedFiles.length} changed file(s) over ${scope.range}` +
+        (scope.crossChecked
+          ? " — cross-checked against the PR's file list"
+          : " — the cross-check was SKIPPED (no file list to check against)"),
+    );
     const result = await runSelection({
       execFile,
       fs: fs as unknown as import("../src/types.ts").FsLike,
