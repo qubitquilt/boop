@@ -30,9 +30,14 @@
 //   1. A secret path is NEVER re-admitted, not even by a user include
 //      rule. The secret gate runs before the include bypass.
 //   2. Selection is an optimization, never a gate. Any failure in the
-//      collector (missing range, git error) degrades to "review
-//      everything" — the pre-ticket behaviour. A selector bug must not
-//      be able to erase a review.
+//      collector degrades to "review everything the scope names" — the
+//      pre-ticket behaviour. A selector bug must not be able to erase
+//      a review.
+//
+// BOOP-358: the scope — the range and the changed-file set the
+// selection is made about — belongs to `diff_scope.ts`. This module
+// decides WHICH of the scope's files get reviewed; it never decides
+// what the scope is.
 //
 // The same pure function backs both the real run and `--preview`, so
 // the dry run and the review cannot drift.
@@ -100,17 +105,9 @@ export type SelectionOptions = {
 };
 
 export type SelectionResult = {
-  /** The git range the decisions were computed over. "" when no
-   *  candidate range was accepted. */
+  /** The scope's range. The decisions were computed over it. */
   range: string;
   decisions: FileDecision[];
-  /**
-   * True when git accepted a candidate range — including the
-   * legitimate empty-diff outcome. False marks a degraded run: no
-   * selection happened, the whole diff was in scope, and the summary
-   * says so instead of staying silent.
-   */
-  rangeResolved: boolean;
   /** Paths the review covers. Deliberately distinct from
    *  `excludedDecisions`: this is the flat list the prompt block
    *  renders, that one carries the per-file reason. */
@@ -444,13 +441,13 @@ export function renderSelectionBlock(result: SelectionResult): string {
 }
 
 /**
- * previewExitCode is the `--preview` exit contract: 0 for a healthy
- * range (including an empty diff), 1 only when git refused every
- * candidate range. Extracted so the decision is testable without
- * loading the script, which runs `main()` on import.
+ * previewExitCode is the `--preview` exit contract: 0 for a resolved
+ * scope (including a PR that changes nothing), 1 only when the scope
+ * could not be established. Extracted so the decision is testable
+ * without loading the script, which runs `main()` on import.
  */
-export function previewExitCode(rangeResolved: boolean): number {
-  return rangeResolved ? 0 : 1;
+export function previewExitCode(scopeResolved: boolean): number {
+  return scopeResolved ? 0 : 1;
 }
 
 /**

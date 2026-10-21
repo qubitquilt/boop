@@ -90,7 +90,7 @@ import {
 import { collectPreflight, formatPreflight } from "./status.ts";
 import { previewExitCode, renderPreviewTable } from "../src/lib/selection.ts";
 import { runSelection } from "../src/lib/selection_collect.ts";
-import { reviewRangeCandidates } from "../src/lib/security.ts";
+import { resolveDiffScope } from "../src/lib/diff_scope.ts";
 import {
   inspectPreviousRun,
   applyResume,
@@ -462,16 +462,22 @@ async function main() {
   }
 
   // BOOP-297: `--preview` is a deterministic dry run. It reuses the
-  // exact selector the review pipeline runs — the same
-  // reviewRangeCandidates derivation and the same runSelection entry
-  // point (PR review F2) — so the preview and the real run cannot
+  // exact scope resolver and the exact selector the review pipeline
+  // runs (PR review F2), so the preview and the real run cannot
   // drift. No LLM call, no artifact, nothing posted: just the per-file
-  // will-review decision and reason. Exit 0 on a healthy empty range;
-  // exit 1 only when git refused every candidate range (PR review O3),
-  // which is the one outcome an operator must not mistake for "this PR
-  // changes nothing reviewable".
+  // will-review decision and reason. Exit 0 on a resolved scope;
+  // exit 1 only when the scope could not be established (PR review
+  // O3), which is the one outcome an operator must not mistake for
+  // "this PR changes nothing reviewable".
+  //
+  // BOOP-358: the preview resolves the scope the same way the run
+  // does, so a dry run cannot agree with the real run about what was
+  // in scope.
   if (args.preview) {
-    const ranges = reviewRangeCandidates({
+    const scopeCtx = {
+      prOwner: pr.owner,
+      prRepo: pr.repo,
+      prNumber: pr.number,
       prBaseRef: baseRef,
       prHeadSha: headSha,
       // The local review pins BOOP_REVIEW_NUMBER=1 (the env block below
@@ -481,24 +487,32 @@ async function main() {
       // starts pinning a higher review number, this call is the one
       // place to update.
       reviewNumber: 1,
-    });
+    } as unknown as import("../src/types.ts").Ctx;
+    let scope: import("../src/lib/diff_scope.ts").DiffScope;
+    try {
+      scope = await resolveDiffScope(scopeCtx, {
+        execFile,
+        repoDir,
+        errlog: (stage, msg, extra) =>
+          console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
+      });
+    } catch (err) {
+      console.error(
+        `[review] ${String(err instanceof Error ? err.message : err)}`,
+      );
+      process.exit(previewExitCode(false));
+    }
     const result = await runSelection({
       execFile,
       fs: fs as unknown as import("../src/types.ts").FsLike,
       repoDir,
-      ranges,
+      scope,
       env: process.env,
       errlog: (stage, msg, extra) =>
         console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
     });
-    if (!result.rangeResolved) {
-      console.error(
-        `[review] git refused every candidate range (${ranges.join(", ")}); the clone may be missing both sides of the diff.`,
-      );
-      process.exit(previewExitCode(result.rangeResolved));
-    }
     console.log(renderPreviewTable(result));
-    process.exit(previewExitCode(result.rangeResolved));
+    process.exit(previewExitCode(true));
   }
 
   // Copy the skill mount into place.

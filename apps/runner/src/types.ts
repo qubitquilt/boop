@@ -278,6 +278,16 @@ export type Ctx = {
   testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
+  // BOOP-358: the resolved review scope — the range the review walks
+  // and the authoritative changed-file set. Written once by the scope
+  // sub-stage and read by every consumer that needs to know what the
+  // PR changed.
+  //
+  // Unset means the scope was never resolved (a resumed pod whose
+  // scope sub-stage a prior pod passed). Consumers fall back to
+  // deriving the range themselves, which is the pre-BOOP-358
+  // behaviour: doubt reviews MORE, never less.
+  scope?: import("./lib/diff_scope.ts").DiffScope;
   // BOOP-301: the checkpoint gate's answer. Only `true` permits the
   // previousHead...head range. `false` and absent both review full:
   // absent is the resume path (the sub-stage was already recorded, so
@@ -1734,7 +1744,11 @@ export type OctokitLike = {
       // before pushing (the clone may be a detached checkout at
       // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
       // missing method as an unresolved branch and fails soft.
-      get: (args: unknown) => Promise<{ data: { head?: { ref?: string } } }>;
+      get: (args: unknown) => Promise<{ data: { head?: { ref?: string; sha?: string } } }>;
+      // BOOP-358: the PR's changed-file list, used to cross-check the
+      // clone's scope. Optional-capable at runtime: the scope treats
+      // a missing method as "no cross-check" and stands on the clone.
+      listFiles: (args: unknown) => Promise<{ data: Array<{ filename?: string }> }>;
     };
     reactions: {
       createForIssueComment: (args: unknown) => Promise<{ data: unknown }>;

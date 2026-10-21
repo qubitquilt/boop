@@ -69,9 +69,12 @@ export async function buildSummaryArtifact(
     bySeverity[key] = (bySeverity[key] || 0) + 1;
   }
 
-  let filesTouched: string[] = [];
+  // BOOP-358: the scope owns the changed-file set, so the artifact
+  // reports the scope's files. The git read is the fallback for a pod
+  // without a scope.
+  let filesTouched: string[] = ctx.scope?.changedFiles ?? [];
   const repoDir = ctx.repoDir || deps.paths?.repoDir;
-  if (repoDir && ctx.diffRange && deps.execFile) {
+  if (filesTouched.length === 0 && repoDir && ctx.diffRange && deps.execFile) {
     try {
       filesTouched = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
     } catch (err) {

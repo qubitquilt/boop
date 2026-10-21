@@ -136,6 +136,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
       "checkpoint",
+      "scope",
       "select",
       "repo-context",
       "ci-artifact",
@@ -167,6 +168,16 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
 });
 
 // --- BOOP-297: select sub-stage ------------------------------------------
+//
+// BOOP-358: the select stage no longer derives a range. The scope
+// sub-stage resolved the range and the changed-file set, and the
+// selection is made about that set. The tests below therefore hand
+// the stage a scope instead of a coordinate.
+
+/** A scope over the given range and file set. */
+function scopeOf(range: string, changedFiles: string[]) {
+  return { range, changedFiles, crossChecked: false };
+}
 
 test("select sub-stage records decisions and renders the scope block (BOOP-297)", async () => {
   const sha = fakeCtx.prHeadSha;
@@ -192,7 +203,10 @@ test("select sub-stage records decisions and renders the scope block (BOOP-297)"
       },
     },
   });
-  const ctx: any = { ...fakeCtx };
+  const ctx: any = {
+    ...fakeCtx,
+    scope: scopeOf(`main...${sha}`, ["src/app.ts", "logo.png"]),
+  };
   const state: any = { passed: [], sub: {} };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);
@@ -211,7 +225,10 @@ test("select sub-stage records decisions and renders the scope block (BOOP-297)"
   assert.equal(deps.readCoverage, state.readCoverage);
 });
 
-test("select sub-stage is fail-soft when git refuses every candidate range (BOOP-297)", async () => {
+test("select sub-stage is fail-soft when the scope was never resolved (BOOP-358)", async () => {
+  // A pod whose scope a prior pod resolved resumes without one.
+  // The whole diff is in scope then, which is the pre-BOOP-358
+  // behaviour, and the summary says so.
   const deps = recordingDeps({
     execFile: async () => ({ stdout: "", stderr: "boom", exitCode: 128 }),
   });
@@ -223,13 +240,41 @@ test("select sub-stage is fail-soft when git refuses every candidate range (BOOP
   assert.equal(ctx.reviewScopeBlock, undefined);
   // A degraded run must be visible. The reason lands on
   // state so the summary stage can append the degraded coverage note.
-  assert.match(state.selectionDegradedReason, /git could not diff any candidate range/);
+  assert.match(state.selectionDegradedReason, /the review scope was never resolved/);
 });
 
-test("select sub-stage derives the re-review range from previousHeadSha (BOOP-297)", async () => {
-  // Pins the shared derivation at a non-first-review coordinate: a
-  // consumer that reverted to its own `base...head` logic would not hit
-  // this mock and would degrade instead of selecting.
+test("select sub-stage reviews the scope's files when the metadata read fails (BOOP-358)", async () => {
+  // The file set is the scope's. When the diff metadata cannot be
+  // read, the sizes and the statuses are unknown — and an unknown
+  // size is not a large file, an unknown status is not a deleted
+  // one. Doubt reviews MORE, never less.
+  const sha = fakeCtx.prHeadSha;
+  const deps = recordingDeps({
+    execFile: async () => ({ stdout: "", stderr: "boom", exitCode: 128 }),
+    fs: {
+      readFile: async () => {
+        const e = new Error("ENOENT") as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      },
+    },
+  });
+  const ctx: any = {
+    ...fakeCtx,
+    scope: scopeOf(`main...${sha}`, ["src/app.ts"]),
+  };
+  const state: any = { passed: [], sub: {} };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.deepEqual(state.selection.reviewedPaths, ["src/app.ts"]);
+  assert.equal(state.selectionDegradedReason, undefined);
+});
+
+test("select sub-stage reports the scope's range (BOOP-358)", async () => {
+  // The re-review range is the scope's business (the checkpoint gate
+  // decides it, the resolver reads it). The selection carries the
+  // range it was computed over so the preview and the summary can
+  // name it.
   const head = fakeCtx.prHeadSha;
   const prev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   const numstat = `git -c core.quotePath=false diff --no-renames --numstat ${prev}...${head}`;
@@ -250,7 +295,10 @@ test("select sub-stage derives the re-review range from previousHeadSha (BOOP-29
       },
     },
   });
-  const ctx: any = { ...fakeCtx, reviewNumber: 2, previousHeadSha: prev, checkpointAllowsNarrowing: true };
+  const ctx: any = {
+    ...fakeCtx,
+    scope: scopeOf(`${prev}...${head}`, ["src/app.ts"]),
+  };
   const state: any = { passed: [], sub: {} };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);
@@ -268,7 +316,6 @@ test("select sub-stage treats a healthy empty diff as a skip, not a degradation"
     }
     return { stdout: "", stderr: "not mocked", exitCode: 128 };
   };
-  void sha;
   const deps = recordingDeps({
     execFile,
     fs: {
@@ -279,7 +326,10 @@ test("select sub-stage treats a healthy empty diff as a skip, not a degradation"
       },
     },
   });
-  const ctx: any = { ...fakeCtx };
+  const ctx: any = {
+    ...fakeCtx,
+    scope: scopeOf(`main...${sha}`, []),
+  };
   const state: any = { passed: [], sub: {} };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);
@@ -1867,6 +1917,20 @@ function recordingDeps(overrides = {}) {
     cloneRepo: async () => {},
     setOctokit: () => {},
     getOctokit: () => null,
+    // BOOP-358: the scope sub-stage reads the clone's changed-file
+    // list. The workflow tests never clone, so the fake answers that
+    // one call with an empty list and nothing else. An empty scope
+    // names no files, which is what the validator's mechanical pass
+    // needs to stay out of the way.
+    execFile: (async () => ({ stdout: "", stderr: "", exitCode: 0 })) as never,
+    // The classifier asks the decisions API for the PR type, and
+    // `pr_type` is enabled unless the env says otherwise. The stub
+    // keeps that call off the network; a test that wants a real
+    // answer passes its own `decide`.
+    decide: async () => ({
+      answers: {},
+      usage: { input_tokens: 0, output_tokens: 0 },
+    }),
     // RF-004: handshakeStage mutates deps.env.OPENROUTER_API_KEY
     // after reading the secret file. The test fixture mimics
     // the production makeDeps shape so the handshake code path
@@ -1986,7 +2050,7 @@ test("handshake reads the OpenRouter key from the mount, ignoring any env value 
     env: { OPENROUTER_API_KEY: "placeholder", BOOP_OPENROUTER_API_KEY: "key-from-the-env" } as never,
   });
   const state = {};
-  await runStages(fakeCtx, deps, {
+  await runStages({ ...fakeCtx }, deps, {
     makeOctokit: () => fakeOctokit(),
     // A parse-error review keeps summary + inlines from posting,
     // so the test stays off the network and only handshake is
@@ -2058,7 +2122,7 @@ test("runStages walks every macro stage in order", async () => {
       return fakeReview();
     },
   };
-  await runStages(fakeCtx, deps, overrides, {});
+  await runStages({ ...fakeCtx }, deps, overrides, {});
   // The macro order is what QUB-93 pins. auth -> clone -> review
   // is the user-visible status thread; the createComment /
   // createReviewComment calls are the silent side effects of
@@ -2113,7 +2177,7 @@ test("runStages skips summary + inlines when review has no summary", async () =>
     },
   };
   const state = {};
-  await runStages(fakeCtx, deps, overrides, state);
+  await runStages({ ...fakeCtx }, deps, overrides, state);
   assert.equal(state.parseFailed, true);
   // No "done" status — the summary stage posted "failed" and the
   // orchestrator in index.ts will surface the dashboard
@@ -2150,7 +2214,7 @@ test("runStages threads state between stages (handshake → fetch → sniff)", a
     },
   };
   const state = {};
-  await runStages(fakeCtx, deps, overrides, state);
+  await runStages({ ...fakeCtx }, deps, overrides, state);
   assert.ok(state.octokit, "handshake must populate state.octokit");
   assert.equal(state.octokit.token, "ghs_token");
   assert.equal(typeof state.installationToken, "string");
@@ -2180,7 +2244,7 @@ test("local-mode handshake uses BOOP_LOCAL_INSTALLATION_TOKEN when set (review.t
   };
   const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
   const state = {};
-  await runStages(localCtx, deps, overrides, state);
+  await runStages({ ...localCtx }, deps, overrides, state);
   assert.equal(passedToken, "ghp_localop", "cloneRepo must receive BOOP_LOCAL_INSTALLATION_TOKEN verbatim in local mode");
   assert.equal(state.installationToken, "ghp_localop", "state.installationToken must reflect the env-var override");
 });
@@ -2202,7 +2266,7 @@ test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKE
   };
   const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
   const state = {};
-  await runStages(localCtx, deps, overrides, state);
+  await runStages({ ...localCtx }, deps, overrides, state);
   assert.equal(passedToken, "local", "default local-mode token must remain 'local' to preserve the no-op-clone contract");
   assert.equal(state.installationToken, "local");
 });
@@ -2223,7 +2287,7 @@ test("runStages passes the runNarrator override through to the narrate stage", a
     called = true;
     return fakeReview(...args);
   };
-  await runStages(fakeCtx, deps, overrides, {});
+  await runStages({ ...fakeCtx }, deps, overrides, {});
   assert.equal(called, true, "overrides.runNarrator must be honored");
 });
 
@@ -2285,7 +2349,7 @@ test("runSubWorkflow walks every sub-stage in order", async () => {
       };
     },
   };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, {
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, {
     openrouterApiKey: "fake",
   });
   assert.deepEqual(sequence, [
@@ -2308,7 +2372,7 @@ test("runSubWorkflow supports a custom sub-stage list (test seam)", async () => 
     { id: "b", gate: async () => ({ ok: true }), run: async () => { calls.push("b"); } },
     { id: "c", gate: async () => ({ ok: true }), run: async () => { calls.push("c"); } },
   ];
-  await runSubWorkflow(stages, fakeCtx, recordingDeps(), {}, {});
+  await runSubWorkflow(stages, { ...fakeCtx }, recordingDeps(), {}, {});
   assert.deepEqual(calls, ["a", "b", "c"]);
 });
 
@@ -2363,7 +2427,7 @@ test("a failed gate sets state.parseFailed and short-circuits the run (QUB-90)",
   };
   const state = {};
   // runStages returns normally (no throw) on a gate failure.
-  const result = await runStages(fakeCtx, deps, overrides, state);
+  const result = await runStages({ ...fakeCtx }, deps, overrides, state);
   assert.equal(result, state);
   assert.equal(state.parseFailed, true);
   // QUB-102: state.failureReason mirrors the gate's reason
@@ -2431,7 +2495,7 @@ test("a passing gate proceeds to the run (QUB-90)", async () => {
     },
   };
   const state = {};
-  const result = await runStages(fakeCtx, deps, overrides, state);
+  const result = await runStages({ ...fakeCtx }, deps, overrides, state);
   assert.equal(result, state);
   assert.equal(state.parseFailed, undefined);
   // The summary gate passed; postReview was called; the
@@ -2459,7 +2523,7 @@ test("a sub-stage gate failure surfaces as state.parseFailed (QUB-90)", async ()
   const state = {};
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {},
     state,
@@ -2485,7 +2549,7 @@ test("gate failure is soft: a thrown run still propagates (QUB-90 boundary)", as
     cloneRepo: async () => { throw new Error("cloneRepo blew up"); },
   });
   await assert.rejects(
-    () => runStages(fakeCtx, deps, {}, {}),
+    () => runStages({ ...fakeCtx }, deps, {}, {}),
     /cloneRepo blew up/,
     "a run-time error from a stage must propagate out of the executor",
   );
@@ -2518,7 +2582,7 @@ test("a retryable stage that throws retries up to stageMaxAttempts times (QUB-91
     stageMaxAttempts: 3,
   });
   await assert.rejects(
-    () => runSubWorkflow(stages, fakeCtx, deps, {}, {}),
+    () => runSubWorkflow(stages, { ...fakeCtx }, deps, {}, {}),
     /flaky 3/,
     "after the bound, the run throws the last error",
   );
@@ -2549,7 +2613,7 @@ test("a retryable gate that fails retries up to stageMaxAttempts times (QUB-91)"
     stageMaxAttempts: 3,
   });
   const state = {};
-  await runSubWorkflow(stages, fakeCtx, deps, {}, state);
+  await runSubWorkflow(stages, { ...fakeCtx }, deps, {}, state);
   assert.equal(gateCalls, 3, "gate was called exactly stageMaxAttempts times");
   assert.equal(runCalls, 0, "run was never called (gate kept failing)");
   assert.equal(state.parseFailed, true, "soft fail on gate retry exhaustion");
@@ -2576,7 +2640,7 @@ test("a non-retryable stage that throws rethrows immediately (QUB-91)", async ()
     stageMaxAttempts: 3,
   });
   await assert.rejects(
-    () => runSubWorkflow(stages, fakeCtx, deps, {}, {}),
+    () => runSubWorkflow(stages, { ...fakeCtx }, deps, {}, {}),
     /auth blew up/,
   );
   assert.equal(calls, 1, "no retry on a non-retryable stage");
@@ -2607,7 +2671,7 @@ test("an error with nonRetryable: true is not retried even on a retryable stage 
     stageMaxAttempts: 3,
   });
   await assert.rejects(
-    () => runSubWorkflow(stages, fakeCtx, deps, {}, {}),
+    () => runSubWorkflow(stages, { ...fakeCtx }, deps, {}, {}),
     /schema mismatch/,
   );
   assert.equal(calls, 1, "nonRetryable: true short-circuits the retry");
@@ -2632,7 +2696,7 @@ test("retry uses exponential backoff capped at stageBackoffMaxMs (QUB-91)", asyn
     stageBackoffBaseMs: 1000,
     stageBackoffMaxMs: 4000,
   });
-  await assert.rejects(() => runSubWorkflow(stages, fakeCtx, deps, {}, {}));
+  await assert.rejects(() => runSubWorkflow(stages, { ...fakeCtx }, deps, {}, {}));
   // 4 sleeps between 5 attempts: 1000, 2000, 4000, 4000 (capped).
   assert.deepEqual(sleeps, [1000, 2000, 4000, 4000]);
 });
@@ -2687,7 +2751,7 @@ test("classify sub-stage calls overrides.classify and writes state.classificatio
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "bug-fix", confidence: "high" }),
@@ -2713,7 +2777,7 @@ test("classify sub-stage falls back to the default stub when no override is prov
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     { narrate: async () => fakeReview() },
     state,
@@ -2733,7 +2797,7 @@ test("classify sub-stage runs first, before dispatch (QUB-94/95)", async () => {
   const deps = recordingDeps();
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => {
@@ -2786,7 +2850,7 @@ test("meta-review sub-stage with no re-dispatch leaves findings unchanged (QUB-9
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     recordingDeps(),
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -2825,7 +2889,7 @@ test("meta-review sub-stage with a re-dispatch replaces the re-dispatched expert
   let runExpertsCalls = 0;
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     recordingDeps(),
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -2874,7 +2938,7 @@ test("meta-review sub-stage is bounded: it does not re-loop (QUB-96)", async () 
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     recordingDeps(),
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -2905,7 +2969,7 @@ test("meta-review's reDispatch names must be in EXPERT_POOL or runExperts throws
     () =>
       runSubWorkflow(
         REVIEW_SUB_STAGES,
-        fakeCtx,
+        { ...fakeCtx },
         recordingDeps(),
         {
           classify: async () => ({ type: "feature", confidence: "high" }),
@@ -2953,7 +3017,7 @@ test("B1: narrate falls back to defaultRunNarrator when no override is provided 
   let skillCalled = false;
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -2998,7 +3062,7 @@ test("B1: narrate calls overrides.narrate when only narrate is provided", async 
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3038,7 +3102,7 @@ test("B2: empty re-pass drops the rejected expert's old findings", async () => {
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     recordingDeps(),
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3079,7 +3143,7 @@ test("B2: re-pass with new findings replaces the rejected expert's old findings"
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     recordingDeps(),
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3148,7 +3212,7 @@ test("runStages aborts when state.passed already has a macro stage (QUB-102)", a
     openrouterApiKey: "fake",
     octokit,
   };
-  await runStages(fakeCtx, deps, overrides, state);
+  await runStages({ ...fakeCtx }, deps, overrides, state);
   // The second pod refused to run. No handshake, no clone,
   // no review, no summary, no inlines, no cleanup.
   assert.ok(!sequence.includes("setOctokit"));
@@ -3224,7 +3288,7 @@ test("runStages aborts even when state.passed only has the summary stage (QUB-10
     openrouterApiKey: "fake",
     octokit,
   };
-  await runStages(fakeCtx, deps, overrides, state);
+  await runStages({ ...fakeCtx }, deps, overrides, state);
   // The postable side effects must NOT have run.
   assert.equal(octokit.calls.createComment.length, 0);
   assert.equal(octokit.calls.createReviewComment.length, 0);
@@ -3266,7 +3330,7 @@ test("runStages does not abort when state.passed is empty (QUB-102)", async () =
     runNarrator: async () => fakeReview(),
   };
   const state = { passed: [], sub: {} };
-  await runStages(fakeCtx, deps, overrides, state);
+  await runStages({ ...fakeCtx }, deps, overrides, state);
   assert.equal(state.parseFailed, undefined);
   // The normal postable side effects still ran.
   assert.equal(octokit.calls.createComment.length, 1);
@@ -3297,7 +3361,7 @@ test("runStages calls onStagePassed after every macro stage (QUB-92)", async () 
     makeOctokit: () => fakeOctokit(),
     runNarrator: async () => fakeReview(),
   };
-  await runStages(fakeCtx, deps, overrides, { passed: [], sub: {} }, {
+  await runStages({ ...fakeCtx }, deps, overrides, { passed: [], sub: {} }, {
     onStagePassed: async (stageId, state) => {
       calls.push({ stageId, passed: [...state.passed] });
     },
@@ -3333,7 +3397,7 @@ test("runSubWorkflow skips sub-stages listed in state.sub[macroId] (QUB-92)", as
     sub: { sniff: ["sniff-legacy"] },
     _subWorkflowOf: "sniff",
   };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   // sniff-legacy was skipped; runNarrator was not called.
   assert.deepEqual(sequence, []);
 });
@@ -3355,7 +3419,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "unknown", confidence: "low" }),
@@ -3365,20 +3429,21 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + BOOP-305 +
-  // BOOP-319 + the Wave 4 memory wave (BOOP-324/325/326): the
-  // sub-workflow now has twenty-seven sub-stages (checkpoint, select,
-  // repo-context, ci-artifact, rules, pr-narrative, walkthrough,
-  // code-graph, learnings, mined-rules, risk-areas, classify,
-  // dispatch, gather, obligations, kill-filter, prior-findings,
-  // relevance-provenance, meta-review, adversary, narrate,
-  // ste-lint-mechanical, ste-lint-polisher, reflection,
+  // BOOP-319 + BOOP-358 + the Wave 4 memory wave (BOOP-324/325/326):
+  // the sub-workflow now has twenty-eight sub-stages (checkpoint,
+  // scope, select, repo-context, ci-artifact, rules, pr-narrative,
+  // walkthrough, code-graph, learnings, mined-rules, risk-areas,
+  // classify, dispatch, gather, obligations, kill-filter,
+  // prior-findings, relevance-provenance, meta-review, adversary,
+  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection,
   // mined-rules-miner, record-provenance, record-risk-areas). All
-  // twenty-seven are recorded in state.sub.sniff on a clean run —
+  // twenty-eight are recorded in state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
     sniff: [
       "checkpoint",
+      "scope",
       "select",
       "repo-context",
       "ci-artifact",
@@ -3526,7 +3591,7 @@ test("QUB-130: narrate uses placeholder when findings is empty and no override i
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3575,7 +3640,7 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "bug-fix", confidence: "high" }),
@@ -3619,7 +3684,7 @@ test("BOOP-342: a degraded classification adds a visible footer to the summary",
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "unknown", confidence: "low", degraded: true }),
@@ -3651,7 +3716,7 @@ test("BOOP-342: an empty dispatch posts the partial-failure narrative, not a cle
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3694,7 +3759,7 @@ test("QUB-130: overrides.runNarrator wins over the placeholder when findings is 
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3724,7 +3789,7 @@ test("QUB-130: overrides.narrate wins over the placeholder when findings is empt
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3769,7 +3834,7 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -3972,7 +4037,7 @@ test("Q3 2026: narrate's existing override path is unchanged when runNarrator is
   };
   await runSubWorkflow(
     REVIEW_SUB_STAGES,
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
@@ -4448,7 +4513,7 @@ test("classify's ranked expert list reaches runExperts as shared.ranked", async 
     },
   };
   const sequenceRanked = [];
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, {
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, {
     openrouterApiKey: "fake",
   });
   assert.deepEqual(sequenceRanked[0], ["regression-hunter", "readability"]);
@@ -4501,7 +4566,7 @@ test("meta-review challenge pass rejects a validator-rejected finding before nar
     },
   };
   const state = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   assert.deepEqual(
     narratedFindings.map((f) => f.id),
     ["real-1"],
@@ -4549,7 +4614,7 @@ test("degraded classifier adds a coverage gap and caps confidence at medium", as
     }),
   };
   const state = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   assert.equal(state.classifierDegraded, true, "classify fallback must set the degraded flag");
   assert.equal(
     state.review.confidence,
@@ -4576,7 +4641,7 @@ test("a healthy classification does not cap confidence", async () => {
     }),
   };
   const state = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   assert.equal(state.classifierDegraded, false);
   assert.equal(state.review.confidence, "high");
 });
@@ -4706,7 +4771,7 @@ test("dispatch applies the tenant default skill set + custom skills", async () =
     }),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
   // No tenant docs → the classifier pick, unchanged.
   assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
 
@@ -4884,7 +4949,7 @@ test("prior-findings sub-stage still skips cleanly without a meta dir (productio
     narrate: async () => fakeReview(),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
   assert.equal(
     deps.calls.log.some(
       (l: { stage: string; msg: string }) =>
@@ -5016,7 +5081,7 @@ test("refine re-pass with a snapshot-skipped expert merges nothing and stops the
     }),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   // One validator call: pass 2 was not funded by the empty
   // re-pass.
@@ -5139,7 +5204,7 @@ test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP
     }),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   assert.equal(expertCall, 2, "the refine re-pass must actually re-run the affected expert");
   const postedIds = (state.findings as Array<{ id: string }>).map((f) => f.id);
@@ -5248,7 +5313,7 @@ test("after a refine merge the ledger reconciles: posted − unanchored == comme
     }),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   const posted = state.findings as Array<{ id: string; path?: string; line?: number }>;
   const unanchored = posted.filter((f) => !f.path || !Number.isInteger(f.line)).length;
@@ -5368,7 +5433,7 @@ test("kill-filter flags sibling test-gap findings as one cluster for the narrato
     },
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   // The cluster log line fires with the exact run-log shape.
   const clusterLog = deps.calls.log.find(
@@ -5411,7 +5476,7 @@ test("two test-gap siblings do not cluster (BOOP-73)", async () => {
     narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
   assert.equal(
     deps.calls.log.some((l: { stage: string; msg: string }) => /test-gap cluster/.test(l.msg)),
     false,
@@ -5725,7 +5790,7 @@ test("narrate resolves inline snippet anchors against the diff and folds the una
     runNarrator: async () => parseReviewOutput(block),
   };
   const state: { openrouterApiKey?: string } = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   const review = (state as { review?: { inlineComments: Array<{ path: string; line: number; narratorId?: string; existingCode?: string }>; summary: string } }).review;
   assert.ok(review, "state.review must be set");
   assert.equal(review.inlineComments.length, 1, "only the anchored comment survives");
@@ -5747,7 +5812,7 @@ test("narrate resolves inline snippet anchors against the diff and folds the una
   // Exercise the count chain as one flow: the state narrate produced
   // renders the unanchored count in the inlines checklist detail.
   const inlinesRow = checklistUpdatesForStage(
-    fakeCtx,
+    { ...fakeCtx },
     state as unknown as Parameters<typeof checklistUpdatesForStage>[1],
     "inlines",
   ).inlines;
@@ -5784,7 +5849,7 @@ async function runNarrateFixture(
     runNarrator: async () => parseReviewOutput(block),
   };
   const state: Record<string, unknown> = { openrouterApiKey: "fake" };
-  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
   return state;
 }
 
@@ -7494,7 +7559,7 @@ test("a stage whose gate rejects the result is recorded as failed (BOOP-372)", a
   };
   const state: any = {};
 
-  await runSubWorkflow([gated] as never, fakeCtx, deps, {} as never, state);
+  await runSubWorkflow([gated] as never, { ...fakeCtx }, deps, {} as never, state);
 
   const end = posted.find((p) => p.status === "failed");
   assert.ok(end, `the gate rejection must be recorded as failed: ${JSON.stringify(posted)}`);
@@ -7529,7 +7594,7 @@ test("a stage picks its retry budget up where the last pod left it (BOOP-373)", 
   await assert.rejects(
     () =>
       runStages(
-        fakeCtx,
+        { ...fakeCtx },
         deps,
         {
           makeOctokit: () => fakeOctokit(),
@@ -7563,7 +7628,7 @@ test("a stage that spent its whole budget fails closed (BOOP-373)", async () => 
     stageAttempts: { fetch: 3 },
   };
   await runStages(
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       makeOctokit: () => fakeOctokit(),
@@ -7668,7 +7733,7 @@ test("a sub-stage's attempt count is keyed by the macro stage it lives in (BOOP-
   const state: any = { stageAttempts: { "sniff/narrate": 1 }, _subWorkflowOf: "sniff" };
 
   await assert.rejects(
-    () => runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, state),
+    () => runSubWorkflow([stage] as never, { ...fakeCtx }, deps, {} as never, state),
     /narrator failed/,
   );
 
@@ -8016,7 +8081,7 @@ test("a stage's completion is recorded as a verdict (BOOP-371)", async () => {
   const octokit = fakeOctokit();
   const state: any = {};
   await runStages(
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       makeOctokit: () => octokit,
@@ -8066,7 +8131,7 @@ test("a macro stage's verdict is keyed by its own id (BOOP-371)", async () => {
   const octokit = fakeOctokit();
   const state: any = {};
   await runStages(
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       makeOctokit: () => octokit,
@@ -8085,15 +8150,18 @@ test("the stage verdict issues no request when its switch is off (BOOP-371)", as
   let called = 0;
   const deps = recordingDeps({
     env: { OPENROUTER_API_KEY: "test-key" },
-    decide: async () => {
-      called += 1;
+    decide: async (req) => {
+      // Only the stage-verdict decision is this test's subject. The
+      // classifier asks for the PR type on its own account.
+      const questions = (req as { questions?: Record<string, unknown> }).questions ?? {};
+      if (questions.stage_verdict) called += 1;
       return { answers: {}, usage: { input_tokens: 1, output_tokens: 1 } };
     },
   });
   const octokit = fakeOctokit();
   const state: any = {};
   await runStages(
-    fakeCtx,
+    { ...fakeCtx },
     deps,
     {
       makeOctokit: () => octokit,
@@ -8264,7 +8332,7 @@ test("a sub-workflow without a host posts the scope its budget is keyed under (B
   // No _subWorkflowOf: the sub-workflow ran without its host.
   const state: any = { stageAttempts: {} };
 
-  await runSubWorkflow([stage] as never, fakeCtx, deps, {} as never, state);
+  await runSubWorkflow([stage] as never, { ...fakeCtx }, deps, {} as never, state);
 
   const ended = posted.find((p) => p.status === "passed");
   assert.ok(ended, `the stage must post its end: ${JSON.stringify(posted)}`);
@@ -8324,7 +8392,7 @@ test("a hostless sub-stage's artifacts carry the unscoped scope (BOOP-372)", asy
     } as never,
   });
 
-  await runSubWorkflow([stage] as never, fakeCtx, depsWithLog, {} as never, {
+  await runSubWorkflow([stage] as never, { ...fakeCtx }, depsWithLog, {} as never, {
     stageAttempts: {},
     _subWorkflowOf: "",
   });

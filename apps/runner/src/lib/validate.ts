@@ -50,6 +50,7 @@ import type {
 } from "../types.ts";
 import { SEVERITY_ORDER } from "../types.ts";
 import { reviewRange } from "./security.ts";
+import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import { buildEvidencePack } from "./evidence.ts";
 import {
   renderPriorVerdict,
@@ -104,37 +105,30 @@ export async function defaultValidateFindings(
 }
 
 // mechanicalPass rejects findings citing a path outside the
-// diff's changed-file list. The diff read is best-effort: on
-// any git failure the pass is a no-op (the LLM pass judges
-// everything).
+// diff's changed-file list.
+//
+// BOOP-358: the list is the review scope's, not a second git read
+// here. The scope is the one owner of the changed-file set, so a
+// finding is checked against the same set the review was scoped to.
+//
+// The pass is best-effort: without a scope it is a no-op (the LLM
+// pass judges everything). Rejecting a finding on a set nobody
+// established would be worse than keeping it.
 async function mechanicalPass(
   findings: Finding[],
   ctx: Ctx,
   deps: Deps,
 ): Promise<{ kept: Finding[]; mechanicallyRejected: FindingVerdict[] }> {
-  const range = reviewRange(ctx);
-  const repoDir = deps.paths?.repoDir;
-  const execFile = deps.execFile;
-  if (!range || !repoDir || typeof execFile !== "function") {
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
     return { kept: findings, mechanicallyRejected: [] };
   }
-  let files: Set<string>;
-  try {
-    const { stdout } = await execFile(
-      "git",
-      ["diff", "--name-only", range],
-      { cwd: repoDir, maxBuffer: 1 << 20 },
-    );
-    files = new Set(
-      String(stdout)
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
-  } catch (err) {
-    deps.log?.("validate", "git diff --name-only failed; skipping mechanical pass", {
-      err: String(err instanceof Error ? err.message : err),
-    });
+  const files = new Set(scope.changedFiles);
+  // An empty set names no files, so it says nothing about whether a
+  // finding's path belongs to the PR. The repo's invariant is that
+  // doubt reviews MORE, never less, so the pass no-ops rather than
+  // rejecting every finding on the strength of an empty list.
+  if (files.size === 0) {
     return { kept: findings, mechanicallyRejected: [] };
   }
   const kept: Finding[] = [];

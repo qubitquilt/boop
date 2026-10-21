@@ -11,9 +11,8 @@
 // so log triage can distinguish "mount missing" from "permission
 // denied" from "empty file".
 //
-// `reviewRange` and `reviewRangeCandidates` derive the diff range every
-// consumer walks (BOOP-297 added the multi-range form). Keeping them
-// here, beside the ref asserts they call, is deliberate: this is the
+// `reviewRange` derives the diff range every consumer walks. Keeping
+// it here, beside the ref asserts it calls, is deliberate: this is the
 // single gate that keeps PR-controlled refs out of `git diff` argv.
 
 import type { Ctx, FsLike } from "../types.ts";
@@ -71,37 +70,28 @@ export function assertSafeSha(name: string, value: unknown): string {
   return value;
 }
 
-// reviewRange is the single-range convenience over
-// reviewRangeCandidates: the first candidate, which is the range the
-// prompt text, the git_diff tool, and the decisions fingerprint all
-// quote. Defining it as the first candidate — rather than re-deriving
-// the coordinates — keeps precedence and ref validation structurally
-// identical between the two: a caller-pinned `ctx.diffRange` leads in
-// both, and an unsafe ref throws in both even on the pinned path.
+// reviewRange derives the diff range the review walks. It is the
+// coordinate every consumer reads: `base...head` on a first review,
+// `previousHead...head` on a re-review the checkpoint gate permitted
+// to narrow.
 //
-// On a re-review (reviewNumber > 1 with a previousHeadSha) the range is
-// `previousHeadSha...prHeadSha`; on a first review it is
-// `prBaseRef...prHeadSha`. Returns undefined when nothing is pinned and
-// the coordinates are absent; a non-empty caller-pinned
-// `ctx.diffRange` is returned on its own.
+// BOOP-358: there is exactly one range now. The two-dot form
+// (`base..head`) is gone — it is a tree compare, not a diff against
+// the common ancestor, so it reports every divergence between the two
+// tips. On a clone that cannot find the merge base it turned a
+// one-file PR into 8,900 changed files, and the review that followed
+// reviewed all of them. A base that cannot be established now refuses
+// the run (ADR-RETRO-C-01) instead of widening it.
+//
+// The asserts stay armed on every path, including a caller-pinned
+// `ctx.diffRange`: a pinned range plus an unsafe base ref must still
+// throw, or the scope would be built from a ref that never reached
+// the assert.
+//
+// This is the single gate that keeps PR-controlled refs out of
+// `git diff` argv. The scope that CONSUMES this range lives in
+// `diff_scope.ts`.
 export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | undefined {
-  return reviewRangeCandidates(ctx)[0];
-}
-
-// reviewRangeCandidates is the multi-range form of reviewRange, for the
-// consumers that CAN fall back. The first entry is the same range every
-// prompt and tool already quotes; the second is the two-dot direct
-// compare, which resolves without a merge base and so survives a
-// shallow clone. BOOP-297: the selection collector, the run-stats diff
-// shape, and `bun run review --preview` all derive their range here, so
-// a dry run cannot disagree with the real run about what was in scope.
-// Every component passes through the public asserts — this is the
-// single gate that keeps PR-controlled refs out of `git diff` argv.
-//
-// A caller-supplied `ctx.diffRange` leads when set (and non-empty).
-export function reviewRangeCandidates(
-  ctx: Partial<Ctx> | undefined | null,
-): string[] {
   const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha, checkpointAllowsNarrowing } = ctx ?? {};
   // BOOP-301: only an explicit `true` from the checkpoint gate permits
   // narrowing. Absent is the fail-closed answer: a resumed pod whose
@@ -109,7 +99,7 @@ export function reviewRangeCandidates(
   // never sets the field, and an old caller that never ran the gate must
   // not inherit the pre-ticket delta either. Both review full.
   const narrowed = checkpointAllowsNarrowing === true;
-  const fromCoords: string[] = [];
+  let fromCoords: string | undefined;
   if (prBaseRef && prHeadSha) {
     const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
     assertSafeSha("PR_HEAD_SHA", prHeadSha);
@@ -117,20 +107,15 @@ export function reviewRangeCandidates(
       // Validate even when the gate refused to narrow: a PR-controlled
       // SHA must never reach git argv on any path, used or not.
       assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);
-      if (narrowed) {
-        fromCoords.push(
-          `${previousHeadSha}...${prHeadSha}`,
-          `${previousHeadSha}..${prHeadSha}`,
-        );
-      } else {
-        fromCoords.push(`${baseRef}...${prHeadSha}`, `${baseRef}..${prHeadSha}`);
-      }
+      fromCoords = narrowed
+        ? `${previousHeadSha}...${prHeadSha}`
+        : `${baseRef}...${prHeadSha}`;
     } else {
-      fromCoords.push(`${baseRef}...${prHeadSha}`, `${baseRef}..${prHeadSha}`);
+      fromCoords = `${baseRef}...${prHeadSha}`;
     }
   }
-  if (typeof diffRange === "string" && diffRange && diffRange !== fromCoords[0]) {
-    return [diffRange, ...fromCoords];
+  if (typeof diffRange === "string" && diffRange) {
+    return diffRange;
   }
   return fromCoords;
 }
