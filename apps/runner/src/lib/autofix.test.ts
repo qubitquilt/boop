@@ -466,12 +466,18 @@ test("the fixer prompt reads the structured fix instruction, not the prose", () 
     failureFeedback: "",
     iteration: 1,
   });
-  // The instruction is the task.
+  // The instruction is the task, and it leads.
   assert.match(p, /fix \(replace\): return the error instead of swallowing it/);
   assert.match(p, /- replace the catch with a rethrow/);
   assert.match(p, /hints: src\/util\.ts, parseConfig/);
-  // The prose is not what the fixer reads.
-  assert.doesNotMatch(p, /the prose the fixer used to re-derive/);
+  // The finding's prose is the evidence behind it: the concrete
+  // snippet and the observed failure live there, and the fixer's
+  // output becomes a commit.
+  assert.match(p, /finding: the prose the fixer used to re-derive/);
+  assert.ok(
+    p.indexOf("fix (replace)") < p.indexOf("finding:"),
+    "the instruction must lead the evidence",
+  );
 });
 
 test("the fixer prompt falls back to the prose when there is no instruction", () => {
@@ -487,4 +493,5 @@ test("the fixer prompt falls back to the prose when there is no instruction", ()
   });
   assert.match(p, /the only description of the fix/);
   assert.doesNotMatch(p, /fix \(/);
+  assert.doesNotMatch(p, /finding:/);
 });
