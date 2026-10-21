@@ -121,6 +121,13 @@ func TestBOOP349_ReviewJobMountListIsThePrefixPlusGenerated(t *testing.T) {
 		"skill-boop-agent-auto-fixer",
 		"skill-boop-agent-retro",
 		"skill-boop-resource-persona",
+		// BOOP-305: the per-language rule layer, mounted like the
+		// other hand-written files. See boop305_rules_mount_test.go.
+		"skill-boop-rule-typescript",
+		"skill-boop-rule-javascript",
+		"skill-boop-rule-go",
+		"skill-boop-rule-python",
+		"skill-boop-rule-rust",
 	}
 	if len(items) < len(wantPrefix) {
 		t.Fatalf("mount list is shorter than the hand-written prefix: %d items", len(items))

@@ -18,4 +18,5 @@ var runnerFeatureFlagKeys = []string{
 	"chunking",
 	"diff_size_routing",
 	"review_depth",
+	"rules",
 }

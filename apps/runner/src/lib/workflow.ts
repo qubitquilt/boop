@@ -81,8 +81,14 @@ import {
   FLAG_CHUNKING,
   FLAG_DIFF_SIZE_ROUTING,
   FLAG_REVIEW_DEPTH,
+  FLAG_RULES,
   isEnabled,
 } from "./flags.ts";
+import {
+  RULES_DIR,
+  loadRuleCatalog,
+  resolveRules,
+} from "./rules/rules.ts";
 import {
   routeByDiffSize,
   routingLensRow,
@@ -286,6 +292,7 @@ type SubStageId =
   | "select"
   | "repo-context"
   | "ci-artifact"
+  | "rules"
   | "pr-narrative"
   | "walkthrough"
   | "code-graph"
@@ -463,6 +470,19 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     failureMode: "forward",
     gate: ciArtifactGate,
     run: ciArtifactSubStage,
+  },
+  {
+    id: "rules",
+    statusStage: null,
+    description:
+      "BOOP-305: read the per-language rule catalog from the runner-config mount and resolve it against the selected files, so every expert carries the checklist for the language of the file it reviews. The rules are a separate layer from the skill catalog: a skill is a lens the model dispatches, a rule is a checklist merged into a lens's prompt. Flag-gated; a silent no-op when the flag is off, when the rules directory is unreadable, or when selection did not run.",
+    input: "ctx.featureFlags, deps.paths.configSrc, deps.fs, state.selection.reviewedPaths",
+    output: "state.ruleCatalog; ctx.ruleBindings",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: rulesGate,
+    run: rulesSubStage,
   },
   {
     id: "pr-narrative",
@@ -2560,6 +2580,61 @@ async function repoContextSubStage(
   } catch (err) {
     // Fail-soft: repository context is an enhancement, never a gate.
     deps.errlog("repo-context", "repository context skipped (fail-soft)", {
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
+  }
+}
+
+// --- rules sub-stage (BOOP-305) ------------------------------------------
+
+async function rulesGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  // Optional layer: gates open and no-ops in run. A missing rules
+  // directory must never abort a review.
+  return { ok: true };
+}
+
+async function rulesSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_RULES)) {
+    deps.log("rules", "flag off; skipping");
+    return;
+  }
+  const configSrc = deps.paths?.configSrc;
+  if (!configSrc || !deps.fs) return;
+  const rulesDir = path.join(configSrc, "skills", "boop", RULES_DIR);
+  try {
+    const catalog = await loadRuleCatalog(deps.fs, rulesDir, deps.log);
+    if (catalog.files.length === 0) {
+      deps.log("rules", "no rule files; the rule layer is inert");
+      return;
+    }
+    state.ruleCatalog = catalog;
+    // The scope is the selection's reviewed paths. Without a
+    // selection there is no scope to resolve against — the selector
+    // did not run, or the diff was empty — and the layer stays inert
+    // rather than resolving against a guessed file list.
+    const paths = state.selection?.reviewedPaths ?? [];
+    const bindings = resolveRules(catalog, paths);
+    if (bindings.length === 0) {
+      deps.log("rules", "no selected file matched a rule", {
+        rules: catalog.files.length,
+        paths: paths.length,
+      });
+      return;
+    }
+    ctx.ruleBindings = bindings;
+    deps.log("rules", "rule layer resolved", {
+      rules: catalog.files.length,
+      languages: bindings.map((b) => b.language),
+    });
+  } catch (err) {
+    // Fail-soft: the rule layer sharpens a lens's prompt, it never
+    // decides the review's outcome.
+    deps.errlog("rules", "rule layer skipped (fail-soft)", {
       err: String(err instanceof Error ? err.message : err).slice(0, 200),
     });
   }

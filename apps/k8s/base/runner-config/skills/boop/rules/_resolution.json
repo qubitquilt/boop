@@ -1,0 +1,38 @@
+{
+  "_comment": [
+    "BOOP-305: the cross-language contract for the rule layer's glob",
+    "matcher. The runner matches with lib/selection.ts's matchGlobs;",
+    "the CLI's `boop rules check` matches with the Go port in",
+    "apps/cli/internal/rules. Both suites read this file and assert",
+    "the same answers, so the two implementations cannot drift.",
+    "",
+    "Each case: the repo-relative path, the globs in declaration",
+    "order, and the index of the glob that must win (-1 for no match).",
+    "The index pins the order too: the FIRST matching glob wins."
+  ],
+  "cases": [
+    { "path": "src/a.ts", "globs": ["*.ts"], "expected": 0 },
+    { "path": "src/a.js", "globs": ["*.ts"], "expected": -1 },
+    { "path": "src/a.ts", "globs": ["*.ts", "*.tsx"], "expected": 0 },
+    { "path": "src/a.tsx", "globs": ["*.ts", "*.tsx"], "expected": 1 },
+    { "path": "src/deep/nested/a.ts", "globs": ["*.ts"], "expected": 0 },
+    { "path": "./src/a.ts", "globs": ["src/*.ts"], "expected": 0 },
+    { "path": "src/sub/a.ts", "globs": ["src/*.ts"], "expected": -1 },
+    { "path": "src/sub/a.ts", "globs": ["src/*/a.ts"], "expected": 0 },
+    { "path": "src/a/b.ts", "globs": ["src/**"], "expected": 0 },
+    { "path": "lib/a.ts", "globs": ["src/**"], "expected": -1 },
+    { "path": "fixtures/a", "globs": ["**/fixtures/**", "**/other/**"], "expected": 0 },
+    { "path": "src/fixtures/a", "globs": ["**/fixtures/**", "**/other/**"], "expected": 0 },
+    { "path": "fixtures", "globs": ["**/fixtures/**"], "expected": -1 },
+    { "path": "lib/other/a", "globs": ["**/fixtures/**", "**/other/**"], "expected": 1 },
+    { "path": "a.tsx", "globs": ["{*.ts,*.tsx}"], "expected": 0 },
+    { "path": "a.js", "globs": ["{*.ts,*.tsx}"], "expected": -1 },
+    { "path": "abc.ts", "globs": ["a?c.ts"], "expected": 0 },
+    { "path": "ac.ts", "globs": ["a?c.ts"], "expected": -1 },
+    { "path": "SRC/A.TS", "globs": ["src/*.ts"], "expected": 0 },
+    { "path": "a.b.ts", "globs": ["a.b.ts"], "expected": 0 },
+    { "path": "a+b.ts", "globs": ["a+b.ts"], "expected": 0 },
+    { "path": "a/b/c.ts", "globs": ["**"], "expected": 0 },
+    { "path": "c.ts", "globs": ["**"], "expected": 0 }
+  ]
+}

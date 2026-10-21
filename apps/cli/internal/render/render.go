@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/michaelruelas/boop-cli/internal/api"
+	"github.com/michaelruelas/boop-cli/internal/rules"
 )
 
 // Render dispatches on the concrete type of v and writes either a
@@ -73,9 +74,35 @@ func renderHuman(w io.Writer, v any) error {
 		return renderRetroDetail(w, tv)
 	case *api.AdminRetroThemesResponse:
 		return renderRetroThemes(w, tv)
+	// BOOP-305: `boop rules check` is a LOCAL command — it reads the
+	// rule catalog off the disk, not the receiver — so its type
+	// lives in internal/rules rather than in the receiver mirror that
+	// internal/api holds.
+	case *rules.Check:
+		return renderRuleCheck(w, tv)
 	default:
 		return fmt.Errorf("render: unsupported type %T", v)
 	}
+}
+
+// renderRuleCheck prints the rule that wins a file, and where it
+// came from. A file no rule claims is a normal answer, not an error:
+// most files in a repository are not in a language the layer covers.
+func renderRuleCheck(w io.Writer, c *rules.Check) error {
+	if c == nil {
+		return fmt.Errorf("render: rule check body missing")
+	}
+	fmt.Fprintf(w, "file:     %s\n", c.Path)
+	if !c.Matched {
+		fmt.Fprintf(w, "rule:     (no rule matched — the language layer does not cover this file)\n")
+		fmt.Fprintf(w, "catalog:  %s\n", c.RulesDir)
+		return nil
+	}
+	fmt.Fprintf(w, "language: %s\n", c.Language)
+	fmt.Fprintf(w, "rule:     %s\n", c.Source)
+	fmt.Fprintf(w, "globs:    %s\n", strings.Join(c.Globs, ", "))
+	fmt.Fprintf(w, "catalog:  %s\n", c.RulesDir)
+	return nil
 }
 
 func renderHealth(w io.Writer, h *api.Health) error {
