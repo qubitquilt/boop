@@ -1123,6 +1123,13 @@ and a deployment with no store at all is never demoted, because
 nothing failed. The contract is
 [workflow-contract.md](./workflow-contract.md) (clause C4).
 
+The log says which of the two happened. A run with no store
+configured logs "no durable store configured; the retry budget starts
+fresh for this pod" at INFO — that is every local review, and it is
+not a failure. A store that was configured and did not answer logs
+"durable store unreachable" at ERROR, because then the budget really
+did reset.
+
 **BOOP-135: the analysis-conditions POST.** One
 `POST /api/runs/{id}/stats` at end-of-run (after the telemetry
 flush, through the same `BOOP_DASHBOARD_URL` / token contract)

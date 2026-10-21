@@ -16,7 +16,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { collectPreflight, formatPreflight } from "./status.ts";
+import { collectPreflight, formatPreflight, scopeMismatch } from "./status.ts";
 
 async function fakeConfigSrc(withAgents: string | null): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "boop-status-"));
@@ -164,4 +164,36 @@ test("formatPreflight: stable, aligned lines", async () => {
   assert.match(rowLine ?? "", /openrouter\/auto \(default\)/);
   assert.match(rowLine ?? "", /temp=model default/);
   await fs.rm(configSrc, { recursive: true, force: true });
+});
+
+// The scope gate (status.ts:scopeMismatch). It is the check that
+// keeps a review from grading the wrong files: the staged range's
+// file count against the PR's own count from the API.
+test("scopeMismatch: a range far wider than the PR is a mismatch", () => {
+  // The 2026-10-21 case: a 14-file PR staged as 10,801 files.
+  assert.equal(scopeMismatch(10801, 14), true);
+  assert.equal(scopeMismatch(9477, 14), true);
+});
+
+test("scopeMismatch: a range that matches the PR is not a mismatch", () => {
+  assert.equal(scopeMismatch(14, 14), false);
+  assert.equal(scopeMismatch(13, 14), false);
+  // The range is narrower than the PR — the selector's own
+  // exclusions (binary, secret, too_large) can do that.
+  assert.equal(scopeMismatch(9, 14), false);
+});
+
+test("scopeMismatch: an all-renames PR is not a mismatch", () => {
+  // The local count is taken with --no-renames, so a renamed file
+  // counts twice where GitHub counts it once. Every file renamed
+  // is exactly 2x — and the comparison is strict, so it passes.
+  assert.equal(scopeMismatch(28, 14), false);
+  assert.equal(scopeMismatch(29, 14), true);
+});
+
+test("scopeMismatch: an unknown or empty GitHub count is not a mismatch", () => {
+  assert.equal(scopeMismatch(100, null), false);
+  assert.equal(scopeMismatch(100, undefined), false);
+  assert.equal(scopeMismatch(100, 0), false);
+  assert.equal(scopeMismatch(100, Number.NaN), false);
 });

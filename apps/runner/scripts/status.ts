@@ -199,3 +199,31 @@ export function formatPreflight(status: PreflightStatus): string[] {
   }
   return lines;
 }
+
+// The scope gate: does the staged diff range cover the PR?
+//
+// `localFiles` is how many files the staged range actually
+// touches. `githubFiles` is how many the PR changes, straight
+// from the API — the ground truth. A range that reaches far past
+// it means the review is not looking at the PR: the runner falls
+// back to a two-dot range when the merge base is unresolvable, and
+// that fallback compares two trees, widening the scope to
+// everything that differs between the two tips. On 2026-10-21 a
+// 14-file PR was reviewed as 10,801 files.
+//
+// The tolerance is 2x because the local count is taken with
+// --no-renames, which counts a renamed file twice (delete + add)
+// where GitHub counts it once. A correct range is therefore at
+// most 2x the PR's count, and the comparison is strict, so an
+// all-renames PR still passes.
+//
+// An unknown GitHub count (the API did not return one) is not a
+// mismatch: there is nothing to compare against.
+export function scopeMismatch(
+  localFiles: number,
+  githubFiles: number | null | undefined,
+): boolean {
+  if (typeof githubFiles !== "number" || !Number.isFinite(githubFiles)) return false;
+  if (githubFiles <= 0) return false;
+  return localFiles > githubFiles * 2;
+}

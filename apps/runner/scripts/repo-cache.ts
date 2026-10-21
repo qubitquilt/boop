@@ -22,6 +22,19 @@
 // filters (production's scoped pull is BOOP-7), so LFS paths
 // stay pointer files exactly as before.
 //
+// Depth: the store is fetched at LOCAL_CLONE_DEPTH, not
+// --depth=1. A depth-1 fetch makes the fetched commit a
+// SHALLOW ROOT: git records it in the store's `shallow` file and
+// treats its parents as absent. Two shallow roots have no merge
+// base, so `git diff <base>...<head>` fails with "no merge base"
+// and every diff-dependent stage degrades. The review then falls
+// back to a two-dot range, which compares TREES directly and
+// silently widens the scope to everything that differs between
+// the two tips — on a 2026-10-21 review of a 14-file PR that
+// put 10,801 files in scope. LOCAL_CLONE_DEPTH mirrors the
+// production clone depth (REVIEW_CLONE_DEPTH in src/lib/git.ts)
+// so the local path resolves the same merge base the pod does.
+//
 // Concurrency: `git worktree add` and `git fetch` take locks in
 // the shared store. The review-all batch runs sequentially, so
 // this is safe today; parallelizing reviews of the SAME repo
@@ -36,6 +49,16 @@ import path from "node:path";
 const execFile = promisify(execFileCb);
 
 export type SharedRepoResult = "created" | "existing";
+
+// LOCAL_CLONE_DEPTH is how much history a fetch into the store
+// brings. It must be > 1: a depth-1 fetch grafts the fetched
+// commit and severs the merge base (see the header). 200 is the
+// production clone depth (REVIEW_CLONE_DEPTH in src/lib/git.ts)
+// — enough that a PR branched off a base that is a few hundred
+// commits behind still resolves its merge base. The store keeps
+// the objects, so only the first review of a repo pays the
+// transfer; later reviews deepen an already-populated chain.
+export const LOCAL_CLONE_DEPTH = 200;
 
 // Git env for every review-side git operation. GIT_LFS_SKIP_SMUDGE
 // is the whole point for LFS-heavy repos: an operator's global
@@ -117,10 +140,10 @@ export async function ensureSharedRepo(
 // repo, and without the flag cat-file would lazily fetch the
 // missing object from the remote mid-probe — making every SHA
 // look cached and defeating the incremental fetch entirely.
-export async function hasSha(cachePath: string, sha: string): Promise<boolean> {
+export async function hasSha(gitDir: string, sha: string): Promise<boolean> {
   try {
     await execFile("git", ["cat-file", "-e", `${sha}^{commit}`], {
-      cwd: cachePath,
+      cwd: gitDir,
       maxBuffer: 1 << 22,
       env: { ...gitEnvNoLfs(), GIT_NO_LAZY_FETCH: "1" },
     });
@@ -130,46 +153,146 @@ export async function hasSha(cachePath: string, sha: string): Promise<boolean> {
   }
 }
 
+// isShallowRoot reports whether a commit is recorded as a shallow
+// boundary in the store.
+//
+// "Cached" has to mean "cached WITH its history". A depth-1 fetch
+// leaves the commit in the object store but records it in the
+// `shallow` file, and git then treats its parents as absent — the
+// commit is present while its ancestry is not, so the merge base
+// is unreachable. A presence-only probe would skip the repair
+// fetch and leave the store broken: the review would keep
+// reporting "no merge base" for a head the store already had.
+async function isShallowRoot(cachePath: string, sha: string): Promise<boolean> {
+  try {
+    const body = await fs.readFile(path.join(cachePath, "shallow"), "utf8");
+    return body.split("\n").some((line) => line.trim() === sha);
+  } catch {
+    // No shallow file — the store's history is complete.
+    return false;
+  }
+}
+
 export type FetchShaResult = "cached" | "fetched";
 
 // Fetch a commit into the store only when missing. Repeated
 // reviews of the same repo skip straight to "cached".
+//
+// The depth is LOCAL_CLONE_DEPTH, not 1: see the header. A
+// depth-1 fetch makes the commit a shallow root and the merge
+// base unreachable.
 export async function fetchSha(
-  cachePath: string,
+  gitDir: string,
   remote: string,
   sha: string,
+  depth: number = LOCAL_CLONE_DEPTH,
 ): Promise<FetchShaResult> {
-  if (await hasSha(cachePath, sha)) return "cached";
+  if ((await hasSha(gitDir, sha)) && !(await isShallowRoot(gitDir, sha))) {
+    return "cached";
+  }
   try {
-    await git(cachePath, [
+    await git(gitDir, [
       "fetch",
-      "--depth=1",
+      `--depth=${depth}`,
       "--filter=blob:none",
       remote,
       sha,
     ]);
   } catch (err) {
     throw new Error(
-      `fetch of ${sha.slice(0, 12)} into ${cachePath} failed: ${err instanceof Error ? err.message.split("\n")[0] : err}`,
+      `fetch of ${sha.slice(0, 12)} into ${gitDir} failed: ${err instanceof Error ? err.message.split("\n")[0] : err}`,
     );
   }
-  if (!(await hasSha(cachePath, sha))) {
+  if (!(await hasSha(gitDir, sha))) {
     throw new Error(`fetch of ${sha.slice(0, 12)} did not land the commit (fork PR? the head must exist on ${remote})`);
   }
   return "fetched";
 }
 
+// Fetch a BRANCH REF into a git dir, and make its bare name
+// resolve.
+//
+// Fetching the ref name (not only the base SHA) is what brings
+// the base's ANCESTRY in: a SHA-only fetch lands one commit with
+// no history, and a merge base needs the history.
+//
+// The fetch lands in the remote-tracking namespace, never in
+// `refs/heads/<ref>` directly. Git refuses to fetch into the
+// branch the working tree has checked out — "refusing to fetch
+// into branch 'refs/heads/main' checked out at ..." — and a
+// per-PR clone has its default branch checked out. The
+// remote-tracking ref is the fetch's landing zone; the bare name
+// is bound to it afterwards, which `update-ref` allows because it
+// does not carry the checked-out-branch guard.
+//
+// The explicit refspec is required because the bare store has no
+// `remote.origin.fetch` refspec — without it git writes
+// FETCH_HEAD only and no ref moves.
 export async function fetchRef(
-  cachePath: string,
+  gitDir: string,
   remote: string,
   ref: string,
+  depth: number = LOCAL_CLONE_DEPTH,
 ): Promise<void> {
-  await git(cachePath, [
+  await git(gitDir, [
     "fetch",
-    "--depth=1",
+    `--depth=${depth}`,
     "--filter=blob:none",
     remote,
-    ref,
+    `+refs/heads/${ref}:refs/remotes/origin/${ref}`,
+  ]);
+  // The runner's diff range resolves the bare base name
+  // (PR_BASE_REF), and a bare name resolves against refs/heads/
+  // first — so point it at what just landed.
+  const sha = (
+    await git(gitDir, ["rev-parse", `refs/remotes/origin/${ref}`])
+  ).trim();
+  await git(gitDir, ["update-ref", `refs/heads/${ref}`, sha]);
+}
+
+// Bind a ref to a specific commit — the PR's base SHA.
+//
+// The shared store's `refs/heads/<baseRef>` mirrors whatever the
+// remote had when the store was created, and that tip goes stale:
+// on 2026-10-21 the store's `develop` was still at 2026-09-04
+// while the PR's base was 2026-10-16. A stale tip is not wrong
+// on its own — it is an ANCESTOR of the PR's base, so the
+// three-dot range still resolves — but it widens the diff to
+// everything that landed on the base branch in between: 10,801
+// files for a 14-file PR.
+//
+// Binding the ref to the PR's base SHA — the value GitHub
+// reports for the PR — anchors the range on the exact commit the
+// PR was opened against.
+//
+// This mirrors production's `ensureBaseRef` (src/lib/git.ts),
+// which does the same `update-ref` after the clone. The local
+// path needs it too because local mode stubs the runner's
+// cloneRepo, so production's helper never runs.
+export async function bindRef(
+  gitDir: string,
+  ref: string,
+  sha: string,
+): Promise<void> {
+  await git(gitDir, ["update-ref", `refs/heads/${ref}`, sha]);
+}
+
+// deepenSha extends the store's history for a commit. The first
+// fetch at LOCAL_CLONE_DEPTH covers the realistic fork points;
+// this is the retry for the ones it does not (a long-lived
+// branch that fell far behind its base).
+export async function deepenSha(
+  gitDir: string,
+  remote: string,
+  sha: string,
+  depth: number,
+): Promise<void> {
+  await git(gitDir, [
+    "fetch",
+    `--depth=${depth}`,
+    "--filter=blob:none",
+    remote,
+    sha,
   ]);
 }
 

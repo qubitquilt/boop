@@ -491,6 +491,8 @@ test("BOOP-344: the merge-base recovery fetch carries the clone's git credential
       repoDir: "/work/repo",
       gitconfig: "/home/runner/.config/boop/gitconfig",
     },
+    // The clone's gitconfig is on disk — the override applies.
+    fs: { stat: async () => ({ mtimeMs: 0, size: 1 }) },
     env: { OPENROUTER_API_KEY: "sk-test" },
     execFile: (async (_bin: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
       if (args[0] === "fetch") {
@@ -509,6 +511,55 @@ test("BOOP-344: the merge-base recovery fetch carries the clone's git credential
   assert.equal(fetchEnv?.GIT_CONFIG_GLOBAL, "/home/runner/.config/boop/gitconfig");
   assert.equal(fetchEnv?.GIT_CONFIG_NOSYSTEM, "1");
   assert.equal(fetchEnv?.HOME, "/home/runner");
+});
+
+test("the recovery fetch does not point git at a gitconfig that is not there", async () => {
+  // GIT_CONFIG_GLOBAL REPLACES the global config. Pointing it at a
+  // path that does not exist discards the caller's whole git
+  // configuration — including the credential helper that made the
+  // fetch work. In local review mode the path is the pod's
+  // (/tmp/boop-gitconfig) and the file is absent, so the override
+  // dropped the operator's `gh auth` helper and the fetch could
+  // not authenticate; it then asked for a username on the
+  // operator's terminal.
+  const ctx = {
+    ...makeCtx({ prBaseRef: "boop-431-202-retry-contract" }),
+    home: "/home/runner",
+  };
+  let fetchEnv: NodeJS.ProcessEnv | undefined;
+  const deps = {
+    paths: {
+      repoDir: "/work/repo",
+      gitconfig: "/tmp/boop-gitconfig",
+    },
+    // The gitconfig is NOT on disk.
+    fs: {
+      stat: async () => {
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      },
+    },
+    env: { OPENROUTER_API_KEY: "sk-test" },
+    execFile: (async (_bin: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+      if (args[0] === "fetch") {
+        fetchEnv = opts?.env;
+        return { stdout: "", stderr: "" };
+      }
+      throw new Error("fatal: ambiguous argument 'x...y': unknown revision");
+    }) as never,
+    log: () => {},
+  };
+  await defaultClassify(ctx, deps as never);
+  assert.ok(fetchEnv, "expected the recovery fetch to run");
+  assert.equal(
+    fetchEnv?.GIT_CONFIG_GLOBAL,
+    undefined,
+    "a missing gitconfig must not replace the caller's git config",
+  );
+  assert.equal(
+    fetchEnv?.GIT_TERMINAL_PROMPT,
+    "0",
+    "git must fail fast instead of prompting for a username",
+  );
 });
 
 test("every default ranking resolves to registry skills, capped at 3", () => {

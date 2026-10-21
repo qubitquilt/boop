@@ -43,7 +43,7 @@
 // token (BOOP-13) against that name. A leaked init Job
 // token is scoped to one tenant-repo.
 
-import { writeCredentialFile, writeGitconfig, createCleanupRegistry } from "./git.ts";
+import { writeCredentialFile, writeGitconfig, createCleanupRegistry, gitEnvNoPrompt } from "./git.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { buildCodeGraphIndex } from "./codegraph.ts";
 import type { Ctx, CleanupRegistry, Deps, ExecFileLike, FsLike } from "../types.ts";
@@ -105,7 +105,7 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
   await writeGitconfig(fs, cleanup, paths);
 
   const gitEnv: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...gitEnvNoPrompt(),
     GIT_CONFIG_GLOBAL: paths.gitconfig,
     GIT_CONFIG_NOSYSTEM: "1",
     HOME: ctx.home,

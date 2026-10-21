@@ -132,6 +132,23 @@ export async function writeGitconfig(
 export const REVIEW_CLONE_DEPTH = 200;
 
 /**
+ * gitEnvNoPrompt is the base environment for every git call the
+ * runner makes.
+ *
+ * `GIT_TERMINAL_PROMPT=0` makes git fail fast when it needs a
+ * credential it does not have, instead of opening a prompt.
+ * Without it, a git command that reaches the network without
+ * working credentials blocks on "Username for 'https://github.com':"
+ * and waits for a human that is not there — in a pod that hangs the
+ * Job, and in a local review it stalls the operator's terminal.
+ * The failure becomes an error the caller can handle, which is the
+ * only useful shape for it.
+ */
+export function gitEnvNoPrompt(): NodeJS.ProcessEnv {
+  return { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+}
+
+/**
  * BOOP-385: make the PR's base ref resolvable under the bare name the
  * diff uses.
  *
@@ -298,7 +315,7 @@ export async function cloneRepo(
   await writeGitconfig(fs, cleanup, paths);
 
   const gitEnv: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...gitEnvNoPrompt(),
     GIT_CONFIG_GLOBAL: paths.gitconfig,
     GIT_CONFIG_NOSYSTEM: "1",
     HOME: ctx.home,
