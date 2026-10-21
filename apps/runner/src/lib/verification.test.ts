@@ -297,6 +297,47 @@ test("the receipt's output is capped", async () => {
   );
 });
 
+test("a scratch directory inside the work tree is refused", async () => {
+  // The auto-fixer stages with `git add -A`, so a script written
+  // inside the work tree would be committed with the fix. An override
+  // that points there is refused: the default is the only place a
+  // script may be written.
+  const { deps, runs } = makeDeps({ exitCode: 0 });
+  const ctx = { verificationScratchDir: "/work/repo/scratch" } as unknown as Ctx;
+  const receipt = await runVerification(findingWithScript(), ctx, deps);
+  assert.equal(receipt.status, "unverified");
+  assert.match(receipt.reason!, /must not be inside the work tree/);
+  assert.equal(runs.length, 0, "a script that was never written never runs");
+});
+
+test("two experts with the same finding id get different scripts", async () => {
+  // The id alone is not a unique name: two experts can both call a
+  // finding "F1", and the second script would overwrite the first.
+  const { deps, writes } = makeDeps({ exitCode: 0 });
+  await runVerification(findingWithScript({ expert: "silent-fallbacks" }), CTX, deps);
+  await runVerification(findingWithScript({ expert: "readability" }), CTX, deps);
+  assert.equal(writes.length, 2);
+  assert.notEqual(writes[0], writes[1], "the two scripts must not share a path");
+});
+
+test("the budget-exhausted exit says the script did not run", async () => {
+  const { deps } = makeDeps({ exitCode: 0 });
+  const errors: string[] = [];
+  const withLog = {
+    ...deps,
+    errlog: (_stage: string, msg: string) => errors.push(msg),
+  } as unknown as Deps;
+  const findings = Array.from({ length: VERIFICATION_MAX_PER_EXPERT + 1 }, (_, i) =>
+    findingWithScript({ id: `O${i}` }),
+  );
+  const out = await verifyFindings(findings, CTX, withLog);
+  assert.equal(out.length, findings.length);
+  assert.ok(
+    errors.some((m) => /budget/.test(m)),
+    `the budget exit must be logged: ${JSON.stringify(errors)}`,
+  );
+});
+
 test("a finding with no script is not run at all", async () => {
   const { deps, runs } = makeDeps();
   const receipt = await runVerification(

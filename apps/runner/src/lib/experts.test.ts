@@ -2016,7 +2016,9 @@ test("the expert's optional blocks are parsed onto the finding", async () => {
             line: 12,
             verification: {
               description: "runs the failing test",
-              interpreter: "sh",
+              // NOT the receipt's own default: asserting "sh" would
+              // be satisfied by the default, whatever the parse did.
+              interpreter: "python3",
               script: "npm test -- src/a.test.ts\n",
             },
             fix_instruction: {
@@ -2052,7 +2054,7 @@ test("the expert's optional blocks are parsed onto the finding", async () => {
   const finding = result.findings[0]!;
   assert.ok(finding.verification);
   assert.equal(finding.verification!.description, "runs the failing test");
-  assert.equal(finding.verification!.interpreter, "sh");
+  assert.equal(finding.verification!.interpreter, "python3");
   // The script is dropped once it has run: the receipt is what the
   // finding keeps.
   assert.equal(finding.verification!.script, undefined);

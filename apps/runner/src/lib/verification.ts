@@ -55,7 +55,18 @@ export const VERIFICATION_INTERPRETERS: Record<string, string> = {
  */
 export function verificationScratchDir(repoDir: string, override?: string): string {
   if (override && override.trim()) {
-    return path.resolve(override.trim());
+    const resolved = path.resolve(override.trim());
+    // The auto-fixer stages with `git add -A`, so a script written
+    // INSIDE the work tree would be committed with the fix. An
+    // override that points there is refused: the default is the only
+    // place a script may be written.
+    const root = path.resolve(repoDir);
+    if (resolved === root || resolved.startsWith(root + path.sep)) {
+      throw new Error(
+        `verification script: the scratch directory must not be inside the work tree: ${resolved}`,
+      );
+    }
+    return resolved;
   }
   return path.join(path.dirname(path.resolve(repoDir)), ".boop", "verify");
 }
@@ -150,8 +161,25 @@ export async function runVerification(
     return refused(receipt, deps, "no filesystem or shell to run the script");
   }
 
-  const scratch = verificationScratchDir(repoDir, ctx.verificationScratchDir);
-  const scriptPath = path.join(scratch, `${sanitizeFileName(finding.id)}.script`);
+  let scratch: string;
+  try {
+    scratch = verificationScratchDir(repoDir, ctx.verificationScratchDir);
+  } catch (err) {
+    // A scratch directory inside the work tree is refused, and the
+    // refusal is a receipt, not a throw: the runner never throws out
+    // of a verification.
+    return refused(
+      receipt,
+      deps,
+      String(err instanceof Error ? err.message : err).slice(0, 200),
+    );
+  }
+  // The id alone is not a unique name: two experts can both call a
+  // finding "F1", and the second script would overwrite the first.
+  const scriptPath = path.join(
+    scratch,
+    `${sanitizeFileName(finding.expert || "expert")}-${sanitizeFileName(finding.id)}.script`,
+  );
   try {
     await deps.fs.mkdir(scratch, { recursive: true });
     await deps.fs.writeFile(scriptPath, script, { mode: 0o700 });
@@ -257,6 +285,10 @@ export async function verifyFindings(
     }
     if (ran >= VERIFICATION_MAX_PER_EXPERT) {
       const { script: _script, ...rest } = f.verification;
+      deps.errlog?.("verify", "the per-expert verification budget was spent", {
+        id: f.id,
+        budget: VERIFICATION_MAX_PER_EXPERT,
+      });
       out.push({
         ...f,
         verification: {

@@ -766,10 +766,10 @@ function featureBlocks(ctx: Ctx): { verification: boolean; fixInstruction: boole
 function parseExpertResponse(
   text: string | null | undefined,
   name: string,
-  blocks: { verification: boolean; fixInstruction: boolean } = {
-    verification: true,
-    fixInstruction: true,
-  },
+  // Which of the two optional blocks this run accepts. There is no
+  // default: a caller that forgets to say would get the blocks ON,
+  // which is the opposite of a run with the flag off.
+  blocks: { verification: boolean; fixInstruction: boolean },
 ): ParsedExpert {
   if (!text || !text.trim()) {
     return { findings: [], demotedSeverity: new Map() };

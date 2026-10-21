@@ -1386,10 +1386,12 @@ export type Verification = {
   interpreter: string;
   /**
    * "confirmed" — the script ran and passed.
-   * "unverified" — the finding was not confirmed: the script ran and
-   *   did not pass, or the guard refused it, or it timed out, or it
-   *   could not be written. A finding in this state is not trusted as
-   *   Blocking.
+   * "unverified" — the finding was not confirmed. Five outcomes carry
+   *   that one status, and `reason` is the discriminator: the script
+   *   ran and exited non-zero, the guard refused it, it timed out, it
+   *   was killed for printing more than the output cap, or it could
+   *   not be written or run at all. A finding in this state is not
+   *   trusted as Blocking.
    *
    * A finding with no verification block at all was never checked, and
    * that is a different fact: it is not demoted.

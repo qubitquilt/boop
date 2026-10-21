@@ -51,7 +51,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { serializeExpertFailure } from "../src/lib/openrouter/sdk.ts";
-import type { VerificationReceipt } from "../src/types.ts";
+import type { FixInstruction, VerificationReceipt } from "../src/types.ts";
 import type {
   ArtifactRecorder,
   ArtifactSummary,
@@ -238,13 +238,10 @@ export async function writeArtifact(
     // the artifact serializes the finding verbatim. The type is the
     // runtime's own, so the artifact cannot drift from it.
     verification?: VerificationReceipt;
-    // BOOP-321: the structured remediation block.
-    fixInstruction?: {
-      summary: string;
-      kind: string;
-      steps: string[];
-      hints: string[];
-    };
+    // BOOP-321: the structured remediation block. The type is the
+    // runtime's own, like the receipt's, so the artifact cannot
+    // drift from it.
+    fixInstruction?: FixInstruction;
   }>,
   findingsRejected: Array<{
     id: string;

@@ -64,13 +64,15 @@ reached.
 
 1. **The fix tasks.** The findings the runner selected, each with its
    id, path:line anchor, and the finding text. A finding that carries
-   a **fix instruction** hands you a structured remediation block
-   instead of the prose: a summary, a class (`replace`, `guard`,
-   `extract`, `rename`, `remove`, `add`, `other`), the steps in order,
-   and pointers (file paths, symbol names, test names). The
-   instruction is the task — act on it directly rather than working
-   out the fix from the prose. A finding without one gives you the
-   prose, and you work it out yourself.
+   a **fix instruction** hands you a structured remediation block:
+   a summary, a class (`replace`, `guard`, `extract`, `rename`,
+   `remove`, `add`, `other`), the steps in order, and pointers (file
+   paths, symbol names, test names). The instruction is the task —
+   act on it directly rather than working out the fix from the
+   prose. The prose follows it as the evidence: it carries the
+   concrete snippet and the observed failure, which the block does
+   not. A finding without an instruction gives you the prose alone,
+   and you work it out yourself.
 2. **The diff bounds.** The maximum files and changed lines the
    runner will commit. If the fixes will not fit, fix the most
    valuable subset and skip the rest.
