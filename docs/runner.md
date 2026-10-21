@@ -24,14 +24,14 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 25-sub-stage workflow
+The `sniff` macro-stage walks this 26-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-checkpoint → select → repo-context → ci-artifact → pr-narrative →
-walkthrough → code-graph → learnings → mined-rules → risk-areas →
-classify → dispatch → gather → kill-filter → prior-findings →
-relevance-provenance → meta-review → adversary → narrate →
-ste-lint-mechanical → ste-lint-polisher → reflection →
+checkpoint → select → repo-context → ci-artifact → rules →
+pr-narrative → walkthrough → code-graph → learnings → mined-rules →
+risk-areas → classify → dispatch → gather → kill-filter →
+prior-findings → relevance-provenance → meta-review → adversary →
+narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
 mined-rules-miner → record-provenance → record-risk-areas.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
@@ -585,6 +585,31 @@ schema, or review rules. Marker sequences inside the artifact are
 quoted so PR-controlled content cannot close the block early. A
 missing path, missing file, or unreadable file is a no-op. The runner
 never fetches a URL, so there is no SSRF surface.
+
+### The per-language rule layer (BOOP-305)
+
+The `rules` sub-stage reads the rule catalog from the runner-config
+mount — the `skills/boop/rules/` directory, one markdown file per
+language — and resolves it against the selected files. The skill
+catalog is language-agnostic; this layer is the part that knows a
+language.
+
+For each selected file, the first rule file whose globs match it wins
+that file. The stage hands the experts the bindings
+(`ctx.ruleBindings`); each expert merges the checklists that apply to
+its own scope over the skill contract, so a chunked review never
+carries a checklist for a language the chunk does not contain. The
+merge order — the system layer (contract, then the skill's own
+checklist) first, the per-file language layer over it — is pinned by
+`apps/runner/src/lib/rules/rules.test.ts`.
+
+The layer is behind the `rules` feature flag. With the flag off the
+stage logs one skip line and the expert prompt is byte-identical to a
+pre-BOOP-305 run. A missing or unreadable rules directory, or a
+selection that did not run, leaves the layer inert: the stage is
+fail-soft and never fails a review. `boop rules check <file>` is the
+debug command for the resolution. See
+[skills.md](./skills.md#the-per-language-rule-layer-boop-305).
 
 ### Co-change context (BOOP-323)
 

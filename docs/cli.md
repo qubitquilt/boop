@@ -225,6 +225,35 @@ stays the source of truth.
 boop tenant config set retention '{"days":30}'
 ```
 
+### `boop rules check <file>`
+
+A local command: it reads the per-language rule catalog off the disk
+and prints the rule that wins a file, and the rule file it came from.
+It does not call the receiver API — the rules are the runner's prompt
+layer, not tenant data — so it needs no session.
+
+```sh
+boop rules check src/app.ts
+```
+
+```
+file:     src/app.ts
+language: typescript
+rule:     typescript.md
+globs:    *.ts, *.tsx, *.mts, *.cts
+catalog:  /path/to/boop/apps/k8s/base/runner-config/skills/boop/rules
+```
+
+The rules directory is searched upward from the working directory, so
+the command works from anywhere inside a checkout. `--rules-dir` and
+`BOOP_RULES_DIR` override the search. A file no rule claims is a
+normal answer, not an error.
+
+The CLI's matcher is a Go port of the runner's, and the two are pinned
+against each other by a shared fixture, so what the command prints is
+what the runner does with that file. See
+[skills.md](./skills.md#the-per-language-rule-layer-boop-305).
+
 ### Legacy commands
 
 `boop reviews`, `boop installations`, `boop stats`, and

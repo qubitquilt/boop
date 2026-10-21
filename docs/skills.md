@@ -23,6 +23,10 @@ boop/                                  (orchestrator)
 │   ├── unhandled-failures.md          correctness
 │   ├── ...                            (see skill_index.gen.ts for the full list)
 │   └── naming-clarity.md              pattern
+├── rules/                             the per-language rule layer (BOOP-305, one file per language)
+│   ├── typescript.md                  the checklist for a TypeScript file
+│   ├── go.md                          the checklist for a Go file
+│   └── ...                            (see `boop rules check` for the live list)
 └── resources/
     ├── persona.md                     curated pool of pug flourishes
     └── output-format.md               the exact output block the narrator emits
@@ -316,6 +320,82 @@ design-pattern → `conditional-dispatch` + `cross-module-coupling` +
   `coupled-invariants` + `coupled-constants` + `silent-fallbacks` +
   `regex-literals`.
 
+## The per-language rule layer (BOOP-305)
+
+The skill catalog is language-agnostic: every lens applies the same
+checklist to a Go file and a TypeScript file. The rule layer is the
+second prompt layer that knows a language.
+
+A **skill** is a lens the model dispatches — its own effort bucket, its
+own prompt, its own entry in the skill index. A **rule** is a
+checklist merged into a lens's prompt when the file it reviews is
+written in that language. Making them one thing would grow the skill
+index with entries that are not lenses, so they stay separate: the
+rules have their own directory, their own resolver, and their own CLI
+lookup path.
+
+**The rules.** One markdown file per language in
+[`apps/k8s/base/runner-config/skills/boop/rules/`](../apps/k8s/base/runner-config/skills/boop/rules/),
+each with frontmatter naming the language and the globs that select
+it:
+
+```yaml
+---
+language: typescript
+globs: "*.ts,*.tsx,*.mts,*.cts"
+---
+```
+
+The globs are comma-separated. The matcher is the runner's existing
+`matchGlobs` (`apps/runner/src/lib/selection.ts`): `**` crosses
+directories, a glob with no `/` matches the basename at any depth, and
+matching is case-insensitive.
+
+**The resolution.** For each selected file, the first rule file whose
+globs match it wins that file. A file no rule claims is simply not
+reviewed by the rule layer. The rules sub-stage resolves the whole
+run's selected files once and hands the experts the bindings; a
+chunked review narrows the bindings to the chunk's files, so an expert
+never carries a checklist for a language its scope does not contain.
+
+**The merge order.** The system layer is the skill contract plus the
+skill's own checklist. The per-file language layer merges **over** it,
+so the language checklist wins a conflict. The order is pinned by
+`apps/runner/src/lib/rules/rules.test.ts`.
+
+**The flag.** The layer is behind the `rules` feature flag. With the
+flag off, the sub-stage logs one skip line and the expert prompt is
+byte-identical to a pre-BOOP-305 run.
+
+**No generated file.** The rules directory _is_ the catalog: the runner
+lists it at runtime, so `skill_index.gen.ts` and
+`skillvolumes_gen.go` are untouched by a rule edit. A new language is
+one file plus a ConfigMap key plus a `KeyToPath` entry — see
+[Adding a language](#adding-a-language).
+
+**`boop rules check`.** The debug command:
+
+```sh
+boop rules check src/app.ts
+```
+
+```
+file:     src/app.ts
+language: typescript
+rule:     typescript.md
+globs:    *.ts, *.tsx, *.mts, *.cts
+catalog:  /path/to/boop/apps/k8s/base/runner-config/skills/boop/rules
+```
+
+It is a local command: it reads the catalog off the disk and does not
+call the receiver API. The rules directory is searched upward from the
+working directory, so the command works from anywhere inside a
+checkout; `--rules-dir` and `BOOP_RULES_DIR` override the search. The
+CLI's matcher is a Go port of the runner's, and the two are pinned
+against each other by
+`apps/runner/src/lib/rules/testdata/resolution.json`, which both test
+suites read.
+
 ## Repository context (BOOP-306)
 
 The ConfigMap catalog is the platform's skill set. A repository can also
@@ -368,6 +448,28 @@ To add a new resource (e.g. a new curated phrasing pool):
 2. Add the `configMapGenerator.files` and Job-template `items`
    entries (same `key=path` form as for skills).
 3. Reference it from `SKILL.md` so the narrator knows to pull from it.
+
+### Adding a language
+
+The rule layer has no generator, so a new language is three edits by
+hand:
+
+1. Drop the file in
+   `apps/k8s/base/runner-config/skills/boop/rules/<language>.md` with
+   the `language` and `globs` frontmatter and the checklist body.
+2. Add the `configMapGenerator.files` entry in
+   `apps/k8s/base/kustomization.yaml`, **outside** the generated
+   review-skills block — the generator scans `review/` only, so an
+   entry inside that block is silently deleted on the next run.
+3. Add the matching `KeyToPath` entry to the hand-written `items`
+   prefix in `apps/receiver/internal/webhook/jobbuilder.go`, for the
+   same reason: `boopReviewSkillItems` is generated and would clobber
+   the entry.
+
+`apps/receiver/internal/webhook/boop305_rules_mount_test.go` fails
+when a rule file is not mounted, and when a rule key reaches the
+tenant-selectable skill catalog. `skill_index.gen.ts` and
+`skillvolumes_gen.go` are untouched by any of this.
 
 The ConfigMap has a 1 MB hard cap (etcd). If you outgrow it, swap to a
 git-sync init container pattern (see `apps/dev-tools/openchamber` for

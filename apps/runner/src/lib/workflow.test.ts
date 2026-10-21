@@ -138,6 +138,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "select",
       "repo-context",
       "ci-artifact",
+      "rules",
       "pr-narrative",
       "walkthrough",
       "code-graph",
@@ -283,6 +284,90 @@ test("select sub-stage treats a healthy empty diff as a skip, not a degradation"
   assert.equal(state.selection, undefined);
   assert.equal(state.selectionDegradedReason, undefined);
   assert.equal(ctx.reviewScopeBlock, undefined);
+});
+
+// --- rules sub-stage (BOOP-305) ------------------------------------------
+
+const RULE_CATALOG_FILES: Record<string, string> = {
+  "typescript.md":
+    '---\nlanguage: typescript\nglobs: "*.ts,*.tsx"\n---\n\n# TypeScript Rules\n\n- A cast.\n',
+  "go.md": '---\nlanguage: go\nglobs: "*.go"\n---\n\n# Go Rules\n\n- A defer in a loop.\n',
+};
+
+function rulesDeps(overrides = {}) {
+  return recordingDeps({
+    paths: { repoDir: "/work/repo", configSrc: "/config" },
+    fs: {
+      readFile: async (p: string) => {
+        const name = p.split("/").pop()!;
+        const body = RULE_CATALOG_FILES[name];
+        if (body === undefined) {
+          const e = new Error("ENOENT") as Error & { code?: string };
+          e.code = "ENOENT";
+          throw e;
+        }
+        return body;
+      },
+      readdir: async () => Object.keys(RULE_CATALOG_FILES),
+    },
+    ...overrides,
+  });
+}
+
+test("rules sub-stage binds the rule catalog to the selected files (BOOP-305)", async () => {
+  const deps = rulesDeps();
+  const ctx: any = { ...fakeCtx, featureFlags: { rules: true } };
+  const state: any = {
+    passed: [],
+    sub: {},
+    selection: { reviewedPaths: ["src/app.ts", "cmd/main.go", "README.md"] },
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "rules")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  // The bindings name the language and the file it won. A selected
+  // file no rule claims (README.md) is simply not in the layer.
+  assert.deepEqual(
+    ctx.ruleBindings.map((b: { language: string; paths: string[] }) => [
+      b.language,
+      b.paths,
+    ]),
+    [
+      ["go", ["cmd/main.go"]],
+      ["typescript", ["src/app.ts"]],
+    ],
+  );
+  assert.equal(state.ruleCatalog.files.length, 2);
+});
+
+test("rules sub-stage is inert when the flag is off (BOOP-305)", async () => {
+  const deps = rulesDeps();
+  const ctx: any = { ...fakeCtx, featureFlags: {} };
+  const state: any = {
+    passed: [],
+    sub: {},
+    selection: { reviewedPaths: ["src/app.ts"] },
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "rules")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(ctx.ruleBindings, undefined);
+  assert.equal(state.ruleCatalog, undefined);
+  // The skip is visible: an operator reads one line and knows the
+  // layer did not run.
+  assert.ok(
+    deps.calls.log.some((c: { stage: string; msg: string }) =>
+      c.stage === "rules" && /flag off/.test(c.msg)),
+  );
+});
+
+test("rules sub-stage is inert without a selection (BOOP-305)", async () => {
+  // The scope comes from the selection. Without one there is nothing
+  // to resolve against, and the layer must not guess a file list.
+  const deps = rulesDeps();
+  const ctx: any = { ...fakeCtx, featureFlags: { rules: true } };
+  const state: any = { passed: [], sub: {} };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "rules")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(ctx.ruleBindings, undefined);
 });
 
 test("summary stage appends the deterministic coverage footer (BOOP-297)", async () => {
@@ -3213,23 +3298,24 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     state,
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
-  // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + the
-  // Wave 4 memory wave (BOOP-324/325/326): the sub-workflow now has
-  // twenty-five sub-stages (checkpoint, select, repo-context,
-  // ci-artifact, pr-narrative, walkthrough, code-graph, learnings,
-  // mined-rules, risk-areas, classify, dispatch, gather, kill-filter,
-  // prior-findings, relevance-provenance, meta-review, adversary,
-  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection,
-  // mined-rules-miner, record-provenance, record-risk-areas). All
-  // twenty-five are recorded in state.sub.sniff on a clean run —
-  // including `learnings` and `reflection`, both of which pass
-  // through as no-ops when the flag is off.
+  // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + BOOP-305 +
+  // the Wave 4 memory wave (BOOP-324/325/326): the sub-workflow now
+  // has twenty-six sub-stages (checkpoint, select, repo-context,
+  // ci-artifact, rules, pr-narrative, walkthrough, code-graph,
+  // learnings, mined-rules, risk-areas, classify, dispatch, gather,
+  // kill-filter, prior-findings, relevance-provenance, meta-review,
+  // adversary, narrate, ste-lint-mechanical, ste-lint-polisher,
+  // reflection, mined-rules-miner, record-provenance,
+  // record-risk-areas). All twenty-six are recorded in state.sub.sniff
+  // on a clean run — including `learnings` and `reflection`, both of
+  // which pass through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
     sniff: [
       "checkpoint",
       "select",
       "repo-context",
       "ci-artifact",
+      "rules",
       "pr-narrative",
       "walkthrough",
       "code-graph",
