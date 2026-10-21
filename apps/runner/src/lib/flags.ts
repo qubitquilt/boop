@@ -113,6 +113,12 @@ export const FLAG_DIFF_SIZE_ROUTING = "diff_size_routing";
 // reviews the run at that depth. Flag off → the run carries no
 // tier and the panel is unchanged.
 export const FLAG_REVIEW_DEPTH = "review_depth";
+// BOOP-305: the per-language rule layer. Flag on → the rules
+// sub-stage reads the rule catalog from the ConfigMap mount and
+// every expert merges the matching language checklists over the
+// skill contract. Flag off → the sub-stage logs one skip line and
+// the expert prompt is byte-identical to pre-BOOP-305 runs.
+export const FLAG_RULES = "rules";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -126,4 +132,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_CHUNKING,
   FLAG_DIFF_SIZE_ROUTING,
   FLAG_REVIEW_DEPTH,
+  FLAG_RULES,
 ];

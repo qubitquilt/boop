@@ -427,6 +427,20 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 										// GET /api/skills by construction.
 										{Key: "skill-boop-agent-retro", Path: "skills/boop/agents/retro.md"},
 										{Key: "skill-boop-resource-persona", Path: "skills/boop/resources/persona.md"},
+										// BOOP-305: the per-language rule layer. Hand-written
+										// like the entries above: the generator scans
+										// skills/boop/review/ only, so it will never
+										// recreate these and would clobber them if
+										// they sat in the generated slice. The rules
+										// directory is the catalog — the runner lists
+										// it at runtime — so a new language is a new
+										// ConfigMap key, a new entry here, and a new
+										// file under skills/boop/rules/.
+										{Key: "skill-boop-rule-typescript", Path: "skills/boop/rules/typescript.md"},
+										{Key: "skill-boop-rule-javascript", Path: "skills/boop/rules/javascript.md"},
+										{Key: "skill-boop-rule-go", Path: "skills/boop/rules/go.md"},
+										{Key: "skill-boop-rule-python", Path: "skills/boop/rules/python.md"},
+										{Key: "skill-boop-rule-rust", Path: "skills/boop/rules/rust.md"},
 										// Review-skill catalog: generated
 										// by apps/runner/scripts/gen-skill-
 										// index.ts (one ConfigMap key per

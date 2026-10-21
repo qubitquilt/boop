@@ -40,6 +40,7 @@ import {
 } from "./openrouter.ts";
 import { safeJsonParse } from "./json_shape.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
+import { renderRuleBlock, selectRuleBindings } from "./rules/rules.ts";
 import { renderReviewDeltaBlock } from "./openrouter/prompt.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { withStreamSink } from "./streams.ts";
@@ -544,7 +545,37 @@ async function defaultExpert(
     readSkillBody(`${configSrc}/skills/boop/${SHARED_CONTRACT_MOUNT}`, fs, deps),
     readSkillBody(skillPath, fs, deps),
   ]);
-  const systemPrompt = `${contractBody}\n\n---\n\n${skillBody}`;
+  // BOOP-305: the per-language rule layer merges OVER the system
+  // layer. The system layer is the contract plus the skill's own
+  // checklist; the language layer is the checklist for the language
+  // of the file this pass reviews, so it comes last and wins a
+  // conflict. A chunked pass narrows the layer to the chunk's
+  // files, so an expert never carries a checklist for a language its
+  // scope does not contain.
+  const scopedRules = selectRuleBindings(ctx.ruleBindings, shared.chunkPaths);
+  if (
+    ctx.ruleBindings &&
+    ctx.ruleBindings.length > 0 &&
+    shared.chunkPaths &&
+    shared.chunkPaths.length > 0 &&
+    scopedRules.length === 0
+  ) {
+    // The scope matched no rule. A path-string mismatch between the
+    // chunk plan and the selection lands here, and it is invisible
+    // otherwise: the pass simply carries no language layer.
+    //
+    // The run must HAVE rules for this to say anything. With the
+    // rules flag off there are none, and the warning would fire on
+    // every expert of every chunk — a normal rollout state, and a
+    // line that buries the case it exists for.
+    deps.log?.("rules", "no rule matched this pass's scope", {
+      files: shared.chunkPaths.length,
+    });
+  }
+  const ruleBlock = renderRuleBlock(scopedRules);
+  const systemPrompt = [contractBody, skillBody, ruleBlock]
+    .filter((part) => part.trim() !== "")
+    .join("\n\n---\n\n");
   const walkthrough = shared.walkthrough || ctx.walkthrough || "";
   const brief = buildExpertBrief(name, walkthrough, shared.ranked);
   const userPrompt = buildExpertPrompt(name, ctx, deps, brief, {

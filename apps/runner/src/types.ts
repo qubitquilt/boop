@@ -258,6 +258,13 @@ export type Ctx = {
   // BOOP-307: the configured CI artifact, rendered behind untrusted
   // markers. Empty when no artifact is configured or readable.
   ciArtifactBlock?: string;
+  // BOOP-305: the per-language rule bindings for this run, one per
+  // rule file that won at least one selected path. Set by the rules
+  // sub-stage; read by the experts, which merge the matching
+  // checklists over the skill contract. Absent when the rule layer
+  // is off, when the rules directory is unreadable, or when
+  // selection did not run.
+  ruleBindings?: import("./lib/rules/rules.ts").RuleBinding[];
   // BOOP-73: sibling test-gap clusters the kill filter
   // flagged among the kept findings. The prompt builder
   // tells the narrator to render each cluster as ONE table
@@ -781,6 +788,12 @@ export type State = {
   // summary stage to append the chunk-coverage block, so a chunked
   // review never reads as a complete one.
   chunkCoverage?: import("./lib/chunking.ts").ChunkCoverage;
+
+  // BOOP-305: the per-language rule catalog read from the ConfigMap
+  // mount. Populated by the rules sub-stage; the bindings derived
+  // from it land on ctx.ruleBindings. Absent when the rule layer is
+  // off or the rules directory is unreadable.
+  ruleCatalog?: import("./lib/rules/rules.ts").RuleCatalog;
 
   // BOOP-329: the depth tier this run was reviewed at, and why.
   // Set by the classify sub-stage; read by the dispatch stage
@@ -1682,6 +1695,13 @@ export type FsLike = {
   // artifact. Production wires node:fs/promises.realpath; tests that
   // omit it keep the lexical containment check only.
   realpath?: (path: string) => Promise<string>;
+  // BOOP-305: list a directory. The rule layer reads the rules
+  // directory from the ConfigMap mount, and the directory IS the
+  // catalog — there is no index file to keep in step with it.
+  // Optional so a test double that does not care about the rule
+  // layer keeps working; a caller without it gets an empty catalog,
+  // which leaves the layer inert.
+  readdir?: (path: string) => Promise<string[]>;
 };
 
 export type ExecFileLike = (

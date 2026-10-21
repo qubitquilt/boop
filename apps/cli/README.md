@@ -182,6 +182,27 @@ boop stats --from 2026-07-01T00:00:00Z
 boop stats --bucket week --json
 ```
 
+### `boop rules check <file>`
+
+A local command: it reads the per-language rule catalog off the disk
+and prints the rule that wins a file, and the rule file it came from.
+It does not call the receiver API, so it needs no session.
+
+```sh
+boop rules check src/app.ts
+```
+
+```
+file:     src/app.ts
+language: typescript
+rule:     typescript.md
+globs:    *.ts, *.tsx, *.mts, *.cts
+catalog:  /path/to/boop/apps/k8s/base/runner-config/skills/boop/rules
+```
+
+The rules directory is searched upward from the working directory;
+`--rules-dir` and `BOOP_RULES_DIR` override the search.
+
 ## Global flags
 
 | Flag        | Purpose                            |

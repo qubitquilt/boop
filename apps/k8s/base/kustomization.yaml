@@ -45,6 +45,23 @@ configMapGenerator:
       # gen-skill-index.ts run. The retro is not a review/ skill, so the
       # generator will never recreate this one.
       - skill-boop-agent-retro=runner-config/skills/boop/agents/retro.md
+      # BOOP-305: the per-language rule layer. HAND-WRITTEN like the
+      # agent files above — the generator scans skills/boop/review/ only,
+      # so it will never recreate these lines. They must stay OUTSIDE
+      # the generated block below: an entry inside it is silently
+      # deleted on the next gen-skill-index.ts run.
+      #
+      # The rules are not skills. A skill is a lens the model
+      # dispatches; a rule is a checklist merged into a lens's prompt
+      # when the file under review is written in that language. The
+      # rules directory IS the catalog — the runner lists it at
+      # runtime — so a new language is a new file here plus a new
+      # KeyToPath entry in jobbuilder.go.
+      - skill-boop-rule-typescript=runner-config/skills/boop/rules/typescript.md
+      - skill-boop-rule-javascript=runner-config/skills/boop/rules/javascript.md
+      - skill-boop-rule-go=runner-config/skills/boop/rules/go.md
+      - skill-boop-rule-python=runner-config/skills/boop/rules/python.md
+      - skill-boop-rule-rust=runner-config/skills/boop/rules/rust.md
       # BEGIN review-skills (generated)
       - skill-boop-review-contract=runner-config/skills/boop/review/_contract.md
       - skill-boop-review-api-surface=runner-config/skills/boop/review/api-surface.md

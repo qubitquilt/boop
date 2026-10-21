@@ -18,6 +18,7 @@
 //	boop config show                   show resolved config
 //	boop config path                   show the config file path
 //	boop config write --runner-token   write config.json
+//	boop rules check <file>            show the per-language rule for a file
 package main
 
 import (
@@ -170,6 +171,8 @@ func (c *cli) run(ctx context.Context) error {
 		return c.cmdConfig(ctx, rest)
 	case "retros":
 		return c.cmdRetros(ctx, rest)
+	case "rules":
+		return c.cmdRules(ctx, rest)
 	case "-h", "--help", "help":
 		printUsage(c.stdout)
 		return nil
@@ -720,6 +723,8 @@ Commands:
   config show     Show resolved config
   config path     Print the config file path
   config set      Write config fields (--api-url --session-file --oauth-client-id)
+  retros list     Platform retrospective read (admin)
+  rules check     Show the per-language rule that wins a file (local; no API)
 
 Flags (global):
   --json          Output raw JSON instead of human tables
