@@ -78,8 +78,10 @@ export function stripFrontmatter(text: string | null | undefined): string {
 const UNTRUSTED_BASE = "BOOP_UNTRUSTED";
 
 /**
- * untrustedDelimiters picks a marker pair that `text` cannot
- * terminate.
+ * untrustedDelimiters picks a marker pair that the content cannot
+ * terminate. The argument is EVERY body the section renders, not one
+ * of them: a pair chosen against one body can still appear in
+ * another.
  *
  * A fixed marker is not a boundary: a PR body containing three
  * backticks closes a fenced block, and the rest of the text lands
@@ -98,11 +100,11 @@ const UNTRUSTED_BASE = "BOOP_UNTRUSTED";
  * another block's marker, and the model would have two open markers
  * in one prompt to pair up.
  */
-export function untrustedDelimiters(text: string): {
+export function untrustedDelimiters(allSectionContent: string): {
   open: string;
   close: string;
 } {
-  const body = String(text ?? "");
+  const body = String(allSectionContent ?? "");
   for (let n = 0; ; n++) {
     const open = `<<<${UNTRUSTED_BASE}_${n}>>>`;
     const close = `<<<END_${UNTRUSTED_BASE}_${n}>>>`;
