@@ -104,20 +104,19 @@ export function markAllRead(coverage: ReadCoverage): void {
 }
 
 /**
- * hasPathRead reports whether a read tool touched a path.
+ * hasOpenedPath reports whether a read tool opened a specific path.
  *
- * The comparison is the same normalization `markPathRead` applies, so
- * an absolute path, a relative path, and a path with a `./` prefix
- * all answer the same question. A whole-diff read answers true for
- * every path: the model saw the code.
+ * A whole-diff read does not answer true: the diff covers the
+ * review's range, and a path outside it was never opened. A verifier
+ * that has to read both ends of a reliance has to open them — a
+ * whole-range diff says nothing about a file the scan named.
  */
-export function hasPathRead(
+export function hasOpenedPath(
   coverage: ReadCoverage | undefined,
   p: string,
   repoDir?: string,
 ): boolean {
   if (!coverage) return false;
-  if (coverage.readAll) return true;
   const clean = normalizePath(p, repoDir);
   return clean.length > 0 && coverage.readFiles.has(clean);
 }

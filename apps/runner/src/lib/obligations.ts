@@ -11,25 +11,32 @@
 // violated obligation becomes a finding.
 //
 // The pass is bounded — a cap on the triples, on the verifiers, and
-// on each call — and fail-open: any failure produces nothing and the
-// review proceeds exactly as it did before.
+// on the whole pass — and fail-open: any failure produces nothing and
+// the review proceeds exactly as it did before.
 //
 // A verifier that answers without reading both ends is discarded. The
 // runner cannot take "the property holds" on trust from a call that
 // never looked at the code: the whole point of the pass is that the
-// two ends are read together.
+// two ends are read together. The trust rule is in the verdict's
+// TYPE, so a caller cannot consume a verdict without it.
 
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { reviewRange } from "./security.ts";
 import { safeJsonParse } from "./json_shape.ts";
-import { createReadCoverage, hasPathRead } from "./reading_coverage.ts";
+import { createReadCoverage, hasOpenedPath } from "./reading_coverage.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 
-/** The most triples one pass will enumerate. */
-export const OBLIGATIONS_MAX_TRIPLES = 5;
-/** The most verifiers one pass will run. */
+/** The most triples one pass will verify. */
 export const OBLIGATIONS_MAX_VERIFIERS = 5;
+/**
+ * The most triples the parser accepts.
+ *
+ * A backstop against a runaway response, NOT the pass's budget: the
+ * pass verifies OBLIGATIONS_MAX_VERIFIERS of them, so the slice is
+ * the budget and a scan that reports more is truncated there.
+ */
+const OBLIGATIONS_MAX_PARSED_TRIPLES = 50;
 /** Per-call timeout. A verifier reads two files and answers. */
 export const OBLIGATIONS_TIMEOUT_MS = 120_000;
 
@@ -46,17 +53,33 @@ export type Obligation = {
   property: string;
 };
 
-/** What the verifier concluded. */
-export type ObligationVerdict = {
-  /** "violated" — the property does not hold. "holds" — it does.
-   *  "unclear" — the two ends do not settle it. */
-  verdict: "violated" | "holds" | "unclear";
-  /** Why, in one line. */
-  reason: string;
-  /** True when the verifier read both ends. A verdict without that
-   *  is discarded. */
-  readBothEnds: boolean;
-};
+/**
+ * What the verifier concluded.
+ *
+ * The two arms are the trust rule: a caller narrows on `trusted`
+ * before it can read a verdict, so a "violated" that nobody read
+ * cannot be posted.
+ */
+export type ObligationVerdict =
+  | {
+      /** The verdict is evidence: both ends were read. */
+      trusted: true;
+      verdict: "violated" | "holds" | "unclear";
+      reason: string;
+      /**
+       * The line in the `where` file where the reliance happens.
+       *
+       * The finding is anchored like every other finding: the kill
+       * filter drops a finding with no path:line, so a violation
+       * without a line never reaches the author.
+       */
+      line?: number;
+    }
+  | {
+      /** No trusted verdict: the ends were not read, or the answer was unusable. */
+      trusted: false;
+      reason: string;
+    };
 
 export function buildObligationScanPrompt(ctx: Ctx, deps: Deps): string {
   const range = ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
@@ -75,7 +98,11 @@ export function buildObligationScanPrompt(ctx: Ctx, deps: Deps): string {
     "nothing in either file checks the property on its own. A property",
     "one function verifies is not a cross-location reliance.",
     "",
-    "Read the diff. Report at most five triples, most load-bearing",
+    "`where` must be a file this change touches — a finding that points",
+    "at code the PR did not change is not a finding.",
+    "",
+    "Read the diff. Report at most " +
+      `${OBLIGATIONS_MAX_VERIFIERS} triples, most load-bearing ` +
     "first. If the change has no cross-location reliance, report none.",
     "",
     "# Diff range",
@@ -121,12 +148,14 @@ export function buildObligationVerifyPrompt(
     "Read BOTH files with `read_file`. Do not answer from the paths",
     "alone: the property is only settled by the code on both sides.",
     "",
-    "Then answer whether the property holds:",
+    "Then answer whether the property holds, and name the line in the",
+    "`where` file where the reliance happens.",
     "",
     "```json",
     "{",
     '  "verdict": "violated | holds | unclear",',
-    '  "reason": "one line: what in the code settles it"',
+    '  "reason": "one line: what in the code settles it",',
+    '  "line": 42',
     "}",
     "```",
     "",
@@ -156,15 +185,16 @@ export function parseObligations(text: string | null | undefined): Obligation[] 
     // hold a cross-location reliance.
     if (where === reliesOn) continue;
     out.push({ where, reliesOn, property });
-    if (out.length >= OBLIGATIONS_MAX_TRIPLES) break;
+    if (out.length >= OBLIGATIONS_MAX_PARSED_TRIPLES) break;
   }
   return out;
 }
 
 /** parseVerdict reads the verifier's JSON. */
 export function parseVerdict(text: string | null | undefined): {
-  verdict: ObligationVerdict["verdict"];
+  verdict: "violated" | "holds" | "unclear";
   reason: string;
+  line?: number;
 } | null {
   const parsed = safeJsonParse<Record<string, unknown> | null>(text, null);
   if (!parsed || typeof parsed !== "object") return null;
@@ -172,7 +202,11 @@ export function parseVerdict(text: string | null | undefined): {
   if (v !== "violated" && v !== "holds" && v !== "unclear") return null;
   const reason = typeof parsed.reason === "string" ? parsed.reason.trim() : "";
   if (!reason) return null;
-  return { verdict: v, reason };
+  const line =
+    typeof parsed.line === "number" && Number.isInteger(parsed.line) && parsed.line > 0
+      ? parsed.line
+      : undefined;
+  return { verdict: v, reason, ...(line ? { line } : {}) };
 }
 
 /**
@@ -200,9 +234,13 @@ export async function enumerateObligations(
  * verifyObligation checks one triple.
  *
  * The verifier gets its own read tracker, so the runner can tell
- * which files THIS call touched. A verdict from a call that did not
- * read both ends is discarded: the property is settled by the code on
- * both sides, and an answer that never looked at it is not evidence.
+ * which files THIS call opened. A verdict from a call that did not
+ * open both ends is not trusted: the property is settled by the code
+ * on both sides, and an answer that never looked at it is not
+ * evidence.
+ *
+ * A whole-range diff does not count. It covers the review's range,
+ * and a path the scan invented may be outside it entirely.
  */
 export async function verifyObligation(
   obligation: Obligation,
@@ -229,12 +267,18 @@ export async function verifyObligation(
   );
   const parsed = parseVerdict(result?.text);
   if (!parsed) {
-    return { verdict: "unclear", reason: "the verifier's answer was unusable", readBothEnds: false };
+    return { trusted: false, reason: "the verifier's answer was unusable" };
   }
   const readBothEnds =
-    hasPathRead(coverage, obligation.where, repoDir) &&
-    hasPathRead(coverage, obligation.reliesOn, repoDir);
-  return { ...parsed, readBothEnds };
+    hasOpenedPath(coverage, obligation.where, repoDir) &&
+    hasOpenedPath(coverage, obligation.reliesOn, repoDir);
+  if (!readBothEnds) {
+    return {
+      trusted: false,
+      reason: "the verifier did not open both ends of the reliance",
+    };
+  }
+  return { trusted: true, ...parsed };
 }
 
 /**
@@ -249,25 +293,46 @@ export async function runObligationsPass(
   ctx: Ctx,
   deps: Deps,
 ): Promise<Finding[]> {
+  // Without tools the verifier cannot read a file, so no verdict can
+  // be trusted — and the pass would spend the scan call plus five
+  // verifier calls to learn that. Check once, before the scan.
+  if (!toolsAvailable(ctx, deps)) {
+    deps.log?.("obligations", "no tools available; the pass cannot check a reliance");
+    return [];
+  }
   const obligations = await enumerateObligations(ctx, deps);
   if (obligations.length === 0) return [];
-  const findings: Finding[] = [];
   const batch = obligations.slice(0, OBLIGATIONS_MAX_VERIFIERS);
+  // The verifiers are independent, so they run together: awaited one
+  // at a time, five of them against a 120 s ceiling would add ten
+  // minutes of runner wall clock to a review.
+  const settled = await Promise.allSettled(
+    batch.map((obligation) => verifyObligation(obligation, ctx, deps)),
+  );
+  const findings: Finding[] = [];
   for (let i = 0; i < batch.length; i++) {
-    const obligation = batch[i]!;
-    let verdict: ObligationVerdict;
-    try {
-      verdict = await verifyObligation(obligation, ctx, deps);
-    } catch {
+    const outcome = settled[i];
+    if (!outcome || outcome.status === "rejected") {
       // A verifier that threw tells us nothing. The pass is
       // fail-open: skip this triple and keep the rest.
       continue;
     }
-    if (verdict.verdict !== "violated") continue;
-    if (!verdict.readBothEnds) {
+    const verdict = outcome.value;
+    if (!verdict.trusted) {
       deps.log?.("obligations", "verdict discarded: the verifier did not read both ends", {
-        where: obligation.where,
-        reliesOn: obligation.reliesOn,
+        where: batch[i]!.where,
+        reliesOn: batch[i]!.reliesOn,
+        reason: verdict.reason,
+      });
+      continue;
+    }
+    if (verdict.verdict !== "violated") continue;
+    // The finding is anchored like every other finding: the kill
+    // filter drops a finding with no path:line, and a violation
+    // with no line never reaches the author.
+    if (!verdict.line) {
+      deps.log?.("obligations", "violation discarded: the verifier named no line", {
+        where: batch[i]!.where,
       });
       continue;
     }
@@ -279,12 +344,13 @@ export async function runObligationsPass(
       // a merge costs more than one that asks for attention. The
       // validator can still revise it up.
       severity: "follow-up",
-      title: `The property does not hold: ${obligation.property}`,
+      title: `The property does not hold: ${batch[i]!.property}`,
       body:
-        `${obligation.where} relies on ${obligation.reliesOn}. ` +
-        `The property that must hold between them: ${obligation.property}. ` +
+        `${batch[i]!.where} relies on ${batch[i]!.reliesOn}. ` +
+        `The property that must hold between them: ${batch[i]!.property}. ` +
         `A verifier that read both files found it violated. ${verdict.reason}`,
-      path: obligation.where,
+      path: batch[i]!.where,
+      line: verdict.line,
     });
   }
   return findings;

@@ -645,33 +645,43 @@ verifies such a property, which is why the language-agnostic catalog
 can only reach it as prose — the `coupled-invariants` skill asks for
 it, and the model has to hold both ends in one context.
 
-The pass does two things:
+The pass does three things:
 
 1. **Enumerate.** One call asks for the change's reliance triples:
    `where`, `reliesOn`, `property`. A triple whose two ends are the
    same file is dropped — a single file cannot hold a cross-location
-   reliance.
+   reliance. `where` must be a file the change touches: a finding
+   that points at code the PR did not change is not a finding.
 2. **Verify.** One small call per triple, with `read_file` available.
-   The verifier must physically read both ends; a verdict from a call
-   that did not is **discarded**. The property is settled by the code
-   on both sides, and an answer that never looked at it is not
-   evidence. The runner enforces this with the read tracker
-   (`hasPathRead` in `lib/reading_coverage.ts`), which the verifier's
-   own tool calls fill.
+   The verifier must **open** both ends; a verdict from a call that
+   did not is discarded. The property is settled by the code on both
+   sides, and an answer that never looked at it is not evidence. The
+   runner enforces this with the read tracker
+   (`hasOpenedPath` in `lib/reading_coverage.ts`), which the
+   verifier's own tool calls fill. A whole-range diff does not count:
+   it covers the review's range, and a path the scan invented may be
+   outside it entirely. The trust rule is in the verdict's type, so a
+   caller cannot consume a verdict without it.
+3. **Anchor.** A violated obligation becomes a **Follow-up** finding
+   under the `coupled-invariants` lens, naming both ends, the
+   property, and why it does not hold. It carries the line in the
+   `where` file where the reliance happens: the kill filter drops a
+   finding with no path:line, so a violation without an anchor never
+   reaches the author.
 
-A violated obligation becomes a **Follow-up** finding under the
-`coupled-invariants` lens, naming both ends, the property, and why it
-does not hold. Follow-up and not Blocking: the pass is a mechanical
-cross-file check with a model verifier, and a false positive that
-blocks a merge costs more than one that asks for attention. The
-validator can still revise it up.
+Follow-up and not Blocking: the pass is a mechanical cross-file check
+with a model verifier, and a false positive that blocks a merge costs
+more than one that asks for attention. The validator can still revise
+it up.
 
-The pass is **bounded** — at most five triples, at most five
-verifiers, and a per-call timeout — and **fail-open**: a failed call,
-a thrown verifier, or an unusable answer costs findings, never the
-review. It is behind the `obligations` feature flag; with the flag
-off the sub-stage logs one skip line and the pipeline is byte-identical
-to a pre-BOOP-319 run.
+The pass is **bounded** — at most five verifiers, run together, so
+the wall clock stays inside the budget the expert panel already
+respects — and **fail-open**: a failed call, a thrown verifier, or an
+unusable answer costs findings, never the review. It needs the tools:
+without `read_file` no verdict can be trusted, so the stage checks
+once and spends nothing. It is behind the `obligations` feature flag;
+with the flag off the sub-stage logs one skip line and the pipeline
+is byte-identical to a pre-BOOP-319 run.
 
 ### The per-language rule layer (BOOP-305)
 

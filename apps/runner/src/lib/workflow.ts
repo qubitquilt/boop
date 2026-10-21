@@ -610,7 +610,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "obligations",
     statusStage: null,
     description:
-      "BOOP-319: enumerate the change's cross-location reliance triples (where / relies_on / property) and check each one with a small verifier that must physically read both ends. A violated obligation becomes a finding. Bounded (a cap on the triples and on the verifiers) and fail-open: any failure yields nothing and the review proceeds. Flag-gated; a silent no-op when the flag is off.",
+      "BOOP-319: enumerate the change's cross-location reliance triples (where / reliesOn / property) and check each one with a small verifier that must physically read both ends. A violated obligation becomes a finding. Bounded (a cap on the triples and on the verifiers) and fail-open: any failure yields nothing and the review proceeds. Flag-gated; a silent no-op when the flag is off.",
     input: "ctx.featureFlags, ctx.diffRange, deps.paths.repoDir, deps.fs, deps.execFile, state.findings",
     output: "state.findings (plus the obligation findings)",
     idempotent: true,

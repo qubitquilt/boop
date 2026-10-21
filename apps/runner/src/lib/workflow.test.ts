@@ -8350,6 +8350,10 @@ test("a hostless sub-stage's artifacts carry the unscoped scope (BOOP-372)", asy
 
 test("the obligations sub-stage appends its findings to the gathered ones (BOOP-319)", async () => {
   const deps = recordingDeps({
+    // The verifier needs the tools: without read_file it cannot open
+    // a file, so no verdict can be trusted and the pass spends
+    // nothing.
+    execFile: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
     callOpenRouter: async (
       _prompt: string,
       opts: { stage?: string; readCoverage?: { readFiles: Set<string> } },
@@ -8364,11 +8368,15 @@ test("the obligations sub-stage appends its findings to the gathered ones (BOOP-
           model: "m",
         };
       }
-      // The read tool's effect: both ends were read.
+      // The read tool's effect: both ends were opened.
       opts.readCoverage?.readFiles.add("src/a.ts");
       opts.readCoverage?.readFiles.add("src/b.ts");
       return {
-        text: JSON.stringify({ verdict: "violated", reason: "the key drifts" }),
+        text: JSON.stringify({
+          verdict: "violated",
+          reason: "the key drifts",
+          line: 12,
+        }),
         model: "m",
       };
     },
@@ -8386,6 +8394,9 @@ test("the obligations sub-stage appends its findings to the gathered ones (BOOP-
   assert.equal(state.findings.length, 2);
   assert.equal(state.findings[1].expert, "coupled-invariants");
   assert.equal(state.findings[1].path, "src/a.ts");
+  // The anchor: the kill filter, which runs next, drops a finding
+  // with no path:line.
+  assert.equal(state.findings[1].line, 12);
 });
 
 test("the obligations sub-stage is inert when the flag is off (BOOP-319)", async () => {
