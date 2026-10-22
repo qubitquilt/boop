@@ -123,7 +123,7 @@ export type VerifiedWalkthrough = {
 };
 
 /**
- * knownBasenameIndex maps a bare filename to the repo-relative
+ * changedBasenameIndex maps a bare filename to the repo-relative
  * paths that carry it.
  *
  * A walkthrough cites `OptionSummary.module.scss` far more often
@@ -169,20 +169,24 @@ function changedExactIndex(changedPaths: readonly string[] | undefined): Set<str
  * does not exist in the checkout. Never throws; on an unexpected error
  * the original text is returned.
  *
- * `changedPaths` is the PR's changed-file set — the same set
- * `ctx.changedPaths` carries. A bare filename that
- * exactly one of those files carries resolves to it — the model
- * abbreviated the path, and the file is real.
+ * `opts.changedPaths` is the PR's changed-file set — the same set
+ * `ctx.changedPaths` carries. A bare filename that exactly one of
+ * those files carries resolves to it — the model abbreviated the
+ * path, and the file is real. `opts.log`, when given, receives one
+ * line per dropped reference.
  */
 export async function verifyWalkthroughReferences(
   walkthrough: string,
   repoDir: string | null | undefined,
   fs: (Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>) | null | undefined,
-  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
-  changedPaths?: readonly string[],
+  opts?: {
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+    changedPaths?: readonly string[];
+  },
 ): Promise<VerifiedWalkthrough> {
   const original: VerifiedWalkthrough = { walkthrough, invalid: [] };
   if (!walkthrough || !repoDir || !fs) return original;
+  const { log, changedPaths } = opts ?? {};
   try {
     const candidates = extractReferenceCandidates(walkthrough);
     if (candidates.length === 0) return original;

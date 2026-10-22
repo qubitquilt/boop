@@ -61,7 +61,7 @@ test("invalid references drop their line; valid lines survive", async () => {
     text,
     "/work/repo",
     fakeFs(["/work/repo/src/lib/real.ts"]),
-    (_stage, msg, extra) => logs.push({ msg, extra }),
+    { log: (_stage, msg, extra) => logs.push({ msg, extra }) },
   );
   assert.match(out.walkthrough, /real\.ts/);
   assert.doesNotMatch(out.walkthrough, /hallucinated/);
@@ -138,8 +138,11 @@ test("a changed file cited by its bare name is not dropped", async () => {
     text,
     "/work/repo",
     fakeFs([]),
-    undefined,
-    ["lib/components/showroom2/checkout/optionSummary/OptionSummary.module.scss"],
+    {
+      changedPaths: [
+        "lib/components/showroom2/checkout/optionSummary/OptionSummary.module.scss",
+      ],
+    },
   );
   assert.match(out.walkthrough, /OptionSummary\.module\.scss/);
   assert.doesNotMatch(out.walkthrough, /Ghost\.ts/);
@@ -154,8 +157,7 @@ test("a bare name several changed files share stays unresolved", async () => {
     text,
     "/work/repo",
     fakeFs([]),
-    undefined,
-    ["src/a/index.ts", "src/b/index.ts"],
+    { changedPaths: ["src/a/index.ts", "src/b/index.ts"] },
   );
   assert.deepEqual(out.invalid, ["index.ts"]);
 });
@@ -166,8 +168,7 @@ test("a changed file cited by its full path still resolves", async () => {
     text,
     "/work/repo",
     fakeFs(["/work/repo/src/lib/real.ts"]),
-    undefined,
-    ["src/lib/real.ts"],
+    { changedPaths: ["src/lib/real.ts"] },
   );
   assert.match(out.walkthrough, /real\.ts/);
   assert.deepEqual(out.invalid, []);
@@ -199,8 +200,7 @@ test("a changed file the worktree no longer has still resolves", async () => {
     text,
     "/work/repo",
     fakeFs([]),
-    undefined,
-    ["src/removed.ts"],
+    { changedPaths: ["src/removed.ts"] },
   );
   assert.match(out.walkthrough, /src\/removed\.ts/);
   assert.doesNotMatch(out.walkthrough, /src\/ghost\.ts/);

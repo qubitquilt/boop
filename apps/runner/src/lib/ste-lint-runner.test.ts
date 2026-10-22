@@ -452,12 +452,12 @@ test("runSteLint stops once the loop REACHES the small-drift band (2026-10-21)",
 test("runSteLint stops while the best sits in the band even when the latest draft regresses out of it", async () => {
   // The band is read off the BEST draft, not the latest. A
   // later draft can regress PAST a best that already sits
-  // inside the band: best at 1, the polisher returns 3. An
-  // `after`-based band would read 3 — normal-drift regime —
+  // inside the band: best at 1, the polisher returns 5. An
+  // `after`-based band would read 5 — normal-drift regime —
   // and pay another call from a draft already inside the band;
   // every scenario before this one kept the latest draft inside
   // the band too, so reverting to `after` kept the suite green.
-  // Drift 3 -> 1 -> 3 pins the best-draft read: one
+  // Drift 5 -> 1 -> 5 pins the best-draft read: one
   // no-improvement iteration at best-drift 1 ends the loop.
   const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
   const almostClean =
@@ -472,9 +472,10 @@ test("runSteLint stops while the best sits in the band even when the latest draf
     "=== CONFIDENCE ===\n" +
     "high\n" +
     "=== END ===";
-  // Drift 3, the DIRTY_REVIEW_3 shape — OUTSIDE the small-drift
-  // band, so an `after`-based band read would keep the loop on
-  // the normal two-iteration plateau.
+  // Drift 5, the DIRTY_REVIEW_3 shape (that constant's name
+  // predates its measured count) — OUTSIDE the small-drift band,
+  // so an `after`-based band read would keep the loop on the
+  // normal two-iteration plateau.
   const regressed =
     "=== SUMMARY ===\n" +
     "## Summary\n\n" +
@@ -489,8 +490,8 @@ test("runSteLint stops while the best sits in the band even when the latest draf
     "=== END ===";
   const deps = fakeDeps({
     callOpenRouter: callOpenRouterReturning([
-      almostClean,   // iter 1: drift 3 -> 1, an improvement
-      regressed,     // iter 2: drift 1 -> 3, out of the band
+      almostClean,   // iter 1: drift 5 -> 1, an improvement
+      regressed,     // iter 2: drift 1 -> 5, out of the band
       almostClean,   // iter 3: must never run
       almostClean,
     ]),

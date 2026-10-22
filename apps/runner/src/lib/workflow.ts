@@ -2812,8 +2812,9 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 }
 
 /**
- * renderSharedUntrustedBlocks renders the walkthrough stage's three
- * untrusted blocks against ONE delimiter pair.
+ * attachSharedUntrustedBlocks renders the walkthrough stage's three
+ * untrusted blocks against ONE delimiter pair and attaches them to
+ * `ctx`.
  *
  * BOOP-322: one marker pair for the whole prompt. The repository
  * context, the CI artifact, and the PR narrative travel in the same
@@ -2825,7 +2826,7 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
  * fourth block joining the prompt — lands here, not in the
  * sub-stage's orchestration.
  */
-function renderSharedUntrustedBlocks(ctx: Ctx, state: State): void {
+function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   const promptDelimiters = untrustedDelimiters(
     [
       state.repoContext?.agentsMd ?? "",
@@ -2842,8 +2843,8 @@ function renderSharedUntrustedBlocks(ctx: Ctx, state: State): void {
 async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   // BOOP-322: the three untrusted blocks share one marker pair,
   // chosen against every body they carry. The render and its reason
-  // live in renderSharedUntrustedBlocks above.
-  renderSharedUntrustedBlocks(ctx, state);
+  // live in attachSharedUntrustedBlocks above.
+  attachSharedUntrustedBlocks(ctx, state);
   const gen = overrides.generateWalkthrough || defaultGenerateWalkthrough;
   // BOOP-65: the walkthrough's SDK call streams to
   // streams/<runId>/walkthrough/ when the run has an artifact
@@ -2860,19 +2861,36 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   // range leaves it unset, and those are exactly the awkward runs
   // the 2026-10-21 incident came from. `changedFilesInRange` gives
   // the same set the code-graph stage derives, so it is the
-  // fallback. Best-effort: a failed read yields an empty set, which
-  // is the pre-fix behaviour.
-  let changedPaths: string[] = (state.selection?.decisions ?? [])
+  // fallback; every `reviewRangeCandidates` entry is tried because
+  // the two-dot form resolves on a shallow clone where the
+  // merge-base form does not. Best-effort: a failed read yields an
+  // empty set, which is the pre-fix behaviour — logged below so a
+  // degraded run reads differently from a PR that changed nothing.
+  const selectionPaths = (state.selection?.decisions ?? [])
     .filter((d) => d && typeof d.path === "string")
     .map((d) => d.path);
+  let changedPaths = selectionPaths;
   if (changedPaths.length === 0 && deps.execFile) {
     const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
-    const range = reviewRange(ctx);
-    if (repoDir && range) {
-      changedPaths = await changedFilesInRange(deps.execFile, repoDir, range);
+    if (repoDir) {
+      for (const range of reviewRangeCandidates(ctx)) {
+        changedPaths = await changedFilesInRange(deps.execFile, repoDir, range);
+        if (changedPaths.length > 0) break;
+      }
     }
   }
   ctx.changedPaths = changedPaths;
+  if (changedPaths.length === 0) {
+    // An empty set and a PR that changed nothing look the same to
+    // the checker: bare names stop resolving either way. Say which
+    // input produced it, so a degraded run is not read as a clean
+    // one — the generated-walkthrough line still carries
+    // `changedPaths: 0` as the fact.
+    deps.log("walkthrough", "changed-file set empty; bare names will not resolve", {
+      selectionPaths: selectionPaths.length,
+      fallbackTried: Boolean(deps.execFile),
+    });
+  }
   const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
   state.walkthrough = walkthrough;
   state.walkthroughTelemetry = telemetry;

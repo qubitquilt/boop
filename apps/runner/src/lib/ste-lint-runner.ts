@@ -6,10 +6,15 @@
 //   1. The drift count drops to or below the threshold.
 //   2. Two consecutive *successful* iterations return the same
 //      drift count (no improvement plateau). BOOP-72: in the
-//      small-drift regime (initial drift ≤ 2) ONE
+//      small-drift regime (best drift ≤ 2) ONE
 //      no-improvement iteration ends the loop — the canon#5
 //      run burned both small-drift iterations shipping an
-//      unchanged draft.
+//      unchanged draft. The regime reads the BEST draft seen so
+//      far, re-evaluated on every iteration — not the initial
+//      drift — so a loop that starts above the band and reaches
+//      it stops there, and a later draft regressing out of the
+//      band does not extend the loop past a best already
+//      inside it.
 //   3. Two consecutive iterations fail (SDK abort, timeout,
 //      parse error — the consecutive-failure stop below).
 //   4. The polisher explicitly signals no improvement.
