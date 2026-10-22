@@ -41,6 +41,8 @@ import {
 import { safeJsonParse } from "./json_shape.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
 import { renderRuleBlock, selectRuleBindings } from "./rules/rules.ts";
+import { verifyFindings } from "./verification.ts";
+import { FLAG_AUTO_FIX, FLAG_VERIFICATION, isEnabled } from "./flags.ts";
 import { renderReviewDeltaBlock } from "./openrouter/prompt.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { withStreamSink } from "./streams.ts";
@@ -71,9 +73,12 @@ import type {
   ExpertResult,
   ExpertShared,
   Finding,
+  FixInstruction,
+  FixKind,
   MetaReviewFn,
   LensTelemetry,
   Review,
+  Verification,
 } from "../types.ts";
 
 // selectSkills takes the top MAX_DISPATCH_SKILLS (3) entries
@@ -207,7 +212,8 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
       if (err && typeof err === "object") (err as { expert?: string }).expert = name;
       throw err;
     });
-    const parsed = parseExpertResponse(callResult?.text, name);
+    const blocks = featureBlocks(ctx);
+    const parsed = parseExpertResponse(callResult?.text, name, blocks);
     for (const f of parsed.findings) {
       if (f && !f.expert) f.expert = name;
     }
@@ -225,6 +231,12 @@ export function makeCustomExpert(lens: CustomLens): ExpertFn {
     // the validator and the narrator as if it were real content.
     const screened = await screenUnparsedFindings(findings, ctx, deps);
     findings = screened.findings;
+    // BOOP-320: a custom lens is an expert like any other. Its
+    // verification scripts run under the same guard, and a finding
+    // whose script never ran must not be capped as if it had.
+    if (blocks.verification) {
+      findings = await verifyFindings(findings, ctx, deps);
+    }
     const u = callResult?.usage || {};
     const telemetry: LensTelemetry | null = callResult
       ? {
@@ -364,6 +376,12 @@ export function buildExpertPrompt(
 ): string {
   const toolsOn = toolsAvailable(ctx, deps);
   const deltaBlock = renderReviewDeltaBlock(ctx);
+  // BOOP-320 / BOOP-321: the two optional blocks in the output spec.
+  // Each rides behind its own flag, so a run with the flag off gets
+  // the spec it had before the ticket.
+  const blocks = featureBlocks(ctx);
+  const verificationOn = blocks.verification;
+  const fixOn = blocks.fixInstruction;
   return [
     "# Task",
     "",
@@ -474,6 +492,31 @@ export function buildExpertPrompt(
     '      "body": "1-3 sentence prose. No Observation/Impact/Suggestion formula.",',
     '      "path": "path/to/file.ext",  // optional; omit for cross-cutting findings',
     '      "line": 42  // optional; line in the post-diff file',
+    // BOOP-320: the optional verification block. The runner executes
+    // the script under the tool guard and records the outcome on the
+    // finding, so a finding nobody checked is not trusted as
+    // Blocking.
+    ...(verificationOn
+      ? [
+          '      "verification": {  // optional; a script that checks this finding',
+          '        "description": "one line: what the script checks",',
+          '        "interpreter": "sh | python3",',
+          "        \"script\": \"the script body; it runs in the PR's working tree\",",
+          "      },",
+        ]
+      : []),
+    // BOOP-321: the optional remediation block. The auto-fixer reads
+    // it instead of re-deriving the fix from the prose.
+    ...(fixOn
+      ? [
+          '      "fix_instruction": {  // optional; a machine-readable remediation block',
+          '        "summary": "one line: what to change",',
+          '        "kind": "replace | guard | extract | rename | remove | add | other",',
+          '        "steps": ["one step per line"],',
+          '        "hints": ["file paths, symbol names, test names"]',
+          "      },",
+        ]
+      : []),
     "    }",
     "  ]",
     "}",
@@ -619,7 +662,8 @@ async function defaultExpert(
     if (err && typeof err === "object") (err as { expert?: string }).expert = name;
     throw err;
   }
-  const parsed = parseExpertResponse(callResult?.text, name);
+  const blocks = featureBlocks(ctx);
+  const parsed = parseExpertResponse(callResult?.text, name, blocks);
   for (const f of parsed.findings) {
     if (f && !f.expert) f.expert = name;
   }
@@ -632,6 +676,13 @@ async function defaultExpert(
   );
   const screened = await screenUnparsedFindings(findings, ctx, deps);
   findings = screened.findings;
+  // BOOP-320: run the verification script the expert supplied and
+  // record the receipt on the finding. The script runs under the
+  // tool guard, so it is strictly less capable than the
+  // `run_command` tool the model already holds.
+  if (blocks.verification) {
+    findings = await verifyFindings(findings, ctx, deps);
+  }
   const u = callResult?.usage || {};
   const telemetry: LensTelemetry | null = callResult
     ? {
@@ -683,7 +734,43 @@ type ParsedExpert = {
   demotedSeverity: Map<string, unknown>;
 };
 
-function parseExpertResponse(text: string | null | undefined, name: string): ParsedExpert {
+/**
+ * The wire shape of one finding in the expert's JSON. The two
+ * optional blocks arrive under their wire names — `verification` and
+ * `fix_instruction` — and the parser picks them explicitly: an
+ * expert's extra JSON keys are dropped, so a field that is not named
+ * here does not ride along.
+ */
+type ParsedFinding = Partial<Finding> & {
+  verification?: unknown;
+  fix_instruction?: unknown;
+};
+
+/**
+ * The two optional blocks a run accepts, read from the feature flags.
+ *
+ * The prompt spec is gated on the same flags, so a run with a flag
+ * off neither asks for the block nor keeps one the model volunteered.
+ * A block the runner never asked for is still untrusted content, and
+ * a finding whose check was never scheduled is not one the runner may
+ * demote.
+ */
+function featureBlocks(ctx: Ctx): { verification: boolean; fixInstruction: boolean } {
+  const flags = (ctx.featureFlags ?? {}) as Record<string, boolean>;
+  return {
+    verification: isEnabled(flags, FLAG_VERIFICATION),
+    fixInstruction: isEnabled(flags, FLAG_AUTO_FIX),
+  };
+}
+
+function parseExpertResponse(
+  text: string | null | undefined,
+  name: string,
+  // Which of the two optional blocks this run accepts. There is no
+  // default: a caller that forgets to say would get the blocks ON,
+  // which is the opposite of a run with the flag off.
+  blocks: { verification: boolean; fixInstruction: boolean },
+): ParsedExpert {
   if (!text || !text.trim()) {
     return { findings: [], demotedSeverity: new Map() };
   }
@@ -706,13 +793,15 @@ function parseExpertResponse(text: string | null | undefined, name: string): Par
   const out: Finding[] = [];
   const demotedSeverity = new Map<string, unknown>();
   for (let i = 0; i < findings.length; i++) {
-    const f = findings[i] as Partial<Finding> | null;
+    const f = findings[i] as ParsedFinding | null;
     if (!f) continue;
     const f_id = typeof f.id === "string" && f.id ? f.id : `${name}-${i}`;
     const severity = normalizeSeverity(f.severity);
     if (severity === "info" && !isSeverity(f.severity)) {
       demotedSeverity.set(f_id, f.severity);
     }
+    const verification = blocks.verification ? parseVerification(f.verification) : null;
+    const fixInstruction = blocks.fixInstruction ? parseFixInstruction(f.fix_instruction) : null;
     out.push({
       id: f_id,
       expert: name,
@@ -721,9 +810,78 @@ function parseExpertResponse(text: string | null | undefined, name: string): Par
       body: typeof f.body === "string" ? f.body : "",
       ...(typeof f.path === "string" ? { path: f.path } : {}),
       ...(Number.isInteger(f.line) ? { line: f.line as number } : {}),
+      // BOOP-320 / BOOP-321: the two optional blocks. The parser
+      // picks them explicitly — an expert's extra JSON keys are
+      // dropped here, so a field that is not named does not ride
+      // along.
+      ...(verification ? { verification } : {}),
+      ...(fixInstruction ? { fixInstruction } : {}),
     });
   }
   return { findings: out, demotedSeverity };
+}
+
+/**
+ * BOOP-320: the expert's optional verification block.
+ *
+ * A block with no script is not a verification: there is nothing to
+ * run, so the finding carries no verification at all. The status
+ * starts unverified — the finding has not been confirmed yet — and
+ * the runner replaces it with the receipt once the script has run.
+ */
+function parseVerification(raw: unknown): Verification | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const script = typeof o.script === "string" ? o.script : "";
+  if (!script.trim()) return null;
+  return {
+    description: typeof o.description === "string" ? o.description : "",
+    interpreter:
+      typeof o.interpreter === "string" && o.interpreter.trim()
+        ? o.interpreter.trim()
+        : "sh",
+    status: "unverified",
+    script,
+  };
+}
+
+/** The classes of fix a fix instruction can name. */
+const FIX_KINDS: readonly FixKind[] = [
+  "replace",
+  "guard",
+  "extract",
+  "rename",
+  "remove",
+  "add",
+  "other",
+];
+
+/**
+ * BOOP-321: the expert's optional remediation block.
+ *
+ * A block with no summary or no steps is not an instruction: the
+ * auto-fixer would have nothing to act on, and an empty block is
+ * worse than no block. An unrecognised kind becomes "other" rather
+ * than dropping the instruction.
+ */
+function parseFixInstruction(raw: unknown): FixInstruction | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const summary = typeof o.summary === "string" ? o.summary.trim() : "";
+  const steps = stringList(o.steps);
+  if (!summary || steps.length === 0) return null;
+  const kindRaw = typeof o.kind === "string" ? o.kind.trim().toLowerCase() : "";
+  const kind = (FIX_KINDS as readonly string[]).includes(kindRaw)
+    ? (kindRaw as FixKind)
+    : "other";
+  return { summary, kind, steps, hints: stringList(o.hints) };
+}
+
+function stringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    .map((v) => v.trim());
 }
 
 function normalizeSeverity(s: unknown): Finding["severity"] {

@@ -37,7 +37,7 @@ import { AUTO_FIXER_FILE } from "./config.ts";
 import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
 import { callOpenRouter as defaultCallOpenRouter } from "./openrouter/sdk.ts";
 import type { CallResult } from "../types.ts";
-import type { Ctx, Deps, State } from "../types.ts";
+import type { Ctx, Deps, FixInstruction, State } from "../types.ts";
 
 /** The commit trailer that marks a commit as Boop's own auto-fix. */
 export const AUTOFIX_TRAILER = "Auto-fix: boop";
@@ -169,6 +169,25 @@ export function parseFixerReply(text: string | undefined | null): FixerReply | n
   return { fixed, skipped, testCommand, testPassed };
 }
 
+/**
+ * renderFixInstruction renders the structured remediation block the
+ * auto-fixer acts on.
+ *
+ * The format is stable: the fixer reads a summary, a class, the steps
+ * and the pointers, and does not re-derive the fix from the finding's
+ * prose. Exported so the format is pinned by a test.
+ */
+export function renderFixInstruction(instruction: FixInstruction): string {
+  const lines: string[] = [`  fix (${instruction.kind}): ${instruction.summary}`];
+  for (const step of instruction.steps) {
+    lines.push(`    - ${step}`);
+  }
+  if (instruction.hints.length > 0) {
+    lines.push(`    hints: ${instruction.hints.join(", ")}`);
+  }
+  return lines.join("\n");
+}
+
 // buildFixerPrompt is deterministic: same inputs produce the same
 // prompt. The agent file (skills/boop/agents/auto-fixer.md) carries
 // the rules; this carries the data.
@@ -188,6 +207,17 @@ export function buildFixerPrompt(opts: {
   for (const t of opts.tasks) {
     parts.push(`- ${t.id} — ${t.path}:${t.line} (${t.severity}) — ${t.title}`);
     const body = t.body.length > 600 ? `${t.body.slice(0, 600)}…` : t.body;
+    if (t.fixInstruction) {
+      // The instruction is the task. The finding's prose is the
+      // evidence behind it, and it carries what the structured block
+      // does not: the concrete snippet and the observed failure.
+      // Dropping it would leave the fixer to re-derive the edit on a
+      // branch the runner commits. The instruction leads, so the
+      // evidence reads as supporting detail.
+      parts.push(renderFixInstruction(t.fixInstruction));
+      parts.push(`  finding: ${body.replaceAll("\n", "\n  ")}`);
+      continue;
+    }
     parts.push(`  ${body.replaceAll("\n", "\n  ")}`);
   }
   parts.push(

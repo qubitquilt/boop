@@ -845,6 +845,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_BOT_LOGIN`                                                                                                                          | `BOT_LOGIN` on receiver                          | GitHub login of the bot App (e.g. `booppr[bot]`). When set on a re-review, the runner resolves outdated Boop review threads and minimizes prior Boop issue comments.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_REPO_DIR` / `BOOP_CONFIG_SRC`                                                                                                       | local runs only                                  | Override the clone and ConfigMap-mount paths. The Job template pins `/work/repo` and `/home/runner/.config/runner`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `BOOP_LEARNINGS_FILE`                                                                                                                     | local runs only (BOOP-299)                       | Where the repo's learnings document is seeded for this run. Default `/work/.boop/learnings.md`. Deliberately not under `repoDir` — the document is a BoopPr artifact, not part of the PR. See [Repo learnings](#repo-learnings-sub-workflow-learnings--reflection-boop-299).                                                                                                                                                                                                                                                                                                                                                                                            |
+| `BOOP_VERIFICATION_SCRATCH_DIR`                                                                                                           | optional; local runs only (BOOP-320)             | Where a verification script is written. Default: a sibling of the work tree (`<repoDir>/../.boop/verify`), so the auto-fixer never stages the script. Deliberately not under `repoDir`. See [The finding shape](#the-finding-shape-boop-320-boop-321).                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `BOOP_SKIP_SKILL`                                                                                                                         | Job template                                     | `1` for a minimal-prompt smoke test (debug only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_RTK_DISABLED`                                                                                                                       | Job template                                     | `1` to bypass the [rtk adapter](#rtk-adapter-qub-85) — the runner's file reads go straight to `fs.readFile`, the pre-QUB-85 behavior. Use to reproduce a regression or to debug a poisoned rtk install without rebuilding the image.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_NO_STATUS_COMMENT`                                                                                                                  | Job template                                     | `1` to skip the status comment surface and use reactions on the trigger comment instead (QUB-114). The receiver sets this on issue_comment triggers; the runner does NOT post or PATCH a status comment, and adds a single terminal reaction (🎉 on done, 👎 on failed) on the trigger comment.                                                                                                                                                                                                                                                                                                                                                                         |
@@ -2010,6 +2011,74 @@ skip? }`. `verified` (suite green on the final tree) is the gate
 for shipping. Telemetry rides the existing lens POST as
 `lens: "autofix"` (tokens, cost, steps) so the dogfood can price
 the feature per PR.
+
+### The finding shape (BOOP-320, BOOP-321)
+
+A finding carries two optional fields, and both land in the same
+shape:
+
+```json
+{
+  "verification": {
+    "description": "runs the failing test",
+    "interpreter": "sh",
+    "status": "confirmed",
+    "exitCode": 0,
+    "output": "1 test passed"
+  },
+  "fixInstruction": {
+    "summary": "return the error instead of swallowing it",
+    "kind": "replace",
+    "steps": ["replace the catch with a rethrow"],
+    "hints": ["src/util.ts"]
+  }
+}
+```
+
+**The verification receipt (BOOP-320).** The expert may supply a
+script that checks its own finding. The runner executes it under the
+same guard the `run_command` tool uses — the same denylist, the same
+cwd, the same timeout, the same output cap — and records the outcome.
+A script is therefore strictly less capable than the tool the model
+already holds; the pod's egress remains the outer containment.
+
+The guard reads the script's **body**, not just the command line: the
+script is invoked as `sh <file>`, so the line is clean while the body
+is not (`assertSafeScript` in `lib/tools.ts`). The interpreter comes
+from a closed set — `sh` or `python3` — so the command line is never
+model-chosen. A refused script, a timeout, an unknown interpreter, or
+a script that exits non-zero all leave the finding `unverified`.
+
+A finding whose verification did not confirm is **not Blocking**: the
+severity is capped at Follow-up where the severity is final, so a
+validator revision cannot lift it back. A finding with no verification
+block was never checked, which is a different fact, and keeps its
+severity.
+
+The script never rides on the finding. The receipt is what survives:
+what the script checked, whether it passed, and a capped excerpt of
+what it printed. The excerpt never reaches a prompt — it lives in
+`findings.json`.
+
+**The fix instruction (BOOP-321).** The structured remediation block
+is the auto-fixer's task: it reads the summary, the class, the steps
+and the pointers instead of re-deriving the fix from the finding's
+prose. A finding with no instruction falls back to the prose, because
+without it the fixer would have nothing to act on. The format is
+pinned by `apps/runner/src/lib/autofix.test.ts`.
+
+Both blocks ride behind flags: `verification` for the script, and the
+existing `auto_fix` for the instruction, whose only consumer is the
+fixer. With a flag off the expert's output spec does not mention the
+block and the prompt is byte-identical to a pre-BOOP-320 run.
+
+The runner does not rely on the model keeping to the spec. A block
+the run never asked for is not parsed onto the finding, so a model
+that volunteers one anyway cannot attach a script to a finding the
+run never checked — and a finding whose check was never scheduled is
+not demoted for being unverified. The flag is read in one place
+(`featureBlocks` in `lib/experts.ts`), and the spec, the parse, and
+the execution all follow it.
 
 The fixer's git surface is read-only (BOOP-159): `git status`,
 `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, `grep`

@@ -157,17 +157,33 @@ function assertSafeCommand(cmd: unknown): void {
       `run_command: command exceeds ${RUN_COMMAND_MAX_CHARS} chars`,
     );
   }
-  const tokens = tokenizeForGuard(cmd);
+  assertSafeTokens(tokenizeForGuard(cmd), "run_command");
   const lower = cmd.toLowerCase();
+  for (const needle of INLINE_EXEC_SUBSTRINGS) {
+    if (lower.includes(needle)) {
+      throw new Error(`run_command: blocked inline exec form '${needle}'`);
+    }
+  }
+}
+
+/**
+ * assertSafeTokens applies the denylist to a token list.
+ *
+ * The label is the surface the tokens came from, so the refusal names
+ * the caller the user sees: "run_command: blocked network primitive
+ * 'curl'" reads differently from "verification script: blocked
+ * network primitive 'curl'".
+ */
+function assertSafeTokens(tokens: string[], label: string): void {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!;
     const blockedNetwork = tokenMatchesDenylist(t, NETWORK_TOKENS);
     if (blockedNetwork) {
-      throw new Error(`run_command: blocked network primitive '${blockedNetwork}'`);
+      throw new Error(`${label}: blocked network primitive '${blockedNetwork}'`);
     }
     const l = t.toLowerCase();
     if (SECRET_TOKENS.some((s) => l.includes(s.toLowerCase()))) {
-      throw new Error(`run_command: blocked secret reference '${t}'`);
+      throw new Error(`${label}: blocked secret reference '${t}'`);
     }
     // BOOP-66: `go env <var>` is the Go toolchain's config query,
     // not the env-dump binary. The 2026-09-09 higharc/canon#1 run
@@ -184,20 +200,57 @@ function assertSafeCommand(cmd: unknown): void {
     const goEnvExempt = prev === "go" || prev.endsWith("$(go");
     const blockedEnv = envMatch && !goEnvExempt ? envMatch : null;
     if (blockedEnv) {
-      throw new Error(`run_command: blocked env-dump command '${blockedEnv}'`);
+      throw new Error(`${label}: blocked env-dump command '${blockedEnv}'`);
     }
     const blockedPriv = tokenMatchesDenylist(t, PRIVILEGE_TOKENS);
     if (blockedPriv) {
-      throw new Error(`run_command: blocked privilege command '${blockedPriv}'`);
+      throw new Error(`${label}: blocked privilege command '${blockedPriv}'`);
     }
     const blockedDestr = tokenMatchesDenylist(t, DESTRUCTIVE_TOKENS);
     if (blockedDestr) {
-      throw new Error(`run_command: blocked destructive command '${blockedDestr}'`);
+      throw new Error(`${label}: blocked destructive command '${blockedDestr}'`);
     }
   }
+}
+
+// BOOP-320: a verification script's budget. A script is model-written
+// and PR-derived, so it is smaller and faster than a command the
+// model issues itself.
+export const VERIFICATION_SCRIPT_MAX_CHARS = 8_000;
+export const VERIFICATION_TIMEOUT_MS = 30_000;
+export const VERIFICATION_OUTPUT_CAP_BYTES = 8_000;
+/** How much of what the script printed the receipt keeps. */
+export const VERIFICATION_RECEIPT_OUTPUT_CHARS = 2_000;
+
+/**
+ * BOOP-320: the guard for a verification script's BODY.
+ *
+ * `assertSafeCommand` reads the command LINE. A generated script is
+ * invoked as `sh <file>`, so the line is clean while the body is not:
+ * a script that curls an attacker's URL or reads the runner's secret
+ * mounts passes the line guard untouched. This applies the same
+ * denylist to the body.
+ *
+ * Belt-grade, not parser-grade: the tokens are the same ones the
+ * line guard uses, and the pod's egress remains the outer
+ * containment. The script runs with the same cwd, the same timeout
+ * and the same output cap as a `run_command`, so it is strictly less
+ * capable than the tool the model already holds.
+ */
+export function assertSafeScript(script: string): void {
+  if (typeof script !== "string" || script.length === 0) {
+    throw new Error("verification script: script is required");
+  }
+  if (script.length > VERIFICATION_SCRIPT_MAX_CHARS) {
+    throw new Error(
+      `verification script: script exceeds ${VERIFICATION_SCRIPT_MAX_CHARS} chars`,
+    );
+  }
+  assertSafeTokens(tokenizeForGuard(script), "verification script");
+  const lower = script.toLowerCase();
   for (const needle of INLINE_EXEC_SUBSTRINGS) {
     if (lower.includes(needle)) {
-      throw new Error(`run_command: blocked inline exec form '${needle}'`);
+      throw new Error(`verification script: blocked inline exec form '${needle}'`);
     }
   }
 }

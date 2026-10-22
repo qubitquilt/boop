@@ -19,4 +19,5 @@ var runnerFeatureFlagKeys = []string{
 	"diff_size_routing",
 	"review_depth",
 	"rules",
+	"verification",
 }
