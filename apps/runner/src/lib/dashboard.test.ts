@@ -71,6 +71,23 @@ test("postStatus POSTs to /api/runs/:id/status with the right headers", async ()
   assert.equal(sent[0].init.body, JSON.stringify({ stage: "done" }));
 });
 
+test("postStatus carries latest_head_sha only when the head moved (BOOP-303)", async () => {
+  sent.length = 0;
+  await postStatus("done", makeCtx(), { log: () => {}, fetchImpl: makeFetchOK() }, undefined, "bbbbbbb");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0].init.body), {
+    stage: "done",
+    latest_head_sha: "bbbbbbb",
+  });
+});
+
+test("postStatus omits latest_head_sha when it equals the checked-out head", async () => {
+  sent.length = 0;
+  await postStatus("done", makeCtx(), { log: () => {}, fetchImpl: makeFetchOK() }, undefined, "aaaaaaa");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0].init.body), { stage: "done" });
+});
+
 test("postTelemetry POSTs the full telemetry payload", async () => {
   sent.length = 0;
   const telem = {

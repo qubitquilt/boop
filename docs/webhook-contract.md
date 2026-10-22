@@ -39,7 +39,8 @@ Body is read up to 1 MiB (`1<<20`); over that → 411.
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pull_request`              | `opened`                                                                                                                                                                                                                  | Submit a Job (the runner creates the status comment)                                                                                                                                                                                                                                                                                                                                         |
 | `pull_request`              | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-162) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
-| `pull_request`              | any other (`reopened`, plain `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …)                                                  | Ack `ignored`, no Job (but the PR row is still upserted — see below)                                                                                                                                                                                                                                                                                                                         |
+| `pull_request`              | `synchronize` (any other push)                                                                                                                                                                                            | If no review Job for the PR is active, submit a review of the new head. If one is active, record the newest head in `pr_pending_reviews` and ack `accepted` (`coalesced`) — one follow-up runs after the in-flight Job exits (BOOP-303). Delivery-ID dedup is unchanged.                                                                                                                     |
+| `pull_request`              | any other (`reopened`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …)                                                                       | Ack `ignored`, no Job (but the PR row is still upserted — see below)                                                                                                                                                                                                                                                                                                                         |
 | `issue_comment`             | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar                                                                                                                                   | Submit a Job, react 👀 on the trigger comment; the runner posts a status comment like any other run                                                                                                                                                                                                                                                                                          |
 | `issue_comment`             | `created` on a plain issue                                                                                                                                                                                                | Ack `ignored`                                                                                                                                                                                                                                                                                                                                                                                |
 | `issue_comment`             | `created` from a sender matching `BOT_LOGIN` (when set)                                                                                                                                                                   | Ack `ignored` (self-mention)                                                                                                                                                                                                                                                                                                                                                                 |
@@ -333,6 +334,36 @@ the runner, via Octokit) posts back to the PR.
 
 Default `BOT_LOGIN` in `apps/k8s/base/deployment.yaml` is `BoopPr[bot]`,
 the GitHub App's bot identity.
+
+## Coalesced mid-run pushes (BOOP-303)
+
+A plain `synchronize` is a review trigger. When a review Job for the PR
+is still active, the receiver does not start a second one: it records
+the newest head SHA in `pr_pending_reviews` and acks `accepted` with a
+`coalesced` detail. Before recording, the receiver asks GitHub for the
+PR's current head; a late or retried delivery whose payload SHA is
+already superseded records the current head, so the row cannot move
+backwards. If the read fails and a row already exists, the existing
+head is kept; a failed presence read returns 500 so the delivery
+retries rather than writing a stale SHA through it. When the head is
+resolved and an immediate review is submitted, any pending row for the
+PR is cleared; when the head is unresolved, only the exact SHA is
+cleared. The row is one per PR, so a burst of pushes collapses to the
+last SHA.
+
+The follow-up is dispatched exactly once after the in-flight Job
+reaches a terminal state, from `RecordStatus` or the K8s reconciler.
+The runner also reports the PR's head at the end of its run as
+`latest_head_sha` on the terminal status POST; the receiver folds that
+into the same pending row, so a missed webhook or a push that landed
+after the receiver's active check is still reviewed. The head-guarded
+delete and the per-SHA Job-name check make the dispatch idempotent: a
+newer push replaces the row, an @BoopPr request for the same SHA is not
+duplicated, and a redelivered terminal status does not dispatch again.
+The delivery-ID dedup is untouched — the follow-up is a new Job, not a
+replay.
+
+## Re-delivery from GitHub
 
 ## Re-delivery from GitHub
 

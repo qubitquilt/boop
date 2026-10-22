@@ -704,6 +704,11 @@ export type State = {
   // not verifiable" at the top of the new review.
   priorFindings?: Array<Finding & { status: PriorFindingStatus; rationale: string }>;
   priorFindingsSummary?: PriorFindingSummary;
+  // BOOP-318: the tenant's repeatedly-ignored lenses, fetched once by
+  // the prior-findings stage. The narrate stage re-applies the cap
+  // after meta-review and the adversary pass, which can merge or
+  // re-raise a finding from a suppressed lens.
+  addressedSignal?: import("./lib/prior_findings.ts").FindingTypeSignal[];
 
   // Dispatch + meta-review
   findings?: Finding[];
@@ -1772,6 +1777,12 @@ export type OctokitLike = {
       // before pushing (the clone may be a detached checkout at
       // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
       // missing method as an unresolved branch and fails soft.
+      // BOOP-161: the fix ship resolves the PR's head branch once
+      // before pushing (the clone may be a detached checkout at
+      // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
+      // missing method as an unresolved branch and fails soft.
+      // BOOP-303: `sha` is the terminal status signal for a push that
+      // landed mid-run.
       get: (args: unknown) => Promise<{ data: { head?: { ref?: string; sha?: string } } }>;
       // BOOP-358: the PR's changed-file list, used to cross-check the
       // clone's scope. Optional-capable at runtime: the scope treats

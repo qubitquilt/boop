@@ -296,6 +296,14 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			}
 		}
 
+		// BOOP-303: post-exit re-dispatch. A push that landed while
+		// this Job ran is recorded in pr_pending_reviews; the terminal
+		// transition is where it becomes exactly one follow-up. The
+		// call is idempotent (job-slot check + head-guarded delete) and
+		// runs on every tick, so a dispatch that lost the Lease to the
+		// still-exiting pod retries here.
+		h.dispatchPendingReview(ctx, name)
+
 		// BOOP-16: release the per-repo Lease. The
 		// holderIdentity is the Job name (set by
 		// submitJob's acquireLease call), so the
