@@ -636,11 +636,21 @@ func TestBOOP303_FailedPendingReadDoesNotWriteThroughTheRunnerSignal(t *testing.
 	// A failed presence read is unknown, not empty: the runner's
 	// terminal signal must return without writing, so a read outage
 	// can neither overwrite an unobservable row nor dispatch against
-	// one. The seeded row must come through the outage untouched.
+	// one. The seeded head is neither the run's checkout SHA nor the
+	// signal SHA, so any write-through is visible in the row — the
+	// review #3 note: seeding the signal SHA itself made the row
+	// assertion pass before the handler ran.
+	seededSHA := "ccccccc777777777777777777777777777777777"
 	h := coalesceHandler(t)
 	run := seedCoalesceRun(t, h)
 	ctx := context.Background()
-	h.pendingReviews = &failingPendingReviewReader{inner: h.store, fail: true}
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		HeadSHA: seededSHA, BaseRef: "main", InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	h.pendingReads = &failingPendingReviewReader{inner: h.store, fail: true}
 	rec := postTerminalStatusBody(t, h, run.ID,
 		`{"stage":"done","latest_head_sha":"`+coalesceNewSHA+`"}`)
 	if rec.Code != http.StatusNoContent {
@@ -653,8 +663,8 @@ func TestBOOP303_FailedPendingReadDoesNotWriteThroughTheRunnerSignal(t *testing.
 	if err != nil {
 		t.Fatalf("the seeded row must survive the outage: %v", err)
 	}
-	if pending.HeadSHA != coalesceNewSHA {
-		t.Errorf("pending head = %q, want the untouched %q", pending.HeadSHA, coalesceNewSHA)
+	if pending.HeadSHA != seededSHA {
+		t.Errorf("pending head = %q, want the untouched %q", pending.HeadSHA, seededSHA)
 	}
 }
 
@@ -662,7 +672,11 @@ func TestBOOP303_FailedSnapshotReadKeepsTheClearSHAScoped(t *testing.T) {
 	// A failed snapshot read is unknown, not empty: no snapshot SHA
 	// joins the delete set, so the pre-existing row must survive the
 	// submit of a different head instead of being cleared by PR —
-	// treating the failure as "no row" is what would erase it.
+	// treating the failure as "no row" is what would erase it. What
+	// this test can and cannot see: unknown and absent both leave
+	// pendingKnown false and the delete set SHA-scoped, so the seeded
+	// row survives either way; the assertion pins the regression that
+	// matters — a re-introduced delete-by-PR widening the clear.
 	h := coalesceHandler(t)
 	seedCoalesceTenant(t, h)
 	ctx := context.Background()
@@ -672,7 +686,7 @@ func TestBOOP303_FailedSnapshotReadKeepsTheClearSHAScoped(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed pending: %v", err)
 	}
-	h.pendingReviews = &failingPendingReviewReader{inner: h.store, fail: true}
+	h.pendingReads = &failingPendingReviewReader{inner: h.store, fail: true}
 	w := httptest.NewRecorder()
 	h.handlePullRequest(ctx, w, "delivery-303-failed-snapshot", 12345, "acme",
 		[]byte(synchronizeBody(t, "alice")))

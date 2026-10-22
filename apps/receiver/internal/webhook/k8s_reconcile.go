@@ -255,7 +255,10 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			continue
 		}
 		name := job.Name
-		if !h.reconcileJobFailureClass(ctx, name) {
+		// exitClassified, not "every write landed": a failed
+		// failure-class write (the pruned-run race) still proceeds.
+		exitClassified := h.reconcileJobFailureClass(ctx, name)
+		if !exitClassified {
 			continue
 		}
 		if !h.reconcileJobRunStatus(ctx, job, name) {
@@ -294,9 +297,12 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 
 // reconcileJobFailureClass writes the pod's K8s exit reason into the
 // run row (QUB-108). A pruned run row (retention race) is the normal
-// answer for old Jobs and logs at Debug, not Warn. Returning false
-// skips the Job's remaining concerns: without a classified exit there
-// is nothing to reconcile.
+// answer for old Jobs and logs at Debug, not Warn. The bool answers
+// "was the exit classified", NOT "did every write land": a failed
+// SetRunFailureClass still returns true and the Job's remaining
+// concerns run. Only a classify failure returns false and skips them
+// — the opposite of reconcileJobRunStatus, whose bool does cover its
+// write.
 func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) bool {
 	fc, err := h.classifyJobExit(ctx, name)
 	if err != nil {

@@ -5276,6 +5276,81 @@ test("prior-findings sub-stage still skips cleanly without a meta dir (productio
   assert.equal(summary.block, "");
 });
 
+// The narrate-stage half of the BOOP-318 re-apply, driven through the
+// sub-workflow so the wiring itself is under test: if narrateSubStage
+// stopped calling reapplyAddressedSignal, this test would fail instead
+// of staying green. The meta-review re-pass is what "merges" a finding
+// after the prior-findings stage has already published its signal —
+// exactly the shape the re-apply exists for.
+test("the narrate stage re-applies the addressed signal to a finding merged after prior-findings", async () => {
+  const deps = recordingDeps({
+    // The adversary pass is switchable; keeping it off makes the
+    // stage list deterministic without stubbing the skeptical pass.
+    env: { OPENROUTER_API_KEY: "test-key", BOOP_ADVERSARY_ENABLED: "0" },
+  });
+  let expertPass = 0;
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    // Pass 1 dispatches nothing; pass 2 is the meta-review re-pass
+    // and merges a follow-up finding from the suppressed lens.
+    runExperts: async (names: readonly string[]) => {
+      expertPass += 1;
+      if (expertPass === 1) {
+        return { findings: [], lensTelemetry: names.map((lens) => ({ lens })), failed: [] };
+      }
+      return {
+        findings: [
+          {
+            id: "late",
+            expert: "naming-clarity",
+            severity: "follow-up",
+            title: "late merge",
+            body: "merged after the prior-findings stage ran",
+            // path:line keeps the kill filter from dropping the
+            // finding before the narrate stage ever sees it — an
+            // unanchored finding is dropped, not deferred.
+            path: "src/late.ts",
+            line: 12,
+          },
+        ],
+        lensTelemetry: [],
+        failed: [],
+      };
+    },
+    gather: (findings: unknown[]) => findings,
+    metaReview: async () => ({ reDispatch: ["stub-expert"] }),
+    narrate: async () => fakeReview(),
+  };
+  const state: Record<string, unknown> = {
+    openrouterApiKey: "fake",
+    // Pre-seeded: the prior-findings stage only overwrites
+    // state.addressedSignal when its fetch returns a non-empty
+    // signal, so a hand-seeded signal survives the stage that would
+    // normally publish it.
+    addressedSignal: [
+      { lens: "naming-clarity", addressed: 1, ignored: 4, suppressed: true },
+    ],
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
+  const late = (state.findings as Array<{ id: string; severity: string }>).find(
+    (f) => f.id === "late",
+  );
+  assert.ok(late, "the re-pass merge must have landed the finding");
+  assert.equal(
+    late.severity,
+    "optional",
+    "the narrate stage's re-apply must cap the late merge",
+  );
+  assert.ok(
+    deps.calls.log.some(
+      (l: { stage: string; msg: string }) =>
+        l.stage === "narrate" && l.msg === "re-applied addressed signal after adversary",
+    ),
+    "the cap must come from the narrate stage's re-apply, not an earlier stage",
+  );
+});
+
 // --- meta-review refine merge + loop stop (BOOP-69 / BOOP-70) -----------
 
 // The canon#5 replay: three experts, three telemetry rows, one

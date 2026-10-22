@@ -588,7 +588,7 @@ test("the hard-finding text regex matches the receiver's Go mirror", async () =>
   );
 });
 
-test("the narrate-stage re-apply caps a finding merged after prior-findings", async () => {
+test("reapplyAddressedSignal caps a finding merged after prior-findings", async () => {
   const { reapplyAddressedSignal } = await import("./workflow.ts");
   const state = {
     findings: [finding({ id: "F2", expert: "naming-clarity", severity: "follow-up" })],

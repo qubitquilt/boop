@@ -46,14 +46,17 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// pendingReviewStore resolves the read seam: the injected reader when
-// one is wired, otherwise the concrete store. Call sites keep their
-// own h.store != nil guards — this never substitutes for one.
-func (h *Handler) pendingReviewStore() pendingReviewReader {
-	if h.pendingReviews != nil {
-		return h.pendingReviews
+// pendingReviewRead resolves the read seam: the injected reader when
+// one is wired, otherwise the concrete store. The bool answers
+// availability in one guard — false when neither is wired — so a call
+// site needs no separate h.store nil check for the read, and a nil
+// store is never boxed behind the interface. Call sites that also
+// write pending rows keep their h.store guard for the write half.
+func (h *Handler) pendingReviewRead() (pendingReviewReader, bool) {
+	if h.pendingReads != nil {
+		return h.pendingReads, true
 	}
-	return h.store
+	return h.store, h.store != nil
 }
 
 // hasActiveReviewForPR reports whether any non-terminal review Job for
@@ -108,11 +111,15 @@ func (h *Handler) handleSynchronize(
 	// SHA joins the delete set, and the submitted SHA alone is cleared.
 	var pendingBefore store.PendingReview
 	pendingKnown := false
-	if h.store != nil && h.ghClient != nil {
-		if p, err := h.pendingReviewStore().GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && p.HeadSHA != "" {
-			pendingBefore, pendingKnown = p, true
-		} else if err != nil && !errors.Is(err, store.ErrUnknownPendingReview) {
-			h.logger.Warn("coalesce: pending-head snapshot read failed", "delivery", delivery, "err", err)
+	if h.ghClient != nil {
+		if read, ok := h.pendingReviewRead(); ok {
+			p, err := read.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
+			switch {
+			case err == nil && p.HeadSHA != "":
+				pendingBefore, pendingKnown = p, true
+			case err != nil && !errors.Is(err, store.ErrUnknownPendingReview):
+				h.logger.Warn("coalesce: pending-head snapshot read failed", "delivery", delivery, "err", err)
+			}
 		}
 	}
 
@@ -164,7 +171,8 @@ func (h *Handler) handleSynchronize(
 			// here is exactly how an older redelivery moves the row
 			// backwards. A failed presence read is not "no row" — it is
 			// unknown, and writing through it re-arms the same overwrite.
-			existing, err := h.pendingReviewStore().GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
+			read, _ := h.pendingReviewRead()
+			existing, err := read.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
 			if err == nil && existing.HeadSHA != "" {
 				h.logger.Warn("coalesce: head unresolved; keeping the existing pending head",
 					"delivery", delivery, "pending_sha", existing.HeadSHA, "event_sha", pr.HeadSHA)
@@ -288,7 +296,8 @@ func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead strin
 	if latestHead == run.CommitSHA {
 		return
 	}
-	existing, err := h.pendingReviewStore().GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
+	read, _ := h.pendingReviewRead()
+	existing, err := read.GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
 	switch {
 	case errors.Is(err, store.ErrUnknownPendingReview):
 		// No row yet: the runner's end-of-run observation is the
@@ -335,7 +344,8 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 	if err != nil {
 		return
 	}
-	pending, err := h.pendingReviewStore().GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
+	read, _ := h.pendingReviewRead()
+	pending, err := read.GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
 	if errors.Is(err, store.ErrUnknownPendingReview) {
 		return
 	}

@@ -68,13 +68,10 @@ export type FindingTypeSignal = {
   suppressed?: boolean;
 };
 
-// The text mirror of the receiver's hardFindingText
-// (addressed_detection.go). Exported for the mirror test that pins it
-// against the Go literal, the same contract NEVER_SUPPRESS_LENSES
-// carries: a type the receiver marks hard is a type the runner must
-// not downgrade even if an older receiver still sends a suppression
-// row for it. Keep the text regex conservative — false negatives are
-// cheaper than hiding a real bug.
+// The never-suppress half of the receiver's IsHardFindingCategory.
+// The two lists must agree: a type the receiver marks hard is a type
+// the runner must not downgrade even if an older receiver still sends
+// a suppression row for it.
 export const NEVER_SUPPRESS_LENSES = new Set([
   "security",
   "unhandled-failures",
@@ -84,6 +81,12 @@ export const NEVER_SUPPRESS_LENSES = new Set([
   "silent-fallbacks",
 ]);
 
+// HARD_FINDING_TEXT is the text mirror of the receiver's
+// hardFindingText (addressed_detection.go) — the other half of the
+// predicate. Exported for the mirror test that pins it against the Go
+// literal, the same contract the lens list carries. Keep the text
+// regex conservative: false negatives are cheaper than hiding a real
+// bug.
 export const HARD_FINDING_TEXT =
   /\b(security|vulnerab\w*|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)\b/i;
 

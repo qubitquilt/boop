@@ -304,12 +304,12 @@ type Handler struct {
 	// newDynamicClient; tests inject a fake here).
 	dyn   dynamic.Interface
 	store *store.Store // may be nil; nil disables the data layer (legacy mode)
-	// pendingReviews is the read seam over pr_pending_reviews. nil
+	// pendingReads is the read seam over pr_pending_reviews. nil
 	// falls back to store, so hand-built test Handlers keep working;
 	// the coalesce tests inject a faulting reader to pin the
 	// refuse-to-write-through guards that keep a read outage from
 	// overwriting or erasing a pending head.
-	pendingReviews pendingReviewReader
+	pendingReads pendingReviewReader
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
