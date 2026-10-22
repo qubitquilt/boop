@@ -12,9 +12,10 @@
 //   - **The head-sha marker steers the next diff.** The re-review's
 //     PR_PREVIOUS_HEAD_SHA resolves from the most recent Boop
 //     summary carrying `<!-- boop-head-sha: … -->`. The fix summary
-//     must NOT match that pattern and must carry no marker, so the
-//     re-review's delta resolves to the original review's sha —
-//     exactly the fix diff, nothing else.
+//     must NOT match that pattern and must carry no head-sha or
+//     checkpoint marker, so the re-review's delta resolves to the
+//     original review's sha — exactly the fix diff, nothing else.
+//     It does carry the run's review-id marker (cleanup identity).
 //
 // Every path leaves the run's status at `done` and the working tree
 // clean: the fix summary is a comment; the review is the product.
@@ -28,7 +29,11 @@ import {
   type AutofixReport,
 } from "./autofix.ts";
 import { enforceDiffBounds, type Numstat } from "./autofix_select.ts";
-import { HEAD_SHA_MARKER_PREFIX } from "./github/markers.ts";
+import {
+  CHECKPOINT_MARKER_PREFIX,
+  HEAD_SHA_MARKER_PREFIX,
+  renderReviewIdMarker,
+} from "./github/markers.ts";
 import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
 const BOT_NAME = "BoopPr[bot]";
@@ -178,47 +183,68 @@ function appliedTable(fixed: readonly AutofixFixedEntry[]): string {
 }
 
 // postFixSummaryComment posts the fix summary — deliberately NOT
-// matching the summary-comment pattern and carrying no
-// boop-head-sha marker, so the auto re-review's PR_PREVIOUS_HEAD_SHA
+// matching the summary-comment pattern and carrying no head-sha or
+// checkpoint marker, so the auto re-review's PR_PREVIOUS_HEAD_SHA
 // resolves to the original review's sha and the re-review's delta is
 // exactly the fix diff.
+//
+// It DOES carry this run's review-id marker (additive): a resumed pod
+// that already passed the fix stage has no in-memory comment id, so
+// cleanup needs the marker to spare the current run's fix comments.
+// The run id is derived from the Job name, so the dead pod's marker
+// and the resumed pod's marker agree. The review-id marker cannot
+// move the delta — the delta readers key on the header regex and the
+// head-sha marker, neither of which this comment matches.
+function withReviewIdMarker(ctx: Ctx, body: string): string {
+  return ctx.reviewId
+    ? `${body}\n\n${renderReviewIdMarker(ctx.reviewId)}`
+    : body;
+}
+
 async function postFixSummaryComment(
   ctx: Ctx,
   deps: Deps,
   octokit: OctokitLike | null | undefined,
   report: AutofixReport,
-): Promise<boolean> {
-  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return false;
-  const body = [
-    `## 🐾 Boop applied ${report.fixed.length} fix${report.fixed.length === 1 ? "" : "es"}`,
-    "",
-    `Commit \`${(report.commitSha || "").slice(0, 12)}\` pushed to \`${report.headRef}\`.`,
-    "",
-    appliedTable(report.fixed),
-    "",
-    "This push triggers an automatic re-review whose delta is exactly this fix.",
-  ].join("\n");
-  // The head-sha contract, asserted in code: the fix summary must
-  // carry no boop marker at all — a marker here would make the auto
-  // re-review's PR_PREVIOUS_HEAD_SHA resolve to the FIX commit
-  // instead of the original review's sha, and the re-review's delta
-  // would be empty. A violation is a bug, not a runtime condition.
-  if (body.includes(HEAD_SHA_MARKER_PREFIX) || body.includes("<!-- boop-")) {
-    throw new Error("fix-summary comment must not carry a boop marker");
+): Promise<number | null> {
+  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return null;
+  const body = withReviewIdMarker(
+    ctx,
+    [
+      `## 🐾 Boop applied ${report.fixed.length} fix${report.fixed.length === 1 ? "" : "es"}`,
+      "",
+      `Commit \`${(report.commitSha || "").slice(0, 12)}\` pushed to \`${report.headRef}\`.`,
+      "",
+      appliedTable(report.fixed),
+      "",
+      "This push triggers an automatic re-review whose delta is exactly this fix.",
+    ].join("\n"),
+  );
+  // The delta contract, asserted in code: the fix summary must carry
+  // no head-sha and no checkpoint marker — either one would make a
+  // summary reader resolve this comment as the review of the FIX
+  // commit, and the auto re-review's delta would be empty. The
+  // review-id marker is the one marker allowed here (cleanup
+  // identity); a violation is a bug, not a runtime condition.
+  if (
+    body.includes(HEAD_SHA_MARKER_PREFIX) ||
+    body.includes(CHECKPOINT_MARKER_PREFIX)
+  ) {
+    throw new Error("fix-summary comment must not carry a head-sha or checkpoint marker");
   }
   try {
-    await octokit.rest.issues.createComment({
+    const { data: created } = await octokit.rest.issues.createComment({
       owner: ctx.prOwner,
       repo: ctx.prRepo,
       issue_number: Number(ctx.prNumber),
       body,
     });
-    return true;
+    return created?.id ?? null;
   } catch (err) {
     deps.errlog("autofix", "fix-summary comment failed", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return false;
+    return null;
   }
 }
 
@@ -229,22 +255,22 @@ async function postSkipComment(
   deps: Deps,
   octokit: OctokitLike | null | undefined,
   reason: string,
-): Promise<boolean> {
-  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return false;
-  const body = `## 🐾 Boop skipped the auto-fix\n\n${reason}\n`;
+): Promise<number | null> {
+  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return null;
+  const body = withReviewIdMarker(ctx, `## 🐾 Boop skipped the auto-fix\n\n${reason}\n`);
   try {
-    await octokit.rest.issues.createComment({
+    const { data: created } = await octokit.rest.issues.createComment({
       owner: ctx.prOwner,
       repo: ctx.prRepo,
       issue_number: Number(ctx.prNumber),
       body,
     });
-    return true;
+    return created?.id ?? null;
   } catch (err) {
     deps.errlog("autofix", "skip comment failed", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return false;
+    return null;
   }
 }
 
@@ -270,6 +296,16 @@ export async function shipAutoFix(
   state: State,
   report: AutofixReport,
 ): Promise<void> {
+  // Every comment this pass posts is recorded on state so the
+  // cleanup stage can exclude it from "prior artifact" retirement in
+  // this pod. The review-id marker is the second handle: a resumed
+  // pod has no in-memory ids, and the marker survives on the comment
+  // (the run id is stable across pods — it is derived from the Job
+  // name, not minted per pod).
+  const recordCommentId = (id: number | null): void => {
+    if (!id) return;
+    state.fixCommentIds = [...(state.fixCommentIds || []), id];
+  };
   const repoDir = deps.paths.repoDir;
   const octokit = state.octokit;
 
@@ -301,7 +337,7 @@ export async function shipAutoFix(
   if (!report.bounds || !report.bounds.ok) {
     const reason = renderSkipReason("bounds", renderBoundsReason(report.bounds ?? { ok: true, files: 0, changedLines: 0 }));
     report.skip = { kind: "bounds", reason };
-    await postSkipComment(ctx, deps, octokit, reason);
+    recordCommentId(await postSkipComment(ctx, deps, octokit, reason));
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
@@ -346,7 +382,7 @@ export async function shipAutoFix(
   if (!stagedBounds.ok) {
     const reason = renderSkipReason("bounds", renderBoundsReason(stagedBounds));
     report.skip = { kind: "bounds", reason };
-    await postSkipComment(ctx, deps, octokit, reason);
+    recordCommentId(await postSkipComment(ctx, deps, octokit, reason));
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
@@ -376,7 +412,7 @@ export async function shipAutoFix(
       const reason = renderSkipReason(pushFailure.kind, "");
       report.skip = { kind: pushFailure.kind, reason };
       deps.log("autofix", `push skipped: ${pushFailure.kind}`, { detail: pushFailure.detail.slice(0, 500) });
-      await postSkipComment(ctx, deps, octokit, reason);
+      recordCommentId(await postSkipComment(ctx, deps, octokit, reason));
     } else {
       deps.errlog("autofix", "push failed; not posting a skip comment", {
         detail: pushFailure.detail.slice(0, 500),
@@ -397,5 +433,5 @@ export async function shipAutoFix(
     changedLines: stagedBounds.changedLines,
     fixed: report.fixed.length,
   });
-  await postFixSummaryComment(ctx, deps, octokit, report);
+  recordCommentId(await postFixSummaryComment(ctx, deps, octokit, report));
 }

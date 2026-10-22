@@ -39,6 +39,7 @@
 // concern" grouping.
 
 import { createHash } from "node:crypto";
+import { statusCommentKey, withCommentWrite } from "./comment_queue.ts";
 import type { Ctx, Deps, OctokitLike } from "../../types.ts";
 
 export const WORKFLOW_STATE_MARKER = "<!-- boop-state:";
@@ -53,6 +54,45 @@ export const HEAD_SHA_MARKER_PREFIX = "<!-- boop-head-sha:";
 export const CHECKPOINT_MARKER_PREFIX = "<!-- boop-checkpoint:";
 
 export const HTML_COMMENT_CLOSE = "-->";
+
+// The one place the marker wire form is built. Every writer (summary,
+// inline comments, auto-fix comments) and every reader
+// (`bodyNamesReview`, `findExistingSummaryCommentID`) goes through
+// these, so the trailing close tag cannot drift between them.
+export function renderReviewIdMarker(reviewId: string): string {
+  return `${REVIEW_ID_MARKER_PREFIX} ${reviewId} ${HTML_COMMENT_CLOSE}`;
+}
+
+export function renderHeadShaMarker(headSha: string): string {
+  return `${HEAD_SHA_MARKER_PREFIX} ${headSha} ${HTML_COMMENT_CLOSE}`;
+}
+
+// bodyNamesReview reports whether a comment body carries THIS run's
+// identity. The match is the full marker (prefix, value, close tag),
+// not a raw substring: a prior comment whose prose happens to quote
+// the review id or the head SHA is not this run's artifact and must
+// still be retired.
+//
+// The options object is keyed, not positional: two same-typed optional
+// strings would compile when swapped and then return false for every
+// body, which in cleanup means minimizing the review this run just
+// posted — the #668 shape with a green suite.
+//
+// The head-sha branch matches ANY review of that commit, not just this
+// run (the same head is deduped, so the two coincide in practice).
+export function bodyNamesReview(
+  body: string | null | undefined,
+  ids: { reviewId?: string | null; headSha?: string | null },
+): boolean {
+  if (!body) return false;
+  if (ids.reviewId && body.includes(renderReviewIdMarker(ids.reviewId))) {
+    return true;
+  }
+  if (ids.headSha && body.includes(renderHeadShaMarker(ids.headSha))) {
+    return true;
+  }
+  return false;
+}
 
 export async function readWorkflowState(
   octokit: OctokitLike | null,
@@ -110,17 +150,19 @@ export async function writeWorkflowState(
     sub: state.sub || {},
   })} ${HTML_COMMENT_CLOSE}`;
   try {
-    const { data: current } = await octokit.rest.issues.getComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-    });
-    const body = upsertStateInBody(current.body || "", line);
-    await octokit.rest.issues.updateComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-      body,
+    await withCommentWrite(statusCommentKey(ctx.statusCommentId), async () => {
+      const { data: current } = await octokit.rest.issues.getComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+      });
+      const body = upsertStateInBody(current.body || "", line);
+      await octokit.rest.issues.updateComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+        body,
+      });
     });
     deps.log("state", "comment updated", { passed: state.passed });
   } catch (err) {
@@ -220,10 +262,10 @@ export async function findExistingSummaryCommentID(
   ctx: Ctx,
 ): Promise<number | null> {
   const expectedReviewIdMarker = ctx.reviewId
-    ? `${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
+    ? renderReviewIdMarker(ctx.reviewId)
     : null;
   const expectedHeadShaMarker = ctx.prHeadSha
-    ? `${HEAD_SHA_MARKER_PREFIX} ${ctx.prHeadSha} ${HTML_COMMENT_CLOSE}`
+    ? renderHeadShaMarker(ctx.prHeadSha)
     : null;
   if (!expectedReviewIdMarker && !expectedHeadShaMarker) return null;
   const comments = await listAllIssueComments(octokit, ctx);

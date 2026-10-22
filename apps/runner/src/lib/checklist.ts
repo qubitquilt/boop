@@ -1,20 +1,20 @@
-// Stage checklist for the status comment.
+// Progress checklist for the status comment.
 //
-// The status comment used to be a timeline of dog puns only
-// ("🤝 paw-shaken in", "🥎 fetched"). Charming, but it never
-// answered "what is the runner actually doing, and what is
-// left?" — the question every author watching a 20-minute
-// review actually has. This module renders a GitHub task-list
-// section that mirrors the review pipeline and advances as
-// stages complete:
+// The status comment is the run's only progress surface. It
+// renders a GitHub task-list section that mirrors the actual
+// pipeline and advances as stages start and finish:
 //
-//   - [x] Gather context (diff, files, walkthrough)
+//   - [x] Prepare the repository — commit a4fafff
+//   - [x] Read the diff and context — reviewing 7 of 11 changed files
+//   - [x] Classify the change — feature (medium confidence)
+//   - [x] Run review lenses — assertion-intent, api-surface
 //   - [x] Check prior findings — none (first review)
-//   - [ ] Requirements gate — 👀 running
-//   - [x] Pattern + hierarchy check — cross-module-coupling
-//   - [ ] ~~Correctness / safety / surface area review~~ — skipped (no skill dispatched)
-//   - [ ] Post inline findings
-//   - [ ] Final summary
+//   - [x] Verify findings — 3 kept, 2 rejected
+//   - [x] Write the review — high confidence
+//   - [ ] Retire prior review — skipped (first review)
+//   - [x] Post the review summary
+//   - [x] Post inline findings — 2 posted
+//   - [ ] Auto-fix findings — skipped (not enabled)
 //
 // State lives IN THE COMMENT BODY (between the boop-checklist
 // markers), not in runner memory: the section is parsed from
@@ -25,11 +25,7 @@
 // with skipped as a terminal state from pending/in_progress.
 // A late, out-of-order, or duplicated stage completion can
 // never un-check a row. Details (the text after " — ") may be
-// rewritten as the run learns more — e.g. the Requirements
-// gate row's detail moves from the classification to the
-// kill-filter counts.
-
-import { skillsForBucket } from "./experts/registry.ts";
+// rewritten as the run learns more.
 
 export const CHECKLIST_START = "<!-- boop-checklist -->";
 export const CHECKLIST_END = "<!-- /boop-checklist -->";
@@ -40,25 +36,20 @@ export type ChecklistRowState = "pending" | "in_progress" | "done" | "skipped";
 // parsing a checklist section back out of a comment body —
 // keep them stable.
 export const CHECKLIST_ROWS = [
-  { id: "gather", label: "Gather context (diff, files, walkthrough)" },
+  { id: "prepare", label: "Prepare the repository" },
+  { id: "context", label: "Read the diff and context" },
+  { id: "classify", label: "Classify the change" },
+  { id: "lenses", label: "Run review lenses" },
   { id: "prior", label: "Check prior findings" },
-  { id: "gate", label: "Requirements gate" },
-  { id: "pattern", label: "Pattern + hierarchy check" },
-  { id: "correctness", label: "Correctness / safety / surface area review" },
+  { id: "verify", label: "Verify findings" },
+  { id: "write", label: "Write the review" },
+  { id: "summary", label: "Post the review summary" },
   { id: "inlines", label: "Post inline findings" },
-  { id: "summary", label: "Final summary" },
+  { id: "fix", label: "Auto-fix findings" },
+  { id: "retire", label: "Retire prior review" },
 ] as const;
 
 export type ChecklistRowId = (typeof CHECKLIST_ROWS)[number]["id"];
-
-// Skill → checklist-row buckets, derived from the skill
-// registry's frontmatter (`bucket: correctness | pattern`). The
-// dispatch stage picks up to 3 skills; a row with no skill
-// dispatched renders as skipped instead of pretending the check
-// happened. (Test-audit skills carry bucket `correctness`: they
-// audit whether the suite protects the changed code.)
-export const PATTERN_SKILLS: readonly string[] = skillsForBucket("pattern");
-export const CORRECTNESS_SKILLS: readonly string[] = skillsForBucket("correctness");
 
 export type RenderedChecklistRow = {
   id: ChecklistRowId;
@@ -95,7 +86,7 @@ function renderRow(r: RenderedChecklistRow): string {
     case "done":
       return `- [x] ${r.label}${r.detail ? ` — ${r.detail}` : ""}`;
     case "in_progress":
-      return `- [ ] ${r.label} — 👀 running`;
+      return `- [ ] ${r.label} — running`;
     case "skipped":
       return `- [ ] ~~${r.label}~~ — skipped (${r.detail || "not applicable"})`;
     default:
@@ -136,9 +127,9 @@ export function parseChecklist(
       rest = skippedMatch[1] ?? "";
     }
     // Detail rides after an em-dash separator (" — "). The
-    // in-progress suffix ("👀 running") IS the state marker —
-    // parse it back into in_progress rather than treating it
-    // as a detail.
+    // in-progress suffix ("running") IS the state marker — parse
+    // it back into in_progress rather than treating it as a
+    // detail.
     let label = rest;
     let detail: string | undefined;
     let inProgress = false;
@@ -146,7 +137,7 @@ export function parseChecklist(
     if (sep >= 0) {
       label = rest.slice(0, sep).trim();
       const tail = rest.slice(sep + 3).trim();
-      if (tail === "👀 running") {
+      if (tail === "running") {
         inProgress = true;
       } else if (tail) {
         detail = tail;
@@ -220,11 +211,10 @@ export function failureSweep(
 }
 
 // applyChecklistToBody splices the rendered section into a
-// comment body: replacing the existing section, or inserting
-// one before the timeline marker (or appending) when the body
-// has none yet. Returns the body unchanged when the rendered
-// section already matches — the caller uses that to skip the
-// PATCH entirely.
+// comment body: replacing the existing section, or appending one
+// when the body has none yet. Returns the body unchanged when the
+// rendered section already matches — the caller uses that to skip
+// the PATCH entirely.
 export function applyChecklistToBody(
   body: string,
   rows: RenderedChecklistRow[],
@@ -232,12 +222,7 @@ export function applyChecklistToBody(
   const section = renderChecklist(rows);
   const start = body.indexOf(CHECKLIST_START);
   if (start < 0) {
-    const timeline = body.indexOf("<!-- boop-timeline -->");
-    const insertion = section + "\n\n";
-    if (timeline < 0) {
-      return body.trimEnd() + "\n\n" + insertion;
-    }
-    return body.slice(0, timeline) + insertion + body.slice(timeline);
+    return body.trimEnd() + "\n\n" + section;
   }
   const end = body.indexOf(CHECKLIST_END, start);
   if (end < 0) {

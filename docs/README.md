@@ -20,7 +20,7 @@ GitHub App "BoopPr" (one per tenant)
 │  - slug-first HMAC │                │  - clone (tenant PVC / scratch)  │
 │  - dedupe: SHA +   │                │  - walkthrough (1 LLM)           │
 │    delivery ring   │                │  - classify (1 LLM)              │
-│  - post 🐾 / 👀    │                │  - top-3 experts (sequential)    │
+│  - status + 👀     │                │  - top-3 experts (sequential)    │
 │  - session + RBAC  │ ◀─ telemetry ──│  - kill-filter + prior-findings  │
 │  - pricing tier:   │   + status +   │  - validator loop (≤2 passes)    │
 │    cap + Priority- │   artifacts    │  - narrate (1 LLM)               │
@@ -34,13 +34,13 @@ GitHub App "BoopPr" (one per tenant)
         └── GitHub App creds (per-tenant, KMS-encrypted)
 ```
 
-A reviewer (or the system) opens a PR. Within seconds BoopPr posts a 🐾
-"Boop's on the case!" status comment (or, for comment-triggered
-re-reviews, react 👀 on the trigger). 1-3 minutes later, a summary
-comment with the findings table arrives, followed by 0-8 line-specific
-inline comments pinned to the diff. Final state: 🦴 (bone) on the
-status comment + a `Reviewed by BoopPr` line, or ❌ on failure. In
-reaction mode the 🐾 comment never appears and the 👀 becomes 🎉 or 👎.
+A reviewer (or the system) opens a PR. Within seconds BoopPr posts a
+status comment with a progress checklist (or, for comment-triggered
+re-reviews, reacts 👀 on the trigger before the checklist follows).
+1-3 minutes later, a summary comment with the findings arrives,
+followed by 0-8 line-specific inline comments pinned to the diff.
+The summary carries confidence + verdict badge images; the status
+checklist shows completion or the failure block.
 
 ## Read order
 
@@ -123,17 +123,12 @@ and any contract or process change implied.
 - **GitHub App auth.** The App's PEM private key + installation ID mint
   short-lived installation tokens. Token cache in both Go and Node
   services (`exp > now + 5min`).
-- **Status thread (PR-opened).** The receiver pre-creates a
+- **Status comment (all triggers).** The runner creates a
   "reviewing…" comment with the review label and trigger
-  attribution. The runner PATCHes it at each stage
-  (`auth` → `clone` → `review` → `done`/`failed`).
-- **Reaction mode (PR-comment).** When triggered by
-  `@BoopPr review` on a comment, the receiver reacts 👀
-  on the trigger and sets `BOOP_NO_STATUS_COMMENT=1` on
-  the Job. The runner does not post or PATCH a status
-  comment; it adds a single terminal reaction (🎉 on
-  done, 👎 on failed) on the trigger comment. One
-  reaction change, one notification.
+  attribution, then advances its progress checklist as stages start
+  and pass. There is no timeline and no reaction-mode split: a
+  comment-triggered run gets the same checklist surface, and the
+  receiver's 👀 on the trigger comment is the only reaction.
 - **rtk adapter (QUB-85).** All file reads the runner
   does (the SKILL.md, the lens files, the persona
   resource) route through `lib/rtk.ts`, which shells

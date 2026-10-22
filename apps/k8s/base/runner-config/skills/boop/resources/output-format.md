@@ -39,7 +39,7 @@ after `=== END ===` is discarded.
 # The SUMMARY section
 
 The SUMMARY is the single PR comment posted under the
-`## 🐾 Boop's review` header. Use the structure in
+`## Boop review` header. Use the structure in
 `SKILL.md` under "What goes in SUMMARY":
 
 - **TL;DR.** One to three sentences. What the PR does, the

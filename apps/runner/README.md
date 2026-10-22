@@ -55,10 +55,10 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
  6. Posts the summary as a single PR comment and the inline
     comments as line-pinned review comments.
 
-On comment-triggered runs (`BOOP_NO_STATUS_COMMENT=1`,
-QUB-114), the runner does not post or PATCH a status
-comment; it adds a single terminal reaction (🎉 on done,
-❌ on failed) on the trigger comment.
+Every run — including a comment-triggered `@BoopPr review` — gets the
+same status comment with a progress checklist. The receiver's 👀 on
+the trigger comment is the only reaction; there is no terminal
+reaction on the trigger.
 
 ## Build
 
@@ -88,7 +88,7 @@ per-arch rtk tarball is selected from the GitHub release via
 | `PR_HEAD_SHA`, `PR_BASE_REF` | Job template |
 | `OPENROUTER_API_KEY` | `boop-secrets` |
 | `OPENROUTER_MODEL` | Job template (model id, e.g. `minimax/minimax-m3`) |
-| `BOOP_NO_STATUS_COMMENT` | Job template; `1` triggers reaction mode (QUB-114) |
+| `BOOP_REACTION_COMMENT_ID` | issue_comment trigger; attribution/telemetry only |
 | `BOOP_RTK_DISABLED` | optional; `1` bypasses the rtk adapter (pre-QUB-85 reads) |
 | `BOOP_STE_LINT_ENABLED` | optional; `1` (default) runs the STE polisher loop, `0` bypasses it (the mechanical pass still records drift telemetry) |
 | `BOOP_DECISIONS_ENABLED` | optional; `1` (default) uses the OpenRouter Decisions API (Jev) for the pipeline's closed questions; `0` disables the module |

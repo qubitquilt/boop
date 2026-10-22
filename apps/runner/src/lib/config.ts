@@ -79,32 +79,6 @@ export const DEFAULT_EXPERT_TIMEOUT_MS = 15 * 60 * 1000;
 // to 10 min. Override via BOOP_WALKTHROUGH_TIMEOUT_MS.
 export const DEFAULT_WALKTHROUGH_TIMEOUT_MS = 10 * 60 * 1000;
 
-// Status stages. The receiver uses the same vocabulary so the user
-// can correlate GitHub comment updates with runner log lines.
-// Copy contract (2026-10-07): plain, no mascot — the status
-// comment's job is to answer "is it moving, did it finish, did it
-// crash". Stage names stay machine-stable (receiver vocabulary).
-export const STATUS: Record<string, string> = {
-  initial: "**Reviewing `{sha}`** — updates appear here.",
-  auth: "Authenticated with GitHub at `{sha}`.",
-  clone: "Repo cloned at `{sha}` — review starting.",
-  review: "Reviewing `{sha}` — multi-lens pass in progress.",
-  done: "Review posted — see the summary below.",
-  failed: "Review failed — check the run logs for details.",
-};
-
-// Short labels used in the timeline. The header above always shows
-// the full state; the timeline is a one-line-per-stage log, each
-// entry stamped with the time it landed so a stalled (vs. slow)
-// run is visible at a glance.
-export const SHORT: Record<string, string> = {
-  auth: "authenticated",
-  clone: "repo cloned",
-  review: "reviewing",
-  done: "review posted",
-  failed: "failed",
-};
-
 // The narrator no longer inlines a fixed lens list. In
 // multi-skill mode it loads ONLY the dispatched skills'
 // markdown (via ctx.dispatchedSkills, set by the narrate
@@ -282,7 +256,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   debug: boolean;
   home: string;
   cwd: string;
-  noStatusComment: boolean;
+  localReview: boolean;
   rtkDisabled: boolean;
   dashboardUrl: string | null;
   dashboardToken: string | null;
@@ -487,14 +461,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     debug: !!env.BOOP_DEBUG,
     home: env.HOME || "/home/runner",
     cwd: env.CWD || "/app",
-    // QUB-114: when an issue_comment triggers a review, the
-    // receiver already reacts with 👀 to the trigger comment.
-    // The runner should NOT post a status comment + PATCH it
-    // for every stage — that dings the author on every update.
-    // Instead the runner adds a single terminal reaction
-    // (🎉 on done, 👎 on failed) to the trigger comment and
-    // postStatus is a no-op. The trigger is silent otherwise.
-    noStatusComment: env.BOOP_NO_STATUS_COMMENT === "1",
+    // A local review simulates GitHub through a recording Octokit.
+    // There is no PR status comment to create or advance, and no
+    // trigger comment to react to.
+    localReview: localMode,
     // QUB-85: operator kill switch for the rtk adapter. When `1`,
     // the adapter skips the rtk binary and reads go through raw
     // `fs.readFile` — the pre-QUB-85 behavior. Use this to

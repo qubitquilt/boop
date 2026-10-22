@@ -12,7 +12,7 @@
 // `./auth.ts`. The audit groups this file under
 // "status/comments are the visible-surface concern."
 //
-// postStatus + ensureStatusComment + postFinalReaction
+// postStatus + ensureStatusComment
 // are the status-comment lifecycle. postReview +
 // postInlineComments are the review body. renderInitial
 // StatusBody is the body template used by the first
@@ -25,7 +25,9 @@
 
 import { shortSha } from "../security.ts";
 import { reviewHeader } from "../../review-header.ts";
-import { SHORT, STATUS } from "../config.ts";
+import { statusCommentKey, withCommentWrite } from "./comment_queue.ts";
+import { confidenceBadge, inlineTierBadge, verdictBadge, type ReviewVerdict } from "../badges.ts";
+import { stripEmojiFromProse } from "../summary_format.ts";
 import {
   applyChecklistToBody,
   failureSweep,
@@ -36,13 +38,12 @@ import {
   type ChecklistUpdates,
 } from "../checklist.ts";
 import {
-  REVIEW_ID_MARKER_PREFIX,
-  HEAD_SHA_MARKER_PREFIX,
-  HTML_COMMENT_CLOSE,
   appendInlineKeyMarker,
   findExistingSummaryCommentID,
   inlineKeyForComment,
   listExistingInlineKeys,
+  renderHeadShaMarker,
+  renderReviewIdMarker,
 } from "./markers.ts";
 import type { Ctx, Deps, LogFn, OctokitLike, Review } from "../../types.ts";
 
@@ -55,8 +56,9 @@ import type { Ctx, Deps, LogFn, OctokitLike, Review } from "../../types.ts";
 // short SHA. All fields optional; the block renders whatever is
 // actually known and is omitted entirely when nothing is.
 //
-//   reviewId      — the run's UUID; keys the streams dir and the
-//                   receiver's run API.
+//   reviewId      — the run's id (BOOP_REVIEW_ID locally, the Job
+//                   name in K8s); keys the streams dir and the
+//                   review-id comment marker.
 //   bundleDir     — the on-disk artifact bundle (local reviews
 //                   only: $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<sha>/output).
 //                   Pod-local in K8s mode → left null there.
@@ -147,63 +149,29 @@ export async function postStatus(
   deps: { octokit: OctokitLike | null; log: Deps["log"]; errlog: Deps["errlog"] },
 ): Promise<void> {
   const { octokit, log, errlog } = deps;
-  if (ctx.noStatusComment) {
-    log("status", "skip (reaction mode)", { stage });
+  if (ctx.localReview) {
+    log("status", "skip (local review)", { stage });
     return;
   }
   if (!octokit || !ctx.statusCommentId) {
     log("status", "skip (no client or comment id)", { stage });
     return;
   }
-  const tpl = STATUS[stage] || `boop status: ${stage}`;
-  const short = SHORT[stage] || stage;
-  // Each timeline entry is timestamped (UTC, HH:MM:SS) so a slow
-  // run is distinguishable from a stalled one at a glance
-  // (2026-10-07 copy contract: liveness is the comment's job).
-  const stamp = new Date().toISOString().slice(11, 19) + "Z";
-  const entry = detail
-    ? `- ${stamp} — ${short}
-  <details><summary>details</summary>
-
-  \`\`\`
-  ${detail}
-  \`\`\`
-  </details>`
-    : `- ${stamp} — ${short}`;
+  // The checklist is the status surface. Stage events are not
+  // appended as a timeline; only the failure path needs a body
+  // write here.
+  if (stage !== "failed") {
+    log("status", "no visible status change", { stage });
+    return;
+  }
   try {
-    const { data: current } = await octokit.rest.issues.getComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-    });
-    const sep = "<!-- boop-timeline -->";
-    let body: string;
-    if (current.body.includes(sep)) {
-      body = current.body + "\n" + entry;
-    } else {
-      const header = tpl.replace(/\{sha\}/g, shortSha(ctx.prHeadSha));
-      body = `${header}\n\n${sep}\n${entry}`;
-    }
-    if (body.length > 60000) {
-      // The trim keeps the prefix through the timeline marker
-      // (header + checklist section) plus the newest timeline
-      // tail; only old entries between the marker and the tail
-      // are dropped. The checklist lives ABOVE the marker, so it
-      // survives the cut — the next updateStatusChecklist still
-      // parses the completed rows (monotonic-state guarantee).
-      // github.test.ts pins this with a >60KB timeline.
-      const cutAt = body.indexOf(sep) + sep.length + 2;
-      body = body.slice(0, cutAt) + "_(earlier entries trimmed)_\n" + body.slice(body.length - 58000);
-    }
-    if (stage === "failed") {
-      // Close out the checklist on the failure path: rows still
-      // pending or in progress move to "skipped (run failed)" so
-      // the author never sees a permanently "👀 running" row
-      // under the ❌ entry. Done rows keep their state. The
-      // checklist sits above the timeline marker, inside the
-      // kept prefix of the 60KB trim, so it is still present
-      // here; when the comment carries no section (older runs),
-      // there is nothing to sweep.
+    await withCommentWrite(statusCommentKey(ctx.statusCommentId), async () => {
+      const { data: current } = await octokit.rest.issues.getComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+      });
+      let body = current.body || "";
       const rows = parseChecklist(body);
       if (rows) {
         body = applyChecklistToBody(
@@ -211,14 +179,44 @@ export async function postStatus(
           mergeChecklist(rows, failureSweep(rows)),
         );
       }
-    }
-    await octokit.rest.issues.updateComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-      body,
+      // One failure block per comment: a later report REPLACES the
+      // earlier one so the comment always shows the latest failure
+      // (a resumed pod's abort reason must be visible, not buried
+      // under pod 1's error).
+      const failureMarker = "<!-- boop-failure -->";
+      const reason = (detail || "the run failed").trim();
+      const firstLine = reason.split("\n")[0] || "the run failed";
+      const block = [
+        failureMarker,
+        "",
+        `**Review failed.** ${firstLine}`,
+        "",
+        "<details><summary>Error details</summary>",
+        "",
+        "```",
+        reason.slice(0, 8000),
+        "```",
+        "</details>",
+      ].join("\n");
+      const existingStart = body.indexOf(failureMarker);
+      if (existingStart >= 0) {
+        const closeIdx = body.indexOf("</details>", existingStart);
+        const end = closeIdx >= 0 ? closeIdx + "</details>".length : body.length;
+        body = body.slice(0, existingStart) + block + body.slice(end);
+      } else {
+        body = `${body.trimEnd()}\n\n${block}`;
+      }
+      if (body.length > 60000) {
+        body = body.slice(0, 59950) + "\n\n…(truncated)";
+      }
+      await octokit.rest.issues.updateComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+        body,
+      });
     });
-    log("status", "comment updated", { stage, comment_id: ctx.statusCommentId });
+    log("status", "failure surfaced", { stage, comment_id: ctx.statusCommentId });
   } catch (err) {
     errlog("status", "comment update failed", { stage, err: String(err instanceof Error ? err.message : err) });
   }
@@ -228,12 +226,14 @@ export function renderInitialStatusBody(ctx: Ctx, opts: { by?: string } = {}): s
   const short = shortSha(ctx.prHeadSha);
   const label = ctx.reviewNumber > 1 ? `re-review #${ctx.reviewNumber}` : "review";
   const byLine = opts.by ? `Triggered by @${opts.by}\n\n` : "";
-  // Copy contract (2026-10-07): plain language, no mascot. The
-  // header line names the commit; the checklist below is the
-  // progress surface; the timeline carries one timestamped line
-  // per stage (the "is it stalled?" signal).
-  const checklist = renderChecklist(initialChecklistRows());
-  return `**Reviewing \`${short}\`** (${label})\n\n${byLine}Updates appear here as the run progresses.\n\n${checklist}\n\n<!-- boop-timeline -->`;
+  // Copy contract: the header names the commit; the checklist below
+  // is the only progress surface. No timeline, no mascot.
+  const rows = initialChecklistRows();
+  const first = rows[0];
+  const checklist = renderChecklist(
+    first ? [{ ...first, state: "in_progress" }, ...rows.slice(1)] : rows,
+  );
+  return `**Reviewing \`${short}\`** (${label})\n\n${byLine}Updates appear here as the run progresses.\n\n${checklist}`;
 }
 
 // updateStatusChecklist folds a stage's checklist updates into
@@ -251,8 +251,8 @@ export async function updateStatusChecklist(
 ): Promise<void> {
   const { octokit, log, errlog } = deps;
   if (Object.keys(updates).length === 0) return;
-  if (ctx.noStatusComment) {
-    log("status", "checklist skip (reaction mode)", {});
+  if (ctx.localReview) {
+    log("status", "checklist skip (local review)", {});
     return;
   }
   if (!octokit || !ctx.statusCommentId) {
@@ -260,23 +260,25 @@ export async function updateStatusChecklist(
     return;
   }
   try {
-    const { data: current } = await octokit.rest.issues.getComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-    });
-    const merged = mergeChecklist(parseChecklist(current.body), updates);
-    const body = applyChecklistToBody(current.body, merged);
-    if (body === current.body) return;
-    await octokit.rest.issues.updateComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-      body,
-    });
-    log("status", "checklist updated", {
-      comment_id: ctx.statusCommentId,
-      rows: Object.keys(updates),
+    await withCommentWrite(statusCommentKey(ctx.statusCommentId), async () => {
+      const { data: current } = await octokit.rest.issues.getComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+      });
+      const merged = mergeChecklist(parseChecklist(current.body), updates);
+      const body = applyChecklistToBody(current.body, merged);
+      if (body === current.body) return;
+      await octokit.rest.issues.updateComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+        body,
+      });
+      log("status", "checklist updated", {
+        comment_id: ctx.statusCommentId,
+        rows: Object.keys(updates),
+      });
     });
   } catch (err) {
     errlog("status", "checklist update failed", {
@@ -292,7 +294,7 @@ export async function ensureStatusComment(
   slot: { value: number | null } | null,
   by: string | null,
 ): Promise<number | null> {
-  if (ctx.noStatusComment) return null;
+  if (ctx.localReview) return null;
   if (slot && slot.value) return slot.value;
   if (!octokit) return null;
   const { log, errlog } = deps;
@@ -317,52 +319,9 @@ export async function ensureStatusComment(
   }
 }
 
-export async function postFinalReaction(
-  stage: string,
-  ctx: Ctx,
-  deps: { getOctokit?: () => OctokitLike | null; octokit?: OctokitLike | null; log: Deps["log"]; errlog: Deps["errlog"] },
-): Promise<void> {
-  const { log, errlog } = deps;
-  const octokit = deps.getOctokit ? deps.getOctokit() : (deps.octokit ?? null);
-  if (!octokit || !ctx.reactionCommentId) {
-    log("status", "skip final reaction (no octokit or comment id)", {
-      stage,
-      hasOctokit: !!octokit,
-      hasReactionCommentId: !!ctx.reactionCommentId,
-    });
-    return;
-  }
-  const content =
-    stage === "done"
-      ? "hooray"
-      : stage === "failed"
-        ? "-1"
-        : null;
-  if (!content) {
-    log("status", "skip final reaction (unknown stage)", { stage });
-    return;
-  }
-  try {
-    await octokit.rest.reactions.createForIssueComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: Number(ctx.reactionCommentId),
-      content,
-    });
-    log("status", "final reaction added", {
-      stage,
-      content,
-      comment_id: ctx.reactionCommentId,
-    });
-  } catch (err) {
-    errlog("status", "final reaction failed", {
-      stage,
-      content,
-      err: String(err instanceof Error ? err.message : err),
-    });
-  }
-}
-
+// postReview returns the comment id the summary landed on (null when
+// GitHub's response carried none). The cleanup stage reads it so it
+// can exclude the current summary from "prior" retirement.
 export async function postReview(
   octokit: OctokitLike,
   body: string,
@@ -376,7 +335,11 @@ export async function postReview(
   // Null (or absent) means this run could not establish the facts;
   // the next re-review then reviews full rather than trusting a gap.
   checkpointMarker?: string | null,
-): Promise<void> {
+  // The merge-signal verdict, computed from the final findings tier
+  // mix (summary_format.ts). Rendered as a badge beside confidence;
+  // null keeps the confidence badge alone (older callers).
+  verdict?: ReviewVerdict | null,
+): Promise<number | null> {
   const max = 65000;
   // QUB-146: enforce the inline-only rule mechanically.
   // The summary may reference inline findings, but it
@@ -390,12 +353,20 @@ export async function postReview(
   const sanitized = inlineKeys
     ? dropUnreferencedPathLineRefs(body, inlineKeys)
     : body;
-  const cleaned = sanitized.replace(/\n{3,}/g, "\n\n").trim();
+  // Emoji never ships: the chrome is badges, and any emoji the
+  // narrator (or an older path) carried is stripped here. Idempotent
+  // with the summary formatter's scrub.
+  const cleaned = stripEmojiFromProse(sanitized)
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   const trimmed = cleaned.length > max ? cleaned.slice(0, max - 50) + "\n\n…(truncated)" : cleaned;
-  const badge = confidenceBadgeLocal(confidence || "medium");
-  const headMarker = `${HEAD_SHA_MARKER_PREFIX} ${ctx.prHeadSha} ${HTML_COMMENT_CLOSE}`;
+  const badges = [
+    confidenceBadge(confidence || "medium"),
+    ...(verdict ? [verdictBadge(verdict)] : []),
+  ].join(" ");
+  const headMarker = renderHeadShaMarker(ctx.prHeadSha);
   const reviewIdMarker = ctx.reviewId
-    ? `\n${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
+    ? `\n${renderReviewIdMarker(ctx.reviewId)}`
     : "";
   // Artifacts block sits directly above the footer so the git
   // hash stays the last line of prose (2026-09-16 retro: the
@@ -404,7 +375,7 @@ export async function postReview(
   const artifactsBlock = renderArtifactsBlock(artifacts);
   const fullBody =
     `${reviewHeader(reviewNumber)}\n\n` +
-    `${badge}\n\n` +
+    `${badges}\n\n` +
     trimmed +
     (artifactsBlock ? `\n\n${artifactsBlock}` : "") +
     `\n\n${renderSummaryFooter(ctx, reviewNumber)}` +
@@ -445,7 +416,7 @@ export async function postReview(
       body: fullBody,
     });
   };
-  await withTransientRetry(post, deps.log, "post summary comment");
+  const posted = await withTransientRetry(post, deps.log, "post summary comment");
   if (existingId) {
     deps.log?.("review", "patched existing summary comment", {
       comment_id: existingId,
@@ -456,6 +427,8 @@ export async function postReview(
       review_id: ctx.reviewId || null,
     });
   }
+  const data = posted as { data?: { id?: number } } | undefined;
+  return existingId ?? (typeof data?.data?.id === "number" ? data.data.id : null);
 }
 
 // withTransientRetry runs fn up to 3 times, sleeping 2s between
@@ -469,19 +442,18 @@ export async function postReview(
 // without a structured 4xx response — 500s, network errors like
 // fetch failures). The last error is rethrown so the caller's
 // failure path is the same as the un-retrying shape.
-async function withTransientRetry(
-  fn: () => Promise<unknown>,
+async function withTransientRetry<T>(
+  fn: () => Promise<T>,
   log: LogFn | undefined,
   what: string,
-): Promise<void> {
+): Promise<T> {
   const max = 3;
   const emit = (msg: string, extra?: Record<string, unknown>): void => {
     log?.("review", msg, extra);
   };
   for (let attempt = 1; ; attempt++) {
     try {
-      await fn();
-      return;
+      return await fn();
     } catch (err) {
       // 4xx-shaped API errors are never retried: a 404/422/403 is
       // an answer, not a hiccup (F3 discipline — does not fold an
@@ -584,8 +556,20 @@ export async function postInlineComments(
   }
 
   const enriched = anchored.map((c) => {
+    // The dedup key rides on the body AS THE NARRATOR WROTE it, so
+    // a re-run matches the comments a prior run posted even though
+    // the posted text is scrubbed/badged below.
     const key = inlineKeyForComment(c);
-    return { c, key, body: appendInlineKeyMarker(c.body, key) };
+    const badge = inlineTierBadge(c.narratorId);
+    const scrubbed = stripEmojiFromProse(c.body || "");
+    const text = badge ? `${badge}\n\n${scrubbed}` : scrubbed;
+    const keyed = appendInlineKeyMarker(text, key);
+    // The current run's review id rides on every inline so cleanup
+    // can recognize its own threads (and a resumed pod can too).
+    const body = ctx.reviewId
+      ? `${keyed}\n${renderReviewIdMarker(ctx.reviewId)}`
+      : keyed;
+    return { c, key, body };
   });
 
   const toPost = enriched.filter(({ key }) => !existingKeys.has(key));
@@ -632,18 +616,6 @@ export async function postInlineComments(
   };
 }
 
-function confidenceBadgeLocal(c: string): string {
-  switch (c) {
-    case "high":
-      return "✅ **Confidence: high** — ready to merge.";
-    case "medium":
-      return "⚠️ **Confidence: medium** — Follow-ups worth addressing, no Blocking findings.";
-    case "low":
-    default:
-      return "🚨 **Confidence: low** — Blocking finding(s) present, not safe to merge without changes.";
-  }
-}
-
 // PATH_LINE_PATTERN matches a `path/to/file.ext:LINE` token
 // in the summary body. The line is post-diff. The regex
 // is conservative: backtick-wrapped, or bare, or in
@@ -682,7 +654,7 @@ export function dropUnreferencedPathLineRefs(
     const lines: string[] = [];
     for (const line of body.split("\n")) {
       const stripped = line.replace(PATH_LINE_PATTERN, "").trim();
-      if (stripped && !/^[\s.,;:\-]*$/.test(stripped)) lines.push(stripped);
+      if (!isBlankResidue(stripped)) lines.push(stripped);
     }
     return lines.join("\n");
   }
@@ -692,6 +664,22 @@ export function dropUnreferencedPathLineRefs(
     if (cleaned !== null) out.push(cleaned);
   }
   return out.join("\n");
+}
+
+// isBlankResidue reports whether a line holds nothing worth shipping
+// after its references were stripped. Tags and backticks count as
+// nothing: a location sub-line whose only reference was removed
+// leaves `<sub>``</sub>` behind, and that blank row must not ship.
+// The strip and the drop live together so a caller never has to know
+// the exact residue string.
+function isBlankResidue(text: string): boolean {
+  const t = text.trim();
+  if (t === "" || /^[\s.,;:\-]*$/.test(t)) return true;
+  return (
+    t
+      .replace(/<\/?[a-z][^>]*>/gi, "")
+      .replace(/[`\s.,;:\-]/g, "") === ""
+  );
 }
 
 function stripUnreferencedRefs(
@@ -726,10 +714,10 @@ function stripUnreferencedRefs(
   }
   rebuilt += line.slice(cursor);
   const trimmed = rebuilt.trim();
-  // Drop the line entirely if it only contained the
-  // unmatched references (otherwise we'd leave a stray
-  // punctuation blob).
-  if (trimmed === "" || /^[\s.,;:\-]*$/.test(trimmed)) return null;
+  // Drop the line entirely when nothing is left (see
+  // isBlankResidue). Tags and backticks count as nothing, so the
+  // blank location row cannot ship.
+  if (isBlankResidue(trimmed)) return null;
   return rebuilt;
 }
 
