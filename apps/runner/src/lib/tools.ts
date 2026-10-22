@@ -52,7 +52,7 @@
 import path from "node:path";
 import { tool } from "@openrouter/agent";
 import { z } from "zod";
-import { reviewRange } from "./security.ts";
+import { scopeRange } from "./diff_scope.ts";
 import { isSetupManifestPath } from "./setup.ts";
 import { codeGraphRelation } from "./codegraph.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
@@ -825,7 +825,7 @@ export function buildAgentTools(
   const repoDir = deps.paths!.repoDir;
   const execFile = deps.execFile!;
   const fs = deps.fs!;
-  const range = ctx?.diffRange ?? deps.diffRange ?? reviewRange(ctx as Partial<Ctx>);
+  const range = scopeRange(ctx as Partial<Ctx>, deps.diffRange);
   const caps = capsForDeps(deps as { caps?: { runCommand?: Partial<RunCommandCaps>; readFile?: Partial<ReadFileCaps>; gitDiff?: Partial<GitDiffCaps>; codeGraph?: Partial<CodeGraphCaps> } });
   // BOOP-109: the graph tool is registered only when the repo
   // actually has an index. `buildAgentTools` is sync and the

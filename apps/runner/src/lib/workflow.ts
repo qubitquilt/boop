@@ -64,7 +64,6 @@ import {
 } from "./experts.ts";
 import {
   buildCodeGraphBriefing,
-  changedFilesInRange,
   codeGraphAffected,
   codeGraphSync,
   codeGraphIndexPresent,
@@ -159,7 +158,8 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { stageKey, verdictKey, writeDurableStageState } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
-import { reviewRange, reviewRangeCandidates } from "./security.ts";
+import { reviewRange } from "./security.ts";
+import { resolveDiffScope, scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
 import { reviewDelta } from "./git.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import {
@@ -293,6 +293,7 @@ type MacroStageId =
 
 type SubStageId =
   | "checkpoint"
+  | "scope"
   | "select"
   | "repo-context"
   | "ci-artifact"
@@ -436,6 +437,19 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     failureMode: "forward",
     gate: checkpointGate,
     run: checkpointSubStage,
+  },
+  {
+    id: "scope",
+    statusStage: null,
+    description:
+      "BOOP-358: establish the run's review scope — the diff range and the authoritative changed-file set — before anything is reviewed. The scope is resolved from the three-dot range; a base that cannot be established refuses the run with a non-retryable error rather than widening the file set. Runs after the checkpoint gate, so a re-review the gate permitted to narrow is scoped to the delta.",
+    input: "ctx.prBaseRef, ctx.prHeadSha, ctx.checkpointAllowsNarrowing, ctx.prOwner, ctx.prRepo, ctx.prNumber, /work/repo, state.octokit",
+    output: "ctx.scope",
+    idempotent: true,
+    retryable: false,
+    failureMode: "closed",
+    gate: scopeGate,
+    run: scopeSubStage,
   },
   {
     id: "select",
@@ -2006,17 +2020,22 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
   });
   state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...repoShape };
   // Diff shape rides the same stage: one numstat exec over the
-  // range the run already reviews. BOOP-297: the range
-  // comes from the same reviewRangeCandidates derivation the select
-  // stage and --preview use, so the stats measure the scope the
-  // review actually covers. When the range is unknown (no base ref)
-  // the field stays unset.
-  const statsRange = reviewRangeCandidates(ctx)[0];
+  // range the run already reviews. BOOP-358: the scope sub-stage
+  // resolves the review scope later, in the review sub-workflow, and
+  // it honours the checkpoint gate's narrowing decision. This stage
+  // runs before both, so what it measures here is the PR's full
+  // diff — the same range the scope will resolve unless the gate
+  // narrows a re-review to the delta. When the range is unknown (no
+  // base ref) the field stays unset.
+  const statsRange = reviewRange(ctx);
   if (statsRange) {
     const diffShape = await collectDiffShape(deps.execFile, deps.paths.repoDir, statsRange, {
       log: deps.log,
       errlog: deps.errlog,
     });
+    // The shape carries the range it measured, so the scope
+    // sub-stage can tell whether the numbers describe the scope's
+    // range and re-measure when they do not.
     state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
   }
   // BOOP-309: pick the model for this run from the size of the
@@ -2068,7 +2087,7 @@ async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise
     });
     return;
   }
-  const range = reviewRangeCandidates(ctx)[0];
+  const range = reviewRange(ctx);
   if (!range) return;
   const draft = state.runStatsDraft ?? {};
   // The raw fields, not a coalesced zero: a measurement that was
@@ -2426,6 +2445,73 @@ export async function checkpointSubStage(
   }
 }
 
+// BOOP-358: scopeGate is unconditional. The scope is not an optional
+// stage: it is the run's premise. A scope that cannot be established
+// refuses the run (a non-retryable throw), so there is no "off"
+// position for the gate to express.
+async function scopeGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+/**
+ * scopeSubStage resolves the run's review scope: the diff range and
+ * the authoritative changed-file set.
+ *
+ * It runs after the checkpoint gate, because the gate decides whether
+ * a re-review narrows to the delta, and the scope must honour that
+ * decision. It runs before the select stage, because the selection is
+ * made ABOUT the scope.
+ *
+ * A scope that cannot be established throws. The throw carries
+ * `nonRetryable`, so the orchestrator stops the run at the first
+ * attempt: an unscopable base is a wrong clone, not a flaky git call,
+ * and retrying it would ship a review of the wrong file set.
+ */
+async function scopeSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const scopeDeps = scopeDepsFrom(deps, ctx);
+  // The handshake stage's client is the one that knows this tenant.
+  // The slot is the fallback for a caller that set the client without
+  // going through the handshake.
+  scopeDeps.octokit = state.octokit ?? scopeDeps.octokit;
+  const scope = await resolveDiffScope(ctx, scopeDeps);
+  ctx.scope = scope;
+  deps.log("scope", "the review scope is resolved", {
+    range: scope.range,
+    files: scope.changedFiles.length,
+    crossChecked: scope.crossChecked,
+  });
+  // BOOP-358: the diff shape the fetch stage measured describes the
+  // PR's full range, which is not the range the review read when the
+  // checkpoint gate narrowed a re-review to the delta. The shape is
+  // measured again over the scope's range so the chunk budget and the
+  // run-stats artifact describe the diff the review actually covered.
+  //
+  // The model routing already ran on the full PR's size, and that is
+  // deliberate (BOOP-309): the routing has to land before the
+  // checkpoint gate, whose config fingerprint includes the model.
+  const draft = state.runStatsDraft ?? {};
+  if (draft.measuredRange !== scope.range) {
+    const shape = await collectDiffShape(
+      deps.execFile,
+      scopeDeps.repoDir,
+      scope.range,
+      { log: deps.log, errlog: deps.errlog },
+    );
+    // One merge for both outcomes. `collectDiffShape` owns the rule:
+    // a successful read reports its numbers — zeros included for an
+    // empty delta — and a failed read leaves all of them (and
+    // measuredRange) unset. Spreading an empty shape therefore keeps
+    // the previous numbers and the range they describe. This stage
+    // adds no policy of its own.
+    state.runStatsDraft = { ...draft, ...shape };
+  }
+}
+
 async function selectGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
@@ -2441,13 +2527,16 @@ async function selectSubStage(
     state.selectionDegradedReason = "no repo directory was available to diff";
     return;
   }
-  // BOOP-297: one shared derivation. The select stage,
-  // the run-stats diff shape, and `--preview` all read
-  // reviewRangeCandidates, so a dry run cannot disagree with the real
-  // run about what was in scope.
-  const ranges = reviewRangeCandidates(ctx);
-  if (ranges.length === 0) {
-    state.selectionDegradedReason = "no diff range was derivable from the PR coordinates";
+  // BOOP-358: the scope sub-stage resolved the range and the changed
+  // file set. A pod that resumes past it resolves the scope here
+  // instead, through the same memoized resolver, so the selection is
+  // never made about a different scope than the rest of the run. The
+  // scope sub-stage stays the only place that REFUSES: this one
+  // degrades, because a selection that cannot be made is not a reason
+  // to fail a run.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
+    state.selectionDegradedReason = "the review scope could not be resolved";
     return;
   }
   try {
@@ -2455,19 +2544,12 @@ async function selectSubStage(
       execFile: deps.execFile,
       fs: deps.fs,
       repoDir,
-      ranges,
+      scope,
       env: deps.env,
       errlog: deps.errlog,
     });
-    // An empty diff is a healthy outcome. A range git refused is not:
-    // the run degrades to full coverage and the summary says so.
-    if (!result.rangeResolved) {
-      deps.errlog("select", "git refused every candidate range; selection degraded", {
-        ranges,
-      });
-      state.selectionDegradedReason = `git could not diff any candidate range (${ranges.join(", ")})`;
-      return;
-    }
+    // An empty diff is a healthy outcome: the PR changes nothing, so
+    // there is nothing to select.
     if (result.decisions.length === 0) {
       deps.log("select", "no changed files in range; selection skipped", {
         range: result.range,
@@ -2494,10 +2576,10 @@ async function selectSubStage(
       byReason,
     });
   } catch (err) {
-    // Fail-soft by contract: a selector bug, a git error, or a corrupt
-    // review.yaml must never erase a review. Without state.selection the
-    // whole diff is in scope — the pre-ticket behaviour — and the
-    // summary carries the degraded note so the author can tell.
+    // Fail-soft by contract: a selector bug or a corrupt review.yaml
+    // must never erase a review. Without state.selection the whole
+    // scope is in scope, and the summary carries the degraded note so
+    // the author can tell.
     deps.errlog("select", "selection skipped (fail-soft)", {
       err: String(err instanceof Error ? err.message : err),
     });
@@ -2858,26 +2940,20 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   // left every bullet dropped and the placeholder in their place.
   //
   // Selection is fail-soft: a collector error or an unresolvable
-  // range leaves it unset, and those are exactly the awkward runs
-  // the 2026-10-21 incident came from. `changedFilesInRange` gives
-  // the same set the code-graph stage derives, so it is the
-  // fallback; every `reviewRangeCandidates` entry is tried because
-  // the two-dot form resolves on a shallow clone where the
-  // merge-base form does not. Best-effort: a failed read yields an
-  // empty set, which is the pre-fix behaviour — logged below so a
-  // degraded run reads differently from a PR that changed nothing.
+  // scope leaves it unset, and those are exactly the awkward runs the
+  // 2026-10-21 incident came from. The fallback is the run's scope,
+  // resolved through the same memoized resolver every other consumer
+  // uses — never a range derived here. Best-effort: a failed
+  // resolution yields an empty set, which is the pre-fix behaviour —
+  // logged below so a degraded run reads differently from a PR that
+  // changed nothing.
   const selectionPaths = (state.selection?.decisions ?? [])
     .filter((d) => d && typeof d.path === "string")
     .map((d) => d.path);
   let changedPaths = selectionPaths;
-  if (changedPaths.length === 0 && deps.execFile) {
-    const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
-    if (repoDir) {
-      for (const range of reviewRangeCandidates(ctx)) {
-        changedPaths = await changedFilesInRange(deps.execFile, repoDir, range);
-        if (changedPaths.length > 0) break;
-      }
-    }
+  if (changedPaths.length === 0) {
+    const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+    changedPaths = scope?.changedFiles ?? [];
   }
   ctx.changedPaths = changedPaths;
   if (changedPaths.length === 0) {
@@ -2888,7 +2964,7 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
     // `changedPaths: 0` as the fact.
     deps.log("walkthrough", "changed-file set empty; bare names will not resolve", {
       selectionPaths: selectionPaths.length,
-      fallbackTried: Boolean(deps.execFile),
+      scopeResolved: Boolean(ctx.scope),
     });
   }
   const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
@@ -2916,13 +2992,23 @@ async function codeGraphGate(): Promise<GateResult> {
 
 async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   const repoDir = ctx.paths?.repoDir;
-  if (!repoDir || !ctx.diffRange) {
+  if (!repoDir) {
     return;
   }
-  // Resolve the diff ONCE. Both consumers below need it, and
-  // `git diff --name-only` is a subprocess — running it once per
-  // consumer is waste on the hot path.
-  const changed = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
+  // BOOP-358: the stage reads the review scope, resolved through the
+  // same memoized resolver every other consumer uses. A pod that
+  // resumes past the scope sub-stage therefore works about the SAME
+  // scope as the rest of the run. Deriving a range of its own here
+  // would put the graph and the co-change mining over
+  // `base...head` while the review reads the delta — the exact
+  // disagreement this PR closes.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
+    return;
+  }
+  const range = scope.range;
+  // Resolve the changed-file set ONCE. Both consumers below need it.
+  const changed = scope.changedFiles;
 
   // BOOP-323: co-change mining is independent of the graph. It needs
   // commit history, not the flag or the `.codegraph` index, so it runs
@@ -3046,7 +3132,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     deps.execFile,
     deps.fs,
     repoDir,
-    ctx.diffRange,
+    range,
     { changedFiles: changed, synced },
   );
   if (!briefing) {
@@ -3372,8 +3458,8 @@ if (
   isDecisionEnabled("bot_bump", deps.env ?? {}) ||
   isDecisionEnabled("complexity", deps.env ?? {})
 ) {
-  const range = reviewRange(ctx);
-  const fingerprint = range ? await readDiffFingerprint(ctx, deps, range) : null;
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  const fingerprint = scope ? await readDiffFingerprint(ctx, deps, scope) : null;
   if (fingerprint) {
     // Decision 1: complexity → ceiling. A tenant quota still wins;
     // `dispatchCeiling` enforces that ordering, so this only sets
@@ -4828,8 +4914,7 @@ async function anchorReviewInlines(
     });
     return { review: { ...review, inlineComments: rest }, unanchored };
   }
-  const range =
-    ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const range = scopeRange(ctx);
   const diffs =
     (await fetchDiffForAnchoring(deps.execFile, repoDir, range, { log: deps.log })) ||
     [];
@@ -5159,11 +5244,15 @@ async function riskAreasSubStage(
   // to test, so the stage shows nothing — it fails closed rather
   // than showing every risk area in every changed file.
   const repoDir = deps.paths?.repoDir;
-  const range = ctx.diffRange || reviewRange(ctx);
-  if (!repoDir || !range) {
-    deps.log("risk-areas", "no diff range; skipping");
+  // BOOP-358: the same scope every other consumer reads, resolved
+  // through the same memoized resolver. A stage that derived a range
+  // of its own would look at a different diff than the review.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!repoDir || !scope) {
+    deps.log("risk-areas", "no review scope; skipping");
     return;
   }
+  const range = scope.range;
   const ranges = await changedLineRanges(deps.execFile, repoDir, range);
   if (ranges.size === 0) {
     deps.log("risk-areas", "no changed line ranges; skipping");

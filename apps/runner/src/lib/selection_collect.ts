@@ -1,19 +1,24 @@
-// BOOP-297: the selection collector — turning a repo's diff into the
-// inputs the pure selector consumes.
+// BOOP-297: the selection collector — deciding which of the PR's
+// changed files get reviewed.
 //
-// `collectSelectionInputs` reads the diff metadata (`--numstat` for
-// line counts + the binary marker, `--name-status` for add/delete)
-// over the first candidate range git accepts. `runSelection` is the
-// one-shot entry point the select sub-stage and `--preview` both call,
-// so the dry run and the real run cannot drift.
+// BOOP-358: the collector no longer derives a range. The scope
+// (`diff_scope.ts`) owns the changed-file set, and the collector keeps
+// its one job: reading the diff's metadata so the pure selector can
+// decide which of those files to review.
 //
-// Failure contract: the collector never throws. When git rejects every
-// candidate range it returns `rangeResolved: false`, and the callers treat
-// that as a degraded run — the select stage records the degradation so
-// the posted review can say so, and the preview exits with an error
-// instead of printing an empty table.
+// The file list therefore comes from the scope, not from the metadata
+// read. That is the point of the split: two owners for one file set
+// is how the retro's 8,900-of-10,145-files scope happened.
+//
+// The metadata read (`--numstat` for the line counts, `--name-status`
+// for add/delete) is best-effort. When it fails the scope's files are
+// still reviewed — an unknown size is not a large file, and an
+// unknown status is not a deleted one. Doubt reviews MORE, never
+// less. `--no-renames` keeps the metadata shape the parser expects:
+// a rename is a delete plus an add, not one row with two paths.
 
-import type { ExecFileLike, LogFn } from "../types.ts";
+import type { ExecFileLike, FsLike, LogFn } from "../types.ts";
+import type { DiffScope } from "./diff_scope.ts";
 import { selectFiles, type SelectionInput, type SelectionResult } from "./selection.ts";
 import { loadReviewRules } from "./selection_rules.ts";
 
@@ -54,123 +59,140 @@ function parseNameStatus(stdout: string): Map<string, string> {
 }
 
 export type CollectedDiff = {
-  /** The candidate range git accepted. "" when none was accepted. */
+  /** The scope's range — the range the metadata was read over. */
   range: string;
+  /** One input per path in the scope's changed-file set. */
   inputs: SelectionInput[];
-  /**
-   * True when git accepted a candidate range — including the legitimate
-   * "empty diff" outcome. False means every candidate failed, which the
-   * callers must treat as a degraded run, never as "nothing changed".
-   */
-  rangeResolved: boolean;
 };
 
 /**
- * collectSelectionInputs reads the diff metadata over the first range
- * git accepts. Callers pass candidates in preference order — a
- * three-dot range first, a two-dot direct compare as the fallback that
- * survives a shallow clone without a merge base.
+ * collectSelectionInputs reads the diff metadata over the scope's
+ * range and pairs it with the scope's changed-file set.
+ *
+ * The set is the scope's, always. The metadata only enriches it: a
+ * path with no metadata entry keeps an unknown size and an unknown
+ * status, and stays in scope.
  */
 export async function collectSelectionInputs(
   execFile: ExecFileLike,
   repoDir: string,
-  ranges: string | readonly string[],
+  scope: DiffScope,
   errlog?: LogFn,
 ): Promise<CollectedDiff> {
-  const candidates = typeof ranges === "string" ? [ranges] : ranges;
-  for (const range of candidates) {
-    try {
-      const base = ["-c", "core.quotePath=false", "diff", "--no-renames"];
-      const numstat = await execFile(
-        "git",
-        [...base, "--numstat", range],
-        { cwd: repoDir, timeout: 30_000, maxBuffer: SELECTION_OUTPUT_CAP },
-      );
-      if (typeof numstat?.exitCode === "number" && numstat.exitCode !== 0) continue;
-      const nameStatus = await execFile(
-        "git",
-        [...base, "--name-status", range],
-        { cwd: repoDir, timeout: 30_000, maxBuffer: SELECTION_OUTPUT_CAP },
-      );
-      if (typeof nameStatus?.exitCode === "number" && nameStatus.exitCode !== 0) continue;
-      const numstatByPath = parseNumstat(String(numstat?.stdout ?? ""));
-      const statusByPath = parseNameStatus(String(nameStatus?.stdout ?? ""));
-      const inputs: SelectionInput[] = [];
-      for (const [p, status] of statusByPath) {
-        const numstatEntry = numstatByPath.get(p);
-        inputs.push({
-          path: p,
-          added: numstatEntry?.added ?? 0,
-          deleted: numstatEntry?.deleted ?? 0,
-          binary: numstatEntry?.binary ?? false,
-          status,
-        });
-      }
-      // A path in name-status but absent from numstat has no measured
-      // size. Zero is NOT a safe default here: it would let such a file
-      // sail past the too_large gate while the footer asserted
-      // confident coverage. The honest reading is "size unknown", and
-      // the repo's invariant is that doubt reviews MORE, never less —
-      // so the file stays in scope and the gap is logged for the
-      // operator. (git reports every ordinary change in both outputs;
-      // this branch exists for the shapes it does not.)
-      const unmeasured: string[] = [];
-      for (const p of statusByPath.keys()) {
-        if (!numstatByPath.has(p)) unmeasured.push(p);
-      }
-      if (unmeasured.length > 0) {
-        errlog?.("select", "changed file has no numstat entry; size unknown", {
-          count: unmeasured.length,
-          paths: unmeasured.slice(0, 10),
-        });
-      }
-      // A path in numstat but not name-status is also unusual; include
-      // it so the review never silently loses a changed file.
-      for (const [p, numstatEntry] of numstatByPath) {
-        if (!statusByPath.has(p)) {
-          inputs.push({
-            path: p,
-            added: numstatEntry.added,
-            deleted: numstatEntry.deleted,
-            binary: numstatEntry.binary,
-            status: "M",
-          });
-        }
-      }
-      return { range, inputs, rangeResolved: true };
-    } catch {
-      continue;
-    }
+  const base = ["-c", "core.quotePath=false", "diff", "--no-renames"];
+  const numstatByPath = await readNumstat(execFile, repoDir, base, scope.range, errlog);
+  const statusByPath = await readNameStatus(execFile, repoDir, base, scope.range, errlog);
+
+  const inputs: SelectionInput[] = scope.changedFiles.map((path) => {
+    const sizes = numstatByPath.get(path);
+    const status = statusByPath.get(path);
+    return {
+      path,
+      // A missing entry means "not measured", not zero. Leaving the
+      // size absent keeps that fact all the way to the selector and
+      // the chunk planner; a zero would read as a measured empty file.
+      ...(sizes
+        ? { size: { added: sizes.added, deleted: sizes.deleted, binary: sizes.binary } }
+        : {}),
+      ...(status ? { status } : {}),
+    };
+  });
+
+  // A path in the scope with no numstat entry has no measured size.
+  // Zero is NOT a safe default here: it would let such a file sail
+  // past the too_large gate while the footer asserted confident
+  // coverage. The honest reading is "size unknown", and the repo's
+  // invariant is that doubt reviews MORE, never less — so the file
+  // stays in scope and the gap is logged for the operator.
+  const unmeasured: string[] = [];
+  for (const path of scope.changedFiles) {
+    if (!numstatByPath.has(path)) unmeasured.push(path);
   }
-  return { range: "", inputs: [], rangeResolved: false };
+  if (unmeasured.length > 0) {
+    errlog?.("select", "changed file has no numstat entry; size unknown", {
+      count: unmeasured.length,
+      paths: unmeasured.slice(0, 10),
+    });
+  }
+
+  return { range: scope.range, inputs };
+}
+
+async function readNumstat(
+  execFile: ExecFileLike,
+  repoDir: string,
+  base: readonly string[],
+  range: string,
+  errlog?: LogFn,
+): Promise<Map<string, { added: number; deleted: number; binary: boolean }>> {
+  try {
+    const out = await execFile(
+      "git",
+      [...base, "--numstat", range],
+      { cwd: repoDir, timeout: 30_000, maxBuffer: SELECTION_OUTPUT_CAP },
+    );
+    if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
+      throw new Error(`git diff --numstat exited ${out.exitCode}`);
+    }
+    return parseNumstat(String(out?.stdout ?? ""));
+  } catch (err) {
+    errlog?.("select", "git diff --numstat failed; sizes are unknown", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return new Map();
+  }
+}
+
+async function readNameStatus(
+  execFile: ExecFileLike,
+  repoDir: string,
+  base: readonly string[],
+  range: string,
+  errlog?: LogFn,
+): Promise<Map<string, string>> {
+  try {
+    const out = await execFile(
+      "git",
+      [...base, "--name-status", range],
+      { cwd: repoDir, timeout: 30_000, maxBuffer: SELECTION_OUTPUT_CAP },
+    );
+    if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
+      throw new Error(`git diff --name-status exited ${out.exitCode}`);
+    }
+    return parseNameStatus(String(out?.stdout ?? ""));
+  } catch (err) {
+    errlog?.("select", "git diff --name-status failed; statuses are unknown", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return new Map();
+  }
 }
 
 /**
  * runSelection is the one-shot convenience the stage and `--preview`
- * both call, so the two cannot drift. It never throws: a collector
- * failure yields `rangeResolved: false` with no decisions, which the callers
- * read as "no selection this run; the whole diff was in scope".
+ * both call, so the two cannot drift. It never throws: a metadata read
+ * failure leaves the sizes and statuses unknown, and the scope's files
+ * are all reviewed.
  */
 export async function runSelection(opts: {
   execFile: ExecFileLike;
-  fs: import("../types.ts").FsLike;
+  fs: FsLike;
   repoDir: string;
-  ranges: string | readonly string[];
+  scope: DiffScope;
   env: Record<string, string | undefined>;
   errlog?: LogFn;
 }): Promise<SelectionResult> {
   const rules = await loadReviewRules(opts.fs, opts.repoDir, opts.env, opts.errlog);
-  const { range, inputs, rangeResolved } = await collectSelectionInputs(
+  const { range, inputs } = await collectSelectionInputs(
     opts.execFile,
     opts.repoDir,
-    opts.ranges,
+    opts.scope,
     opts.errlog,
   );
   const decisions = selectFiles(inputs, rules);
   return {
     range,
     decisions,
-    rangeResolved,
     reviewedPaths: decisions.filter((d) => d.willReview).map((d) => d.path),
     excludedDecisions: decisions.filter((d) => !d.willReview),
   };

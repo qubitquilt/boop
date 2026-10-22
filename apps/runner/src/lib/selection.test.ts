@@ -39,8 +39,12 @@ import {
 } from "./selection_collect.ts";
 import type { ExecFileLike, FsLike } from "../types.ts";
 
-function input(path: string, extra: Partial<SelectionInput> = {}): SelectionInput {
-  return { path, added: 1, deleted: 0, binary: false, status: "M", ...extra };
+function input(
+  path: string,
+  extra: { added?: number; deleted?: number; binary?: boolean; status?: string } = {},
+): SelectionInput {
+  const { added = 1, deleted = 0, binary = false, status = "M" } = extra;
+  return { path, size: { added, deleted, binary }, status };
 }
 
 const NO_RULES: SelectionOptions = { include: [], exclude: [] };
@@ -184,6 +188,9 @@ test("matchGlobs returns the matched glob for the footer detail", () => {
 });
 
 // --- collection ---------------------------------------------------------
+//
+// BOOP-358: the collector takes the review scope. The file set is
+// the scope's; the collector reads the diff metadata to enrich it.
 
 const execScript = (script: Record<string, string>): ExecFileLike =>
   (async (cmd: string, args: string[]) => {
@@ -198,50 +205,70 @@ const NUMSTAT_KEY =
 const NAMESTATUS_KEY =
   "git -c core.quotePath=false diff --no-renames --name-status base...head";
 
+/** A scope over the given range and file set. */
+function scopeOf(range: string, changedFiles: string[]) {
+  return { range, changedFiles, crossChecked: false };
+}
+
 test("collectSelectionInputs parses numstat + name-status and marks binary", async () => {
   const execFile = execScript({
     [NUMSTAT_KEY]: "3\t1\tsrc/app.ts\n-\t-\tassets/logo.png\n0\t4\tsrc/old.ts\n",
     [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tassets/logo.png\nD\tsrc/old.ts\n",
   });
-  const { range, inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  const scope = scopeOf("base...head", ["src/app.ts", "assets/logo.png", "src/old.ts"]);
+  const { range, inputs } = await collectSelectionInputs(execFile, "/repo", scope);
   assert.equal(range, "base...head");
-  assert.equal(rangeResolved, true);
   const byPath = Object.fromEntries(inputs.map((i) => [i.path, i]));
   assert.deepEqual(byPath["src/app.ts"], {
-    path: "src/app.ts", added: 3, deleted: 1, binary: false, status: "M",
+    path: "src/app.ts",
+    size: { added: 3, deleted: 1, binary: false },
+    status: "M",
   });
-  assert.equal(byPath["assets/logo.png"]!.binary, true);
+  assert.equal(byPath["assets/logo.png"]!.size!.binary, true);
   assert.equal(byPath["src/old.ts"]!.status, "D");
-  assert.equal(byPath["src/old.ts"]!.deleted, 4);
+  assert.equal(byPath["src/old.ts"]!.size!.deleted, 4);
 });
 
-test("collectSelectionInputs falls back to the next candidate range", async () => {
+test("collectSelectionInputs takes the file set from the scope, not from the metadata", async () => {
+  // The scope owns the changed-file set. A path the metadata names
+  // but the scope does not is not part of the PR's changes — it is
+  // the old side of a rename — and it is not reviewed.
   const execFile = execScript({
-    "git -c core.quotePath=false diff --no-renames --numstat base..head":
-      "1\t0\tsrc/a.ts\n",
-    "git -c core.quotePath=false diff --no-renames --name-status base..head":
-      "A\tsrc/a.ts\n",
+    [NUMSTAT_KEY]: "1\t0\tsrc/new.ts\n0\t9\tsrc/old.ts\n",
+    [NAMESTATUS_KEY]: "A\tsrc/new.ts\nD\tsrc/old.ts\n",
   });
-  const { range, inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", [
-    "base...head",
-    "base..head",
-  ]);
-  assert.equal(range, "base..head");
-  assert.equal(rangeResolved, true);
-  assert.equal(inputs.length, 1);
+  const scope = scopeOf("base...head", ["src/new.ts"]);
+  const { inputs } = await collectSelectionInputs(execFile, "/repo", scope);
+  assert.deepEqual(inputs.map((i) => i.path), ["src/new.ts"]);
 });
 
-test("collectSelectionInputs reports unresolved when every range fails", async () => {
+test("collectSelectionInputs keeps the scope's files when the metadata read fails", async () => {
+  // An unknown size is not a large file, an unknown status is not a
+  // deleted one. Doubt reviews MORE, never less.
   const execFile = execScript({});
-  const { range, inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
-  assert.deepEqual(inputs, []);
-  // "unresolved" is distinct from "empty diff". The stage
-  // reads it as a degraded run; the preview exits 1 on it and 0 on an
-  // empty diff.
-  assert.equal(rangeResolved, false);
-  // Pin the empty-range contract the docs state, so a
-  // revert to returning the last refused candidate fails here.
-  assert.equal(range, "");
+  const scope = scopeOf("base...head", ["src/app.ts"]);
+  const { range, inputs } = await collectSelectionInputs(execFile, "/repo", scope);
+  assert.equal(range, "base...head");
+  // Unknown, not zero: a failed read must not stamp a confident size
+  // or status on every file in scope.
+  assert.deepEqual(inputs, [{ path: "src/app.ts" }]);
+  const [decision] = selectFiles(inputs, NO_RULES);
+  assert.equal(decision!.willReview, true, "an unknown file is still reviewed");
+  assert.equal(
+    decision!.changedLines,
+    undefined,
+    "an unknown size must not reach the planner as a measured zero",
+  );
+});
+
+test("a measured empty file keeps a zero size, not an unknown one", () => {
+  // The other half of the unknown-versus-zero rule: a real
+  // `{ added: 0, deleted: 0 }` is a measurement, and the planner
+  // must receive it as 0. An `if (!size || total === 0)` guard would
+  // turn this file back into an unsized one.
+  const [decision] = selectFiles([input("src/empty.ts", { added: 0, deleted: 0 })], NO_RULES);
+  assert.equal(decision!.willReview, true);
+  assert.equal(decision!.changedLines, 0);
 });
 
 test("a changed file with no numstat entry is logged and stays in scope", async () => {
@@ -253,9 +280,10 @@ test("a changed file with no numstat entry is logged and stays in scope", async 
     [NUMSTAT_KEY]: "1\t0\tsrc/app.ts\n",
     [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tsrc/mystery.ts\n",
   });
+  const scope = scopeOf("base...head", ["src/app.ts", "src/mystery.ts"]);
   const errors: unknown[] = [];
   const errlog = () => errors.push(1);
-  const { inputs } = await collectSelectionInputs(execFile, "/repo", "base...head", errlog);
+  const { inputs } = await collectSelectionInputs(execFile, "/repo", scope, errlog);
   assert.equal(inputs.length, 2);
   assert.equal(errors.length, 1);
   const [d] = selectFiles(
@@ -324,10 +352,9 @@ test("runSelection end-to-end classifies and separates reviewed from excluded", 
     execFile: RUN_EXEC,
     fs: fsWithFiles({}),
     repoDir: "/repo",
-    ranges: "base...head",
+    scope: scopeOf("base...head", ["src/app.ts", "logo.png", "dist/bundle.js"]),
     env: {},
   });
-  assert.equal(result.rangeResolved, true);
   assert.deepEqual(result.reviewedPaths, ["src/app.ts"]);
   assert.deepEqual(
     result.excludedDecisions.map((d) => d.path).sort(),
@@ -335,18 +362,16 @@ test("runSelection end-to-end classifies and separates reviewed from excluded", 
   );
 });
 
-test("runSelection reports unresolved when git refuses every range", async () => {
+test("runSelection reviews the scope's files when git refuses the metadata read", async () => {
   const result = await runSelection({
     execFile: execScript({}),
     fs: fsWithFiles({}),
     repoDir: "/repo",
-    ranges: "base...head",
+    scope: scopeOf("base...head", ["src/app.ts"]),
     env: {},
   });
-  assert.equal(result.rangeResolved, false);
-  assert.equal(result.range, "");
-  assert.deepEqual(result.decisions, []);
-  assert.deepEqual(result.reviewedPaths, []);
+  assert.equal(result.range, "base...head");
+  assert.deepEqual(result.reviewedPaths, ["src/app.ts"]);
 });
 
 test("renderSelectionFooter names skipped files and why, and is empty when nothing skipped", async () => {
@@ -355,7 +380,7 @@ test("renderSelectionFooter names skipped files and why, and is empty when nothi
       [NUMSTAT_KEY]: "1\t0\tsrc/app.ts\n",
       [NAMESTATUS_KEY]: "M\tsrc/app.ts\n",
     }),
-    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+    fs: fsWithFiles({}), repoDir: "/repo", scope: scopeOf("base...head", ["src/app.ts"]), env: {},
   });
   assert.equal(renderSelectionFooter(result), "");
 
@@ -403,7 +428,7 @@ test("renderPreviewTable marks each file and summarises the count", async () => 
       [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n-\t-\tbin.dat\n",
       [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tbin.dat\n",
     }),
-    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+    fs: fsWithFiles({}), repoDir: "/repo", scope: scopeOf("base...head", ["src/a.ts", "bin.dat"]), env: {},
   });
   const out = renderPreviewTable(result);
   assert.match(out, /\[x\] src\/a\.ts/);
@@ -417,9 +442,8 @@ test("renderPreviewTable renders a healthy empty range without erroring", async 
       [NUMSTAT_KEY]: "",
       [NAMESTATUS_KEY]: "",
     }),
-    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+    fs: fsWithFiles({}), repoDir: "/repo", scope: scopeOf("base...head", []), env: {},
   });
-  assert.equal(result.rangeResolved, true);
   assert.equal(renderPreviewTable(result), "(no changed files in range)");
 });
 
@@ -429,7 +453,7 @@ test("renderSelectionBlock lists reviewed files and notes skipped ones", async (
       [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n1\t0\tdist/x.js\n",
       [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tdist/x.js\n",
     }),
-    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+    fs: fsWithFiles({}), repoDir: "/repo", scope: scopeOf("base...head", ["src/a.ts", "dist/x.js"]), env: {},
   });
   const block = renderSelectionBlock(result);
   assert.match(block, /## Review scope/);
@@ -443,7 +467,6 @@ test("renderSelectionBlock tells the model when everything was excluded", () => 
   const result = {
     range: "r",
     decisions,
-    rangeResolved: true,
     reviewedPaths: [],
     excludedDecisions: decisions,
   };

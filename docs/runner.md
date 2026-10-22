@@ -27,9 +27,9 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 The `sniff` macro-stage walks this 26-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
-checkpoint → select → repo-context → ci-artifact → rules →
+checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-risk-areas → classify → dispatch → gather → kill-filter →
+risk-areas → classify → dispatch → gather → obligations → kill-filter →
 prior-findings → relevance-provenance → meta-review → adversary →
 narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
 mined-rules-miner → record-provenance → record-risk-areas.
@@ -66,6 +66,10 @@ review range, which the checkpoint already established as safe. The
 post-processed delta drops the synthetic commit headers and Metadata
 block and keeps file/hunk headers plus changed lines, capped at
 `REVIEW_DELTA_MAX_CHARS` (60k).
+
+`scope` (BOOP-358) establishes the run's review scope: the diff
+range and the authoritative changed-file set. See
+[Review scope](#review-scope-boop-358).
 
 `select` (BOOP-297) is the deterministic file-selection gate; it
 runs before any LLM call, so a vendored bundle or a lockfile never
@@ -219,6 +223,89 @@ Three pieces shape the multi-expert dispatch:
   crashed run leaves exactly one dangling row as evidence
   instead of a silent gap.
 
+### Review scope (BOOP-358)
+
+The `scope` sub-stage establishes the run's review scope: the diff
+range the review walks and the authoritative set of files the PR
+changed. It runs after `checkpoint` (so a re-review the gate
+permitted to narrow is scoped to the delta) and before `select` (the
+selection is made _about_ the scope). The surface is
+`lib/diff_scope.ts`; `resolveDiffScope(ctx, deps)` returns
+`{ range, changedFiles, crossChecked }` and writes it to `ctx.scope`.
+
+**One field carries one coordinate.** `ctx.scope` holds the resolved
+scope; `ctx.diffRange` holds the _caller's_ pin and nothing else
+writes it. The checkpoint gate reads `ctx.diffRange` to decide whether
+a caller pinned the range, so the scope's own answer must not be able
+to look like a pin — otherwise a gate that re-runs after the scope
+resolved would skip its narrowing decision and silently widen the
+review. Every range consumer reads the scope's range through
+`scopeRange(ctx)` (`lib/diff_scope.ts`), which prefers the scope, then
+the caller's pin, then the coordinate range.
+
+There is **one owner** for the changed-file set. Before BOOP-358 the
+runner derived the range in several places, and the file set in
+another, and the two could disagree: the retro (#25551) ran a review
+whose scope was 8,900 of 10,145 files, and six of the eight kept
+findings landed on files the PR never touched. The selector
+(`lib/selection_collect.ts`) now takes the scope as its input and
+keeps its one job — deciding _which_ of those files get reviewed. The
+classifier, the validator, the code-graph stage, and the summary
+artifact read the same set.
+
+The range is the three-dot form, `base...head` (or
+`previousHead...head` when the checkpoint gate narrowed). The two-dot
+form is gone: it is a tree compare, not a diff against the common
+ancestor, so on a clone that cannot find the merge base it reports
+every divergence between the two tips.
+
+**A base that cannot be established refuses the run.** The resolver
+throws a `ScopeError` — a non-retryable error, so the run stops at the
+first attempt instead of retrying a wrong clone. The refusal reaches
+the Job log and the status comment. There is no degraded mode: no
+snapshot run, no "review everything". See
+[ADR-RETRO-C-01](../adrs/ADR-RETRO-C-01-unscopable-base-refuse.2026-10-16.md).
+
+Two shapes of failure are handled on the way:
+
+- **A shallow clone.** The clone fetches per-ref at depth 200, so the
+  merge base can be out of reach. The resolver deepens _both_ refs
+  (`git fetch --depth 500 origin <base> <head>`) once and retries the
+  diff. The recovery moved here from the classifier so the scope owns
+  the one mechanism that makes its range resolvable.
+- **A clone whose base is wrong.** The resolver cross-checks the
+  clone's file list against the PR's
+  (`GET /repos/{o}/{r}/pulls/{n}/files`, paginated). A path the clone
+  reports and the PR does not is a path the PR never changed, so the
+  run is refused. The check is skipped — never failed — when it cannot
+  be trusted: no file list, a PR whose head moved under the clone, a
+  failed read, or a file list GitHub truncated at 3,000 files.
+
+  The production run reads the list through its Octokit client. The
+  local `bun run review` path holds no client, so it provides the
+  same list through `gh` (`lib/diff_scope.ts`'s `listPrFiles` seam). A
+  dry run therefore exercises the same check the run does, rather than
+  being optimistic where the run would refuse.
+
+The sub-stage is the only place that **refuses**. A pod that resumes
+past it resolves the scope through the same memoized resolver
+(`scopeForRun`), so the selection, the classifier, the validator, the
+code-graph stage, and the risk-areas stage are never working about a
+different scope than the rest of the run. No stage derives a range or
+a file list of its own: the scope's list is the only one.
+
+The diff shape the `fetch` stage measured describes the PR's _full_
+range, which is not the range the review read when the checkpoint gate
+narrowed a re-review to the delta. The scope sub-stage measures the
+shape again over the scope's range when the two differ, so the chunk
+budget and the run-stats artifact describe the review's own coverage.
+A measurement that succeeded replaces the numbers even when the range
+touches no files: an empty delta is a fact, not a missing
+measurement. A measurement that FAILED leaves the previous numbers and
+the range they describe. The model routing keeps the full PR's size on
+purpose (BOOP-309): the routing has to land before the checkpoint
+gate, whose config fingerprint includes the model.
+
 ### Deterministic file selection (BOOP-297)
 
 The `select` sub-stage decides, per changed file, whether the review
@@ -230,8 +317,8 @@ holds the built-in gate lists and the `.boop/review.yaml` loader;
 `lib/selection_collect.ts` holds the git collector and the shared
 `runSelection` entry point. The stage and the local
 `bun run review --preview` dry run both call `runSelection` and both
-derive their range from `reviewRangeCandidates` (`lib/security.ts`,
-next to `reviewRange`), so the preview and the review cannot drift.
+take the resolved review scope as their input (BOOP-358), so the
+preview and the review cannot drift.
 
 The reasons are ordered, first match wins:
 
@@ -267,17 +354,17 @@ placeholder and polisher paths. The footer and the degraded note share
 one marker (`SELECTION_FOOTER_MARKER`), which is also what the summary
 stage dedupes on — a footer can never stack.
 
-The stage is **fail-soft**, and the degradation is visible. A collector
-error, a range git refuses, or a corrupt `review.yaml` leaves
-`state.selection` unset — the whole diff is in scope, the pre-BOOP-297
-behaviour — and records the reason on `state.selectionDegraded`, which
-the summary stage renders as a one-line coverage note. An **empty diff
-is not a degradation**: git resolving a range that changes nothing is a
-healthy skip, and the summary stays clean. A changed file with no
-`--numstat` entry has no measured size; it is logged for the operator
-and kept in scope (doubt reviews more, never less) rather than silently
-passing the size gate. A selector bug must never be able to erase a
-review.
+The stage is **fail-soft**, and the degradation is visible. A selector
+error, a corrupt `review.yaml`, or a pod that resumes without a scope
+leaves `state.selection` unset — the whole scope is in scope, the
+pre-BOOP-297 behaviour — and records the reason on
+`state.selectionDegraded`, which the summary stage renders as a
+one-line coverage note. An **empty diff is not a degradation**: a scope
+that names no files is a healthy skip, and the summary stays clean. A
+changed file with no `--numstat` entry has no measured size; it is
+logged for the operator and kept in scope (doubt reviews more, never
+less) rather than silently passing the size gate. A selector bug must
+never be able to erase a review.
 
 ### Large-PR chunking (BOOP-300)
 
@@ -740,6 +827,7 @@ apps/runner/
 │       ├── autofix.ts              # BOOP-160 the fixer agent loop (select → caches → edit/verify → bounds)
 │       ├── lfs.ts                  # BOOP-7 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-8 .boop/setup.yaml manifest load + run, <available-tests> renderer
+│       ├── diff_scope.ts            # BOOP-358 the review scope: the range + the authoritative changed-file set, or a refusal
 │       ├── selection.ts            # BOOP-297 pure file selector + glob matcher + renderers (scope block, coverage footer, preview table)
 │       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
@@ -1162,11 +1250,11 @@ against flag-shaped paths). Falls back to a full LFS pull when the
 `credential.helper = store` file (mode 0600) registered in a
 repo-local gitconfig (`GIT_CONFIG_GLOBAL`), not a token in the URL,
 so the token never reaches `.git/config` or argv. Every remote git
-call must carry that config. The classifier's on-demand merge-base
+call must carry that config. The scope resolver's on-demand merge-base
 deepen (`git fetch --depth 500 origin <base> <head>` in
-`classify.ts`) passes it too — without it, a stacked PR whose base
+`diff_scope.ts`) passes it too — without it, a stacked PR whose base
 ref is another branch fails the fetch with `could not read Username`
-and the classifier runs with no file list (BOOP-344).
+and the scope cannot be established (BOOP-344).
 
 ### Setup manifest (BOOP-8)
 
@@ -2369,6 +2457,12 @@ excludes that path because the kubelet overlays it at runtime.
   webhook (push a commit) so the receiver submits a fresh Job.
 - **Clone fails.** `cloneRepo` throws; `main` catches, `postStatus("failed")`,
   rethrows, Job exits 1.
+- **The diff cannot be scoped.** The `scope` sub-stage throws a
+  non-retryable `ScopeError` ("cannot scope diff"): the base could not
+  be established, or the clone's file list disagrees with the PR's.
+  The run stops at the first attempt and posts the failed status. There
+  is no degraded mode — a review over a widened file set is worse than
+  no review (BOOP-358, ADR-RETRO-C-01).
 - **OpenRouter call times out / aborts.** `AbortSignal.timeout`
   fires, the abort-class error surfaces, `postStatus("failed", …
 exceeded X-min timeout")`, Job exits 1 (when the timeout hits a

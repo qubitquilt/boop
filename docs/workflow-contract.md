@@ -21,7 +21,9 @@ The runner is one process that walks two ordered lists.
 1. The **macro stages** — `STAGES` in `apps/runner/src/lib/workflow.ts`:
    `handshake`, `fetch`, `sniff`, `summary`, `inlines`, `fix`, `cleanup`.
 2. The **sub-stages** inside `sniff` — `REVIEW_SUB_STAGES`: the
-   `checkpoint` … `record-risk-areas` chain.
+   `checkpoint` … `record-risk-areas` chain. `scope` sits between
+   `checkpoint` and `select`: it establishes the review scope (the
+   diff range and the changed-file set) that every later stage reads.
 
 Both lists are the single source of truth. Execution order, cascade
 order, the order the admin and tenant consoles draw, and the order the
@@ -61,14 +63,14 @@ before it lets the stage run. The precondition is a closed vocabulary,
 so the contract test can check the gate against it instead of against
 prose:
 
-| Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                                              |
-| ---------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, dispatch, gather, obligations, kill-filter, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
-| `openrouter-key` | `state.openrouterApiKey`                           | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                                                 |
-| `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                                               |
-| `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                                                 |
-| `review-summary` | `state.review` and `state.review.summary`          | summary, inlines, cleanup                                                                                                                                                                                                                                                                                           |
-| `ste-drift`      | `state.review` and a numeric `state.steDriftCount` | ste-lint-polisher                                                                                                                                                                                                                                                                                                   |
+| Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                                                     |
+| ---------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, scope, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, dispatch, gather, obligations, kill-filter, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
+| `openrouter-key` | `state.openrouterApiKey`                           | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                                                        |
+| `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                                                      |
+| `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                                                        |
+| `review-summary` | `state.review` and `state.review.summary`          | summary, inlines, cleanup                                                                                                                                                                                                                                                                                                  |
+| `ste-drift`      | `state.review` and a numeric `state.steDriftCount` | ste-lint-polisher                                                                                                                                                                                                                                                                                                          |
 
 The contract test exercises every gate twice: once against a state that
 violates the precondition, where the gate must answer `ok: false`, and
@@ -228,7 +230,8 @@ explicit:
   explicit rather than silent.
 
 The closed stages are `handshake`, `fetch`, `sniff`, `summary`,
-`inlines`, `cleanup` at the macro level, and `gather` at the sub level.
+`inlines`, `cleanup` at the macro level, and `scope` and `gather` at
+the sub level.
 Everything else forwards. The mode is a field on the stage in
 `apps/runner/src/lib/workflow.ts`, the table at the end of this
 document is the published form, and the contract test fails when the
@@ -362,9 +365,15 @@ apart. Edit both in the same commit.
       "failureMode": "forward"
     },
     {
+      "id": "scope",
+      "precondition": "always",
+      "criterion": "No pre-condition. A base that cannot be established refuses the run; the review does not continue over a widened file set.",
+      "failureMode": "closed"
+    },
+    {
       "id": "select",
       "precondition": "always",
-      "criterion": "No pre-condition. A collector error leaves the selection unset and the review covers the whole diff.",
+      "criterion": "No pre-condition. A collector error leaves the selection unset and the review covers the whole scope.",
       "failureMode": "forward"
     },
     {

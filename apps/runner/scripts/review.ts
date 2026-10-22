@@ -90,7 +90,8 @@ import {
 import { collectPreflight, formatPreflight } from "./status.ts";
 import { previewExitCode, renderPreviewTable } from "../src/lib/selection.ts";
 import { runSelection } from "../src/lib/selection_collect.ts";
-import { reviewRangeCandidates } from "../src/lib/security.ts";
+import { resolveDiffScope } from "../src/lib/diff_scope.ts";
+import { readPrFileListViaGh } from "./pr_files.ts";
 import {
   inspectPreviousRun,
   applyResume,
@@ -462,16 +463,25 @@ async function main() {
   }
 
   // BOOP-297: `--preview` is a deterministic dry run. It reuses the
-  // exact selector the review pipeline runs — the same
-  // reviewRangeCandidates derivation and the same runSelection entry
-  // point (PR review F2) — so the preview and the real run cannot
+  // exact scope resolver and the exact selector the review pipeline
+  // runs (PR review F2), so the preview and the real run cannot
   // drift. No LLM call, no artifact, nothing posted: just the per-file
-  // will-review decision and reason. Exit 0 on a healthy empty range;
-  // exit 1 only when git refused every candidate range (PR review O3),
-  // which is the one outcome an operator must not mistake for "this PR
-  // changes nothing reviewable".
+  // will-review decision and reason. Exit 0 on a resolved scope;
+  // exit 1 only when the scope could not be established (PR review
+  // O3), which is the one outcome an operator must not mistake for
+  // "this PR changes nothing reviewable".
+  //
+  // BOOP-358: the preview resolves the scope the same way the run
+  // does — including the cross-check against the PR's own file list,
+  // read through `gh` because the local path holds no Octokit client.
+  // A dry run that agreed with the review about the file set but not
+  // about whether the review would run at all would be a worse
+  // preview than none.
   if (args.preview) {
-    const ranges = reviewRangeCandidates({
+    const scopeCtx = {
+      prOwner: pr.owner,
+      prRepo: pr.repo,
+      prNumber: pr.number,
       prBaseRef: baseRef,
       prHeadSha: headSha,
       // The local review pins BOOP_REVIEW_NUMBER=1 (the env block below
@@ -481,24 +491,47 @@ async function main() {
       // starts pinning a higher review number, this call is the one
       // place to update.
       reviewNumber: 1,
-    });
+    } as unknown as import("../src/types.ts").Ctx;
+    let scope: import("../src/lib/diff_scope.ts").DiffScope;
+    try {
+      scope = await resolveDiffScope(scopeCtx, {
+        execFile,
+        repoDir,
+        // The PR's changed-file list, read the way the production run
+        // reads it. The reader owns the `gh` calls; the freshness rule
+        // is diff_scope's own, so the preview and the production
+        // refusal cannot drift.
+        listPrFiles: (ctx) => readPrFileListViaGh(ctx, execFile),
+        errlog: (stage, msg, extra) =>
+          console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
+      });
+    } catch (err) {
+      console.error(
+        `[review] ${String(err instanceof Error ? err.message : err)}`,
+      );
+      process.exit(previewExitCode(false));
+    }
+    // The scope line says whether the cross-check ran. A `gh` that is
+    // missing, unauthenticated, or slow skips it, and a skipped check
+    // is not a passed one: without this line the preview reads exactly
+    // like the pre-BOOP-358 one.
+    console.log(
+      `[review] scope: ${scope.changedFiles.length} changed file(s) over ${scope.range}` +
+        (scope.crossChecked
+          ? " — cross-checked against the PR's file list"
+          : " — the cross-check was SKIPPED (no file list to check against)"),
+    );
     const result = await runSelection({
       execFile,
       fs: fs as unknown as import("../src/types.ts").FsLike,
       repoDir,
-      ranges,
+      scope,
       env: process.env,
       errlog: (stage, msg, extra) =>
         console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
     });
-    if (!result.rangeResolved) {
-      console.error(
-        `[review] git refused every candidate range (${ranges.join(", ")}); the clone may be missing both sides of the diff.`,
-      );
-      process.exit(previewExitCode(result.rangeResolved));
-    }
     console.log(renderPreviewTable(result));
-    process.exit(previewExitCode(result.rangeResolved));
+    process.exit(previewExitCode(true));
   }
 
   // Copy the skill mount into place.

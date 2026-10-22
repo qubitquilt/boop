@@ -14,7 +14,7 @@
 // production).
 
 import type { Ctx, Deps, State } from "../types.ts";
-import { changedFilesInRange } from "./codegraph.ts";
+import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 
 export type SummaryArtifact = {
   head_sha: string;
@@ -26,7 +26,13 @@ export type SummaryArtifact = {
   narrative?: string;
   lenses: { run: string[]; failed: string[]; skipped: string[] };
   findings_by_severity: Record<string, number>;
-  files_touched: string[];
+  /**
+   * The scope's changed-file set. Absent when the scope could not be
+   * resolved: "we could not read the diff" and "the diff changed
+   * nothing" are different facts, and the next review reads this as
+   * prior context.
+   */
+  files_touched?: string[];
   coverage_gaps: string[];
   failed_experts: Array<{ name: string; err: string }>;
   // BOOP-373: the retry budget could not be read, so the stages of
@@ -42,11 +48,12 @@ export type SummaryArtifact = {
 };
 
 // buildSummaryArtifact assembles the payload from state. The
-// files_touched read is the one new subprocess (a
-// `git diff --name-only` over the diff range) and it runs at
-// end-of-run, off the hot path; a failure degrades to an empty
-// list, never a throw — the artifact must not fail a review
-// that already happened.
+// files_touched read goes through the run's scope resolver, so it
+// runs at end-of-run, off the hot path. A scope that cannot be
+// resolved leaves the field ABSENT, never an empty list: an empty
+// list is the fact "this diff changed no files", and the next review
+// reads the artifact as prior context. A failure never throws — the
+// artifact must not fail a review that already happened.
 export async function buildSummaryArtifact(
   state: State,
   ctx: Ctx,
@@ -69,17 +76,11 @@ export async function buildSummaryArtifact(
     bySeverity[key] = (bySeverity[key] || 0) + 1;
   }
 
-  let filesTouched: string[] = [];
-  const repoDir = ctx.repoDir || deps.paths?.repoDir;
-  if (repoDir && ctx.diffRange && deps.execFile) {
-    try {
-      filesTouched = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
-    } catch (err) {
-      deps.log?.("summary-artifact", "files-touched read failed", {
-        err: String(err instanceof Error ? err.message : err),
-      });
-    }
-  }
+  // BOOP-358: the scope owns the changed-file set, resolved through
+  // the same resolver every other consumer uses. A pod that resumes
+  // without one resolves it here; when even that fails the field stays
+  // absent rather than claiming the PR touched nothing.
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
 
   const classification = state.prNarrative?.classification || state.classification || null;
 
@@ -92,7 +93,7 @@ export async function buildSummaryArtifact(
     narrative: state.review?.summary || "",
     lenses: { run, failed, skipped },
     findings_by_severity: bySeverity,
-    files_touched: filesTouched,
+    ...(scope ? { files_touched: scope.changedFiles } : {}),
     coverage_gaps: state.review?.coverageGaps || state.coverageGaps || [],
     failed_experts: (state.failedExperts || []).map((f) => ({
       name: f.name,

@@ -240,9 +240,9 @@ test("the selection's decisions feed the planner without a gap (BOOP-300)", () =
   // packs by them. A decision that lost its size would pack as a
   // zero-line file, so the planner must see the real number.
   const inputs: SelectionInput[] = [
-    { path: "src/a.ts", added: 40, deleted: 10, binary: false, status: "M" },
-    { path: "src/b.ts", added: 30, deleted: 5, binary: false, status: "M" },
-    { path: "src/c.ts", added: 900, deleted: 100, binary: false, status: "M" },
+    { path: "src/a.ts", size: { added: 40, deleted: 10, binary: false }, status: "M" },
+    { path: "src/b.ts", size: { added: 30, deleted: 5, binary: false }, status: "M" },
+    { path: "src/c.ts", size: { added: 900, deleted: 100, binary: false }, status: "M" },
   ];
   const decisions = selectFiles(inputs, { include: [], exclude: [] });
   const plan = planChunks(

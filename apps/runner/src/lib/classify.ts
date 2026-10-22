@@ -43,7 +43,7 @@
 // concerns. The real classifier is the fix.
 
 import type { Ctx, Deps, Classification } from "../types.ts";
-import { reviewRange, assertSafeRef, assertSafeSha } from "./security.ts";
+import { scopeForRun, scopeDepsFrom, type DiffScope } from "./diff_scope.ts";
 import {
   SKILLS,
   SKILL_NAMES,
@@ -208,18 +208,19 @@ const CLASSIFY_MAX_FILE_NAMES = 200;
 // defaultClassify is the production implementation.
 //
 // Steps:
-//   1. Compute the diff range from ctx (reuse the review's
-//      own range — same base/head + previous-head logic).
-//   2. Read the changed-file list + a shortstat via `git diff`
-//      (no tools, just execFile). The decision needs names +
-//      counts; the full diff is not necessary.
+//   1. Read the review scope (BOOP-358): the changed-file list and
+//      the range it was computed over. The scope owns the file set —
+//      the classifier does not derive one of its own.
+//   2. Read a shortstat via `git diff` (no tools, just execFile). The
+//      decision needs names + counts; the full diff is not necessary.
 //   3. Send one Decisions request carrying both questions.
 //   4. Read the typed answers: pr_type → the type, skills' top
 //      probabilities → the ranked list, the pr_type confidence →
 //      the high|medium|low field.
 //
 // Failure modes that fall through to the unknown fallback:
-//   - git diff fails (clone repo missing, range invalid)
+//   - the scope could not be resolved (clone repo missing, base
+//     unresolvable)
 //   - the decisions module is disabled
 //   - the decision call throws (network, OpenRouter 5xx, abort,
 //     open breaker)
@@ -229,11 +230,11 @@ export async function defaultClassify(
   ctx: Ctx,
   deps: Deps,
 ): Promise<Classification> {
-  const range = reviewRange(ctx);
-  if (!range) {
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
     return unknownClassification();
   }
-  const fingerprint = await readDiffFingerprint(ctx, deps, range);
+  const fingerprint = await readDiffFingerprint(ctx, deps, scope);
   if (!fingerprint) {
     return unknownClassification();
   }
@@ -310,175 +311,33 @@ export type DiffFingerprint = {
   shortstat: string;
 };
 
-// ensureMergeBase ensures `git diff <baseRef>...<headSha>` can resolve
-// a merge base inside the local clone. The runner's clone stage
-// (apps/runner/src/lib/git.ts) fetches per-ref at depth=200 for
-// speed, which leaves the clone unable to find the merge base on
-// a branch whose shallow history does not include the common
-// ancestor with the base ref. Without a merge base, `git diff
-// <range>` fails with `fatal: <range>: no merge base` and the
-// classifier falls back to `{type: "unknown", confidence: "low"}` —
-// collapsing the dispatcher's expert pool to the two-lens default
-// on every shallow-cloned PR.
-//
-// The fix is to deepen the base ref on demand the first time the
-// classifier walks the diff. `git fetch --depth=<n> origin <ref>`
-// extends the local shallow boundary to that depth from the ref;
-// combined with the head sha already in the object store, the merge
-// base resolves. We pick a depth that comfortably covers any
-// realistic fork-off point (500 commits) so a long-lived fork branch
-// does not retrigger this fixup.
-//
-// The fetch is bounded by the same `diff` budget as the classifier
-// itself (it is best-effort: if the fetch fails — auth, 404 on a
-// deleted ref, network — we fall through to the existing `git diff`
-// attempt, which will fail in the same way it does today and the
-// classifier returns unknown). The fetch only runs when the diff
-// fails with the merge-base error, so a normal PR does not pay the
-// cost.
-const MERGE_BASE_FETCH_DEPTH = 500;
-const MERGE_BASE_FETCH_TIMEOUT_MS = 60_000;
-
-async function ensureMergeBase(
-  ctx: Ctx,
-  deps: Deps,
-  repoDir: string,
-  err: unknown,
-): Promise<boolean> {
-  // Only fetch on the specific failure shapes we can fix. The
-  // shallow-clone scenario (a stacked PR whose base ref is a
-  // remote branch the runner never fetched) produces
-  // `fatal: ambiguous argument '<ref>...<sha>': unknown
-  // revision or path not in the working tree` from
-  // `git diff`. The pre-fix behavior also logged `no merge
-  // base` for some git versions, so we still match it. Other
-  // git errors (auth, missing file, bad range) are unchanged.
-  const msg = err instanceof Error ? err.message : String(err);
-  const recoverable =
-    /no merge base/i.test(msg) ||
-    /unknown revision/i.test(msg) ||
-    /ambiguous argument/i.test(msg);
-  if (!recoverable) {
-    return false;
-  }
-  if (!ctx.prBaseRef || !ctx.prHeadSha) {
-    return false;
-  }
-  // Defense in depth: assertSafeRef already vetted ctx.prBaseRef
-  // when reviewRange built the diff string. Re-asserting here
-  // costs nothing and protects against a future Ctx mutation.
-  let baseRef: string;
-  let headSha: string;
-  try {
-    baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
-    headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
-  } catch {
-    return false;
-  }
-  try {
-    // Deepen BOTH refs. The boop-210 incident (2026-08-29): the
-    // base-ref-only fetch extended `origin/main` to depth 500, but
-    // the head SHA's own shallow boundary (200 commits from cloneRepo)
-    // still clipped the head's history. The merge base sits at the
-    // intersection of both ref chains — fetching the base alone leaves
-    // the head half-clipped and the merge base stays unreachable.
-    // Fetching the head SHA at the same depth brings its history up
-    // to meet the base.
-    //
-    // BOOP-344: carry the clone's git credential config. cloneRepo
-    // authenticates through a `credential.helper = store` file
-    // registered in a repo-local gitconfig (GIT_CONFIG_GLOBAL). This
-    // fetch omitted that env, so any base ref not already in the
-    // object store — the stacked-PR case, whose base is another
-    // branch — failed with "could not read Username for
-    // 'https://github.com'" and the classifier ran with no file list.
-    // `deps.paths` carries the gitconfig path the clone used; the
-    // guards keep a test fixture without it working unchanged.
-    const gitEnv: NodeJS.ProcessEnv = { ...process.env };
-    if (deps.paths?.gitconfig) {
-      gitEnv.GIT_CONFIG_GLOBAL = deps.paths.gitconfig;
-      gitEnv.GIT_CONFIG_NOSYSTEM = "1";
-    }
-    if (ctx.home) {
-      gitEnv.HOME = ctx.home;
-    }
-    await deps.execFile!(
-      "git",
-      [
-        "fetch",
-        "--depth",
-        String(MERGE_BASE_FETCH_DEPTH),
-        "origin",
-        baseRef,
-        headSha,
-      ],
-      { cwd: repoDir, timeout: MERGE_BASE_FETCH_TIMEOUT_MS, env: gitEnv },
-    );
-    deps.log?.("classify", "merge-base fetch succeeded", { baseRef, headSha });
-    return true;
-  } catch (fetchErr) {
-    deps.log?.("classify", "merge-base fetch failed", {
-      baseRef,
-      headSha,
-      err: String(fetchErr instanceof Error ? fetchErr.message : fetchErr),
-    });
-    return false;
-  }
-}
-
+/**
+ * BOOP-358: the filenames come from the review scope, not from a
+ * second `git diff --name-only` here. The scope owns the changed-file
+ * set; the classifier reads it. That also means the merge-base
+ * recovery lives with the scope, in `diff_scope.ts` — the classifier
+ * no longer deepens a clone to get a file list.
+ */
 export async function readDiffFingerprint(
   ctx: Ctx,
   deps: Deps,
-  range: string,
+  scope: DiffScope,
 ): Promise<DiffFingerprint | null> {
-  const repoDir = deps.paths?.repoDir;
+  // The repo dir comes from the same slice the scope used, so a
+  // scope that resolved through `ctx.repoDir` (the local run path)
+  // does not leave the classifier without one.
+  const repoDir = scopeDepsFrom(deps, ctx).repoDir;
   const execFile = deps.execFile;
   if (!repoDir || typeof execFile !== "function") {
     return null;
   }
   const title = (ctx.prTitle || "").trim();
-  let files: string[] = [];
+  const files = scope.changedFiles;
   let shortstat = "";
-  try {
-    const { stdout: namesOut } = await execFile(
-      "git",
-      ["diff", "--name-only", range],
-      { cwd: repoDir, maxBuffer: 1 << 20 },
-    );
-    files = namesOut.split("\n").map((s) => s.trim()).filter(Boolean);
-  } catch (err) {
-    deps.log?.("classify", "git diff --name-only failed", {
-      err: String(err instanceof Error ? err.message : err),
-    });
-    // Shallow-clone recovery: when the diff fails because the
-    // local clone's depth does not include the merge base, deepen
-    // the base ref and retry once. If the recovery fetch also
-    // fails, fall through to the unknown-type fallback (same
-    // shape as the pre-fix behavior). The recovery only fires on
-    // the specific merge-base failure so a normal run does not
-    // pay the fetch cost.
-    const recovered = await ensureMergeBase(ctx, deps, repoDir, err);
-    if (!recovered) {
-      return null;
-    }
-    try {
-      const { stdout: namesOut } = await execFile(
-        "git",
-        ["diff", "--name-only", range],
-        { cwd: repoDir, maxBuffer: 1 << 20 },
-      );
-      files = namesOut.split("\n").map((s) => s.trim()).filter(Boolean);
-    } catch (retryErr) {
-      deps.log?.("classify", "git diff --name-only retry failed", {
-        err: String(retryErr instanceof Error ? retryErr.message : retryErr),
-      });
-      return null;
-    }
-  }
   try {
     const { stdout: statOut } = await execFile(
       "git",
-      ["diff", "--shortstat", range],
+      ["diff", "--shortstat", scope.range],
       { cwd: repoDir, maxBuffer: 1024 },
     );
     shortstat = statOut.trim();
@@ -494,4 +353,3 @@ export async function readDiffFingerprint(
   }
   return { title, files: files.slice(0, CLASSIFY_MAX_FILE_NAMES), shortstat };
 }
-

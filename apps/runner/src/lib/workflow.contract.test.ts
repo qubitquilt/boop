@@ -358,8 +358,11 @@ test("the prose and the machine-readable contract name the same closed stages", 
   const named = [...paragraph.matchAll(/`([^`]+)`/g)]
     .map((m) => m[1])
     .filter((id) => stageIds.has(id));
-  const namedSub = named.filter((id) => id === "gather");
-  const namedMacro = named.filter((id) => id !== "gather");
+  // A stage id says which list it belongs to; the prose is not asked
+  // to name one specific stage of each list.
+  const subStageIds = new Set(REVIEW_SUB_STAGES.map((s) => s.id));
+  const namedSub = named.filter((id) => subStageIds.has(id));
+  const namedMacro = named.filter((id) => !subStageIds.has(id));
 
   const closedMacro = contract.macroStages
     .filter((s) => s.failureMode === "closed")
@@ -386,6 +389,7 @@ test("the closed set is exactly the stages the contract names", () => {
     "summary",
     "inlines",
     "cleanup",
+    "scope",
     "gather",
   ]);
 });

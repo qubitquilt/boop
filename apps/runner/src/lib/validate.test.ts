@@ -213,8 +213,9 @@ test("defaultValidateFindings rejects findings whose path is not in the diff wit
     log: () => {},
     errlog: () => {},
     paths: { repoDir: "/work/repo" },
+    // BOOP-358: the changed-file set is the review scope's.
     execFile: async (_bin: string, args: string[]) => {
-      if (args[0] !== "diff" || args[1] !== "--name-only") {
+      if (!args.includes("--name-only")) {
         throw new Error(`unexpected call: ${args.join(" ")}`);
       }
       return { stdout: "src/in-diff.ts\nsrc/other.ts\n" };

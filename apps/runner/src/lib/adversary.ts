@@ -40,7 +40,7 @@ import type {
   DecisionQuestion,
   DecisionsResponse,
 } from "./decisions/types.ts";
-import { reviewRange } from "./security.ts";
+import { scopeRange } from "./diff_scope.ts";
 import { VALIDATE_MAX_FINDINGS, VERDICT_CRITERIA } from "./validate.ts";
 
 const MAX_BODY_CHARS = 500;
@@ -92,7 +92,7 @@ export function adversaryThreshold(env: Record<string, string | undefined>): num
 export async function detectAiGenerated(ctx: Ctx, deps: Pick<Deps, "execFile" | "log">): Promise<boolean> {
   const text = `${ctx.prTitle ?? ""}\n${ctx.prBody ?? ""}`;
   if (AI_BODY_MARKER.test(text)) return true;
-  const range = reviewRange(ctx);
+  const range = scopeRange(ctx);
   if (!range || range.startsWith("-")) return false;
   try {
     const { stdout } = await deps.execFile(

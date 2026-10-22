@@ -30,9 +30,14 @@
 //   1. A secret path is NEVER re-admitted, not even by a user include
 //      rule. The secret gate runs before the include bypass.
 //   2. Selection is an optimization, never a gate. Any failure in the
-//      collector (missing range, git error) degrades to "review
-//      everything" — the pre-ticket behaviour. A selector bug must not
-//      be able to erase a review.
+//      collector degrades to "review everything the scope names" — the
+//      pre-ticket behaviour. A selector bug must not be able to erase
+//      a review.
+//
+// BOOP-358: the scope — the range and the changed-file set the
+// selection is made about — belongs to `diff_scope.ts`. This module
+// decides WHICH of the scope's files get reviewed; it never decides
+// what the scope is.
 //
 // The same pure function backs both the real run and `--preview`, so
 // the dry run and the review cannot drift.
@@ -57,16 +62,35 @@ export type SelectionReason =
   | "deleted"
   | "too_large";
 
-export type SelectionInput = {
-  path: string;
-  /** Added lines from `git diff --numstat`; 0 when binary. */
+/**
+ * The size the numstat read measured. The three fields travel
+ * together because a half-measured file is not a state the selector
+ * can interpret: `added` without `deleted` has no ceiling to compare
+ * against, and no size for the planner.
+ */
+export type SelectionSize = {
+  /** Added lines; 0 when binary. */
   added: number;
-  /** Deleted lines from `git diff --numstat`; 0 when binary. */
+  /** Deleted lines; 0 when binary. */
   deleted: number;
   /** `git diff --numstat` reports `-\t-\t<path>` for a binary change. */
   binary: boolean;
-  /** `git diff --name-status` letter: A, M, D, ... */
-  status: string;
+};
+
+export type SelectionInput = {
+  path: string;
+  /**
+   * Absent when the size was not measured. An unknown size must not
+   * read as a measured zero; it also has no partial shape a caller
+   * can accidentally construct.
+   */
+  size?: SelectionSize;
+  /**
+   * `git diff --name-status` letter: A, M, D, ... Absent when the
+   * status read failed: unknown is not "M", and it is not "D". The
+   * status read is independent of the size read.
+   */
+  status?: string;
 };
 
 export type FileDecision = {
@@ -100,17 +124,9 @@ export type SelectionOptions = {
 };
 
 export type SelectionResult = {
-  /** The git range the decisions were computed over. "" when no
-   *  candidate range was accepted. */
+  /** The scope's range. The decisions were computed over it. */
   range: string;
   decisions: FileDecision[];
-  /**
-   * True when git accepted a candidate range — including the
-   * legitimate empty-diff outcome. False marks a degraded run: no
-   * selection happened, the whole diff was in scope, and the summary
-   * says so instead of staying silent.
-   */
-  rangeResolved: boolean;
   /** Paths the review covers. Deliberately distinct from
    *  `excludedDecisions`: this is the flat list the prompt block
    *  renders, that one carries the per-file reason. */
@@ -250,8 +266,10 @@ export function selectFiles(
 
   const decisions = inputs.map((input): Omit<FileDecision, "changedLines"> => {
     const p = input.path;
+    const size = input.size;
     // 1. Binary — cheapest and most certain; a binary diff is unusable.
-    if (input.binary) {
+    //    An unmeasured file is not binary: it is reviewed.
+    if (size?.binary === true) {
       return { path: p, willReview: false, reason: "binary" };
     }
     // 2. Secret — before the include bypass so secrets are never
@@ -291,8 +309,9 @@ export function selectFiles(
       return { path: p, willReview: false, reason: "deleted" };
     }
     // Too large: the per-file diff (added + deleted lines) exceeds the
-    // configured ceiling.
-    if (input.added + input.deleted > maxLines) {
+    // configured ceiling. Only a measured size can fail this gate: an
+    // unknown size must not read as a confident zero NOR as too large.
+    if (size && size.added + size.deleted > maxLines) {
       return { path: p, willReview: false, reason: "too_large" };
     }
     return { path: p, willReview: true, reason: "review" };
@@ -301,10 +320,17 @@ export function selectFiles(
   // BOOP-300: stamp each decision with the file's diff size. The
   // gates above do not care about it; the chunk planner does.
   return decisions.map((decision, i) => {
-    const input = inputs[i];
-    const added = input && Number.isFinite(input.added) ? Math.max(0, input.added) : 0;
-    const deleted = input && Number.isFinite(input.deleted) ? Math.max(0, input.deleted) : 0;
-    return { ...decision, changedLines: added + deleted };
+    const size = inputs[i]?.size;
+    if (!size) {
+      // An unmeasured file has no size. Stamping it 0 would let the
+      // planner pack it with others; a decision with no number makes
+      // the planner review it on its own.
+      return decision;
+    }
+    return {
+      ...decision,
+      changedLines: Math.max(0, size.added) + Math.max(0, size.deleted),
+    };
   });
 }
 
@@ -444,13 +470,13 @@ export function renderSelectionBlock(result: SelectionResult): string {
 }
 
 /**
- * previewExitCode is the `--preview` exit contract: 0 for a healthy
- * range (including an empty diff), 1 only when git refused every
- * candidate range. Extracted so the decision is testable without
- * loading the script, which runs `main()` on import.
+ * previewExitCode is the `--preview` exit contract: 0 for a resolved
+ * scope (including a PR that changes nothing), 1 only when the scope
+ * could not be established. Extracted so the decision is testable
+ * without loading the script, which runs `main()` on import.
  */
-export function previewExitCode(rangeResolved: boolean): number {
-  return rangeResolved ? 0 : 1;
+export function previewExitCode(scopeResolved: boolean): number {
+  return scopeResolved ? 0 : 1;
 }
 
 /**

@@ -37,7 +37,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { Ctx, Deps, Classification } from "../types.ts";
-import { reviewRange, assertSafeSha } from "./security.ts";
+import { assertSafeSha } from "./security.ts";
+import {
+  RANGE_UNAVAILABLE,
+  establishedScopeRange,
+  scopeDepsFrom,
+  scopeForRun,
+} from "./diff_scope.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
 import { untrustedDelimiters, wrapUntrusted } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
@@ -149,24 +155,16 @@ async function diffContext(
   ctx: Ctx,
   deps: Deps,
 ): Promise<{ range: string; files: string[]; shortstat: string } | null> {
-  const range = reviewRange(ctx);
-  const repoDir = deps.paths?.repoDir;
+  // BOOP-358: the scope owns the changed-file set. The narrative
+  // reads it instead of asking git for a list of its own.
+  const scopeDeps = scopeDepsFrom(deps, ctx);
+  const scope = await scopeForRun(ctx, scopeDeps);
+  const repoDir = scopeDeps.repoDir;
   const execFile = deps.execFile;
-  if (!range || !repoDir || typeof execFile !== "function") return null;
-  let files: string[] = [];
+  if (!scope || !repoDir || typeof execFile !== "function") return null;
+  const range = scope.range;
+  const files = scope.changedFiles;
   let shortstat = "";
-  try {
-    const { stdout } = await execFile("git", ["diff", "--name-only", range], {
-      cwd: repoDir,
-      maxBuffer: 1 << 20,
-    });
-    files = stdout.split("\n").map((s) => s.trim()).filter(Boolean);
-  } catch (err) {
-    deps.log?.("pr-narrative", "git diff --name-only failed", {
-      err: String(err instanceof Error ? err.message : err),
-    });
-    return null;
-  }
   try {
     const { stdout } = await execFile("git", ["diff", "--shortstat", range], {
       cwd: repoDir,
@@ -205,7 +203,9 @@ export function buildAuthorPrompt(ctx: Ctx, deps: Deps): string {
   const dc = diffContextCache.get(ctx);
   const files = dc?.files ?? [];
   const shortstat = dc?.shortstat ?? "";
-  const range = dc?.range ?? reviewRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  // Only an established scope names a range here. A degraded scope
+  // prints the sentinel, not the coordinate range the run refused.
+  const range = dc?.range ?? establishedScopeRange(ctx) ?? RANGE_UNAVAILABLE;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   const body = (ctx.prBody || "").trim() || "(no PR description)";
   // One marker pair for the title and the description, chosen
@@ -284,7 +284,9 @@ export function buildAmendPrompt(
   const dc = diffContextCache.get(ctx);
   const files = dc?.files ?? [];
   const shortstat = dc?.shortstat ?? "";
-  const range = dc?.range ?? reviewRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  // Only an established scope names a range here. A degraded scope
+  // prints the sentinel, not the coordinate range the run refused.
+  const range = dc?.range ?? establishedScopeRange(ctx) ?? RANGE_UNAVAILABLE;
   const prevSha = ctx.previousHeadSha || prior.authoredAgainstSha;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   // One marker pair for the title and the established narrative,
