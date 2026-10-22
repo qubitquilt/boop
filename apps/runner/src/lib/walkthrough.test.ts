@@ -33,6 +33,12 @@ const baseCtx = {
   previousHeadSha: null,
   reviewNumber: 1,
   diffRange: "main...0123456789abcdef0123456789abcdef01234567",
+  // BOOP-358: the prompt quotes the scope the run established.
+  scope: {
+    range: "main...0123456789abcdef0123456789abcdef01234567",
+    changedFiles: [],
+    crossChecked: false,
+  },
   paths: { repoDir: "/work/repo" },
   // QUB-117: the walkthrough resolves the model name from
   // ctx.openrouterModel via stripOpenRouterPrefix; the test
@@ -113,6 +119,12 @@ test("buildWalkthroughPrompt uses previousHeadSha on re-reviews", () => {
     diffRange: null,
     previousHeadSha: "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
     checkpointAllowsNarrowing: true,
+    scope: {
+      range:
+        "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111...0123456789abcdef0123456789abcdef01234567",
+      changedFiles: [],
+      crossChecked: false,
+    },
   };
   const prompt = buildWalkthroughPrompt(ctx, makeDeps(() => {}));
   // The re-review diff range is
@@ -125,13 +137,14 @@ test("buildWalkthroughPrompt uses previousHeadSha on re-reviews", () => {
   );
 });
 
-test("buildWalkthroughPrompt labels an unavailable range instead of handing git a sentinel", () => {
-  // The range slot otherwise holds a real coordinate that the tools
-  // text tells the model to pass to `git_diff`. With no range, the
-  // prompt must say so, not offer "(unavailable)" as a value to run.
-  const ctx = { ...baseCtx, prBaseRef: undefined, diffRange: undefined };
+test("buildWalkthroughPrompt labels an unavailable range when no scope was established", () => {
+  // The coordinates exist, so the old fallback would fabricate
+  // `base...head` — the very range a degraded run refused to trust.
+  // The slot must say the range is unavailable instead.
+  const ctx = { ...baseCtx, scope: undefined };
   const prompt = buildWalkthroughPrompt(ctx, makeDeps(() => {}));
   assert.match(prompt, /range: \(unavailable — do not run git_diff\)/);
+  assert.doesNotMatch(prompt, /range: main\.\.\./);
 });
 
 test("generateWalkthrough returns the LLM response when the call succeeds", async () => {

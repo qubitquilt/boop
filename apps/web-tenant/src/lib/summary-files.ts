@@ -7,11 +7,9 @@
 // stopped persisting. A pre-BOOP-124 run has no artifact at all and
 // still uses the findings-derived list.
 
-export type FilesTouchedLine = {
-  /** False only for an artifact that did not record the set. */
-  known: boolean;
-  count: number;
-};
+export type FilesTouchedLine =
+  | { known: true; count: number }
+  | { known: false };
 
 /**
  * filesTouchedLine reports what the Coverage card may claim.
@@ -26,7 +24,7 @@ export function filesTouchedLine(
   derivedFiles: string[],
 ): FilesTouchedLine {
   if (hasSummary && !Array.isArray(summaryFiles)) {
-    return { known: false, count: 0 };
+    return { known: false };
   }
   return {
     known: true,

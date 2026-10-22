@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 
 import {
   OBLIGATIONS_MAX_VERIFIERS,
+  buildObligationScanPrompt,
   parseObligations,
   parseVerdict,
   runObligationsPass,
@@ -139,6 +140,15 @@ function makeDeps(opts: {
   } as unknown as Deps;
   return { deps, calls, startedWithResolved };
 }
+
+test("the obligation prompt names an unavailable range when no scope was established", () => {
+  // Coordinates exist, but the run did not establish a scope. The
+  // prompt must not derive `base...head` for the model to run.
+  const prompt = buildObligationScanPrompt(CTX, {
+    paths: { repoDir: "/work/repo" },
+  } as never);
+  assert.match(prompt, /\(unavailable — do not run git_diff\)/);
+});
 
 test("the scan's JSON becomes reliance triples", () => {
   const triples = parseObligations(

@@ -2339,6 +2339,13 @@ const baseCtx = {
   prBaseRef: "main",
   previousHeadSha: null,
   reviewNumber: 1,
+  // BOOP-358: prompts quote the established scope, not a range
+  // derived from coordinates.
+  scope: {
+    range: "main...0123456789abcdef0123456789abcdef01234567",
+    changedFiles: [],
+    crossChecked: false,
+  },
 };
 
 const paths = {
@@ -2521,7 +2528,18 @@ test("buildBoopPrompt uses PR_PREVIOUS_HEAD_SHA on re-reviews (reviewNumber > 1)
     [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
   });
   const prompt = await buildBoopPrompt(
-    { ...baseCtx, reviewNumber: 3, previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", checkpointAllowsNarrowing: true },
+    {
+      ...baseCtx,
+      reviewNumber: 3,
+      previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      checkpointAllowsNarrowing: true,
+      scope: {
+        range:
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...0123456789abcdef0123456789abcdef01234567",
+        changedFiles: [],
+        crossChecked: false,
+      },
+    },
     { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
   );
   assert.match(prompt, /re-review #3/i);
@@ -2577,6 +2595,20 @@ test("buildBoopPrompt uses baseRef on first reviews", async () => {
   const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
   assert.match(prompt, /main\.\.\.0123456789abcdef0123456789abcdef01234567/);
   assert.match(prompt, /pr_base_ref: main/);
+});
+
+test("buildBoopPrompt names an unavailable range when no scope was established", async () => {
+  // Coordinates exist but the run did not establish a scope. The
+  // prompt must not derive `base...head` for a `git_diff` the review
+  // never read; it must say the range is unavailable.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
+  });
+  const prompt = await buildBoopPrompt(
+    { ...baseCtx, scope: undefined },
+    { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
+  );
+  assert.match(prompt, /diff_range: \(unavailable — do not run git_diff\)/);
 });
 
 test("buildBoopPrompt tolerates missing SKILL.md (continues without)", async () => {

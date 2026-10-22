@@ -35,7 +35,7 @@
 
 import { skillFile, SKILL_NAMES, SHARED_CONTRACT_MOUNT } from "../experts/registry.ts";
 import { assertSafeRef } from "../security.ts";
-import { RANGE_UNAVAILABLE, scopeRange } from "../diff_scope.ts";
+import { RANGE_UNAVAILABLE, establishedScopeRange } from "../diff_scope.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
 import { toolsAvailable } from "../tools.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "../flags.ts";
@@ -404,8 +404,10 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const isReReview = ctx.reviewNumber > 1 && Boolean(ctx.previousHeadSha);
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   // BOOP-358: the scope's range is the one the review walks, so the
-  // prompt quotes it rather than deriving a range of its own.
-  const diffRange = scopeRange(ctx) ?? RANGE_UNAVAILABLE;
+  // prompt quotes the established scope rather than deriving a range
+  // of its own. A degraded scope prints the sentinel, not the
+  // coordinate range the run refused to trust.
+  const diffRange = establishedScopeRange(ctx) ?? RANGE_UNAVAILABLE;
   const diffHint = reviewDeltaHint(ctx, isReReview, baseRef);
   const reviewDeltaBlock = renderReviewDeltaBlock(ctx);
 

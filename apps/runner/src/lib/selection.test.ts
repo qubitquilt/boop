@@ -261,6 +261,16 @@ test("collectSelectionInputs keeps the scope's files when the metadata read fail
   );
 });
 
+test("a measured empty file keeps a zero size, not an unknown one", () => {
+  // The other half of the unknown-versus-zero rule: a real
+  // `{ added: 0, deleted: 0 }` is a measurement, and the planner
+  // must receive it as 0. An `if (!size || total === 0)` guard would
+  // turn this file back into an unsized one.
+  const [decision] = selectFiles([input("src/empty.ts", { added: 0, deleted: 0 })], NO_RULES);
+  assert.equal(decision!.willReview, true);
+  assert.equal(decision!.changedLines, 0);
+});
+
 test("a changed file with no numstat entry is logged and stays in scope", async () => {
   // Zero is not a safe size default. The file must not
   // sail past the too_large gate invisibly — it is logged, and the

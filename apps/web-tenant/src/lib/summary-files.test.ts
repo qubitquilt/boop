@@ -17,10 +17,9 @@ describe("summary files touched", () => {
     });
   });
 
-  it("reports an absent artifact field as unknown, not zero", () => {
+  it("reports an absent artifact field as unknown, with no count at all", () => {
     expect(filesTouchedLine(true, undefined, ["derived"])).toEqual({
       known: false,
-      count: 0,
     });
   });
 

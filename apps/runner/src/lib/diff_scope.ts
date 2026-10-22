@@ -173,6 +173,22 @@ export function scopeRange(
 }
 
 /**
+ * establishedScopeRange returns the range of the scope this run
+ * actually resolved, or undefined.
+ *
+ * Unlike `scopeRange`, it never fabricates a coordinate range. A
+ * prompt that quotes a range to a model must quote the one the review
+ * read: after a degraded scope resolution, `base...head` is exactly
+ * the range the run refused to trust, and handing it to `git_diff`
+ * recreates the scope disagreement this ticket closes.
+ */
+export function establishedScopeRange(
+  ctx: Partial<Ctx> | undefined | null,
+): string | undefined {
+  return ctx?.scope?.range;
+}
+
+/**
  * scopeForRun returns the run's scope, resolving it when this pod has
  * not resolved it yet.
  *
@@ -381,8 +397,8 @@ async function readPrFileList(
  * describes this clone's head.
  *
  * The rule has one owner because two readers ask it: the production
- * Octokit path here and the local `gh` preview path in
- * `scripts/review.ts`. A head that cannot be read at all is not a
+ * Octokit path here and the local `gh` preview reader in
+ * `scripts/pr_files.ts`. A head that cannot be read at all is not a
  * moved head — the list is trusted, and the cross-check proceeds.
  */
 export function fileListDescribesHead(
