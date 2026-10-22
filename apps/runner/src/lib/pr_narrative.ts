@@ -39,6 +39,7 @@ import path from "node:path";
 import type { Ctx, Deps, Classification } from "../types.ts";
 import { reviewRange, assertSafeSha } from "./security.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
+import { untrustedDelimiters, wrapUntrusted } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 
 // The narrative is grounding, not a findings dump. 12k chars is
@@ -207,6 +208,10 @@ export function buildAuthorPrompt(ctx: Ctx, deps: Deps): string {
   const range = dc?.range ?? reviewRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   const body = (ctx.prBody || "").trim() || "(no PR description)";
+  // One marker pair for the title and the description, chosen
+  // against both: a title that carried the description's marker would
+  // leave the model two open markers to pair up.
+  const delimiters = untrustedDelimiters(`${title}\n${body}`);
   return [
     "# Task",
     "",
@@ -244,11 +249,11 @@ export function buildAuthorPrompt(ctx: Ctx, deps: Deps): string {
     "",
     "# PR title",
     "",
-    title,
+    wrapUntrusted(title, delimiters),
     "",
     "# PR description",
     "",
-    body,
+    wrapUntrusted(body, delimiters),
     "",
     "# Changed files",
     "",
@@ -282,6 +287,10 @@ export function buildAmendPrompt(
   const range = dc?.range ?? reviewRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
   const prevSha = ctx.previousHeadSha || prior.authoredAgainstSha;
   const title = (ctx.prTitle || "").trim() || "(no title)";
+  // One marker pair for the title and the established narrative,
+  // chosen against both: a title that carried the narrative's marker
+  // would leave the model two open markers to pair up.
+  const delimiters = untrustedDelimiters(`${title}\n${prior.text}`);
   return [
     "# Task",
     "",
@@ -316,7 +325,7 @@ export function buildAmendPrompt(
     "",
     "# PR title",
     "",
-    title,
+    wrapUntrusted(title, delimiters),
     "",
     "# Changed files (new commits only)",
     "",
@@ -328,7 +337,7 @@ export function buildAmendPrompt(
     "",
     "# Established narrative (the base — amend this)",
     "",
-    prior.text,
+    wrapUntrusted(prior.text, delimiters),
     "",
     "# Rules",
     "",
@@ -413,14 +422,20 @@ export async function generateNarrative(
 // renderNarrativeBlock is the prompt-facing form of the narrative
 // (the prNarrativeBlock the narrator + experts see). Empty string
 // when there is no narrative.
-export function renderNarrativeBlock(narrative: StoredNarrative | null | undefined): string {
+export function renderNarrativeBlock(
+  narrative: StoredNarrative | null | undefined,
+  delimiters?: { open: string; close: string },
+): string {
   if (!narrative || !narrative.text) return "";
   return [
     "### Established PR narrative",
     "",
     `_(authored against ${narrative.authoredAgainstSha.slice(0, 12)}; the common analysis base for this PR — refine, do not contradict, unless the diff justifies it)_`,
     "",
-    narrative.text,
+    // The narrative is authored from the PR, so it is PR-derived
+    // content: it re-enters every later re-review, and it has to
+    // carry the framing with it.
+    wrapUntrusted(narrative.text, delimiters),
   ].join("\n");
 }
 
