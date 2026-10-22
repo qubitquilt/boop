@@ -3955,3 +3955,47 @@ test("buildBoopPrompt carries the reconcile-don't-re-run guidance (BOOP-66)", as
     assert.ok(prompt.includes(marker), `prompt missing BOOP-66 marker: ${marker}`);
   }
 });
+
+test("buildBoopPrompt gives the narrator the verification receipt (BOOP-320)", async () => {
+  // The comment arrives with evidence: the narrator must see the
+  // status and what the script checked. The script's output stays in
+  // the artifact and never reaches the prompt.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const ctx = {
+    prOwner: "qubitquilt",
+    prRepo: "boop",
+    prNumber: 1,
+    prHeadSha: "a".repeat(40),
+    prBaseRef: "main",
+    repoDir: "/work/repo",
+    walkthrough: "A walkthrough that is long enough to look real.",
+    findings: [
+      {
+        id: "F-1",
+        expert: "silent-fallbacks",
+        severity: "follow-up",
+        title: "The fallback hides the error",
+        body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+        path: "src/x.ts",
+        line: 10,
+        verification: {
+          description: "runs the failing test",
+          interpreter: "sh",
+          status: "confirmed",
+          exitCode: 0,
+          output: "the raw script output",
+        },
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  assert.match(prompt, /verification: confirmed — runs the failing test/);
+  assert.doesNotMatch(prompt, /the raw script output/);
+});

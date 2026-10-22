@@ -444,3 +444,54 @@ test("the failure feedback is capped at the output cap", () => {
   assert.ok(p.includes(capped));
   assert.ok(big.length > capped.length);
 });
+// --- BOOP-321: the structured fix instruction -----------------------------
+
+test("the fixer prompt reads the structured fix instruction, not the prose", () => {
+  const p = buildFixerPrompt({
+    tasks: [
+      finding({
+        id: "O1",
+        body: "the prose the fixer used to re-derive the fix from",
+        fixInstruction: {
+          summary: "return the error instead of swallowing it",
+          kind: "replace",
+          steps: ["replace the catch with a rethrow", "add the error to the log"],
+          hints: ["src/util.ts", "parseConfig"],
+        },
+      }),
+    ],
+    maxFiles: 10,
+    maxLines: 200,
+    availableTests: "",
+    failureFeedback: "",
+    iteration: 1,
+  });
+  // The instruction is the task, and it leads.
+  assert.match(p, /fix \(replace\): return the error instead of swallowing it/);
+  assert.match(p, /- replace the catch with a rethrow/);
+  assert.match(p, /hints: src\/util\.ts, parseConfig/);
+  // The finding's prose is the evidence behind it: the concrete
+  // snippet and the observed failure live there, and the fixer's
+  // output becomes a commit.
+  assert.match(p, /finding: the prose the fixer used to re-derive/);
+  assert.ok(
+    p.indexOf("fix (replace)") < p.indexOf("finding:"),
+    "the instruction must lead the evidence",
+  );
+});
+
+test("the fixer prompt falls back to the prose when there is no instruction", () => {
+  // Without a fallback the fixer would have nothing to act on for a
+  // finding that carries no instruction.
+  const p = buildFixerPrompt({
+    tasks: [finding({ id: "O2", body: "the only description of the fix" })],
+    maxFiles: 10,
+    maxLines: 200,
+    availableTests: "",
+    failureFeedback: "",
+    iteration: 1,
+  });
+  assert.match(p, /the only description of the fix/);
+  assert.doesNotMatch(p, /fix \(/);
+  assert.doesNotMatch(p, /finding:/);
+});

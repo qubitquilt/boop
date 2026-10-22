@@ -216,6 +216,11 @@ export type Ctx = {
   // learningsAvailable, because this field is populated at boot
   // whether or not the `learnings` flag is on.
   learningsFile?: string;
+  // BOOP-320: where a verification script is written, from
+  // BOOP_VERIFICATION_SCRATCH_DIR. Absent means the default: a
+  // sibling of the work tree, so the auto-fixer never stages the
+  // script.
+  verificationScratchDir?: string;
   // BOOP-299: the document has been seeded to learningsFile and is
   // safe to read. This is the switch buildAgentTools keys
   // `read_learnings` off — deliberately NOT learningsFile, which
@@ -1131,6 +1136,17 @@ export type Finding = {
   body: string;
   path?: string;
   line?: number;
+  // BOOP-320: the executed verification result. Present when the
+  // expert supplied a script and the runner ran it. `confirmed` means
+  // the script passed; `unverified` means the finding was not
+  // confirmed — the script failed, the guard refused it, or it timed
+  // out — and a finding in that state is not trusted as Blocking. A
+  // finding with no verification block was never checked, which is a
+  // different fact.
+  verification?: Verification;
+  // BOOP-321: the structured remediation block. The auto-fixer
+  // reads this instead of re-deriving the fix from the finding prose.
+  fixInstruction?: FixInstruction;
   // BOOP-301: the verbatim post-diff code the finding's inline anchored
   // to, copied from the narrator's `existing_code` snippet. This is the
   // line-independent half of the pr_findings key: a finding that moves
@@ -1356,6 +1372,82 @@ export type FindingVerdict = {
   severity?: Finding["severity"];
   reason?: string;
 };
+
+/**
+ * BOOP-320: the executed verification result.
+ *
+ * The receipt, not the script. The script is PR-derived content the
+ * runner executed and then dropped; what survives is what the script
+ * checked, whether it passed, and what it printed.
+ */
+export type Verification = {
+  /** One line, in the expert's words: what the script checked. */
+  description: string;
+  /** The interpreter the expert asked for. The runner accepts only
+   *  "sh" and "python3"; anything else leaves the finding unverified. */
+  interpreter: string;
+  /**
+   * "confirmed" — the script ran and passed.
+   * "unverified" — the finding was not confirmed. Five outcomes carry
+   *   that one status, and `reason` is the discriminator: the script
+   *   ran and exited non-zero, the guard refused it, it timed out, it
+   *   was killed for printing more than the output cap, or it could
+   *   not be written or run at all. A finding in this state is not
+   *   trusted as Blocking.
+   *
+   * A finding with no verification block at all was never checked, and
+   * that is a different fact: it is not demoted.
+   */
+  status: "confirmed" | "unverified";
+  /** The script's exit code, when it ran. */
+  exitCode?: number;
+  /** Why the finding was not confirmed, when it was not. */
+  reason?: string;
+  /** A capped excerpt of what the script printed. Never reaches a
+   *  prompt: it lives in the findings artifact. */
+  output?: string;
+  /** The script the expert supplied. Present only between the parse
+   *  and the execution; the receipt carries no script. */
+  script?: string;
+};
+
+/**
+ * BOOP-320: the receipt as the artifacts carry it.
+ *
+ * The runtime's `Verification` also carries the script, between the
+ * parse and the execution. The artifacts never see it: the receipt
+ * is what the finding keeps. The artifact's type is derived from the
+ * runtime's so the two cannot drift.
+ */
+export type VerificationReceipt = Omit<Verification, "script">;
+
+/**
+ * BOOP-321: the structured remediation block.
+ *
+ * A machine-readable instruction, not prose. The auto-fixer reads it
+ * instead of re-deriving the fix from the finding's body.
+ */
+export type FixInstruction = {
+  /** One line: what to change. */
+  summary: string;
+  /** The class of fix. A closed vocabulary, so a consumer can branch
+   *  on it; an unrecognised value is normalized to "other". */
+  kind: FixKind;
+  /** The steps, in order. */
+  steps: string[];
+  /** Optional pointers: file paths, symbol names, test names. */
+  hints: string[];
+};
+
+/** The classes of fix a fix instruction can name. */
+export type FixKind =
+  | "replace"
+  | "guard"
+  | "extract"
+  | "rename"
+  | "remove"
+  | "add"
+  | "other";
 
 export type ValidateFindingsFn = (
   findings: Finding[],

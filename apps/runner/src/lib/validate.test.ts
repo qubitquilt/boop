@@ -526,3 +526,68 @@ test("a protected-subject rejection still requires the evidence to prove it wron
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "rejected");
 });
+
+// --- BOOP-320: the unverified cap ----------------------------------------
+
+test("a finding whose verification did not confirm is not Blocking", () => {
+  // The finding is real enough to report, but nothing checked it, so
+  // it does not get to block a merge.
+  const findings = [
+    finding({
+      id: "A",
+      severity: "blocking",
+      verification: {
+        description: "runs the failing test",
+        interpreter: "sh",
+        status: "unverified",
+        reason: "the script exited 1",
+      },
+    }),
+  ];
+  const result = applyVerdicts(findings, [{ id: "A", verdict: "confirmed" }]);
+  assert.equal(result.kept.length, 1);
+  assert.equal(result.kept[0]!.severity, "follow-up");
+});
+
+test("a confirmed verification keeps the finding's severity", () => {
+  const findings = [
+    finding({
+      id: "A",
+      severity: "blocking",
+      verification: {
+        description: "runs the failing test",
+        interpreter: "sh",
+        status: "confirmed",
+        exitCode: 0,
+      },
+    }),
+  ];
+  const result = applyVerdicts(findings, [{ id: "A", verdict: "confirmed" }]);
+  assert.equal(result.kept[0]!.severity, "blocking");
+});
+
+test("a finding nobody checked keeps its severity", () => {
+  // A finding with no verification block was never checked, which is
+  // a different fact from a check that did not confirm.
+  const findings = [finding({ id: "A", severity: "blocking" })];
+  const result = applyVerdicts(findings, [{ id: "A", verdict: "confirmed" }]);
+  assert.equal(result.kept[0]!.severity, "blocking");
+});
+
+test("a validator revision cannot lift the unverified cap back to Blocking", () => {
+  const findings = [
+    finding({
+      id: "A",
+      severity: "optional",
+      verification: {
+        description: "runs the failing test",
+        interpreter: "sh",
+        status: "unverified",
+      },
+    }),
+  ];
+  const result = applyVerdicts(findings, [
+    { id: "A", verdict: "revised", severity: "blocking", reason: "it is real" },
+  ]);
+  assert.equal(result.kept[0]!.severity, "follow-up");
+});

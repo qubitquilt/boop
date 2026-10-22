@@ -397,6 +397,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // auto-fixer's commit. Overridable so a local run can put it
   // somewhere writable on a workstation.
   learningsFile: string;
+  // BOOP-320: where a verification script is written. Empty means
+  // the default: a sibling of the work tree, so the auto-fixer
+  // never stages the script. Overridable so a local run can put it
+  // somewhere writable on a workstation.
+  verificationScratchDir: string;
 } {
   const required = [
     "PR_OWNER",
@@ -669,6 +674,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
     customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,
     learningsFile: env.BOOP_LEARNINGS_FILE || LEARNINGS_DEFAULT_FILE,
+    verificationScratchDir: env.BOOP_VERIFICATION_SCRATCH_DIR || "",
   };
 }
 
