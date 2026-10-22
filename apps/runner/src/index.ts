@@ -260,8 +260,15 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   const ctx: Ctx = loadConfig(env);
   // BOOP-65: the caller may pin the run id (the local review CLI
   // mints one up-front so the artifact manifest and the stream
-  // dirs reference the same id); a fresh UUID otherwise.
-  ctx.reviewId = env.BOOP_REVIEW_ID || randomUUID();
+  // dirs reference the same id).
+  //
+  // Otherwise the id is derived from BOOP_JOB_NAME, not minted per
+  // pod: the review-id marker is how a resumed pod recognizes the
+  // dead pod's summary, inline threads, and fix comments, so the id
+  // MUST survive a pod restart. The Job name is stable for the same
+  // run (a re-review gets its own -r{N} name). A plain UUID is the
+  // last resort for a caller with neither env var.
+  ctx.reviewId = env.BOOP_REVIEW_ID || env.BOOP_JOB_NAME || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
   // BOOP-49: bind the receiver's resolved skill set. The

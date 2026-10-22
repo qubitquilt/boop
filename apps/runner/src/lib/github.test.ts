@@ -23,6 +23,8 @@ import {
   listExistingInlineKeys,
   cleanupPriorReview,
   bodyNamesReview,
+  renderReviewIdMarker,
+  renderHeadShaMarker,
 } from "./github.ts";
 
 const ctx = {
@@ -591,11 +593,11 @@ test("postReview head marker contract (matches receiver regex)", () => {
 // --- postReview QUB-103 idempotency ------------------------------------
 
 test("postReview carries the per-run review-id marker (QUB-103)", async () => {
-  // QUB-103: every summary comment embeds a per-run UUID the
-  // runner generated at run() start. The marker lets postReview
-  // find the existing summary on retry and PATCH it instead of
-  // double-posting. The marker is hidden HTML (renders as nothing
-  // in the markdown view) and survives the GitHub API verbatim.
+  // QUB-103: every summary comment embeds the run id (BOOP_REVIEW_ID
+  // locally, the Job name in K8s). The marker lets postReview find
+  // the existing summary on retry and PATCH it instead of
+  // double-posting. The marker is hidden HTML (renders as nothing in
+  // the markdown view) and survives the GitHub API verbatim.
   let captured;
   const octokit = makeFakeOctokit({
     createComment: async (args) => { captured = args; return { data: {} }; },
@@ -1647,23 +1649,32 @@ test("cleanupPriorReview counts errors but keeps going", async () => {
   assert.ok(log.out.some((l) => l.level === "ERROR" && /resolve failed/.test(l.msg)));
 });
 
-test("bodyNamesReview matches the marker, not prose quoting the id", () => {
-  // A prior comment whose prose quotes the review UUID or the head
-  // SHA is NOT this run's artifact — cleanup must still retire it.
-  // The match is anchored on the marker prefix (F4).
-  const marker = "<!-- boop-review-id: run-uuid -->";
-  const headMarker = "<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->";
-  assert.equal(bodyNamesReview(marker, "run-uuid", null), true);
-  assert.equal(bodyNamesReview(headMarker, null, "0123456789abcdef0123456789abcdef01234567"), true);
-  assert.equal(bodyNamesReview("see run run-uuid in the logs", "run-uuid", null), false);
+test("marker renderers are the single wire form", () => {
+  assert.equal(renderReviewIdMarker("run-uuid"), "<!-- boop-review-id: run-uuid -->");
   assert.equal(
-    bodyNamesReview("the diff base is 0123456789abcdef0123456789abcdef01234567", null, "0123456789abcdef0123456789abcdef01234567"),
+    renderHeadShaMarker("0123456789abcdef0123456789abcdef01234567"),
+    "<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->",
+  );
+});
+
+test("bodyNamesReview matches the full marker, not prose quoting the id", () => {
+  // A prior comment whose prose quotes the review id or the head
+  // SHA is NOT this run's artifact — cleanup must still retire it.
+  // The match requires the rendered marker, close tag included.
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  assert.equal(bodyNamesReview(renderReviewIdMarker("run-uuid"), { reviewId: "run-uuid" }), true);
+  assert.equal(bodyNamesReview(renderHeadShaMarker(sha), { headSha: sha }), true);
+  assert.equal(bodyNamesReview("see run run-uuid in the logs", { reviewId: "run-uuid" }), false);
+  assert.equal(
+    bodyNamesReview(`the diff base is ${sha}`, { headSha: sha }),
     false,
   );
+  // A marker missing its close tag is not the wire form.
+  assert.equal(bodyNamesReview("<!-- boop-review-id: run-uuid", { reviewId: "run-uuid" }), false);
   // Wrong id in a real marker: not this run.
-  assert.equal(bodyNamesReview("<!-- boop-review-id: other -->", "run-uuid", null), false);
-  assert.equal(bodyNamesReview(null, "run-uuid", null), false);
-  assert.equal(bodyNamesReview("", "run-uuid", null), false);
+  assert.equal(bodyNamesReview("<!-- boop-review-id: other -->", { reviewId: "run-uuid" }), false);
+  assert.equal(bodyNamesReview(null, { reviewId: "run-uuid" }), false);
+  assert.equal(bodyNamesReview("", { reviewId: "run-uuid" }), false);
 });
 
 test("concurrent status-comment writers cannot clobber each other", async () => {
@@ -2087,6 +2098,18 @@ test("renderArtifactsBlock: renders the bundle pointers it knows", () => {
   assert.ok(!block.includes("Run:"), "the artifacts block carries no Run line");
   // The in-cluster dashboard URL must never surface in a comment.
   assert.ok(!block.includes("boop.example.com"), "internal dashboard URL must not render");
+});
+
+test("dropUnreferencedPathLineRefs: drops a location row whose reference was stripped", () => {
+  // The bare-token alternative matches inside the backticks, so the
+  // residue is `<sub>``</sub>`; the drop decision lives in the strip,
+  // not in the caller (F3 on #684).
+  const body = "- ![B1 Blocking](x) **Fix it**\n  <sub>`src/gone.ts:9`</sub>";
+  const out = dropUnreferencedPathLineRefs(body, new Set());
+  assert.equal(out, "- ![B1 Blocking](x) **Fix it**");
+  // The same holds when keys exist but this location is not among them.
+  const other = new Set(["src/kept.ts:1"]);
+  assert.equal(dropUnreferencedPathLineRefs(body, other), "- ![B1 Blocking](x) **Fix it**");
 });
 
 test("postReview: footer links BoopPr, the PR, and the review run", async () => {

@@ -61,6 +61,8 @@ export {
   inlineKeyForComment,
   appendInlineKeyMarker,
   bodyNamesReview,
+  renderReviewIdMarker,
+  renderHeadShaMarker,
   parseInlineKey,
   listExistingInlineKeys,
   findExistingSummaryCommentID,

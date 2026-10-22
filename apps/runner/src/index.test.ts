@@ -278,6 +278,44 @@ test("run: happy path advances the checklist and posts the review", async () => 
   assert.equal(octokit.calls.createReviewComment[0].path, "src/foo.ts");
 });
 
+test("run: the review id derives from the Job name so comment markers survive a pod restart", async () => {
+  // F2 on #684: the review-id marker is how a resumed pod recognizes
+  // the dead pod's summary, inline threads, and fix comments. A
+  // per-pod UUID breaks that. The id is the Job name (stable for the
+  // same run), and an explicit BOOP_REVIEW_ID still wins.
+  const jobEnv = {
+    ...env,
+    BOOP_JOB_NAME: "boop-qubitquilt-boop-42-0123456",
+  };
+  const octokit = fakeOctokit();
+  await run(jobEnv, standardOverrides({ makeOctokit: () => octokit }));
+  const summary = octokit.calls.createComment
+    .map((c) => c.body)
+    .find((b) => String(b).includes("## TL;DR"));
+  assert.ok(summary, "expected a summary comment");
+  assert.match(
+    String(summary),
+    /<!-- boop-review-id: boop-qubitquilt-boop-42-0123456 -->/,
+    "summary marker must carry the stable run id",
+  );
+  assert.match(
+    String(octokit.calls.createReviewComment[0]?.body),
+    /<!-- boop-review-id: boop-qubitquilt-boop-42-0123456 -->/,
+    "inline marker must carry the stable run id",
+  );
+
+  // The explicit pin wins over the derived id.
+  const pinned = fakeOctokit();
+  await run(
+    { ...jobEnv, BOOP_REVIEW_ID: "pinned-run" },
+    standardOverrides({ makeOctokit: () => pinned }),
+  );
+  const pinnedSummary = pinned.calls.createComment
+    .map((c) => c.body)
+    .find((b) => String(b).includes("## TL;DR"));
+  assert.match(String(pinnedSummary), /<!-- boop-review-id: pinned-run -->/);
+});
+
 test("run: cloneRepo failure → run rethrows (clone is not best-effort)", async () => {
   // A failed clone must abort the run before the LLM is invoked.
   // Otherwise the prompt would run against an empty
@@ -375,6 +413,10 @@ test("run: cleanup excludes the current run's status and summary comments (B2)",
     [1000, 1001],
     "cleanup must exclude the created status comment and this run's summary",
   );
+  // These two hold under the raw ctx as well (both fields are
+  // populated there): they assert the values are wired, not that the
+  // live ctx was used. The excludeCommentIds check above is the one
+  // that discriminates the wiring.
   assert.equal(captured.excludeHeadSha, env.PR_HEAD_SHA);
   assert.equal(typeof captured.excludeReviewId, "string");
   assert.ok((captured.excludeReviewId || "").length > 0);

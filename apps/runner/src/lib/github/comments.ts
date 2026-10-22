@@ -38,13 +38,12 @@ import {
   type ChecklistUpdates,
 } from "../checklist.ts";
 import {
-  REVIEW_ID_MARKER_PREFIX,
-  HEAD_SHA_MARKER_PREFIX,
-  HTML_COMMENT_CLOSE,
   appendInlineKeyMarker,
   findExistingSummaryCommentID,
   inlineKeyForComment,
   listExistingInlineKeys,
+  renderHeadShaMarker,
+  renderReviewIdMarker,
 } from "./markers.ts";
 import type { Ctx, Deps, LogFn, OctokitLike, Review } from "../../types.ts";
 
@@ -57,8 +56,9 @@ import type { Ctx, Deps, LogFn, OctokitLike, Review } from "../../types.ts";
 // short SHA. All fields optional; the block renders whatever is
 // actually known and is omitted entirely when nothing is.
 //
-//   reviewId      — the run's UUID; keys the streams dir and the
-//                   receiver's run API.
+//   reviewId      — the run's id (BOOP_REVIEW_ID locally, the Job
+//                   name in K8s); keys the streams dir and the
+//                   review-id comment marker.
 //   bundleDir     — the on-disk artifact bundle (local reviews
 //                   only: $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<sha>/output).
 //                   Pod-local in K8s mode → left null there.
@@ -353,19 +353,10 @@ export async function postReview(
   const sanitized = inlineKeys
     ? dropUnreferencedPathLineRefs(body, inlineKeys)
     : body;
-  // A findings sub-line whose only reference was stripped by the
-  // placement check leaves an empty location row. PATH_LINE_PATTERN's
-  // bare-token alternative matches INSIDE the backticks, so the
-  // residue is `<sub>``</sub>` — backticks still between the tags —
-  // not a truly empty tag. Match both shapes.
-  const withoutEmptySubs = sanitized
-    .split("\n")
-    .filter((line) => !/^\s*<sub>[`\s]*<\/sub>\s*$/.test(line))
-    .join("\n");
   // Emoji never ships: the chrome is badges, and any emoji the
   // narrator (or an older path) carried is stripped here. Idempotent
   // with the summary formatter's scrub.
-  const cleaned = stripEmojiFromProse(withoutEmptySubs)
+  const cleaned = stripEmojiFromProse(sanitized)
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   const trimmed = cleaned.length > max ? cleaned.slice(0, max - 50) + "\n\n…(truncated)" : cleaned;
@@ -373,9 +364,9 @@ export async function postReview(
     confidenceBadge(confidence || "medium"),
     ...(verdict ? [verdictBadge(verdict)] : []),
   ].join(" ");
-  const headMarker = `${HEAD_SHA_MARKER_PREFIX} ${ctx.prHeadSha} ${HTML_COMMENT_CLOSE}`;
+  const headMarker = renderHeadShaMarker(ctx.prHeadSha);
   const reviewIdMarker = ctx.reviewId
-    ? `\n${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
+    ? `\n${renderReviewIdMarker(ctx.reviewId)}`
     : "";
   // Artifacts block sits directly above the footer so the git
   // hash stays the last line of prose (2026-09-16 retro: the
@@ -576,7 +567,7 @@ export async function postInlineComments(
     // The current run's review id rides on every inline so cleanup
     // can recognize its own threads (and a resumed pod can too).
     const body = ctx.reviewId
-      ? `${keyed}\n${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
+      ? `${keyed}\n${renderReviewIdMarker(ctx.reviewId)}`
       : keyed;
     return { c, key, body };
   });
@@ -663,7 +654,7 @@ export function dropUnreferencedPathLineRefs(
     const lines: string[] = [];
     for (const line of body.split("\n")) {
       const stripped = line.replace(PATH_LINE_PATTERN, "").trim();
-      if (stripped && !/^[\s.,;:\-]*$/.test(stripped)) lines.push(stripped);
+      if (!isBlankResidue(stripped)) lines.push(stripped);
     }
     return lines.join("\n");
   }
@@ -673,6 +664,22 @@ export function dropUnreferencedPathLineRefs(
     if (cleaned !== null) out.push(cleaned);
   }
   return out.join("\n");
+}
+
+// isBlankResidue reports whether a line holds nothing worth shipping
+// after its references were stripped. Tags and backticks count as
+// nothing: a location sub-line whose only reference was removed
+// leaves `<sub>``</sub>` behind, and that blank row must not ship.
+// The strip and the drop live together so a caller never has to know
+// the exact residue string.
+function isBlankResidue(text: string): boolean {
+  const t = text.trim();
+  if (t === "" || /^[\s.,;:\-]*$/.test(t)) return true;
+  return (
+    t
+      .replace(/<\/?[a-z][^>]*>/gi, "")
+      .replace(/[`\s.,;:\-]/g, "") === ""
+  );
 }
 
 function stripUnreferencedRefs(
@@ -707,10 +714,10 @@ function stripUnreferencedRefs(
   }
   rebuilt += line.slice(cursor);
   const trimmed = rebuilt.trim();
-  // Drop the line entirely if it only contained the
-  // unmatched references (otherwise we'd leave a stray
-  // punctuation blob).
-  if (trimmed === "" || /^[\s.,;:\-]*$/.test(trimmed)) return null;
+  // Drop the line entirely when nothing is left (see
+  // isBlankResidue). Tags and backticks count as nothing, so the
+  // blank location row cannot ship.
+  if (isBlankResidue(trimmed)) return null;
   return rebuilt;
 }
 

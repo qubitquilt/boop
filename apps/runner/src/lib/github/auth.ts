@@ -304,7 +304,10 @@ function carriesCurrentReview(
   body: string | null | undefined,
   opts: CleanupOptions,
 ): boolean {
-  return bodyNamesReview(body, opts.excludeReviewId, opts.excludeHeadSha);
+  return bodyNamesReview(body, {
+    reviewId: opts.excludeReviewId,
+    headSha: opts.excludeHeadSha,
+  });
 }
 
 export async function cleanupPriorReview(

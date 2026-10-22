@@ -12,9 +12,10 @@
 //   - **The head-sha marker steers the next diff.** The re-review's
 //     PR_PREVIOUS_HEAD_SHA resolves from the most recent Boop
 //     summary carrying `<!-- boop-head-sha: … -->`. The fix summary
-//     must NOT match that pattern and must carry no marker, so the
-//     re-review's delta resolves to the original review's sha —
-//     exactly the fix diff, nothing else.
+//     must NOT match that pattern and must carry no head-sha or
+//     checkpoint marker, so the re-review's delta resolves to the
+//     original review's sha — exactly the fix diff, nothing else.
+//     It does carry the run's review-id marker (cleanup identity).
 //
 // Every path leaves the run's status at `done` and the working tree
 // clean: the fix summary is a comment; the review is the product.
@@ -31,8 +32,7 @@ import { enforceDiffBounds, type Numstat } from "./autofix_select.ts";
 import {
   CHECKPOINT_MARKER_PREFIX,
   HEAD_SHA_MARKER_PREFIX,
-  HTML_COMMENT_CLOSE,
-  REVIEW_ID_MARKER_PREFIX,
+  renderReviewIdMarker,
 } from "./github/markers.ts";
 import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
@@ -190,13 +190,14 @@ function appliedTable(fixed: readonly AutofixFixedEntry[]): string {
 //
 // It DOES carry this run's review-id marker (additive): a resumed pod
 // that already passed the fix stage has no in-memory comment id, so
-// cleanup needs the marker to spare the current run's fix comments
-// (review F1 on #684). The review-id marker cannot move the delta —
-// the delta readers key on the header regex and the head-sha marker,
-// neither of which this comment matches.
+// cleanup needs the marker to spare the current run's fix comments.
+// The run id is derived from the Job name, so the dead pod's marker
+// and the resumed pod's marker agree. The review-id marker cannot
+// move the delta — the delta readers key on the header regex and the
+// head-sha marker, neither of which this comment matches.
 function withReviewIdMarker(ctx: Ctx, body: string): string {
   return ctx.reviewId
-    ? `${body}\n\n${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
+    ? `${body}\n\n${renderReviewIdMarker(ctx.reviewId)}`
     : body;
 }
 
@@ -296,9 +297,11 @@ export async function shipAutoFix(
   report: AutofixReport,
 ): Promise<void> {
   // Every comment this pass posts is recorded on state so the
-  // cleanup stage can exclude it from "prior artifact" retirement.
-  // The fix summary deliberately carries no boop marker, so the
-  // comment id is the only handle.
+  // cleanup stage can exclude it from "prior artifact" retirement in
+  // this pod. The review-id marker is the second handle: a resumed
+  // pod has no in-memory ids, and the marker survives on the comment
+  // (the run id is stable across pods — it is derived from the Job
+  // name, not minted per pod).
   const recordCommentId = (id: number | null): void => {
     if (!id) return;
     state.fixCommentIds = [...(state.fixCommentIds || []), id];
