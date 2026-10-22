@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -154,7 +155,16 @@ func TestBOOP348_RetroThemesAcceptsMinOccurrencesAsAFilter(t *testing.T) {
 func TestBOOP348_ListCarriesDenominatorAndPopulationFlag(t *testing.T) {
 	h := newBOOP344Handler(t)
 	boop348Seed(t, h)
-	rec := boop348Get(t, h, "/api/admin/retrospectives", nil)
+	// The seeded retrospectives are stamped with the DATABASE clock's
+	// now(); the handler builds its default window from the host
+	// clock. Where the two clocks differ by a few ms (Docker Desktop's
+	// VM clock on macOS), a now-24h..now window can end before rows
+	// inserted milliseconds earlier, emptying the denominator. A
+	// window with headroom on both sides tests the same contract
+	// without depending on the two clocks agreeing.
+	from := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	to := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	rec := boop348Get(t, h, "/api/admin/retrospectives?from="+from+"&to="+to, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d (body %s)", rec.Code, rec.Body.String())
 	}
