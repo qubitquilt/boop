@@ -628,14 +628,14 @@ implemented.
 
 ### 7.4 Employable ideas
 
-| ID  | Idea                                                                                          | BoopPr fit                                                             |
-| --- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| A1  | Evidence-pack ground truth (grep-anchored identifiers, callers, imports) fed to the validator | Direct upgrade to BoopPr's challenge/refine, which uses stream digests |
-| A2  | Adversary stage (skeptical pass; drops challenged findings; AI-PR-tuned)                      | Complements the existing validator                                     |
-| A3  | Obligations pass (cross-location reliance verification)                                       | Mechanical cross-file bug finder; feeds `coupled-invariants`           |
-| A4  | Collision-safe untrusted delimiter                                                            | 20-line prompt-injection hardening                                     |
-| A5  | Lens agents authoring reviewer prompts                                                        | Dynamic review shape vs the fixed catalog                              |
-| A6  | HITL revision loop (re-review with instructions, capped)                                      | Human-gated review; new surface                                        |
+| ID  | Idea                                                                                          | BoopPr fit                                                                |
+| --- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| A1  | Evidence-pack ground truth (grep-anchored identifiers, callers, imports) fed to the validator | Direct upgrade to BoopPr's challenge/refine, which uses stream digests    |
+| A2  | Adversary stage (skeptical pass; drops challenged findings; AI-PR-tuned)                      | Complements the existing validator                                        |
+| A3  | Obligations pass (cross-location reliance verification)                                       | Mechanical cross-file bug finder; posts under the `obligations` expert id |
+| A4  | Collision-safe untrusted delimiter                                                            | 20-line prompt-injection hardening                                        |
+| A5  | Lens agents authoring reviewer prompts                                                        | Dynamic review shape vs the fixed catalog                                 |
+| A6  | HITL revision loop (re-review with instructions, capped)                                      | Human-gated review; new surface                                           |
 
 ---
 

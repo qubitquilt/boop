@@ -423,10 +423,12 @@ export async function generateNarrative(
 
 // renderNarrativeBlock is the prompt-facing form of the narrative
 // (the prNarrativeBlock the narrator + experts see). Empty string
-// when there is no narrative.
+// when there is no narrative. `delimiters` is required: the prompt's
+// one marker pair, chosen by the caller against every block's
+// content. This block does not pick a pair of its own.
 export function renderNarrativeBlock(
   narrative: StoredNarrative | null | undefined,
-  delimiters?: { open: string; close: string },
+  delimiters: { open: string; close: string },
 ): string {
   if (!narrative || !narrative.text) return "";
   return [

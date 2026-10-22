@@ -118,7 +118,12 @@ export const FLAG_REVIEW_DEPTH = "review_depth";
 // every expert merges the matching language checklists over the
 // skill contract. Flag off → the sub-stage logs one skip line and
 // the expert prompt is byte-identical to pre-BOOP-305 runs.
-export const FLAG_RULES = "rules";
+//
+// The wire key is `language_rules`, deliberately not `rules`:
+// `mined_rules` gates a different mechanism one prefix away, and a
+// key that close resolves a mistype silently to off — no error, no
+// log. A distinct key cannot collide with a neighbor.
+export const FLAG_LANGUAGE_RULES = "language_rules";
 // BOOP-320: the verification receipts. Flag on → the expert output
 // spec asks for a verification script, the runner executes the script
 // under the tool guard, and the finding carries the receipt. A finding
@@ -145,7 +150,7 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_CHUNKING,
   FLAG_DIFF_SIZE_ROUTING,
   FLAG_REVIEW_DEPTH,
-  FLAG_RULES,
+  FLAG_LANGUAGE_RULES,
   FLAG_VERIFICATION,
   FLAG_OBLIGATIONS,
 ];

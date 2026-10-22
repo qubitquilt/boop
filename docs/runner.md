@@ -750,8 +750,9 @@ The pass does three things:
    outside it entirely. The trust rule is in the verdict's type, so a
    caller cannot consume a verdict without it.
 3. **Anchor.** A violated obligation becomes a **Follow-up** finding
-   under the `coupled-invariants` lens, naming both ends, the
-   property, and why it does not hold. It carries the line in the
+   under the `obligations` expert id — not a lens id, so the
+   dashboard's per-lens accounting stays honest — naming both ends,
+   the property, and why it does not hold. It carries the line in the
    `where` file where the reliance happens: the kill filter drops a
    finding with no path:line, so a violation without an anchor never
    reaches the author.
@@ -787,7 +788,7 @@ merge order — the system layer (contract, then the skill's own
 checklist) first, the per-file language layer over it — is pinned by
 `apps/runner/src/lib/rules/rules.test.ts`.
 
-The layer is behind the `rules` feature flag. With the flag off the
+The layer is behind the `language_rules` feature flag. With the flag off the
 stage logs one skip line and the expert prompt is byte-identical to a
 pre-BOOP-305 run. A missing or unreadable rules directory, or a
 selection that did not run, leaves the layer inert: the stage is

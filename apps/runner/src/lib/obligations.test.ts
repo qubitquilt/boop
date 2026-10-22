@@ -76,27 +76,44 @@ const VERDICT_OK = JSON.stringify({
  * does. The tool-to-tracker handoff itself is covered by a test that
  * drives the real tool.
  */
+/** What one fake verifier call returns. */
+type FakeOutcome = {
+  text: string;
+  reads?: string[];
+  /** The verifier ran a whole-range diff. */
+  readAll?: boolean;
+  throw?: boolean;
+};
+
+/**
+ * The call options the runner passes the SDK: the verifier's own read
+ * tracker and the agent tools. A fake that drives a real tool needs
+ * both.
+ */
+type FakeCallOpts = {
+  stage?: string;
+  readCoverage?: {
+    readFiles: Set<string>;
+    openedFiles: Set<string>;
+    readAll: boolean;
+  };
+  tools?: Array<{
+    function?: { name?: string; execute: (args: unknown) => Promise<unknown> };
+  }>;
+};
+
 function makeDeps(opts: {
   scan?: string;
-  verify?: (obligation: { where: string; reliesOn: string }) => {
-    text: string;
-    reads?: string[];
-    /** The verifier ran a whole-range diff. */
-    readAll?: boolean;
-    throw?: boolean;
-  };
+  verify?: (
+    obligation: { where: string; reliesOn: string },
+    callOpts: FakeCallOpts,
+  ) => FakeOutcome | Promise<FakeOutcome>;
 }) {
   const calls: Array<{ stage?: string; prompt: string }> = [];
   const startedWithResolved: number[] = [];
   let resolved = 0;
   const deps = {
-    callOpenRouter: async (
-      prompt: string,
-      callOpts: {
-        stage?: string;
-        readCoverage?: { readFiles: Set<string>; openedFiles: Set<string> };
-      },
-    ) => {
+    callOpenRouter: async (prompt: string, callOpts: FakeCallOpts) => {
       calls.push({ stage: callOpts.stage, prompt });
       if (callOpts.stage === "obligations:scan") {
         return { text: opts.scan ?? JSON.stringify({ obligations: [TRIPLE] }), model: "m" };
@@ -107,7 +124,7 @@ function makeDeps(opts: {
       startedWithResolved.push(resolved);
       const parsed = parseObligations(opts.scan ?? "");
       const obligation = parsed[0] ?? TRIPLE;
-      const outcome = opts.verify?.(obligation) ?? {
+      const outcome = (await opts.verify?.(obligation, callOpts)) ?? {
         text: JSON.stringify({ verdict: "holds", reason: "it holds" }),
       };
       if (outcome.throw) throw new Error("the verifier blew up");
@@ -227,11 +244,44 @@ test("a path-scoped diff does not count as opening the file", async () => {
   // The diff shows the CHANGES to a file, not the file. A verifier
   // that ran a diff and never opened the file has not read the
   // reliance, and the trust rule must not take the diff for an open.
+  //
+  // The empty-reads fake could not tell this apart from a verifier
+  // that opened nothing — the sibling test above already covers that
+  // case. This drives the REAL git_diff tool the way the tracker test
+  // below drives read_file: the fake verifier runs the tool a
+  // deviating model would run, against the tracker the runner handed
+  // this call. The diff marks both ends read — coverage — and
+  // openedFiles stays empty, so hasOpenedPath answers false and the
+  // verdict is not trusted.
+  const observed: { hasGitDiff: boolean; reads: string[]; opens: number } = {
+    hasGitDiff: false,
+    reads: [],
+    opens: -1,
+  };
   const { deps } = makeDeps({
-    verify: () => ({ text: VERDICT_OK, reads: [] }),
+    verify: async (_obligation, callOpts) => {
+      const gitDiff = (callOpts.tools ?? []).find(
+        (t) => t.function?.name === "git_diff",
+      );
+      observed.hasGitDiff = Boolean(gitDiff?.function);
+      if (!gitDiff?.function) return { text: VERDICT_OK };
+      for (const p of [TRIPLE.where, TRIPLE.reliesOn]) {
+        await gitDiff.function.execute({ path: p });
+      }
+      observed.reads = [...(callOpts.readCoverage?.readFiles ?? [])];
+      observed.opens = (callOpts.readCoverage?.openedFiles ?? new Set()).size;
+      return { text: VERDICT_OK };
+    },
   });
   const verdict = await verifyObligation(TRIPLE, CTX, deps);
-  assert.equal(verdict.trusted, false);
+  assert.ok(observed.hasGitDiff, "the verifier surface must register git_diff");
+  assert.deepEqual(
+    observed.reads.sort(),
+    ["src/a.ts", "src/b.ts"],
+    "the path-scoped diff is coverage (the nudge's rule)",
+  );
+  assert.equal(observed.opens, 0, "a diff opens nothing");
+  assert.equal(verdict.trusted, false, "a diff is not an open (the trust rule)");
 });
 
 test("a whole-range diff does not count as opening the ends", async () => {
@@ -300,7 +350,7 @@ test("a violated obligation becomes a finding that survives the kill filter", as
   const findings = await runObligationsPass(CTX, deps);
   assert.equal(findings.length, 1);
   const finding = findings[0]!;
-  assert.equal(finding.expert, "coupled-invariants");
+  assert.equal(finding.expert, "obligations");
   assert.equal(finding.path, "src/a.ts");
   // The line is the anchor: the kill filter drops a finding with no
   // path:line, so a violation without one never reaches the author.

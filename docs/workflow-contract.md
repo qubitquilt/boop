@@ -391,7 +391,7 @@ apart. Edit both in the same commit.
     {
       "id": "rules",
       "precondition": "always",
-      "criterion": "No pre-condition. The stage is a no-op unless the rules flag is on; an unreadable rules directory leaves the language layer inert.",
+      "criterion": "No pre-condition. The stage is a no-op unless the language_rules flag is on; an unreadable rules directory leaves the language layer inert.",
       "failureMode": "forward"
     },
     {

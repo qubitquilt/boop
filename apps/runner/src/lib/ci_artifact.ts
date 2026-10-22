@@ -129,10 +129,14 @@ function artifactPathLabel(artifact: CiArtifact): string {
 /**
  * renderCiArtifactBlock builds the prompt block. Empty when there is
  * no artifact.
+ *
+ * `delimiters` is required: the prompt's one marker pair, chosen by
+ * the caller against every block's content. This section does not
+ * pick a pair of its own.
  */
 export function renderCiArtifactBlock(
   artifact: CiArtifact | null | undefined,
-  delimiters?: { open: string; close: string },
+  delimiters: { open: string; close: string },
 ): string {
   if (!artifact) return "";
   const label = artifactPathLabel(artifact);
