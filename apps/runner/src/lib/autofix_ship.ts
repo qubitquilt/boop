@@ -28,7 +28,12 @@ import {
   type AutofixReport,
 } from "./autofix.ts";
 import { enforceDiffBounds, type Numstat } from "./autofix_select.ts";
-import { HEAD_SHA_MARKER_PREFIX } from "./github/markers.ts";
+import {
+  CHECKPOINT_MARKER_PREFIX,
+  HEAD_SHA_MARKER_PREFIX,
+  HTML_COMMENT_CLOSE,
+  REVIEW_ID_MARKER_PREFIX,
+} from "./github/markers.ts";
 import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
 
 const BOT_NAME = "BoopPr[bot]";
@@ -178,10 +183,23 @@ function appliedTable(fixed: readonly AutofixFixedEntry[]): string {
 }
 
 // postFixSummaryComment posts the fix summary — deliberately NOT
-// matching the summary-comment pattern and carrying no
-// boop-head-sha marker, so the auto re-review's PR_PREVIOUS_HEAD_SHA
+// matching the summary-comment pattern and carrying no head-sha or
+// checkpoint marker, so the auto re-review's PR_PREVIOUS_HEAD_SHA
 // resolves to the original review's sha and the re-review's delta is
 // exactly the fix diff.
+//
+// It DOES carry this run's review-id marker (additive): a resumed pod
+// that already passed the fix stage has no in-memory comment id, so
+// cleanup needs the marker to spare the current run's fix comments
+// (review F1 on #684). The review-id marker cannot move the delta —
+// the delta readers key on the header regex and the head-sha marker,
+// neither of which this comment matches.
+function withReviewIdMarker(ctx: Ctx, body: string): string {
+  return ctx.reviewId
+    ? `${body}\n\n${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
+    : body;
+}
+
 async function postFixSummaryComment(
   ctx: Ctx,
   deps: Deps,
@@ -189,22 +207,29 @@ async function postFixSummaryComment(
   report: AutofixReport,
 ): Promise<number | null> {
   if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return null;
-  const body = [
-    `## 🐾 Boop applied ${report.fixed.length} fix${report.fixed.length === 1 ? "" : "es"}`,
-    "",
-    `Commit \`${(report.commitSha || "").slice(0, 12)}\` pushed to \`${report.headRef}\`.`,
-    "",
-    appliedTable(report.fixed),
-    "",
-    "This push triggers an automatic re-review whose delta is exactly this fix.",
-  ].join("\n");
-  // The head-sha contract, asserted in code: the fix summary must
-  // carry no boop marker at all — a marker here would make the auto
-  // re-review's PR_PREVIOUS_HEAD_SHA resolve to the FIX commit
-  // instead of the original review's sha, and the re-review's delta
-  // would be empty. A violation is a bug, not a runtime condition.
-  if (body.includes(HEAD_SHA_MARKER_PREFIX) || body.includes("<!-- boop-")) {
-    throw new Error("fix-summary comment must not carry a boop marker");
+  const body = withReviewIdMarker(
+    ctx,
+    [
+      `## 🐾 Boop applied ${report.fixed.length} fix${report.fixed.length === 1 ? "" : "es"}`,
+      "",
+      `Commit \`${(report.commitSha || "").slice(0, 12)}\` pushed to \`${report.headRef}\`.`,
+      "",
+      appliedTable(report.fixed),
+      "",
+      "This push triggers an automatic re-review whose delta is exactly this fix.",
+    ].join("\n"),
+  );
+  // The delta contract, asserted in code: the fix summary must carry
+  // no head-sha and no checkpoint marker — either one would make a
+  // summary reader resolve this comment as the review of the FIX
+  // commit, and the auto re-review's delta would be empty. The
+  // review-id marker is the one marker allowed here (cleanup
+  // identity); a violation is a bug, not a runtime condition.
+  if (
+    body.includes(HEAD_SHA_MARKER_PREFIX) ||
+    body.includes(CHECKPOINT_MARKER_PREFIX)
+  ) {
+    throw new Error("fix-summary comment must not carry a head-sha or checkpoint marker");
   }
   try {
     const { data: created } = await octokit.rest.issues.createComment({
@@ -231,7 +256,7 @@ async function postSkipComment(
   reason: string,
 ): Promise<number | null> {
   if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return null;
-  const body = `## 🐾 Boop skipped the auto-fix\n\n${reason}\n`;
+  const body = withReviewIdMarker(ctx, `## 🐾 Boop skipped the auto-fix\n\n${reason}\n`);
   try {
     const { data: created } = await octokit.rest.issues.createComment({
       owner: ctx.prOwner,

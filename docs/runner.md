@@ -2283,10 +2283,12 @@ the next `git checkout -B boop-review` into a conflict.
   already spoke.
 - **The fix summary** (`## Boop applied N fixes`, table of
   finding → file:line → what changed) deliberately does not match
-  the summary-comment pattern and carries no `boop-head-sha`
-  marker — asserted in code — so the auto re-review's
+  the summary-comment pattern and carries no `boop-head-sha` or
+  checkpoint marker — asserted in code — so the auto re-review's
   `PR_PREVIOUS_HEAD_SHA` resolves to the original review's sha and
-  its delta is exactly the fix diff.
+  its delta is exactly the fix diff. It does carry the run's
+  `boop-review-id` marker, so cleanup can spare it on a resumed pod
+  (the id lives only in memory otherwise).
 - Local-review mode ships nothing (the local CLI is the unmetered
   personal reviewer).
 

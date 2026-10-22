@@ -60,6 +60,7 @@ export {
   writeWorkflowState,
   inlineKeyForComment,
   appendInlineKeyMarker,
+  bodyNamesReview,
   parseInlineKey,
   listExistingInlineKeys,
   findExistingSummaryCommentID,

@@ -413,8 +413,8 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     id: "cleanup",
     statusStage: null,
     description:
-      "On re-reviews with a known bot login, resolve outdated Boop review threads and minimize prior Boop issue comments so the PR thread is dominated by the active review. Excludes the current run's own artifacts (status comment, summary, fix summary, inline threads) by comment id and review-id marker: cleanup retires PRIOR reviews only, never the review it just posted (the #668 regression). Skipped on the first review and when botLogin is unset.",
-    input: "state.installationToken, ctx, state.botLogin, state.summaryCommentId, state.fixSummaryCommentId",
+      "On re-reviews with a known bot login, resolve outdated Boop review threads and minimize prior Boop issue comments so the PR thread is dominated by the active review. Excludes the current run's own artifacts (status comment, summary, fix comments, inline threads) by comment id and review-id marker: cleanup retires PRIOR reviews only, never the review it just posted (the #668 regression). Skipped on the first review and when botLogin is unset.",
+    input: "state.installationToken, ctx, state.botLogin, state.summaryCommentId, state.fixCommentIds",
     output: "state.cleanup = { resolved, minimized, errors } (or null on skip)",
     idempotent: true,
     retryable: true,

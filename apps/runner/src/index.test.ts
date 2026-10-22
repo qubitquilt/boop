@@ -345,6 +345,41 @@ test("run: re-review calls cleanupPriorReview", async () => {
   assert.equal(cleanupCalled, true);
 });
 
+test("run: cleanup excludes the current run's status and summary comments (B2)", async () => {
+  // The #668 regression is only pinned if cleanup actually receives
+  // the live ctx and the summary id this run recorded. Revert
+  // cleanupStage to the raw ctx and drop summaryCommentId from the
+  // options, and this test fails: the raw ctx still has
+  // statusCommentId null (the receiver passes 0; the runner created
+  // the comment), so excludeCommentIds would be [].
+  const env3 = { ...env, BOOP_STATUS_COMMENT_ID: "0", BOOP_REVIEW_NUMBER: "3" };
+  const octokit = statefulOctokit();
+  let captured: {
+    excludeCommentIds?: ReadonlyArray<number>;
+    excludeReviewId?: string | null;
+    excludeHeadSha?: string | null;
+  } | null = null;
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    cleanupPriorReview: async (_token, _ctx, _deps, opts) => {
+      captured = opts || null;
+      return { resolved: 0, minimized: 0, errors: 0 };
+    },
+  });
+  await run(env3, overrides);
+  assert.ok(captured, "cleanup must run on a re-review");
+  // 1000 is the status comment the runner created; 1001 is the
+  // summary it posted. Both are this run's artifacts.
+  assert.deepEqual(
+    [...(captured.excludeCommentIds || [])],
+    [1000, 1001],
+    "cleanup must exclude the created status comment and this run's summary",
+  );
+  assert.equal(captured.excludeHeadSha, env.PR_HEAD_SHA);
+  assert.equal(typeof captured.excludeReviewId, "string");
+  assert.ok((captured.excludeReviewId || "").length > 0);
+});
+
 test("run: first review skips cleanupPriorReview", async () => {
   let cleanupCalled = false;
   const overrides = standardOverrides({

@@ -354,11 +354,13 @@ export async function postReview(
     ? dropUnreferencedPathLineRefs(body, inlineKeys)
     : body;
   // A findings sub-line whose only reference was stripped by the
-  // placement check leaves an empty <sub></sub>; drop that line so
-  // the finding does not carry a blank location row.
+  // placement check leaves an empty location row. PATH_LINE_PATTERN's
+  // bare-token alternative matches INSIDE the backticks, so the
+  // residue is `<sub>``</sub>` — backticks still between the tags —
+  // not a truly empty tag. Match both shapes.
   const withoutEmptySubs = sanitized
     .split("\n")
-    .filter((line) => !/^\s*<sub>\s*<\/sub>\s*$/.test(line))
+    .filter((line) => !/^\s*<sub>[`\s]*<\/sub>\s*$/.test(line))
     .join("\n");
   // Emoji never ships: the chrome is badges, and any emoji the
   // narrator (or an older path) carried is stripped here. Idempotent

@@ -199,6 +199,55 @@ test("stripEmojiFromProse: removes emoji, keeps arrows and code fences", () => {
   assert.match(out, /heads up$/m);
 });
 
+test("formatReviewAndVerdict: a downgraded finding keeps the badge and rows in agreement (F2)", () => {
+  // The adversary pass runs BEFORE narrate, so a finding downgraded
+  // to Follow-up is already a Follow-up when the narrator writes the
+  // table and the reconciler patches it. The visible row and the
+  // verdict must tell the same story.
+  const downgraded = [finding({ id: "F1", severity: "follow-up" })];
+  const summary = [
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | Follow-up | `src/a.ts:10` | Ring buffer risk |",
+    "",
+    "Commented",
+  ].join("\n");
+  const res = formatReviewAndVerdict(summary, downgraded, "high");
+  assert.equal(res.verdict, "commented");
+  assert.match(res.summary, /!\[F1 Follow-up\]/);
+  assert.doesNotMatch(res.summary, /Blocking/);
+});
+
+test("formatReviewAndVerdict: a folded blocking finding keeps the verdict conservative (F2)", () => {
+  // The narrator may fold a finding into prose instead of a row (and
+  // dropFindingsRows removes the row for an unanchorable finding).
+  // The badge counts the real finding, so the verdict can be MORE
+  // cautious than the visible rows — that direction is safe. The
+  // reverse (an Approving badge beside a Follow-up row) cannot happen:
+  // every visible row is reconciled against the same findings the
+  // verdict reads.
+  const all = [
+    finding({ id: "B1", severity: "blocking", path: "src/folded.ts", line: 4 }),
+    finding({ id: "F1", severity: "follow-up", path: "src/a.ts", line: 10 }),
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | Follow-up | `src/a.ts:10` | Ring buffer risk |",
+    "",
+    "B1 is folded into this sentence.",
+    "",
+    "Commented",
+  ].join("\n");
+  const res = formatReviewAndVerdict(summary, all, "high");
+  assert.equal(res.verdict, "changes-requested", "the badge counts the folded blocking finding");
+  assert.doesNotMatch(res.summary, /Blocking/, "the visible rows carry only the follow-up");
+});
+
 test("formatReviewAndVerdict: formats the body and derives the verdict together", () => {
   const res = formatReviewAndVerdict(tableSummary(), findings(), "medium");
   assert.match(res.summary, /!\[B1 Blocking\]/);

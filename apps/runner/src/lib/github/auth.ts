@@ -26,10 +26,7 @@
 // dedicated `graphql.ts` and keep auth here.
 
 import { Octokit } from "@octokit/rest";
-import {
-  HEAD_SHA_MARKER_PREFIX,
-  REVIEW_ID_MARKER_PREFIX,
-} from "./markers.ts";
+import { bodyNamesReview } from "./markers.ts";
 import type { Ctx, Deps, FetchLike, JwtLike, OctokitCtorLike, OctokitLike } from "../../types.ts";
 
 export async function mintInstallationToken(
@@ -300,16 +297,14 @@ export type CleanupOptions = {
 
 // carriesCurrentReview reports whether a body names the current
 // run. The summary carries the head-SHA + review-id markers; inline
-// comments carry the review-id marker. A resumed pod can therefore
-// recognize its own artifacts without trusting created-at clocks.
+// comments and the auto-fix comments carry the review-id marker.
+// Prefix-anchored via markers.bodyNamesReview, so a prior comment
+// that merely quotes the UUID or the SHA in prose is not exempted.
 function carriesCurrentReview(
   body: string | null | undefined,
   opts: CleanupOptions,
 ): boolean {
-  if (!body) return false;
-  if (opts.excludeReviewId && body.includes(opts.excludeReviewId)) return true;
-  if (opts.excludeHeadSha && body.includes(opts.excludeHeadSha)) return true;
-  return false;
+  return bodyNamesReview(body, opts.excludeReviewId, opts.excludeHeadSha);
 }
 
 export async function cleanupPriorReview(

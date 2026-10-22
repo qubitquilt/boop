@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { CHECKLIST_ROWS } from "./checklist.ts";
 import {
   postStatus,
   postReview,
@@ -21,6 +22,7 @@ import {
   parseInlineKey,
   listExistingInlineKeys,
   cleanupPriorReview,
+  bodyNamesReview,
 } from "./github.ts";
 
 const ctx = {
@@ -493,10 +495,24 @@ test("postReview strips emoji from the body before posting", async () => {
   });
   await postReview(octokit, "## TL;DR\nClean change ✅ with `d` → `document`.", 1, "high", ctx);
   assert.match(captured.body, /Clean change with `d` → `document`\./);
-  assert.ok(!captured.body.includes("✅") || captured.body.includes("!["));
+  // Strict: the posted body carries no emoji codepoint anywhere. The
+  // chrome is badge images, whose alt text and URL carry none, so a
+  // single scan over the whole body is the honest assertion (an
+  // `|| captured.body.includes("![")` escape hatch would be
+  // satisfiable by the confidence badge alone).
+  assert.doesNotMatch(
+    captured.body,
+    /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u,
+    `emoji must not ship; got: ${captured.body}`,
+  );
 });
 
 test("postReview drops a findings sub-line whose only reference was unreferenced", async () => {
+  // The placement check strips the bare path:line token but leaves
+  // the backtick pair inside the tags, so the residue ships as
+  // `<sub>``</sub>`. The assertion must cover that shape — a filter
+  // that only matches a truly empty tag would pass this test while
+  // still shipping the blank location row.
   let captured;
   const octokit = makeFakeOctokit({
     createComment: async (args) => { captured = args; return { data: {} }; },
@@ -508,7 +524,10 @@ test("postReview drops a findings sub-line whose only reference was unreferenced
     "  <sub>`src/gone.ts:9`</sub>",
   ].join("\n");
   await postReview(octokit, body, 1, "high", ctx, {}, new Set());
-  assert.ok(!captured.body.includes("<sub></sub>"), "empty sub tag removed");
+  // The footer's own <sub> stays; the finding's blank location row
+  // (with or without the stray backticks) must not.
+  assert.doesNotMatch(captured.body, /<sub>[`\s]*<\/sub>/, `blank location row shipped: ${captured.body}`);
+  assert.doesNotMatch(captured.body, /``/);
   assert.match(captured.body, /\*\*Fix it\*\*/);
 });
 
@@ -1626,6 +1645,80 @@ test("cleanupPriorReview counts errors but keeps going", async () => {
   assert.equal(result.minimized, 1);
   assert.equal(result.errors, 1);
   assert.ok(log.out.some((l) => l.level === "ERROR" && /resolve failed/.test(l.msg)));
+});
+
+test("bodyNamesReview matches the marker, not prose quoting the id", () => {
+  // A prior comment whose prose quotes the review UUID or the head
+  // SHA is NOT this run's artifact — cleanup must still retire it.
+  // The match is anchored on the marker prefix (F4).
+  const marker = "<!-- boop-review-id: run-uuid -->";
+  const headMarker = "<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->";
+  assert.equal(bodyNamesReview(marker, "run-uuid", null), true);
+  assert.equal(bodyNamesReview(headMarker, null, "0123456789abcdef0123456789abcdef01234567"), true);
+  assert.equal(bodyNamesReview("see run run-uuid in the logs", "run-uuid", null), false);
+  assert.equal(
+    bodyNamesReview("the diff base is 0123456789abcdef0123456789abcdef01234567", null, "0123456789abcdef0123456789abcdef01234567"),
+    false,
+  );
+  // Wrong id in a real marker: not this run.
+  assert.equal(bodyNamesReview("<!-- boop-review-id: other -->", "run-uuid", null), false);
+  assert.equal(bodyNamesReview(null, "run-uuid", null), false);
+  assert.equal(bodyNamesReview("", "run-uuid", null), false);
+});
+
+test("concurrent status-comment writers cannot clobber each other", async () => {
+  // Two fire-and-forget checklist updates race the same comment (F3).
+  // Each does getComment → updateComment; without the per-comment
+  // write queue both read the same pending body and the later PATCH
+  // erases the earlier row — the #678 lost-update shape. The fake
+  // mirrors GitHub: every read sees the current body.
+  const start = [
+    "<!-- boop-checklist -->",
+    "### Progress",
+    "",
+    ...CHECKLIST_ROWS.map((r) => `- [ ] ${r.label}`),
+    "<!-- /boop-checklist -->",
+  ].join("\n");
+  let served = start;
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({ data: { body: served } }),
+    updateComment: async (args) => {
+      served = args.body;
+      return { data: {} };
+    },
+  });
+  await Promise.all([
+    updateStatusChecklist(ctx, { octokit, log: () => {}, errlog: () => {} }, { prepare: { state: "done" } }),
+    updateStatusChecklist(ctx, { octokit, log: () => {}, errlog: () => {} }, { summary: { state: "done" } }),
+  ]);
+  assert.match(served, /- \[x\] Prepare the repository/);
+  assert.match(served, /- \[x\] Post the review summary/);
+});
+
+test("a failed status write does not block the next one", async () => {
+  // The queue is a sequencing tool, not an error surface: one PATCH
+  // rejecting must not poison the chain for the writers behind it.
+  let served = [
+    "<!-- boop-checklist -->",
+    "### Progress",
+    "",
+    ...CHECKLIST_ROWS.map((r) => `- [ ] ${r.label}`),
+    "<!-- /boop-checklist -->",
+  ].join("\n");
+  let calls = 0;
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({ data: { body: served } }),
+    updateComment: async (args) => {
+      calls++;
+      if (calls === 1) throw new Error("502 from GitHub");
+      served = args.body;
+      return { data: {} };
+    },
+  });
+  await updateStatusChecklist(ctx, { octokit, log: () => {}, errlog: () => {} }, { prepare: { state: "done" } });
+  await updateStatusChecklist(ctx, { octokit, log: () => {}, errlog: () => {} }, { summary: { state: "done" } });
+  assert.equal(calls, 2);
+  assert.match(served, /- \[x\] Post the review summary/);
 });
 
 test("cleanupPriorReview never retires the current review's artifacts", async () => {

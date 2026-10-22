@@ -55,6 +55,27 @@ export const CHECKPOINT_MARKER_PREFIX = "<!-- boop-checkpoint:";
 
 export const HTML_COMMENT_CLOSE = "-->";
 
+// bodyNamesReview reports whether a comment body carries THIS run's
+// identity. The match is prefix-anchored on the marker, not a raw
+// substring: a prior comment whose prose happens to quote the review
+// UUID or the head SHA is not this run's artifact and must still be
+// retired. Both cleanup exclusions and the fix-comment stamp use this
+// helper, so the two callers cannot drift.
+export function bodyNamesReview(
+  body: string | null | undefined,
+  reviewId?: string | null,
+  headSha?: string | null,
+): boolean {
+  if (!body) return false;
+  if (reviewId && body.includes(`${REVIEW_ID_MARKER_PREFIX} ${reviewId}`)) {
+    return true;
+  }
+  if (headSha && body.includes(`${HEAD_SHA_MARKER_PREFIX} ${headSha}`)) {
+    return true;
+  }
+  return false;
+}
+
 export async function readWorkflowState(
   octokit: OctokitLike | null,
   ctx: Ctx,

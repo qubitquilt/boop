@@ -8,7 +8,7 @@
 //   - one real-git integration against a local bare remote proves
 //     the plumbing end to end: exactly one commit, the committer,
 //     the trailers, the push, and a fix summary that carries no
-//     boop-head-sha marker.
+//     head-sha or checkpoint marker (the review-id marker is allowed).
 //
 // node:test (not bun:test) — the runner's suite runs under
 // `node --test --experimental-strip-types` in CI.
@@ -119,6 +119,7 @@ function makeCtx(overrides: Partial<Ctx> = {}): Ctx {
     openrouterKeyPath: "/ok",
     statusCommentId: null,
     reactionCommentId: null,
+    reviewId: "test-run-id",
     reviewNumber: 1,
     botLogin: null,
     triggeredBy: null,
@@ -197,12 +198,15 @@ test("ship: commits with the bot identity and pushes; the fix summary posts with
   assert.equal(git.calls.filter((c) => c.includes("commit")).length, 1);
   const pushCall = git.calls.find((c) => c.startsWith("push"));
   assert.match(pushCall ?? "", /push origin HEAD:refs\/heads\/patch-1/);
-  // The fix summary posted once, with the header + table, and with
-  // no boop marker anywhere in the body.
+  // The fix summary posted once, with the header + table. It carries
+  // this run's review-id marker (cleanup identity on a resumed pod)
+  // and none of the summary markers that would move the delta.
   assert.equal(calls.createComment.length, 1);
   assert.match(calls.createComment[0]!.body, /## 🐾 Boop applied 1 fix\n/);
   assert.match(calls.createComment[0]!.body, /\| O1 \| src\/util\.ts:12 \| use the helper \|/);
-  assert.ok(!calls.createComment[0]!.body.includes("<!-- boop-"));
+  assert.ok(calls.createComment[0]!.body.includes("<!-- boop-review-id: test-run-id -->"));
+  assert.ok(!calls.createComment[0]!.body.includes("<!-- boop-head-sha:"));
+  assert.ok(!calls.createComment[0]!.body.includes("<!-- boop-checkpoint:"));
 });
 
 test("ship: race — the push rejects non-fast-forward; skip comment, tree undone", async () => {
@@ -394,10 +398,13 @@ test("ship integration: a bare remote receives exactly one commit with the right
     assert.ok(log.split("\n").includes(AUTOFIX_TRAILER));
     assert.ok(log.split("\n").includes("Generated with BoopPr"));
 
-    // The fix summary posted once and carries no boop marker.
+    // The fix summary posted once, carries the review-id marker, and
+    // none of the summary markers (the delta contract).
     assert.equal(calls.createComment.length, 1);
     assert.match(calls.createComment[0]!.body, /## 🐾 Boop applied 1 fix/);
-    assert.ok(!calls.createComment[0]!.body.includes("<!-- boop-"));
+    assert.ok(calls.createComment[0]!.body.includes("<!-- boop-review-id: test-run-id -->"));
+    assert.ok(!calls.createComment[0]!.body.includes("<!-- boop-head-sha:"));
+    assert.ok(!calls.createComment[0]!.body.includes("<!-- boop-checkpoint:"));
 
     // The local tree is clean after the push (the committed change
     // is IN the commit).
