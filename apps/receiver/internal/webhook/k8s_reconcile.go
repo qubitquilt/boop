@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -229,6 +230,25 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		h.logger.Warn("reconcile list jobs", "err", err)
 		return
 	}
+	// BOOP-303: the PRs with a review still in flight, computed from
+	// the same List this pass already holds (one extra API call per
+	// terminal Job per tick would buy one bit). A stale terminal Job
+	// must not dispatch the pending head while a newer review for the
+	// same PR is running: the newer run's own terminal transition owns
+	// that dispatch, and on a path without the per-repo Lease the
+	// duplicate follow-up would really start. Jobs without the
+	// owner/repo annotations cannot name their PR and stay out of the
+	// set; the in-dispatch job-slot check still covers those.
+	activePRs := make(map[string]bool, len(jobs.Items))
+	for i := range jobs.Items {
+		j := &jobs.Items[i]
+		if jobIsTerminal(j) {
+			continue
+		}
+		if key, ok := reviewPRKey(j); ok {
+			activePRs[key] = true
+		}
+	}
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
 		if !jobIsTerminal(job) {
@@ -301,8 +321,15 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		// transition is where it becomes exactly one follow-up. The
 		// call is idempotent (job-slot check + head-guarded delete) and
 		// runs on every tick, so a dispatch that lost the Lease to the
-		// still-exiting pod retries here.
-		h.dispatchPendingReview(ctx, name)
+		// still-exiting pod retries here. When a newer review for the
+		// PR is still in flight, defer: that run's own terminal
+		// transition owns the dispatch, and the pending row survives
+		// until then.
+		if key, ok := reviewPRKey(job); ok && activePRs[key] {
+			h.logger.Debug("reconcile: newer review in flight; deferring the pending dispatch", "job", name)
+		} else {
+			h.dispatchPendingReview(ctx, name)
+		}
 
 		// BOOP-16: release the per-repo Lease. The
 		// holderIdentity is the Job name (set by
@@ -460,6 +487,24 @@ func deriveTerminalState(job *batchv1.Job) (store.RunStatus, string, *time.Time)
 		status = store.StatusSucceeded
 	}
 	return status, errMsg, endedAt
+}
+
+// reviewPRKey names the PR a review Job belongs to, using the same
+// coordinates hasActiveReviewForPR matches on: the boop/owner and
+// boop/repo annotations plus the pr-number label, folded into the
+// job-name prefix. Jobs that carry none (the retro Job deliberately
+// does not; onboarding-era Jobs may predate them) report not-ok.
+func reviewPRKey(job *batchv1.Job) (string, bool) {
+	owner, repo := job.Annotations["boop/owner"], job.Annotations["boop/repo"]
+	number := job.Labels["pr-number"]
+	if owner == "" || repo == "" || number == "" {
+		return "", false
+	}
+	n, err := strconv.Atoi(number)
+	if err != nil || n <= 0 {
+		return "", false
+	}
+	return store.BuildJobName(owner, repo, n, ""), true
 }
 
 // jobIsTerminal reports whether the Job is in a state

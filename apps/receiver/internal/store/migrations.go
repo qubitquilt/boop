@@ -3039,15 +3039,29 @@ func migrateV46(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV40 (BOOP-318) adds the addressed-detection counters to
-// pr_findings. A re-review that classifies a finding as fixed bumps
-// addressed_count; still-open bumps ignored_count. The aggregate is per
-// (tenant, lens): a type the team repeatedly leaves unaddressed is
-// deprioritized in later reviews, unless hard_category marks it as
-// security / crash / data-loss. Existing rows start at zero; the
-// migration backfills hard_category for rows the current predicate
-// already recognizes, and the next classifications fill the counters.
+// hardCategoryPredicateSQL is the SQL mirror of hardFindingText
+// (addressed_detection.go): the same alternatives, wrapped in Postgres
+// word boundaries (\y), so a backfilled legacy row is classified
+// exactly the way the Go predicate classifies a new one. The two
+// spellings are pinned against each other by
+// TestBOOP318_HardCategoryBackfillMatchesTheGoPredicate — changing one
+// without the other fails that test.
+const hardCategoryPredicateSQL = `\y(security|vulnerab\w*|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)\y`
 
+// hardCategoryBackfillSQL is the one-time backfill migrateV47 runs.
+// It is a const rather than inline SQL so the mirror test can execute
+// the very statement the migration runs.
+const hardCategoryBackfillSQL = `
+	UPDATE pr_findings SET hard_category = true
+	WHERE hard_category = false AND (
+		LOWER(severity) = 'blocking'
+		OR LOWER(lens) IN (
+			'security', 'unhandled-failures', 'error-categorization',
+			'recovery-resilience', 'threading-cancellation', 'silent-fallbacks'
+		)
+		OR headline ~* '` + hardCategoryPredicateSQL + `'
+		OR rationale ~* '` + hardCategoryPredicateSQL + `'
+	)`
 
 // migrateV47 (BOOP-318) adds the addressed-detection counters to
 // pr_findings. A re-review that classifies a finding as fixed bumps
@@ -3072,18 +3086,7 @@ func migrateV47(ctx context.Context, tx *sql.Tx) error {
 	// snapshot of IsHardFindingCategory at the moment this migration
 	// landed; later predicate changes apply to new rows through the
 	// upsert, and the conflict clause never rescinds a true.
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE pr_findings SET hard_category = true
-		WHERE hard_category = false AND (
-			LOWER(severity) = 'blocking'
-			OR LOWER(lens) IN (
-				'security', 'unhandled-failures', 'error-categorization',
-				'recovery-resilience', 'threading-cancellation', 'silent-fallbacks'
-			)
-			OR headline ~* '(security|vulnerab|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)'
-			OR rationale ~* '(security|vulnerab|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)'
-		)
-	`); err != nil {
+	if _, err := tx.ExecContext(ctx, hardCategoryBackfillSQL); err != nil {
 		return fmt.Errorf("migration v47: backfill hard_category: %w", err)
 	}
 	return nil

@@ -60,12 +60,14 @@ func validPendingReview(p PendingReview) error {
 
 // UpsertPendingReview records (or replaces) the PR's pending head.
 // Last write wins BY DESIGN: the store does not compare SHAs. The
-// monotonicity guarantee lives in the callers, which resolve the PR's
-// current head from GitHub before writing, and in handleSynchronize's
-// refuse-to-write-through-an-unresolved-head guard. A caller that
-// passes a stale SHA can still move the row backwards; do not add a
-// third producer without the same resolve. `requested_at` is stamped
-// now on insert and on every replace.
+// monotonicity guarantee lives in the callers — handleSynchronize
+// resolves the PR's current head from GitHub before writing and
+// refuses to write through a failed presence read, and
+// recordPendingHead writes only over an absent row or one still
+// holding the run's own checkout SHA. A caller that passes a stale
+// SHA can still move the row backwards; do not add another producer
+// without one of those guards. `requested_at` is stamped now on
+// insert and on every replace.
 func (s *Store) UpsertPendingReview(ctx context.Context, p PendingReview) error {
 	if err := validPendingReview(p); err != nil {
 		return err
@@ -113,24 +115,6 @@ func (s *Store) GetPendingReview(ctx context.Context, owner, repo string, prNumb
 		p.RequestedAt = requestedAt.Time
 	}
 	return p, nil
-}
-
-// DeletePendingReviewByPR removes the PR's pending row without a SHA
-// compare. Use it only when the caller has just resolved the PR's
-// CURRENT head and submitted a review of it: at that point any pending
-// row is older or equal, and leaving it behind would dispatch a
-// superseded review later.
-func (s *Store) DeletePendingReviewByPR(ctx context.Context, owner, repo string, prNumber int) error {
-	if owner == "" || repo == "" || prNumber <= 0 {
-		return ErrEmptyPendingReviewKey
-	}
-	if _, err := s.db.ExecContext(ctx, `
-		DELETE FROM pr_pending_reviews
-		WHERE owner = $1 AND repo = $2 AND pr_number = $3
-	`, owner, repo, prNumber); err != nil {
-		return fmt.Errorf("store: delete pending review by PR: %w", err)
-	}
-	return nil
 }
 
 // DeletePendingReview removes the PR's pending head ONLY when it still

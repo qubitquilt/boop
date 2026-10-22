@@ -346,8 +346,10 @@ already superseded records the current head, so the row cannot move
 backwards. If the read fails and a row already exists, the existing
 head is kept; a failed presence read returns 500 so the delivery
 retries rather than writing a stale SHA through it. When the head is
-resolved and an immediate review is submitted, any pending row for the
-PR is cleared; when the head is unresolved, only the exact SHA is
+resolved and an immediate review is submitted, the row that existed
+before the head read and the submitted SHA are cleared; a row a
+concurrent delivery wrote inside that submit window may hold a newer
+head and survives. When the head is unresolved, only the exact SHA is
 cleared. The row is one per PR, so a burst of pushes collapses to the
 last SHA.
 
@@ -356,14 +358,17 @@ reaches a terminal state, from `RecordStatus` or the K8s reconciler.
 The runner also reports the PR's head at the end of its run as
 `latest_head_sha` on the terminal status POST; the receiver folds that
 into the same pending row, so a missed webhook or a push that landed
-after the receiver's active check is still reviewed. The head-guarded
-delete and the per-SHA Job-name check make the dispatch idempotent: a
-newer push replaces the row, an @BoopPr request for the same SHA is not
-duplicated, and a redelivered terminal status does not dispatch again.
+after the receiver's active check is still reviewed. That signal only
+writes over an absent row or one still holding the run's own checkout
+SHA — a row a push wrote after the runner's head read may hold a newer
+observation, and overwriting it would move the row backwards. The
+head-guarded delete and the per-SHA Job-name check make the dispatch
+idempotent: a newer push replaces the row, an @BoopPr request for the
+same SHA is not duplicated, and a redelivered terminal status does not
+dispatch again. The reconciler defers while a newer review for the PR
+is in flight; that run's own terminal transition owns the dispatch.
 The delivery-ID dedup is untouched — the follow-up is a new Job, not a
 replay.
-
-## Re-delivery from GitHub
 
 ## Re-delivery from GitHub
 

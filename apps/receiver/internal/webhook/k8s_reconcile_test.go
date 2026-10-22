@@ -643,3 +643,68 @@ func TestReconcileJobsOnce_NoTenantRepoSkipsRelease(t *testing.T) {
 		t.Errorf("holder = %v, want %s (Lease must remain held when no tenant_repo row exists)", got.Spec.HolderIdentity, holder)
 	}
 }
+
+func TestBOOP303_ReconcilerDefersPendingDispatchWhileAReviewIsInFlight(t *testing.T) {
+	// A terminal Job stays in the namespace for its TTL and is
+	// re-processed on every tick. While a newer review for the same PR
+	// is in flight, the tick must not submit the pending head: the
+	// newer run's own terminal transition owns the dispatch, and
+	// without the per-repo Lease the duplicate follow-up would really
+	// start.
+	runningSHA := "ccccccc666666666666666666666666666666666"
+	h := coalesceHandler(t,
+		succeededReviewJob("acme", "boop", 7, coalesceOldSHA),
+		activeReviewJob("acme", "boop", 7, runningSHA),
+	)
+	seedCoalesceRun(t, h)
+	ctx := context.Background()
+
+	h.reconcileJobsOnce(ctx)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 2 {
+		t.Fatalf("jobs = %d, want 2 (the tick must not dispatch a follow-up)", len(jobs.Items))
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("the deferred pending head must survive the tick: %v", err)
+	}
+	if pending.HeadSHA != coalesceNewSHA {
+		t.Errorf("pending head = %q, want %q", pending.HeadSHA, coalesceNewSHA)
+	}
+}
+
+func TestBOOP303_ReconcilerDispatchesWhenNoReviewIsInFlight(t *testing.T) {
+	// The backstop: the runner died before its status POST, so the
+	// reconciler's tick is the only terminal transition. With no newer
+	// review in flight it must still submit the pending head.
+	h := coalesceHandler(t, succeededReviewJob("acme", "boop", 7, coalesceOldSHA))
+	seedCoalesceRun(t, h)
+	ctx := context.Background()
+
+	h.reconcileJobsOnce(ctx)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+	if len(jobs.Items) != 2 {
+		t.Fatalf("jobs = %d, want 2 (the terminal Job + one follow-up)", len(jobs.Items))
+	}
+	found := false
+	for _, j := range jobs.Items {
+		if j.Name == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no follow-up Job for %q among %+v", want, jobs.Items)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Errorf("the dispatched head must clear the row")
+	}
+}

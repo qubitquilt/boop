@@ -33,6 +33,12 @@ func activeReviewJob(owner, repo string, number int, sha string) *batchv1.Job {
 				"pr-number": "7",
 				"sha":       sha,
 			},
+			// The jobbuilder always stamps these; reviewPRKey reads
+			// them. The label selector + name prefix below never did.
+			Annotations: map[string]string{
+				"boop/owner": owner,
+				"boop/repo":  repo,
+			},
 		},
 		Status: batchv1.JobStatus{Active: 1},
 	}
@@ -496,5 +502,113 @@ func TestBOOP303_SubmittedReviewClearsAnOlderPendingHead(t *testing.T) {
 	}
 	if n := jobsCreated(t, h); n != 1 {
 		t.Errorf("jobs = %d, want 1", n)
+	}
+}
+
+func TestBOOP303_PendingHeadWrittenDuringTheSubmitWindowSurvives(t *testing.T) {
+	// A concurrent delivery can land between the head read and the
+	// clear: its push is newer than the one being submitted, and the
+	// clear must leave its row alone. Deleting by PR here is what
+	// erases a push the just-started run was meant to cover.
+	windowSHA := "eeeeeee555555555555555555555555555555555"
+	h, rt := coalesceHandlerWithRecorder(t, coalesceNewSHA, false)
+	seedCoalesceTenant(t, h)
+	// The simulated concurrent delivery writes its row while the head
+	// read is served — inside the submit window.
+	inner := rt.handler
+	rt.handler = func(req *http.Request) (*http.Response, error) {
+		resp, err := inner(req)
+		if err == nil && strings.HasSuffix(req.URL.Path, "/pulls/7") {
+			if werr := h.store.UpsertPendingReview(context.Background(), store.PendingReview{
+				TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+				HeadSHA: windowSHA, BaseRef: "main", InstallationID: 12345,
+			}); werr != nil {
+				t.Errorf("window write: %v", werr)
+			}
+		}
+		return resp, err
+	}
+	ctx := context.Background()
+	w := httptest.NewRecorder()
+	h.handlePullRequest(ctx, w, "delivery-303-window", 12345, "acme",
+		[]byte(synchronizeBody(t, "alice")))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	if n := jobsCreated(t, h); n != 1 {
+		t.Errorf("jobs = %d, want 1", n)
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("the submit window must not erase a row written inside it: %v", err)
+	}
+	if pending.HeadSHA != windowSHA {
+		t.Errorf("pending head = %q, want the window write %q", pending.HeadSHA, windowSHA)
+	}
+}
+
+func TestBOOP303_RunnerSignalKeepsANewerPendingHead(t *testing.T) {
+	// A push whose delivery lands between the runner's end-of-run head
+	// read and its status POST writes its own pending row. The runner's
+	// older observation must not replace it: the head-guarded delete
+	// would then drop that push before it is reviewed. The follow-up
+	// dispatches the pushed head, not the runner's signal.
+	postReadSHA := "ccccccc666666666666666666666666666666666"
+	h := coalesceHandler(t)
+	run := seedCoalesceRun(t, h)
+	ctx := context.Background()
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		HeadSHA: postReadSHA, BaseRef: "main", InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	rec := postTerminalStatusBody(t, h, run.ID,
+		`{"stage":"done","latest_head_sha":"`+coalesceNewSHA+`"}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	want := store.BuildJobName("acme", "boop", 7, postReadSHA)
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want exactly 1 follow-up", len(jobs.Items))
+	}
+	if jobs.Items[0].Name != want {
+		t.Errorf("follow-up job = %q, want the pushed head %q", jobs.Items[0].Name, want)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Errorf("the dispatched head must clear the row")
+	}
+}
+
+func TestBOOP303_RunnerSignalReplacesACheckoutSHARow(t *testing.T) {
+	// A row still holding the run's own checkout SHA is a leftover
+	// marker, not a newer push; the runner's end-of-run observation is
+	// newer than both and must replace it. Pins the allowed branch of
+	// the recordPendingHead guard.
+	h := coalesceHandler(t)
+	run := seedCoalesceRun(t, h)
+	ctx := context.Background()
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		HeadSHA: run.CommitSHA, BaseRef: "main", InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	rec := postTerminalStatusBody(t, h, run.ID,
+		`{"stage":"done","latest_head_sha":"`+coalesceNewSHA+`"}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+	if len(jobs.Items) != 1 || jobs.Items[0].Name != want {
+		t.Errorf("jobs = %+v, want one follow-up for %q", jobs.Items, want)
 	}
 }

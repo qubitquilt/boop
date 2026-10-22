@@ -96,12 +96,20 @@ type PriorFindingTransition struct {
 // pr_findings state transitions for the rows that are NEW in
 // this batch.
 //
-// The new-rows-only gate is the idempotency mechanism: a retried
-// POST re-inserts nothing, so it re-transitions nothing — and a
-// batch that fails mid-way rolls both halves back, so the
-// runner's retry re-applies the whole thing. Out-of-order
-// deliveries cannot re-open a finding a newer run resolved,
-// because the stale batch's rows already exist by then.
+// The claim gate is the idempotency mechanism: only a finding whose
+// classification row this transaction actually inserted (INSERT ...
+// ON CONFLICT DO NOTHING RETURNING) drives its state transition. A
+// retried POST re-inserts nothing, so it re-transitions nothing; two
+// concurrent POSTs of the same run conflict on the (run_id,
+// finding_id) key, so exactly one of them claims each finding; and a
+// finding repeated inside one payload is claimed — and therefore
+// transitioned — once. Both counter paths need that
+// once-per-(run, finding) bar: a still-open verdict leaves no
+// row-state mark of its own, so without the claim a repeat would bump
+// ignored_count twice. A batch that fails mid-way rolls both halves
+// back, so the runner's retry re-applies the whole thing.
+// Out-of-order deliveries cannot re-open a finding a newer run
+// resolved, because the stale batch's rows already exist by then.
 //
 // The transition keeps a stricter bar than the retrospective
 // signal: only a `fixed` verdict resolves (stamping
@@ -138,36 +146,42 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 	}
 	defer tx.Rollback()
 
-	// Idempotency probe: which of this batch's rows already
-	// landed? Only the newcomers drive state transitions.
-	existing := make(map[string]bool, len(rows))
-	if len(transitions) > 0 {
-		cb := newCondBuilder()
-		cb.add("run_id = ?", runID)
-		phs := make([]string, 0, len(rows))
-		for _, r := range rows {
-			phs = append(phs, cb.nextPlaceholder())
-			cb.arg(r.FindingID)
+	// The claim: insert the batch's classification rows first and keep
+	// the findings this transaction actually inserted (ON CONFLICT
+	// DO NOTHING RETURNING). Only a claimed finding drives its state
+	// transition below — see the function comment for why the gate is
+	// an insert, not a probe.
+	claimed := make(map[string]bool, len(rows))
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO prior_findings (run_id, finding_id, status, rationale)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT(run_id, finding_id) DO NOTHING
+		RETURNING finding_id
+	`)
+	if err != nil {
+		return fmt.Errorf("store: prepare prior_findings: %w", err)
+	}
+	defer stmt.Close()
+	for _, r := range rows {
+		if r.FindingID == "" {
+			return fmt.Errorf("store: insert prior_finding: empty finding_id")
 		}
-		probe, err := tx.QueryContext(ctx,
-			`SELECT finding_id FROM prior_findings WHERE `+cb.where()+` AND finding_id IN (`+strings.Join(phs, ",")+`)`,
-			cb.argsSnapshot()...)
-		if err != nil {
-			return fmt.Errorf("store: prior findings idempotency probe: %w", err)
+		if !ValidPriorStatus(r.Status) {
+			// Dropped, not coerced — see ValidPriorStatus.
+			continue
 		}
-		for probe.Next() {
-			var fid string
-			if err := probe.Scan(&fid); err != nil {
-				_ = probe.Close()
-				return fmt.Errorf("store: prior findings idempotency scan: %w", err)
-			}
-			existing[fid] = true
+		var inserted string
+		switch err := stmt.QueryRowContext(ctx,
+			runID, r.FindingID, r.Status, nullStringPtr(r.Rationale),
+		).Scan(&inserted); {
+		case err == nil:
+			claimed[r.FindingID] = true
+		case errors.Is(err, sql.ErrNoRows):
+			// Already landed: not claimed, so its transition is
+			// skipped too.
+		default:
+			return fmt.Errorf("store: insert prior_finding %s/%s: %w", runID, r.FindingID, err)
 		}
-		if err := probe.Err(); err != nil {
-			_ = probe.Close()
-			return fmt.Errorf("store: prior findings idempotency rows: %w", err)
-		}
-		_ = probe.Close()
 	}
 
 	// The transitions' tenant scope comes from the run row: the
@@ -181,10 +195,15 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 		).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
 			return fmt.Errorf("store: prior findings run scope: %w", err)
 		}
+		// The claim is per (run, finding) row, but a payload can carry
+		// the same finding twice; each entry would pass the claim check
+		// and bump its counter. One verdict per finding per batch.
+		handled := make(map[string]bool, len(transitions))
 		for _, tr := range transitions {
-			if existing[tr.FindingID] || tr.Fingerprint == "" {
+			if !claimed[tr.FindingID] || tr.Fingerprint == "" || handled[tr.FindingID] {
 				continue
 			}
+			handled[tr.FindingID] = true
 			switch tr.Status {
 			case PriorStatusFixed:
 				if _, err := tx.ExecContext(ctx, `
@@ -207,6 +226,10 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 						-- BOOP-318: every still-open verdict is an ignore,
 						-- but resolve_attempts keeps its old meaning: one
 						-- bump per real state transition, not per report.
+						-- The verdict-per-report side is deduped by the
+						-- claim gate above: one bump per (run, finding),
+						-- so a redelivered or duplicated batch cannot
+						-- push a lens past the floor early.
 						resolve_attempts = resolve_attempts +
 							CASE WHEN state <> 'open' THEN 1 ELSE 0 END,
 						ignored_count = ignored_count + 1
@@ -223,29 +246,6 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 		}
 	}
 
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO prior_findings (run_id, finding_id, status, rationale)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT(run_id, finding_id) DO NOTHING
-	`)
-	if err != nil {
-		return fmt.Errorf("store: prepare prior_findings: %w", err)
-	}
-	defer stmt.Close()
-	for _, r := range rows {
-		if r.FindingID == "" {
-			return fmt.Errorf("store: insert prior_finding: empty finding_id")
-		}
-		if !ValidPriorStatus(r.Status) {
-			// Dropped, not coerced — see ValidPriorStatus.
-			continue
-		}
-		if _, err := stmt.ExecContext(ctx,
-			runID, r.FindingID, r.Status, nullStringPtr(r.Rationale),
-		); err != nil {
-			return fmt.Errorf("store: insert prior_finding %s/%s: %w", runID, r.FindingID, err)
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit prior_findings: %w", err)
 	}

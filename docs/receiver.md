@@ -313,13 +313,18 @@ active Job submits a normal review; with an active Job it records the
 new head and acks `accepted` (`coalesced`) instead of starting a second
 Job. The runner's terminal status can add the same signal through
 `latest_head_sha`, so a missed webhook or a push after the receiver's
-active check is still covered.
+active check is still covered; the signal writes only over an absent
+row or one still holding the run's own checkout SHA, so it cannot move
+the row backwards over a push recorded after the runner's head read.
 
 The terminal path — `RecordStatus` and the K8s reconciler — calls
 `dispatchPendingReview` once per tick. It is idempotent: it skips when
 the pending SHA is the run's own head, when a Job for that SHA is
 already active or succeeded, and its delete is guarded on the SHA it
-read so a newer push survives. A refused policy (allowlist, tenant
+read so a newer push survives. The reconciler also defers the dispatch
+while a newer review for the same PR is in flight — that run's own
+terminal transition owns it, so the one-follow-up contract does not
+rest on the per-repo Lease alone. A refused policy (allowlist, tenant
 mismatch) drops the row with a warning; a rate-limited submit keeps it
 for a later tick. Delivery-ID dedup is untouched — the follow-up is a
 new Job, not a replay.

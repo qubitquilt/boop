@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -269,5 +270,215 @@ func TestBOOP318_FingerprintPathNeverRescindsHardCategory(t *testing.T) {
 	}
 	if !got.HardCategory {
 		t.Fatalf("the fingerprint conflict path rescinded hard_category")
+	}
+}
+
+func TestBOOP318_HardCategoryBackfillMatchesTheGoPredicate(t *testing.T) {
+	// migrateV47's backfill and IsHardFindingCategory are two spellings
+	// of one gate: the SQL one classifies rows that predate the
+	// counters, the Go one classifies every upsert since. A fixture
+	// table runs the migration's actual statement and compares each
+	// row with the Go verdict. The boundary traps are where a
+	// boundary-less substring match drifts from the Go word-boundary
+	// regex: `insecurity` and `cybersecurity` must not match
+	// `security`, and `secrets` must not match `secret`.
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedBOOP318Run(t, s, "boop-acme-boop-7-backfill", "acme")
+
+	type fixture struct {
+		lens, severity, headline, rationale string
+	}
+	cases := []fixture{
+		// Every Go alternative, split across headline and rationale.
+		{"naming-clarity", "optional", "hardcoded security token", ""},
+		{"naming-clarity", "optional", "", "a vulnerability in the parser"},
+		{"naming-clarity", "optional", "a SQL injection vector", ""},
+		{"naming-clarity", "optional", "cross-site scripting (xss)", ""},
+		{"naming-clarity", "optional", "missing CSRF token", ""},
+		{"naming-clarity", "optional", "", "an SSRF in the fetcher"},
+		{"naming-clarity", "optional", "hardcoded credential", ""},
+		{"naming-clarity", "optional", "a memory leak in the cache", ""},
+		{"naming-clarity", "optional", "use-after-free on close", ""},
+		{"naming-clarity", "optional", "double free of the buffer", ""},
+		{"naming-clarity", "optional", "nil pointer dereference", ""},
+		{"naming-clarity", "optional", "", "a null pointer unwrap"},
+		{"naming-clarity", "optional", "an NPE on empty input", ""},
+		{"naming-clarity", "optional", "panic on malformed row", ""},
+		{"naming-clarity", "optional", "this loses data", "silent data loss"},
+		{"naming-clarity", "optional", "a race condition on shutdown", ""},
+		// Boundary traps: substring hits that must stay soft.
+		{"naming-clarity", "optional", "insecurity about the API shape", ""},
+		{"naming-clarity", "optional", "cybersecurity posture", ""},
+		{"naming-clarity", "optional", "the secrets live in CI vars", ""},
+		{"naming-clarity", "optional", "credentials expired", ""},
+		{"naming-clarity", "optional", "a memory leaky abstraction", ""},
+		{"naming-clarity", "optional", "dataloss without a space", ""},
+		// `panic` as a standalone word must match.
+		{"naming-clarity", "optional", "the panic button UI", ""},
+		// Non-text gates.
+		{"security", "optional", "x", ""},
+		{"unhandled-failures", "optional", "x", ""},
+		{"naming-clarity", "blocking", "x", ""},
+		{"naming-clarity", "optional", "rename variable", "the name hides the unit"},
+	}
+
+	for i, c := range cases {
+		if _, err := s.UpsertPRFinding(ctx, PRFinding{
+			TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+			Fingerprint: PRFindingFingerprint(c.lens, "f.ts", int64(i+1), fmt.Sprintf("fixture %d", i)),
+			Lens:        c.lens, Severity: c.severity,
+			Path: "f.ts", Line: int64(i + 1),
+			Headline: c.headline, Rationale: c.rationale,
+		}); err != nil {
+			t.Fatalf("seed fixture %d: %v", i, err)
+		}
+	}
+	// UpsertPRFinding stamps hard_category through the Go predicate
+	// already; reset the column so the backfill's WHERE clause sees the
+	// raw state and the SQL predicate alone decides.
+	if _, err := s.db.ExecContext(ctx, `UPDATE pr_findings SET hard_category = false WHERE owner = 'acme'`); err != nil {
+		t.Fatalf("reset hard_category: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, hardCategoryBackfillSQL); err != nil {
+		t.Fatalf("run backfill: %v", err)
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT lens, severity, headline, rationale, hard_category
+		FROM pr_findings WHERE owner = 'acme'
+	`)
+	if err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	defer rows.Close()
+	matched := 0
+	for rows.Next() {
+		var c fixture
+		var hard bool
+		if err := rows.Scan(&c.lens, &c.severity, &c.headline, &c.rationale, &hard); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		want := IsHardFindingCategory(c.lens, c.severity, c.headline, c.rationale)
+		if hard != want {
+			t.Errorf("backfill(%q,%q,%q,%q) = %v, Go predicate says %v",
+				c.lens, c.severity, c.headline, c.rationale, hard, want)
+		}
+		if hard {
+			matched++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if matched == 0 {
+		t.Fatalf("the backfill matched nothing; the fixture table is broken")
+	}
+}
+
+func TestBOOP318_RedeliveryCountsEachVerdictOnce(t *testing.T) {
+	// A retried POST of the same batch must not double-count on either
+	// path, while a DIFFERENT run's still-open verdict is a new verdict
+	// and must count: three separate re-reviews are the suppression
+	// floor (SuppressionIgnoredFloor).
+	s := newTestStore(t)
+	ctx := context.Background()
+	run := seedBOOP318Run(t, s, "boop-acme-boop-7-aaaaaaa", "acme")
+
+	row, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: PRFindingFingerprint("naming-clarity", "a.ts", 4, "name it"),
+		Lens:        "naming-clarity", Severity: "optional",
+		Path: "a.ts", Line: 4, Headline: "name it", Rationale: "the name hides the unit",
+	})
+	if err != nil {
+		t.Fatalf("seed finding: %v", err)
+	}
+	fp := row.Fingerprint
+	fixedBatch := func() error {
+		return s.RecordPriorFindingsWithTransitions(ctx, run.ID,
+			[]PriorFinding{{RunID: run.ID, FindingID: "F1", Status: PriorStatusFixed}},
+			[]PriorFindingTransition{{FindingID: "F1", Fingerprint: fp, Status: PriorStatusFixed}})
+	}
+	stillOpenBatch := func(runID string) error {
+		return s.RecordPriorFindingsWithTransitions(ctx, runID,
+			[]PriorFinding{{RunID: runID, FindingID: "F2", Status: PriorStatusStillOpen}},
+			[]PriorFindingTransition{{FindingID: "F2", Fingerprint: fp, Status: PriorStatusStillOpen}})
+	}
+	counts := func() (addressed, ignored int64) {
+		t.Helper()
+		got, err := s.GetPRFinding(ctx, "acme", "acme", "boop", 7, fp)
+		if err != nil {
+			t.Fatalf("get finding: %v", err)
+		}
+		return got.AddressedCount, got.IgnoredCount
+	}
+
+	if err := fixedBatch(); err != nil {
+		t.Fatalf("record fixed: %v", err)
+	}
+	if err := fixedBatch(); err != nil {
+		t.Fatalf("redeliver fixed: %v", err)
+	}
+	if addressed, ignored := counts(); addressed != 1 || ignored != 0 {
+		t.Errorf("after a redelivered fixed: addressed=%d ignored=%d, want 1/0", addressed, ignored)
+	}
+
+	if err := stillOpenBatch(run.ID); err != nil {
+		t.Fatalf("record still-open: %v", err)
+	}
+	if err := stillOpenBatch(run.ID); err != nil {
+		t.Fatalf("redeliver still-open: %v", err)
+	}
+	if addressed, ignored := counts(); addressed != 1 || ignored != 1 {
+		t.Errorf("after a redelivered still-open: addressed=%d ignored=%d, want 1/1", addressed, ignored)
+	}
+
+	// A different run's still-open verdict is a separate report.
+	run2 := seedBOOP318Run(t, s, "boop-acme-boop-7-bbbbbbb", "acme")
+	if err := stillOpenBatch(run2.ID); err != nil {
+		t.Fatalf("record still-open from run 2: %v", err)
+	}
+	if addressed, ignored := counts(); addressed != 1 || ignored != 2 {
+		t.Errorf("after run 2's still-open: addressed=%d ignored=%d, want 1/2", addressed, ignored)
+	}
+}
+
+func TestBOOP318_RepeatedFindingInsideOnePayloadCountsOnce(t *testing.T) {
+	// The same finding twice in one payload is ONE verdict. The claim
+	// gate enforces that on both paths; before it, the still-open
+	// counter had no dedupe at all.
+	s := newTestStore(t)
+	ctx := context.Background()
+	run := seedBOOP318Run(t, s, "boop-acme-boop-7-ccccccc", "acme")
+
+	row, err := s.UpsertPRFinding(ctx, PRFinding{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		Fingerprint: PRFindingFingerprint("naming-clarity", "a.ts", 4, "name it"),
+		Lens:        "naming-clarity", Severity: "optional",
+		Path: "a.ts", Line: 4, Headline: "name it", Rationale: "the name hides the unit",
+	})
+	if err != nil {
+		t.Fatalf("seed finding: %v", err)
+	}
+	fp := row.Fingerprint
+	if err := s.RecordPriorFindingsWithTransitions(ctx, run.ID,
+		[]PriorFinding{
+			{RunID: run.ID, FindingID: "F1", Status: PriorStatusStillOpen},
+			{RunID: run.ID, FindingID: "F1", Status: PriorStatusStillOpen},
+		},
+		[]PriorFindingTransition{
+			{FindingID: "F1", Fingerprint: fp, Status: PriorStatusStillOpen},
+			{FindingID: "F1", Fingerprint: fp, Status: PriorStatusStillOpen},
+		},
+	); err != nil {
+		t.Fatalf("record duplicated still-open: %v", err)
+	}
+	got, err := s.GetPRFinding(ctx, "acme", "acme", "boop", 7, fp)
+	if err != nil {
+		t.Fatalf("get finding: %v", err)
+	}
+	if got.IgnoredCount != 1 {
+		t.Errorf("ignored_count = %d, want 1 for one verdict", got.IgnoredCount)
 	}
 }

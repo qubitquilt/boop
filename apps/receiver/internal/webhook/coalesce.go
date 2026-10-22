@@ -27,6 +27,8 @@ package webhook
 // head-guarded delete means a push that supersedes the pending SHA
 // between the read and the delete survives. The per-SHA Job-name check
 // means an @BoopPr-triggered run for the same SHA is not duplicated.
+// The reconciler defers while a newer review for the PR is in flight;
+// that run's own terminal transition owns the dispatch.
 //
 // Delivery-id dedup is untouched: it keys on X-GitHub-Delivery, and the
 // follow-up is a new Job, not a replay of the same delivery.
@@ -85,6 +87,25 @@ func (h *Handler) handleSynchronize(
 	tenantID string,
 	pr prMeta,
 ) {
+	// Snapshot the pending row BEFORE the fresh head read below. A row
+	// that exists at this moment was written from an observation older
+	// than the read, so the head this delivery submits covers it and it
+	// is safe to clear after the submit. A row written after this point
+	// (a concurrent delivery inside the submit window) may hold a newer
+	// head; only the SHAs observed here and the submitted SHA get
+	// deleted, so such a row survives to be dispatched once this run
+	// exits. A failed snapshot read is unknown, not empty: no snapshot
+	// SHA joins the delete set, and the submitted SHA alone is cleared.
+	var pendingBefore store.PendingReview
+	pendingKnown := false
+	if h.store != nil && h.ghClient != nil {
+		if p, err := h.store.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && p.HeadSHA != "" {
+			pendingBefore, pendingKnown = p, true
+		} else if err != nil && !errors.Is(err, store.ErrUnknownPendingReview) {
+			h.logger.Warn("coalesce: pending-head snapshot read failed", "delivery", delivery, "err", err)
+		}
+	}
+
 	// Resolve the PR's current head before recording anything. A
 	// delivery can arrive late (GitHub retries, or two pushes race),
 	// and its payload's SHA may already be superseded. Writing the
@@ -200,18 +221,23 @@ func (h *Handler) handleSynchronize(
 		verifiedTenantID:  tenantID,
 	})
 	if accepted && h.store != nil {
-		// The head we just submitted is the PR's current head when the
-		// fresh read succeeded, so ANY pending row is older or equal and
-		// would otherwise dispatch a superseded review. When the read
-		// did not resolve, only the exact SHA is safe to clear.
-		var err error
-		if headResolved {
-			err = h.store.DeletePendingReviewByPR(ctx, pr.Owner, pr.Repo, pr.Number)
-		} else {
-			err = h.store.DeletePendingReview(ctx, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA)
+		// Delete by the SHAs this delivery knows are covered, never by
+		// PR. The submitted head was the PR's current head when the
+		// fresh read succeeded, so the pre-read snapshot row is older
+		// or equal and must not survive to dispatch a superseded
+		// review — but a row a concurrent delivery wrote inside the
+		// submit window may hold a newer head, and erasing it would
+		// lose that push (if this run died before a status POST,
+		// nothing else would re-record it). When the head did not
+		// resolve, only the exact event SHA is safe to clear.
+		shas := []string{pr.HeadSHA}
+		if headResolved && pendingKnown && pendingBefore.HeadSHA != pr.HeadSHA {
+			shas = append(shas, pendingBefore.HeadSHA)
 		}
-		if err != nil {
-			h.logger.Warn("coalesce: clear pending head", "delivery", delivery, "err", err)
+		for _, sha := range shas {
+			if err := h.store.DeletePendingReview(ctx, pr.Owner, pr.Repo, pr.Number, sha); err != nil {
+				h.logger.Warn("coalesce: clear pending head", "delivery", delivery, "sha", sha, "err", err)
+			}
 		}
 	}
 }
@@ -219,6 +245,17 @@ func (h *Handler) handleSynchronize(
 // recordPendingHead folds the runner's terminal `latest_head_sha`
 // signal into the same pending row the webhook path writes. It is a
 // no-op when the head is unchanged or the signal is absent.
+//
+// The runner reads the PR's head BEFORE posting the terminal status,
+// so a push whose delivery lands inside that window writes a row with
+// a newer observation. This is the third producer UpsertPendingReview
+// warns about, and it has no fresh read of its own — so it writes only
+// when no row exists or the row still holds this run's own checkout
+// SHA. Overwriting any other head can move the row backwards, and the
+// head-guarded delete would then drop that push before it is reviewed.
+// Skipping a row written before the runner's read costs little: that
+// row's SHA is older, and the run dispatched for it records its own
+// latest_head_sha at ITS terminal transition.
 func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead string) {
 	if h.store == nil || latestHead == "" {
 		return
@@ -233,6 +270,28 @@ func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead strin
 	if latestHead == run.CommitSHA {
 		return
 	}
+	existing, err := h.store.GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
+	switch {
+	case errors.Is(err, store.ErrUnknownPendingReview):
+		// No row yet: the runner's end-of-run observation is the
+		// freshest signal anyone holds. Record it.
+	case err != nil:
+		// Unknown, not empty — the same rule handleSynchronize
+		// follows: never write through a failed presence read. A
+		// redelivered status POST or the next push re-arms the signal.
+		h.logger.Warn("coalesce: pending-head read failed", "run", runID, "err", err)
+		return
+	case existing.HeadSHA == latestHead:
+		return
+	case existing.HeadSHA != run.CommitSHA:
+		// A push delivery wrote this row, and it may hold a head newer
+		// than what the runner observed. Keep it.
+		h.logger.Info("coalesce: keeping a newer pending head over the runner signal",
+			"run", runID, "pending_sha", existing.HeadSHA, "signal_sha", latestHead)
+		return
+	}
+	// Reaching here means no row existed, or the row still held this
+	// run's checkout SHA; the runner's observation is newer than both.
 	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
 		TenantID:       run.TenantID,
 		Owner:          run.Owner,
