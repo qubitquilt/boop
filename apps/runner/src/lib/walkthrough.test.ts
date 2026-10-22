@@ -639,3 +639,48 @@ test("generateWalkthrough never falls back to all-hallucinated raw text (BOOP-32
   assert.doesNotMatch(out.walkthrough, /hallucinated/);
   assert.match(out.walkthrough, /walkthrough unavailable/);
 });
+
+test("generateWalkthrough keeps a bare-name line the changed-file set answers for", async () => {
+  // The projection rides on ctx.changedPaths. This is the leg the
+  // suite never ran: deleting the set (or an override that drops
+  // it) must put the reference checker back to dropping the line.
+  const text = [
+    "## What the PR does",
+    "",
+    "- touches `util.ts` in the helpers",
+    "- adds a config default",
+  ].join("\n");
+  const fsMissing = {
+    stat: async () => {
+      const e = new Error("ENOENT") as Error & { code?: string };
+      e.code = "ENOENT";
+      throw e;
+    },
+    readFile: async () => {
+      const e = new Error("ENOENT") as Error & { code?: string };
+      e.code = "ENOENT";
+      throw e;
+    },
+  };
+  const { fn } = recordingCallOpenRouter([{ text }]);
+  const deps = {
+    ...makeDeps(fn, { withTools: true }),
+    fs: fsMissing,
+  };
+  const kept = await generateWalkthrough(
+    { ...baseCtx, changedPaths: ["src/util.ts"] } as never,
+    deps as never,
+  );
+  assert.match(kept.walkthrough, /util\.ts/);
+  assert.match(kept.walkthrough, /adds a config default/);
+
+  // Without the set the checker is back to the worktree, which has
+  // neither file: the bare-name line goes, the rest stays.
+  const { fn: fn2 } = recordingCallOpenRouter([{ text }]);
+  const dropped = await generateWalkthrough(baseCtx as never, {
+    ...makeDeps(fn2, { withTools: true }),
+    fs: fsMissing,
+  } as never);
+  assert.doesNotMatch(dropped.walkthrough, /util\.ts/);
+  assert.match(dropped.walkthrough, /adds a config default/);
+});

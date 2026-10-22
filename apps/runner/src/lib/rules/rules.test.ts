@@ -124,14 +124,24 @@ test("loadRuleCatalog survives a missing rules directory", async () => {
   assert.deepEqual(catalog.files, []);
 });
 
-test("loadRuleCatalog without a readdir seam yields an empty catalog", async () => {
+test("loadRuleCatalog without a readdir seam yields an empty catalog and logs why", async () => {
+  // An unwired readdir must not fail the layer, but it must not be
+  // silent either: a silent empty catalog reads downstream as "no
+  // rule files exist" while the mount holds them.
+  const logs: Array<{ stage: string; msg: string }> = [];
   const catalog = await loadRuleCatalog(
     {
       readFile: async () => RULE_FILE,
     },
     "/config/skills/boop/rules",
+    (stage, msg) => logs.push({ stage, msg }),
   );
   assert.deepEqual(catalog.files, []);
+  assert.deepEqual(
+    logs,
+    [{ stage: "rules", msg: "no readdir in the fs seam; the rule layer is inert" }],
+    "the missing-readdir dropout must be diagnosable, not silent",
+  );
 });
 
 const CATALOG: RuleCatalog = {

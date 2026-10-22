@@ -1491,6 +1491,13 @@ only when `BOOP_VALIDATE_ENABLED=0`):
    against the checkout and drops the lines that cite a path which
    does not resolve (BOOP-327). The check is fail-open: an error keeps
    the original text.
+   A pointer to a file the PR does not change is a hallucination; a
+   pointer to a file the PR _does_ change, written as a bare
+   filename, is an abbreviation. The check knows the PR's changed
+   file set, so a bare name exactly one changed file carries
+   resolves to that file and its line survives. Without that, the
+   2026-10-21 local run of higharc/product#25586 lost 4 of its 14
+   changed files' walkthrough coverage to bare-name references.
 2. **Expert dispatch** — `lib/experts.ts:buildExpertPrompt`.
    Each expert is one LLM call. The system prompt is the
    skill's markdown (`review/<name>.md`, prepended by the shared
@@ -1713,7 +1720,24 @@ The loop's stop conditions:
 - Drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0,
   strict).
 - Two consecutive iterations return the same drift count (no
-  improvement plateau).
+  improvement plateau) — or ONE, when the draft is in the
+  small-drift band (≤ 2 violations). The band is read from the
+  draft on every iteration, not decided once from the initial
+  drift: a loop that starts at 9 violations and reaches 1 is in
+  exactly the situation the one-iteration rule was measured on
+  (the canon#5 run burned both small-drift iterations on a
+  one-violation draft, drift untouched), and continuing there only
+  buys timeouts. A later draft can also REGRESS past a best that
+  already sits inside the band, which is why the band reads the
+  best draft and not the latest one. On 2026-10-21 a local run of
+  higharc/product#25586 dropped 9 → 1 on the first iteration, then
+  sat at 1 for two more — both of them 60 s polisher timeouts,
+  two minutes and 4 MB of stream for zero improvement. A timeout
+  produces no draft, so it counts toward the consecutive-failure
+  stop but never toward the plateau: that timeline ends at
+  iteration 3 by the failure stop, not by the band rule. The band
+  rule shortens the loop when the iteration at depth 1 returns a
+  real draft — one no-improvement iteration there ends it.
 - Two consecutive iterations fail (SDK abort, timeout, parse
   error — the consecutive-failure stop). One failure still
   retries, so a single transient OpenRouter blip never shortens
@@ -2200,7 +2224,7 @@ what it printed. The excerpt never reaches a prompt — it lives in
 
 **The fix instruction (BOOP-321).** The structured remediation block
 is the auto-fixer's task: it reads the summary, the class, the steps
-and the pointers instead of re-deriving the fix from the finding's
+and the hints instead of re-deriving the fix from the finding's
 prose. A finding with no instruction falls back to the prose, because
 without it the fixer would have nothing to act on. The format is
 pinned by `apps/runner/src/lib/autofix.test.ts`.

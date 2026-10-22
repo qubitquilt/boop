@@ -123,23 +123,83 @@ export type VerifiedWalkthrough = {
 };
 
 /**
+ * changedBasenameIndex maps a bare filename to the repo-relative
+ * paths that carry it.
+ *
+ * A walkthrough cites `OptionSummary.module.scss` far more often
+ * than the full `lib/components/showroom2/checkout/optionSummary/
+ * OptionSummary.module.scss`. The bare name does not resolve at
+ * the repo root, so the checker called it missing and dropped the
+ * line — losing the model's analysis of a file the PR really does
+ * change. On 2026-10-21 that cost 4 of the PR's 14 changed files
+ * their walkthrough coverage.
+ *
+ * The index is the PR's own changed-file set: a bare name that
+ * exactly one changed file carries resolves to that file. A name
+ * several changed files share stays unresolved — the reference is
+ * genuinely ambiguous, and the checker's usual verdict applies.
+ */
+function changedBasenameIndex(changedPaths: readonly string[] | undefined): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  if (!changedPaths || changedPaths.length === 0) return index;
+  for (const p of changedPaths) {
+    if (typeof p !== "string" || !p.includes("/")) continue;
+    const base = p.slice(p.lastIndexOf("/") + 1);
+    if (!base) continue;
+    const bucket = index.get(base);
+    if (bucket) bucket.push(p);
+    else index.set(base, [p]);
+  }
+  return index;
+}
+
+/**
+ * The changed-file set answers "is this a changed file", not "can I
+ * read it". A reference that names a changed file exactly — bare or
+ * full path — is real, even when the worktree no longer has it: a
+ * removal-shaped PR's walkthrough cites the files it removes, and
+ * the file those cite existed in the PR.
+ */
+function changedExactIndex(changedPaths: readonly string[] | undefined): Set<string> {
+  return new Set(changedPaths ?? []);
+}
+
+/**
  * verifyWalkthroughReferences drops every line that cites a path which
  * does not exist in the checkout. Never throws; on an unexpected error
  * the original text is returned.
+ *
+ * `opts.changedPaths` is the PR's changed-file set — the same set
+ * `ctx.changedPaths` carries. A bare filename that exactly one of
+ * those files carries resolves to it — the model abbreviated the
+ * path, and the file is real. `opts.log`, when given, receives one
+ * line per dropped reference.
  */
 export async function verifyWalkthroughReferences(
   walkthrough: string,
   repoDir: string | null | undefined,
   fs: (Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>) | null | undefined,
-  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+  opts?: {
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+    changedPaths?: readonly string[];
+  },
 ): Promise<VerifiedWalkthrough> {
   const original: VerifiedWalkthrough = { walkthrough, invalid: [] };
   if (!walkthrough || !repoDir || !fs) return original;
+  const { log, changedPaths } = opts ?? {};
   try {
     const candidates = extractReferenceCandidates(walkthrough);
     if (candidates.length === 0) return original;
+    const changedBasenames = changedBasenameIndex(changedPaths);
+    const changedExact = changedExactIndex(changedPaths);
     const invalid: string[] = [];
     for (const rel of candidates) {
+      // A reference that names a changed file exactly is that
+      // file, abbreviated or not. It is not missing.
+      if (changedExact.has(rel)) continue;
+      // A bare filename that exactly one changed file carries is
+      // that file, abbreviated. It is not missing.
+      if (!rel.includes("/") && changedBasenames.get(rel)?.length === 1) continue;
       if ((await pathState(fs, repoDir, rel, log)) === "missing") invalid.push(rel);
     }
     if (invalid.length === 0) return original;
