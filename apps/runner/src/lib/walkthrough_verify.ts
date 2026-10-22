@@ -139,10 +139,10 @@ export type VerifiedWalkthrough = {
  * several changed files share stays unresolved — the reference is
  * genuinely ambiguous, and the checker's usual verdict applies.
  */
-function knownBasenameIndex(knownPaths: readonly string[] | undefined): Map<string, string[]> {
+function changedBasenameIndex(changedPaths: readonly string[] | undefined): Map<string, string[]> {
   const index = new Map<string, string[]>();
-  if (!knownPaths || knownPaths.length === 0) return index;
-  for (const p of knownPaths) {
+  if (!changedPaths || changedPaths.length === 0) return index;
+  for (const p of changedPaths) {
     if (typeof p !== "string" || !p.includes("/")) continue;
     const base = p.slice(p.lastIndexOf("/") + 1);
     if (!base) continue;
@@ -160,8 +160,8 @@ function knownBasenameIndex(knownPaths: readonly string[] | undefined): Map<stri
  * removal-shaped PR's walkthrough cites the files it removes, and
  * the file those cite existed in the PR.
  */
-function knownExactIndex(knownPaths: readonly string[] | undefined): Set<string> {
-  return new Set(knownPaths ?? []);
+function changedExactIndex(changedPaths: readonly string[] | undefined): Set<string> {
+  return new Set(changedPaths ?? []);
 }
 
 /**
@@ -169,7 +169,8 @@ function knownExactIndex(knownPaths: readonly string[] | undefined): Set<string>
  * does not exist in the checkout. Never throws; on an unexpected error
  * the original text is returned.
  *
- * `knownPaths` is the PR's changed-file set. A bare filename that
+ * `changedPaths` is the PR's changed-file set — the same set
+ * `ctx.changedPaths` carries. A bare filename that
  * exactly one of those files carries resolves to it — the model
  * abbreviated the path, and the file is real.
  */
@@ -178,23 +179,23 @@ export async function verifyWalkthroughReferences(
   repoDir: string | null | undefined,
   fs: (Pick<FsLike, "readFile"> & Partial<Pick<FsLike, "stat">>) | null | undefined,
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
-  knownPaths?: readonly string[],
+  changedPaths?: readonly string[],
 ): Promise<VerifiedWalkthrough> {
   const original: VerifiedWalkthrough = { walkthrough, invalid: [] };
   if (!walkthrough || !repoDir || !fs) return original;
   try {
     const candidates = extractReferenceCandidates(walkthrough);
     if (candidates.length === 0) return original;
-    const known = knownBasenameIndex(knownPaths);
-    const knownExact = knownExactIndex(knownPaths);
+    const changedBasenames = changedBasenameIndex(changedPaths);
+    const changedExact = changedExactIndex(changedPaths);
     const invalid: string[] = [];
     for (const rel of candidates) {
       // A reference that names a changed file exactly is that
       // file, abbreviated or not. It is not missing.
-      if (knownExact.has(rel)) continue;
+      if (changedExact.has(rel)) continue;
       // A bare filename that exactly one changed file carries is
       // that file, abbreviated. It is not missing.
-      if (!rel.includes("/") && known.get(rel)?.length === 1) continue;
+      if (!rel.includes("/") && changedBasenames.get(rel)?.length === 1) continue;
       if ((await pathState(fs, repoDir, rel, log)) === "missing") invalid.push(rel);
     }
     if (invalid.length === 0) return original;

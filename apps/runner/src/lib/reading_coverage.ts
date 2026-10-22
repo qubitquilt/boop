@@ -15,6 +15,12 @@
 // deliberately best-effort. The nudge is honest about what it knows:
 // it names the reviewed paths no tool touched.
 //
+// Two consumers read this one tracker. The nudge is the narrate-stage
+// consumer. The obligations pass (BOOP-319) is the other: its trust
+// rule discards a verifier verdict whose call never opened both ends
+// of the reliance (`hasOpenedPath`). One fact — which paths the tools
+// opened — serves both, and neither consumer owns the module.
+//
 // Two invariants:
 //   1. Generated files are exempt. The selector already drops most of
 //      them; a repo that re-admits one through an include rule still

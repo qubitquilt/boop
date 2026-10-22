@@ -1440,7 +1440,7 @@ export type FixInstruction = {
   kind: FixKind;
   /** The steps, in order. */
   steps: string[];
-  /** Optional pointers: file paths, symbol names, test names. */
+  /** Optional hints: file paths, symbol names, test names. */
   hints: string[];
 };
 

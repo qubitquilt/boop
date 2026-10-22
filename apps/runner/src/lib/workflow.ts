@@ -2811,16 +2811,21 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
   return { ok: true };
 }
 
-async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  // BOOP-322: ONE marker pair for the whole prompt.
-  //
-  // The three untrusted blocks — the repository conventions, the CI
-  // artifact, and the PR narrative — are rendered together, with a
-  // pair chosen against every body they carry. A pair each block
-  // picked for itself would let one block's body carry another
-  // block's marker, and the model would have two open markers in one
-  // prompt to pair up. This stage is the last one before any prompt
-  // carries all three, so it is where the framing is settled.
+/**
+ * renderSharedUntrustedBlocks renders the walkthrough stage's three
+ * untrusted blocks against ONE delimiter pair.
+ *
+ * BOOP-322: one marker pair for the whole prompt. The repository
+ * context, the CI artifact, and the PR narrative travel in the same
+ * prompt, so the pair is chosen against every body they carry — a
+ * pair each block picked for itself would let one block's body carry
+ * another block's marker, and the model would have two open markers
+ * in one prompt to pair up. The render lives in one helper so the
+ * next change here — a field rename in one of the three sources, a
+ * fourth block joining the prompt — lands here, not in the
+ * sub-stage's orchestration.
+ */
+function renderSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   const promptDelimiters = untrustedDelimiters(
     [
       state.repoContext?.agentsMd ?? "",
@@ -2832,6 +2837,13 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   ctx.repoContextBlock = renderRepoContextBlock(state.repoContext, promptDelimiters);
   ctx.ciArtifactBlock = renderCiArtifactBlock(state.ciArtifact, promptDelimiters);
   ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative, promptDelimiters);
+}
+
+async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-322: the three untrusted blocks share one marker pair,
+  // chosen against every body they carry. The render and its reason
+  // live in renderSharedUntrustedBlocks above.
+  renderSharedUntrustedBlocks(ctx, state);
   const gen = overrides.generateWalkthrough || defaultGenerateWalkthrough;
   // BOOP-65: the walkthrough's SDK call streams to
   // streams/<runId>/walkthrough/ when the run has an artifact
@@ -2850,24 +2862,24 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   // the same set the code-graph stage derives, so it is the
   // fallback. Best-effort: a failed read yields an empty set, which
   // is the pre-fix behaviour.
-  let knownPaths: string[] = (state.selection?.decisions ?? [])
+  let changedPaths: string[] = (state.selection?.decisions ?? [])
     .filter((d) => d && typeof d.path === "string")
     .map((d) => d.path);
-  if (knownPaths.length === 0 && deps.execFile) {
+  if (changedPaths.length === 0 && deps.execFile) {
     const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
     const range = reviewRange(ctx);
     if (repoDir && range) {
-      knownPaths = await changedFilesInRange(deps.execFile, repoDir, range);
+      changedPaths = await changedFilesInRange(deps.execFile, repoDir, range);
     }
   }
-  ctx.changedPaths = knownPaths;
+  ctx.changedPaths = changedPaths;
   const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
   state.walkthrough = walkthrough;
   state.walkthroughTelemetry = telemetry;
   deps.log("walkthrough", "walkthrough generated", {
     chars: (walkthrough || "").length,
     isPlaceholder: walkthrough.startsWith("(walkthrough unavailable"),
-    knownPaths: knownPaths.length,
+    changedPaths: changedPaths.length,
   });
 }
 

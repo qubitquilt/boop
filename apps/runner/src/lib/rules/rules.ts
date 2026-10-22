@@ -131,8 +131,18 @@ export async function loadRuleCatalog(
 ): Promise<RuleCatalog> {
   const files: RuleFile[] = [];
   let names: string[] = [];
+  // A fs seam without readdir cannot list the directory. Fail soft
+  // like every other failure here, but SAY so: a silent empty
+  // catalog would log "no rule files; the rule layer is inert"
+  // downstream while the mount holds rule files.
+  if (typeof fs.readdir !== "function") {
+    log?.("rules", "no readdir in the fs seam; the rule layer is inert", {
+      dir: rulesDir,
+    });
+    return { files };
+  }
   try {
-    names = (await fs.readdir?.(rulesDir)) ?? [];
+    names = await fs.readdir(rulesDir);
   } catch (err) {
     log?.("rules", "rules directory unreadable; the rule layer is inert", {
       dir: rulesDir,

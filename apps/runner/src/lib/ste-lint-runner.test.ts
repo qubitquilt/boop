@@ -414,9 +414,9 @@ test("runSteLint stops once the loop REACHES the small-drift band (2026-10-21)",
   // polisher calls (2 minutes and 4 MB of stream) before the
   // loop gave up shipping the same drift-1 draft.
   //
-  // The band is read from the current draft on every iteration,
-  // so reaching it ends the loop on the first no-improvement
-  // iteration.
+  // The band is read from the best draft seen so far, on every
+  // iteration, so reaching it ends the loop on the first
+  // no-improvement iteration.
   const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
   // drift 1: one contraction in the summary, a clean inline.
   const almostClean =
@@ -447,6 +447,67 @@ test("runSteLint stops once the loop REACHES the small-drift band (2026-10-21)",
   );
   assert.equal(result.finalDrift, 1, "the best draft seen is the drift-1 rewrite");
   assert.match(result.review.summary, /It is a small fix for the runner/);
+});
+
+test("runSteLint stops while the best sits in the band even when the latest draft regresses out of it", async () => {
+  // The band is read off the BEST draft, not the latest. A
+  // later draft can regress PAST a best that already sits
+  // inside the band: best at 1, the polisher returns 3. An
+  // `after`-based band would read 3 — normal-drift regime —
+  // and pay another call from a draft already inside the band;
+  // every scenario before this one kept the latest draft inside
+  // the band too, so reverting to `after` kept the suite green.
+  // Drift 3 -> 1 -> 3 pins the best-draft read: one
+  // no-improvement iteration at best-drift 1 ends the loop.
+  const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
+  const almostClean =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes. " +
+    "Don't ship it without the flag.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  // Drift 3, the DIRTY_REVIEW_3 shape — OUTSIDE the small-drift
+  // band, so an `after`-based band read would keep the loop on
+  // the normal two-iteration plateau.
+  const regressed =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It's a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes. " +
+    "Don't ship it without the flag; the exit code won't lie.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Don't do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([
+      almostClean,   // iter 1: drift 3 -> 1, an improvement
+      regressed,     // iter 2: drift 1 -> 3, out of the band
+      almostClean,   // iter 3: must never run
+      almostClean,
+    ]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW_3, ctx, deps);
+  assert.equal(
+    result.iterations,
+    2,
+    `the regressed latest draft must not extend the loop past the band, got ${result.iterations}`,
+  );
+  assert.equal(result.finalDrift, 1, "the best draft seen is the drift-1 rewrite");
+  assert.match(result.review.summary, /It is a small fix for the runner/);
+  assert.doesNotMatch(
+    result.review.summary,
+    /\bit's\b/i,
+    "must return the drift-1 best, not the regressed last draft",
+  );
 });
 
 test("runSteLint returns the improved version after a non-improving iteration", async () => {

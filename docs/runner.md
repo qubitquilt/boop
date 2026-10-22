@@ -2136,7 +2136,7 @@ what it printed. The excerpt never reaches a prompt — it lives in
 
 **The fix instruction (BOOP-321).** The structured remediation block
 is the auto-fixer's task: it reads the summary, the class, the steps
-and the pointers instead of re-deriving the fix from the finding's
+and the hints instead of re-deriving the fix from the finding's
 prose. A finding with no instruction falls back to the prose, because
 without it the fixer would have nothing to act on. The format is
 pinned by `apps/runner/src/lib/autofix.test.ts`.

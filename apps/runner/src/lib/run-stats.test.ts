@@ -166,22 +166,34 @@ test("collectRepoShape gives ls-files room for a monorepo's file list", async ()
   // simply absent, with no hint that the repo was too big rather
   // than the count broken. On 2026-10-21 a 10,801-file repo lost
   // its file count this way.
-  let seen: Record<string, unknown> | undefined;
+  //
+  // The fake models node's maxBuffer semantics — stdout longer than
+  // the `maxBuffer` the caller passed rejects with exactly that
+  // error — so this test exercises the failure mode, not the option
+  // value: a caller that dropped the option, or shrank it below the
+  // payload, fails here the way production failed the run.
+  const lines = Array.from({ length: 60_000 }, (_, i) => `pkg/src/module-${i}.ts`);
+  const bigStdout = `${lines.join("\n")}\n`;
+  // The payload must overflow node's 1 MB default for this test to
+  // say anything; if the fixture drifts under it, fail loudly here.
+  assert.ok(
+    bigStdout.length > 1 << 20,
+    `fixture drifted: ${bigStdout.length} bytes no longer overflow node's default buffer`,
+  );
   const execFile = (async (cmd: string, args: string[], opts?: Record<string, unknown>) => {
     if (cmd === "git" && args[0] === "ls-files") {
-      seen = opts;
-      return { stdout: "a.ts\n", stderr: "", exitCode: 0 };
+      const maxBuffer = Number(opts?.maxBuffer ?? 1 << 20);
+      if (bigStdout.length > maxBuffer) {
+        throw new Error("stdout maxBuffer length exceeded");
+      }
+      return { stdout: bigStdout, stderr: "", exitCode: 0 };
     }
     return { stdout: "", stderr: "", exitCode: 0 };
   }) as ExecFileLike;
-  await collectRepoShape(execFile, "/work/repo");
-  assert.ok(seen, "expected the ls-files call to run");
-  // The shipped value, not "larger than the default": the
-  // 2026-10-21 incident overflowed a 1.1 MB buffer on a
-  // 10,801-file repo, so the buffer must hold the tree the
-  // incident measured.
-  assert.ok(
-    Number(seen?.maxBuffer) >= 8 << 20,
-    `ls-files must carry the shipped 8 MB buffer, saw ${seen?.maxBuffer}`,
+  const draft = await collectRepoShape(execFile, "/work/repo");
+  assert.equal(
+    draft.fileCount,
+    lines.length,
+    "the file count must survive a stdout larger than node's default buffer",
   );
 });
