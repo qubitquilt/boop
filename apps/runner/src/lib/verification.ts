@@ -27,7 +27,7 @@ import type {
   Ctx,
   Deps,
   Finding,
-  Verification,
+  VerificationReceipt,
 } from "../types.ts";
 
 /**
@@ -93,10 +93,10 @@ function shellQuote(value: string): string {
  * not happen looks like a check that passed.
  */
 function refused(
-  receipt: Verification,
+  receipt: VerificationReceipt,
   deps: Deps,
   reason: string,
-): Verification {
+): VerificationReceipt {
   deps.errlog?.("verify", "the script was not run", { reason });
   return { ...receipt, reason };
 }
@@ -117,6 +117,11 @@ function isExitCodeName(errorName: string): boolean {
 /**
  * runVerification executes one script and returns the receipt.
  *
+ * The return type is the receipt the finding keeps — a
+ * `VerificationReceipt`, which by type carries no script. The script
+ * is dropped here, at the boundary where it stops being useful, so
+ * no caller has to strip it.
+ *
  * Never throws: a refusal, a timeout, a missing interpreter, or a
  * write failure all produce an "unverified" receipt with a reason. A
  * finding that was not confirmed is not trusted as Blocking, so the
@@ -126,12 +131,12 @@ export async function runVerification(
   finding: Finding,
   ctx: Ctx,
   deps: Deps,
-): Promise<Verification> {
+): Promise<VerificationReceipt> {
   const pending = finding.verification;
   const description = pending?.description ?? "";
   const interpreter = pending?.interpreter ?? "sh";
   const script = pending?.script ?? "";
-  const receipt: Verification = { description, interpreter, status: "unverified" };
+  const receipt: VerificationReceipt = { description, interpreter, status: "unverified" };
 
   if (!script) {
     return { ...receipt, reason: "the expert supplied no script" };
@@ -301,8 +306,9 @@ export async function verifyFindings(
     }
     ran++;
     const receipt = await runVerification(f, ctx, deps);
-    const { script: _script, ...rest } = receipt;
-    out.push({ ...f, verification: rest });
+    // The receipt is a VerificationReceipt: the script is already
+    // gone at the type, not stripped here.
+    out.push({ ...f, verification: receipt });
   }
   return out;
 }

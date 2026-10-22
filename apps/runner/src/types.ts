@@ -125,6 +125,13 @@ export type Ctx = {
   runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
   walkthroughTimeoutMs: number;
+  // BOOP-327: the PR's changed files, set by the walkthrough
+  // sub-stage so the reference checker can tell an abbreviated
+  // path from a hallucinated one. Riding on ctx (not a
+  // generateWalkthrough parameter) keeps the module's (ctx, deps)
+  // shape: an override that forwards just (ctx, deps) cannot
+  // silently drop it.
+  changedPaths?: readonly string[];
   // stepCap → @openrouter/agent SDK stepCountIs() bound.
   stepCap: number;
   // STE polisher controls. Forwarded from loadConfig so the workflow
@@ -1433,7 +1440,7 @@ export type FixInstruction = {
   kind: FixKind;
   /** The steps, in order. */
   steps: string[];
-  /** Optional pointers: file paths, symbol names, test names. */
+  /** Optional hints: file paths, symbol names, test names. */
   hints: string[];
 };
 

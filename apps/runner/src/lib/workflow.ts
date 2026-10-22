@@ -2811,16 +2811,22 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
   return { ok: true };
 }
 
-async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  // BOOP-322: ONE marker pair for the whole prompt.
-  //
-  // The three untrusted blocks — the repository conventions, the CI
-  // artifact, and the PR narrative — are rendered together, with a
-  // pair chosen against every body they carry. A pair each block
-  // picked for itself would let one block's body carry another
-  // block's marker, and the model would have two open markers in one
-  // prompt to pair up. This stage is the last one before any prompt
-  // carries all three, so it is where the framing is settled.
+/**
+ * attachSharedUntrustedBlocks renders the walkthrough stage's three
+ * untrusted blocks against ONE delimiter pair and attaches them to
+ * `ctx`.
+ *
+ * BOOP-322: one marker pair for the whole prompt. The repository
+ * context, the CI artifact, and the PR narrative travel in the same
+ * prompt, so the pair is chosen against every body they carry — a
+ * pair each block picked for itself would let one block's body carry
+ * another block's marker, and the model would have two open markers
+ * in one prompt to pair up. The render lives in one helper so the
+ * next change here — a field rename in one of the three sources, a
+ * fourth block joining the prompt — lands here, not in the
+ * sub-stage's orchestration.
+ */
+function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   const promptDelimiters = untrustedDelimiters(
     [
       state.repoContext?.agentsMd ?? "",
@@ -2832,16 +2838,66 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   ctx.repoContextBlock = renderRepoContextBlock(state.repoContext, promptDelimiters);
   ctx.ciArtifactBlock = renderCiArtifactBlock(state.ciArtifact, promptDelimiters);
   ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative, promptDelimiters);
+}
+
+async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-322: the three untrusted blocks share one marker pair,
+  // chosen against every body they carry. The render and its reason
+  // live in attachSharedUntrustedBlocks above.
+  attachSharedUntrustedBlocks(ctx, state);
   const gen = overrides.generateWalkthrough || defaultGenerateWalkthrough;
   // BOOP-65: the walkthrough's SDK call streams to
   // streams/<runId>/walkthrough/ when the run has an artifact
   // dir (deps.streamsDir + deps.runId); a no-op otherwise.
+  //
+  // The changed-file set rides on ctx so the reference checker can
+  // tell an abbreviated path from a hallucinated one. Deleted files
+  // are IN the set: the index answers "is this a changed file", not
+  // "can I read it", and a walkthrough of a removal-shaped PR
+  // naturally cites the files it removes — dropping those lines
+  // left every bullet dropped and the placeholder in their place.
+  //
+  // Selection is fail-soft: a collector error or an unresolvable
+  // range leaves it unset, and those are exactly the awkward runs
+  // the 2026-10-21 incident came from. `changedFilesInRange` gives
+  // the same set the code-graph stage derives, so it is the
+  // fallback; every `reviewRangeCandidates` entry is tried because
+  // the two-dot form resolves on a shallow clone where the
+  // merge-base form does not. Best-effort: a failed read yields an
+  // empty set, which is the pre-fix behaviour — logged below so a
+  // degraded run reads differently from a PR that changed nothing.
+  const selectionPaths = (state.selection?.decisions ?? [])
+    .filter((d) => d && typeof d.path === "string")
+    .map((d) => d.path);
+  let changedPaths = selectionPaths;
+  if (changedPaths.length === 0 && deps.execFile) {
+    const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+    if (repoDir) {
+      for (const range of reviewRangeCandidates(ctx)) {
+        changedPaths = await changedFilesInRange(deps.execFile, repoDir, range);
+        if (changedPaths.length > 0) break;
+      }
+    }
+  }
+  ctx.changedPaths = changedPaths;
+  if (changedPaths.length === 0) {
+    // An empty set and a PR that changed nothing look the same to
+    // the checker: bare names stop resolving either way. Say which
+    // input produced it, so a degraded run is not read as a clean
+    // one — the generated-walkthrough line still carries
+    // `changedPaths: 0` as the fact.
+    deps.log("walkthrough", "changed-file set empty; bare names will not resolve", {
+      selectionPaths: selectionPaths.length,
+      fallbackTried: Boolean(deps.execFile),
+    });
+  }
   const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
   state.walkthrough = walkthrough;
   state.walkthroughTelemetry = telemetry;
   deps.log("walkthrough", "walkthrough generated", {
     chars: (walkthrough || "").length,
     isPlaceholder: walkthrough.startsWith("(walkthrough unavailable"),
+    changedPaths: changedPaths.length,
   });
 }
 

@@ -174,7 +174,7 @@ export function parseFixerReply(text: string | undefined | null): FixerReply | n
  * auto-fixer acts on.
  *
  * The format is stable: the fixer reads a summary, a class, the steps
- * and the pointers, and does not re-derive the fix from the finding's
+ * and the hints, and does not re-derive the fix from the finding's
  * prose. Exported so the format is pinned by a test.
  */
 export function renderFixInstruction(instruction: FixInstruction): string {

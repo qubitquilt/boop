@@ -87,6 +87,13 @@ export async function collectRepoShape(
     const out = await execFile("git", ["ls-files"], {
       cwd: repoDir,
       timeout: 20_000,
+      // `git ls-files` prints one line per tracked file, and a
+      // monorepo can carry well over 10,000 of them. Node's default
+      // 1 MB buffer overflows on those repos, and the overflow
+      // arrives as "stdout maxBuffer length exceeded" — the file
+      // count is then simply absent, with no hint that the repo
+      // was too big rather than the count broken.
+      maxBuffer: 8 << 20,
     });
     if (out && typeof out.exitCode === "number" && out.exitCode !== 0) {
       counters.errlog?.("run-stats", "git ls-files failed", { exitCode: out.exitCode });

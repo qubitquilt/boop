@@ -61,7 +61,7 @@ test("invalid references drop their line; valid lines survive", async () => {
     text,
     "/work/repo",
     fakeFs(["/work/repo/src/lib/real.ts"]),
-    (_stage, msg, extra) => logs.push({ msg, extra }),
+    { log: (_stage, msg, extra) => logs.push({ msg, extra }) },
   );
   assert.match(out.walkthrough, /real\.ts/);
   assert.doesNotMatch(out.walkthrough, /hallucinated/);
@@ -119,6 +119,61 @@ test("one invalid bare name does not drop a line citing a valid path", async () 
   assert.deepEqual(out.invalid, ["README.md"]);
 });
 
+test("a changed file cited by its bare name is not dropped", async () => {
+  // The model abbreviates: `OptionSummary.module.scss` instead of
+  // `lib/components/showroom2/checkout/optionSummary/
+  // OptionSummary.module.scss`. The bare name does not resolve at
+  // the repo root, so the checker called it missing and dropped the
+  // line — losing the model's analysis of a file the PR really
+  // does change. On 2026-10-21 that cost 4 of the PR's 14 changed
+  // files their walkthrough coverage.
+  //
+  // The changed-file set tells the two apart: a bare name exactly
+  // one changed file carries IS that file.
+  const text = [
+    "- `OptionSummary.module.scss` swaps the legacy token names.",
+    "- `Ghost.ts` renames the parser.",
+  ].join("\n");
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs([]),
+    {
+      changedPaths: [
+        "lib/components/showroom2/checkout/optionSummary/OptionSummary.module.scss",
+      ],
+    },
+  );
+  assert.match(out.walkthrough, /OptionSummary\.module\.scss/);
+  assert.doesNotMatch(out.walkthrough, /Ghost\.ts/);
+  assert.deepEqual(out.invalid, ["Ghost.ts"]);
+});
+
+test("a bare name several changed files share stays unresolved", async () => {
+  // The reference is ambiguous — the checker cannot tell which of
+  // the two files the model meant — so the usual verdict applies.
+  const text = "- `index.ts` changes the export.";
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs([]),
+    { changedPaths: ["src/a/index.ts", "src/b/index.ts"] },
+  );
+  assert.deepEqual(out.invalid, ["index.ts"]);
+});
+
+test("a changed file cited by its full path still resolves", async () => {
+  const text = "- `src/lib/real.ts` adds the guard.";
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs(["/work/repo/src/lib/real.ts"]),
+    { changedPaths: ["src/lib/real.ts"] },
+  );
+  assert.match(out.walkthrough, /real\.ts/);
+  assert.deepEqual(out.invalid, []);
+});
+
 test("a relative repo root still resolves real files", async () => {
   const out = await verifyWalkthroughReferences(
     "- `src/a.ts` changed.",
@@ -129,4 +184,25 @@ test("a relative repo root still resolves real files", async () => {
   );
   assert.equal(out.walkthrough, "- `src/a.ts` changed.");
   assert.deepEqual(out.invalid, []);
+});
+
+test("a changed file the worktree no longer has still resolves", async () => {
+  // A removal-shaped PR's walkthrough cites the files it removes.
+  // The changed-file set answers "is this a changed file", not "can
+  // I read it": the file those lines cite existed in the PR, so the
+  // line is the model's analysis of a real change. Dropping it left
+  // every bullet gone and the placeholder in their place.
+  const text = [
+    "- `src/removed.ts` carried the old parser; this PR deletes it.",
+    "- `src/ghost.ts` never existed.",
+  ].join("\n");
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs([]),
+    { changedPaths: ["src/removed.ts"] },
+  );
+  assert.match(out.walkthrough, /src\/removed\.ts/);
+  assert.doesNotMatch(out.walkthrough, /src\/ghost\.ts/);
+  assert.deepEqual(out.invalid, ["src/ghost.ts"]);
 });

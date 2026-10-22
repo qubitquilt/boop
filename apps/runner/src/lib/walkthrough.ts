@@ -227,7 +227,14 @@ export async function generateWalkthrough(
     rawWalkthrough,
     deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir,
     deps.fs,
-    deps.log,
+    {
+      log: deps.log,
+      // The PR's changed files ride on ctx. A walkthrough that
+      // cites a changed file by its bare name has not hallucinated
+      // it — it abbreviated it — and the checker needs the set to
+      // tell the two apart.
+      changedPaths: ctx.changedPaths,
+    },
   );
   // BOOP-327: if verification dropped every line, do NOT fall back to
   // the raw text — that is the unfiltered walkthrough this step exists

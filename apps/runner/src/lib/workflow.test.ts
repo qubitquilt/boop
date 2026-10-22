@@ -8421,3 +8421,90 @@ test("the obligations sub-stage is inert when the flag is off (BOOP-319)", async
       c.stage === "obligations" && /flag off/.test(c.msg)),
   );
 });
+
+// --- walkthrough projection (BOOP-327 / fix/review-quality) --------------
+
+test("walkthroughSubStage puts the changed-file set on ctx, deleted files included", async () => {
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    selection: {
+      decisions: [
+        { path: "src/app.ts", willReview: true, reason: "included" },
+        { path: "src/removed.ts", willReview: false, reason: "deleted" },
+      ],
+    },
+  };
+  const seen: any[] = [];
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
+  await stage.run(ctx, deps as never, { generateWalkthrough: async (c: any) => { seen.push(c); return { walkthrough: "w", telemetry: null }; } } as never, state);
+  // The deleted file is IN the set: the walkthrough of a
+  // removal-shaped PR cites the files it removes.
+  assert.deepEqual(ctx.changedPaths, ["src/app.ts", "src/removed.ts"]);
+  // The generator received it through ctx, not a third argument:
+  // an override that forwards just (ctx, deps) cannot drop it.
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].changedPaths, ["src/app.ts", "src/removed.ts"]);
+});
+
+test("walkthroughSubStage falls back to the range's files when selection degraded", async () => {
+  // Selection is fail-soft: a collector error leaves it unset, and
+  // those are the runs the bare-name fix exists for. The fallback
+  // is the same set the code-graph stage derives.
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd === "git" && args.includes("--name-only")) {
+        return { stdout: "src/fallback.ts\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const ctx: any = { ...fakeCtx };
+  const state: any = { passed: [], sub: {} };
+  const seen: any[] = [];
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
+  await stage.run(ctx, deps as never, { generateWalkthrough: async (c: any) => { seen.push(c); return { walkthrough: "w", telemetry: null }; } } as never, state);
+  assert.deepEqual(ctx.changedPaths, ["src/fallback.ts"]);
+});
+
+test("walkthroughSubStage tries the direct-compare range when the merge-base form yields nothing", async () => {
+  // BOOP-297: the two-dot direct compare resolves on a shallow
+  // clone where the merge-base form does not. This fallback is
+  // exactly the population the bare-name fix exists for, so an
+  // empty first candidate must not end the derivation.
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd === "git" && args.includes("--name-only")) {
+        const range = String(args[args.length - 1] ?? "");
+        if (range.includes("...")) return { stdout: "", stderr: "", exitCode: 0 };
+        return { stdout: "src/shallow.ts\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const ctx: any = { ...fakeCtx };
+  const state: any = { passed: [], sub: {} };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
+  await stage.run(ctx, deps as never, { generateWalkthrough: async () => ({ walkthrough: "w", telemetry: null }) } as never, state);
+  assert.deepEqual(ctx.changedPaths, ["src/shallow.ts"]);
+});
+
+test("walkthroughSubStage logs an empty changed-file set", async () => {
+  // No selection and no execFile: the set lands on [], which is
+  // the input that turns bare-name resolution off. A degraded run
+  // must not read the same as a PR that changed nothing.
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = { passed: [], sub: {} };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
+  await stage.run(ctx, deps as never, { generateWalkthrough: async () => ({ walkthrough: "w", telemetry: null }) } as never, state);
+  assert.deepEqual(ctx.changedPaths, []);
+  assert.ok(
+    deps.calls.log.some(
+      (l) => l.stage === "walkthrough" && /changed-file set empty/.test(l.msg),
+    ),
+    "an empty set must be logged, not silently returned",
+  );
+});
