@@ -239,15 +239,30 @@ test("a PR whose head moved under the clone skips the cross-check", async () => 
   assert.deepEqual(scope.changedFiles, ["src/app.ts"]);
 });
 
-test("the head-freshness rule is one answer for both file-list readers", () => {
-  // The production Octokit path and the local `gh` preview read the
-  // same list. A moved head makes it answer a different question; an
-  // unreadable head leaves the check to the call that follows.
+test("the head-freshness rule trusts an unreadable head", () => {
+  // The rule, not its call sites: a matching sha trusts the list, a
+  // differing sha refuses, and an unreadable head is not a moved one.
+  // The Octokit call site is covered below; the `gh` preview reader
+  // is covered in scripts/pr_files.test.ts.
   const ctx = makeCtx();
   assert.equal(fileListDescribesHead(ctx, HEAD), true);
   assert.equal(fileListDescribesHead(ctx, "ffffffffffffffffffffffffffffffffffffffff"), false);
   assert.equal(fileListDescribesHead(ctx, undefined), true);
   assert.equal(fileListDescribesHead(ctx, ""), true);
+});
+
+test("an unreadable API head does not skip the cross-check", async () => {
+  // The production call site routes through the same rule: a head the
+  // API did not answer is not proof that the PR moved, so the list is
+  // read and the cross-check runs.
+  const scope = await resolveDiffScope(
+    makeCtx(),
+    deps({
+      execFile: execListing(["src/app.ts"]),
+      octokit: octokitWith(["src/app.ts"], ""),
+    }),
+  );
+  assert.equal(scope.crossChecked, true);
 });
 
 test("a truncated API file list skips the cross-check", async () => {

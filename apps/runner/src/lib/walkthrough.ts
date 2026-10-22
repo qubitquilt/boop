@@ -54,7 +54,7 @@
 
 import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
-import { scopeRange } from "./diff_scope.ts";
+import { RANGE_UNAVAILABLE, scopeRange } from "./diff_scope.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import { verifyWalkthroughReferences } from "./walkthrough_verify.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
@@ -70,7 +70,7 @@ const WALKTHROUGH_TIMEOUT_MS_NO_TOOLS = 60_000;
 
 export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
   const { paths } = ctx;
-  const range = scopeRange(ctx) ?? "(unavailable)";
+  const range = scopeRange(ctx);
   const toolsOn = toolsAvailable(ctx, deps);
   // BOOP-PR-META: the grounding narrative (when present) orients
   // the walkthrough call so it refines the established analysis
@@ -164,7 +164,10 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
     "# Diff range",
     "",
     "```",
-    `range: ${range}`,
+    // This slot otherwise holds a real coordinate, and the tools
+    // block tells the model to pass it to `git_diff`. The sentinel
+    // says not to run one.
+    `range: ${range ?? RANGE_UNAVAILABLE}`,
     `working_directory: ${paths?.repoDir || "/work/repo"}`,
     "```",
     "",

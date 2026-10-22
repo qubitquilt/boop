@@ -61,6 +61,14 @@ export type DiffScope = {
 };
 
 /**
+ * RANGE_UNAVAILABLE is what a prompt prints when no range could be
+ * derived. It is a sentinel, not a range, so it carries its own
+ * instruction: a model that reads a `range:` slot or a `git_diff`
+ * hint must not pass it to git.
+ */
+export const RANGE_UNAVAILABLE = "(unavailable — do not run git_diff)";
+
+/**
  * ScopeError is the refusal. It is non-retryable on purpose: an
  * unscopable base is not a flaky git call, it is a wrong clone, and
  * retrying it would ship a review of the wrong file set. The

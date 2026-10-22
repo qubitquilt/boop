@@ -89,10 +89,10 @@ export async function collectSelectionInputs(
     return {
       path,
       // A missing entry means "not measured", not zero. Leaving the
-      // fields unset keeps that fact all the way to the selector and
+      // size absent keeps that fact all the way to the selector and
       // the chunk planner; a zero would read as a measured empty file.
       ...(sizes
-        ? { added: sizes.added, deleted: sizes.deleted, binary: sizes.binary }
+        ? { size: { added: sizes.added, deleted: sizes.deleted, binary: sizes.binary } }
         : {}),
       ...(status ? { status } : {}),
     };

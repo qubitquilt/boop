@@ -566,6 +566,10 @@ test("select sub-stage reviews the scope's files when the metadata read fails (B
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);
   assert.deepEqual(state.selection.reviewedPaths, ["src/app.ts"]);
+  // Unknown is not zero: the decision reaches the chunk planner with
+  // no size, which is what keeps an unmeasured file out of a packed
+  // chunk. A restored `added: 0` mapping would make this a number.
+  assert.equal(state.selection.decisions[0].changedLines, undefined);
   assert.equal(state.selectionDegradedReason, undefined);
 });
 

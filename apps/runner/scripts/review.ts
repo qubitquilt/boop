@@ -90,7 +90,8 @@ import {
 import { collectPreflight, formatPreflight } from "./status.ts";
 import { previewExitCode, renderPreviewTable } from "../src/lib/selection.ts";
 import { runSelection } from "../src/lib/selection_collect.ts";
-import { fileListDescribesHead, resolveDiffScope } from "../src/lib/diff_scope.ts";
+import { resolveDiffScope } from "../src/lib/diff_scope.ts";
+import { readPrFileListViaGh } from "./pr_files.ts";
 import {
   inspectPreviousRun,
   applyResume,
@@ -497,36 +498,10 @@ async function main() {
         execFile,
         repoDir,
         // The PR's changed-file list, read the way the production run
-        // reads it. The freshness rule is diff_scope's own, so the
-        // preview and the production refusal cannot drift.
-        listPrFiles: async (ctx) => {
-          const { stdout: head } = await execFile(
-            "gh",
-            [
-              "api",
-              `repos/${ctx.prOwner}/${ctx.prRepo}/pulls/${ctx.prNumber}`,
-              "--jq",
-              ".head.sha",
-            ],
-            { maxBuffer: 1 << 20 },
-          );
-          if (!fileListDescribesHead(ctx, head.trim())) return null;
-          const { stdout } = await execFile(
-            "gh",
-            [
-              "api",
-              "--paginate",
-              `repos/${ctx.prOwner}/${ctx.prRepo}/pulls/${ctx.prNumber}/files`,
-              "--jq",
-              ".[].filename",
-            ],
-            { maxBuffer: 8 << 20 },
-          );
-          return stdout
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean);
-        },
+        // reads it. The reader owns the `gh` calls; the freshness rule
+        // is diff_scope's own, so the preview and the production
+        // refusal cannot drift.
+        listPrFiles: (ctx) => readPrFileListViaGh(ctx, execFile),
         errlog: (stage, msg, extra) =>
           console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
       });

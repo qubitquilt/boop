@@ -6,6 +6,7 @@ import type {
   TenantRunTelemetry,
 } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
+import { filesTouchedLine } from "@/lib/summary-files";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 /**
@@ -81,6 +82,11 @@ export async function SummaryTab({
     .map((l) => l.lens);
   const filesTouched = Array.from(
     new Set(findings.filter((f) => f.path).map((f) => f.path as string)),
+  );
+  const filesLine = filesTouchedLine(
+    summary !== null,
+    summary?.files_touched,
+    filesTouched,
   );
 
   return (
@@ -198,8 +204,13 @@ export async function SummaryTab({
           </li>
           <li>
             Files touched:{" "}
-            {(summary?.files_touched || filesTouched).length || "0"} file
-            {(summary?.files_touched || filesTouched).length === 1 ? "" : "s"}
+            {filesLine.known ? (
+              <>
+                {filesLine.count} file{filesLine.count === 1 ? "" : "s"}
+              </>
+            ) : (
+              "unknown — the run could not resolve its review scope"
+            )}
           </li>
           {(summary?.coverage_gaps || []).length > 0 ? (
             <li>Coverage gaps: {(summary?.coverage_gaps || []).join("; ")}</li>

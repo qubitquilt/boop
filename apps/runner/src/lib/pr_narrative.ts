@@ -38,7 +38,12 @@ import path from "node:path";
 
 import type { Ctx, Deps, Classification } from "../types.ts";
 import { assertSafeSha } from "./security.ts";
-import { scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
+import {
+  RANGE_UNAVAILABLE,
+  scopeDepsFrom,
+  scopeForRun,
+  scopeRange,
+} from "./diff_scope.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
 import { untrustedDelimiters, wrapUntrusted } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
@@ -200,7 +205,7 @@ export function buildAuthorPrompt(ctx: Ctx, deps: Deps): string {
   const shortstat = dc?.shortstat ?? "";
   // scopeRange already falls back to reviewRange; a missing range is
   // said plainly rather than rendered as a literal `undefined...`.
-  const range = dc?.range ?? scopeRange(ctx) ?? "(unavailable)";
+  const range = dc?.range ?? scopeRange(ctx) ?? RANGE_UNAVAILABLE;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   const body = (ctx.prBody || "").trim() || "(no PR description)";
   // One marker pair for the title and the description, chosen
@@ -281,7 +286,7 @@ export function buildAmendPrompt(
   const shortstat = dc?.shortstat ?? "";
   // scopeRange already falls back to reviewRange; a missing range is
   // said plainly rather than rendered as a literal `undefined...`.
-  const range = dc?.range ?? scopeRange(ctx) ?? "(unavailable)";
+  const range = dc?.range ?? scopeRange(ctx) ?? RANGE_UNAVAILABLE;
   const prevSha = ctx.previousHeadSha || prior.authoredAgainstSha;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   // One marker pair for the title and the established narrative,

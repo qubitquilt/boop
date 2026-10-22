@@ -125,6 +125,15 @@ test("buildWalkthroughPrompt uses previousHeadSha on re-reviews", () => {
   );
 });
 
+test("buildWalkthroughPrompt labels an unavailable range instead of handing git a sentinel", () => {
+  // The range slot otherwise holds a real coordinate that the tools
+  // text tells the model to pass to `git_diff`. With no range, the
+  // prompt must say so, not offer "(unavailable)" as a value to run.
+  const ctx = { ...baseCtx, prBaseRef: undefined, diffRange: undefined };
+  const prompt = buildWalkthroughPrompt(ctx, makeDeps(() => {}));
+  assert.match(prompt, /range: \(unavailable — do not run git_diff\)/);
+});
+
 test("generateWalkthrough returns the LLM response when the call succeeds", async () => {
   const { calls, fn } = recordingCallOpenRouter([
     { text: "## What the PR does\n\n- bullet 1\n- bullet 2" },

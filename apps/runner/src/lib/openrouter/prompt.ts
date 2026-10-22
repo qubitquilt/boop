@@ -35,7 +35,7 @@
 
 import { skillFile, SKILL_NAMES, SHARED_CONTRACT_MOUNT } from "../experts/registry.ts";
 import { assertSafeRef } from "../security.ts";
-import { scopeRange } from "../diff_scope.ts";
+import { RANGE_UNAVAILABLE, scopeRange } from "../diff_scope.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
 import { toolsAvailable } from "../tools.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "../flags.ts";
@@ -405,7 +405,7 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   // BOOP-358: the scope's range is the one the review walks, so the
   // prompt quotes it rather than deriving a range of its own.
-  const diffRange = scopeRange(ctx) ?? "(unavailable)";
+  const diffRange = scopeRange(ctx) ?? RANGE_UNAVAILABLE;
   const diffHint = reviewDeltaHint(ctx, isReReview, baseRef);
   const reviewDeltaBlock = renderReviewDeltaBlock(ctx);
 

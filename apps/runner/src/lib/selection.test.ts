@@ -39,8 +39,12 @@ import {
 } from "./selection_collect.ts";
 import type { ExecFileLike, FsLike } from "../types.ts";
 
-function input(path: string, extra: Partial<SelectionInput> = {}): SelectionInput {
-  return { path, added: 1, deleted: 0, binary: false, status: "M", ...extra };
+function input(
+  path: string,
+  extra: { added?: number; deleted?: number; binary?: boolean; status?: string } = {},
+): SelectionInput {
+  const { added = 1, deleted = 0, binary = false, status = "M" } = extra;
+  return { path, size: { added, deleted, binary }, status };
 }
 
 const NO_RULES: SelectionOptions = { include: [], exclude: [] };
@@ -216,11 +220,13 @@ test("collectSelectionInputs parses numstat + name-status and marks binary", asy
   assert.equal(range, "base...head");
   const byPath = Object.fromEntries(inputs.map((i) => [i.path, i]));
   assert.deepEqual(byPath["src/app.ts"], {
-    path: "src/app.ts", added: 3, deleted: 1, binary: false, status: "M",
+    path: "src/app.ts",
+    size: { added: 3, deleted: 1, binary: false },
+    status: "M",
   });
-  assert.equal(byPath["assets/logo.png"]!.binary, true);
+  assert.equal(byPath["assets/logo.png"]!.size!.binary, true);
   assert.equal(byPath["src/old.ts"]!.status, "D");
-  assert.equal(byPath["src/old.ts"]!.deleted, 4);
+  assert.equal(byPath["src/old.ts"]!.size!.deleted, 4);
 });
 
 test("collectSelectionInputs takes the file set from the scope, not from the metadata", async () => {

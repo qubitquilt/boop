@@ -2502,16 +2502,12 @@ async function scopeSubStage(
       scope.range,
       { log: deps.log, errlog: deps.errlog },
     );
-    if (shape.measuredRange === undefined) {
-      // The read failed. The previous numbers stand, and with them the
-      // range they describe.
-      state.runStatsDraft = { ...draft, ...shape };
-      return;
-    }
-    // A successful measurement replaces the previous numbers, empty
-    // delta included. `collectDiffShape` owns that rule: it reports
-    // zeros for a measured empty diff and leaves the fields unset for
-    // a failed read, and this merge preserves the distinction.
+    // One merge for both outcomes. `collectDiffShape` owns the rule:
+    // a successful read reports its numbers — zeros included for an
+    // empty delta — and a failed read leaves all of them (and
+    // measuredRange) unset. Spreading an empty shape therefore keeps
+    // the previous numbers and the range they describe. This stage
+    // adds no policy of its own.
     state.runStatsDraft = { ...draft, ...shape };
   }
 }
