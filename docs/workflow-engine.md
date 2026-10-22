@@ -175,11 +175,12 @@ dispatch snapshot, not the state marker — see
 - **State is best-effort.** A status-comment PATCH that fails leaves
   the runner's in-memory state ahead of the comment. The next stage
   PATCH will overwrite, but a hard pod kill between two PATCHes means
-  a re-trigger sees a slightly stale state. Mitigation: the runner
-  re-derives the "passed" list from the status-comment timeline as a
-  fallback. Any status line in the comment for a stage whose output
-  side effects (summary post, inlines post) are still in GitHub counts
-  as "passed".
+  a re-trigger sees a slightly stale state. Mitigation: the durable
+  store is the source of truth; when it is unreachable the runner
+  re-derives the "passed" list from the hidden `boop-state` marker in
+  the status comment (there is no visible timeline), and a stage
+  whose output side effects (summary post, inlines post) already
+  landed in GitHub still counts as "passed".
 - **Idempotency for summary and inline comments.** Re-running the
   summary stage would post a duplicate summary comment. Re-running the
   inlines stage would post duplicate inline comments. Both dedup

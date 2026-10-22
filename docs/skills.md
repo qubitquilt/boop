@@ -124,8 +124,8 @@ human-in-the-loop edit. The voice contract enforces:
   - One name per thing in a review.
   - Em dashes: a single one for a parenthetical is fine; chains are noise.
   - Articles stay.
-- **No emoji in finding bodies.** The 🐾 lives in the chrome (header,
-  footer, status). Findings stay unadorned.
+- **No emoji anywhere.** Tier, verdict, and confidence render as badge
+  images; finding bodies stay plain prose.
 - **Persona is for the summary only.** The narrator samples
   ONE light pug flourish per review from the curated pool in
   [`resources/persona.md`](../apps/k8s/base/runner-config/skills/boop/resources/persona.md).
@@ -150,12 +150,15 @@ via `BOOP_STE_MAX_DRIFT`).
 
 ### Tier definitions
 
-| Tier         | Emoji     | Criteria                                                                                                                                                                                          |
-| ------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🔴 Blocking  | Bug       | Correctness bug, silent failure, security issue, missing test for a real failure mode, or a silent fallback that returns the same value as the pre-fix path. **Survives an honest "I disagree."** |
-| 🟡 Follow-up | Follow-up | Meaningful coupling, missing error path, mis-shaped test fixture, coupled invariant not asserted anywhere. Worth addressing soon.                                                                 |
-| 🟢 Optional  | Optional  | Naming preference, minor cleanup, low-urgency improvement. The author may legitimately ignore these.                                                                                              |
-| 💬 Inquiry   | Question  | Genuine question about intent. No code change required to answer. The opener is "Curious if intentional:", "Quick question:", or "Was this deliberate?"                                           |
+| Tier      | Criteria                                                                                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Blocking  | Correctness bug, silent failure, security issue, missing test for a real failure mode, or a silent fallback that returns the same value as the pre-fix path. **Survives an honest "I disagree."** |
+| Follow-up | Meaningful coupling, missing error path, mis-shaped test fixture, coupled invariant not asserted anywhere. Worth addressing soon.                                                                 |
+| Optional  | Naming preference, minor cleanup, low-urgency improvement. The author may legitimately ignore these.                                                                                              |
+| Inquiry   | Genuine question about intent. No code change required to answer. The opener is "Curious if intentional:", "Quick question:", or "Was this deliberate?"                                           |
+
+The tier renders as a badge image in the posted comment; the model
+writes the plain tier word. No emoji anywhere in the summary.
 
 > **Reserve Blocking for findings that would survive an honest "I
 > disagree."** Optional means "consider this"; Blocking means "I think
@@ -165,12 +168,12 @@ via `BOOP_STE_MAX_DRIFT`).
 
 ### ID scheme
 
-| Prefix | Tier         | Example    |
-| ------ | ------------ | ---------- |
-| `B-N`  | 🔴 Blocking  | `B1`, `B2` |
-| `F-N`  | 🟡 Follow-up | `F1`, `F2` |
-| `O-N`  | 🟢 Optional  | `O1`, `O2` |
-| `Q-N`  | 💬 Inquiry   | `Q1`, `Q2` |
+| Prefix | Tier      | Example    |
+| ------ | --------- | ---------- |
+| `B-N`  | Blocking  | `B1`, `B2` |
+| `F-N`  | Follow-up | `F1`, `F2` |
+| `O-N`  | Optional  | `O1`, `O2` |
+| `Q-N`  | Inquiry   | `Q1`, `Q2` |
 
 Numbered **globally** across the whole audit, in tier order, regardless
 of which lens produced the finding. The author can write `fix B1` in a
@@ -186,12 +189,12 @@ the merge-readiness signal.]
 
 ## Findings
 
-| ID  | Tier         | File : Line     | Summary                          |
-| --- | ------------ | --------------- | -------------------------------- |
-| B1  | 🔴 Blocking  | `src/foo.ts:42` | Off-by-one                       |
-| F1  | 🟡 Follow-up | `src/bar.ts:88` | Coupled invariant                |
-| O1  | 🟢 Optional  | `src/baz.ts:14` | `d` → `document`                 |
-| Q1  | 💬 Inquiry   | `src/qux.ts:7`  | Intent check on the catch branch |
+| ID  | Tier      | File : Line     | Summary                          |
+| --- | --------- | --------------- | -------------------------------- |
+| B1  | Blocking  | `src/foo.ts:42` | Off-by-one                       |
+| F1  | Follow-up | `src/bar.ts:88` | Coupled invariant                |
+| O1  | Optional  | `src/baz.ts:14` | `d` → `document`                 |
+| Q1  | Inquiry   | `src/qux.ts:7`  | Intent check on the catch branch |
 
 ## Inline comments
 
@@ -211,10 +214,17 @@ Commented
 The final line of the summary is exactly one closing token — one of
 `Approving`, `Changes requested`, or `Commented`. The closing line is
 Boop's merge-readiness signal in one line; it mirrors the tier mix in
-the Findings table. The runner (or a future reviewer-facing tool) can
-parse the closing line to drive a review event.
+the Findings table. The runner parses it, renders the verdict as a
+badge beside the confidence badge, and derives the badge from the
+final tier mix first (a token that disagrees with the findings loses).
 
-Boop does not repeat the `## 🐾 Boop's review` header in the body — the
+The posted comment reshapes the table mechanically: each row becomes a
+badge line (`ID` + tier), the summary cell becomes the main line, and
+the file:line becomes the sub line; the Non-Issues section collapses
+after "What this PR does well". The model still writes the table form
+above — the reconciler reads and patches it before the runner formats.
+
+Boop does not repeat the `## Boop review` header in the body — the
 runner adds that. Boop does not repeat the footer — the runner adds
 that too.
 

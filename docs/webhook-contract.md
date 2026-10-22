@@ -37,10 +37,10 @@ Body is read up to 1 MiB (`1<<20`); over that → 411.
 
 | Event                       | Action filter                                                                                                                                                                                                             | Effect                                                                                                                                                                                                                                                                                                                                                                                       |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pull_request`              | `opened`                                                                                                                                                                                                                  | Submit a Job, post 🐾                                                                                                                                                                                                                                                                                                                                                                        |
+| `pull_request`              | `opened`                                                                                                                                                                                                                  | Submit a Job (the runner creates the status comment)                                                                                                                                                                                                                                                                                                                                         |
 | `pull_request`              | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-162) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
 | `pull_request`              | any other (`reopened`, plain `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …)                                                  | Ack `ignored`, no Job (but the PR row is still upserted — see below)                                                                                                                                                                                                                                                                                                                         |
-| `issue_comment`             | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar                                                                                                                                   | Submit a Job, react 👀 (QUB-114 reaction mode); no status comment                                                                                                                                                                                                                                                                                                                            |
+| `issue_comment`             | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar                                                                                                                                   | Submit a Job, react 👀 on the trigger comment; the runner posts a status comment like any other run                                                                                                                                                                                                                                                                                          |
 | `issue_comment`             | `created` on a plain issue                                                                                                                                                                                                | Ack `ignored`                                                                                                                                                                                                                                                                                                                                                                                |
 | `issue_comment`             | `created` from a sender matching `BOT_LOGIN` (when set)                                                                                                                                                                   | Ack `ignored` (self-mention)                                                                                                                                                                                                                                                                                                                                                                 |
 | `issue_comment`             | `created` on a PR but body does not match the request grammar                                                                                                                                                             | Ack `ignored`                                                                                                                                                                                                                                                                                                                                                                                |
@@ -164,68 +164,64 @@ head":
 
 This runs **before** any external side effect (status comment,
 reaction, PR reply) so a duplicate delivery cannot leave stranded
-🐾 comments, orphan status threads, or spurious 👀 reactions on
+status comments, orphan threads, or spurious 👀 reactions on
 the trigger comment.
 
 ## Status thread
 
-The receiver pre-creates the status comment with a header that encodes
-who triggered and which review this is:
+The runner creates the status comment on its first `postStatus` call
+(the receiver passes `BOOP_STATUS_COMMENT_ID=0`). The body is a header
+plus a progress checklist:
 
-> 🐾 **Boop's on the case!** (review)
+> **Reviewing `a1b2c3d`** (review)
 >
-> Last commit: `a1b2c3d`. Sniffing now — updates will appear here.
+> Triggered by @alice
 >
-> <!-- boop-timeline -->
+> Updates appear here as the run progresses.
+>
+> ### Progress
+>
+> - [ ] Prepare the repository — running
+> - [ ] Read the diff and context
+> - ...
 
-For `issue_comment` triggers, the "Triggered by @<user>" line is added
-between the label and the commit line. For re-reviews (review #2 and
-beyond), the label becomes "re-review #N".
+For `issue_comment` triggers, the `Triggered by @<user>` line is
+added. For re-reviews (review #2 and beyond), the label becomes
+"re-review #N".
 
-The runner PATCHes the comment at each stage. The PATCH is **append-only**
-on the runner's side: a `<!-- boop-timeline -->` separator splits the
-receiver-supplied header from the runner's timeline. The runner never
-modifies the header (label, trigger attribution, commit).
+The runner PATCHes the comment as stages start and pass. There is no
+timeline: no timestamps, no per-stage event lines. The checklist
+(between `<!-- boop-checklist -->` and `<!-- /boop-checklist -->`)
+is the only progress surface. Every writer (checklist, hidden
+`boop-state` marker, failure block) serializes through one
+per-comment queue, so two updates cannot clobber each other.
 
-Stages and emojis (must match across receiver and runner):
+Rows map to real pipeline stages:
 
-| Stage    | Emoji | Short label              | Source of body                                                                                           |
-| -------- | ----- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
-| (header) | 🐾    | `🐾 Boop's on the case!` | receiver `renderStatusBody(StatusInitial, …)` — the initial header the runner appends the timeline below |
-| `auth`   | 🤝    | `🤝 paw-shaken in`       | receiver `renderStatusBody(StatusAuth, …)` (PATCH replaces header status line)                           |
-| `clone`  | 🥎    | `🥎 fetched`             | receiver `renderStatusBody(StatusClone, …)`                                                              |
-| `review` | 👃    | `👃 sniffing`            | receiver `renderStatusBody(StatusReview, …)`                                                             |
-| `done`   | 🦴    | `🦴 bone delivered`      | runner `STATUS.done` (PATCH after summary posted)                                                        |
-| `failed` | ❌    | `❌ lost the bone`       | runner `STATUS.failed` (with a `<details>` block carrying the error tail)                                |
+- Prepare the repository (`handshake` + `fetch`)
+- Read the diff and context (`scope`, `select`, context stages, `walkthrough`)
+- Classify the change (`classify`)
+- Run review lenses (`dispatch`)
+- Check prior findings (`prior-findings`)
+- Verify findings (`gather`, `kill-filter`, `meta-review`, `adversary`)
+- Write the review (`narrate`, STE lint)
+- Post the review summary (`summary`)
+- Post inline findings (`inlines`)
+- Auto-fix findings (`fix`; skipped when the flag is off)
+- Retire prior review (`cleanup`)
 
-The receiver's `StatusInitial` is the body the comment is created with
-(no timeline yet). The runner's first PATCH (`auth`) appends
-`- 🤝 paw-shaken in` after the separator. The final PATCH (`done` or
-`failed`) appends the closing stage.
+A stage that did not run renders as `~~row~~ — skipped (reason)`.
+On failure, the remaining rows are swept to
+`~~row~~ — skipped (run failed)` and one collapsed error block
+carries the error tail.
 
-Body trim: the runner keeps the combined body under 60 KB. If the
-cumulative timeline would push it over, the runner slices at the
-separator and trims the oldest entries, keeping the most recent 58 KB.
+### Comment-triggered re-reviews
 
-### Reaction mode (QUB-114)
-
-`issue_comment` triggers skip the entire status-comment path. The
-receiver does not call `renderStatusBody` or post a 🐾 comment;
-instead it `AddCommentReaction(👀)` on the trigger comment and sets
-`BOOP_NO_STATUS_COMMENT=1` on the Job. The runner's `postStatus`
-wrapper is a no-op the whole way through, and `postFinalReaction`
-adds a single terminal reaction on the trigger comment when the
-review finishes:
-
-| Run result | Final reaction | Resulting transition |
-| ---------- | -------------- | -------------------- |
-| succeeded  | 🎉             | 👀 → 🎉              |
-| failed     | 👎             | 👀 → 👎              |
-
-The author's view is one reaction change, one notification. No
-PATCH loop on a status comment that never existed. Pull-request
-triggers (`pull_request` `opened`) keep the status-thread path
-above unchanged.
+`issue_comment` triggers use the same status-comment surface. The
+receiver `AddCommentReaction(👀)` on the trigger comment; that is the
+only reaction. The runner posts and advances its status comment, so
+the author watches the checklist instead of a silent thread. The old
+`BOOP_NO_STATUS_COMMENT` / terminal-reaction mode is gone.
 
 ## Review number
 
@@ -240,12 +236,12 @@ above unchanged.
 The number is passed to the runner as `BOOP_REVIEW_NUMBER` and used for
 the summary comment's H2 header:
 
-| n                     | Header                       |
-| --------------------- | ---------------------------- |
-| 0, 1, undefined, null | `## 🐾 Boop's review`        |
-| 2                     | `## 🐾 Boop's re-review #2`  |
-| 3                     | `## 🐾 Boop's re-review #3`  |
-| 10                    | `## 🐾 Boop's re-review #10` |
+| n                     | Header                  |
+| --------------------- | ----------------------- |
+| 0, 1, undefined, null | `## Boop review`        |
+| 2                     | `## Boop re-review #2`  |
+| 3                     | `## Boop re-review #3`  |
+| 10                    | `## Boop re-review #10` |
 
 Format is identical on both sides
 (`apps/receiver/internal/github/client.go` `ReviewSummaryHeader` and
@@ -257,7 +253,7 @@ Posted by the runner. The body is the SKILL.md `SUMMARY` content. The
 runner wraps it with:
 
 ```
-## 🐾 Boop's review      (or "## 🐾 Boop's re-review #N")
+## Boop review      (or "## Boop re-review #N")
 
 <body the model produced>
 
@@ -332,7 +328,7 @@ Rules:
 
 If `BOT_LOGIN` is set in the receiver's env, `issue_comment` events
 from a sender matching that login are dropped at the receiver. This
-prevents Boop reacting to its own 🐾 status comment when a human (or
+prevents Boop reacting to its own status comment when a human (or
 the runner, via Octokit) posts back to the PR.
 
 Default `BOT_LOGIN` in `apps/k8s/base/deployment.yaml` is `BoopPr[bot]`,

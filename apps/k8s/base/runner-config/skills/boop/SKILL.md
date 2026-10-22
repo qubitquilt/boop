@@ -338,9 +338,9 @@ table; the inline comment body does not need a tier marker.
 
 | Tier | Label | Criteria |
 |------|-------|----------|
-| 🔴 Blocking | Bug | Correctness bug, silent failure, security issue, missing test for a real failure mode, or a silent fallback that returns the same value as the pre-fix path. A finding that would **survive an honest "I disagree"** from the author. |
-| 🟡 Follow-up | Follow-up | Meaningful coupling, missing error path, mis-shaped test fixture, coupled invariant not asserted anywhere. Worth addressing soon; fine to merge with a follow-up ticket. |
-| 🟢 Optional | Optional | Naming preference, minor cleanup, low-urgency improvement. The author may legitimately ignore these; do not surface them as commit-message material. |
+| Blocking | Bug | Correctness bug, silent failure, security issue, missing test for a real failure mode, or a silent fallback that returns the same value as the pre-fix path. A finding that would **survive an honest "I disagree"** from the author. |
+| Follow-up | Follow-up | Meaningful coupling, missing error path, mis-shaped test fixture, coupled invariant not asserted anywhere. Worth addressing soon; fine to merge with a follow-up ticket. |
+| Optional | Optional | Naming preference, minor cleanup, low-urgency improvement. The author may legitimately ignore these; do not surface them as commit-message material. |
 
 **Reserve Blocking for findings that would survive an honest "I
 disagree."** Optional means "consider this"; Blocking means "I think
@@ -355,10 +355,10 @@ defect. The author can answer in-thread with no code change.
 
 | Label | Prefix | When to use |
 |-------|--------|-------------|
-| 🔴 Blocking | `B-N` | Real bug or failure mode. |
-| 🟡 Follow-up | `F-N` | Worth fixing soon; fine to merge with a ticket. |
-| 🟢 Optional | `O-N` | Naming or cleanup. Author may legitimately ignore. |
-| 💬 Inquiry | `Q-N` | Genuine question about intent. No code change required to answer. |
+| Blocking | `B-N` | Real bug or failure mode. |
+| Follow-up | `F-N` | Worth fixing soon; fine to merge with a ticket. |
+| Optional | `O-N` | Naming or cleanup. Author may legitimately ignore. |
+| Inquiry | `Q-N` | Genuine question about intent. No code change required to answer. |
 
 Use Inquiry sparingly and honestly. It is for when Boop actually
 doesn't know the intent — not for softening a real objection. If the
@@ -409,10 +409,10 @@ messages. Numbered **globally** across the whole audit, in tier order.
 
 | Prefix | Tier | Example |
 |--------|------|---------|
-| `B-N` | 🔴 Blocking | `B1`, `B2` |
-| `F-N` | 🟡 Follow-up | `F1`, `F2` |
-| `O-N` | 🟢 Optional | `O1`, `O2` |
-| `Q-N` | 💬 Inquiry | `Q1`, `Q2` |
+| `B-N` | Blocking | `B1`, `B2` |
+| `F-N` | Follow-up | `F1`, `F2` |
+| `O-N` | Optional | `O1`, `O2` |
+| `Q-N` | Inquiry | `Q1`, `Q2` |
 
 A blocking finding from the first skill is `B1`. The next
 blocking finding — regardless of which skill produced it — is `B2`. The first
@@ -424,7 +424,15 @@ follow-up found anywhere is `F1`. The author can write `fix B1` or
 ## What goes in the SUMMARY
 
 The SUMMARY section is the one comment posted to the PR with the
-`## 🐾 Boop's review` header. Use this structure:
+`## Boop review` header. Use this structure:
+
+The runner reshapes the posted comment after the STE polish: the
+findings table becomes a badge list (the ID and tier render as one
+badge image, the summary is the main line, the file:line the sub
+line), Non-Issues collapses after "What this PR does well", the
+closing token becomes a verdict badge, and confidence renders as a
+badge. Write the plain structure below — never emit badge images or
+emoji yourself.
 
 ```markdown
 ## TL;DR
@@ -437,14 +445,14 @@ changes / needs discussion before merging.]
 
 | ID    | Tier          | File : Line     | Summary                          |
 |-------|---------------|-----------------|----------------------------------|
-| B1    | 🔴 Blocking    | `src/foo.ts:42` | Off-by-one in page cursor        |
-| F1    | 🟡 Follow-up   | `src/bar.ts:88` | Coupled invariant unverified     |
-| O1    | 🟢 Optional    | `src/baz.ts:14` | `d` → `document` for clarity     |
-| Q1    | 💬 Inquiry     | `src/qux.ts:7`  | Intent check on the catch branch |
+| B1    | Blocking | `src/foo.ts:42` | Off-by-one in page cursor        |
+| F1    | Follow-up | `src/bar.ts:88` | Coupled invariant unverified     |
+| O1    | Optional | `src/baz.ts:14` | `d` → `document` for clarity     |
+| Q1    | Inquiry | `src/qux.ts:7`  | Intent check on the catch branch |
 
 The **File : Line** column is required. Every row must point at a
 specific file:line — backticked `` `src/foo.ts:42` ``, no exceptions.
-Empty cells (`| B1 | 🔴 Blocking | | ... |`) are forbidden: the
+Empty cells (`| B1 | Blocking | | ... |`) are forbidden: the
 runner will not fall back to the expert's pin (the boop-210-5
 incident is exactly this failure mode, where the runner's
 post-review placement check stripped empty cells and shipped a
@@ -488,7 +496,7 @@ Commented
 ```
 
 The summary is posted as a single PR comment with the header
-`## 🐾 Boop's review` and the footer the runner adds
+`## Boop review` and the footer the runner adds
 (`Posted by BoopPr · PR <sha> · review #N · good boy powered`).
 Boop does not repeat either of those in the SUMMARY body.
 

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import {
   postStatus,
-  postFinalReaction,
   postReview,
   postInlineComments,
   dropUnreferencedPathLineRefs,
@@ -171,269 +170,86 @@ test("postStatus skips when octokit or statusCommentId is missing", async () => 
   );
 });
 
-// QUB-114: in reaction mode (issue_comment trigger), postStatus
-// is a no-op regardless of the other inputs. The runner adds a
-// single terminal reaction at the end of the run instead.
-test("postStatus skips when noStatusComment is true (QUB-114 reaction mode)", async () => {
-  const log = recordingLogger();
-  const updateCalls = [];
-  const octokit = {
-    rest: {
-      issues: {
-        getComment: async () => ({ data: { body: "current body" } }),
-        updateComment: async (args) => {
-          updateCalls.push(args);
-          return { data: { id: 1 } };
-        },
-        createComment: async () => ({ data: { id: 1 } }),
-      },
+// The status comment has no reaction surface: the receiver's 👀
+// on the trigger comment is the only reaction, and the checklist
+// is the only progress surface.
+
+test("postStatus ignores non-failure stages (the checklist is the surface)", async () => {
+  let reads = 0;
+  const octokit = makeFakeOctokit({
+    getComment: async () => {
+      reads++;
+      return { data: { body: "header + checklist" } };
     },
-  };
-  await postStatus(
-    "auth",
-    undefined,
-    { ...ctx, noStatusComment: true, statusCommentId: 111 },
-    { octokit, ...log },
-  );
-  assert.equal(updateCalls.length, 0, "postStatus must not PATCH the status comment in reaction mode");
-  assert.ok(
-    log.out.some((l) => /reaction mode/.test(l.msg)),
-    "expected a 'reaction mode' skip log entry",
-  );
-});
-
-// QUB-114: postFinalReaction adds the terminal reaction to
-// the trigger comment on done (hooray) or failed (-1). The
-// function resolves the octokit via deps.getOctokit?.() so
-// the live runner's slot-only deps shape works (the prior
-// version destructured deps.octokit and silently no-op'd).
-
-function reactionFakeOctokit(contentToCapture) {
-  const calls = [];
-  return {
-    calls,
-    rest: {
-      reactions: {
-        createForIssueComment: async (args) => {
-          calls.push(args);
-          contentToCapture.value = args.content;
-          return { data: { id: 1 } };
-        },
-      },
+    updateComment: async () => {
+      throw new Error("must not PATCH on a passing stage");
     },
-  };
-}
-
-test("postFinalReaction adds hooray reaction on done (deps.getOctokit slot)", async () => {
-  // This is the bug the reviewer caught: deps in the live
-  // runner exposes getOctokit (a function), not octokit (the
-  // instance). The function must resolve via the slot.
+  });
   const log = recordingLogger();
-  const octokit = reactionFakeOctokit({ value: null });
-  const deps = { log: log.log, errlog: log.errlog, getOctokit: () => octokit };
-  await postFinalReaction("done", { ...ctx, reactionCommentId: 200 }, deps);
-  assert.equal(octokit.calls.length, 1);
-  assert.equal(octokit.calls[0].content, "hooray");
-  assert.equal(octokit.calls[0].comment_id, 200);
-  assert.equal(octokit.calls[0].owner, ctx.prOwner);
-  assert.equal(octokit.calls[0].repo, ctx.prRepo);
+  await postStatus("auth", undefined, ctx, { octokit, ...log });
+  await postStatus("clone", undefined, ctx, { octokit, ...log });
+  await postStatus("review", undefined, ctx, { octokit, ...log });
+  await postStatus("done", undefined, ctx, { octokit, ...log });
+  assert.equal(reads, 0, "no body read for non-failure stages");
   assert.ok(
-    log.out.some((l) => /final reaction added/.test(l.msg)),
-    "expected a 'final reaction added' log entry",
+    log.out.some((l) => /no visible status change/.test(l.msg)),
+    "expected the no-op log line",
   );
 });
 
-test("postFinalReaction adds -1 reaction on failed", async () => {
-  const log = recordingLogger();
-  const octokit = reactionFakeOctokit({ value: null });
-  const deps = { log: log.log, errlog: log.errlog, getOctokit: () => octokit };
-  await postFinalReaction("failed", { ...ctx, reactionCommentId: 201 }, deps);
-  assert.equal(octokit.calls.length, 1);
-  assert.equal(octokit.calls[0].content, "-1");
-  assert.equal(octokit.calls[0].comment_id, 201);
+test("postStatus surfaces a failure with a collapsed error block", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({ data: { body: "header + checklist" } }),
+    updateComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postStatus("failed", "summary parse failed", ctx, {
+    octokit, log: () => {}, errlog: () => {},
+  });
+  assert.match(captured.body, /\*\*Review failed\.\*\* summary parse failed/);
+  assert.match(captured.body, /<details><summary>Error details<\/summary>/);
+  assert.match(captured.body, /summary parse failed/);
+  // No timeline, no timestamp.
+  assert.doesNotMatch(captured.body, /boop-timeline/);
+  assert.doesNotMatch(captured.body, /\d\d:\d\d:\d\dZ/);
 });
 
-test("postFinalReaction falls back to deps.octokit when getOctokit is missing", async () => {
-  // The function must work with both shapes: the live
-  // runner passes a slot (deps.getOctokit), test fixtures
-  // sometimes pass the octokit directly (deps.octokit).
-  const log = recordingLogger();
-  const octokit = reactionFakeOctokit({ value: null });
-  const deps = { log: log.log, errlog: log.errlog, octokit };
-  await postFinalReaction("done", { ...ctx, reactionCommentId: 202 }, deps);
-  assert.equal(octokit.calls.length, 1);
-  assert.equal(octokit.calls[0].content, "hooray");
-  assert.equal(octokit.calls[0].comment_id, 202);
-});
-
-test("postFinalReaction skips when no octokit is available", async () => {
-  // Reaction mode is the only path that calls this; the
-  // runner should still not throw if the handshake never
-  // ran (octokit is null). Best-effort: log + skip.
-  const log = recordingLogger();
-  const deps = { log: log.log, errlog: log.errlog, getOctokit: () => null };
-  await postFinalReaction(
-    "done",
-    { ...ctx, reactionCommentId: 203 },
-    deps,
-  );
-  assert.ok(
-    log.out.some((l) => /skip final reaction/.test(l.msg)),
-    "expected a 'skip' log entry when octokit is null",
-  );
-});
-
-test("postFinalReaction skips when reactionCommentId is missing (pull_request path)", async () => {
-  // pull_request-driven runs do not have a trigger
-  // comment; reactionCommentId is empty. The function is a
-  // no-op there.
-  const log = recordingLogger();
-  const octokit = reactionFakeOctokit({ value: null });
-  const deps = { log: log.log, errlog: log.errlog, getOctokit: () => octokit };
-  await postFinalReaction(
-    "done",
-    { ...ctx, reactionCommentId: null },
-    deps,
-  );
-  assert.equal(octokit.calls.length, 0, "no reaction when no trigger comment");
-  assert.ok(
-    log.out.some((l) => /skip final reaction/.test(l.msg)),
-    "expected a 'skip' log entry when reactionCommentId is empty",
-  );
-});
-
-test("postFinalReaction swallows API errors (best-effort)", async () => {
-  // The function must not fail the run on a reaction API
-  // error. Errors are logged.
-  const log = recordingLogger();
-  const calls = [];
-  const octokit = {
-    rest: {
-      reactions: {
-        createForIssueComment: async () => {
-          calls.push("called");
-          throw new Error("rate-limited");
-        },
-      },
-    },
-  };
-  const deps = { log: log.log, errlog: log.errlog, getOctokit: () => octokit };
-  await postFinalReaction(
-    "done",
-    { ...ctx, reactionCommentId: 204 },
-    deps,
-  );
-  assert.equal(calls.length, 1);
-  assert.ok(
-    log.out.some(
-      (l) => l.level === "ERROR" && /final reaction failed/.test(l.msg),
-    ),
-    "expected a 'final reaction failed' error log entry",
-  );
-});
-
-test("postFinalReaction skips on unknown stage", async () => {
-  const log = recordingLogger();
-  const octokit = reactionFakeOctokit({ value: null });
-  const deps = { log: log.log, errlog: log.errlog, getOctokit: () => octokit };
-  await postFinalReaction(
-    "review", // not in the {done, failed} set
-    { ...ctx, reactionCommentId: 205 },
-    deps,
-  );
-  assert.equal(octokit.calls.length, 0);
-  assert.ok(
-    log.out.some((l) => /unknown stage/.test(l.msg)),
-    "expected an 'unknown stage' log entry",
-  );
-});
-
-test("postStatus appends to existing timeline", async () => {
+test("postStatus replaces an earlier failure report (latest failure wins)", async () => {
+  let served = "header + checklist";
   const updates = [];
   const octokit = makeFakeOctokit({
-    getComment: async () => ({
-      data: { body: "header\n<!-- boop-timeline -->\n- repo cloned" },
-    }),
+    getComment: async () => ({ data: { body: served } }),
     updateComment: async (args) => {
       updates.push(args);
+      // Mirror GitHub: the next read sees the PATCHed body.
+      served = args.body;
       return { data: {} };
     },
   });
-  const log = recordingLogger();
-  await postStatus("review", undefined, ctx, { octokit, ...log });
-  assert.equal(updates.length, 1);
-  assert.ok(updates[0].body.includes("<!-- boop-timeline -->"));
-  assert.ok(updates[0].body.endsWith("— reviewing"));
+  await postStatus("failed", "first failure", ctx, { octokit, log: () => {}, errlog: () => {} });
+  await postStatus("failed", "second failure", ctx, { octokit, log: () => {}, errlog: () => {} });
+  assert.equal(updates.length, 2);
+  const blocks = updates[1].body.match(/boop-failure/g) || [];
+  assert.equal(blocks.length, 1, "one failure block per comment");
+  assert.match(updates[1].body, /second failure/);
+  assert.doesNotMatch(updates[1].body, /first failure/);
 });
 
-test("postStatus prepends a fresh header + separator when no timeline yet", async () => {
+test("postStatus caps the failure body at GitHub's limit", async () => {
   let captured;
+  const huge = "x".repeat(200000);
   const octokit = makeFakeOctokit({
-    getComment: async () => ({ data: { body: "header only, no timeline" } }),
+    getComment: async () => ({ data: { body: "header" } }),
     updateComment: async (args) => { captured = args; return { data: {} }; },
   });
-  await postStatus("auth", undefined, ctx, { octokit, log: () => {}, errlog: () => {} });
-  assert.ok(captured.body.startsWith("Authenticated with GitHub at"));
-  assert.ok(captured.body.includes("<!-- boop-timeline -->"));
-});
-
-test("postStatus renders the <details> block when detail is provided", async () => {
-  let captured;
-  const octokit = makeFakeOctokit({
-    getComment: async () => ({ data: { body: "h\n<!-- boop-timeline -->\n- old" } }),
-    updateComment: async (args) => { captured = args; return { data: {} }; },
-  });
-  await postStatus("failed", "something went wrong", ctx, {
-    octokit, log: () => {}, errlog: () => {},
-  });
-  assert.match(captured.body, /<details>/);
-  assert.match(captured.body, /something went wrong/);
-});
-
-test("postStatus trims older entries when body exceeds 60KB", async () => {
-  let captured;
-  const longEntry = "x".repeat(200);
-  const longBody = "h\n<!-- boop-timeline -->\n" + longEntry.repeat(500);
-  const octokit = makeFakeOctokit({
-    getComment: async () => ({ data: { body: longBody } }),
-    updateComment: async (args) => { captured = args; return { data: {} }; },
-  });
-  await postStatus("done", undefined, ctx, { octokit, log: () => {}, errlog: () => {} });
-  assert.ok(captured.body.includes("earlier entries trimmed"));
+  await postStatus("failed", huge, ctx, { octokit, log: () => {}, errlog: () => {} });
   assert.ok(captured.body.length <= 60000);
+  assert.match(captured.body, /…\(truncated\)/);
 });
 
-test("postStatus 60KB trim preserves the checklist section", async () => {
-  // The checklist sits ABOVE the timeline marker, inside the
-  // kept prefix of the trim — completed rows must survive, or
-  // the next updateStatusChecklist would re-render them as
-  // pending (breaking the monotonic-state guarantee). This test
-  // pins the invariant: a >60KB timeline plus a checked-off
-  // checklist still yields a checked-off checklist.
-  let captured;
-  const checklist = [
-    "<!-- boop-checklist -->",
-    "### Progress",
-    "",
-    "- [x] Gather context (diff, files, walkthrough)",
-    "- [x] Requirements gate — 5 findings kept, 1 rejected",
-    "- [ ] Final summary",
-    "<!-- /boop-checklist -->",
-  ].join("\n");
-  const longBody = `header\n\n${checklist}\n\n<!-- boop-timeline -->\n` + "y".repeat(200).repeat(500);
-  const octokit = makeFakeOctokit({
-    getComment: async () => ({ data: { body: longBody } }),
-    updateComment: async (args) => { captured = args; return { data: {} }; },
-  });
-  await postStatus("review", undefined, ctx, { octokit, log: () => {}, errlog: () => {} });
-  assert.ok(captured.body.includes("earlier entries trimmed"));
-  assert.match(captured.body, /- \[x\] Gather context \(diff, files, walkthrough\)/);
-  assert.match(captured.body, /- \[x\] Requirements gate — 5 findings kept, 1 rejected/);
-  assert.match(captured.body, /- \[ \] Final summary/);
-});
 
 test("postStatus on failed sweeps pending/in-progress checklist rows", async () => {
-  // A failed run must not leave "👀 running" rows under the ❌
+  // A failed run must not leave "running" rows under the failure
   // entry. Pending/in-progress rows move to "skipped (run
   // failed)"; done rows keep their state and detail.
   let captured;
@@ -441,16 +257,16 @@ test("postStatus on failed sweeps pending/in-progress checklist rows", async () 
     "<!-- boop-checklist -->",
     "### Progress",
     "",
-    "- [x] Gather context (diff, files, walkthrough)",
+    "- [x] Prepare the repository — commit abc1234",
     "- [x] Check prior findings — none (first review)",
-    "- [ ] Requirements gate — 👀 running",
-    "- [ ] Pattern + hierarchy check",
-    "- [ ] Final summary",
+    "- [ ] Classify the change — running",
+    "- [ ] Run review lenses",
+    "- [ ] Post the review summary",
     "<!-- /boop-checklist -->",
   ].join("\n");
   const octokit = makeFakeOctokit({
     getComment: async () => ({
-      data: { body: `header\n\n${checklist}\n\n<!-- boop-timeline -->\n- 👃 sniffing` },
+      data: { body: `header\n\n${checklist}` },
     }),
     updateComment: async (args) => { captured = args; return { data: {} }; },
   });
@@ -458,33 +274,29 @@ test("postStatus on failed sweeps pending/in-progress checklist rows", async () 
     octokit, log: () => {}, errlog: () => {},
   });
   // Done rows untouched.
-  assert.match(captured.body, /- \[x\] Gather context \(diff, files, walkthrough\)/);
+  assert.match(captured.body, /- \[x\] Prepare the repository — commit abc1234/);
   assert.match(captured.body, /- \[x\] Check prior findings — none \(first review\)/);
   // In-progress + pending rows closed out.
-  assert.match(captured.body, /- \[ \] ~~Requirements gate~~ — skipped \(run failed\)/);
-  assert.match(captured.body, /- \[ \] ~~Pattern \+ hierarchy check~~ — skipped \(run failed\)/);
-  assert.match(captured.body, /- \[ \] ~~Final summary~~ — skipped \(run failed\)/);
-  // The failure timeline entry still lands (timestamped).
-  assert.match(captured.body, /— failed/);
+  assert.match(captured.body, /- \[ \] ~~Classify the change~~ — skipped \(run failed\)/);
+  assert.match(captured.body, /- \[ \] ~~Run review lenses~~ — skipped \(run failed\)/);
+  assert.match(captured.body, /- \[ \] ~~Post the review summary~~ — skipped \(run failed\)/);
+  // The failure block still lands.
+  assert.match(captured.body, /\*\*Review failed\.\*\* summary parse failed/);
 });
 
 test("postStatus on a non-failed stage leaves the checklist rows alone", async () => {
-  let captured;
-  const checklist = [
-    "<!-- boop-checklist -->",
-    "### Progress",
-    "",
-    "- [ ] Requirements gate — 👀 running",
-    "<!-- /boop-checklist -->",
-  ].join("\n");
+  let reads = 0;
   const octokit = makeFakeOctokit({
-    getComment: async () => ({
-      data: { body: `header\n\n${checklist}\n\n<!-- boop-timeline -->` },
-    }),
-    updateComment: async (args) => { captured = args; return { data: {} }; },
+    getComment: async () => {
+      reads++;
+      return { data: { body: "header\n<!-- boop-checklist -->\n- [ ] Classify the change — running\n<!-- /boop-checklist -->" } };
+    },
+    updateComment: async () => {
+      throw new Error("must not PATCH on a passing stage");
+    },
   });
   await postStatus("done", undefined, ctx, { octokit, log: () => {}, errlog: () => {} });
-  assert.match(captured.body, /- \[ \] Requirements gate — 👀 running/);
+  assert.equal(reads, 0);
 });
 
 test("postStatus swallows errors (best-effort)", async () => {
@@ -492,7 +304,7 @@ test("postStatus swallows errors (best-effort)", async () => {
   const octokit = makeFakeOctokit({
     getComment: async () => { throw new Error("boom"); },
   });
-  await postStatus("auth", undefined, ctx, { octokit, ...log });
+  await postStatus("failed", "reason", ctx, { octokit, ...log });
   assert.ok(log.out.some((l) => l.level === "ERROR" && /comment update failed/.test(l.msg)));
 });
 
@@ -502,25 +314,24 @@ test("updateStatusChecklist: inserts the unchecked checklist into the status com
   let captured;
   const octokit = makeFakeOctokit({
     getComment: async () => ({
-      data: { body: "🐾 **Boop's on the case!** (review)\n\n<!-- boop-timeline -->" },
+      data: { body: "**Reviewing `abc`** (review)\n\nUpdates appear here as the run progresses." },
     }),
     updateComment: async (args) => { captured = args; return { data: {} }; },
   });
   await updateStatusChecklist(
     ctx,
     { octokit, log: () => {}, errlog: () => {} },
-    { gather: { state: "in_progress" } },
+    { prepare: { state: "in_progress" } },
   );
   assert.match(captured.body, /<!-- boop-checklist -->/);
-  assert.match(captured.body, /- \[ \] Gather context/);
-  assert.match(captured.body, /- \[ \] Final summary/);
-  // The timeline is preserved.
-  assert.match(captured.body, /<!-- boop-timeline -->/);
+  assert.match(captured.body, /- \[ \] Prepare the repository/);
+  assert.match(captured.body, /- \[ \] Post the review summary/);
+  // The hidden state marker (added after this call) is preserved.
 });
 
 test("updateStatusChecklist: checks rows off and merges into the existing section", async () => {
   let served =
-    "header\n<!-- boop-checklist -->\n### Progress\n\n- [ ] Gather context (diff, files, walkthrough)\n- [ ] Check prior findings\n- [ ] Requirements gate\n- [ ] Pattern + hierarchy check\n- [ ] Correctness / safety / surface area review\n- [ ] Post inline findings\n- [ ] Final summary\n<!-- /boop-checklist -->\n<!-- boop-timeline -->\n";
+    "header\n<!-- boop-checklist -->\n### Progress\n\n- [ ] Prepare the repository\n- [ ] Read the diff and context\n- [ ] Classify the change\n- [ ] Run review lenses\n- [ ] Check prior findings\n- [ ] Verify findings\n- [ ] Write the review\n- [ ] Retire prior review\n- [ ] Post the review summary\n- [ ] Post inline findings\n- [ ] Auto-fix findings\n<!-- /boop-checklist -->\n";
   const updates = [];
   const octokit = makeFakeOctokit({
     getComment: async () => ({ data: { body: served } }),
@@ -532,19 +343,19 @@ test("updateStatusChecklist: checks rows off and merges into the existing sectio
     },
   });
   const deps = { octokit, log: () => {}, errlog: () => {} };
-  await updateStatusChecklist(ctx, deps, { gather: { state: "done" } });
+  await updateStatusChecklist(ctx, deps, { prepare: { state: "done" } });
   await updateStatusChecklist(ctx, deps, {
-    gate: { state: "done", detail: "3 findings kept, 1 rejected" },
+    verify: { state: "done", detail: "3 findings kept, 1 rejected" },
   });
   assert.equal(updates.length, 2);
-  assert.match(updates[0].body, /- \[x\] Gather context \(diff, files, walkthrough\)/);
-  assert.match(updates[1].body, /- \[x\] Requirements gate — 3 findings kept, 1 rejected/);
-  // First update persisted — second body still shows gather done.
-  assert.match(updates[1].body, /- \[x\] Gather context/);
+  assert.match(updates[0].body, /- \[x\] Prepare the repository/);
+  assert.match(updates[1].body, /- \[x\] Verify findings — 3 findings kept, 1 rejected/);
+  // First update persisted — second body still shows prepare done.
+  assert.match(updates[1].body, /- \[x\] Prepare the repository/);
 });
 
 test("updateStatusChecklist: skips the PATCH when the merged checklist is unchanged", async () => {
-  const body = "header\n<!-- boop-checklist -->\n### Progress\n\n- [x] Gather context (diff, files, walkthrough)\n- [ ] Check prior findings\n- [ ] Requirements gate\n- [ ] Pattern + hierarchy check\n- [ ] Correctness / safety / surface area review\n- [ ] Post inline findings\n- [ ] Final summary\n<!-- /boop-checklist -->\n<!-- boop-timeline -->";
+  const body = "header\n<!-- boop-checklist -->\n### Progress\n\n- [x] Prepare the repository\n- [ ] Read the diff and context\n- [ ] Classify the change\n- [ ] Run review lenses\n- [ ] Check prior findings\n- [ ] Verify findings\n- [ ] Write the review\n- [ ] Retire prior review\n- [ ] Post the review summary\n- [ ] Post inline findings\n- [ ] Auto-fix findings\n<!-- /boop-checklist -->";
   const octokit = makeFakeOctokit({
     getComment: async () => ({ data: { body } }),
     updateComment: async () => { throw new Error("must not PATCH"); },
@@ -552,11 +363,11 @@ test("updateStatusChecklist: skips the PATCH when the merged checklist is unchan
   await updateStatusChecklist(
     ctx,
     { octokit, log: () => {}, errlog: () => {} },
-    { gather: { state: "done" } },
+    { prepare: { state: "done" } },
   );
 });
 
-test("updateStatusChecklist: skips in reaction mode and without a comment id", async () => {
+test("updateStatusChecklist: skips without a comment id and on an empty update", async () => {
   let read = 0;
   const octokit = makeFakeOctokit({
     getComment: async () => { read += 1; return { data: { body: "x" } }; },
@@ -564,14 +375,9 @@ test("updateStatusChecklist: skips in reaction mode and without a comment id", a
   });
   const deps = { octokit, ...recordingLogger(), errlog: () => {} };
   await updateStatusChecklist(
-    { ...ctx, noStatusComment: true },
-    deps,
-    { gather: { state: "done" } },
-  );
-  await updateStatusChecklist(
     { ...ctx, statusCommentId: null },
     deps,
-    { gather: { state: "done" } },
+    { prepare: { state: "done" } },
   );
   await updateStatusChecklist(ctx, deps, {});
   assert.equal(read, 0, "must not read the comment in skip cases");
@@ -585,7 +391,7 @@ test("updateStatusChecklist: swallows GitHub errors (best-effort)", async () => 
   await updateStatusChecklist(
     ctx,
     { octokit, ...log },
-    { gather: { state: "done" } },
+    { prepare: { state: "done" } },
   );
   assert.ok(log.out.some((l) => l.level === "ERROR" && /checklist update failed/.test(l.msg)));
 });
@@ -601,7 +407,7 @@ test("postReview posts summary with head-SHA marker", async () => {  let capture
   assert.equal(captured.repo, "boop");
   assert.equal(captured.issue_number, 42);
   assert.match(captured.body, /## Boop review/);
-  assert.match(captured.body, /✅ \*\*Confidence: high\*\*/);
+  assert.match(captured.body, /!\[Confidence: High\]\(https:\/\/img\.shields\.io\/badge\/Confidence-High-brightgreen\?style=flat-square\)/);
   assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
 });
 
@@ -658,8 +464,52 @@ test("postReview uses re-review header when reviewNumber > 1", async () => {
   });
   await postReview(octokit, "body", 3, "low", ctx);
   assert.match(captured.body, /## Boop re-review #3/);
-  assert.match(captured.body, /🚨/);
+  assert.match(captured.body, /!\[Confidence: Low\]\(https:\/\/img\.shields\.io\/badge\/Confidence-Low-critical\?style=flat-square\)/);
   assert.match(captured.body, /review #3/);
+});
+
+test("postReview renders the verdict badge beside confidence when given", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(octokit, "body", 1, "medium", ctx, {}, undefined, null, null, "changes-requested");
+  assert.match(captured.body, /!\[Confidence: Medium\]/);
+  assert.match(captured.body, /!\[Verdict: Changes requested\]/);
+  // No verdict passed → confidence alone (back-compat).
+  let bare;
+  const octokit2 = makeFakeOctokit({
+    createComment: async (args) => { bare = args; return { data: {} }; },
+  });
+  await postReview(octokit2, "body", 1, "medium", ctx);
+  assert.match(bare.body, /!\[Confidence: Medium\]/);
+  assert.ok(!bare.body.includes("![Verdict:"));
+});
+
+test("postReview strips emoji from the body before posting", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(octokit, "## TL;DR\nClean change ✅ with `d` → `document`.", 1, "high", ctx);
+  assert.match(captured.body, /Clean change with `d` → `document`\./);
+  assert.ok(!captured.body.includes("✅") || captured.body.includes("!["));
+});
+
+test("postReview drops a findings sub-line whose only reference was unreferenced", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  const body = [
+    "## Findings",
+    "",
+    "- ![B1 Blocking](x) **Fix it**",
+    "  <sub>`src/gone.ts:9`</sub>",
+  ].join("\n");
+  await postReview(octokit, body, 1, "high", ctx, {}, new Set());
+  assert.ok(!captured.body.includes("<sub></sub>"), "empty sub tag removed");
+  assert.match(captured.body, /\*\*Fix it\*\*/);
 });
 
 test("postReview trims body to 65KB with truncation marker", async () => {
@@ -1116,6 +966,13 @@ test("postInlineComments appends the inline-key marker to every body (QUB-103)",
       p.body,
       new RegExp(`<!-- boop-inline: ${p.path}:${p.line}:[0-9a-f]{16} -->`),
       `body for ${p.path}:${p.line} must carry the inline-key marker`,
+    );
+    // The current run's review id rides on every inline so cleanup
+    // can recognize its own threads (the #668 regression guard).
+    assert.match(
+      p.body,
+      /<!-- boop-review-id: test-review-uuid -->/,
+      `body for ${p.path}:${p.line} must carry the review-id marker`,
     );
   }
 });
@@ -1771,6 +1628,90 @@ test("cleanupPriorReview counts errors but keeps going", async () => {
   assert.ok(log.out.some((l) => l.level === "ERROR" && /resolve failed/.test(l.msg)));
 });
 
+test("cleanupPriorReview never retires the current review's artifacts", async () => {
+  const fetchImpl = makeScriptedFetch([
+    {
+      ok: true,
+      json: async () => ({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [
+                  // A prior thread: cleanup may resolve it.
+                  {
+                    id: "T_prior",
+                    isResolved: false,
+                    isOutdated: true,
+                    comments: {
+                      nodes: [{ author: { login: "booppr[bot]" }, body: "old finding" }],
+                    },
+                  },
+                  // This run's thread: carries the current review id.
+                  {
+                    id: "T_current",
+                    isResolved: false,
+                    isOutdated: true,
+                    comments: {
+                      nodes: [{
+                        author: { login: "booppr[bot]" },
+                        body: "new finding\n<!-- boop-review-id: test-review-uuid -->",
+                      }],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    },
+    {
+      ok: true,
+      json: async () => ([
+        { id: 1, node_id: "N1", body: "prior summary", user: { login: "booppr[bot]" } },
+        {
+          id: 2,
+          node_id: "N2",
+          body: "current summary\n<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->",
+          user: { login: "booppr[bot]" },
+        },
+        {
+          id: 100,
+          node_id: "N3",
+          body: "current status",
+          user: { login: "booppr[bot]" },
+        },
+      ]),
+    },
+    {
+      ok: true,
+      json: async () => ({
+        data: { resolveReviewThread: { thread: { id: "T_prior", isResolved: true } } },
+      }),
+    },
+    {
+      ok: true,
+      json: async () => ({
+        data: { minimizeComment: { minimizedComment: { isMinimized: true } } },
+      }),
+    },
+  ]);
+  const log = recordingLogger();
+  const result = await cleanupPriorReview(
+    "tok",
+    ctx,
+    { fetchImpl, ...log },
+    {
+      excludeCommentIds: [ctx.statusCommentId],
+      excludeReviewId: ctx.reviewId,
+      excludeHeadSha: ctx.prHeadSha,
+    },
+  );
+  assert.deepEqual(result, { resolved: 1, minimized: 1, errors: 0 });
+});
+
 test("cleanupPriorReview skips bot filter when ctx.botLogin is null", async () => {
   const noBotCtx = { ...ctx, botLogin: null };
   const fetchImpl = makeScriptedFetch([
@@ -1923,16 +1864,18 @@ test("writeWorkflowState swallows errors (best-effort)", async () => {
 
 // --- renderInitialStatusBody (QUB-99) ---------------------------------
 
-test("renderInitialStatusBody matches the receiver template", () => {
+test("renderInitialStatusBody matches the template", () => {
   // The header is pinned so a future rename of the status
   // template surfaces here (QUB-93 user-visible surface).
-  // Copy contract (2026-10-07): plain, no mascot.
+  // Copy contract: plain, no mascot, no timeline.
   const body = renderInitialStatusBody(ctx, {});
   assert.ok(body.startsWith("**Reviewing `0123456`** (review)"),
     "initial body must start with the template, got: " + body.slice(0, 60));
   assert.match(body, /Updates appear here/);
-  assert.match(body, /<!-- boop-timeline -->/);
+  assert.match(body, /- \[ \] Prepare the repository — running/);
   assert.ok(!body.includes("Triggered by"));
+  assert.doesNotMatch(body, /boop-timeline/);
+  assert.doesNotMatch(body, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
 });
 
 test("renderInitialStatusBody renders re-review label", () => {
@@ -2124,4 +2067,29 @@ test("postReview: no artifacts param keeps the body footer-only (back-compat)", 
   });
   await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
   assert.equal(String(captured.body).includes("### Artifacts"), false);
+});
+
+// --- local review mode ------------------------------------------------
+
+test("postStatus and ensureStatusComment skip in local review mode", async () => {
+  const log = recordingLogger();
+  let reads = 0;
+  const octokit = makeFakeOctokit({
+    getComment: async () => {
+      reads++;
+      return { data: { body: "header" } };
+    },
+    updateComment: async () => {
+      throw new Error("must not PATCH in local review mode");
+    },
+    createComment: async () => {
+      throw new Error("must not CREATE in local review mode");
+    },
+  });
+  const localCtx = { ...ctx, localReview: true, statusCommentId: null };
+  await postStatus("failed", "boom", localCtx, { octokit, ...log });
+  await updateStatusChecklist(localCtx, { octokit, ...log }, { prepare: { state: "done" } });
+  assert.equal(await ensureStatusComment(octokit, localCtx, log, null, null), null);
+  assert.equal(reads, 0);
+  assert.ok(log.out.some((l) => /local review/.test(l.msg)));
 });

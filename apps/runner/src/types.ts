@@ -90,7 +90,7 @@ export type Ctx = {
   debug: boolean;
   home: string;
   cwd: string;
-  noStatusComment: boolean;
+  localReview: boolean;
   rtkDisabled: boolean;
   dashboardUrl: string | null;
   dashboardToken: string | null;
@@ -869,6 +869,14 @@ export type State = {
   // Cleanup result
   cleanup?: { resolved: number; minimized: number; errors: number } | null;
 
+  // The comment ids THIS run posted, recorded so the cleanup stage
+  // can exclude them from "prior artifact" retirement (the #668
+  // regression: cleanup minimized the summary it had just posted).
+  // fixCommentIds covers the auto-fix summary + skip comments, which
+  // deliberately carry no boop marker.
+  summaryCommentId?: number | null;
+  fixCommentIds?: number[];
+
   // What the inlines stage actually landed (the postInlineComments
   // result). The status-comment checklist renders "N posted" from
   // this — the attempted count alone would overstate the row when
@@ -1005,7 +1013,16 @@ export type Overrides = {
     ctx: Ctx,
     deps: Deps,
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
-  cleanupPriorReview?: (token: string, ctx: Ctx, deps: Deps) => Promise<CleanupResult>;
+  cleanupPriorReview?: (
+    token: string,
+    ctx: Ctx,
+    deps: Deps,
+    opts?: {
+      excludeCommentIds?: ReadonlyArray<number>;
+      excludeReviewId?: string | null;
+      excludeHeadSha?: string | null;
+    },
+  ) => Promise<CleanupResult>;
   postStage?: (
     stageName: string,
     ctx: Ctx,

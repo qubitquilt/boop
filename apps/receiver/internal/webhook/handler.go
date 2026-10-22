@@ -1157,8 +1157,6 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// events, so the call returns without further side effects.
 	// The runner creates the initial status comment on its first
 	// PATCH (BOOP_STATUS_COMMENT_ID is passed as 0).
-	// QUB-114: pull_request-driven runs use the status-comment
-	// surface (default behavior). noStatusComment=false.
 	// tenantID doubles as verifiedTenantID: it is the tenant
 	// whose secret HMAC-verified this delivery (slug-resolved on
 	// the per-tenant path, installation-resolved on the legacy
@@ -1407,7 +1405,6 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		triggeredByUserID: ic.SenderID,
 		installationID:    installationID,
 		reviewNumber:      reviewNumber,
-		noStatusComment:   true,
 		verifiedTenantID:  tenantID,
 	})
 	if submitErr != nil || !jobCreated {
@@ -1437,55 +1434,6 @@ func (h *Handler) computeReviewNumber(ctx context.Context, client ghIssueClientA
 		return 0, "", err
 	}
 	return n + 1, lastSHA, nil
-}
-
-// Status stages used in renderStatusBody. The runner can refer to the
-// same stage constants when it PATCHes the comment.
-const (
-	StatusInitial = "initial"
-	StatusAuth    = "auth"
-	StatusClone   = "clone"
-	StatusReview  = "review"
-	StatusDone    = "done"
-	StatusFailed  = "failed"
-
-	// statusTimelineSep is appended to the initial status body so the
-	// runner's PATCH path can stay append-only — it never overwrites
-	// the receiver-supplied header (which carries the review label and
-	// trigger attribution).
-	statusTimelineSep = "<!-- boop-timeline -->"
-)
-
-func renderStatusBody(stage, sha, by string, reviewNumber int) string {
-	short := sha
-	if len(short) > 7 {
-		short = short[:7]
-	}
-	byLine := ""
-	if by != "" {
-		byLine = fmt.Sprintf("Triggered by @%s\n\n", by)
-	}
-	// reviewLabel disambiguates re-reviews in the status thread so
-	// users can tell at a glance which run produced the comments.
-	reviewLabel := "review"
-	if reviewNumber > 1 {
-		reviewLabel = fmt.Sprintf("re-review #%d", reviewNumber)
-	}
-	switch stage {
-	case StatusInitial:
-		return fmt.Sprintf("🐾 **Boop's on the case!** (%s)\n\n%sLast commit: `%s`. Digging in now — updates will appear here.\n\n%s", reviewLabel, byLine, short, statusTimelineSep)
-	case StatusAuth:
-		return fmt.Sprintf("🤝 **Paw-shaken in** — authenticated with GitHub. (%s)\n\n%sLast commit: `%s`.", reviewLabel, byLine, short)
-	case StatusClone:
-		return fmt.Sprintf("🥎 **Boop fetched the repo** at `%s`. (%s)\n\n%sTrotting to the PR head and starting the multi-lens review.", short, reviewLabel, byLine)
-	case StatusReview:
-		return fmt.Sprintf("👃 **Boop is sniffing** — running the multi-lens review on `%s`. (%s)", short, reviewLabel)
-	case StatusDone:
-		return "🦴 **Boop brought you a bone.** See the comment below."
-	case StatusFailed:
-		return fmt.Sprintf("❌ **Boop lost the bone.** Check the Job logs for details. (%s)", reviewLabel)
-	}
-	return fmt.Sprintf("boop status: %s", stage)
 }
 
 // jobSlotStatus is the result of checkJobSlot — a
@@ -1617,16 +1565,6 @@ func duplicateReviewReply(status, headSHA string) string {
 // BOOP_SENDER_LOGIN so the runner can render its "Triggered by @user"
 // attribution on the initial status comment). Empty for
 // pull_request triggers.
-// boolToString maps a Go bool to the "1" / "" env-var form
-// the runner uses. Empty means "off" (the runner's default
-// for every boolean switch).
-func boolToString(b bool) string {
-	if b {
-		return "1"
-	}
-	return ""
-}
-
 // submitJobOutcome is the structured outcome of one
 // submitJobCore call. The webhook path and the
 // BOOP-31 on-demand POST each render their own HTTP
@@ -1743,7 +1681,6 @@ type submitJobArgs struct {
 	installationID    int64
 	reviewNumber      int
 	labels            []string
-	noStatusComment   bool
 	// BOOP-126: the Job name to submit. Empty builds the
 	// canonical name from (owner, repo, number, headSHA); set,
 	// it is the re-review's -r{N} name so a completed SHA can be
@@ -2081,13 +2018,6 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// rollout. Per-PR labels (boop:openrouter-sdk) override
 		// this for a single review.
 		OpenRouterSDKEnabled: sdkEnabled,
-		// QUB-114: in reaction mode (issue_comment trigger) the
-		// runner does not post a status comment; it adds a
-		// single terminal reaction to the trigger comment
-		// instead. The author's view is 👀 (set by the
-		// receiver) → 🎉 / 👎 (set by the runner). No
-		// PATCH loop, no per-stage notifications.
-		NoStatusComment: boolToString(args.noStatusComment),
 		// QUB-106: forwarded into OPENROUTER_MODEL. The
 		// receiver's Config.OpenRouterModel is sourced from
 		// the OPENROUTER_MODEL env var on the receiver
@@ -2437,15 +2367,6 @@ type templateVars struct {
 	OpenRouterHTTPReferer   string
 	OpenRouterAppTitle      string
 	OpenRouterAppCategories string
-	// QUB-114: when true, the runner uses reactions on the
-	// trigger comment instead of posting a status comment.
-	// "1" for issue_comment triggers; empty otherwise. Skips
-	// the PATCH loop so the author is not dinged on every
-	// status update. The trigger comment received the 👀
-	// reaction from the receiver; the runner adds a single
-	// terminal reaction (🎉 on done, 👎 on failed) at the
-	// end of the run.
-	NoStatusComment string
 	// BOOP-20: per-tenant PriorityClass name. The receiver
 	// resolves the tenant's tier (BOOP-10: tenant.PriorityClass)
 	// and stamps the Job's `spec.priorityClassName`. Empty +

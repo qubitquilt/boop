@@ -420,7 +420,6 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		installationID:    *installID,
 		reviewNumber:      reviewNumber,
 		labels:            nil,
-		noStatusComment:   true,
 		jobName:           jobName,
 		parentRunID:       priorRunID,
 		// The path tenant is the session-authorized identity for

@@ -56,7 +56,6 @@ import { runInitMode } from "./lib/init_mode.ts";
 import {
   postStatus,
   ensureStatusComment,
-  postFinalReaction,
   readWorkflowState,
   writeWorkflowState,
 } from "./lib/github.ts";
@@ -175,11 +174,7 @@ function makeDeps(
     getOctokit: () => octokitSlot.get(),
     currentCtx: () => statusCommentSlot.applyTo(ctx),
     postStatus: postStatusWrapper,
-    cloneRepo: (token, c, d) =>
-      cloneRepo(token, c, {
-        ...d,
-        postStatus: (s) => postStatusWrapper(s, undefined),
-      } as Parameters<typeof cloneRepo>[2]),
+    cloneRepo: (token, c, d) => cloneRepo(token, c, d),
   };
 }
 
@@ -705,10 +700,6 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
 
     await postRunnerTelemetryIfAny(state, ctx, deps);
     await postDashboardStatus("done", ctx, { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl });
-    await deps.postStatus("done");
-    if (ctx.noStatusComment) {
-      await postFinalReaction("done", ctx, deps);
-    }
   } catch (err) {
     log.errlog("review", "staged workflow failed", { error: String(err instanceof Error ? err.message : err) });
     await postRunnerTelemetryIfAny(state, ctx, deps);
@@ -720,9 +711,6 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       reason,
     );
     await deps.postStatus("failed", reason);
-    if (ctx.noStatusComment) {
-      await postFinalReaction("failed", ctx, deps);
-    }
     throw err;
   } finally {
     stopHeartbeat();

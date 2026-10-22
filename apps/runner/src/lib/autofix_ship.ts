@@ -187,8 +187,8 @@ async function postFixSummaryComment(
   deps: Deps,
   octokit: OctokitLike | null | undefined,
   report: AutofixReport,
-): Promise<boolean> {
-  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return false;
+): Promise<number | null> {
+  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return null;
   const body = [
     `## 🐾 Boop applied ${report.fixed.length} fix${report.fixed.length === 1 ? "" : "es"}`,
     "",
@@ -207,18 +207,18 @@ async function postFixSummaryComment(
     throw new Error("fix-summary comment must not carry a boop marker");
   }
   try {
-    await octokit.rest.issues.createComment({
+    const { data: created } = await octokit.rest.issues.createComment({
       owner: ctx.prOwner,
       repo: ctx.prRepo,
       issue_number: Number(ctx.prNumber),
       body,
     });
-    return true;
+    return created?.id ?? null;
   } catch (err) {
     deps.errlog("autofix", "fix-summary comment failed", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return false;
+    return null;
   }
 }
 
@@ -229,22 +229,22 @@ async function postSkipComment(
   deps: Deps,
   octokit: OctokitLike | null | undefined,
   reason: string,
-): Promise<boolean> {
-  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return false;
+): Promise<number | null> {
+  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return null;
   const body = `## 🐾 Boop skipped the auto-fix\n\n${reason}\n`;
   try {
-    await octokit.rest.issues.createComment({
+    const { data: created } = await octokit.rest.issues.createComment({
       owner: ctx.prOwner,
       repo: ctx.prRepo,
       issue_number: Number(ctx.prNumber),
       body,
     });
-    return true;
+    return created?.id ?? null;
   } catch (err) {
     deps.errlog("autofix", "skip comment failed", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return false;
+    return null;
   }
 }
 
@@ -270,6 +270,14 @@ export async function shipAutoFix(
   state: State,
   report: AutofixReport,
 ): Promise<void> {
+  // Every comment this pass posts is recorded on state so the
+  // cleanup stage can exclude it from "prior artifact" retirement.
+  // The fix summary deliberately carries no boop marker, so the
+  // comment id is the only handle.
+  const recordCommentId = (id: number | null): void => {
+    if (!id) return;
+    state.fixCommentIds = [...(state.fixCommentIds || []), id];
+  };
   const repoDir = deps.paths.repoDir;
   const octokit = state.octokit;
 
@@ -301,7 +309,7 @@ export async function shipAutoFix(
   if (!report.bounds || !report.bounds.ok) {
     const reason = renderSkipReason("bounds", renderBoundsReason(report.bounds ?? { ok: true, files: 0, changedLines: 0 }));
     report.skip = { kind: "bounds", reason };
-    await postSkipComment(ctx, deps, octokit, reason);
+    recordCommentId(await postSkipComment(ctx, deps, octokit, reason));
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
@@ -346,7 +354,7 @@ export async function shipAutoFix(
   if (!stagedBounds.ok) {
     const reason = renderSkipReason("bounds", renderBoundsReason(stagedBounds));
     report.skip = { kind: "bounds", reason };
-    await postSkipComment(ctx, deps, octokit, reason);
+    recordCommentId(await postSkipComment(ctx, deps, octokit, reason));
     await discardWorkingTree(deps, ctx, repoDir, false);
     return;
   }
@@ -376,7 +384,7 @@ export async function shipAutoFix(
       const reason = renderSkipReason(pushFailure.kind, "");
       report.skip = { kind: pushFailure.kind, reason };
       deps.log("autofix", `push skipped: ${pushFailure.kind}`, { detail: pushFailure.detail.slice(0, 500) });
-      await postSkipComment(ctx, deps, octokit, reason);
+      recordCommentId(await postSkipComment(ctx, deps, octokit, reason));
     } else {
       deps.errlog("autofix", "push failed; not posting a skip comment", {
         detail: pushFailure.detail.slice(0, 500),
@@ -397,5 +405,5 @@ export async function shipAutoFix(
     changedLines: stagedBounds.changedLines,
     fixed: report.fixed.length,
   });
-  await postFixSummaryComment(ctx, deps, octokit, report);
+  recordCommentId(await postFixSummaryComment(ctx, deps, octokit, report));
 }

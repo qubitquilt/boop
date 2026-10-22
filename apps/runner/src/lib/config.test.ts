@@ -182,20 +182,6 @@ test("loadConfig treats other BOOP_RTK_DISABLED values as enabled", () => {
   }
 });
 
-// QUB-114: BOOP_NO_STATUS_COMMENT=1 means the runner uses
-// reactions on the trigger comment instead of a status
-// comment thread. The receiver sets this for issue_comment
-// triggers; the runner reads it via loadConfig.
-test("loadConfig defaults noStatusComment to false", () => {
-  const ctx = loadConfig(validEnv);
-  assert.equal(ctx.noStatusComment, false);
-});
-
-test("loadConfig parses BOOP_NO_STATUS_COMMENT=1", () => {
-  const ctx = loadConfig({ ...validEnv, BOOP_NO_STATUS_COMMENT: "1" });
-  assert.equal(ctx.noStatusComment, true);
-});
-
 // BOOP_TOOLS_ENABLED is the operator kill switch for
 // the agent tool set. Default `true` so tool execution is on
 // by default; setting the env var to "0" disables it. The flag
@@ -614,4 +600,21 @@ test("an unreadable review depth tightens the review to base", () => {
   assert.equal(loadConfig(validEnv).reviewMaxDepth, "base");
   assert.equal(loadConfig({ ...validEnv, BOOP_REVIEW_MAX_DEPTH: "" }).reviewMaxDepth, "base");
   assert.equal(loadConfig({ ...validEnv, BOOP_REVIEW_MAX_DEPTH: "apexx" }).reviewMaxDepth, "base");
+});
+
+// --- local review mode ------------------------------------------------
+
+test("loadConfig marks BOOP_LOCAL_REVIEW runs as localReview", () => {
+  // A local review records GitHub calls through a fake Octokit; it
+  // must not create or advance a PR status comment.
+  assert.equal(loadConfig(validEnv).localReview, false);
+  assert.equal(
+    loadConfig({ ...validEnv, BOOP_LOCAL_REVIEW: "1" }).localReview,
+    true,
+  );
+  // The heuristic path: both App fields empty is treated as local.
+  assert.equal(
+    loadConfig({ ...validEnv, GITHUB_APP_ID: "", GITHUB_APP_INSTALLATION_ID: "" }).localReview,
+    true,
+  );
 });

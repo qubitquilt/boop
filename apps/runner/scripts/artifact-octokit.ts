@@ -177,11 +177,11 @@ export function makeArtifactRecorder(): ArtifactRecorder {
         },
       },
       reactions: {
-        // createForIssueComment is the optional 👎/🎉
-        // reaction on the trigger comment. The CLI sets
-        // both noStatusComment=1 and reactionCommentId=0, so
-        // the runner should never reach here; the fake
-        // records the call so the artifact's manifest can
+        // createForIssueComment is the optional reaction on
+        // the trigger comment. The runner no longer adds a
+        // terminal reaction, and the CLI passes
+        // reactionCommentId=0, so this should never fire; the
+        // fake records the call so the artifact's manifest can
         // expose it (helpful when debugging).
         createForIssueComment: async (_args) => {
           recorder.calls.addCommentReaction += 1;

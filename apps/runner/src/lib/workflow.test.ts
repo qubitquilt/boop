@@ -8,6 +8,7 @@ import {
   runStages,
   runSubWorkflow,
   checklistUpdatesForStage,
+  checklistStartUpdatesForStage,
   checkpointSubStage,
   priorFindingsSubStage,
   DEFAULT_MAX_ATTEMPTS,
@@ -18,7 +19,6 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import { applyVerdicts } from "./validate.ts";
-import { SHORT } from "./github.ts";
 import { SKILL_NAMES, configureDispatchCeiling, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import { renderChunkCoverage } from "./chunking.ts";
@@ -31,9 +31,11 @@ test("STAGES lists the seven macro stages in order", () => {
   // Pinned by the QUB-89 spike. The seven macro stages are:
   // handshake, fetch, sniff, summary, inlines, fix, cleanup. The
   // `sniff` macro-stage wraps a sub-workflow; `fix` (BOOP-157) is
-  // the auto-fix pass, gated on its feature flag. Any change to the
-  // macro order or identity is a breaking change for the gate
-  // (QUB-90), retry (QUB-91), and resume (QUB-92) PRs.
+  // the auto-fix pass, gated on its feature flag. Cleanup runs
+  // LAST but must never retire the review this run posted — the
+  // exclusions in cleanupStage own that (the #668 regression).
+  // Any change to the macro order or identity is a breaking change
+  // for the gate (QUB-90), retry (QUB-91), and resume (QUB-92) PRs.
   assert.deepEqual(
     STAGES.map((s) => s.id),
     ["handshake", "fetch", "sniff", "summary", "inlines", "fix", "cleanup"],
@@ -1706,18 +1708,18 @@ test("the fetch stage pins one flag source that the tool registry and prompt agr
   assert.equal(await promptAdvertises("code_graph", offDeps), false);
 });
 
-test("checklistUpdatesForStage reports the graph row, and {} without a briefing", async () => {
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
-  // No briefing: the common case, and it must stay invisible
+test("checklistUpdatesForStage: the graph stage owns no row of its own", async () => {
+  // The code-graph stage is an enrichment pass inside "Read the
+  // diff and context"; it does not check a row off (the walkthrough
+  // stage completes that row). A briefing must stay invisible here
   // rather than posting a "graph: 0 symbols" line to the author.
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  assert.equal(stage?.id, "code-graph");
   assert.deepEqual(checklistUpdatesForStage(fakeCtx, {}, "code-graph"), {});
   const withBriefing = {
     codeGraphBriefing: { text: "<code-graph/>", symbolCount: 3, unresolved: 1 },
   };
-  const updates = checklistUpdatesForStage(fakeCtx, withBriefing, "code-graph");
-  assert.equal(updates.gather?.state, "done");
-  assert.match(String(updates.gather?.detail), /3 symbols/);
-  assert.match(String(updates.gather?.detail), /1 unresolved/);
+  assert.deepEqual(checklistUpdatesForStage(fakeCtx, withBriefing, "code-graph"), {});
 });
 
 test("affectedTests is computed even when the briefing cannot resolve (F1)", async () => {
@@ -3785,92 +3787,25 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   });
 });
 
-// --- status thread parity (QUB-93) ------------------------------------
+// --- status surface (the checklist is the status thread) ---------------
 //
-// The user-visible status thread on the PR is pinned by QUB-93.
-// The QUB-87 migration replaces the one-shot Job with a staged
-// workflow; the receiver pre-creates the status comment and the
-// runner PATCHes it. The migration MUST NOT change the user-
-// visible surface: the same emoji, the same short labels, the
-// same order. A future change to the surface needs a follow-up
-// ticket, not a quiet edit.
-//
-// The contract is enforced three ways:
-//   1. workflow.ts exports statusStageFor(id) and the
-//      STAGES.statusStage field; tests pin the mapping.
-//   2. github.ts exports STATUS and SHORT maps; tests pin
-//      the wording (and the receiver-side mirror in
-//      apps/receiver/internal/webhook/handler.go is the
-//      authoritative source — the runner is the consumer).
-//   3. The integration test in index.test.ts already asserts
-//      the four status lines appear (auth, clone, review, done);
-//      QUB-93 adds a stricter test that locks the exact short
-//      labels and the order.
-//
-// The set of status stages is the union of the runner's
-// STAGES.statusStage values that are not null, plus the
-// runner's terminal "done" and "failed" stages (which the
-// orchestrator in index.ts posts directly). The mapping is
-// enumerated below.
+// The status comment no longer carries a stage timeline or status
+// labels: the progress checklist is the only surface, and the
+// checklist rows are pinned in checklist.test.ts. What stays
+// pinned here is the stage vocabulary the runner still logs and
+// POSTs to the dashboard: the STAGES.statusStage values plus the
+// terminal "done"/"failed" posts.
 
 test("status stage set is the same before and after the staged workflow (QUB-93)", () => {
-  // The runner must use exactly these five status labels. A
-  // new label is a user-visible change that needs a follow-up
-  // ticket; a missing label breaks the existing dedup-by-SHA
-  // contract (the receiver's CountPriorReviews expects the
-  // same five).
+  // The runner must keep the same five status stage names: they
+  // key the dashboard's stage rows and the receiver's log
+  // vocabulary. The visible timeline is gone; the names stay.
   const fromStages = STAGES.map((s) => s.statusStage).filter(Boolean);
   // The orchestrator posts "done" and "failed" directly (not
   // via a stage in STAGES).
   const terminal = ["done", "failed"];
   const all = [...fromStages, ...terminal].sort();
   assert.deepEqual(all, ["auth", "clone", "done", "failed", "review"]);
-});
-
-test("every short status label includes its emoji and matches the receiver (QUB-93)", () => {
-  // The runner's SHORT map is the source of the short labels
-  // the user sees in the status timeline. The same map lives
-  // in apps/receiver/internal/webhook/handler.go; a change
-  // here needs the same change there (and vice versa). A
-  // future PR that adds a stage label must also add it to
-  // the receiver's mirror.
-  //
-  // Copy contract (2026-10-07): plain labels, no emoji — the
-  // timeline entry carries an HH:MM:SSZ timestamp instead,
-  // which is the liveness signal a PR author skims for.
-  const expected = {
-    auth: "authenticated",
-    clone: "repo cloned",
-    review: "reviewing",
-    done: "review posted",
-    failed: "failed",
-  };
-  for (const [stage, label] of Object.entries(expected)) {
-    assert.ok(
-      Object.prototype.hasOwnProperty.call(SHORT, stage),
-      `runner SHORT map missing stage "${stage}"`,
-    );
-    assert.equal(SHORT[stage], label, `runner SHORT["${stage}"]`);
-  }
-});
-
-test("every status header line (STATUS map) exists and carries no mascot (QUB-93)", async () => {
-  // The STATUS map is the body the orchestrator (and the
-  // receiver, for the initial post) uses. The emoji gate was
-  // replaced on 2026-10-07: the copy contract is PLAIN — no
-  // mascot — pinned here so a themed wording cannot slip back.
-  const { STATUS } = await import("./github.ts");
-  // The status keys we expect.
-  for (const stage of ["auth", "clone", "review", "done", "failed"]) {
-    assert.ok(
-      Object.prototype.hasOwnProperty.call(STATUS, stage),
-      `STATUS map missing stage "${stage}"`,
-    );
-    assert.ok(
-      !/🐾|🤝|🥎|👃|🦴/.test(STATUS[stage]),
-      `STATUS["${stage}"] must be mascot-free; got "${STATUS[stage]}"`,
-    );
-  }
 });
 
 // --- QUB-130: placeholder narrate on 0 findings -----------------------
@@ -4560,48 +4495,67 @@ test("checklistUpdatesForStage: stage → row mapping table", () => {
 
   const cases = [
     {
-      name: "handshake starts gather",
-      stageId: "handshake",
-      state: {},
-      expected: { gather: { state: "in_progress" } },
-    },
-    {
-      name: "fetch keeps gather in progress",
+      name: "fetch completes prepare with the commit detail",
       stageId: "fetch",
       state: {},
-      expected: { gather: { state: "in_progress" } },
+      expected: { prepare: { state: "done", detail: "commit 0123456" } },
     },
     {
-      name: "walkthrough completes gather",
+      name: "walkthrough completes context",
       stageId: "walkthrough",
       state: {},
-      expected: { gather: { state: "done" } },
+      expected: { context: { state: "done" } },
     },
     {
-      name: "classify completes the gate with the classification detail",
-      stageId: "classify",
-      state: { classification: { type: "feature", confidence: "high" } },
+      name: "walkthrough carries the selection detail",
+      stageId: "walkthrough",
+      state: {
+        selection: {
+          reviewedPaths: ["a.ts", "b.ts"],
+          decisions: [{}, {}, {}, {}, {}],
+        },
+      },
       expected: {
-        gate: { state: "done", detail: "classified as feature (high confidence)" },
+        context: { state: "done", detail: "reviewing 2 of 5 changed files" },
       },
     },
     {
-      name: "classify without a classification still completes the gate",
+      name: "classify completes the classify row with the classification detail",
       stageId: "classify",
-      state: {},
-      expected: { gate: { state: "done" } },
+      state: { classification: { type: "feature", confidence: "high" } },
+      expected: {
+        classify: { state: "done", detail: "feature (high confidence)" },
+      },
     },
     {
-      name: "kill-filter completes the gate with kept/rejected counts",
+      name: "classify without a classification still completes the row",
+      stageId: "classify",
+      state: {},
+      expected: { classify: { state: "done" } },
+    },
+    {
+      name: "kill-filter completes verify with kept/rejected counts",
       stageId: "kill-filter",
       state: { findings: [ {}, {} ], rejectedFindings: [ {} ] },
-      expected: { gate: { state: "done", detail: "2 findings kept, 1 rejected" } },
+      expected: { verify: { state: "done", detail: "2 findings kept, 1 rejected" } },
     },
     {
       name: "singular finding wording",
       stageId: "kill-filter",
       state: { findings: [ {} ], rejectedFindings: [] },
-      expected: { gate: { state: "done", detail: "1 finding kept, 0 rejected" } },
+      expected: { verify: { state: "done", detail: "1 finding kept, 0 rejected" } },
+    },
+    {
+      name: "meta-review refreshes the verify counts (it can drop findings)",
+      stageId: "meta-review",
+      state: { findings: [ {} ], rejectedFindings: [ {}, {} ] },
+      expected: { verify: { state: "done", detail: "1 finding kept, 2 rejected" } },
+    },
+    {
+      name: "adversary refreshes the verify counts",
+      stageId: "adversary",
+      state: { findings: [], rejectedFindings: [ {} ] },
+      expected: { verify: { state: "done", detail: "0 findings kept, 1 rejected" } },
     },
     {
       name: "prior-findings on a first review",
@@ -4655,40 +4609,66 @@ test("checklistUpdatesForStage: stage → row mapping table", () => {
       expected: { prior: { state: "done", detail: "3 prior — 3 fixed, 0 still open" } },
     },
     {
-      name: "narrate starts the summary row",
+      name: "narrate starts the write row",
       stageId: "narrate",
       state: {},
-      expected: { summary: { state: "in_progress" } },
+      expected: { write: { state: "in_progress" } },
+    },
+    {
+      name: "ste-lint-mechanical completes the write row with the confidence",
+      stageId: "ste-lint-mechanical",
+      state: { review: { confidence: "medium" } },
+      expected: { write: { state: "done", detail: "medium confidence" } },
+    },
+    {
+      name: "ste-lint-polisher keeps the write row done",
+      stageId: "ste-lint-polisher",
+      state: { review: { confidence: "low" } },
+      expected: { write: { state: "done", detail: "low confidence" } },
+    },
+    {
+      name: "cleanup without a result is a stated skip on a first review",
+      stageId: "cleanup",
+      ctxOverride: { ...fakeCtx, reviewNumber: 1 },
+      state: {},
+      expected: { retire: { state: "skipped", detail: "first review" } },
+    },
+    {
+      name: "cleanup with a result names the counts",
+      stageId: "cleanup",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: { cleanup: { resolved: 2, minimized: 3, errors: 0 } },
+      expected: { retire: { state: "done", detail: "2 resolved, 3 minimized" } },
+    },
+    {
+      name: "fix without a report is a stated skip",
+      stageId: "fix",
+      state: {},
+      expected: { fix: { state: "skipped", detail: "not enabled" } },
+    },
+    {
+      name: "fix with a report names what shipped",
+      stageId: "fix",
+      state: {
+        autofixReport: {
+          ran: true,
+          fixed: [{}],
+          skipped: [],
+          iterations: 1,
+          testFailed: false,
+          verified: true,
+          testCommand: null,
+          bounds: null,
+          pushed: true,
+        },
+      },
+      expected: { fix: { state: "done", detail: "1 fixed, pushed" } },
     },
     {
       name: "summary stage completes the summary row",
       stageId: "summary",
       state: {},
       expected: { summary: { state: "done" } },
-    },
-    {
-      name: "meta-review maps to no row",
-      stageId: "meta-review",
-      state: {},
-      expected: {},
-    },
-    {
-      name: "ste-lint-mechanical maps to no row",
-      stageId: "ste-lint-mechanical",
-      state: {},
-      expected: {},
-    },
-    {
-      name: "ste-lint-polisher maps to no row",
-      stageId: "ste-lint-polisher",
-      state: {},
-      expected: {},
-    },
-    {
-      name: "cleanup maps to no row",
-      stageId: "cleanup",
-      state: {},
-      expected: {},
     },
   ];
   for (const c of cases) {
@@ -4697,10 +4677,33 @@ test("checklistUpdatesForStage: stage → row mapping table", () => {
   }
 });
 
-test("checklistUpdatesForStage: dispatch buckets split the dispatched skills", () => {
-  // Both buckets ran → both done with the skill names as detail.
-  // cross-module-coupling / naming-clarity are bucket=pattern;
-  // assertion-intent / silent-fallbacks are bucket=correctness.
+test("checklistStartUpdatesForStage: stage start puts the row in motion", () => {
+  const cases = [
+    { stageId: "handshake", expected: { prepare: { state: "in_progress" } } },
+    { stageId: "scope", expected: { context: { state: "in_progress" } } },
+    { stageId: "classify", expected: { classify: { state: "in_progress" } } },
+    { stageId: "dispatch", expected: { lenses: { state: "in_progress" } } },
+    { stageId: "gather", expected: { verify: { state: "in_progress" } } },
+    { stageId: "prior-findings", expected: { prior: { state: "in_progress" } } },
+    { stageId: "narrate", expected: { write: { state: "in_progress" } } },
+    { stageId: "cleanup", expected: { retire: { state: "in_progress" } } },
+    { stageId: "summary", expected: { summary: { state: "in_progress" } } },
+    { stageId: "inlines", expected: { inlines: { state: "in_progress" } } },
+    { stageId: "fix", expected: { fix: { state: "in_progress" } } },
+    { stageId: "meta-review", expected: {} },
+  ];
+  for (const c of cases) {
+    assert.deepEqual(
+      checklistStartUpdatesForStage({}, c.stageId),
+      c.expected,
+      `case: ${c.stageId}`,
+    );
+  }
+});
+
+test("checklistUpdatesForStage: dispatch names the lenses that ran", () => {
+  // Lenses that ran → done with the names; a failed expert is a
+  // stated count, not a hidden failure.
   const bothRan = checklistUpdatesForStage(fakeCtx, {
     lensTelemetry: [
       { lens: "cross-module-coupling" },
@@ -4709,38 +4712,34 @@ test("checklistUpdatesForStage: dispatch buckets split the dispatched skills", (
     ],
     failedExperts: [],
   }, "dispatch");
-  assert.deepEqual(bothRan.pattern, {
+  assert.deepEqual(bothRan.lenses, {
     state: "done",
-    detail: "cross-module-coupling, naming-clarity",
+    detail: "cross-module-coupling, naming-clarity, assertion-intent",
   });
-  assert.deepEqual(bothRan.correctness, { state: "done", detail: "assertion-intent" });
 
-  // No skill dispatched at all → both rows skipped.
+  // No skill dispatched at all → a stated skip.
   const noneRan = checklistUpdatesForStage(fakeCtx, {
     lensTelemetry: [],
     failedExperts: [],
   }, "dispatch");
-  assert.deepEqual(noneRan.pattern, { state: "skipped", detail: "no expert dispatched" });
-  assert.deepEqual(noneRan.correctness, { state: "skipped", detail: "no expert dispatched" });
+  assert.deepEqual(noneRan.lenses, { state: "skipped", detail: "no expert dispatched" });
 
-  // A bucket whose only skill failed → skipped with the
-  // failure reason, not a check the review never earned.
-  const oneFailed = checklistUpdatesForStage(fakeCtx, {
-    lensTelemetry: [{ lens: "naming-clarity" }],
-    failedExperts: [{ name: "silent-fallbacks", err: new Error("Response failed") }],
+  // Every dispatched expert failed → a stated skip with the reason.
+  const allFailed = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [],
+    failedExperts: [{ name: "naming-clarity", err: new Error("boom") }],
   }, "dispatch");
-  assert.deepEqual(oneFailed.pattern, { state: "done", detail: "naming-clarity" });
-  assert.deepEqual(oneFailed.correctness, { state: "skipped", detail: "expert failed" });
+  assert.deepEqual(allFailed.lenses, { state: "skipped", detail: "every expert failed" });
 
-  // A failed skill alongside a successful one in the same
-  // bucket still checks the row (the bucket ran; the detail
-  // names what succeeded).
+  // A failed expert alongside successes names both facts.
   const partial = checklistUpdatesForStage(fakeCtx, {
     lensTelemetry: [{ lens: "cross-module-coupling" }, { lens: "assertion-intent" }],
     failedExperts: [{ name: "silent-fallbacks", err: new Error("boom") }],
   }, "dispatch");
-  assert.deepEqual(partial.pattern, { state: "done", detail: "cross-module-coupling" });
-  assert.deepEqual(partial.correctness, { state: "done", detail: "assertion-intent" });
+  assert.deepEqual(partial.lenses, {
+    state: "done",
+    detail: "cross-module-coupling, assertion-intent · 1 failed",
+  });
 });
 
 test("checklistUpdatesForStage: inlines row renders landed counts, not attempted", () => {

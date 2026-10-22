@@ -291,7 +291,7 @@ type CloneRepoDeps = {
   paths: { repoDir: string; netrc: string; gitconfig: string };
   cleanup: CleanupRegistry;
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
-  postStatus?: (stage: string) => Promise<void>;
+
   /**
    * Where the repository lives. Defaults to the PR's GitHub
    * repository. It is also the URL the tenant-PVC path re-binds
@@ -308,7 +308,7 @@ export async function cloneRepo(
   ctx: Ctx,
   deps: CloneRepoDeps,
 ): Promise<void> {
-  const { fs, execFile, paths, cleanup, log, postStatus } = deps;
+  const { fs, execFile, paths, cleanup, log } = deps;
   await fs.rm(paths.repoDir, { recursive: true, force: true });
   await fs.mkdir(paths.repoDir, { recursive: true });
   await writeCredentialFile(token, fs, cleanup, paths);
@@ -342,9 +342,6 @@ export async function cloneRepo(
       dir: paths.repoDir,
     });
     await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, repoUrl, gitEnv, execFile, log);
-    if (postStatus) {
-      await postStatus("clone");
-    }
     await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
     return;
   }
@@ -364,10 +361,6 @@ export async function cloneRepo(
     ],
     { env: gitEnv, timeout: 5 * 60 * 1000 },
   );
-
-  if (postStatus) {
-    await postStatus("clone");
-  }
 
   // BOOP-6: register LFS smudge / clean filters scoped to this
   // clone. `--local` writes to .git/config (the repo-local config)

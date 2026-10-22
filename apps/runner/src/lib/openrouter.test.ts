@@ -2938,14 +2938,14 @@ test("runNarrator returns the parsed review + telemetry on success", async () =>
   assert.equal(review.telemetry.stepCount, 1);
 });
 
-test("runNarrator posts status review and logs the SDK path", async () => {
+test("runNarrator logs the SDK path (no status timeline)", async () => {
   const deps = makeSdkDeps({
     text: SDK_REVIEW_BODY,
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
     model: "minimax/minimax-m3",
   });
   await runNarrator("api-key", SDK_BASE_CTX, deps);
-  assert.deepEqual(deps._statusCalls, ["review"]);
+  assert.deepEqual(deps._statusCalls, [], "the narrator must not post status events");
   const startLog = deps._logCalls.find(
     (l) => l.tag === "narrator" && l.msg === "starting",
   );

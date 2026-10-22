@@ -13,7 +13,7 @@ See also: [README](../apps/receiver/README.md), [architecture](./architecture.md
 3. Dedupe two ways — by GitHub delivery ID (1h FIFO ring) and by head
    SHA via the K8s Job API — so re-deliveries and duplicate heads are
    no-ops.
-4. Post a 🐾 status comment on the PR (PATCHed later by the runner).
+4. Submit the K8s Job; the runner creates the status comment and advances its progress checklist.
 5. Submit a K8s Job that runs `boop-runner` against the PR head.
 6. Number every review (`#1`, `#2`, …) so re-reviews get their own header
    instead of rewriting the original.
@@ -376,10 +376,11 @@ On a reviewable action, the receiver:
 
 1. Builds the Job name from the head SHA: `boop-<owner>-<repo>-<number>-<sha7>`.
 2. Calls `claimJobSlot` to dedupe (see below).
-3. Computes the review number by counting prior `## 🐾 Boop's …` summary
-   comments on the PR. The next review is `count + 1`.
-4. Posts the status comment with the review label.
-5. Submits the Job.
+3. Computes the review number by counting prior `## Boop review` /
+   `## Boop re-review #N` summary comments on the PR (the legacy
+   `## 🐾 Boop's review` shape still matches for pre-2026-10 comments).
+   The next review is `count + 1`.
+4. Submits the Job. The runner posts the status comment.
 
 ### `issue_comment`
 
@@ -488,16 +489,18 @@ flow:
 - `PostIssueComment`, `UpdateIssueComment`, `AddCommentReaction` —
   surface used by the status thread.
 - `CountPriorReviews(ctx, owner, repo, n)` — paginates issue comments,
-  counts those whose body starts with `## 🐾 Boop's …`. Used to compute
-  the next review number. Falls back to 1 on GitHub API errors so a
-  transient hiccup never blocks a review.
+  counts those whose body matches the review-header regex. Used to
+  compute the next review number. Falls back to 1 on GitHub API errors
+  so a transient hiccup never blocks a review.
 
 ### Review header regex (must stay in lockstep with the runner)
 
-`priorReviewHeaderRegex` matches `## 🐾 Boop's review`,
-`## 🐾 Boop's re-review`, `## 🐾 Boop's re-review #2`, etc. The
-companion `ReviewSummaryHeader(n)` formats them. The runner's
-`apps/runner/src/review-header.ts` mirrors both. Tests on both sides
+`priorReviewHeaderRegex` matches `## Boop review`,
+`## Boop re-review`, `## Boop re-review #2`, and the legacy
+`## 🐾 Boop's review` shapes (pre-2026-10 comments). The
+companion `ReviewSummaryHeader(n)` formats the current shape. The
+runner's `apps/runner/src/review-header.ts` mirrors both. Tests on
+both sides
 pin the format.
 
 ## Tests

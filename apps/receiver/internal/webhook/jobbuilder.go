@@ -981,12 +981,6 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// too, so no API key of any kind rides this spec.
 		{Name: "BOOP_STATUS_COMMENT_ID", Value: v.StatusCommentID},
 		{Name: "BOOP_REACTION_COMMENT_ID", Value: v.ReactionCommentID},
-		// QUB-114: in reaction mode (issue_comment trigger)
-		// the runner does not post a status comment; it
-		// adds a single terminal reaction to the trigger
-		// comment instead. "1" / ""; the runner's loadConfig
-		// treats any non-"1" value as "comment thread mode".
-		{Name: "BOOP_NO_STATUS_COMMENT", Value: v.NoStatusComment},
 		{Name: "BOOP_REVIEW_NUMBER", Value: v.ReviewNumber},
 		// BOOP-368 / BOOP-369: the retrigger. The stage to run
 		// again, and the scope it lives in (empty for a macro

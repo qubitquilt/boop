@@ -478,7 +478,7 @@ The runner will:
    logs `skip (no client or comment id)`).
 3. Clone the PR.
 4. Run the boop skill.
-5. Post a fresh `## 🐾 Boop's review` comment.
+5. Post a fresh `## Boop review` comment.
 6. Post inline comments.
 7. Exit 0.
 
@@ -599,8 +599,8 @@ default; per-PR overrides from comments land in a follow-up.
 ### Smoke testing a single PR
 
 1. Push a commit to a test PR.
-2. Within a few seconds, a 🐾 status comment appears. Within
-   1-3 minutes, a `## 🐾 Boop's review` summary appears.
+2. Within a few seconds, a status comment with a progress checklist appears. Within
+   1-3 minutes, a `## Boop review` summary appears.
 3. Verify the runner logs include `path: "openrouter-sdk"` in
    the `narrator/starting` log line (the log tag is the stage
    that called the SDK). The `narrator/exit` line carries
@@ -678,8 +678,8 @@ one legitimate case, a PR where every file is renamed, which
 1. Pick a test PR in the `qubitquilt` org (or any repo the App is
    installed on).
 2. Push a commit to the PR's branch.
-3. Within a few seconds, a 🐾 status comment appears. Within 1-3 minutes, a
-   `## 🐾 Boop's review` summary appears with findings and inline
+3. Within a few seconds, a status comment with a progress checklist appears. Within 1-3 minutes, a
+   `## Boop review` summary appears with findings and inline
    comments.
 4. Push another commit. The status label should be `re-review #2`.
    The summary should review only the diff from the previous head
@@ -690,21 +690,18 @@ one legitimate case, a PR where every file is renamed, which
    should be auto-resolved, and prior Boop status / summary
    comments should be minimized — the PR thread should now show
    only the new review at the top.
-5. Comment `@BoopPr review` on a third push. The status should NOT
-   post a 🐾 status comment. The receiver should react 👀 on your
-   trigger comment; within 1-3 minutes the runner should add a
-   single terminal reaction (🎉 on success, 👎 on failure) on your
-   trigger comment. The reaction's "Triggered by @<your-handle>"
-   attribution is in the status-comment model that does not apply
-   here — the comment + reactions are the user-visible surface
-   (QUB-114 reaction mode).
+5. Comment `@BoopPr review` on a third push. The receiver
+   reacts 👀 on your trigger comment; the runner posts a status
+   comment with the progress checklist like any other run, and the
+   checklist advances as stages pass. There is no terminal reaction
+   on the trigger comment.
 6. Comment `@BoopPr review` again on the same head SHA. The runner
    should NOT re-run; the receiver should post an "Already sniffed"
    reply.
-7. To exercise the reaction-only path against a single new head SHA
-   when you already have a 🐾 on an earlier review, push a fresh
-   commit and add a `@BoopPr review` comment — the receiver skips
-   the status comment path entirely and the 👀 appears immediately.
+7. To exercise the comment-triggered path against a single new head
+   SHA when you already have a status comment on an earlier review,
+   push a fresh commit and add a `@BoopPr review` comment — the
+   👀 appears immediately and the new status checklist follows.
 
 ## Test commands
 
@@ -769,7 +766,7 @@ the cluster does not match the GitHub App config. Compare
 | Tune which files a review covers           | `apps/runner/src/lib/selection.ts` owns the pure selector + the built-in default/secret/extension lists. A repo tunes itself with `.boop/review.yaml` (`include` / `exclude` / `max_lines_per_file`); a run overrides with `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE` / `BOOP_SELECT_MAX_LINES`. See [runner.md](./runner.md#deterministic-file-selection-boop-297).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Bump the OpenRouter SDK version            | `apps/runner/package.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Add a new cluster overlay                  | [deployment.md](./deployment.md#to-add-a-new-cluster)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Change a status emoji / label              | Both the receiver's `STATUS` (`apps/receiver/internal/webhook/handler.go`) and the runner's `STATUS` (`apps/runner/src/lib/config.ts`). The receiver builds the initial body; the runner appends the timeline.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Change a status row / wording              | The checklist rows and their stage mapping live in `apps/runner/src/lib/checklist.ts` and `checklistUpdatesForStage` in `apps/runner/src/lib/workflow.ts`. The status comment is rendered by the runner; the receiver only creates the Job. There is no receiver-side status template.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Add a run status                           | The enum lives in `apps/api/openapi.yaml` (`RunStatus`) + `apps/receiver/internal/store/runs.go` (`Status*` constants) — regenerate both type targets in the same commit. Then sweep every switch that reads it: the receiver's status-filter validation (`tenant_api.go`, `admin_runs.go`), the reconciler's terminal write + tracked-PR completion (`k8s_reconcile.go`), the daily-cap counter (`tenants.go CountTenantReviewsToday`) and the success-rate queries (`admin.go`, `kpi.go`) whose denominators the new status must either join or be excluded from — decide and write the exclusion down. The web apps' badges (`packages/ui` RunStatusBadge) accept statuses permissively.                                                                                                                                                                                                                                                                  |
 | Change a pipeline step                     | The runner's pipeline is in `apps/runner/src/index.ts` (orchestration) plus `apps/runner/src/lib/*.ts` (steps). New tests belong next to the module they cover (`src/lib/<module>.test.ts`); the integration test in `src/index.test.ts` exercises the wiring. Adding a sub-stage means updating the `REVIEW_SUB_STAGES` list AND its `deepEqual` guard in `src/lib/workflow.test.ts` plus the `state.sub.sniff` assertion — three places, all deliberate pins.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Add a feature flag                         | `apps/runner/src/lib/flags.ts` (`FLAG_*` constant + `RUNNER_FEATURE_FLAG_KEYS`) + the gate that reads it. `flags.test.ts` scans the real sources and pins the gate count, the declared-key list, and the wire spelling — update all three or the guard fails. Then `cd apps/runner && bun scripts/gen-flag-keys.ts` so the receiver's generated `flagkeys_gen.go` matches — that list is the admin UI's "unknown key" warning source, and its drift test covers it. The flag is enabled per tenant or per repo from the admin settings page (BOOP-354); it gates runner behavior only, never receiver routing.                                                                                                                                                                                                                                                                                                                                               |

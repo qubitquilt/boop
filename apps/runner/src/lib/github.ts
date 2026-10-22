@@ -14,7 +14,6 @@
 //   - ./github/comments.ts    postStatus, postReview,
 //                               postInlineComments,
 //                               ensureStatusComment,
-//                               postFinalReaction,
 //                               renderInitialStatusBody
 //                               (visible surface)
 //   - ./github/markers.ts     WORKFLOW_STATE_MARKER,
@@ -31,15 +30,9 @@
 //                               (dedup concerns)
 //
 // This file re-exports the public surface so existing
-// callers (workflow.ts, index.ts, workflow.test.ts)
-// keep their import contract. New code should import
-// from the focused module directly.
-//
-// STATUS and SHORT (re-exported from config.ts at the
-// top) stay here because the test suite reaches for
-// them as the user-visible surface for status labels.
-
-export { STATUS, SHORT } from "./config.ts";
+// callers (workflow.ts, index.ts) keep their import
+// contract. New code should import from the focused module
+// directly.
 
 export {
   mintInstallationToken,
@@ -51,7 +44,6 @@ export {
   postStatus,
   renderInitialStatusBody,
   ensureStatusComment,
-  postFinalReaction,
   postReview,
   postInlineComments,
   updateStatusChecklist,

@@ -8,19 +8,21 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 ## What it does
 
 1. Mints a GitHub App installation token.
-2. PATCHes the pre-created status comment to "🤝 paw-shaken in".
+2. Creates the status comment (or PATCHes the existing one on a
+   resumed run) with the progress checklist.
 3. Clones the PR at `PR_HEAD_SHA` into `/work/repo`.
-4. PATCHes the status comment to "🥎 fetched".
+4. Advances the checklist as stages start and pass — no timestamps,
+   no per-stage event lines; the checklist is the only progress
+   surface.
 5. Builds the boop prompt (orchestrator; the narrate stage sees the walkthrough, the skill findings, and only the dispatched skills' checklists).
-6. PATCHes the status comment to "👃 sniffing".
+6. Runs the multi-lens review.
 7. Calls the OpenRouter SDK in-process with the prompt (25-min hard
    timeout).
 8. Parses the `=== SUMMARY === … === INLINE COMMENTS === … === END ===`
    block from the assistant text.
-9. PATCHes the status comment to "🦴 bone delivered" (or "❌ lost the bone" on
-   failure). On reaction-mode runs (issue_comment triggers, `BOOP_NO_STATUS_COMMENT=1`) the runner does not PATCH or post a status comment; it adds a single terminal reaction (🎉 on done, 👎 on failed) on the trigger comment.
-10. Posts the summary as a single PR comment and the inline comments as
-    line-pinned review comments.
+9. Posts the summary as a single PR comment and the inline comments as
+   line-pinned review comments. On failure the checklist is swept
+   and a collapsed error block replaces the failure report.
 
 ## Review pipeline (sub-workflow)
 
@@ -983,7 +985,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `OPENROUTER_API_KEY`                                                                                                                      | set by the runner at handshake, never by the Job | The LLM API key, read from a mounted file. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-293) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec.                                                                                                                                                                                                                                                                                                                                               |
 | `OPENROUTER_MODEL`                                                                                                                        | Job template                                     | Model id (e.g. `openrouter/auto`). The SDK is the only invocation path; this is where the model name comes from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_STATUS_COMMENT_ID`                                                                                                                  | Job template                                     | Status comment to PATCH (empty if none; runner falls back to posting fresh)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `BOOP_REACTION_COMMENT_ID`                                                                                                                | Job template                                     | Comment to react on failure (usually the trigger comment)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `BOOP_REACTION_COMMENT_ID`                                                                                                                | issue_comment trigger                            | The trigger comment's id. Attribution/telemetry only: the receiver's 👀 on the trigger comment is the only reaction, and the runner posts a status comment like every other run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_REVIEW_NUMBER`                                                                                                                      | Job template                                     | 1-based index of this review; used for the `re-review #N` header                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_BOT_LOGIN`                                                                                                                          | `BOT_LOGIN` on receiver                          | GitHub login of the bot App (e.g. `booppr[bot]`). When set on a re-review, the runner resolves outdated Boop review threads and minimizes prior Boop issue comments.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `BOOP_REPO_DIR` / `BOOP_CONFIG_SRC`                                                                                                       | local runs only                                  | Override the clone and ConfigMap-mount paths. The Job template pins `/work/repo` and `/home/runner/.config/runner`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -991,7 +993,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_VERIFICATION_SCRATCH_DIR`                                                                                                           | optional; local runs only (BOOP-320)             | Where a verification script is written. Default: a sibling of the work tree (`<repoDir>/../.boop/verify`), so the auto-fixer never stages the script. Deliberately not under `repoDir`. See [The finding shape](#the-finding-shape-boop-320-boop-321).                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `BOOP_SKIP_SKILL`                                                                                                                         | Job template                                     | `1` for a minimal-prompt smoke test (debug only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_RTK_DISABLED`                                                                                                                       | Job template                                     | `1` to bypass the [rtk adapter](#rtk-adapter-qub-85) — the runner's file reads go straight to `fs.readFile`, the pre-QUB-85 behavior. Use to reproduce a regression or to debug a poisoned rtk install without rebuilding the image.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `BOOP_NO_STATUS_COMMENT`                                                                                                                  | Job template                                     | `1` to skip the status comment surface and use reactions on the trigger comment instead (QUB-114). The receiver sets this on issue_comment triggers; the runner does NOT post or PATCH a status comment, and adds a single terminal reaction (🎉 on done, 👎 on failed) on the trigger comment.                                                                                                                                                                                                                                                                                                                                                                         |
+| `BOOP_REACTION_COMMENT_ID`                                                                                                                | issue_comment trigger                            | The trigger comment's id. Attribution/telemetry only: the receiver's 👀 on the trigger comment is the only reaction, and the runner posts a status comment like every other run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_VALIDATE_ENABLED`                                                                                                                   | Job template                                     | `1` (default) to run the findings validator (challenge pass) before narration. `0` skips the validator LLM call; the meta-review collapses to the pre-loop single re-pass.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `BOOP_CHECKPOINT_ENABLED`                                                                                                                 | Job template                                     | `1` (default) to run the fail-closed re-review checkpoint gate. `0` or `false` forces a full review and leaves `ctx.checkpointAllowsNarrowing` false. The kill switch for a bad gate.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `BOOP_ADVERSARY_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to run the independent adversary pass after meta-review. `0` or `false` skips it and every finding stands. `BOOP_DECISION_ADVERSARY=0` and `BOOP_DECISIONS_ENABLED=0` also skip it. Fail-open either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -1064,13 +1066,14 @@ feature flag, skipped with one log line when the flag is off.
     narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
     mined-rules-miner → record-provenance → record-risk-areas
                                                      ← status: review
-5.  summary — post the summary comment (confidence badge,
-    boop-head-sha / boop-review-id dedup markers, artifacts block)
+5.  summary — post the summary comment (confidence + verdict badges,
+    findings badges, collapsed Non-Issues, boop-head-sha /
+    boop-review-id dedup markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
 7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
     (BOOP-157/BOOP-160/BOOP-161); silence when nothing is fixable
 8.  cleanup — resolve/minimize prior Boop artifacts (re-reviews)
-9.  PATCH status → "🦴 bone delivered"               ← status: done
+9.  on failure: sweep the checklist + failure block   ← status: failed
 ```
 
 Two side channels run alongside the stage walk: every stage
@@ -1155,27 +1158,19 @@ never delays the cost/finding payloads. Tail-truncated at
 failures live). Rides the artifact circuit breaker; when it is
 open the log is simply lost (stdout had it).
 
-Each `postStatus(stage, detail)` PATCHes the existing status comment
-additively: a `<!-- boop-timeline -->` separator splits the receiver's
-header from the runner's timeline. Earlier entries are trimmed if the
-combined body exceeds 60 KB.
+Each `postStatus(stage, detail)` call exists for lifecycle only: on a
+passing stage it is a no-op (the checklist carries the progress), and
+on failure it sweeps the checklist and adds a collapsed error block.
+The hidden `boop-state` marker is written separately by
+`writeWorkflowState` (see below).
 
-**QUB-114 — reaction mode on issue_comment triggers.** When the
-review is triggered by an issue comment (the user wrote
-`@BoopPr review` on a PR), the receiver sets
-`BOOP_NO_STATUS_COMMENT=1` and the runner skips the entire
-status-comment path. The author already saw the 👀 reaction
-the receiver added; the runner does NOT create or PATCH a
-status comment, and no interim PATCHes happen. The runner
-adds a single terminal reaction to the trigger comment
-via `postFinalReaction`:
-
-- Done → 🎉 (hooray) reaction
-- Failed → 👎 (-1) reaction
-
-The author's view on a comment-triggered re-review is
-`👀` → `🎉` (or `👎`). One reaction change, one
-notification, no PATCH loop.
+**Comment-triggered runs (QUB-114, superseded).** When the review is
+triggered by an issue comment (`@BoopPr review`), the receiver reacts
+👀 on the trigger comment — the only reaction in the product. The
+runner posts a status comment like every other run, so the author
+watches the checklist advance instead of staring at a silent thread.
+The old reaction-mode surface (a terminal 🎉/👎 on the trigger
+comment) is gone.
 
 On any error, `postStatus("failed", err.message)` runs and the runner
 exits 1. The Job's `activeDeadlineSeconds=1800` is the wall-clock
@@ -1667,7 +1662,7 @@ The runner then:
   manifest). The 2026-09-16 retro: two experts posted the same
   finding, the table showed one row, and nothing said so.
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
-  with the `## 🐾 Boop's review` (or `re-review #N`) header, the body,
+  with the `## Boop review` (or `re-review #N`) header, the body,
   the `### Artifacts` block, and the standard footer. The artifacts
   block sits directly above the footer and names the run id, the
   dispatched lenses, and — when the run has an artifact dir — the
@@ -1694,11 +1689,11 @@ comments) by replacing the tail with `…(truncated)`.
 may not introduce a `path:line` that has no matching inline comment,
 so `dropUnreferencedPathLineRefs` (`github/comments.ts`) strips
 unreferenced `path:line` mentions against the computed inline key
-set. The posted body carries a confidence badge line and the
-`<!-- boop-head-sha: … -->` + `<!-- boop-review-id: … -->` markers;
-`findExistingSummaryCommentID` matches those to update (not
+set. The posted body carries confidence + verdict badge images and
+the `<!-- boop-head-sha: … -->` + `<!-- boop-review-id: … -->`
+markers; `findExistingSummaryCommentID` matches those to update (not
 duplicate) an existing summary for the same run/head. Each posted
-inline embeds `<!-- boop-inline: path:line:hash -->`
+inline embeds its tier badge image, `<!-- boop-inline: path:line:hash -->`
 (`inlineKeyForComment`) and `listExistingInlineKeys` dedups re-posts
 against it.
 
@@ -2066,37 +2061,47 @@ written" in the job log even when every write failed.
 
 ## Status thread (`postStatus`)
 
-The receiver pre-creates the status comment with a header like:
+The runner creates the status comment on its first `postStatus` call
+(the receiver passes `BOOP_STATUS_COMMENT_ID=0`); a resumed run
+PATCHes the comment the prior pod created. The body is:
 
-> 🐾 **Boop's on the case!** (review)
+> **Reviewing `a1b2c3d`** (review)
 >
 > Triggered by @alice
 >
-> Last commit: `a1b2c3d`. Digging in now — updates will appear here.
+> Updates appear here as the run progresses.
 >
-> <!-- boop-timeline -->
+> ### Progress
+>
+> - [ ] Prepare the repository — running
+> - [ ] Read the diff and context
+> - ...
 
-The runner reads the comment, finds the `<!-- boop-timeline -->`
-separator, and appends one line per stage. The header (label, trigger,
-commit) is **not** modified.
-
-If the combined body exceeds 60 KB, the older timeline is trimmed and
-the new entry is appended.
+There is no timeline: no timestamps, no per-stage event lines. The
+checklist below is the only progress surface, and every writer that
+edits the comment body (checklist, hidden state marker, failure
+block) serializes through one per-comment write queue
+(`lib/github/comment_queue.ts`) so two updates cannot clobber each
+other.
 
 ### Progress checklist (`updateStatusChecklist`)
 
-Above the timeline, the comment carries a task-list section between
+The comment carries a task-list section between
 `<!-- boop-checklist -->` and `<!-- /boop-checklist -->` markers. The
-rows mirror the review pipeline (adapted from The Enforcer's workflow):
+rows are the pipeline, in stage order:
 
 ```markdown
-- [x] Gather context (diff, files, walkthrough)
+- [x] Prepare the repository — commit a4fafff
+- [x] Read the diff and context — reviewing 7 of 11 changed files
+- [x] Classify the change — feature (medium confidence)
+- [x] Run review lenses — assertion-intent, api-surface
 - [x] Check prior findings — none (first review)
-- [x] Requirements gate — 5 findings kept, 1 rejected
-- [x] Pattern + hierarchy check — cross-module-coupling, naming-clarity
-- [ ] ~~Correctness / safety / surface area review~~ — skipped (no expert dispatched)
-- [ ] Post inline findings — 3 posted
-- [ ] Final summary — 👀 running
+- [x] Verify findings — 3 kept, 2 rejected
+- [x] Write the review — high confidence
+- [x] Post the review summary
+- [x] Post inline findings — 2 posted
+- [ ] Auto-fix findings — skipped (not enabled)
+- [ ] Retire prior review — skipped (first review)
 ```
 
 State lives in the comment body, not in runner memory: every update
@@ -2108,44 +2113,31 @@ behind. Transitions are monotonic (`pending → in_progress → done`,
 never un-check a row; details (the text after " — ") may be rewritten
 as the run learns more.
 
-Rows advance from the `onPass` hooks of the macro stages
-(`runStages`) and the sniff sub-workflow (`runSubWorkflow`) via
-`checklistUpdatesForStage` — fire-and-forget, best-effort (failures
-are logged, never thrown), and skipped entirely in reaction mode
-(`BOOP_NO_STATUS_COMMENT=1`). Expert rows split the dispatched
-skills into pattern (`cross-module-coupling`, `naming-clarity`) and
-correctness (`silent-fallbacks`, `assertion-intent`, `composition-tests`)
-buckets; a bucket with no expert dispatched renders as skipped
-rather than claiming a check the review never earned. The
-"Post inline findings" row renders from what actually landed
+Rows START when their stage starts (`checklistStartUpdatesForStage`,
+fired from the walk's `onStart` hooks — a row shows `running` while
+its stage runs, not only after it passed) and complete from the
+`onPass` hooks (`checklistUpdatesForStage`) — fire-and-forget,
+best-effort (failures are logged, never thrown). Every row maps to a
+real stage: a stage that did not run renders as
+`~~row~~ — skipped (reason)` rather than pretending a check happened.
+The "Post inline findings" row renders from what actually landed
 (`postInlineComments`'s posted/skipped/attempted counts), not the
 attempted count.
 
 When the run fails, `postStatus("failed")` sweeps the checklist:
 rows still pending or in progress move to
 `~~row~~ — skipped (run failed)`, so the comment never shows a
-permanently "👀 running" row under the ❌ entry. Rows already done
-keep their state and detail. The 60KB timeline trim keeps the
-checklist section (it sits above the timeline marker, inside the
-kept prefix), so completed rows survive even on long-running PRs.
-
-Status stages and emojis (must match the receiver's vocabulary):
-
-| Stage     | Emoji | Short label              | Body                                                                                                     |
-| --------- | ----- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
-| (initial) | 🐾    | `🐾 Boop's on the case!` | Initial header created by the receiver                                                                   |
-| `auth`    | 🤝    | `🤝 paw-shaken in`       | "Paw-shaken in — authenticated with GitHub at `<sha>`."                                                  |
-| `clone`   | 🥎    | `🥎 fetched`             | "Boop fetched the repo at `<sha>`. Checking out the PR head and starting the multi-lens review."         |
-| `review`  | 👃    | `👃 sniffing`            | "Boop is sniffing — running the multi-lens review on `<sha>`."                                           |
-| `done`    | 🦴    | `🦴 bone delivered`      | "Boop brought you a bone. See the comment below."                                                        |
-| `failed`  | ❌    | `❌ lost the bone`       | "Boop lost the bone. Check the Job logs for details." (with a `<details>` block carrying the error tail) |
+permanently "running" row under the failure block. Rows already done
+keep their state and detail. A later failure report REPLACES the
+earlier failure block (latest failure wins), and the body is capped
+at GitHub's 60 KB comment limit.
 
 ## Auto-fix (the `fix` macro stage, BOOP-157→BOOP-161)
 
 Gated on the `auto_fix` feature flag; flag off, the stage logs one
 skip line and the pipeline is byte-identical to pre-wave runs. The
 stage sits after `inlines` (the review has shipped, so nothing the
-fixer does can cost it) and before `cleanup`. No status emoji in v1.
+fixer does can cost it) and before `cleanup`.
 
 The loop (`lib/autofix.ts`, fail-forward — a throw anywhere is an
 errlog plus the best report so far; the run's exit state is never
@@ -2285,11 +2277,11 @@ the next `git checkout -B boop-review` into a conflict.
   branch moved; `@BoopPr review` restarts), over-bounds (the
   structured cap reason quoted verbatim), permission (push 414 —
   the default behavior until BOOP-163 flips Contents write).
-  Header `## 🐾 Boop skipped the auto-fix`.
+  Header `## Boop skipped the auto-fix`.
 - **Zero-diff / unverified: silence.** The agent changed nothing,
   or the suite never went green — no commit, no comment. The review
   already spoke.
-- **The fix summary** (`## 🐾 Boop applied N fixes`, table of
+- **The fix summary** (`## Boop applied N fixes`, table of
   finding → file:line → what changed) deliberately does not match
   the summary-comment pattern and carries no `boop-head-sha`
   marker — asserted in code — so the auto re-review's
@@ -2304,9 +2296,9 @@ the next `git checkout -B boop-review` into a conflict.
 `github.ReviewSummaryHeader(n)` in `apps/receiver/internal/github/client.go`.
 
 ```
-reviewHeader(1)   === "## 🐾 Boop's review"
-reviewHeader(2)   === "## 🐾 Boop's re-review #2"
-reviewHeader(10)  === "## 🐾 Boop's re-review #10"
+reviewHeader(1)   === "## Boop review"
+reviewHeader(2)   === "## Boop re-review #2"
+reviewHeader(10)  === "## Boop re-review #10"
 ```
 
 `n <= 1` and falsy inputs collapse to the first-review header. Tests on
@@ -2463,10 +2455,9 @@ excludes that path because the kubelet overlays it at runtime.
 ## Failure modes
 
 - **Env var missing.** Throws at startup, Job exits 1. The error is
-  logged JSON; the status comment is never created (the receiver
-  creates it pre-Job). The receiver's pre-created status comment stays
-  stuck at the initial "🐾 Boop's on the case!" stage. To recover, re-trigger the
-  webhook (push a commit) so the receiver submits a fresh Job.
+  logged JSON; the status comment may not exist yet (the runner
+  creates it on its first `postStatus` call). To recover, re-trigger
+  the webhook (push a commit) so the receiver submits a fresh Job.
 - **Clone fails.** `cloneRepo` throws; `main` catches, `postStatus("failed")`,
   rethrows, Job exits 1.
 - **The diff cannot be scoped.** The `scope` sub-stage throws a

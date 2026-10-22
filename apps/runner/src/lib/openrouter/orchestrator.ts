@@ -68,8 +68,6 @@ export async function runNarrator(
     toolCount: Array.isArray(tools) ? tools.length : 0,
     temperature: typeof narratorTemperature === "number" ? narratorTemperature : null,
   });
-  await deps.postStatus("review");
-
   const callFn = deps.callOpenRouter || callOpenRouter;
   let callResult;
   let killed = false;

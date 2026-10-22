@@ -34,82 +34,90 @@ A typical review produces three things on the PR's conversation tab, in order:
 
 ### 1. Status comment (the "reviewing…" thread)
 
-Posted up front by the receiver on PR-opened events. PATCHed by
-the runner at each stage. Looks like:
+Created by the runner when the run starts (or PATCHed on a resumed
+run), and updated as the review advances. It is a checkbox list, not
+a timeline — no timestamps, no per-stage event lines. Looks like:
 
-> 🐾 **Boop's on the case!** (review)
->
-> Last commit: `a1b2c3d`. Digging in now — updates will appear here.
->
-> <!-- boop-timeline -->
->
-> - 🤝 paw-shaken in
-> - 🥎 fetched
-> - 👃 sniffing
-> - 🦴 bone delivered
-
-A re-review (second-or-later run on the same PR) shows up as:
-
-> 🐾 **Boop's on the case!** (re-review #2)
+> **Reviewing `a1b2c3d`** (review)
 >
 > Triggered by @alice
 >
-> Last commit: `d4e5f6a`. Sniffing now — updates will appear here.
+> Updates appear here as the run progresses.
+>
+> ### Progress
+>
+> - [x] Prepare the repository — commit a1b2c3d
+> - [x] Read the diff and context — reviewing 7 of 11 changed files
+> - [x] Classify the change — feature (medium confidence)
+> - [x] Run review lenses — assertion-intent, api-surface
+> - [x] Check prior findings — none (first review)
+> - [ ] Verify findings — running
+> - [ ] Write the review
+> - [ ] Post the review summary
+> - [ ] Post inline findings
+> - [ ] ~~Auto-fix findings~~ — skipped (not enabled)
+> - [ ] ~~Retire prior review~~ — skipped (first review)
 
 The header carries the review label so users can tell at a glance which
-run produced which comments. Each re-review gets its own status thread.
+run produced which comments. Each re-review gets its own status
+comment.
 
-If the review fails, the timeline ends with a "details" block containing
+If the review fails, the remaining rows are swept to
+`~~row~~ — skipped (run failed)` and a collapsed error block carries
 the runner's error tail.
 
-#### Reaction mode (comment-triggered re-reviews)
+#### Comment-triggered re-reviews
 
-When a re-review is triggered by a PR comment
-(`@BoopPr review`), the receiver does **not** post a status comment
-(QUB-114). Instead, it reacts 👀 on the trigger comment. The runner
-reacts with a single terminal emoji when it finishes:
-
-| Event                                      | Receiver                         | Runner terminal reaction         |
-| ------------------------------------------ | -------------------------------- | -------------------------------- |
-| `@BoopPr review` accepted, review succeeds | reacts 👀 on the trigger comment | reacts 🎉 on the trigger comment |
-| `@BoopPr review` accepted, review fails    | reacts 👀 on the trigger comment | reacts ❌ on the trigger comment |
-
-The author sees a single reaction change (`👀` → `🎉`, or `👀` → `👎`)
-and one notification per re-review. No PATCH loop on a status
-comment that never existed.
+When a re-review is triggered by a PR comment (`@BoopPr review`), the
+receiver reacts 👀 on the trigger comment and the runner posts a
+status comment like any other run. The eyes reaction is the only
+reaction; there is no terminal 🎉/👎 on the trigger comment, and the
+checklist is what tells the author when the run finishes.
 
 ### 2. Summary comment (the headline)
 
-One comment, H2 header `## 🐾 Boop's review` (or `## 🐾 Boop's re-review #N`
+One comment, H2 header `## Boop review` (or `## Boop re-review #N`
 for runs after the first), with a fixed structure:
 
 ```markdown
 ## TL;DR
 
 [1-3 sentences: what the PR does, the one area most worth attention, the
-merge-readiness signal: ready / ready with minor changes / needs discussion
-before merging.]
+merge-readiness signal.]
+
+![Confidence: High](...) ![Verdict: Changes requested](...)
 
 ## Findings
 
-| ID  | Tier         | File : Line     | Summary              |
-| --- | ------------ | --------------- | -------------------- |
-| B1  | 🔴 Blocking  | `src/foo.ts:42` | Off-by-one in cursor |
-| F1  | 🟡 Follow-up | `src/bar.ts:88` | Coupled invariant…   |
-| O1  | 🟢 Optional  | `src/baz.ts:14` | `d` → `document`     |
+- ![B1 Blocking](...) **Off-by-one in cursor**
+  <sub>`src/foo.ts:42`</sub>
+- ![F1 Follow-up](...) **Coupled invariant unverified**
+  <sub>`src/bar.ts:88`</sub>
+- ![O1 Optional](...) **`d` → `document`**
+  <sub>`src/baz.ts:14`</sub>
 
 ## Inline comments
 
 [1-2 sentences highlighting the most important inline comment IDs.]
 
-## Non-Issues (explicitly verified)
-
-[Bullet list: what Boop checked and confirmed is not broken.]
-
 ## What this PR does well
 
 [1-3 specific positives. Named files, named lines, no padding.]
+
+<details>
+<summary>Non-Issues (explicitly verified)</summary>
+
+[Bullet list: what Boop checked and confirmed is not broken.]
+</details>
 ```
+
+The confidence and verdict render as shields.io badge images. The
+verdict comes from the findings: any Blocking → **Changes requested**,
+otherwise any Follow-up → **Commented**, otherwise **Approved**; a
+low-confidence run is never an approval. The findings list shows the
+finding ID and tier as one badge, the summary as the main line, and
+the file:line as a sub line. Non-Issues is collapsed and sits after
+"What this PR does well". No comment body uses emoji.
 
 A footer (added by the runner, not by the skill) reads:
 
@@ -157,20 +165,20 @@ names is reviewed even when a default rule would skip it.
 ### 3. Inline comments (line-specific)
 
 0-8 review comments, each pinned to a line on the diff's right-hand side
-(after the change is applied). Format: plain prose, 1-3 sentences, no tier
-prefix, no formula, no emoji. They render as native GitHub review comments
-on the file diff.
+(after the change is applied). Format: a tier badge line, then plain prose,
+1-3 sentences, no formula, no emoji. They render as native GitHub review
+comments on the file diff.
 
 Boop only comments on lines that were **added or modified** in the PR. No
 comments on unchanged code.
 
 ## Tier system (what Blocking / Follow-up / Optional mean)
 
-| Tier      | Emoji | What it signals                                                                                                                        | Author action                                                 |
-| --------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Blocking  | 🔴    | Correctness bug, silent failure, security issue, missing test for a real failure mode, silent fallback that re-introduces a bug shape. | Address before merge.                                         |
-| Follow-up | 🟡    | Missing error path, coupled invariant unverified, mis-shaped test fixture, suspicious fallback.                                        | Worth addressing soon; fine to merge with a follow-up ticket. |
-| Optional  | 🟢    | Naming preference, minor cleanup, low-urgency improvement.                                                                             | Consider; the author may legitimately ignore these.           |
+| Tier      | Badge      | What it signals                                                                                                                        | Author action                                                 |
+| --------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Blocking  | `B1` red   | Correctness bug, silent failure, security issue, missing test for a real failure mode, silent fallback that re-introduces a bug shape. | Address before merge.                                         |
+| Follow-up | `F1` amber | Missing error path, coupled invariant unverified, mis-shaped test fixture, suspicious fallback.                                        | Worth addressing soon; fine to merge with a follow-up ticket. |
+| Optional  | `O1` green | Naming preference, minor cleanup, low-urgency improvement.                                                                             | Consider; the author may legitimately ignore these.           |
 
 Every finding gets a stable, globally-numbered ID (`B1`, `F1`, `O1`…). The
 author can write `fix B1` in a commit message and trace it back to the review.
@@ -188,8 +196,8 @@ edit step. The voice contract enforces:
 - **No semicolons, no em-dash chains.**
 - **No contractions in posted comments.** "do not", not "don't".
 - **American spelling.**
-- **No emoji in finding bodies.** The 🐾 lives in the chrome — headers,
-  status comments, footer. Findings stay unadorned so they read as serious.
+- **No emoji anywhere.** Tiers, verdict, and confidence render as badge
+  images; finding bodies stay plain prose so they read as serious.
 - **One idea per sentence.** ≤20 words, hard cap, no exceptions.
 - **No "Observation / Impact / Suggestion" formula.** Real prose, varied
   openers, sometimes one sentence.
@@ -232,7 +240,7 @@ A re-review (push a new commit, or comment `@BoopPr review` on the same PR)
 is a fresh run. Findings get a new review number (`review #2`,
 `re-review #3`). Each re-review:
 
-- Counts as a new `## 🐾 Boop's re-review #N` summary.
+- Counts as a new `## Boop re-review #N` summary.
 - Posts its own status comment with a "re-review #N" label.
 - Does not edit or delete prior reviews.
 - Diffs the **delta from the previously reviewed commit**, not the
@@ -250,9 +258,12 @@ is a fresh run. Findings get a new review number (`review #2`,
 - Retires prior review artifacts once the new review posts. Every
   review thread Boop opened on a line that's no longer in the diff
   (`isOutdated === true`) is auto-resolved, and every other prior
-  Boop issue comment (status threads, prior `## 🐾 Boop's review`
+  Boop issue comment (status threads, prior `## Boop review`
   summaries) is minimized so the PR UI is dominated by the active
-  review. Bodies are preserved in the API so the `boop-head-sha`
+  review. The CURRENT run's own artifacts (status comment, summary,
+  fix summary, inline threads) are excluded by comment id and
+  review-id marker, so cleanup never retires the review it just
+  posted. Bodies are preserved in the API so the `boop-head-sha`
   marker still drives the next re-review's diff range. Cleanup is
   best-effort: any error is logged and the review still posts.
   Requires `BOOP_BOT_LOGIN` to be set on the receiver (same value
@@ -268,10 +279,9 @@ works. The canonical form is:
 Also accepted (case-insensitive): `@BoopPr please review`, `@BoopPr, can
 you review this`, `@BoopPr re-review`, `@BoopPr to review`.
 
-The reaction mode surface (QUB-114) applies to this path: a
-comment-triggered re-review leaves 👀 on your comment and adds 🎉
-when it finishes (or 👎 on failure). A PR-opened review gets the 🐾
-status thread instead.
+The receiver reacts 👀 on the comment that asked for the review; that
+is the only reaction. The runner posts a status comment like any other
+run, so the checklist shows progress and completion.
 
 ## Limits
 
@@ -304,10 +314,10 @@ status thread instead.
 
 ## If something goes wrong
 
-- **No 🐾 status comment appeared.** Boop is not installed, the
+- **No status comment appeared.** Boop is not installed, the
   webhook is misconfigured, or the receiver is down. Check the
   receiver logs.
-- **🐾 status but no review.** The Job is queued, running, or failed.
+- **Status comment but no review.** The Job is queued, running, or failed.
   Read the Job's pod logs
   (`kubectl logs -n dev-tools -l app=boop,pr-number=N`).
 - **Review is wrong / overclaims / rude.** File an issue. The voice

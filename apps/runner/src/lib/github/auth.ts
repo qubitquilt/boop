@@ -26,6 +26,10 @@
 // dedicated `graphql.ts` and keep auth here.
 
 import { Octokit } from "@octokit/rest";
+import {
+  HEAD_SHA_MARKER_PREFIX,
+  REVIEW_ID_MARKER_PREFIX,
+} from "./markers.ts";
 import type { Ctx, Deps, FetchLike, JwtLike, OctokitCtorLike, OctokitLike } from "../../types.ts";
 
 export async function mintInstallationToken(
@@ -111,6 +115,10 @@ type ThreadSummary = {
   isResolved: boolean;
   isOutdated: boolean;
   author: string | null;
+  // The first comment's body. Cleanup reads it to recognize the
+  // current run's own threads, so a just-posted thread is never
+  // resolved as "prior" (the #668 regression).
+  body: string | null;
 };
 
 type WireDeps = { fetch: FetchLike; fetchImpl?: FetchLike };
@@ -135,6 +143,7 @@ async function fetchAllReviewThreads(
               comments(first: 1) {
                 nodes {
                   databaseId
+                  body
                   author { login }
                 }
               }
@@ -162,7 +171,13 @@ async function fetchAllReviewThreads(
               id: string;
               isResolved: boolean;
               isOutdated: boolean;
-              comments?: { nodes?: Array<{ databaseId: number; author?: { login: string } }> };
+              comments?: {
+                nodes?: Array<{
+                  databaseId: number;
+                  body?: string | null;
+                  author?: { login: string };
+                }>;
+              };
             }>;
             pageInfo?: { hasNextPage: boolean; endCursor: string };
           };
@@ -172,12 +187,14 @@ async function fetchAllReviewThreads(
     const conn = data?.repository?.pullRequest?.reviewThreads;
     if (!conn) break;
     for (const t of conn.nodes || []) {
-      const author = t.comments?.nodes?.[0]?.author?.login;
+      const first = t.comments?.nodes?.[0];
+      const author = first?.author?.login;
       threads.push({
         id: t.id,
         isResolved: !!t.isResolved,
         isOutdated: !!t.isOutdated,
         author: author ? author.toLowerCase() : null,
+        body: typeof first?.body === "string" ? first.body : null,
       });
     }
     if (!conn.pageInfo?.hasNextPage) break;
@@ -186,7 +203,7 @@ async function fetchAllReviewThreads(
   return threads;
 }
 
-type PriorComment = { id: number; nodeId: string };
+type PriorComment = { id: number; nodeId: string; body: string };
 
 async function fetchPriorBotIssueCommentIDs(
   token: string,
@@ -215,6 +232,7 @@ async function fetchPriorBotIssueCommentIDs(
     const arr = (await res.json()) as Array<{
       id: number;
       node_id: string;
+      body?: string | null;
       user?: { login?: string };
     }>;
     if (!Array.isArray(arr) || arr.length === 0) break;
@@ -222,7 +240,11 @@ async function fetchPriorBotIssueCommentIDs(
       const author = c?.user?.login?.toLowerCase() || "";
       if (ctx.botLogin && author !== ctx.botLogin.toLowerCase()) continue;
       if (ctx.statusCommentId && Number(c.id) === ctx.statusCommentId) continue;
-      ids.push({ id: Number(c.id), nodeId: c.node_id });
+      ids.push({
+        id: Number(c.id),
+        nodeId: c.node_id,
+        body: typeof c.body === "string" ? c.body : "",
+      });
     }
     if (arr.length < 100) break;
     page++;
@@ -266,14 +288,40 @@ async function minimizeComment(
   return true;
 }
 
+export type CleanupOptions = {
+  // Comments and threads that belong to the CURRENT run. Cleanup
+  // retires prior artifacts only; a just-posted summary, status
+  // comment, or inline thread must never be minimized or resolved
+  // (the #668 regression).
+  excludeCommentIds?: ReadonlyArray<number>;
+  excludeReviewId?: string | null;
+  excludeHeadSha?: string | null;
+};
+
+// carriesCurrentReview reports whether a body names the current
+// run. The summary carries the head-SHA + review-id markers; inline
+// comments carry the review-id marker. A resumed pod can therefore
+// recognize its own artifacts without trusting created-at clocks.
+function carriesCurrentReview(
+  body: string | null | undefined,
+  opts: CleanupOptions,
+): boolean {
+  if (!body) return false;
+  if (opts.excludeReviewId && body.includes(opts.excludeReviewId)) return true;
+  if (opts.excludeHeadSha && body.includes(opts.excludeHeadSha)) return true;
+  return false;
+}
+
 export async function cleanupPriorReview(
   token: string,
   ctx: Ctx,
   deps: Pick<Deps, "log" | "errlog" | "fetchImpl"> & { fetch?: FetchLike },
+  opts: CleanupOptions = {},
 ): Promise<{ resolved: number; minimized: number; errors: number }> {
   const { log, errlog } = deps;
   const result = { resolved: 0, minimized: 0, errors: 0 };
   const wireDeps: WireDeps = { fetch: deps.fetch ?? deps.fetchImpl, fetchImpl: deps.fetchImpl };
+  const excluded = new Set<number>(opts.excludeCommentIds || []);
 
   const [threads, priors] = await Promise.all([
     fetchAllReviewThreads(token, ctx, wireDeps),
@@ -285,7 +333,8 @@ export async function cleanupPriorReview(
       !t.isResolved &&
       t.isOutdated &&
       ctx.botLogin &&
-      t.author === ctx.botLogin.toLowerCase(),
+      t.author === ctx.botLogin.toLowerCase() &&
+      !carriesCurrentReview(t.body, opts),
   );
   log("cleanup", "scanned review threads", {
     total: threads.length,
@@ -305,8 +354,14 @@ export async function cleanupPriorReview(
     }
   }
 
-  log("cleanup", "scanned issue comments", { bot_total: priors.length });
-  for (const c of priors) {
+  const priorComments = priors.filter(
+    (c) => !excluded.has(c.id) && !carriesCurrentReview(c.body, opts),
+  );
+  log("cleanup", "scanned issue comments", {
+    bot_total: priors.length,
+    prior_total: priorComments.length,
+  });
+  for (const c of priorComments) {
     try {
       if (await minimizeComment(token, c.nodeId, wireDeps)) {
         result.minimized++;

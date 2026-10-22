@@ -119,7 +119,7 @@ function fakeOctokit(handlers = {}) {
         getComment: async (args) => {
           calls.getComment.push(args || {});
           if (handlers.getComment) return handlers.getComment(args);
-          return { data: { body: "header\n<!-- boop-timeline -->\n" } };
+          return { data: { body: "header\n" } };
         },
         // QUB-103: postReview's dedup lists existing issue
         // comments to look for a matching summary. The default
@@ -230,21 +230,45 @@ function standardOverrides(extra = {}) {
 
 // --- happy path ---------------------------------------------------------
 
-test("run: happy path posts auth, runs review, posts done", async () => {
+test("run: happy path advances the checklist and posts the review", async () => {
   const octokit = fakeOctokit();
   const overrides = standardOverrides({ makeOctokit: () => octokit });
   await run(env, overrides);
-  const statuses = octokit.calls.updateComment.map((c) => c.body);
-  // Every stage in the runner pipeline must surface in the status
-  // timeline. A missing entry implies the stage ran without being
-  // announced. Today (2026-08-01) this test would catch the
-  // "cloneRepo is dead code" bug introduced by PR #71: the runner
-  // was importing cloneRepo but never calling it, so the timeline
-  // skipped from "auth" straight to "review" with no "fetched" line.
-  assert.ok(statuses.some((s) => /authenticated/.test(s)), "missing auth status");
-  assert.ok(statuses.some((s) => /repo cloned/.test(s)), "missing clone status");
-  assert.ok(statuses.some((s) => /reviewing/.test(s)), "missing review status");
-  assert.ok(statuses.some((s) => /review posted/.test(s)), "missing done status");
+  const bodies = octokit.calls.updateComment.map((c) => c.body);
+  const checklistBodies = bodies.filter((b) => b.includes("<!-- boop-checklist -->"));
+  assert.ok(checklistBodies.length > 0, "the runner advanced the checklist");
+  // The checklist is the progress surface. Every row the run
+  // completes must be checked off in some body; the rows this run
+  // skips state WHY they are skipped instead of pretending a check
+  // happened.
+  for (const row of [
+    "Prepare the repository",
+    "Read the diff and context",
+    "Classify the change",
+    "Run review lenses",
+    "Check prior findings",
+    "Verify findings",
+    "Write the review",
+    "Retire prior review",
+    "Post the review summary",
+    "Post inline findings",
+    "Auto-fix findings",
+  ]) {
+    assert.ok(
+      checklistBodies.some((b) => b.includes(`- [x] ${row}`) || b.includes(`~~${row}~~`)),
+      `expected the "${row}" row to be terminal in some checklist body`,
+    );
+  }
+  assert.ok(
+    checklistBodies.some((b) => b.includes("- [ ] ~~Retire prior review~~ — skipped (first review)")),
+    "a first review retires nothing",
+  );
+  assert.ok(
+    checklistBodies.some((b) => b.includes("- [ ] ~~Auto-fix findings~~ — skipped (not enabled)")),
+    "auto-fix off is a stated skip, not silence",
+  );
+  // No timeline: the checklist is the only progress surface.
+  for (const b of checklistBodies) assert.doesNotMatch(b, /boop-timeline/);
   // Review summary posted.
   assert.equal(octokit.calls.createComment.length, 1);
   assert.match(octokit.calls.createComment[0].body, /## TL;DR/);
@@ -259,18 +283,18 @@ test("run: cloneRepo failure → run rethrows (clone is not best-effort)", async
   // Otherwise the prompt would run against an empty
   // /work/repo and the LLM would produce nonsense findings (or
   // crash on missing files). We re-throw; the outer catch in run()
-  // turns the failure into a "❌ failed" status update.
+  // turns the failure into a failure block on the status comment.
   const octokit = fakeOctokit();
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
     cloneRepo: async () => { throw new Error("git clone failed: 403"); },
   });
   await assert.rejects(() => run(env, overrides), /git clone failed/);
-  const statuses = octokit.calls.updateComment.map((c) => c.body);
-  // auth still happened; clone did not; review/done must not.
-  assert.ok(statuses.some((s) => /authenticated/.test(s)));
-  assert.ok(!statuses.some((s) => /sniffing/.test(s)), "review must not run after clone failure");
-  assert.ok(!statuses.some((s) => /review posted/.test(s)), "done must not run after clone failure");
+  const bodies = octokit.calls.updateComment.map((c) => c.body);
+  const failed = bodies.find((b) => /Review failed/.test(b));
+  assert.ok(failed, "expected a failure block on the status comment");
+  assert.match(failed, /git clone failed: 403/);
+  assert.ok(!failed.includes("- [x] Post the review summary"), "the summary must not post after a clone failure");
 });
 
 test("run: env-var seams on deps.env see every BOOP_* var the caller passed (review.ts --mode=runner-clone)", async () => {
@@ -341,8 +365,11 @@ test("run: cleanupPriorReview failures are logged but do not abort the run", asy
     cleanupPriorReview: async () => { throw new Error("rate-limited"); },
   });
   await run(env3, overrides);
-  const statuses = octokit.calls.updateComment.map((c) => c.body);
-  assert.ok(statuses.some((s) => /review posted/.test(s)));
+  const bodies = octokit.calls.updateComment.map((c) => c.body);
+  assert.ok(
+    bodies.some((b) => b.includes("<!-- boop-checklist -->") && b.includes("- [x] Post the review summary")),
+    `expected a checklist body with the summary row checked`,
+  );
 });
 
 // --- failure paths ------------------------------------------------------
@@ -354,15 +381,10 @@ test("run: review-skill failure → postStatus failed + rethrows", async () => {
     runNarrator: async () => { throw new Error("review-skill blew up"); },
   });
   await assert.rejects(() => run(env, overrides), /review-skill blew up/);
-  const failedStatus = octokit.calls.updateComment.find(
-    // The failed timeline entry ("- <stamp> — failed") carries the
-    // error in its details block; a checklist-update comment that
-    // merely mentions "skipped (expert failed)" also matches
-    // /failed/, so the finder must anchor on the em-dash form.
-    (c) => /— failed/.test(c.body) && /review-skill blew up/.test(c.body),
-  );
-  assert.ok(failedStatus, "expected failed status update");
-  assert.match(failedStatus.body, /review-skill blew up/);
+  const failedBody = octokit.calls.updateComment.map((c) => c.body)
+    .find((b) => /Review failed/.test(b));
+  assert.ok(failedBody, "expected a failure block on the status comment");
+  assert.match(failedBody, /review-skill blew up/);
 });
 
 test("run: missing required env var throws at the gate", async () => {
@@ -391,19 +413,18 @@ test("run: postStatus failure is swallowed (best-effort)", async () => {
   assert.equal(octokit.calls.createComment.length, 1);
 });
 
-// QUB-114: end-to-end test for reaction mode. The
-// receiver sets BOOP_NO_STATUS_COMMENT=1 on issue_comment
-// triggers; the runner must not post or PATCH a status
-// comment, and must add a single terminal reaction (hooray on
-// done, -1 on failed) to the trigger comment. This is the
-// end-to-end test that catches the postFinalReaction-octokit
-// bug the reviewer flagged.
-test("run: reaction mode (BOOP_NO_STATUS_COMMENT=1) posts no status comment + adds terminal reaction", async () => {
+// QUB-114 (superseded): a comment-triggered review now uses the
+// same status-comment surface as every other run. The receiver's
+// 👀 reaction on the trigger comment is the only reaction; the
+// runner posts a status comment the author can watch and adds no
+// terminal reaction.
+test("run: a comment-triggered review posts a status comment and no terminal reaction", async () => {
   const reactionCalls = [];
+  const base = fakeOctokit();
   const octokit = {
-    ...fakeOctokit(),
+    ...base,
     rest: {
-      ...fakeOctokit().rest,
+      ...base.rest,
       reactions: {
         createForIssueComment: async (args) => {
           reactionCalls.push(args);
@@ -412,38 +433,38 @@ test("run: reaction mode (BOOP_NO_STATUS_COMMENT=1) posts no status comment + ad
       },
     },
   };
-  // Use the standard issue_comment trigger: the receiver
-  // passes a non-zero reactionCommentId, no status comment id.
-  // statusCommentId is 0 in the env so ensureStatusComment
-  // would create one — but the noStatusComment flag short-
-  // circuits the whole status-comment path.
+  // The issue_comment trigger shape: the receiver passes the
+  // trigger comment id for attribution and no status comment id
+  // (the runner creates it).
   const reactionEnv = {
     ...env,
-    BOOP_NO_STATUS_COMMENT: "1",
     BOOP_REACTION_COMMENT_ID: "987654",
     BOOP_STATUS_COMMENT_ID: "0",
   };
   const overrides = standardOverrides({ makeOctokit: () => octokit });
   await run(reactionEnv, overrides);
-  // The status-comment path must be a no-op: no createComment
-  // (the runner's lazy-create), no updateComment (no PATCH loop).
-  assert.equal(
-    octokit.calls.createComment.length,
-    0,
-    "no status comment created in reaction mode",
+  // The runner created the status comment AND the summary comment.
+  const created = octokit.calls.createComment.map((c) => c.body);
+  assert.ok(
+    created.some((b) => b.startsWith("**Reviewing")),
+    "the runner created the status comment",
   );
-  assert.equal(
-    octokit.calls.updateComment.length,
-    0,
-    "no status comment PATCHed in reaction mode",
+  assert.ok(
+    created.some((b) => b.includes("## TL;DR")),
+    "the runner posted the summary comment",
   );
-  // The terminal reaction was added exactly once with the
-  // correct content (hooray for done).
-  assert.equal(reactionCalls.length, 1, "exactly one terminal reaction");
-  assert.equal(reactionCalls[0].content, "hooray");
-  assert.equal(reactionCalls[0].comment_id, 987654);
-  assert.equal(reactionCalls[0].owner, "qubitquilt");
-  assert.equal(reactionCalls[0].repo, "boop");
+  assert.ok(
+    octokit.calls.updateComment.length > 0,
+    "the runner advanced the checklist",
+  );
+  assert.ok(
+    octokit.calls.updateComment.some(
+      (c) => c.body.includes("<!-- boop-checklist -->") && c.body.includes("- [x] Post the review summary"),
+    ),
+    "the runner advanced the checklist",
+  );
+  // No terminal reaction: the receiver's 👀 is the only one.
+  assert.equal(reactionCalls.length, 0, "no terminal reaction on the trigger comment");
 });
 
 test("run: cleanup hooks run even on failure", async () => {
@@ -1029,7 +1050,7 @@ test("run: state-PATCH-502 + pod-2-starts -> no duplicate posts (QUB-103)", asyn
       {
         id: 42,
         body:
-          "## Boop review\n\n✅ **Confidence: high** — ready to merge.\n\n" +
+          "## Boop review\n\n![Confidence: High](https://img.shields.io/badge/Confidence-High-brightgreen?style=flat-square)\n\n" +
           "## TL;DR\nLooks good.\n\n" +
           "<sub>Posted by [BoopPr](https://booppr.com) · [PR `0123456`](https://app.booppr.com/t/qubitquilt/prs/qubitquilt/boop/42) · [review #1](https://app.booppr.com/t/qubitquilt/runs/boop-x) · good boy powered</sub>\n" +
           "<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->\n",
@@ -1994,12 +2015,12 @@ test("run: a durable write that lands after a failure makes the store the source
   // The injected failure happened: the first stage's write did not
   // land, and the ones after it did.
   assert.ok(writes > 2, `the first write must have failed: ${writes} writes`);
-  // One fallback read: the one after the first write failed. The
-  // count carries the summary post's own read of the comment, so the
-  // bound is the fallback read plus one. Without the recovery the
-  // comment would be read on every stage.
+  // A small bounded number: the fallback read after the first write
+  // failed, plus the checklist/state skips that read without writing.
+  // Without the recovery the comment would be read on every stage
+  // (the run has ~30 stage passes).
   assert.ok(
-    fallbackReads >= 1 && fallbackReads <= 2,
+    fallbackReads >= 1 && fallbackReads <= 8,
     `the comment was read ${fallbackReads} times; the next write landed, so the store is the source again`,
   );
   // The run carried on: the fallback read found no prior state, and

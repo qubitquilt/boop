@@ -158,7 +158,7 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { stageKey, verdictKey, writeDurableStageState } from "./workflow_state.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
-import { reviewRange } from "./security.ts";
+import { reviewRange, shortSha } from "./security.ts";
 import { resolveDiffScope, scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
 import { reviewDelta } from "./git.ts";
 import { escalateFindings } from "./rule_escalate.ts";
@@ -168,6 +168,7 @@ import {
   dropFindingsRows,
   parseNarratorTag,
 } from "./summary_reconcile.ts";
+import { formatReviewAndVerdict } from "./summary_format.ts";
 import {
   fetchDiffForAnchoring,
   readRepoFileText,
@@ -240,11 +241,7 @@ import {
   configureDispatchCeiling,
   dispatchCeiling,
 } from "./experts/registry.ts";
-import {
-  CORRECTNESS_SKILLS,
-  PATTERN_SKILLS,
-  type ChecklistUpdates,
-} from "./checklist.ts";
+import { type ChecklistUpdates } from "./checklist.ts";
 import { inlineLocationKey } from "./github/markers.ts";
 import { readSecretFile } from "./security.ts";
 import {
@@ -416,8 +413,8 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     id: "cleanup",
     statusStage: null,
     description:
-      "On re-reviews with a known bot login, resolve outdated Boop review threads and minimize prior Boop issue comments so the PR thread is dominated by the active review. Skipped on the first review and when botLogin is unset.",
-    input: "state.installationToken, ctx, state.botLogin",
+      "On re-reviews with a known bot login, resolve outdated Boop review threads and minimize prior Boop issue comments so the PR thread is dominated by the active review. Excludes the current run's own artifacts (status comment, summary, fix summary, inline threads) by comment id and review-id marker: cleanup retires PRIOR reviews only, never the review it just posted (the #668 regression). Skipped on the first review and when botLogin is unset.",
+    input: "state.installationToken, ctx, state.botLogin, state.summaryCommentId, state.fixSummaryCommentId",
     output: "state.cleanup = { resolved, minimized, errors } (or null on skip)",
     idempotent: true,
     retryable: true,
@@ -1031,6 +1028,59 @@ export function resolveRetrigger(ctx: Ctx): ResolvedRetrigger {
 
 // --- status-comment checklist --------------------------------------------
 
+// checklistStartUpdatesForStage translates a stage START (onStart
+// fires before the stage's first attempt) into the rows it puts in
+// motion. Without it a row stays "pending" through the stage's
+// whole run — the author cannot tell a slow stage from a stalled
+// one. Fire-and-forget like the pass-side updates; the merge is
+// monotonic, so a start update can never regress a row.
+export function checklistStartUpdatesForStage(
+  state: State,
+  stageId: string,
+): ChecklistUpdates {
+  switch (stageId) {
+    case "handshake":
+      return { prepare: { state: "in_progress" } };
+    case "scope":
+    case "select":
+      return { context: { state: "in_progress", ...selectionDetail(state) } };
+    case "classify":
+      return { classify: { state: "in_progress" } };
+    case "dispatch":
+      return { lenses: { state: "in_progress" } };
+    case "gather":
+      return { verify: { state: "in_progress" } };
+    case "prior-findings":
+      return { prior: { state: "in_progress" } };
+    case "narrate":
+      return { write: { state: "in_progress" } };
+    case "cleanup":
+      return { retire: { state: "in_progress" } };
+    case "summary":
+      return { summary: { state: "in_progress" } };
+    case "inlines":
+      return { inlines: { state: "in_progress" } };
+    case "fix":
+      return { fix: { state: "in_progress" } };
+    default:
+      return {};
+  }
+}
+
+function selectionDetail(state: State): { detail?: string } {
+  const s = state.selection;
+  if (!s) return {};
+  return {
+    detail: `reviewing ${s.reviewedPaths.length} of ${s.decisions.length} changed file${s.decisions.length === 1 ? "" : "s"}`,
+  };
+}
+
+function findingCounts(state: State): string {
+  const kept = (state.findings || []).length;
+  const rejected = (state.rejectedFindings || []).length;
+  return `${kept} finding${kept === 1 ? "" : "s"} kept, ${rejected} rejected`;
+}
+
 // checklistUpdatesForStage translates a completed stage (onPass
 // fires only for successful stage runs) into the status-comment
 // checklist rows it advances. The stage pipeline order differs
@@ -1043,86 +1093,58 @@ export function checklistUpdatesForStage(
   stageId: string,
 ): ChecklistUpdates {
   switch (stageId) {
-    case "handshake":
     case "fetch":
-      return { gather: { state: "in_progress" } };
-    case "select": {
-      // BOOP-297: the gather row names the selected scope so the
-      // author can see "reviewing 7 of 11 changed files" while the
-      // review runs. Silent when selection was skipped.
-      const s = state.selection;
-      if (!s) return {};
+      return { prepare: { state: "done", detail: `commit ${shortSha(ctx.prHeadSha)}` } };
+    case "select":
       return {
-        gather: {
+        context: {
           state: "in_progress",
-          detail: `reviewing ${s.reviewedPaths.length} of ${s.decisions.length} changed file${s.decisions.length === 1 ? "" : "s"}`,
+          ...selectionDetail(state),
         },
       };
-    }
     case "walkthrough":
-      return { gather: { state: "done" } };
-    case "code-graph": {
-      // BOOP-108: without a case here the stage is invisible on
-      // the status thread (the default branch returns {}).
-      // Silent when there is no briefing — the common case.
-      const b = state.codeGraphBriefing;
-      if (!b) return {};
       return {
-        gather: {
+        context: {
           state: "done",
-          detail: `graph: ${b.symbolCount} symbol${b.symbolCount === 1 ? "" : "s"}` +
-            (b.unresolved > 0 ? `, ${b.unresolved} unresolved` : ""),
+          ...(selectionDetail(state) || {}),
         },
       };
-    }
     case "classify": {
       const c = state.classification;
       return {
-        gate: {
+        classify: {
           state: "done",
           ...(c
-            ? { detail: `classified as ${c.type} (${c.confidence} confidence)` }
+            ? { detail: `${c.type} (${c.confidence} confidence)` }
             : {}),
         },
       };
     }
     case "dispatch": {
-      // The expert rows split the dispatched experts into the
-      // pattern and correctness buckets. A bucket with no
-      // expert dispatched (or one that failed) renders as
-      // skipped rather than checked — the row must not claim a
-      // check the review never earned.
-      const ran = new Set(
-        (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
-      );
-      const failed = new Set(
-        (state.failedExperts || []).map((f) => f?.name).filter(Boolean),
-      );
-      const bucket = (experts: readonly string[]) => {
-        const okRan = experts.filter((n) => ran.has(n));
-        if (okRan.length > 0) {
-          return { state: "done" as const, detail: okRan.join(", ") };
-        }
-        if (experts.some((n) => failed.has(n))) {
-          return { state: "skipped" as const, detail: "expert failed" };
-        }
-        return { state: "skipped" as const, detail: "no expert dispatched" };
-      };
-      return {
-        pattern: bucket(PATTERN_SKILLS),
-        correctness: bucket(CORRECTNESS_SKILLS),
-      };
+      const ran = (state.lensTelemetry || [])
+        .map((l) => l.lens)
+        .filter(Boolean);
+      const failed = (state.failedExperts || []).map((f) => f?.name).filter(Boolean);
+      const parts: string[] = [];
+      if (ran.length > 0) parts.push(ran.join(", "));
+      if (failed.length > 0) parts.push(`${failed.length} failed`);
+      if (ran.length === 0) {
+        return {
+          lenses: {
+            state: "skipped",
+            detail: failed.length > 0 ? "every expert failed" : "no expert dispatched",
+          },
+        };
+      }
+      return { lenses: { state: "done", detail: parts.join(" · ") } };
     }
-    case "kill-filter": {
-      const kept = (state.findings || []).length;
-      const rejected = (state.rejectedFindings || []).length;
-      return {
-        gate: {
-          state: "done",
-          detail: `${kept} finding${kept === 1 ? "" : "s"} kept, ${rejected} rejected`,
-        },
-      };
-    }
+    case "kill-filter":
+      return { verify: { state: "done", detail: findingCounts(state) } };
+    case "meta-review":
+    case "adversary":
+      // These stages can drop findings after the kill filter ran;
+      // refresh the counts, never regress the row.
+      return { verify: { state: "done", detail: findingCounts(state) } };
     case "prior-findings": {
       // A local first review (reviewNumber=1) still seeds prior
       // findings from the BOOP_HOME run index when the sub-stage
@@ -1156,7 +1178,32 @@ export function checklistUpdatesForStage(
       };
     }
     case "narrate":
-      return { summary: { state: "in_progress" } };
+      return { write: { state: "in_progress" } };
+    case "ste-lint-mechanical":
+    case "ste-lint-polisher":
+      return {
+        write: {
+          state: "done",
+          ...(state.review
+            ? { detail: `${state.review.confidence} confidence` }
+            : {}),
+        },
+      };
+    case "cleanup":
+      if (!state.cleanup) {
+        return {
+          retire: {
+            state: "skipped",
+            detail: ctx.reviewNumber <= 1 ? "first review" : "no bot login",
+          },
+        };
+      }
+      return {
+        retire: {
+          state: "done",
+          detail: `${state.cleanup.resolved ?? 0} resolved, ${state.cleanup.minimized ?? 0} minimized`,
+        },
+      };
     case "summary":
       return { summary: { state: "done" } };
     case "inlines": {
@@ -1194,9 +1241,22 @@ export function checklistUpdatesForStage(
       if (unanchored > 0) parts.push(`${unanchored} unanchored (in summary)`);
       return { inlines: { state: "done", detail: parts.join(", ") } };
     }
+    case "fix": {
+      const report = state.autofixReport;
+      if (!report || !report.ran) {
+        return {
+          fix: {
+            state: "skipped",
+            detail: report?.skipReason || "not enabled",
+          },
+        };
+      }
+      const parts = [`${report.fixed.length} fixed`];
+      if (report.pushed) parts.push("pushed");
+      if (report.testFailed) parts.push("tests failed");
+      return { fix: { state: "done", detail: parts.join(", ") } };
+    }
     default:
-      // meta-review, ste-lint-*, cleanup: no checklist row of
-      // their own (cleanup is post-review housekeeping).
       return {};
   }
 }
@@ -1205,14 +1265,34 @@ export function checklistUpdatesForStage(
 // completed stage. Fire-and-forget: the comment update must
 // never sit on the review's critical path (the same contract
 // as the dashboard postStage hook). updateStatusChecklist
-// swallows its own errors and no-ops in reaction mode.
+// swallows its own errors and no-ops in local review mode.
 function updateChecklistForStage(
   ctx: Ctx,
   deps: Deps,
   state: State,
   stageId: string,
 ): void {
-  const updates = checklistUpdatesForStage(ctx, state, stageId);
+  checklistPatch(deps, state, checklistUpdatesForStage(ctx, state, stageId), ctx);
+}
+
+// updateChecklistStartForStage fires the checklist PATCH that marks
+// a stage's rows as running. Same fire-and-forget contract as the
+// pass-side update.
+function updateChecklistStartForStage(
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+  stageId: string,
+): void {
+  checklistPatch(deps, state, checklistStartUpdatesForStage(state, stageId), ctx);
+}
+
+function checklistPatch(
+  deps: Deps,
+  state: State,
+  updates: ChecklistUpdates,
+  fallbackCtx: Ctx,
+): void {
   if (Object.keys(updates).length === 0) return;
   // 2026-10-07: the raw `ctx` here never carried statusCommentId —
   // the live id lives in the statusCommentSlot and only flows into
@@ -1228,7 +1308,7 @@ function updateChecklistForStage(
     state.octokit ||
     null;
   void updateStatusChecklist(
-    typeof deps.currentCtx === "function" ? deps.currentCtx() : ctx,
+    typeof deps.currentCtx === "function" ? deps.currentCtx() : fallbackCtx,
     { octokit: liveOctokit, log: deps.log, errlog: deps.errlog },
     updates,
   );
@@ -1478,6 +1558,10 @@ export async function runStages(
       // timeout * N stages on the critical path of every review;
       // dropping the promise keeps the waterfall non-blocking. The
       // dashboard helper absorbs its own errors (O2 on PR #198).
+      // The checklist start update rides the same contract: a row
+      // shows "running" while its stage runs, not only after it
+      // passed.
+      updateChecklistStartForStage(ctx, deps, state, stage.id);
     },
     onEnd: (stage, ok, err) => {
       // BOOP-372: the stage is over, so the artifacts captured from
@@ -1616,6 +1700,8 @@ export async function runSubWorkflow(
       // sub-workflow without its host books under the unscoped
       // marker, and the row has to say so.
       void postStage(stage.id, ctx, deps, { status: "running", scope: hostScope });
+      // Sub-stages start rows too (dispatch, narrate, …).
+      updateChecklistStartForStage(ctx, deps, state, stage.id);
     },
     onEnd: (stage, ok) => {
       // The sub-stage is over, but the macro stage that hosts it is
@@ -2259,6 +2345,20 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
       }
     }
   }
+  // BOOP-<badges>: format the presented summary AFTER every upstream
+  // reader (reconciler, attribution check, STE polish) has run on
+  // the table form, and derive the merge-signal verdict from the
+  // final findings. The table becomes the badge list here, the
+  // verdict token is stripped (the badge replaces it), and emoji is
+  // scrubbed.
+  const presented = formatReviewAndVerdict(
+    state.review.summary,
+    state.findings || [],
+    state.review.confidence,
+  );
+  if (presented.summary !== state.review.summary) {
+    state.review = { ...state.review, summary: presented.summary };
+  }
   // Compute the inline keys here so postReview can enforce
   // "summary may only reference inline findings" before
   // the inlines stage actually posts. The keys come from
@@ -2298,7 +2398,7 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // effort by construction: a repo/ref failure yields null, the comment
   // still posts, and the next re-review reviews full.
   const checkpointMarker = await buildCheckpointMarker(ctx, deps);
-  await postReview(
+  const summaryCommentId = await postReview(
     state.octokit,
     state.review.summary,
     ctx.reviewNumber,
@@ -2308,7 +2408,11 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     inlineKeys,
     artifacts,
     checkpointMarker,
+    presented.verdict,
   );
+  // The cleanup stage reads this to exclude the current summary
+  // from "prior artifact" retirement.
+  state.summaryCommentId = summaryCommentId;
   deps.log("done", localMode
     ? "summary comment recorded (local mode; not posted to GitHub)"
     : "summary comment posted", {
@@ -2360,7 +2464,12 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
 }
 
 async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  if (ctx.reviewNumber <= 1 || !ctx.botLogin) {
+  // The live ctx carries the status comment id the run created. The
+  // raw ctx still has 0 there, so passing it to cleanup let the run
+  // minimize its own status comment (the #668 regression).
+  const liveCtx =
+    typeof deps.currentCtx === "function" ? deps.currentCtx() : ctx;
+  if (liveCtx.reviewNumber <= 1 || !liveCtx.botLogin) {
     state.cleanup = null;
     return;
   }
@@ -2371,7 +2480,15 @@ async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: S
   try {
     const cleanupFn =
       overrides.cleanupPriorReview || defaultCleanupPriorReview;
-    const cleaned = await cleanupFn(state.installationToken, ctx, deps);
+    const cleaned = await cleanupFn(state.installationToken, liveCtx, deps, {
+      excludeCommentIds: [
+        ...(liveCtx.statusCommentId ? [liveCtx.statusCommentId] : []),
+        ...(state.summaryCommentId ? [state.summaryCommentId] : []),
+        ...(state.fixCommentIds || []),
+      ],
+      excludeReviewId: liveCtx.reviewId || null,
+      excludeHeadSha: liveCtx.prHeadSha || null,
+    });
     state.cleanup = cleaned;
     if (cleaned.resolved > 0 || cleaned.minimized > 0) {
       deps.log("cleanup", "retired prior review artifacts", cleaned);

@@ -22,9 +22,9 @@ in this file applies to all of them; each skill adds its own checklist.
 
 | Tier | Label | Criteria |
 |------|-------|----------|
-| 🔴 Blocking | Bug | A real defect or a hazard that would survive an honest "I disagree" from the author. |
-| 🟡 Follow-up | Follow-up | Real friction or risk that is not a defect today; fix soon. |
-| 🟢 Optional | Optional | A cleaner alternative exists; current code works at this scale. |
+| Blocking | Bug | A real defect or a hazard that would survive an honest "I disagree" from the author. |
+| Follow-up | Follow-up | Real friction or risk that is not a defect today; fix soon. |
+| Optional | Optional | A cleaner alternative exists; current code works at this scale. |
 
 Reserve Blocking for findings that would survive an honest "I disagree."
 Optional means "consider this". Blocking means "I think this is wrong."

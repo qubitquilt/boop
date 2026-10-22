@@ -39,6 +39,7 @@
 // concern" grouping.
 
 import { createHash } from "node:crypto";
+import { statusCommentKey, withCommentWrite } from "./comment_queue.ts";
 import type { Ctx, Deps, OctokitLike } from "../../types.ts";
 
 export const WORKFLOW_STATE_MARKER = "<!-- boop-state:";
@@ -110,17 +111,19 @@ export async function writeWorkflowState(
     sub: state.sub || {},
   })} ${HTML_COMMENT_CLOSE}`;
   try {
-    const { data: current } = await octokit.rest.issues.getComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-    });
-    const body = upsertStateInBody(current.body || "", line);
-    await octokit.rest.issues.updateComment({
-      owner: ctx.prOwner,
-      repo: ctx.prRepo,
-      comment_id: ctx.statusCommentId,
-      body,
+    await withCommentWrite(statusCommentKey(ctx.statusCommentId), async () => {
+      const { data: current } = await octokit.rest.issues.getComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+      });
+      const body = upsertStateInBody(current.body || "", line);
+      await octokit.rest.issues.updateComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: ctx.statusCommentId,
+        body,
+      });
     });
     deps.log("state", "comment updated", { passed: state.passed });
   } catch (err) {
