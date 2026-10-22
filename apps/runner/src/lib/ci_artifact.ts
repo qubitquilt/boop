@@ -127,6 +127,20 @@ function artifactPathLabel(artifact: CiArtifact): string {
 }
 
 /**
+ * ciArtifactUntrustedText is the variable text this block emits: the
+ * header's configured path (as rendered, newlines flattened) and the
+ * artifact body. The header's wording is fixed; these two are not, and
+ * the path is printed outside the wrap. The caller that picks the
+ * prompt's one marker pair scans this text.
+ */
+export function ciArtifactUntrustedText(
+  artifact: CiArtifact | null | undefined,
+): string {
+  if (!artifact) return "";
+  return [artifactPathLabel(artifact), artifact.body].join("\n");
+}
+
+/**
  * renderCiArtifactBlock builds the prompt block. Empty when there is
  * no artifact.
  *

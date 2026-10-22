@@ -31,9 +31,10 @@
 // back to a two-dot range, which compares TREES directly and
 // silently widens the scope to everything that differs between
 // the two tips — on a 2026-10-21 review of a 14-file PR that
-// put 10,801 files in scope. LOCAL_CLONE_DEPTH mirrors the
-// production clone depth (REVIEW_CLONE_DEPTH in src/lib/git.ts)
-// so the local path resolves the same merge base the pod does.
+// put 10,801 files in scope. LOCAL_CLONE_DEPTH IS the production
+// clone depth — REVIEW_CLONE_DEPTH, imported, not a second 200 —
+// so the local path resolves the same merge base the pod does and
+// retuning one side cannot silently diverge from the other.
 //
 // Concurrency: `git worktree add` and `git fetch` take locks in
 // the shared store. The review-all batch runs sequentially, so
@@ -46,19 +47,19 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
+
 const execFile = promisify(execFileCb);
 
 export type SharedRepoResult = "created" | "existing";
 
 // LOCAL_CLONE_DEPTH is how much history a fetch into the store
 // brings. It must be > 1: a depth-1 fetch grafts the fetched
-// commit and severs the merge base (see the header). 200 is the
-// production clone depth (REVIEW_CLONE_DEPTH in src/lib/git.ts)
-// — enough that a PR branched off a base that is a few hundred
-// commits behind still resolves its merge base. The store keeps
-// the objects, so only the first review of a repo pays the
-// transfer; later reviews deepen an already-populated chain.
-export const LOCAL_CLONE_DEPTH = 200;
+// commit and severs the merge base (see the header). It is the
+// production clone depth (REVIEW_CLONE_DEPTH), imported rather
+// than re-typed: a second hand-written 200 would diverge silently
+// the first time either side is retuned.
+export const LOCAL_CLONE_DEPTH = REVIEW_CLONE_DEPTH;
 
 // Git env for every review-side git operation. GIT_LFS_SKIP_SMUDGE
 // is the whole point for LFS-heavy repos: an operator's global
@@ -178,8 +179,19 @@ async function isShallowRoot(gitDir: string, sha: string): Promise<boolean> {
     const shallowPath = path.isAbsolute(rel) ? rel : path.resolve(gitDir, rel);
     const body = await fs.readFile(shallowPath, "utf8");
     return body.split("\n").some((line) => line.trim() === sha);
-  } catch {
-    // No shallow file — or not a git dir. History is complete.
+  } catch (err) {
+    // A missing shallow file means complete history — the common case,
+    // and not worth a line. Any other failure (an unreadable file, a
+    // git dir the probe cannot resolve) leaves the question unanswered,
+    // and the presence-only check that follows would hide it, so say
+    // so instead of silently answering "complete".
+    const code = (err as { code?: string })?.code;
+    if (code !== "ENOENT") {
+      console.warn(
+        `[repo-cache] shallow probe failed for ${sha.slice(0, 12)} in ${gitDir}; treating history as complete`,
+        err instanceof Error ? err.message.split("\n")[0] : err,
+      );
+    }
     return false;
   }
 }

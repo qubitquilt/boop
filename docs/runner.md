@@ -796,6 +796,10 @@ fail-soft and never fails a review. `boop rules check <file>` is the
 debug command for the resolution. See
 [skills.md](./skills.md#the-per-language-rule-layer-boop-305).
 
+The key was `rules` in this layer's first cut. A tenant or repo that
+enabled that spelling must enable `language_rules` instead: the old key
+is not aliased, and an absent key resolves to off with one skip line.
+
 ### Co-change context (BOOP-323)
 
 The `code-graph` sub-stage also mines co-change from bounded commit

@@ -201,6 +201,49 @@ test("fetchSha at LOCAL_CLONE_DEPTH brings the history the merge base needs", as
   await fs.rm(src.dir, { recursive: true, force: true });
 });
 
+test("a broken shallow probe is logged, not silently read as complete", async () => {
+  // Only a MISSING shallow file means complete history. Any other
+  // failure (an unreadable file, a probe that cannot resolve) leaves
+  // the question unanswered, and the presence-only check that follows
+  // would hide it — so the probe has to say so.
+  if (process.getuid?.() === 0) return; // chmod cannot un-read a file for root
+  const src = await makeBranchedSourceRepo();
+  const cache = path.join(await tmp("probe"), "acme-demo");
+  await ensureSharedRepo(src.dir, cache);
+  // A new commit the store has never seen, fetched at depth 1: git
+  // records it in the store's `shallow` file as a shallow root.
+  await run(src.dir, "checkout", "feature");
+  await fs.writeFile(path.join(src.dir, "c.txt"), "more\n");
+  await run(src.dir, "add", ".");
+  await run(src.dir, "commit", "-m", "c3");
+  const headSha = (await run(src.dir, "rev-parse", "HEAD")).stdout.trim();
+  await fetchSha(cache, src.dir, headSha, 1);
+  const shallowRel = (await run(cache, "rev-parse", "--git-path", "shallow")).stdout.trim();
+  const shallowPath = path.isAbsolute(shallowRel)
+    ? shallowRel
+    : path.join(cache, shallowRel);
+  assert.ok(shallowRel, "the depth-1 fetch must record a shallow root");
+  await fs.chmod(shallowPath, 0o000);
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+  try {
+    // The sha is present and the probe cannot answer, so the repair
+    // fetch is skipped — the outcome the old code had, now with a
+    // line saying why.
+    assert.equal(await fetchSha(cache, src.dir, headSha), "cached");
+  } finally {
+    console.warn = realWarn;
+    await fs.chmod(shallowPath, 0o644);
+  }
+  assert.equal(warnings.length, 1, "a broken probe logs one line");
+  assert.match(warnings[0]!, /shallow probe failed/);
+  await fs.rm(cache, { recursive: true, force: true });
+  await fs.rm(src.dir, { recursive: true, force: true });
+});
+
 test("fetchRef lands the base branch so the bare name resolves", async () => {
   // The runner's diff range names the base bare (PR_BASE_REF), and
   // a bare name resolves against refs/heads/<name> first. The bare

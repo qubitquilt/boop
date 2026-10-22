@@ -212,6 +212,7 @@ import {
 } from "./repo_context.ts";
 import {
   CI_ARTIFACT_GAP_MARKER,
+  ciArtifactUntrustedText,
   loadCiArtifact,
   renderCiArtifactBlock,
   renderCiArtifactGapNote,
@@ -222,6 +223,7 @@ import {
   readNarrative,
   writeNarrative,
   generateNarrative,
+  narrativeUntrustedText,
   renderNarrativeBlock,
 } from "./pr_narrative.ts";
 import {
@@ -2911,19 +2913,18 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
  *
  * The selection scans what the renderers EMIT, not the bodies alone
  * (PR #674 review, B1): the repo-context block prints each skill's
- * repo-controlled path outside the wrap, and the CI block prints the
- * artifact's configured path in its header. A marker inside either
- * would put bare marker text back into the prompt. The narrative
- * block's only other variable text is the head SHA, which
- * assertSafeSha keeps hex — it cannot carry a marker.
+ * path outside the wrap, and the CI block prints the artifact's
+ * configured path in its header. A marker inside either would put
+ * bare marker text back into the prompt. Each renderer exports its
+ * own inventory of the variable text it emits, so the next header
+ * line added to one of them lands in the scan beside it, not here.
  */
 function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   const promptDelimiters = untrustedDelimiters(
     [
       repoContextUntrustedText(state.repoContext),
-      state.ciArtifact?.path ?? "",
-      state.ciArtifact?.body ?? "",
-      state.prNarrative?.text ?? "",
+      ciArtifactUntrustedText(state.ciArtifact),
+      narrativeUntrustedText(state.prNarrative),
     ].join("\n"),
   );
   ctx.repoContextBlock = renderRepoContextBlock(state.repoContext, promptDelimiters);

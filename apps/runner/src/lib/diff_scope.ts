@@ -35,8 +35,9 @@
 // reports and the API does not is a path the PR never changed, and
 // the run refuses.
 
-import type { Ctx, Deps, ExecFileLike, LogFn, OctokitLike } from "../types.ts";
+import type { Ctx, Deps, ExecFileLike, FsLike, LogFn, OctokitLike } from "../types.ts";
 import { assertSafeRef, assertSafeSha, reviewRange } from "./security.ts";
+import { gitEnvNoPrompt } from "./git.ts";
 
 /**
  * DiffScope is the resolved answer: the range to walk and the files
@@ -102,6 +103,12 @@ export type DiffScopeDeps = {
    * terminal to ask on.
    */
   gitconfig?: string;
+  /**
+   * The fs seam, for the gitconfig existence check. GIT_CONFIG_GLOBAL
+   * REPLACES the caller's whole git configuration, so the override
+   * applies only when the file is actually there.
+   */
+  fs?: FsLike;
   /** The API client, when the run has one. */
   octokit?: OctokitLike | null;
   /**
@@ -227,6 +234,7 @@ export function scopeDepsFrom(deps: Deps, ctx?: Ctx): DiffScopeDeps {
     execFile: deps.execFile,
     repoDir: deps.paths?.repoDir || ctx?.paths?.repoDir || ctx?.repoDir || "",
     gitconfig: deps.paths?.gitconfig,
+    fs: deps.fs,
     octokit: deps.getOctokit?.() ?? null,
     log: deps.log,
     errlog: deps.errlog,
@@ -477,6 +485,23 @@ async function readApiChangedFiles(
 // The fetch only runs when the diff fails with the merge-base error,
 // so a normal PR does not pay the cost.
 const MERGE_BASE_FETCH_DEPTH = 500;
+
+// fileExists reports whether a path is there. A path that is
+// absent must not be handed to git as a config file: GIT_CONFIG_GLOBAL
+// REPLACES the global config, so pointing git at a missing file
+// silently discards the caller's whole git configuration.
+async function fileExists(
+  fs: FsLike | undefined,
+  path: string,
+): Promise<boolean> {
+  if (!fs || typeof fs.stat !== "function") return false;
+  try {
+    await fs.stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
 const MERGE_BASE_FETCH_TIMEOUT_MS = 60_000;
 
 /**
@@ -540,8 +565,17 @@ async function ensureMergeBase(
     // branch — failed with "could not read Username for
     // 'https://github.com'" and the scope was never established.
     // The guards keep a test fixture without it working unchanged.
-    const gitEnv: NodeJS.ProcessEnv = { ...process.env };
-    if (deps.gitconfig) {
+    const gitEnv: NodeJS.ProcessEnv = gitEnvNoPrompt();
+    // The override applies ONLY when the file is actually there.
+    // GIT_CONFIG_GLOBAL REPLACES the global config, so pointing it
+    // at a path that does not exist discards the caller's whole git
+    // configuration — including the credential helper that made the
+    // fetch work. In local review mode the path is the pod's
+    // (/tmp/boop-gitconfig) and the file is absent, so the override
+    // dropped the operator's working `gh auth` helper and the fetch
+    // could not authenticate at all. When the file is missing, the
+    // caller's own git config stays in effect.
+    if (deps.gitconfig && (await fileExists(deps.fs, deps.gitconfig))) {
       gitEnv.GIT_CONFIG_GLOBAL = deps.gitconfig;
       gitEnv.GIT_CONFIG_NOSYSTEM = "1";
     }

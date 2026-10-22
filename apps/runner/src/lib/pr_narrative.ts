@@ -421,6 +421,20 @@ export async function generateNarrative(
 
 // --- Prompt block -------------------------------------------------------
 
+/**
+ * narrativeUntrustedText is the variable text this block emits: the
+ * head SHA in the byline and the narrative body. The byline is read
+ * from a stored narrative file that outlives the run, so it is in the
+ * inventory beside the text rather than trusted by shape. The caller
+ * that picks the prompt's one marker pair scans this text.
+ */
+export function narrativeUntrustedText(
+  narrative: StoredNarrative | null | undefined,
+): string {
+  if (!narrative) return "";
+  return [narrative.authoredAgainstSha, narrative.text].join("\n");
+}
+
 // renderNarrativeBlock is the prompt-facing form of the narrative
 // (the prNarrativeBlock the narrator + experts see). Empty string
 // when there is no narrative. `delimiters` is required: the prompt's

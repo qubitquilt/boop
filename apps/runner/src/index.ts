@@ -570,6 +570,17 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       log.errlog("state", "durable store unreachable; the retry budget starts fresh for this pod", {
         run: ctx.jobName,
       });
+    } else if (ctx.dashboardUrl || ctx.dashboardToken) {
+      // Half-configured: exactly one of the two env vars is set. That
+      // is a deployment mistake, not the no-store case — logging it
+      // as "never configured" would hide a store that was meant to
+      // exist while the budget still resets.
+      const missing = ctx.dashboardUrl ? "BOOP_DASHBOARD_TOKEN" : "BOOP_DASHBOARD_URL";
+      log.errlog(
+        "state",
+        `durable store misconfigured (${missing} is unset); the retry budget starts fresh for this pod`,
+        { run: ctx.jobName, hasUrl: Boolean(ctx.dashboardUrl), hasToken: Boolean(ctx.dashboardToken) },
+      );
     } else {
       log.log("state", "no durable store configured; the retry budget starts fresh for this pod", {
         run: ctx.jobName,

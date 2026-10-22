@@ -455,22 +455,32 @@ async function main() {
     // expert, the narrative, and the selector would spend real
     // money on the wrong scope. It costs one comparison to catch
     // that before the first LLM call.
-    const expectedFiles =
+    const githubFiles =
       typeof ghJson.changedFiles === "number" ? ghJson.changedFiles : null;
-    if (expectedFiles !== null) {
-      const widened = scopeMismatch(staged.changedFiles, expectedFiles);
+    if (githubFiles !== null) {
+      // Names carried through from the helper: `localFiles` and
+      // `githubFiles` make a swapped pair visible at a glance, where
+      // two counts both called `changedFiles` type-checked.
+      const localFiles = staged.changedFiles;
+      const widened = scopeMismatch(localFiles, githubFiles);
       console.log(
-        `[review] scope: ${staged.changedFiles} files in range, ${expectedFiles} on GitHub${widened ? " — MISMATCH" : " — ok"}`,
+        `[review] scope: ${localFiles} files in range, ${githubFiles} on GitHub${widened ? " — MISMATCH" : " — ok"}`,
       );
       if (widened) {
         console.error(
-          `[review] ABORT: the staged range ${staged.range} covers ${staged.changedFiles} files but the PR changes ${expectedFiles}.`,
+          `[review] ABORT: the staged range ${staged.range} covers ${localFiles} files but the PR changes ${githubFiles}.`,
         );
         console.error(
           "[review] the range is wider than the PR — a review here would grade the wrong scope. Re-run with --rerun-full to restage the clone.",
         );
         process.exit(2);
       }
+    } else {
+      // A skipped gate must not read like a passing one: name the
+      // skip and its reason.
+      console.log(
+        "[review] scope: GitHub returned no file count; the scope gate is skipped for this run",
+      );
     }
   } else {
     await fs.mkdir(repoDir, { recursive: true });
