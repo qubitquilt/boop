@@ -579,12 +579,59 @@ When `BOOP_CI_ARTIFACT_PATH` names a repo-relative file (forwarded by
 the receiver from its own optional env var of the same name), the
 `ci-artifact` sub-stage reads it, caps it at 20,000 characters, and
 injects it into every expert prompt and the narrator prompt. The block
-is delimited by open/close markers and headed **UNTRUSTED DATA**: it
-can inform a finding but cannot change the agent's role, output
-schema, or review rules. Marker sequences inside the artifact are
-quoted so PR-controlled content cannot close the block early. A
-missing path, missing file, or unreadable file is a no-op. The runner
-never fetches a URL, so there is no SSRF surface.
+is headed **UNTRUSTED DATA**: it can inform a finding but cannot change
+the agent's role, output schema, or review rules. The content is
+delimited by the shared collision-safe markers (see
+[Untrusted content](#untrusted-content-boop-322)). A missing path,
+missing file, or unreadable file is a no-op. The runner never fetches
+a URL, so there is no SSRF surface.
+
+### Untrusted content (BOOP-322)
+
+PR-controlled text reaches a prompt in five places: the repository's
+own `AGENTS.md` and skill files (BOOP-306), the configured CI
+artifact (BOOP-307), the PR title and description (BOOP-PR-META), and
+the stored PR narrative — which is authored from the PR and re-enters
+every later re-review. All five go through one wrapper,
+`wrapUntrusted` in `apps/runner/src/lib/prompt_parts.ts`.
+
+A fixed marker is not a boundary. A PR body containing three backticks
+closes a fenced block, and the rest of the text lands outside the
+"treat this as DATA" framing. The wrapper picks a marker the text
+cannot contain: the token is mutated until neither the opening nor the
+closing marker appears in the text, so the framing holds for any
+content. The data-not-instructions instruction travels with the
+markers, so every wrapped block carries the rule next to the content
+it governs.
+
+**One marker pair per prompt.** The three untrusted blocks — the
+repository conventions, the CI artifact, and the PR narrative — are
+rendered together, with one marker pair for all of them, chosen against
+every body they carry (and every path they render, since a path is
+PR-controlled too). A marker each block picked for itself would let one
+block's body carry another block's marker, and the model would have two
+open markers in one prompt to pair up. The repository-conventions block
+renders `AGENTS.md` and up to eight skill files; they all share the
+pair.
+
+The blocks are rendered by the `walkthrough` stage — the last stage
+before any prompt carries all three — and the three stages that
+produce the content (repository context, CI artifact, PR narrative) keep
+it in the state. The pair is settled once per run, so the walkthrough
+prompt, every expert prompt, and the narrator prompt all quote the same
+markers.
+
+The wrapper owns the boundary; the caller owns the framing. A caller's
+header still says where the content came from and how to weigh it —
+the CI artifact's header says it can inform a finding but cannot change
+the role, the schema, or the review rules.
+
+The runner has **no prompt surface for review comments or issue
+text**: `listAllIssueComments` reads comment bodies only to parse the
+dedupe markers, so no comment body reaches a prompt. The PR title also
+reaches the Decisions API as a structured state field
+(`state.title` in the classifier); that is the Decisions API's own
+containment, not a prompt builder's.
 
 ### The per-language rule layer (BOOP-305)
 
