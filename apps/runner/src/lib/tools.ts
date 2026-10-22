@@ -57,7 +57,7 @@ import { isSetupManifestPath } from "./setup.ts";
 import { codeGraphRelation } from "./codegraph.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import { buildReadLearningsTool } from "./learnings_tools.ts";
-import { markAllRead, markPathRead } from "./reading_coverage.ts";
+import { markAllRead, markPathOpened, markPathRead } from "./reading_coverage.ts";
 import { deniedFixPathReason } from "./autofix_select.ts";
 import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
 
@@ -910,10 +910,16 @@ export function buildAgentTools(
         // the runner has. Record the path before returning; the
         // narrate stage reads the gaps once.
         const out = await readRepoFile(fs, repoDir, p, caps.readFile.capBytes);
-        // A clipped read did not show the model the whole file; do not
-        // grant coverage for bytes it never saw.
-        if (deps.readCoverage && !out.truncated) {
-          markPathRead(deps.readCoverage, p, repoDir);
+        if (deps.readCoverage) {
+          // The file was OPENED, clipped or not: the model saw its
+          // beginning and worked from that. The trust rule asks that
+          // question, and a clipped read answers it.
+          markPathOpened(deps.readCoverage, p, repoDir);
+          // A clipped read did not show the model the whole file; do
+          // not grant coverage for bytes it never saw.
+          if (!out.truncated) {
+            markPathRead(deps.readCoverage, p, repoDir);
+          }
         }
         return out;
       },

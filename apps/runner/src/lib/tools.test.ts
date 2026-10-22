@@ -1405,7 +1405,7 @@ test("read_learnings is review-surface only (BOOP-299)", () => {
 // --- BOOP-308: reading coverage ---------------------------------------
 
 test("read_file and git_diff mark the run's read coverage", async () => {
-  const coverage = { readFiles: new Set(), readAll: false };
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
   const { fn: execFile } = makeExecFileFake({
     result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n", stderr: "", exitCode: 0 },
   });
@@ -1427,7 +1427,7 @@ test("read_file and git_diff mark the run's read coverage", async () => {
 });
 
 test("a truncated whole-range git_diff does not grant full coverage (BOOP-308)", async () => {
-  const coverage = { readFiles: new Set(), readAll: false };
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
   const { fn: execFile } = makeExecFileFake({
     result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n" + "x".repeat(100), stderr: "", exitCode: 0 },
   });
@@ -1446,7 +1446,7 @@ test("a truncated whole-range git_diff does not grant full coverage (BOOP-308)",
 });
 
 test("read_file with the absolute path it returns still records the repo key (BOOP-308)", async () => {
-  const coverage = { readFiles: new Set(), readAll: false };
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
   const tools = buildAgentTools(
     { diffRange: "main...abc" },
     {
@@ -1464,7 +1464,7 @@ test("read_file with the absolute path it returns still records the repo key (BO
 });
 
 test("a truncated read_file does not grant coverage (BOOP-308)", async () => {
-  const coverage = { readFiles: new Set(), readAll: false };
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
   const tools = buildAgentTools(
     { diffRange: "main...abc" },
     {
@@ -1480,7 +1480,7 @@ test("a truncated read_file does not grant coverage (BOOP-308)", async () => {
 });
 
 test("a truncated path-scoped git_diff does not mark the file (BOOP-308)", async () => {
-  const coverage = { readFiles: new Set(), readAll: false };
+  const coverage = { readFiles: new Set(), openedFiles: new Set(), readAll: false };
   const { fn: execFile } = makeExecFileFake({
     result: { stdout: "diff --git a/src/a.ts b/src/a.ts\n" + "x".repeat(100), stderr: "", exitCode: 0 },
   });

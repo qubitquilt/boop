@@ -23,6 +23,7 @@ import {
   FLAG_REVIEW_DEPTH,
   FLAG_RULES,
   FLAG_VERIFICATION,
+  FLAG_OBLIGATIONS,
   RUNNER_FEATURE_FLAG_KEYS,
   isEnabled,
   parseFeatureFlags,
@@ -296,6 +297,7 @@ describe("runner feature-flag keys", () => {
       "FLAG_REVIEW_DEPTH",
       "FLAG_RULES",
       "FLAG_VERIFICATION",
+      "FLAG_OBLIGATIONS",
     ];
     const IDENTIFIER_VALUE: Record<string, string> = {
       FLAG_CODE_GRAPH: FLAG_CODE_GRAPH,
@@ -310,6 +312,7 @@ describe("runner feature-flag keys", () => {
       FLAG_REVIEW_DEPTH: FLAG_REVIEW_DEPTH,
       FLAG_RULES: FLAG_RULES,
       FLAG_VERIFICATION: FLAG_VERIFICATION,
+      FLAG_OBLIGATIONS: FLAG_OBLIGATIONS,
     };
     const declared = new Set(RUNNER_FEATURE_FLAG_KEYS);
     let gates = 0;
@@ -337,14 +340,15 @@ describe("runner feature-flag keys", () => {
     // stops seeing the real gates.
     // The verification flag has ONE reader — `featureBlocks` in
     // experts.ts — so it is read once for the output spec and once
-    // for the parse, from the same place.
-    assert.equal(gates, 18, "expected the eighteen documented gate call sites");
+    // for the parse, from the same place. The obligations flag adds
+    // one gate of its own.
+    assert.equal(gates, 19, "expected the nineteen documented gate call sites");
   });
 
   it("declares every key exactly once in the key list", () => {
     assert.deepEqual(
       [...RUNNER_FEATURE_FLAG_KEYS].sort(),
-      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS, FLAG_CHUNKING, FLAG_DIFF_SIZE_ROUTING, FLAG_REVIEW_DEPTH, FLAG_RULES, FLAG_VERIFICATION].sort(),
+      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS, FLAG_CHUNKING, FLAG_DIFF_SIZE_ROUTING, FLAG_REVIEW_DEPTH, FLAG_RULES, FLAG_VERIFICATION, FLAG_OBLIGATIONS].sort(),
     );
     // No duplicates — a repeated entry would mean the list drifted.
     assert.equal(
@@ -371,6 +375,7 @@ describe("runner feature-flag keys", () => {
     assert.equal(FLAG_REVIEW_DEPTH, "review_depth");
     assert.equal(FLAG_RULES, "rules");
     assert.equal(FLAG_VERIFICATION, "verification");
+    assert.equal(FLAG_OBLIGATIONS, "obligations");
   });
 
   it("each declared key survives the env -> flags -> isEnabled round trip", () => {

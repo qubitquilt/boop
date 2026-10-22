@@ -149,6 +149,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "classify",
       "dispatch",
       "gather",
+      "obligations",
       "kill-filter",
       "prior-findings",
       "relevance-provenance",
@@ -3364,16 +3365,17 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + BOOP-305 +
-  // the Wave 4 memory wave (BOOP-324/325/326): the sub-workflow now
-  // has twenty-six sub-stages (checkpoint, select, repo-context,
-  // ci-artifact, rules, pr-narrative, walkthrough, code-graph,
-  // learnings, mined-rules, risk-areas, classify, dispatch, gather,
-  // kill-filter, prior-findings, relevance-provenance, meta-review,
-  // adversary, narrate, ste-lint-mechanical, ste-lint-polisher,
-  // reflection, mined-rules-miner, record-provenance,
-  // record-risk-areas). All twenty-six are recorded in state.sub.sniff
-  // on a clean run — including `learnings` and `reflection`, both of
-  // which pass through as no-ops when the flag is off.
+  // BOOP-319 + the Wave 4 memory wave (BOOP-324/325/326): the
+  // sub-workflow now has twenty-seven sub-stages (checkpoint, select,
+  // repo-context, ci-artifact, rules, pr-narrative, walkthrough,
+  // code-graph, learnings, mined-rules, risk-areas, classify,
+  // dispatch, gather, obligations, kill-filter, prior-findings,
+  // relevance-provenance, meta-review, adversary, narrate,
+  // ste-lint-mechanical, ste-lint-polisher, reflection,
+  // mined-rules-miner, record-provenance, record-risk-areas). All
+  // twenty-seven are recorded in state.sub.sniff on a clean run —
+  // including `learnings` and `reflection`, both of which pass
+  // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
     sniff: [
       "checkpoint",
@@ -3390,6 +3392,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "classify",
       "dispatch",
       "gather",
+      "obligations",
       "kill-filter",
       "prior-findings",
       "relevance-provenance",
@@ -8340,5 +8343,81 @@ test("a hostless sub-stage's artifacts carry the unscoped scope (BOOP-372)", asy
     captured.scope,
     "unscoped",
     "the artifacts must carry the scope the row carries",
+  );
+});
+
+// --- obligations sub-stage (BOOP-319) ------------------------------------
+
+test("the obligations sub-stage appends its findings to the gathered ones (BOOP-319)", async () => {
+  const deps = recordingDeps({
+    // The verifier needs the tools: without read_file it cannot open
+    // a file, so no verdict can be trusted and the pass spends
+    // nothing.
+    execFile: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+    callOpenRouter: async (
+      _prompt: string,
+      opts: {
+        stage?: string;
+        readCoverage?: { readFiles: Set<string>; openedFiles: Set<string> };
+      },
+    ) => {
+      if (opts.stage === "obligations:scan") {
+        return {
+          text: JSON.stringify({
+            obligations: [
+              { where: "src/a.ts", reliesOn: "src/b.ts", property: "the key stays in sync" },
+            ],
+          }),
+          model: "m",
+        };
+      }
+      // The read tool's effect: both ends were OPENED. The trust rule
+      // asks that question, and a diff does not answer it.
+      opts.readCoverage?.openedFiles.add("src/a.ts");
+      opts.readCoverage?.openedFiles.add("src/b.ts");
+      return {
+        text: JSON.stringify({
+          verdict: "violated",
+          reason: "the key drifts",
+          line: 12,
+        }),
+        model: "m",
+      };
+    },
+  });
+  const ctx: any = { ...fakeCtx, featureFlags: { obligations: true } };
+  const state: any = {
+    passed: [],
+    sub: {},
+    findings: [
+      { id: "F1", expert: "readability", severity: "follow-up", title: "t", body: "b" },
+    ],
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "obligations")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.findings.length, 2);
+  assert.equal(state.findings[1].expert, "coupled-invariants");
+  assert.equal(state.findings[1].path, "src/a.ts");
+  // The anchor: the kill filter, which runs next, drops a finding
+  // with no path:line.
+  assert.equal(state.findings[1].line, 12);
+});
+
+test("the obligations sub-stage is inert when the flag is off (BOOP-319)", async () => {
+  const deps = recordingDeps({
+    callOpenRouter: async () => {
+      throw new Error("the model must not be called with the flag off");
+    },
+  });
+  const ctx: any = { ...fakeCtx, featureFlags: {} };
+  const state: any = { passed: [], sub: {}, findings: [] };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "obligations")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.deepEqual(state.findings, []);
+  // The skip is visible: an operator reads one line and knows the
+  // pass did not run.
+  assert.ok(
+    deps.calls.log.some((c: { stage: string; msg: string }) =>
+      c.stage === "obligations" && /flag off/.test(c.msg)),
   );
 });
