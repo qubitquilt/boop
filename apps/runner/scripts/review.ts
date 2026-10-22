@@ -65,8 +65,9 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { run } from "../src/index.js";
+import { run } from "../src/index.ts";
 import { loadConfig } from "../src/lib/config.ts";
+import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
 import {
   findingsLedgerPath,
   parseRunIndexRows,
@@ -88,7 +89,6 @@ import {
   addWorktree,
   pruneWorktree,
   gitEnvNoLfs,
-  LOCAL_CLONE_DEPTH,
 } from "./repo-cache.ts";
 import { collectPreflight, formatPreflight, scopeMismatch } from "./status.ts";
 import { readRange, type RangeMeasurement } from "./diff-range.ts";
@@ -1372,16 +1372,44 @@ type StagedRepo = {
   changedFiles: number;
 };
 
-// The depth a staged clone fetches. Mirrors the production clone
-// depth (REVIEW_CLONE_DEPTH in src/lib/git.ts) so the local path
-// resolves the same merge base the pod does. It must be > 1: a
-// depth-1 fetch makes the fetched commit a shallow root, and two
-// shallow roots have no merge base.
-const STAGE_DEPTH = LOCAL_CLONE_DEPTH;
+// The depth a staged clone fetches. REVIEW_CLONE_DEPTH is the ONE
+// number: the local path resolves the same merge base the pod does,
+// and two independently-maintained 200s would diverge silently —
+// a depth bumped in src but not here (or the reverse) changes only
+// the local ladder's reach. It must be > 1: a depth-1 fetch makes
+// the fetched commit a shallow root, and two shallow roots have no
+// merge base.
+const STAGE_DEPTH = REVIEW_CLONE_DEPTH;
+
+// stageSharedWorktree stages the review's worktree out of the
+// shared store.
+//
+// The head — and the PR's base commit — land in the store BEFORE
+// the worktree is added. A store created by an earlier review does
+// not hold a head pushed since, and `worktree add --detach` fails
+// with "invalid reference" on it: the catch in cloneOrFetch then
+// dropped the cache and paid a full per-PR clone for every unseen
+// head, which is the exact cost the cache exists to avoid. Fetch
+// first, then add. establishDiffBase re-issues these fetches
+// afterwards; against a store that already holds the commits they
+// are cached no-ops.
+//
+// Exported for review-ladder.test.ts, which drives the ordering the
+// 2026-10-21 incident turned on.
+export async function stageSharedWorktree(opts: {
+  storePath: string;
+  remote: string;
+  baseSha: string | undefined;
+  headSha: string;
+  repoDir: string;
+}): Promise<"added" | "reused"> {
+  if (opts.baseSha) await fetchSha(opts.storePath, opts.remote, opts.baseSha);
+  await fetchSha(opts.storePath, opts.remote, opts.headSha);
+  return addWorktree(opts.storePath, opts.headSha, opts.repoDir);
+}
 
 // establishDiffBase makes the staged repo's diff range usable and
-// proves it.
-//
+// proves it.//
 // Three things have to be true before the runner can walk the
 // PR's diff:
 //
@@ -1407,7 +1435,11 @@ const STAGE_DEPTH = LOCAL_CLONE_DEPTH;
 // Returns the measured range, or null when no usable range could
 // be established — the caller must then fail loudly rather than
 // start a review against a silently wrong scope.
-async function establishDiffBase(opts: {
+//
+// Exported for review-ladder.test.ts, which drives the ladder
+// against a fixture remote: the ordering inside it caused the
+// 2026-10-21 incident.
+export async function establishDiffBase(opts: {
   cwd: string;
   remote: string;
   baseRef: string;
@@ -1445,10 +1477,17 @@ async function establishDiffBase(opts: {
   // 3a: the branch tip first. It is the anchor GitHub itself
   // uses (the PR's file list is diff(merge-base(base tip, head),
   // head)), so when it reconciles it is exactly right.
+  //
+  // A zero changedFiles count is a FAILED measurement, not an
+  // empty PR: `merge-base` succeeding while the diff call dies
+  // (the 32 MB output cap) leaves mergeBase truthy over a count
+  // of zero, and accepting it would log ok and review nothing.
+  // readRange's own catch only distinguishes the
+  // merge-base-failed case.
   let measured: RangeMeasurement = baseRefFetched
     ? await readRange(execFile, cwd, baseRef, headSha)
     : { mergeBase: "", changedFiles: 0 };
-  if (measured.mergeBase) {
+  if (measured.mergeBase && measured.changedFiles > 0) {
     return measured;
   }
 
@@ -1458,21 +1497,39 @@ async function establishDiffBase(opts: {
   if (baseSha) {
     await bindRef(gitDir, baseRef, baseSha);
     measured = await readRange(execFile, cwd, baseRef, headSha);
-    if (measured.mergeBase) {
+    if (measured.mergeBase && measured.changedFiles > 0) {
       return measured;
     }
   }
 
-  // Still nothing: the head's chain is too short to reach the
-  // base. Deepen once — a long-lived branch that fell far behind
-  // its base is the realistic cause.
+  // Still nothing. Deepen BOTH sides once. The head-side cause is
+  // a long-lived branch that fell far behind its base. The
+  // base-side cause is the one that bit: an old PR on an active
+  // branch has a fork point deeper than the base's fetch. 250
+  // commits land on the base after the fork, the base's depth-200
+  // fetch carries only the newest 200, and deepening the HEAD to
+  // 1,000 still left `merge-base` unresolved — the fork point
+  // lives on the base's side of the graph, so no amount of head
+  // history reaches it. Re-fetch the base ref at a greater depth
+  // and rebind the PR's base SHA, then measure once more.
+  // (Reproduced 2026-10-21: main at 300 commits, feature forked
+  // at #50 carrying 250 of its own; only the base-side deepen
+  // resolved it.)
   try {
     await deepenSha(gitDir, remote, headSha, STAGE_DEPTH * 5);
   } catch {
     // Deepening failed; the range stays unresolved.
   }
+  try {
+    await fetchRef(gitDir, remote, baseRef, STAGE_DEPTH * 5);
+    if (baseSha) await bindRef(gitDir, baseRef, baseSha);
+  } catch (err) {
+    console.warn(
+      `[review] could not deepen the base ref '${baseRef}' (${err instanceof Error ? err.message.split("\n")[0] : err}); the range stays unresolved`,
+    );
+  }
   measured = await readRange(execFile, cwd, baseRef, headSha);
-  return measured.mergeBase ? measured : null;
+  return measured.mergeBase && measured.changedFiles > 0 ? measured : null;
 }
 
 async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha: string | undefined, repoDir: string): Promise<StagedRepo> {
@@ -1515,7 +1572,7 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
       try {
         storePath = repoCachePath(pr, process.env);
         await ensureSharedRepo(remote, storePath);
-        const wt = await addWorktree(storePath, headSha, repoDir);
+        const wt = await stageSharedWorktree({ storePath, remote, baseSha, headSha, repoDir });
         console.log(`[review] worktree ${wt} from shared store ${storePath}`);
         measured = await establishDiffBase({
           cwd: repoDir,
@@ -1594,7 +1651,12 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
   };
 }
 
-main().catch((err) => {
-  console.error("[review] fatal:", err);
-  process.exit(1);
-});
+// The guard is what lets review-ladder.test.ts import this module:
+// without it, importing the ladder functions runs the whole local
+// review.
+if (import.meta.main) {
+  main().catch((err) => {
+    console.error("[review] fatal:", err);
+    process.exit(1);
+  });
+}

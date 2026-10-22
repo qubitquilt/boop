@@ -206,16 +206,29 @@ test("fetchRef lands the base branch so the bare name resolves", async () => {
   // a bare name resolves against refs/heads/<name> first. The bare
   // store has no remote.origin.fetch refspec, so a fetch without an
   // explicit refspec writes FETCH_HEAD only and no ref moves.
+  //
+  // The fixture advances the source AFTER the store is created: the
+  // bare clone already carries `refs/heads/feature` at the old tip,
+  // so a test that fetched the tip it already had would pass with
+  // the fetch deleted. The fetch has to MOVE the ref.
   const src = await makeBranchedSourceRepo();
   const cache = path.join(await tmp("ref"), "acme-demo");
   await ensureSharedRepo(src.dir, cache);
+  const before = (await run(cache, "rev-parse", "feature")).stdout.trim();
+  assert.equal(before, src.headSha, "fixture setup: the store starts at the old tip");
+  // The source moves on; the store does not know yet.
+  await fs.writeFile(path.join(src.dir, "c.txt"), "later\n");
+  await run(src.dir, "add", ".");
+  await run(src.dir, "commit", "-m", "c3");
+  const movedSha = (await run(src.dir, "rev-parse", "HEAD")).stdout.trim();
   await fetchRef(cache, src.dir, "feature");
   // The fetch lands in the remote-tracking namespace, and the bare
-  // name is bound to it.
+  // name is bound to the NEW tip.
   const landed = (await run(cache, "rev-parse", "refs/remotes/origin/feature")).stdout.trim();
-  assert.equal(landed, src.headSha);
+  assert.equal(landed, movedSha);
   const bare = (await run(cache, "rev-parse", "feature")).stdout.trim();
-  assert.equal(bare, src.headSha);
+  assert.equal(bare, movedSha);
+  assert.notEqual(bare, before, "the bare name must have moved");
   await fs.rm(cache, { recursive: true, force: true });
   await fs.rm(src.dir, { recursive: true, force: true });
 });
@@ -226,9 +239,18 @@ test("fetchRef works in a clone whose default branch is checked out", async () =
   // checked out at ...". A per-PR clone has its default branch
   // checked out, so the fetch has to land in the remote-tracking
   // namespace and the bare name has to be bound afterwards.
+  //
+  // The clone has to actually hold that checked-out branch: the
+  // fixture leaves its source on `feature`, so a plain clone
+  // checked `feature` out and the fetch below targeted `main` —
+  // the guard was never exercised. Check `main` out in the source
+  // first, so the clone's checked-out branch IS the fetched one.
   const src = await makeBranchedSourceRepo();
+  await run(src.dir, "checkout", "main");
   const clone = path.join(await tmp("cloned"), "repo");
   await execFile("git", ["clone", src.dir, clone]);
+  const checkedOut = (await run(clone, "rev-parse", "--abbrev-ref", "HEAD")).stdout.trim();
+  assert.equal(checkedOut, "main", "fixture setup: the clone must hold main checked out");
   await fetchRef(clone, src.dir, "main");
   const bare = (await run(clone, "rev-parse", "main")).stdout.trim();
   assert.equal(bare, src.baseSha);
@@ -243,16 +265,28 @@ test("bindRef points the base ref at a specific commit", async () => {
   // anchors the range on the exact commit the PR was opened
   // against — the same `update-ref` production's ensureBaseRef
   // does after the clone.
+  //
+  // The fixture advances the source AFTER the store is created:
+  // the bare clone already has `refs/heads/main` at the base
+  // commit, so a test that bound the value already there would
+  // pass with `bindRef` deleted. The bind has to MOVE the ref.
   const src = await makeBranchedSourceRepo();
   const cache = path.join(await tmp("bind"), "acme-demo");
   await ensureSharedRepo(src.dir, cache);
-  await bindRef(cache, "main", src.baseSha);
+  const before = (await run(cache, "rev-parse", "refs/heads/main")).stdout.trim();
+  assert.equal(before, src.baseSha, "fixture setup: the store starts at the old tip");
+  // The base moves on; the PR's base SHA stays where the PR was
+  // opened — one commit AHEAD of what the store holds only if the
+  // source advanced, which is the case the store's stale tip
+  // creates.
+  await fs.writeFile(path.join(src.dir, "d.txt"), "base moved\n");
+  await run(src.dir, "add", ".");
+  await run(src.dir, "commit", "-m", "c4");
+  const prBaseSha = (await run(src.dir, "rev-parse", "HEAD")).stdout.trim();
+  await bindRef(cache, "main", prBaseSha);
   const bound = (await run(cache, "rev-parse", "refs/heads/main")).stdout.trim();
-  assert.equal(bound, src.baseSha);
-  assert.equal(
-    (await run(cache, "merge-base", "refs/heads/main", src.headSha)).stdout.trim(),
-    src.baseSha,
-  );
+  assert.equal(bound, prBaseSha);
+  assert.notEqual(bound, before, "the ref must have moved");
   await fs.rm(cache, { recursive: true, force: true });
   await fs.rm(src.dir, { recursive: true, force: true });
 });

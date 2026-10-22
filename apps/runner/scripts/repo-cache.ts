@@ -163,12 +163,23 @@ export async function hasSha(gitDir: string, sha: string): Promise<boolean> {
 // is unreachable. A presence-only probe would skip the repair
 // fetch and leave the store broken: the review would keep
 // reporting "no merge base" for a head the store already had.
-async function isShallowRoot(cachePath: string, sha: string): Promise<boolean> {
+async function isShallowRoot(gitDir: string, sha: string): Promise<boolean> {
   try {
-    const body = await fs.readFile(path.join(cachePath, "shallow"), "utf8");
+    // Resolve the shallow file the way git does, not by joining the
+    // git dir: for a linked worktree the shallow file lives in the
+    // worktree's own git dir (or the common dir, by git version),
+    // and reading `<gitDir>/shallow` missed it — every commit then
+    // reported complete history, and a shallow head skipped the
+    // repair fetch it needed. `--git-path` resolves the right file
+    // from either place. The path comes back relative to the git
+    // dir, or absolute for some layouts.
+    const rel = (await git(gitDir, ["rev-parse", "--git-path", "shallow"])).trim();
+    if (!rel) return false;
+    const shallowPath = path.isAbsolute(rel) ? rel : path.resolve(gitDir, rel);
+    const body = await fs.readFile(shallowPath, "utf8");
     return body.split("\n").some((line) => line.trim() === sha);
   } catch {
-    // No shallow file — the store's history is complete.
+    // No shallow file — or not a git dir. History is complete.
     return false;
   }
 }
