@@ -8828,12 +8828,15 @@ test("walkthroughSubStage puts the changed-file set on ctx, deleted files includ
   assert.deepEqual(seen[0].changedPaths, ["src/app.ts", "src/removed.ts"]);
 });
 
-test("walkthroughSubStage falls back to the range's files when selection degraded", async () => {
+test("walkthroughSubStage falls back to the scope's files when selection degraded", async () => {
   // Selection is fail-soft: a collector error leaves it unset, and
-  // those are the runs the bare-name fix exists for. The fallback
-  // is the same set the code-graph stage derives.
+  // those are the runs the bare-name fix exists for. The fallback is
+  // the run's scope, resolved once through the same resolver every
+  // other consumer uses — not a range derived here.
+  const calls: string[][] = [];
   const deps = recordingDeps({
     execFile: async (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
       if (cmd === "git" && args.includes("--name-only")) {
         return { stdout: "src/fallback.ts\n", stderr: "", exitCode: 0 };
       }
@@ -8846,28 +8849,13 @@ test("walkthroughSubStage falls back to the range's files when selection degrade
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
   await stage.run(ctx, deps as never, { generateWalkthrough: async (c: any) => { seen.push(c); return { walkthrough: "w", telemetry: null }; } } as never, state);
   assert.deepEqual(ctx.changedPaths, ["src/fallback.ts"]);
-});
-
-test("walkthroughSubStage tries the direct-compare range when the merge-base form yields nothing", async () => {
-  // BOOP-297: the two-dot direct compare resolves on a shallow
-  // clone where the merge-base form does not. This fallback is
-  // exactly the population the bare-name fix exists for, so an
-  // empty first candidate must not end the derivation.
-  const deps = recordingDeps({
-    execFile: async (cmd: string, args: string[]) => {
-      if (cmd === "git" && args.includes("--name-only")) {
-        const range = String(args[args.length - 1] ?? "");
-        if (range.includes("...")) return { stdout: "", stderr: "", exitCode: 0 };
-        return { stdout: "src/shallow.ts\n", stderr: "", exitCode: 0 };
-      }
-      return { stdout: "", stderr: "", exitCode: 0 };
-    },
-  });
-  const ctx: any = { ...fakeCtx };
-  const state: any = { passed: [], sub: {} };
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
-  await stage.run(ctx, deps as never, { generateWalkthrough: async () => ({ walkthrough: "w", telemetry: null }) } as never, state);
-  assert.deepEqual(ctx.changedPaths, ["src/shallow.ts"]);
+  assert.ok(ctx.scope, "the fallback must resolve the run's scope");
+  // One diff name-only read, by the scope: a stage that derived its
+  // own range would try a second one.
+  const listReads = calls.filter(
+    (c) => c.includes("diff") && c.includes("--name-only"),
+  );
+  assert.equal(listReads.length, 1, "the file list is read once, by the scope");
 });
 
 test("walkthroughSubStage logs an empty changed-file set", async () => {

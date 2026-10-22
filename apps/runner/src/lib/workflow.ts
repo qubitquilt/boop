@@ -2940,26 +2940,20 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   // left every bullet dropped and the placeholder in their place.
   //
   // Selection is fail-soft: a collector error or an unresolvable
-  // range leaves it unset, and those are exactly the awkward runs
-  // the 2026-10-21 incident came from. `changedFilesInRange` gives
-  // the same set the code-graph stage derives, so it is the
-  // fallback; every `reviewRangeCandidates` entry is tried because
-  // the two-dot form resolves on a shallow clone where the
-  // merge-base form does not. Best-effort: a failed read yields an
-  // empty set, which is the pre-fix behaviour — logged below so a
-  // degraded run reads differently from a PR that changed nothing.
+  // scope leaves it unset, and those are exactly the awkward runs the
+  // 2026-10-21 incident came from. The fallback is the run's scope,
+  // resolved through the same memoized resolver every other consumer
+  // uses — never a range derived here. Best-effort: a failed
+  // resolution yields an empty set, which is the pre-fix behaviour —
+  // logged below so a degraded run reads differently from a PR that
+  // changed nothing.
   const selectionPaths = (state.selection?.decisions ?? [])
     .filter((d) => d && typeof d.path === "string")
     .map((d) => d.path);
   let changedPaths = selectionPaths;
-  if (changedPaths.length === 0 && deps.execFile) {
-    const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
-    if (repoDir) {
-      for (const range of reviewRangeCandidates(ctx)) {
-        changedPaths = await changedFilesInRange(deps.execFile, repoDir, range);
-        if (changedPaths.length > 0) break;
-      }
-    }
+  if (changedPaths.length === 0) {
+    const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+    changedPaths = scope?.changedFiles ?? [];
   }
   ctx.changedPaths = changedPaths;
   if (changedPaths.length === 0) {
@@ -2970,7 +2964,7 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
     // `changedPaths: 0` as the fact.
     deps.log("walkthrough", "changed-file set empty; bare names will not resolve", {
       selectionPaths: selectionPaths.length,
-      fallbackTried: Boolean(deps.execFile),
+      scopeResolved: Boolean(ctx.scope),
     });
   }
   const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
