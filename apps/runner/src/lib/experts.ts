@@ -1238,13 +1238,24 @@ async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
     };
   } catch (err) {
     // Corrupt / missing file → start fresh. Don't crash the
-    // run; the snapshot is best-effort. Log so an operator
-    // can distinguish "no prior snapshot" from "prior
-    // snapshot was unreadable".
-    deps.log?.("expert", "snapshot read failed; starting fresh", {
-      path,
-      err: String(err instanceof Error ? err.message : err),
-    });
+    // run; the snapshot is best-effort.
+    //
+    // The two cases are different and the log has to tell them
+    // apart, as the comment here always claimed to: a MISSING
+    // snapshot is the normal first run (or a run whose workdir
+    // was wiped), and a CORRUPT one means a prior attempt wrote
+    // something unreadable. Only the second is worth an error
+    // line — a missing file used to put a red line in the middle
+    // of every first run's log.
+    const code = (err as { code?: string })?.code;
+    if (code === "ENOENT") {
+      deps.log?.("expert", "no prior expert snapshot; starting fresh", { path });
+    } else {
+      deps.log?.("expert", "expert snapshot unreadable; starting fresh", {
+        path,
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
     return emptySnapshot();
   }
 }

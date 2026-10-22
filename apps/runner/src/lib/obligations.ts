@@ -40,8 +40,16 @@ const OBLIGATIONS_MAX_PARSED_TRIPLES = 50;
 /** Per-call timeout. A verifier reads two files and answers. */
 export const OBLIGATIONS_TIMEOUT_MS = 120_000;
 
-/** The lens the obligation findings belong to. */
-export const OBLIGATIONS_EXPERT = "coupled-invariants";
+/**
+ * The expert id the obligation findings carry.
+ *
+ * Deliberately not a lens id: the dashboard computes emitted and kept
+ * per lens, so a mechanical pass borrowing a lens's id folds its
+ * numbers into that lens's, and a same-spot finding from the real
+ * lens competes with the verifier's in the dedupe. The pass carries
+ * its own id so the accounting stays honest.
+ */
+export const OBLIGATIONS_EXPERT = "obligations";
 
 /** One cross-location reliance. */
 export type Obligation = {

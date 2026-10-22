@@ -50,7 +50,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
-import { run } from "../src/index.js";
+import { run } from "../src/index.ts";
 
 const execFile = promisify(execFileCb);
 

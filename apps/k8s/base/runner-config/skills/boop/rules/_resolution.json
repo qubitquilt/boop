@@ -8,7 +8,13 @@
     "",
     "Each case: the repo-relative path, the globs in declaration",
     "order, and the index of the glob that must win (-1 for no match).",
-    "The index pins the order too: the FIRST matching glob wins."
+    "The index pins the order too: the FIRST matching glob wins.",
+    "",
+    "The brace cases pin the two shapes that could diverge between",
+    "the runtimes: an unclosed `{2` compiles as a literal on both, and",
+    "a closed `{1000000}` is alternation-expanded before compilation",
+    "on both — the huge-quantifier form a runtime would refuse never",
+    "reaches either translator."
   ],
   "cases": [
     { "path": "src/a.ts", "globs": ["*.ts"], "expected": 0 },
@@ -33,6 +39,8 @@
     { "path": "a.b.ts", "globs": ["a.b.ts"], "expected": 0 },
     { "path": "a+b.ts", "globs": ["a+b.ts"], "expected": 0 },
     { "path": "a/b/c.ts", "globs": ["**"], "expected": 0 },
-    { "path": "c.ts", "globs": ["**"], "expected": 0 }
+    { "path": "c.ts", "globs": ["**"], "expected": 0 },
+    { "path": "a{2", "globs": ["a{2"], "expected": 0 },
+    { "path": "x1000000", "globs": ["*{1000000}"], "expected": 0 }
   ]
 }

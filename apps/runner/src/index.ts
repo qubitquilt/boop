@@ -559,9 +559,33 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     // fresh budget. That is the pre-BOOP-373 behavior, and it has
     // to be visible: an operator must be able to tell a budget that
     // held from a budget that reset.
-    log.errlog("state", "durable store unreachable; the retry budget starts fresh for this pod", {
-      run: ctx.jobName,
-    });
+    //
+    // A run with NO durable store configured is not a degraded
+    // budget — there was never one. That is every local review
+    // (`bun run review` sets no dashboard URL), and logging it as
+    // an ERROR put a red line in the middle of a healthy local
+    // run's log. A configured store that failed to answer is a
+    // different thing, and it still errors.
+    if (ctx.dashboardUrl && ctx.dashboardToken) {
+      log.errlog("state", "durable store unreachable; the retry budget starts fresh for this pod", {
+        run: ctx.jobName,
+      });
+    } else if (ctx.dashboardUrl || ctx.dashboardToken) {
+      // Half-configured: exactly one of the two env vars is set. That
+      // is a deployment mistake, not the no-store case — logging it
+      // as "never configured" would hide a store that was meant to
+      // exist while the budget still resets.
+      const missing = ctx.dashboardUrl ? "BOOP_DASHBOARD_TOKEN" : "BOOP_DASHBOARD_URL";
+      log.errlog(
+        "state",
+        `durable store misconfigured (${missing} is unset); the retry budget starts fresh for this pod`,
+        { run: ctx.jobName, hasUrl: Boolean(ctx.dashboardUrl), hasToken: Boolean(ctx.dashboardToken) },
+      );
+    } else {
+      log.log("state", "no durable store configured; the retry budget starts fresh for this pod", {
+        run: ctx.jobName,
+      });
+    }
     state.retryBudgetDegraded = true;
   }
 

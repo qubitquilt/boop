@@ -750,8 +750,9 @@ The pass does three things:
    outside it entirely. The trust rule is in the verdict's type, so a
    caller cannot consume a verdict without it.
 3. **Anchor.** A violated obligation becomes a **Follow-up** finding
-   under the `coupled-invariants` lens, naming both ends, the
-   property, and why it does not hold. It carries the line in the
+   under the `obligations` expert id — not a lens id, so the
+   dashboard's per-lens accounting stays honest — naming both ends,
+   the property, and why it does not hold. It carries the line in the
    `where` file where the reliance happens: the kill filter drops a
    finding with no path:line, so a violation without an anchor never
    reaches the author.
@@ -787,13 +788,17 @@ merge order — the system layer (contract, then the skill's own
 checklist) first, the per-file language layer over it — is pinned by
 `apps/runner/src/lib/rules/rules.test.ts`.
 
-The layer is behind the `rules` feature flag. With the flag off the
+The layer is behind the `language_rules` feature flag. With the flag off the
 stage logs one skip line and the expert prompt is byte-identical to a
 pre-BOOP-305 run. A missing or unreadable rules directory, or a
 selection that did not run, leaves the layer inert: the stage is
 fail-soft and never fails a review. `boop rules check <file>` is the
 debug command for the resolution. See
 [skills.md](./skills.md#the-per-language-rule-layer-boop-305).
+
+The key was `rules` in this layer's first cut. A tenant or repo that
+enabled that spelling must enable `language_rules` instead: the old key
+is not aliased, and an absent key resolves to off with one skip line.
 
 ### Co-change context (BOOP-323)
 
@@ -1122,6 +1127,13 @@ write: a write that lands makes the store the source of truth again,
 and a deployment with no store at all is never demoted, because
 nothing failed. The contract is
 [workflow-contract.md](./workflow-contract.md) (clause C4).
+
+The log says which of the two happened. A run with no store
+configured logs "no durable store configured; the retry budget starts
+fresh for this pod" at INFO — that is every local review, and it is
+not a failure. A store that was configured and did not answer logs
+"durable store unreachable" at ERROR, because then the budget really
+did reset.
 
 **BOOP-135: the analysis-conditions POST.** One
 `POST /api/runs/{id}/stats` at end-of-run (after the telemetry

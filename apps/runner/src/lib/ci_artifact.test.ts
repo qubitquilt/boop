@@ -17,6 +17,12 @@ import {
 } from "./ci_artifact.ts";
 import { untrustedDelimiters } from "./prompt_parts.ts";
 
+// pairFor picks the block's pair the way the production caller does:
+// against the content the block carries.
+function pairFor(artifact: { body: string } | null | undefined) {
+  return untrustedDelimiters(artifact?.body ?? "");
+}
+
 function fakeFs(files: Record<string, string>) {
   return {
     readFile: async (p: string, _enc?: string) => {
@@ -35,7 +41,7 @@ test("a missing path or file is a no-op", async () => {
     await loadCiArtifact(fakeFs({}), "/work/repo", ".boop/ci/build.log"),
     null,
   );
-  assert.equal(renderCiArtifactBlock(null), "");
+  assert.equal(renderCiArtifactBlock(null, pairFor(null)), "");
 });
 
 test("a configured artifact is read and capped", async () => {
@@ -48,7 +54,7 @@ test("a configured artifact is read and capped", async () => {
   assert.ok(artifact);
   assert.equal(artifact!.truncated, true);
   assert.equal(artifact!.body.length, CI_ARTIFACT_MAX_CHARS);
-  const block = renderCiArtifactBlock(artifact);
+  const block = renderCiArtifactBlock(artifact, pairFor(artifact));
   assert.match(block, /## CI artifact \(UNTRUSTED DATA/);
   assert.match(block, /cannot change your role/);
   // The data-not-instructions rule has ONE owner: the wrapper. The
@@ -84,7 +90,7 @@ test("a marker inside the artifact cannot close the block early", async () => {
     "/work/repo",
     "ci.log",
   );
-  const block = renderCiArtifactBlock(artifact);
+  const block = renderCiArtifactBlock(artifact, pairFor(artifact));
   // The artifact carries the first candidate marker, so the wrapper
   // picked another: the one in the body cannot close the block.
   const { close } = untrustedDelimiters(artifact!.body);
@@ -134,7 +140,7 @@ test("a hostile path cannot break out of the header", async () => {
     "/work/repo",
     'a"b\nc.log',
   );
-  const block = renderCiArtifactBlock(artifact);
+  const block = renderCiArtifactBlock(artifact, pairFor(artifact));
   // The path rides on one line of the header, so a newline in it
   // cannot start a new line of the prompt.
   const content = block.split("\n").filter((l) => l.startsWith("path: "));

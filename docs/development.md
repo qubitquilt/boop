@@ -637,6 +637,42 @@ runs a review from your workstation against `$BOOP_HOME`, default
   `review` run, resuming from `workdir/expert-progress.json`. Not a
   package.json script; invoke it through bun directly.
 
+### The local clone's diff range
+
+A local review grades the PR's diff, and the diff range is
+`<base ref>...<head SHA>` — the base is a NAME, so the clone has to
+make that name resolve to the PR's base. Two things have to hold,
+and the local path establishes both before the first LLM call
+(`scripts/repo-cache.ts`, `scripts/review.ts`):
+
+- **The base's ancestry is in the object store.** Fetching the base
+  by SHA alone lands one commit with no history, and a merge base
+  needs the history. The base ref is therefore fetched by name.
+- **The head's chain reaches the base.** A `--depth=1` fetch makes
+  the fetched commit a _shallow root_ — git records it in the
+  store's `shallow` file and treats its parents as absent. Two
+  shallow roots have no merge base. The local fetch uses the
+  production clone depth (`REVIEW_CLONE_DEPTH` = 200).
+
+When the range still has no merge base, the runner falls back to a
+two-dot range, and that fallback compares _trees_ — so the scope
+silently widens to everything that differs between the two tips.
+On 2026-10-21 a 14-file PR was reviewed as 10,801 files: the
+store's `develop` was six weeks stale, its merge base with the head
+was an ancestor of the PR's base, and the range picked up every
+change that landed on the base branch in between.
+
+The local path therefore binds the base ref to the PR's base SHA
+(the commit GitHub reports the PR was opened against) when the
+branch tip does not reconcile, and refuses to run when neither
+does. On top of that, the review compares the staged range's file
+count against GitHub's own count for the PR and **aborts before
+spending anything** when they disagree (`scopeMismatch` in
+`scripts/status.ts`). A range wider than 2x the PR's file count
+means the review is not looking at the PR; the tolerance covers the
+one legitimate case, a PR where every file is renamed, which
+`--no-renames` counts twice.
+
 ## End-to-end smoke test
 
 1. Pick a test PR in the `qubitquilt` org (or any repo the App is

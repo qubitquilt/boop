@@ -80,7 +80,7 @@ import {
   FLAG_CHUNKING,
   FLAG_DIFF_SIZE_ROUTING,
   FLAG_REVIEW_DEPTH,
-  FLAG_RULES,
+  FLAG_LANGUAGE_RULES,
   FLAG_VERIFICATION,
   FLAG_OBLIGATIONS,
   isEnabled,
@@ -208,9 +208,11 @@ import {
 import {
   loadRepoContext,
   renderRepoContextBlock,
+  repoContextUntrustedText,
 } from "./repo_context.ts";
 import {
   CI_ARTIFACT_GAP_MARKER,
+  ciArtifactUntrustedText,
   loadCiArtifact,
   renderCiArtifactBlock,
   renderCiArtifactGapNote,
@@ -221,6 +223,7 @@ import {
   readNarrative,
   writeNarrative,
   generateNarrative,
+  narrativeUntrustedText,
   renderNarrativeBlock,
 } from "./pr_narrative.ts";
 import {
@@ -2734,7 +2737,7 @@ async function rulesSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_RULES)) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_LANGUAGE_RULES)) {
     deps.log("rules", "flag off; skipping");
     return;
   }
@@ -2900,21 +2903,28 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
  *
  * BOOP-322: one marker pair for the whole prompt. The repository
  * context, the CI artifact, and the PR narrative travel in the same
- * prompt, so the pair is chosen against every body they carry — a
- * pair each block picked for itself would let one block's body carry
- * another block's marker, and the model would have two open markers
- * in one prompt to pair up. The render lives in one helper so the
- * next change here — a field rename in one of the three sources, a
- * fourth block joining the prompt — lands here, not in the
+ * prompt, so the pair is chosen against every repo-controlled string
+ * they carry — a pair each block picked for itself would let one
+ * block's body carry another block's marker, and the model would have
+ * two open markers in one prompt to pair up. The render lives in one
+ * helper so the next change here — a field rename in one of the three
+ * sources, a fourth block joining the prompt — lands here, not in the
  * sub-stage's orchestration.
+ *
+ * The selection scans what the renderers EMIT, not the bodies alone
+ * (PR #674 review, B1): the repo-context block prints each skill's
+ * path outside the wrap, and the CI block prints the artifact's
+ * configured path in its header. A marker inside either would put
+ * bare marker text back into the prompt. Each renderer exports its
+ * own inventory of the variable text it emits, so the next header
+ * line added to one of them lands in the scan beside it, not here.
  */
 function attachSharedUntrustedBlocks(ctx: Ctx, state: State): void {
   const promptDelimiters = untrustedDelimiters(
     [
-      state.repoContext?.agentsMd ?? "",
-      ...(state.repoContext?.skills ?? []).map((s) => s.body),
-      state.ciArtifact?.body ?? "",
-      state.prNarrative?.text ?? "",
+      repoContextUntrustedText(state.repoContext),
+      ciArtifactUntrustedText(state.ciArtifact),
+      narrativeUntrustedText(state.prNarrative),
     ].join("\n"),
   );
   ctx.repoContextBlock = renderRepoContextBlock(state.repoContext, promptDelimiters);

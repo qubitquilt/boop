@@ -363,9 +363,11 @@ skill's own checklist. The per-file language layer merges **over** it,
 so the language checklist wins a conflict. The order is pinned by
 `apps/runner/src/lib/rules/rules.test.ts`.
 
-**The flag.** The layer is behind the `rules` feature flag. With the
+**The flag.** The layer is behind the `language_rules` feature flag. With the
 flag off, the sub-stage logs one skip line and the expert prompt is
-byte-identical to a pre-BOOP-305 run.
+byte-identical to a pre-BOOP-305 run. The key was `rules` in the first
+cut; a tenant or repo that enabled that spelling must enable
+`language_rules` — it is not aliased, and an absent key resolves off.
 
 **No generated file.** The rules directory _is_ the catalog: the runner
 lists it at runtime, so `skill_index.gen.ts` and

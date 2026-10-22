@@ -17,7 +17,10 @@ import {
   ensureSharedRepo,
   hasSha,
   fetchSha,
+  fetchRef,
+  bindRef,
   addWorktree,
+  LOCAL_CLONE_DEPTH,
 } from "./repo-cache.ts";
 import { repoCachePath } from "./paths.ts";
 
@@ -128,4 +131,205 @@ test("paths.repoCachePath: <home>/repos/<org>-<repo> under BOOP_HOME", () => {
     "/users/op",
   );
   assert.equal(got, path.join("/users/op", ".boop-alt", "repos", "higharc-product"));
+});
+
+// A source repo with a base branch and a feature branch: `main`
+// holds c1, `feature` branches off c1 and adds c2. The PR under
+// review is feature@c2 against main.
+async function makeBranchedSourceRepo(): Promise<{
+  dir: string;
+  baseSha: string;
+  headSha: string;
+}> {
+  const dir = await tmp("branched");
+  await run(dir, "init", "--initial-branch=main");
+  await run(dir, "config", "user.email", "t@t");
+  await run(dir, "config", "user.name", "t");
+  await run(dir, "config", "uploadpack.allowAnySHA1InWant", "true");
+  await fs.writeFile(path.join(dir, "a.txt"), "hello\n");
+  await run(dir, "add", ".");
+  await run(dir, "commit", "-m", "c1");
+  const baseSha = (await run(dir, "rev-parse", "HEAD")).stdout.trim();
+  await run(dir, "checkout", "-b", "feature");
+  await fs.writeFile(path.join(dir, "b.txt"), "world\n");
+  await run(dir, "add", ".");
+  await run(dir, "commit", "-m", "c2");
+  const headSha = (await run(dir, "rev-parse", "HEAD")).stdout.trim();
+  return { dir, baseSha, headSha };
+}
+
+test("fetchSha at LOCAL_CLONE_DEPTH brings the history the merge base needs", async () => {
+  // The 2026-10-21 bug. A depth-1 fetch makes the fetched commit
+  // a SHALLOW ROOT: git records it in the store's `shallow` file
+  // and treats its parents as absent. Two shallow roots have no
+  // merge base, so `git diff base...head` fails and the review
+  // falls back to a two-dot range that compares trees — a 14-file
+  // PR was reviewed as 10,801 files.
+  const src = await makeBranchedSourceRepo();
+  const cache = path.join(await tmp("depth"), "acme-demo");
+  await ensureSharedRepo(src.dir, cache);
+
+  // A new commit on the feature branch — the PR head the store
+  // has never seen.
+  await run(src.dir, "checkout", "feature");
+  await fs.writeFile(path.join(src.dir, "c.txt"), "more\n");
+  await run(src.dir, "add", ".");
+  await run(src.dir, "commit", "-m", "c3");
+  const headSha = (await run(src.dir, "rev-parse", "HEAD")).stdout.trim();
+
+  // A depth-1 fetch grafts the head: the merge base is gone.
+  await fetchSha(cache, src.dir, headSha, 1);
+  assert.equal(
+    await run(cache, "merge-base", "refs/heads/main", headSha).then(
+      (r) => r.stdout.trim(),
+      () => "",
+    ),
+    "",
+    "a depth-1 fetch is expected to sever the merge base",
+  );
+
+  // The store's own history cannot repair it — the head's chain
+  // is cut. A fetch with a real depth brings the chain down and
+  // the merge base resolves.
+  await fetchSha(cache, src.dir, headSha, LOCAL_CLONE_DEPTH);
+  assert.equal(
+    (await run(cache, "merge-base", "refs/heads/main", headSha)).stdout.trim(),
+    src.baseSha,
+    "a deep fetch must restore the merge base",
+  );
+  await fs.rm(cache, { recursive: true, force: true });
+  await fs.rm(src.dir, { recursive: true, force: true });
+});
+
+test("a broken shallow probe is logged, not silently read as complete", async () => {
+  // Only a MISSING shallow file means complete history. Any other
+  // failure (an unreadable file, a probe that cannot resolve) leaves
+  // the question unanswered, and the presence-only check that follows
+  // would hide it — so the probe has to say so.
+  if (process.getuid?.() === 0) return; // chmod cannot un-read a file for root
+  const src = await makeBranchedSourceRepo();
+  const cache = path.join(await tmp("probe"), "acme-demo");
+  await ensureSharedRepo(src.dir, cache);
+  // A new commit the store has never seen, fetched at depth 1: git
+  // records it in the store's `shallow` file as a shallow root.
+  await run(src.dir, "checkout", "feature");
+  await fs.writeFile(path.join(src.dir, "c.txt"), "more\n");
+  await run(src.dir, "add", ".");
+  await run(src.dir, "commit", "-m", "c3");
+  const headSha = (await run(src.dir, "rev-parse", "HEAD")).stdout.trim();
+  await fetchSha(cache, src.dir, headSha, 1);
+  const shallowRel = (await run(cache, "rev-parse", "--git-path", "shallow")).stdout.trim();
+  const shallowPath = path.isAbsolute(shallowRel)
+    ? shallowRel
+    : path.join(cache, shallowRel);
+  assert.ok(shallowRel, "the depth-1 fetch must record a shallow root");
+  await fs.chmod(shallowPath, 0o000);
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+  try {
+    // The sha is present and the probe cannot answer, so the repair
+    // fetch is skipped — the outcome the old code had, now with a
+    // line saying why.
+    assert.equal(await fetchSha(cache, src.dir, headSha), "cached");
+  } finally {
+    console.warn = realWarn;
+    await fs.chmod(shallowPath, 0o644);
+  }
+  assert.equal(warnings.length, 1, "a broken probe logs one line");
+  assert.match(warnings[0]!, /shallow probe failed/);
+  await fs.rm(cache, { recursive: true, force: true });
+  await fs.rm(src.dir, { recursive: true, force: true });
+});
+
+test("fetchRef lands the base branch so the bare name resolves", async () => {
+  // The runner's diff range names the base bare (PR_BASE_REF), and
+  // a bare name resolves against refs/heads/<name> first. The bare
+  // store has no remote.origin.fetch refspec, so a fetch without an
+  // explicit refspec writes FETCH_HEAD only and no ref moves.
+  //
+  // The fixture advances the source AFTER the store is created: the
+  // bare clone already carries `refs/heads/feature` at the old tip,
+  // so a test that fetched the tip it already had would pass with
+  // the fetch deleted. The fetch has to MOVE the ref.
+  const src = await makeBranchedSourceRepo();
+  const cache = path.join(await tmp("ref"), "acme-demo");
+  await ensureSharedRepo(src.dir, cache);
+  const before = (await run(cache, "rev-parse", "feature")).stdout.trim();
+  assert.equal(before, src.headSha, "fixture setup: the store starts at the old tip");
+  // The source moves on; the store does not know yet.
+  await fs.writeFile(path.join(src.dir, "c.txt"), "later\n");
+  await run(src.dir, "add", ".");
+  await run(src.dir, "commit", "-m", "c3");
+  const movedSha = (await run(src.dir, "rev-parse", "HEAD")).stdout.trim();
+  await fetchRef(cache, src.dir, "feature");
+  // The fetch lands in the remote-tracking namespace, and the bare
+  // name is bound to the NEW tip.
+  const landed = (await run(cache, "rev-parse", "refs/remotes/origin/feature")).stdout.trim();
+  assert.equal(landed, movedSha);
+  const bare = (await run(cache, "rev-parse", "feature")).stdout.trim();
+  assert.equal(bare, movedSha);
+  assert.notEqual(bare, before, "the bare name must have moved");
+  await fs.rm(cache, { recursive: true, force: true });
+  await fs.rm(src.dir, { recursive: true, force: true });
+});
+
+test("fetchRef works in a clone whose default branch is checked out", async () => {
+  // Git refuses to fetch into the branch the working tree has
+  // checked out — "refusing to fetch into branch 'refs/heads/main'
+  // checked out at ...". A per-PR clone has its default branch
+  // checked out, so the fetch has to land in the remote-tracking
+  // namespace and the bare name has to be bound afterwards.
+  //
+  // The clone has to actually hold that checked-out branch: the
+  // fixture leaves its source on `feature`, so a plain clone
+  // checked `feature` out and the fetch below targeted `main` —
+  // the guard was never exercised. Check `main` out in the source
+  // first, so the clone's checked-out branch IS the fetched one.
+  const src = await makeBranchedSourceRepo();
+  await run(src.dir, "checkout", "main");
+  const clone = path.join(await tmp("cloned"), "repo");
+  await execFile("git", ["clone", src.dir, clone]);
+  const checkedOut = (await run(clone, "rev-parse", "--abbrev-ref", "HEAD")).stdout.trim();
+  assert.equal(checkedOut, "main", "fixture setup: the clone must hold main checked out");
+  await fetchRef(clone, src.dir, "main");
+  const bare = (await run(clone, "rev-parse", "main")).stdout.trim();
+  assert.equal(bare, src.baseSha);
+  await fs.rm(clone, { recursive: true, force: true });
+  await fs.rm(src.dir, { recursive: true, force: true });
+});
+
+test("bindRef points the base ref at a specific commit", async () => {
+  // The shared store's refs/heads/<base> mirrors whatever the
+  // remote had when the store was created, and that tip can be on
+  // a diverged lineage. Binding the ref to the PR's base SHA
+  // anchors the range on the exact commit the PR was opened
+  // against — the same `update-ref` production's ensureBaseRef
+  // does after the clone.
+  //
+  // The fixture advances the source AFTER the store is created:
+  // the bare clone already has `refs/heads/main` at the base
+  // commit, so a test that bound the value already there would
+  // pass with `bindRef` deleted. The bind has to MOVE the ref.
+  const src = await makeBranchedSourceRepo();
+  const cache = path.join(await tmp("bind"), "acme-demo");
+  await ensureSharedRepo(src.dir, cache);
+  const before = (await run(cache, "rev-parse", "refs/heads/main")).stdout.trim();
+  assert.equal(before, src.baseSha, "fixture setup: the store starts at the old tip");
+  // The base moves on; the PR's base SHA stays where the PR was
+  // opened — one commit AHEAD of what the store holds only if the
+  // source advanced, which is the case the store's stale tip
+  // creates.
+  await fs.writeFile(path.join(src.dir, "d.txt"), "base moved\n");
+  await run(src.dir, "add", ".");
+  await run(src.dir, "commit", "-m", "c4");
+  const prBaseSha = (await run(src.dir, "rev-parse", "HEAD")).stdout.trim();
+  await bindRef(cache, "main", prBaseSha);
+  const bound = (await run(cache, "rev-parse", "refs/heads/main")).stdout.trim();
+  assert.equal(bound, prBaseSha);
+  assert.notEqual(bound, before, "the ref must have moved");
+  await fs.rm(cache, { recursive: true, force: true });
+  await fs.rm(src.dir, { recursive: true, force: true });
 });

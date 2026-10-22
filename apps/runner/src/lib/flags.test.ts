@@ -21,7 +21,7 @@ import {
   FLAG_RELEVANCE_PROVENANCE,
   FLAG_RISK_AREAS,
   FLAG_REVIEW_DEPTH,
-  FLAG_RULES,
+  FLAG_LANGUAGE_RULES,
   FLAG_VERIFICATION,
   FLAG_OBLIGATIONS,
   RUNNER_FEATURE_FLAG_KEYS,
@@ -295,7 +295,7 @@ describe("runner feature-flag keys", () => {
       "FLAG_CHUNKING",
       "FLAG_DIFF_SIZE_ROUTING",
       "FLAG_REVIEW_DEPTH",
-      "FLAG_RULES",
+      "FLAG_LANGUAGE_RULES",
       "FLAG_VERIFICATION",
       "FLAG_OBLIGATIONS",
     ];
@@ -310,7 +310,7 @@ describe("runner feature-flag keys", () => {
       FLAG_CHUNKING: FLAG_CHUNKING,
       FLAG_DIFF_SIZE_ROUTING: FLAG_DIFF_SIZE_ROUTING,
       FLAG_REVIEW_DEPTH: FLAG_REVIEW_DEPTH,
-      FLAG_RULES: FLAG_RULES,
+      FLAG_LANGUAGE_RULES: FLAG_LANGUAGE_RULES,
       FLAG_VERIFICATION: FLAG_VERIFICATION,
       FLAG_OBLIGATIONS: FLAG_OBLIGATIONS,
     };
@@ -348,7 +348,7 @@ describe("runner feature-flag keys", () => {
   it("declares every key exactly once in the key list", () => {
     assert.deepEqual(
       [...RUNNER_FEATURE_FLAG_KEYS].sort(),
-      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS, FLAG_CHUNKING, FLAG_DIFF_SIZE_ROUTING, FLAG_REVIEW_DEPTH, FLAG_RULES, FLAG_VERIFICATION, FLAG_OBLIGATIONS].sort(),
+      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS, FLAG_MINED_RULES, FLAG_RELEVANCE_PROVENANCE, FLAG_RISK_AREAS, FLAG_CHUNKING, FLAG_DIFF_SIZE_ROUTING, FLAG_REVIEW_DEPTH, FLAG_LANGUAGE_RULES, FLAG_VERIFICATION, FLAG_OBLIGATIONS].sort(),
     );
     // No duplicates — a repeated entry would mean the list drifted.
     assert.equal(
@@ -373,7 +373,7 @@ describe("runner feature-flag keys", () => {
     assert.equal(FLAG_CHUNKING, "chunking");
     assert.equal(FLAG_DIFF_SIZE_ROUTING, "diff_size_routing");
     assert.equal(FLAG_REVIEW_DEPTH, "review_depth");
-    assert.equal(FLAG_RULES, "rules");
+    assert.equal(FLAG_LANGUAGE_RULES, "language_rules");
     assert.equal(FLAG_VERIFICATION, "verification");
     assert.equal(FLAG_OBLIGATIONS, "obligations");
   });
