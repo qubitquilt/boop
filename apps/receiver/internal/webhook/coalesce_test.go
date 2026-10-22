@@ -9,6 +9,7 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,24 @@ import (
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// failingPendingReviewReader faults GetPendingReview so the tests can
+// drive the refuse-to-write-through guards, whose whole contract is
+// what the handler does when the presence read fails. Deletes and
+// writes still run against the real store: the seam is read-only, and
+// the guards' job is refusing to act on an unknown read, not skipping
+// the write.
+type failingPendingReviewReader struct {
+	inner *store.Store
+	fail  bool
+}
+
+func (f *failingPendingReviewReader) GetPendingReview(ctx context.Context, owner, repo string, prNumber int) (store.PendingReview, error) {
+	if f.fail {
+		return store.PendingReview{}, errors.New("injected pending-read failure")
+	}
+	return f.inner.GetPendingReview(ctx, owner, repo, prNumber)
+}
 
 const coalesceOldSHA = "aaaaaaa111111111111111111111111111111111"
 const coalesceNewSHA = "fe1a600d000000000000000000000000000000aa"
@@ -610,5 +629,64 @@ func TestBOOP303_RunnerSignalReplacesACheckoutSHARow(t *testing.T) {
 	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
 	if len(jobs.Items) != 1 || jobs.Items[0].Name != want {
 		t.Errorf("jobs = %+v, want one follow-up for %q", jobs.Items, want)
+	}
+}
+
+func TestBOOP303_FailedPendingReadDoesNotWriteThroughTheRunnerSignal(t *testing.T) {
+	// A failed presence read is unknown, not empty: the runner's
+	// terminal signal must return without writing, so a read outage
+	// can neither overwrite an unobservable row nor dispatch against
+	// one. The seeded row must come through the outage untouched.
+	h := coalesceHandler(t)
+	run := seedCoalesceRun(t, h)
+	ctx := context.Background()
+	h.pendingReviews = &failingPendingReviewReader{inner: h.store, fail: true}
+	rec := postTerminalStatusBody(t, h, run.ID,
+		`{"stage":"done","latest_head_sha":"`+coalesceNewSHA+`"}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	if n := jobsCreated(t, h); n != 0 {
+		t.Errorf("a failed presence read dispatched %d follow-ups", n)
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("the seeded row must survive the outage: %v", err)
+	}
+	if pending.HeadSHA != coalesceNewSHA {
+		t.Errorf("pending head = %q, want the untouched %q", pending.HeadSHA, coalesceNewSHA)
+	}
+}
+
+func TestBOOP303_FailedSnapshotReadKeepsTheClearSHAScoped(t *testing.T) {
+	// A failed snapshot read is unknown, not empty: no snapshot SHA
+	// joins the delete set, so the pre-existing row must survive the
+	// submit of a different head instead of being cleared by PR —
+	// treating the failure as "no row" is what would erase it.
+	h := coalesceHandler(t)
+	seedCoalesceTenant(t, h)
+	ctx := context.Background()
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+		HeadSHA: coalesceOldSHA, BaseRef: "main", InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+	h.pendingReviews = &failingPendingReviewReader{inner: h.store, fail: true}
+	w := httptest.NewRecorder()
+	h.handlePullRequest(ctx, w, "delivery-303-failed-snapshot", 12345, "acme",
+		[]byte(synchronizeBody(t, "alice")))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+	}
+	if n := jobsCreated(t, h); n != 1 {
+		t.Errorf("jobs = %d, want 1", n)
+	}
+	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("the unknown snapshot must not widen the clear: %v", err)
+	}
+	if pending.HeadSHA != coalesceOldSHA {
+		t.Errorf("pending head = %q, want the unknowable %q kept", pending.HeadSHA, coalesceOldSHA)
 	}
 }

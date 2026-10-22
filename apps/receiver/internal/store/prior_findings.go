@@ -109,7 +109,11 @@ type PriorFindingTransition struct {
 // ignored_count twice. A batch that fails mid-way rolls both halves
 // back, so the runner's retry re-applies the whole thing.
 // Out-of-order deliveries cannot re-open a finding a newer run
-// resolved, because the stale batch's rows already exist by then.
+// resolved, because the stale batch's rows already exist by then. A
+// transition whose FindingID never appears in the batch's rows is
+// ignored: the signature reads rows plus independent transitions, but
+// both lists derive from one payload, and the gate deliberately
+// refuses to transition a finding the batch did not classify.
 //
 // The transition keeps a stricter bar than the retrospective
 // signal: only a `fixed` verdict resolves (stamping
@@ -229,7 +233,11 @@ func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID st
 						-- The verdict-per-report side is deduped by the
 						-- claim gate above: one bump per (run, finding),
 						-- so a redelivered or duplicated batch cannot
-						-- push a lens past the floor early.
+						-- push a lens past the floor early. The state
+						-- write and the counters share one statement on
+						-- purpose — a verdict is one event, and a split
+						-- write would let a later edit advance the state
+						-- without its counters.
 						resolve_attempts = resolve_attempts +
 							CASE WHEN state <> 'open' THEN 1 ELSE 0 END,
 						ignored_count = ignored_count + 1

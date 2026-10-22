@@ -3039,14 +3039,25 @@ func migrateV46(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// hardCategoryPredicateSQL is the SQL mirror of hardFindingText
+// hardFindingTextSQL is the SQL mirror of hardFindingText
 // (addressed_detection.go): the same alternatives, wrapped in Postgres
 // word boundaries (\y), so a backfilled legacy row is classified
-// exactly the way the Go predicate classifies a new one. The two
-// spellings are pinned against each other by
-// TestBOOP318_HardCategoryBackfillMatchesTheGoPredicate — changing one
-// without the other fails that test.
-const hardCategoryPredicateSQL = `\y(security|vulnerab\w*|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)\y`
+// exactly the way the Go predicate classifies a new one. It carries
+// the text pattern only — the full gate is hardCategoryBackfillSQL
+// below, severity and lens arms included.
+//
+// Evolution policy, decided on review #2 of PR #683: while v47 is
+// unlanded, the two spellings move together —
+// TestBOOP318_HardCategoryBackfillMatchesTheGoPredicate fails on any
+// drift, and an edit here rides the same commit as the Go edit. Once
+// v47 has landed this const is frozen like the rest of the migration:
+// a later hardFindingText change does NOT edit it. The next predicate
+// change adds a migration that re-classifies rows under the current
+// predicate, built on a new const pairing, and moves this test's pin
+// to that pairing. The mirror test failing after a landed predicate
+// change is the signal to write that migration — not a reason to edit
+// a landed migration or to drop the pin.
+const hardFindingTextSQL = `\y(security|vulnerab\w*|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)\y`
 
 // hardCategoryBackfillSQL is the one-time backfill migrateV47 runs.
 // It is a const rather than inline SQL so the mirror test can execute
@@ -3059,8 +3070,8 @@ const hardCategoryBackfillSQL = `
 			'security', 'unhandled-failures', 'error-categorization',
 			'recovery-resilience', 'threading-cancellation', 'silent-fallbacks'
 		)
-		OR headline ~* '` + hardCategoryPredicateSQL + `'
-		OR rationale ~* '` + hardCategoryPredicateSQL + `'
+		OR headline ~* '` + hardFindingTextSQL + `'
+		OR rationale ~* '` + hardFindingTextSQL + `'
 	)`
 
 // migrateV47 (BOOP-318) adds the addressed-detection counters to
@@ -3085,7 +3096,9 @@ func migrateV47(ctx context.Context, tx *sql.Tx) error {
 	// feeding the suppression aggregate. The predicate is the SQL
 	// snapshot of IsHardFindingCategory at the moment this migration
 	// landed; later predicate changes apply to new rows through the
-	// upsert, and the conflict clause never rescinds a true.
+	// upsert, and the conflict clause never rescinds a true. The
+	// snapshot's evolution policy lives on hardFindingTextSQL above:
+	// frozen at landing, superseded by a new migration, never edited.
 	if _, err := tx.ExecContext(ctx, hardCategoryBackfillSQL); err != nil {
 		return fmt.Errorf("migration v47: backfill hard_category: %w", err)
 	}

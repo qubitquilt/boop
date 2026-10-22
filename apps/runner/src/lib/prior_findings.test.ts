@@ -17,6 +17,7 @@ import path from "node:path";
 import {
   applyIgnoredSignal,
   classifyPriorFindings,
+  HARD_FINDING_TEXT,
   isHardFinding,
   NEVER_SUPPRESS_LENSES,
   readPriorFindingsFromMetaDir,
@@ -560,6 +561,30 @@ test("the never-suppress lens list matches the receiver's Go mirror", async () =
     [...NEVER_SUPPRESS_LENSES].sort(),
     goLenses.sort(),
     "the Go and TypeScript never-suppress lists must agree",
+  );
+});
+
+test("the hard-finding text regex matches the receiver's Go mirror", async () => {
+  // The lens list above is only half the predicate; the text regex is
+  // the other half, and it had no pin — a reword on either side passed
+  // both suites and the two classifications drifted. The Go literal
+  // carries (?i) inline; this copy uses the /i flag, so compare the
+  // pattern text after the flag.
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const path = await import("node:path");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const go = readFileSync(
+    path.join(here, "../../../../apps/receiver/internal/store/addressed_detection.go"),
+    "utf8",
+  );
+  const block = go.match(/var hardFindingText = regexp\.MustCompile\(`([^`]+)`\)/);
+  assert.ok(block, "could not find the Go hard-finding regex");
+  const goPattern = block![1].replace(/^\(\?i\)/, "");
+  assert.equal(
+    HARD_FINDING_TEXT.source,
+    goPattern,
+    "the Go and TypeScript hard-finding regexes must agree",
   );
 });
 

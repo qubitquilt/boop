@@ -284,6 +284,15 @@ type ghIssueClientAPI interface {
 	PostIssueComment(ctx context.Context, owner, repo string, issueNumber int, body string) (int64, error)
 }
 
+// pendingReviewReader is the read half of the pending-review store
+// the coalesce path consumes. A seam in the ghClientAPI shape, not an
+// abstraction — *store.Store satisfies it directly, production leaves
+// the Handler field nil and reads through store, and only the tests
+// that pin the failed-presence-read guards substitute anything.
+type pendingReviewReader interface {
+	GetPendingReview(ctx context.Context, owner, repo string, prNumber int) (store.PendingReview, error)
+}
+
 type Handler struct {
 	cfg      Config
 	logger   *slog.Logger
@@ -295,6 +304,12 @@ type Handler struct {
 	// newDynamicClient; tests inject a fake here).
 	dyn   dynamic.Interface
 	store *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// pendingReviews is the read seam over pr_pending_reviews. nil
+	// falls back to store, so hand-built test Handlers keep working;
+	// the coalesce tests inject a faulting reader to pin the
+	// refuse-to-write-through guards that keep a read outage from
+	// overwriting or erasing a pending head.
+	pendingReviews pendingReviewReader
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation

@@ -46,6 +46,16 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+// pendingReviewStore resolves the read seam: the injected reader when
+// one is wired, otherwise the concrete store. Call sites keep their
+// own h.store != nil guards — this never substitutes for one.
+func (h *Handler) pendingReviewStore() pendingReviewReader {
+	if h.pendingReviews != nil {
+		return h.pendingReviews
+	}
+	return h.store
+}
+
 // hasActiveReviewForPR reports whether any non-terminal review Job for
 // this PR is in the namespace. The Job name carries
 // (owner, repo, number, sha), so the label selector narrows to the PR
@@ -99,7 +109,7 @@ func (h *Handler) handleSynchronize(
 	var pendingBefore store.PendingReview
 	pendingKnown := false
 	if h.store != nil && h.ghClient != nil {
-		if p, err := h.store.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && p.HeadSHA != "" {
+		if p, err := h.pendingReviewStore().GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number); err == nil && p.HeadSHA != "" {
 			pendingBefore, pendingKnown = p, true
 		} else if err != nil && !errors.Is(err, store.ErrUnknownPendingReview) {
 			h.logger.Warn("coalesce: pending-head snapshot read failed", "delivery", delivery, "err", err)
@@ -154,7 +164,7 @@ func (h *Handler) handleSynchronize(
 			// here is exactly how an older redelivery moves the row
 			// backwards. A failed presence read is not "no row" — it is
 			// unknown, and writing through it re-arms the same overwrite.
-			existing, err := h.store.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
+			existing, err := h.pendingReviewStore().GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
 			if err == nil && existing.HeadSHA != "" {
 				h.logger.Warn("coalesce: head unresolved; keeping the existing pending head",
 					"delivery", delivery, "pending_sha", existing.HeadSHA, "event_sha", pr.HeadSHA)
@@ -221,23 +231,31 @@ func (h *Handler) handleSynchronize(
 		verifiedTenantID:  tenantID,
 	})
 	if accepted && h.store != nil {
-		// Delete by the SHAs this delivery knows are covered, never by
-		// PR. The submitted head was the PR's current head when the
-		// fresh read succeeded, so the pre-read snapshot row is older
-		// or equal and must not survive to dispatch a superseded
-		// review — but a row a concurrent delivery wrote inside the
-		// submit window may hold a newer head, and erasing it would
-		// lose that push (if this run died before a status POST,
-		// nothing else would re-record it). When the head did not
-		// resolve, only the exact event SHA is safe to clear.
-		shas := []string{pr.HeadSHA}
-		if headResolved && pendingKnown && pendingBefore.HeadSHA != pr.HeadSHA {
-			shas = append(shas, pendingBefore.HeadSHA)
-		}
-		for _, sha := range shas {
-			if err := h.store.DeletePendingReview(ctx, pr.Owner, pr.Repo, pr.Number, sha); err != nil {
-				h.logger.Warn("coalesce: clear pending head", "delivery", delivery, "sha", sha, "err", err)
-			}
+		h.clearPendingHeadsAfterSubmit(ctx, delivery, pr, pendingBefore, pendingKnown, headResolved)
+	}
+}
+
+// clearPendingHeadsAfterSubmit deletes the pending rows this delivery
+// knows are covered, never by PR. The submitted head was the PR's
+// current head when the fresh read succeeded, so the pre-read snapshot
+// row is older or equal and must not survive to dispatch a superseded
+// review — but a row a concurrent delivery wrote inside the submit
+// window may hold a newer head, and erasing it would lose that push
+// (if this run died before a status POST, nothing else would re-record
+// it). That is the ordering contract handleSynchronize's snapshot
+// comment carries: the snapshot must be taken before the fresh head
+// read, because only SHAs observed before it can be proven covered. A
+// failed snapshot read is unknown, not empty, so no snapshot SHA joins
+// the delete set. When the head did not resolve, only the exact event
+// SHA is safe to clear.
+func (h *Handler) clearPendingHeadsAfterSubmit(ctx context.Context, delivery string, pr prMeta, pendingBefore store.PendingReview, pendingKnown, headResolved bool) {
+	shas := []string{pr.HeadSHA}
+	if headResolved && pendingKnown && pendingBefore.HeadSHA != pr.HeadSHA {
+		shas = append(shas, pendingBefore.HeadSHA)
+	}
+	for _, sha := range shas {
+		if err := h.store.DeletePendingReview(ctx, pr.Owner, pr.Repo, pr.Number, sha); err != nil {
+			h.logger.Warn("coalesce: clear pending head", "delivery", delivery, "sha", sha, "err", err)
 		}
 	}
 }
@@ -270,7 +288,7 @@ func (h *Handler) recordPendingHead(ctx context.Context, runID, latestHead strin
 	if latestHead == run.CommitSHA {
 		return
 	}
-	existing, err := h.store.GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
+	existing, err := h.pendingReviewStore().GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
 	switch {
 	case errors.Is(err, store.ErrUnknownPendingReview):
 		// No row yet: the runner's end-of-run observation is the
@@ -317,7 +335,7 @@ func (h *Handler) dispatchPendingReview(ctx context.Context, runID string) {
 	if err != nil {
 		return
 	}
-	pending, err := h.store.GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
+	pending, err := h.pendingReviewStore().GetPendingReview(ctx, run.Owner, run.Repo, run.PRNumber)
 	if errors.Is(err, store.ErrUnknownPendingReview) {
 		return
 	}

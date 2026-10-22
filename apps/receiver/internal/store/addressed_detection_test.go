@@ -282,6 +282,12 @@ func TestBOOP318_HardCategoryBackfillMatchesTheGoPredicate(t *testing.T) {
 	// boundary-less substring match drifts from the Go word-boundary
 	// regex: `insecurity` and `cybersecurity` must not match
 	// `security`, and `secrets` must not match `secret`.
+	//
+	// This pin is the evolution policy hardFindingTextSQL documents:
+	// while v47 is unlanded the pair moves together; once it has
+	// landed, a Go predicate change fails here on purpose — the fix is
+	// a new migration with a new const pairing, never an edit to the
+	// landed migration and never dropping the pin.
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedBOOP318Run(t, s, "boop-acme-boop-7-backfill", "acme")
