@@ -2837,19 +2837,37 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
   // streams/<runId>/walkthrough/ when the run has an artifact
   // dir (deps.streamsDir + deps.runId); a no-op otherwise.
   //
-  // The selection's file set rides along so the reference checker
-  // can tell an abbreviated path from a hallucinated one. A
-  // deleted file is excluded: it is in the diff but not in the
-  // worktree, so a pointer to it is genuinely broken.
-  const knownPaths = (state.selection?.decisions ?? [])
-    .filter((d) => d && typeof d.path === "string" && d.reason !== "deleted")
+  // The changed-file set rides on ctx so the reference checker can
+  // tell an abbreviated path from a hallucinated one. Deleted files
+  // are IN the set: the index answers "is this a changed file", not
+  // "can I read it", and a walkthrough of a removal-shaped PR
+  // naturally cites the files it removes — dropping those lines
+  // left every bullet dropped and the placeholder in their place.
+  //
+  // Selection is fail-soft: a collector error or an unresolvable
+  // range leaves it unset, and those are exactly the awkward runs
+  // the 2026-10-21 incident came from. `changedFilesInRange` gives
+  // the same set the code-graph stage derives, so it is the
+  // fallback. Best-effort: a failed read yields an empty set, which
+  // is the pre-fix behaviour.
+  let knownPaths: string[] = (state.selection?.decisions ?? [])
+    .filter((d) => d && typeof d.path === "string")
     .map((d) => d.path);
-  const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"), knownPaths);
+  if (knownPaths.length === 0 && deps.execFile) {
+    const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+    const range = reviewRange(ctx);
+    if (repoDir && range) {
+      knownPaths = await changedFilesInRange(deps.execFile, repoDir, range);
+    }
+  }
+  ctx.changedPaths = knownPaths;
+  const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
   state.walkthrough = walkthrough;
   state.walkthroughTelemetry = telemetry;
   deps.log("walkthrough", "walkthrough generated", {
     chars: (walkthrough || "").length,
     isPlaceholder: walkthrough.startsWith("(walkthrough unavailable"),
+    knownPaths: knownPaths.length,
   });
 }
 

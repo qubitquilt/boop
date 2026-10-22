@@ -154,6 +154,17 @@ function knownBasenameIndex(knownPaths: readonly string[] | undefined): Map<stri
 }
 
 /**
+ * The changed-file set answers "is this a changed file", not "can I
+ * read it". A reference that names a changed file exactly — bare or
+ * full path — is real, even when the worktree no longer has it: a
+ * removal-shaped PR's walkthrough cites the files it removes, and
+ * the file those cite existed in the PR.
+ */
+function knownExactIndex(knownPaths: readonly string[] | undefined): Set<string> {
+  return new Set(knownPaths ?? []);
+}
+
+/**
  * verifyWalkthroughReferences drops every line that cites a path which
  * does not exist in the checkout. Never throws; on an unexpected error
  * the original text is returned.
@@ -175,8 +186,12 @@ export async function verifyWalkthroughReferences(
     const candidates = extractReferenceCandidates(walkthrough);
     if (candidates.length === 0) return original;
     const known = knownBasenameIndex(knownPaths);
+    const knownExact = knownExactIndex(knownPaths);
     const invalid: string[] = [];
     for (const rel of candidates) {
+      // A reference that names a changed file exactly is that
+      // file, abbreviated or not. It is not missing.
+      if (knownExact.has(rel)) continue;
       // A bare filename that exactly one changed file carries is
       // that file, abbreviated. It is not missing.
       if (!rel.includes("/") && known.get(rel)?.length === 1) continue;

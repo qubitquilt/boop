@@ -463,24 +463,30 @@ export async function runSteLint(
     // still retries — see the consecutive-failure stop).
     //
     // The band is re-evaluated on every iteration, not decided
-    // once on the initial drift. A draft can START above the
-    // band and reach it: the 2026-10-21 local run began at 9
-    // violations, dropped to 1 on the first iteration, then
-    // sat at 1 for three more — two of which were 60s timeouts
-    // that produced nothing. A draft sitting at 1 violation is
-    // in exactly the situation BOOP-72 measured (the canon#5
-    // run burned both small-drift iterations on a one-violation
+    // once on the initial drift, and it is read off the BEST
+    // draft so far. A draft can START above the band and reach
+    // it: the 2026-10-21 local run began at 9 violations,
+    // dropped to 1 on the first iteration, then sat at 1 for
+    // three more — two of which were 60s timeouts that
+    // produced nothing. A draft sitting at 1 violation is in
+    // exactly the situation BOOP-72 measured (the canon#5 run
+    // burned both small-drift iterations on a one-violation
     // draft, drift untouched), so one no-improvement iteration
     // ends the loop there too. Deciding the regime once left
     // that case paying the full budget for zero improvement.
-    const plateauStop = plateau >= (after <= POLISHER_SMALL_DRIFT ? 1 : 2);
+    //
+    // `after` would read the LATEST draft instead, and a later
+    // draft can regress: best at 1, the polisher returns 3,
+    // and the loop would pay one more call from a draft already
+    // inside the band.
+    const plateauStop = plateau >= (bestDrift <= POLISHER_SMALL_DRIFT ? 1 : 2);
     if (plateauStop || noImprovement) {
       deps.log?.("ste-polisher", "no improvement; stopping loop", {
         iteration: i,
         drift: bestDrift,
         plateau,
         noImprovement,
-        smallDrift: after <= POLISHER_SMALL_DRIFT,
+        smallDrift: bestDrift <= POLISHER_SMALL_DRIFT,
       });
       break;
     }

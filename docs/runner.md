@@ -1639,11 +1639,17 @@ The loop's stop conditions:
   exactly the situation the one-iteration rule was measured on
   (the canon#5 run burned both small-drift iterations on a
   one-violation draft, drift untouched), and continuing there only
-  buys timeouts. On 2026-10-21 a local run of
+  buys timeouts. A later draft can also REGRESS past a best that
+  already sits inside the band, which is why the band reads the
+  best draft and not the latest one. On 2026-10-21 a local run of
   higharc/product#25586 dropped 9 → 1 on the first iteration, then
   sat at 1 for two more — both of them 60 s polisher timeouts,
-  two minutes and 4 MB of stream for zero improvement. The band
-  rule ends that loop at iteration 2 with the same draft.
+  two minutes and 4 MB of stream for zero improvement. A timeout
+  produces no draft, so it counts toward the consecutive-failure
+  stop but never toward the plateau: that timeline ends at
+  iteration 3 by the failure stop, not by the band rule. The band
+  rule shortens the loop when the iteration at depth 1 returns a
+  real draft — one no-improvement iteration there ends it.
 - Two consecutive iterations fail (SDK abort, timeout, parse
   error — the consecutive-failure stop). One failure still
   retries, so a single transient OpenRouter blip never shortens

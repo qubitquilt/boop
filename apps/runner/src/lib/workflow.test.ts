@@ -8421,3 +8421,50 @@ test("the obligations sub-stage is inert when the flag is off (BOOP-319)", async
       c.stage === "obligations" && /flag off/.test(c.msg)),
   );
 });
+
+// --- walkthrough projection (BOOP-327 / fix/review-quality) --------------
+
+test("walkthroughSubStage puts the changed-file set on ctx, deleted files included", async () => {
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    selection: {
+      decisions: [
+        { path: "src/app.ts", willReview: true, reason: "included" },
+        { path: "src/removed.ts", willReview: false, reason: "deleted" },
+      ],
+    },
+  };
+  const seen: any[] = [];
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
+  await stage.run(ctx, deps as never, { generateWalkthrough: async (c: any) => { seen.push(c); return { walkthrough: "w", telemetry: null }; } } as never, state);
+  // The deleted file is IN the set: the walkthrough of a
+  // removal-shaped PR cites the files it removes.
+  assert.deepEqual(ctx.changedPaths, ["src/app.ts", "src/removed.ts"]);
+  // The generator received it through ctx, not a third argument:
+  // an override that forwards just (ctx, deps) cannot drop it.
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].changedPaths, ["src/app.ts", "src/removed.ts"]);
+});
+
+test("walkthroughSubStage falls back to the range's files when selection degraded", async () => {
+  // Selection is fail-soft: a collector error leaves it unset, and
+  // those are the runs the bare-name fix exists for. The fallback
+  // is the same set the code-graph stage derives.
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd === "git" && args.includes("--name-only")) {
+        return { stdout: "src/fallback.ts\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const ctx: any = { ...fakeCtx };
+  const state: any = { passed: [], sub: {} };
+  const seen: any[] = [];
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
+  await stage.run(ctx, deps as never, { generateWalkthrough: async (c: any) => { seen.push(c); return { walkthrough: "w", telemetry: null }; } } as never, state);
+  assert.deepEqual(ctx.changedPaths, ["src/fallback.ts"]);
+});

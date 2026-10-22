@@ -176,8 +176,12 @@ test("collectRepoShape gives ls-files room for a monorepo's file list", async ()
   }) as ExecFileLike;
   await collectRepoShape(execFile, "/work/repo");
   assert.ok(seen, "expected the ls-files call to run");
+  // The shipped value, not "larger than the default": the
+  // 2026-10-21 incident overflowed a 1.1 MB buffer on a
+  // 10,801-file repo, so the buffer must hold the tree the
+  // incident measured.
   assert.ok(
-    Number(seen?.maxBuffer) > 1024 * 1024,
-    "ls-files needs a buffer larger than Node's 1 MB default",
+    Number(seen?.maxBuffer) >= 8 << 20,
+    `ls-files must carry the shipped 8 MB buffer, saw ${seen?.maxBuffer}`,
   );
 });

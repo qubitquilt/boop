@@ -125,6 +125,13 @@ export type Ctx = {
   runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
   walkthroughTimeoutMs: number;
+  // BOOP-327: the PR's changed files, set by the walkthrough
+  // sub-stage so the reference checker can tell an abbreviated
+  // path from a hallucinated one. Riding on ctx (not a
+  // generateWalkthrough parameter) keeps the module's (ctx, deps)
+  // shape: an override that forwards just (ctx, deps) cannot
+  // silently drop it.
+  changedPaths?: readonly string[];
   // stepCap → @openrouter/agent SDK stepCountIs() bound.
   stepCap: number;
   // STE polisher controls. Forwarded from loadConfig so the workflow
@@ -479,7 +486,6 @@ export type Deps = {
   generateWalkthrough?: (
     ctx: Ctx,
     deps: Deps,
-    knownPaths?: readonly string[],
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   sleep?: (ms: number) => Promise<void>;
   // Pre-computed diff range forwarded by the caller (e.g. the
@@ -984,7 +990,6 @@ export type Overrides = {
   generateWalkthrough?: (
     ctx: Ctx,
     deps: Deps,
-    knownPaths?: readonly string[],
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   cleanupPriorReview?: (token: string, ctx: Ctx, deps: Deps) => Promise<CleanupResult>;
   postStage?: (

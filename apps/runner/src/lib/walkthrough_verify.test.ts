@@ -184,3 +184,25 @@ test("a relative repo root still resolves real files", async () => {
   assert.equal(out.walkthrough, "- `src/a.ts` changed.");
   assert.deepEqual(out.invalid, []);
 });
+
+test("a changed file the worktree no longer has still resolves", async () => {
+  // A removal-shaped PR's walkthrough cites the files it removes.
+  // The changed-file set answers "is this a changed file", not "can
+  // I read it": the file those lines cite existed in the PR, so the
+  // line is the model's analysis of a real change. Dropping it left
+  // every bullet gone and the placeholder in their place.
+  const text = [
+    "- `src/removed.ts` carried the old parser; this PR deletes it.",
+    "- `src/ghost.ts` never existed.",
+  ].join("\n");
+  const out = await verifyWalkthroughReferences(
+    text,
+    "/work/repo",
+    fakeFs([]),
+    undefined,
+    ["src/removed.ts"],
+  );
+  assert.match(out.walkthrough, /src\/removed\.ts/);
+  assert.doesNotMatch(out.walkthrough, /src\/ghost\.ts/);
+  assert.deepEqual(out.invalid, ["src/ghost.ts"]);
+});
