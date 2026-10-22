@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,18 +24,20 @@ import (
 
 // failingPendingReviewReader faults GetPendingReview so the tests can
 // drive the refuse-to-write-through guards, whose whole contract is
-// what the handler does when the presence read fails. Deletes and
-// writes still run against the real store: the seam is read-only, and
-// the guards' job is refusing to act on an unknown read, not skipping
-// the write.
+// what the handler does when the presence read fails. err is the
+// error the read returns — a generic failure and
+// ErrUnknownPendingReview take different arms in the handlers, so the
+// tests choose. Deletes and writes still run against the real store:
+// the seam is read-only, and the guards' job is refusing to act on an
+// unknown read, not skipping the write.
 type failingPendingReviewReader struct {
 	inner *store.Store
-	fail  bool
+	err   error
 }
 
 func (f *failingPendingReviewReader) GetPendingReview(ctx context.Context, owner, repo string, prNumber int) (store.PendingReview, error) {
-	if f.fail {
-		return store.PendingReview{}, errors.New("injected pending-read failure")
+	if f.err != nil {
+		return store.PendingReview{}, f.err
 	}
 	return f.inner.GetPendingReview(ctx, owner, repo, prNumber)
 }
@@ -650,7 +653,9 @@ func TestBOOP303_FailedPendingReadDoesNotWriteThroughTheRunnerSignal(t *testing.
 	}); err != nil {
 		t.Fatalf("seed pending: %v", err)
 	}
-	h.pendingReads = &failingPendingReviewReader{inner: h.store, fail: true}
+	h.pendingReads = &failingPendingReviewReader{
+		inner: h.store, err: errors.New("injected pending-read failure"),
+	}
 	rec := postTerminalStatusBody(t, h, run.ID,
 		`{"stage":"done","latest_head_sha":"`+coalesceNewSHA+`"}`)
 	if rec.Code != http.StatusNoContent {
@@ -677,30 +682,53 @@ func TestBOOP303_FailedSnapshotReadKeepsTheClearSHAScoped(t *testing.T) {
 	// pendingKnown false and the delete set SHA-scoped, so the seeded
 	// row survives either way; the assertion pins the regression that
 	// matters — a re-introduced delete-by-PR widening the clear.
-	h := coalesceHandler(t)
-	seedCoalesceTenant(t, h)
-	ctx := context.Background()
-	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
-		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
-		HeadSHA: coalesceOldSHA, BaseRef: "main", InstallationID: 12345,
-	}); err != nil {
-		t.Fatalf("seed pending: %v", err)
-	}
-	h.pendingReads = &failingPendingReviewReader{inner: h.store, fail: true}
-	w := httptest.NewRecorder()
-	h.handlePullRequest(ctx, w, "delivery-303-failed-snapshot", 12345, "acme",
-		[]byte(synchronizeBody(t, "alice")))
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
-	}
-	if n := jobsCreated(t, h); n != 1 {
-		t.Errorf("jobs = %d, want 1", n)
-	}
-	pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
-	if err != nil {
-		t.Fatalf("the unknown snapshot must not widen the clear: %v", err)
-	}
-	if pending.HeadSHA != coalesceOldSHA {
-		t.Errorf("pending head = %q, want the unknowable %q kept", pending.HeadSHA, coalesceOldSHA)
+	//
+	// The warning is what separates a generic failure from an absent
+	// row: the non-unknown arm logs "pending-head snapshot read
+	// failed", so a regression that swallowed the error instead of
+	// warning fails here, and an ErrUnknownPendingReview read must
+	// not warn at all.
+	for _, tc := range []struct {
+		name      string
+		readerErr error
+		wantWarn  bool
+	}{
+		{"a generic failure warns and stays SHA-scoped", errors.New("injected pending-read failure"), true},
+		{"an unknown-pending read is not a failure", store.ErrUnknownPendingReview, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := coalesceHandler(t)
+			seedCoalesceTenant(t, h)
+			var logBuf bytes.Buffer
+			h.logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+			ctx := context.Background()
+			if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+				TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+				HeadSHA: coalesceOldSHA, BaseRef: "main", InstallationID: 12345,
+			}); err != nil {
+				t.Fatalf("seed pending: %v", err)
+			}
+			h.pendingReads = &failingPendingReviewReader{inner: h.store, err: tc.readerErr}
+			w := httptest.NewRecorder()
+			h.handlePullRequest(ctx, w, "delivery-303-failed-snapshot", 12345, "acme",
+				[]byte(synchronizeBody(t, "alice")))
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("status = %d; body=%s", w.Code, w.Body.String())
+			}
+			if n := jobsCreated(t, h); n != 1 {
+				t.Errorf("jobs = %d, want 1", n)
+			}
+			pending, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+			if err != nil {
+				t.Fatalf("the unknown snapshot must not widen the clear: %v", err)
+			}
+			if pending.HeadSHA != coalesceOldSHA {
+				t.Errorf("pending head = %q, want the unknowable %q kept", pending.HeadSHA, coalesceOldSHA)
+			}
+			warned := strings.Contains(logBuf.String(), "coalesce: pending-head snapshot read failed")
+			if warned != tc.wantWarn {
+				t.Errorf("snapshot-failure warning = %v, want %v", warned, tc.wantWarn)
+			}
+		})
 	}
 }

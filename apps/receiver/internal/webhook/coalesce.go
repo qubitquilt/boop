@@ -47,16 +47,20 @@ import (
 )
 
 // pendingReviewRead resolves the read seam: the injected reader when
-// one is wired, otherwise the concrete store. The bool answers
-// availability in one guard — false when neither is wired — so a call
-// site needs no separate h.store nil check for the read, and a nil
-// store is never boxed behind the interface. Call sites that also
-// write pending rows keep their h.store guard for the write half.
+// one is wired, otherwise the concrete store. The bool reports
+// whether a reader is WIRED, not whether a read succeeded — the
+// caller's error handling answers that. false means neither is
+// wired, the returned reader is nil, and it must not be called. Call
+// sites that also write pending rows keep their h.store guard for
+// the write half.
 func (h *Handler) pendingReviewRead() (pendingReviewReader, bool) {
 	if h.pendingReads != nil {
 		return h.pendingReads, true
 	}
-	return h.store, h.store != nil
+	if h.store == nil {
+		return nil, false
+	}
+	return h.store, true
 }
 
 // hasActiveReviewForPR reports whether any non-terminal review Job for
@@ -112,7 +116,7 @@ func (h *Handler) handleSynchronize(
 	var pendingBefore store.PendingReview
 	pendingKnown := false
 	if h.ghClient != nil {
-		if read, ok := h.pendingReviewRead(); ok {
+		if read, available := h.pendingReviewRead(); available {
 			p, err := read.GetPendingReview(ctx, pr.Owner, pr.Repo, pr.Number)
 			switch {
 			case err == nil && p.HeadSHA != "":
