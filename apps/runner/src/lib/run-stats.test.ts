@@ -60,10 +60,23 @@ test("collectDiffShape sums numstat and skips binary rows", async () => {
   assert.equal(draft.diffDeletions, 3);
 });
 
+test("collectDiffShape reports a measured empty diff as zeros", async () => {
+  // A successful read over a range that touches nothing is a fact.
+  // It must be told apart from the failed read below, so the numbers
+  // are present and zero — not absent.
+  const execFile = execScript({ "git diff --numstat main...HEAD": "" });
+  const draft = await collectDiffShape(execFile, "/work/repo", "main...HEAD");
+  assert.equal(draft.diffFiles, 0);
+  assert.equal(draft.diffInsertions, 0);
+  assert.equal(draft.diffDeletions, 0);
+  assert.equal(draft.measuredRange, "main...HEAD");
+});
+
 test("collectDiffShape leaves fields unset when the range fails", async () => {
   const execFile = execScript({});
   const draft = await collectDiffShape(execFile, "/work/repo", "main...HEAD");
   assert.equal(draft.diffFiles, undefined);
+  assert.equal(draft.measuredRange, undefined);
 });
 
 test("buildRunStatsBody maps fields and omits graph counts when disabled", () => {

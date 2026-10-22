@@ -405,7 +405,7 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   // BOOP-358: the scope's range is the one the review walks, so the
   // prompt quotes it rather than deriving a range of its own.
-  const diffRange = scopeRange(ctx) || `${baseRef}...${ctx.prHeadSha}`;
+  const diffRange = scopeRange(ctx) ?? "(unavailable)";
   const diffHint = reviewDeltaHint(ctx, isReReview, baseRef);
   const reviewDeltaBlock = renderReviewDeltaBlock(ctx);
 

@@ -75,7 +75,14 @@ test("buildSummaryArtifact degrades when the files-touched read fails", async ()
     }) as never,
   });
   const su = await buildSummaryArtifact({} as never, makeCtx(), deps);
-  assert.deepEqual(su.files_touched, []);
+  // A scope that could not be resolved leaves the field ABSENT. An
+  // empty list would claim the PR changed nothing, which is a
+  // different fact and the next review would inherit it as true.
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(su, "files_touched"),
+    false,
+    "an unresolved scope must not persist an empty files_touched",
+  );
   assert.equal(su.verdict, "");
   assert.deepEqual(su.lenses, { run: [], failed: [], skipped: [] });
 });
@@ -88,8 +95,23 @@ test("buildSummaryArtifact skips the git read without a diff range", async () =>
       return { stdout: "", stderr: "" };
     }) as never,
   });
-  await buildSummaryArtifact({} as never, makeCtx({ diffRange: undefined }), deps);
+  const su = await buildSummaryArtifact(
+    {} as never,
+    makeCtx({ diffRange: undefined }),
+    deps,
+  );
   assert.equal(calls.length, 0, "no subprocess without a diff range");
+  assert.equal(su.files_touched, undefined);
+});
+
+test("buildSummaryArtifact persists an empty list for a measured empty diff", async () => {
+  // A PR that changes nothing is a measured fact, told apart from the
+  // unresolved scope above by the [] it persists.
+  const deps = makeDeps({
+    execFile: (async () => ({ stdout: "", stderr: "" })) as never,
+  });
+  const su = await buildSummaryArtifact({} as never, makeCtx(), deps);
+  assert.deepEqual(su.files_touched, []);
 });
 // --- BOOP-373: the degraded budget reaches the summary --------------------
 

@@ -90,7 +90,7 @@ import {
 import { collectPreflight, formatPreflight } from "./status.ts";
 import { previewExitCode, renderPreviewTable } from "../src/lib/selection.ts";
 import { runSelection } from "../src/lib/selection_collect.ts";
-import { resolveDiffScope } from "../src/lib/diff_scope.ts";
+import { fileListDescribesHead, resolveDiffScope } from "../src/lib/diff_scope.ts";
 import {
   inspectPreviousRun,
   applyResume,
@@ -497,27 +497,26 @@ async function main() {
         execFile,
         repoDir,
         // The PR's changed-file list, read the way the production run
-        // reads it. The list describes the PR's CURRENT head, so a
-        // head that moved past the clone's makes the comparison
-        // meaningless — the list is skipped rather than believed.
-        listPrFiles: async (c) => {
+        // reads it. The freshness rule is diff_scope's own, so the
+        // preview and the production refusal cannot drift.
+        listPrFiles: async (ctx) => {
           const { stdout: head } = await execFile(
             "gh",
             [
               "api",
-              `repos/${c.prOwner}/${c.prRepo}/pulls/${c.prNumber}`,
+              `repos/${ctx.prOwner}/${ctx.prRepo}/pulls/${ctx.prNumber}`,
               "--jq",
               ".head.sha",
             ],
             { maxBuffer: 1 << 20 },
           );
-          if (head.trim() !== c.prHeadSha) return null;
+          if (!fileListDescribesHead(ctx, head.trim())) return null;
           const { stdout } = await execFile(
             "gh",
             [
               "api",
               "--paginate",
-              `repos/${c.prOwner}/${c.prRepo}/pulls/${c.prNumber}/files`,
+              `repos/${ctx.prOwner}/${ctx.prRepo}/pulls/${ctx.prNumber}/files`,
               "--jq",
               ".[].filename",
             ],

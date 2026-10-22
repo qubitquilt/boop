@@ -70,7 +70,7 @@ const WALKTHROUGH_TIMEOUT_MS_NO_TOOLS = 60_000;
 
 export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
   const { paths } = ctx;
-  const range = scopeRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const range = scopeRange(ctx) ?? "(unavailable)";
   const toolsOn = toolsAvailable(ctx, deps);
   // BOOP-PR-META: the grounding narrative (when present) orients
   // the walkthrough call so it refines the established analysis

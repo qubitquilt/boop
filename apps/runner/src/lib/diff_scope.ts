@@ -369,6 +369,23 @@ async function readPrFileList(
 }
 
 /**
+ * fileListDescribesHead reports whether a PR file list read now still
+ * describes this clone's head.
+ *
+ * The rule has one owner because two readers ask it: the production
+ * Octokit path here and the local `gh` preview path in
+ * `scripts/review.ts`. A head that cannot be read at all is not a
+ * moved head — the list is trusted, and the cross-check proceeds.
+ */
+export function fileListDescribesHead(
+  ctx: Pick<Ctx, "prHeadSha">,
+  headSha: unknown,
+): boolean {
+  if (typeof headSha !== "string" || headSha === "") return true;
+  return headSha === ctx.prHeadSha;
+}
+
+/**
  * readApiChangedFiles returns the PR's file list, or null when the
  * list cannot be trusted as a description of THIS clone's head.
  */
@@ -389,8 +406,7 @@ async function readApiChangedFiles(
       repo: ctx.prRepo,
       pull_number: pullNumber,
     });
-    const headSha = data?.head?.sha;
-    if (typeof headSha === "string" && headSha && headSha !== ctx.prHeadSha) {
+    if (!fileListDescribesHead(ctx, data?.head?.sha)) {
       return null;
     }
   }

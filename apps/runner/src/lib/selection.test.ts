@@ -243,9 +243,16 @@ test("collectSelectionInputs keeps the scope's files when the metadata read fail
   const scope = scopeOf("base...head", ["src/app.ts"]);
   const { range, inputs } = await collectSelectionInputs(execFile, "/repo", scope);
   assert.equal(range, "base...head");
-  assert.deepEqual(inputs, [
-    { path: "src/app.ts", added: 0, deleted: 0, binary: false, status: "M" },
-  ]);
+  // Unknown, not zero: a failed read must not stamp a confident size
+  // or status on every file in scope.
+  assert.deepEqual(inputs, [{ path: "src/app.ts" }]);
+  const [decision] = selectFiles(inputs, NO_RULES);
+  assert.equal(decision!.willReview, true, "an unknown file is still reviewed");
+  assert.equal(
+    decision!.changedLines,
+    undefined,
+    "an unknown size must not reach the planner as a measured zero",
+  );
 });
 
 test("a changed file with no numstat entry is logged and stays in scope", async () => {

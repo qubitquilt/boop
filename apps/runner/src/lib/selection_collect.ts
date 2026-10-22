@@ -85,12 +85,16 @@ export async function collectSelectionInputs(
 
   const inputs: SelectionInput[] = scope.changedFiles.map((path) => {
     const sizes = numstatByPath.get(path);
+    const status = statusByPath.get(path);
     return {
       path,
-      added: sizes?.added ?? 0,
-      deleted: sizes?.deleted ?? 0,
-      binary: sizes?.binary ?? false,
-      status: statusByPath.get(path) ?? "M",
+      // A missing entry means "not measured", not zero. Leaving the
+      // fields unset keeps that fact all the way to the selector and
+      // the chunk planner; a zero would read as a measured empty file.
+      ...(sizes
+        ? { added: sizes.added, deleted: sizes.deleted, binary: sizes.binary }
+        : {}),
+      ...(status ? { status } : {}),
     };
   });
 

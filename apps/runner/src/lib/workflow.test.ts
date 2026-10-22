@@ -231,6 +231,10 @@ test("the code-graph stage reads the scope's file set, not a range of its own (B
   // reads. Deriving a range here would put the graph and the
   // co-change mining over `base...head` while the review reads the
   // delta — the exact disagreement this PR closes.
+  //
+  // No ctx.scope is planted: memoizing it here would skip the
+  // resolver and leave the no-scope resume path — the one this test
+  // names — untested.
   const calls: string[][] = [];
   const deps = codeGraphDeps({ symbols: {}, changed: "src/from-git.ts\n" });
   const inner = deps.execFile;
@@ -242,24 +246,27 @@ test("the code-graph stage reads the scope's file set, not a range of its own (B
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
     featureFlags: { code_graph: true },
-    scope: {
-      range: `main...${fakeCtx.prHeadSha}`,
-      changedFiles: ["src/scoped.ts"],
-      crossChecked: false,
-    },
   };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
   await stage.run(ctx, deps as never, {} as never, {});
+  // The stage's own fallback: a pod with no scope resolves one, and
+  // that answer is the only file set it works about.
+  assert.ok(ctx.scope, "a scope-less pod must resolve the run's scope");
+  assert.deepEqual(ctx.scope.changedFiles, ["src/from-git.ts"]);
   const affected = calls.find((c) => c[0] !== "git" && c.includes("affected"));
   assert.ok(affected, "the affected-test query must run");
   assert.ok(
-    affected.includes("src/scoped.ts"),
-    "the query must carry the scope's files",
+    affected.includes("src/from-git.ts"),
+    "the query must carry the resolved scope's files",
   );
-  assert.ok(
-    !affected.includes("src/from-git.ts"),
-    "the stage must not re-derive the file set from a range of its own",
+  // One diff name-only read, by the scope resolver: a stage that
+  // derived a range of its own would read the file list a second
+  // time. (The co-change miner reads history with `git log
+  // --name-only`; that is not a second diff read.)
+  const listReads = calls.filter(
+    (c) => c.includes("diff") && c.includes("--name-only"),
   );
+  assert.equal(listReads.length, 1, "the file list is read once, by the scope");
 });
 
 test("the risk-areas stage reads the scope's range, not a range of its own (BOOP-358)", async () => {

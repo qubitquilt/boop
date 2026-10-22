@@ -158,14 +158,13 @@ export async function collectDiffShape(
       if (Number.isFinite(adds)) insertions += adds;
       if (Number.isFinite(dels)) deletions += dels;
     }
-    if (files > 0) {
-      draft.diffFiles = files;
-      draft.diffInsertions = insertions;
-      draft.diffDeletions = deletions;
-    }
-    // The read worked. The range it measured is recorded even when it
-    // touched no files: an empty delta is a fact, and the numbers
-    // that follow must describe it.
+    // The read worked, so the numbers are reported even when the range
+    // touched no files: an empty delta is a measured zero, not a
+    // missing measurement. This is the rule's one home — every caller
+    // that merges this draft inherits it.
+    draft.diffFiles = files;
+    draft.diffInsertions = insertions;
+    draft.diffDeletions = deletions;
     draft.measuredRange = range;
   } catch (err) {
     counters.errlog?.("run-stats", "numstat failed", { err: String(err instanceof Error ? err.message : err) });

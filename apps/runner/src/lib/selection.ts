@@ -64,14 +64,21 @@ export type SelectionReason =
 
 export type SelectionInput = {
   path: string;
-  /** Added lines from `git diff --numstat`; 0 when binary. */
-  added: number;
+  /**
+   * Added lines from `git diff --numstat`; 0 when binary. Absent when
+   * the metadata read failed and the size is genuinely unknown — an
+   * unknown size must not read as a measured zero.
+   */
+  added?: number;
   /** Deleted lines from `git diff --numstat`; 0 when binary. */
-  deleted: number;
+  deleted?: number;
   /** `git diff --numstat` reports `-\t-\t<path>` for a binary change. */
-  binary: boolean;
-  /** `git diff --name-status` letter: A, M, D, ... */
-  status: string;
+  binary?: boolean;
+  /**
+   * `git diff --name-status` letter: A, M, D, ... Absent when the
+   * status read failed: unknown is not "M", and it is not "D".
+   */
+  status?: string;
 };
 
 export type FileDecision = {
@@ -248,7 +255,8 @@ export function selectFiles(
   const decisions = inputs.map((input): Omit<FileDecision, "changedLines"> => {
     const p = input.path;
     // 1. Binary — cheapest and most certain; a binary diff is unusable.
-    if (input.binary) {
+    //    An unknown binary flag is not binary: the file is reviewed.
+    if (input.binary === true) {
       return { path: p, willReview: false, reason: "binary" };
     }
     // 2. Secret — before the include bypass so secrets are never
@@ -288,8 +296,13 @@ export function selectFiles(
       return { path: p, willReview: false, reason: "deleted" };
     }
     // Too large: the per-file diff (added + deleted lines) exceeds the
-    // configured ceiling.
-    if (input.added + input.deleted > maxLines) {
+    // configured ceiling. Only a measured size can fail this gate: an
+    // unknown size must not read as a confident zero NOR as too large.
+    if (
+      input.added !== undefined &&
+      input.deleted !== undefined &&
+      input.added + input.deleted > maxLines
+    ) {
       return { path: p, willReview: false, reason: "too_large" };
     }
     return { path: p, willReview: true, reason: "review" };
@@ -299,9 +312,16 @@ export function selectFiles(
   // gates above do not care about it; the chunk planner does.
   return decisions.map((decision, i) => {
     const input = inputs[i];
-    const added = input && Number.isFinite(input.added) ? Math.max(0, input.added) : 0;
-    const deleted = input && Number.isFinite(input.deleted) ? Math.max(0, input.deleted) : 0;
-    return { ...decision, changedLines: added + deleted };
+    const measured =
+      input !== undefined &&
+      Number.isFinite(input.added) &&
+      Number.isFinite(input.deleted);
+    // An unmeasured file has no size. Stamping it 0 would let the
+    // planner pack it with others; a decision with no number makes
+    // the planner review it on its own.
+    return measured
+      ? { ...decision, changedLines: Math.max(0, input.added!) + Math.max(0, input.deleted!) }
+      : decision;
   });
 }
 

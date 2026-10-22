@@ -2508,18 +2508,11 @@ async function scopeSubStage(
       state.runStatsDraft = { ...draft, ...shape };
       return;
     }
-    state.runStatsDraft = {
-      ...draft,
-      ...shape,
-      // A measurement that succeeded replaces the previous numbers even
-      // when the range touches no files: an empty delta is a fact, not
-      // a missing measurement, and the chunk budget must budget for
-      // the delta the review reads rather than the whole PR.
-      diffFiles: shape.diffFiles ?? 0,
-      diffInsertions: shape.diffInsertions ?? 0,
-      diffDeletions: shape.diffDeletions ?? 0,
-      measuredRange: scope.range,
-    };
+    // A successful measurement replaces the previous numbers, empty
+    // delta included. `collectDiffShape` owns that rule: it reports
+    // zeros for a measured empty diff and leaves the fields unset for
+    // a failed read, and this merge preserves the distinction.
+    state.runStatsDraft = { ...draft, ...shape };
   }
 }
 
@@ -4875,7 +4868,7 @@ async function anchorReviewInlines(
     });
     return { review: { ...review, inlineComments: rest }, unanchored };
   }
-  const range = scopeRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const range = scopeRange(ctx);
   const diffs =
     (await fetchDiffForAnchoring(deps.execFile, repoDir, range, { log: deps.log })) ||
     [];

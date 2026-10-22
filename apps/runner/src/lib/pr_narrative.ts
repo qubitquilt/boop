@@ -198,7 +198,9 @@ export function buildAuthorPrompt(ctx: Ctx, deps: Deps): string {
   const dc = diffContextCache.get(ctx);
   const files = dc?.files ?? [];
   const shortstat = dc?.shortstat ?? "";
-  const range = dc?.range ?? scopeRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  // scopeRange already falls back to reviewRange; a missing range is
+  // said plainly rather than rendered as a literal `undefined...`.
+  const range = dc?.range ?? scopeRange(ctx) ?? "(unavailable)";
   const title = (ctx.prTitle || "").trim() || "(no title)";
   const body = (ctx.prBody || "").trim() || "(no PR description)";
   // One marker pair for the title and the description, chosen
@@ -277,7 +279,9 @@ export function buildAmendPrompt(
   const dc = diffContextCache.get(ctx);
   const files = dc?.files ?? [];
   const shortstat = dc?.shortstat ?? "";
-  const range = dc?.range ?? scopeRange(ctx) ?? `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  // scopeRange already falls back to reviewRange; a missing range is
+  // said plainly rather than rendered as a literal `undefined...`.
+  const range = dc?.range ?? scopeRange(ctx) ?? "(unavailable)";
   const prevSha = ctx.previousHeadSha || prior.authoredAgainstSha;
   const title = (ctx.prTitle || "").trim() || "(no title)";
   // One marker pair for the title and the established narrative,

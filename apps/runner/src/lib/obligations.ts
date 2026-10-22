@@ -21,7 +21,7 @@
 // TYPE, so a caller cannot consume a verdict without it.
 
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
-import { reviewRange } from "./security.ts";
+import { scopeRange } from "./diff_scope.ts";
 import { safeJsonParse } from "./json_shape.ts";
 import { createReadCoverage, hasOpenedPath } from "./reading_coverage.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
@@ -92,7 +92,7 @@ export type ObligationVerdict =
     };
 
 export function buildObligationScanPrompt(ctx: Ctx, deps: Deps): string {
-  const range = ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const range = scopeRange(ctx) ?? "(unavailable)";
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir || "/work/repo";
   return [
     "# Task",

@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  fileListDescribesHead,
   resolveDiffScope,
   scopeForRun,
   scopeRange,
@@ -236,6 +237,17 @@ test("a PR whose head moved under the clone skips the cross-check", async () => 
   );
   assert.equal(scope.crossChecked, false);
   assert.deepEqual(scope.changedFiles, ["src/app.ts"]);
+});
+
+test("the head-freshness rule is one answer for both file-list readers", () => {
+  // The production Octokit path and the local `gh` preview read the
+  // same list. A moved head makes it answer a different question; an
+  // unreadable head leaves the check to the call that follows.
+  const ctx = makeCtx();
+  assert.equal(fileListDescribesHead(ctx, HEAD), true);
+  assert.equal(fileListDescribesHead(ctx, "ffffffffffffffffffffffffffffffffffffffff"), false);
+  assert.equal(fileListDescribesHead(ctx, undefined), true);
+  assert.equal(fileListDescribesHead(ctx, ""), true);
 });
 
 test("a truncated API file list skips the cross-check", async () => {
