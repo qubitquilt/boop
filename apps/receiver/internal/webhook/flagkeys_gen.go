@@ -20,4 +20,5 @@ var runnerFeatureFlagKeys = []string{
 	"review_depth",
 	"rules",
 	"verification",
+	"obligations",
 }

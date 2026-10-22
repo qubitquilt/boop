@@ -61,14 +61,14 @@ before it lets the stage run. The precondition is a closed vocabulary,
 so the contract test can check the gate against it instead of against
 prose:
 
-| Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                                 |
-| ---------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, dispatch, gather, kill-filter, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
-| `openrouter-key` | `state.openrouterApiKey`                           | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                                    |
-| `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                                  |
-| `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                                    |
-| `review-summary` | `state.review` and `state.review.summary`          | summary, inlines, cleanup                                                                                                                                                                                                                                                                              |
-| `ste-drift`      | `state.review` and a numeric `state.steDriftCount` | ste-lint-polisher                                                                                                                                                                                                                                                                                      |
+| Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                                              |
+| ---------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, dispatch, gather, obligations, kill-filter, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
+| `openrouter-key` | `state.openrouterApiKey`                           | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                                                 |
+| `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                                               |
+| `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                                                 |
+| `review-summary` | `state.review` and `state.review.summary`          | summary, inlines, cleanup                                                                                                                                                                                                                                                                                           |
+| `ste-drift`      | `state.review` and a numeric `state.steDriftCount` | ste-lint-polisher                                                                                                                                                                                                                                                                                                   |
 
 The contract test exercises every gate twice: once against a state that
 violates the precondition, where the gate must answer `ok: false`, and
@@ -438,6 +438,12 @@ apart. Edit both in the same commit.
       "precondition": "always",
       "criterion": "No pre-condition. The stage de-duplicates the findings in place.",
       "failureMode": "closed"
+    },
+    {
+      "id": "obligations",
+      "precondition": "always",
+      "criterion": "No pre-condition. The stage is a no-op unless the obligations flag is on; a failed scan leaves the review exactly as it was.",
+      "failureMode": "forward"
     },
     {
       "id": "kill-filter",

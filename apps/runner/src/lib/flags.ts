@@ -126,6 +126,12 @@ export const FLAG_RULES = "rules";
 // Flag off → the spec is unchanged, no script runs, and the expert
 // prompt is byte-identical to a pre-BOOP-320 run.
 export const FLAG_VERIFICATION = "verification";
+// BOOP-319: the obligations pass. Flag on → the runner enumerates
+// the change's cross-location reliance triples and checks each one
+// with a verifier that reads both ends; a violated obligation
+// becomes a finding. Flag off → the sub-stage logs one skip line
+// and the pipeline is byte-identical to pre-BOOP-319 runs.
+export const FLAG_OBLIGATIONS = "obligations";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
@@ -141,4 +147,5 @@ export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_REVIEW_DEPTH,
   FLAG_RULES,
   FLAG_VERIFICATION,
+  FLAG_OBLIGATIONS,
 ];
