@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -229,72 +230,41 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		h.logger.Warn("reconcile list jobs", "err", err)
 		return
 	}
+	// BOOP-303: the PRs with a review still in flight, computed from
+	// the same List this pass already holds (one extra API call per
+	// terminal Job per tick would buy one bit). A stale terminal Job
+	// must not dispatch the pending head while a newer review for the
+	// same PR is running: the newer run's own terminal transition owns
+	// that dispatch, and on a path without the per-repo Lease the
+	// duplicate follow-up would really start. Jobs without the
+	// owner/repo annotations cannot name their PR and stay out of the
+	// set; the in-dispatch job-slot check still covers those.
+	activePRs := make(map[string]bool, len(jobs.Items))
+	for i := range jobs.Items {
+		j := &jobs.Items[i]
+		if jobIsTerminal(j) {
+			continue
+		}
+		if key, ok := reviewPRKey(j); ok {
+			activePRs[key] = true
+		}
+	}
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
 		if !jobIsTerminal(job) {
 			continue
 		}
 		name := job.Name
-		fc, err := h.classifyJobExit(ctx, name)
-		if err != nil {
-			h.logger.Warn("reconcile classify", "job", name, "err", err)
+		// exitClassified, not "every write landed": a failed
+		// failure-class write (the pruned-run race) still proceeds.
+		exitClassified := h.reconcileJobFailureClass(ctx, name)
+		if !exitClassified {
 			continue
 		}
-		if err := h.store.SetRunFailureClass(ctx, name, fc); err != nil {
-			// sql.ErrNoRows = the run was pruned (retention
-			// race). Not a reconciler error, just nothing
-			// to do. We log at Debug so the noise floor
-			// stays low.
-			h.logger.Debug("reconcile set failure class", "job", name, "err", err)
-		}
-		// QUB-114: also reconcile the run's terminal status.
-		// Previously this loop only wrote failure_class,
-		// which left status="running" forever on any run
-		// whose runner never called /api/runs/{id}/status
-		// (a container_error / OOMKilled job where the
-		// process died before reaching the
-		// post-summary status post). The dashboard's
-		// live view showed these as in-progress until
-		// the 365-day retention tick pruned them.
-		// UpdateRunStatusIfRunning is a no-op when the
-		// runner already finalised the row, so a healthy
-		// run that finished via the normal
-		// stage → done transition is never overwritten.
-		status, errMsg, endedAt := deriveTerminalState(job)
-		if status == "" {
+		if !h.reconcileJobRunStatus(ctx, job, name) {
 			continue
 		}
-		written, err := h.store.UpdateRunStatusIfRunning(ctx, name, status, endedAt, nil, errMsg)
-		if err != nil {
-			h.logger.Debug("reconcile set status", "job", name, "err", err)
-			continue
-		}
-		if written {
-			h.logger.Info("reconciled orphaned run", "job", name, "status", status)
-		}
-
-		// BOOP-29: write the tracked PR's final review
-		// status. The PR was marked in_flight with this Job
-		// name as last_review_run_id; the terminal condition
-		// completes it. A no-op result (0 rows) is the
-		// normal answer for runs that never anchored a
-		// tracked PR and for PRs whose last_review_run_id a
-		// newer review has already re-pointed — the stale
-		// completion must not overwrite the newer state.
-		switch status {
-		case store.StatusSucceeded:
-			if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
-				h.logger.Debug("reconcile pr review status", "job", name, "err", err)
-			} else if n > 0 {
-				h.logger.Debug("reconcile pr reviewed", "job", name, "rows", n)
-			}
-		case store.StatusFailed:
-			if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
-				h.logger.Debug("reconcile pr review status", "job", name, "err", err)
-			} else if n > 0 {
-				h.logger.Debug("reconcile pr failed", "job", name, "rows", n)
-			}
-		}
+		h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
 
 		// BOOP-16: release the per-repo Lease. The
 		// holderIdentity is the Job name (set by
@@ -323,6 +293,100 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			h.releaseLeaseForJob(ctx, name, job)
 		}
 	}
+}
+
+// reconcileJobFailureClass writes the pod's K8s exit reason into the
+// run row (QUB-108). A pruned run row (retention race) is the normal
+// answer for old Jobs and logs at Debug, not Warn. The bool answers
+// "was the exit classified", NOT "did every write land": a failed
+// SetRunFailureClass still returns true and the Job's remaining
+// concerns run. Only a classify failure returns false and skips them
+// — the opposite of reconcileJobRunStatus, whose bool does cover its
+// write.
+func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) bool {
+	fc, err := h.classifyJobExit(ctx, name)
+	if err != nil {
+		h.logger.Warn("reconcile classify", "job", name, "err", err)
+		return false
+	}
+	if err := h.store.SetRunFailureClass(ctx, name, fc); err != nil {
+		// sql.ErrNoRows = the run was pruned (retention
+		// race). Not a reconciler error, just nothing
+		// to do. We log at Debug so the noise floor
+		// stays low.
+		h.logger.Debug("reconcile set failure class", "job", name, "err", err)
+	}
+	return true
+}
+
+// reconcileJobRunStatus backfills the run's terminal status
+// (QUB-114) and completes the tracked PR's review status (BOOP-29).
+//
+// QUB-114: previously this loop only wrote failure_class, which left
+// status="running" forever on any run whose runner never called
+// /api/runs/{id}/status (a container_error / OOMKilled job where the
+// process died before reaching the post-summary status post). The
+// dashboard's live view showed these as in-progress until the 365-day
+// retention tick pruned them. UpdateRunStatusIfRunning is a no-op when
+// the runner already finalised the row, so a healthy run that finished
+// via the normal stage → done transition is never overwritten.
+//
+// BOOP-29: the PR was marked in_flight with this Job name as
+// last_review_run_id; the terminal condition completes it. A no-op
+// result (0 rows) is the normal answer for runs that never anchored a
+// tracked PR and for PRs whose last_review_run_id a newer review has
+// already re-pointed — the stale completion must not overwrite the
+// newer state.
+//
+// Returning false skips the Job's remaining concerns: the terminal
+// state is not derivable, or the status write failed.
+func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, name string) bool {
+	status, errMsg, endedAt := deriveTerminalState(job)
+	if status == "" {
+		return false
+	}
+	written, err := h.store.UpdateRunStatusIfRunning(ctx, name, status, endedAt, nil, errMsg)
+	if err != nil {
+		h.logger.Debug("reconcile set status", "job", name, "err", err)
+		return false
+	}
+	if written {
+		h.logger.Info("reconciled orphaned run", "job", name, "status", status)
+	}
+	switch status {
+	case store.StatusSucceeded:
+		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
+			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
+		} else if n > 0 {
+			h.logger.Debug("reconcile pr reviewed", "job", name, "rows", n)
+		}
+	case store.StatusFailed:
+		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
+			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
+		} else if n > 0 {
+			h.logger.Debug("reconcile pr failed", "job", name, "rows", n)
+		}
+	}
+	return true
+}
+
+// dispatchPendingHeadIfIdle is the BOOP-303 post-exit re-dispatch. A
+// push that landed while this Job ran is recorded in
+// pr_pending_reviews; the terminal transition is where it becomes
+// exactly one follow-up. The deferral precondition is computed across
+// the whole Job list this pass already holds: while a newer review for
+// the PR is still in flight, that run's own terminal transition owns
+// the dispatch and the pending row survives until then — on a path
+// without the per-repo Lease the duplicate follow-up would really
+// start. The call is idempotent (job-slot check + head-guarded delete)
+// and runs on every tick, so a dispatch that lost the Lease to the
+// still-exiting pod retries here.
+func (h *Handler) dispatchPendingHeadIfIdle(ctx context.Context, job *batchv1.Job, activePRs map[string]bool) {
+	if key, ok := reviewPRKey(job); ok && activePRs[key] {
+		h.logger.Debug("reconcile: newer review in flight; deferring the pending dispatch", "job", job.Name)
+		return
+	}
+	h.dispatchPendingReview(ctx, job.Name)
 }
 
 // releaseLeaseForJob releases the BOOP-16 Lease for a
@@ -452,6 +516,30 @@ func deriveTerminalState(job *batchv1.Job) (store.RunStatus, string, *time.Time)
 		status = store.StatusSucceeded
 	}
 	return status, errMsg, endedAt
+}
+
+// reviewPRKey names the PR a review Job belongs to, derived from the
+// Job itself: the boop/owner and boop/repo annotations plus the
+// pr-number label, folded into the job-name prefix. This is NOT the
+// same match hasActiveReviewForPR performs — that one selects on
+// app=boop,pr-number and prefixes with caller-known coordinates, so it
+// never reads these annotations. A Job carrying pr-number but no
+// annotations is therefore in flight to hasActiveReviewForPR and
+// absent from a deferral set built on reviewPRKey; the in-dispatch
+// job-slot check still covers such Jobs. Jobs that carry neither (the
+// retro Job deliberately does not; onboarding-era Jobs may predate
+// them) report not-ok here.
+func reviewPRKey(job *batchv1.Job) (string, bool) {
+	owner, repo := job.Annotations["boop/owner"], job.Annotations["boop/repo"]
+	number := job.Labels["pr-number"]
+	if owner == "" || repo == "" || number == "" {
+		return "", false
+	}
+	n, err := strconv.Atoi(number)
+	if err != nil || n <= 0 {
+		return "", false
+	}
+	return store.BuildJobName(owner, repo, n, ""), true
 }
 
 // jobIsTerminal reports whether the Job is in a state

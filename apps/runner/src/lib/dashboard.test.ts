@@ -71,6 +71,47 @@ test("postStatus POSTs to /api/runs/:id/status with the right headers", async ()
   assert.equal(sent[0].init.body, JSON.stringify({ stage: "done" }));
 });
 
+test("postStatus carries latest_head_sha only when the head moved (BOOP-303)", async () => {
+  sent.length = 0;
+  await postStatus("done", makeCtx(), { log: () => {}, fetchImpl: makeFetchOK() }, undefined, "bbbbbbb");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0].init.body), {
+    stage: "done",
+    latest_head_sha: "bbbbbbb",
+  });
+});
+
+test("postStatus omits latest_head_sha when it equals the checked-out head", async () => {
+  sent.length = 0;
+  await postStatus("done", makeCtx(), { log: () => {}, fetchImpl: makeFetchOK() }, undefined, "aaaaaaa");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0].init.body), { stage: "done" });
+});
+
+test("the receiver decodes the status head field this module sends (BOOP-303)", async () => {
+  // The wire key is pinned on neither side by its own suite: the
+  // sender asserts its own payload and the receiver's tests
+  // hand-build the field, so a rename on either side passed both
+  // suites and recordPendingHead became a silent no-op. Read both
+  // sources and tie them together, the way the prior-findings
+  // never-suppress mirror test does.
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const path = await import("node:path");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const go = readFileSync(
+    path.join(here, "../../../../apps/receiver/internal/webhook/runs_post.go"),
+    "utf8",
+  );
+  const tag = go.match(/LatestHeadSHA\s+string\s+`json:"([a-z_]+)/);
+  assert.ok(tag, "could not find the receiver's latest-head json tag");
+  const sender = readFileSync(path.join(here, "dashboard.ts"), "utf8");
+  assert.ok(
+    sender.includes(`payload.${tag[1]} = latestHeadSha`),
+    `dashboard.ts must assign \`${tag[1]}\` exactly as the receiver's statusRequest decodes it`,
+  );
+});
+
 test("postTelemetry POSTs the full telemetry payload", async () => {
   sent.length = 0;
   const telem = {

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 45
+const currentSchemaVersion = 47
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1114,6 +1114,33 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 45
 
+	}
+	// v46 (BOOP-303) adds pr_pending_reviews: the coalesced mid-run
+	// push. A synchronize that arrives while a review Job is active
+	// records the newest head SHA here instead of starting a second
+	// Job; the terminal path consumes it once, after the in-flight
+	// run exits. One row per PR, so a burst of pushes collapses to
+	// the last SHA. See the v46 block below.
+	if v < 46 {
+		if err := applyBlock(ctx, db, 46, "migrateV46", migrateV46); err != nil {
+			return fmt.Errorf("migration 46: %w", err)
+		}
+		v = 46
+	}
+	// v47 (BOOP-318) adds the addressed-detection counters to
+	// pr_findings. A re-review that classifies a finding as fixed bumps
+	// addressed_count; still-open bumps ignored_count. The aggregate is per
+	// (tenant, lens): a type the team repeatedly leaves unaddressed is
+	// deprioritized in later reviews, unless hard_category marks it as
+	// security / crash / data-loss. Existing rows start at zero; the
+	// migration backfills hard_category for rows the current predicate
+	// already recognizes, and the next classifications fill the counters.
+	// See the v47 block below.
+	if v < 47 {
+		if err := applyBlock(ctx, db, 47, "migrateV47", migrateV47); err != nil {
+			return fmt.Errorf("migration 47: %w", err)
+		}
+		v = 47
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2985,4 +3012,95 @@ func migrateV45(ctx context.Context, tx *sql.Tx) error {
 	m.exec(`ALTER TABLE lens_telemetry DROP CONSTRAINT IF EXISTS lens_telemetry_run_id_lens_stage_key`)
 	m.exec(`ALTER TABLE lens_telemetry ADD CONSTRAINT lens_telemetry_run_id_lens_stage_key UNIQUE(run_id, lens, stage)`)
 	return m.migrationError()
+}
+
+
+// migrateV46 (BOOP-303) adds pr_pending_reviews: the coalesced
+// mid-run push. The receiver records the NEWEST head SHA for a PR
+// while a review Job is still active, then dispatches exactly one
+// follow-up after that Job exits. The PK is (owner, repo, pr_number)
+// rather than the Job name because a burst of pushes is one pending
+// review, not a queue. tenant_id is provenance for the follow-up
+// submit; installation_id is needed to mint the Job env without a
+// second webhook delivery.
+func migrateV46(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v46")
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_pending_reviews (
+		tenant_id       TEXT NOT NULL DEFAULT '',
+		owner           TEXT NOT NULL,
+		repo            TEXT NOT NULL,
+		pr_number       BIGINT NOT NULL,
+		head_sha        TEXT NOT NULL,
+		base_ref        TEXT NOT NULL,
+		installation_id BIGINT NOT NULL,
+		requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (owner, repo, pr_number)
+	)`)
+	return m.migrationError()
+}
+
+// hardFindingTextSQL is the SQL mirror of hardFindingText
+// (addressed_detection.go): the same alternatives, wrapped in Postgres
+// word boundaries (\y), so a backfilled legacy row is classified
+// exactly the way the Go predicate classifies a new one. It carries
+// the text pattern only — the full gate is hardCategoryBackfillSQL
+// below, severity and lens arms included.
+//
+// Evolution policy, decided on review #2 of PR #683: while v47 is
+// unlanded, the two spellings move together —
+// TestBOOP318_HardCategoryBackfillMatchesTheGoPredicate fails on any
+// drift, and an edit here rides the same commit as the Go edit. Once
+// v47 has landed this const is frozen like the rest of the migration:
+// a later hardFindingText change does NOT edit it. The next predicate
+// change adds a migration that re-classifies rows under the current
+// predicate, built on a new const pairing, and moves this test's pin
+// to that pairing. The mirror test failing after a landed predicate
+// change is the signal to write that migration — not a reason to edit
+// a landed migration or to drop the pin.
+const hardFindingTextSQL = `\y(security|vulnerab\w*|injection|xss|csrf|ssrf|secret|credential|memory leak|use-after-free|double free|nil pointer|null pointer|npe|panic|data loss|race condition)\y`
+
+// hardCategoryBackfillSQL is the one-time backfill migrateV47 runs.
+// It is a const rather than inline SQL so the mirror test can execute
+// the very statement the migration runs.
+const hardCategoryBackfillSQL = `
+	UPDATE pr_findings SET hard_category = true
+	WHERE hard_category = false AND (
+		LOWER(severity) = 'blocking'
+		OR LOWER(lens) IN (
+			'security', 'unhandled-failures', 'error-categorization',
+			'recovery-resilience', 'threading-cancellation', 'silent-fallbacks'
+		)
+		OR headline ~* '` + hardFindingTextSQL + `'
+		OR rationale ~* '` + hardFindingTextSQL + `'
+	)`
+
+// migrateV47 (BOOP-318) adds the addressed-detection counters to
+// pr_findings. A re-review that classifies a finding as fixed bumps
+// addressed_count; still-open bumps ignored_count. The aggregate is per
+// (tenant, lens): a type the team repeatedly leaves unaddressed is
+// deprioritized in later reviews, unless hard_category marks it as
+// security / crash / data-loss. Existing rows start at zero; the
+// migration backfills hard_category for rows the current predicate
+// already recognizes, and the next classifications fill the counters.
+func migrateV47(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v47")
+	m.addColumn("pr_findings", "addressed_count", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("pr_findings", "ignored_count", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("pr_findings", "hard_category", "BOOLEAN NOT NULL DEFAULT false")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_tenant_lens ON pr_findings(tenant_id, lens)`)
+	if err := m.migrationError(); err != nil {
+		return err
+	}
+	// Backfill legacy rows. The column defaults to false, so without
+	// this pass a security row that predates BOOP-318 would start
+	// feeding the suppression aggregate. The predicate is the SQL
+	// snapshot of IsHardFindingCategory at the moment this migration
+	// landed; later predicate changes apply to new rows through the
+	// upsert, and the conflict clause never rescinds a true. The
+	// snapshot's evolution policy lives on hardFindingTextSQL above:
+	// frozen at landing, superseded by a new migration, never edited.
+	if _, err := tx.ExecContext(ctx, hardCategoryBackfillSQL); err != nil {
+		return fmt.Errorf("migration v47: backfill hard_category: %w", err)
+	}
+	return nil
 }

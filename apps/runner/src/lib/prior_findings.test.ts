@@ -15,7 +15,11 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  applyIgnoredSignal,
   classifyPriorFindings,
+  HARD_FINDING_TEXT,
+  isHardFinding,
+  NEVER_SUPPRESS_LENSES,
   readPriorFindingsFromMetaDir,
 } from "./prior_findings.ts";
 
@@ -427,4 +431,172 @@ test("readPriorFindingsFromMetaDir: a readable but empty newest ledger wins (no 
     noopLog,
   );
   assert.deepEqual(seeded, []);
+});
+
+// --- BOOP-318: addressed-detection signal ------------------------------
+
+function finding(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "F1",
+    expert: "naming-clarity",
+    severity: "follow-up",
+    title: "rename the field",
+    body: "the name hides the unit",
+    path: "a.ts",
+    line: 4,
+    ...overrides,
+  } as never;
+}
+
+test("applyIgnoredSignal caps a suppressed lens at optional", () => {
+  const findings = [
+    finding({ id: "F1", severity: "blocking" }),
+    finding({ id: "F2", severity: "follow-up" }),
+    finding({ id: "F3", severity: "info" }),
+  ];
+  const changed = applyIgnoredSignal(findings as never, [
+    { lens: "naming-clarity", addressed: 0, ignored: 4, suppressed: true },
+  ]);
+  // blocking is a hard category and stays blocking; only the
+  // follow-up is capped.
+  assert.equal(changed, 1);
+  assert.equal(findings[0].severity, "blocking");
+  assert.equal(findings[1].severity, "optional");
+  assert.equal(findings[2].severity, "info");
+});
+
+test("applyIgnoredSignal never touches a hard category", () => {
+  const findings = [
+    finding({ id: "F1", expert: "security", severity: "follow-up", title: "x", body: "x" }),
+    finding({ id: "F2", severity: "follow-up", title: "leaks memory", body: "a memory leak" }),
+  ];
+  const changed = applyIgnoredSignal(findings as never, [
+    { lens: "security", addressed: 0, ignored: 20, suppressed: true },
+    { lens: "naming-clarity", addressed: 0, ignored: 20, suppressed: true },
+  ]);
+  assert.equal(changed, 0);
+  assert.equal(findings[0].severity, "follow-up");
+  assert.equal(findings[1].severity, "follow-up");
+});
+
+test("applyIgnoredSignal ignores other lenses and explicit non-suppression", () => {
+  const findings = [
+    finding({ id: "F1", expert: "magic-values", severity: "follow-up" }),
+    finding({ id: "F2", expert: "naming-clarity", severity: "follow-up" }),
+  ];
+  const changed = applyIgnoredSignal(findings as never, [
+    { lens: "naming-clarity", addressed: 4, ignored: 1, suppressed: false },
+  ]);
+  assert.equal(changed, 0);
+  assert.equal(findings[0].severity, "follow-up");
+  assert.equal(findings[1].severity, "follow-up");
+});
+
+test("isHardFinding mirrors every entry in the never-suppress list", () => {
+  for (const lens of NEVER_SUPPRESS_LENSES) {
+    assert.equal(
+      isHardFinding(finding({ expert: lens })),
+      true,
+      `${lens} must be a hard category`,
+    );
+  }
+  assert.equal(isHardFinding(finding({ severity: "blocking" })), true);
+  assert.equal(isHardFinding(finding({ title: "nil pointer deref" })), true);
+  assert.equal(isHardFinding(finding({ body: "this can panic" })), true);
+  assert.equal(isHardFinding(finding()), false);
+});
+
+test("priorFindingsSubStage applies the addressed signal before the first-review early return", async () => {
+  const { priorFindingsSubStage } = await import("./workflow.ts");
+  const state = {
+    findings: [finding({ id: "F1", expert: "naming-clarity", severity: "follow-up" })],
+  } as never;
+  const deps = {
+    dashboardUrl: "http://receiver",
+    dashboardToken: "tok",
+    fetchImpl: async () => ({
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          suppressed: [
+            { lens: "naming-clarity", addressed: 1, ignored: 4, suppressed: true },
+          ],
+        }),
+    }),
+    log: () => {},
+    errlog: () => {},
+  } as never;
+  await priorFindingsSubStage(
+    {
+      reviewNumber: 1,
+      prHeadSha: CURRENT_HEAD_SHA,
+      prNumber: 1,
+      prOwner: "a",
+      prRepo: "b",
+      dashboardUrl: "http://receiver",
+      dashboardToken: "tok",
+      jobName: "boop-a-b-1-aaaaaaa",
+    } as never,
+    deps,
+    {} as never,
+    state,
+  );
+  assert.equal(state.findings[0].severity, "optional");
+});
+
+test("the never-suppress lens list matches the receiver's Go mirror", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const path = await import("node:path");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const goPath = path.join(
+    here,
+    "../../../../apps/receiver/internal/store/addressed_detection.go",
+  );
+  const go = readFileSync(goPath, "utf8");
+  const block = go.match(/var neverSuppressLenses = map\[string\]bool\{([\s\S]*?)\n\}/);
+  assert.ok(block, "could not find the Go never-suppress list");
+  const goLenses = [...block![1].matchAll(/"([^"]+)":\s*true/g)].map((m) => m[1]);
+  assert.deepEqual(
+    [...NEVER_SUPPRESS_LENSES].sort(),
+    goLenses.sort(),
+    "the Go and TypeScript never-suppress lists must agree",
+  );
+});
+
+test("the hard-finding text regex matches the receiver's Go mirror", async () => {
+  // The lens list above is only half the predicate; the text regex is
+  // the other half, and it had no pin — a reword on either side passed
+  // both suites and the two classifications drifted. The Go literal
+  // carries (?i) inline; this copy uses the /i flag, so compare the
+  // pattern text after the flag.
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const path = await import("node:path");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const go = readFileSync(
+    path.join(here, "../../../../apps/receiver/internal/store/addressed_detection.go"),
+    "utf8",
+  );
+  const block = go.match(/var hardFindingText = regexp\.MustCompile\(`([^`]+)`\)/);
+  assert.ok(block, "could not find the Go hard-finding regex");
+  const goPattern = block![1].replace(/^\(\?i\)/, "");
+  assert.equal(
+    HARD_FINDING_TEXT.source,
+    goPattern,
+    "the Go and TypeScript hard-finding regexes must agree",
+  );
+});
+
+test("reapplyAddressedSignal caps a follow-up finding from a suppressed lens", async () => {
+  const { reapplyAddressedSignal } = await import("./workflow.ts");
+  const state = {
+    findings: [finding({ id: "F2", expert: "naming-clarity", severity: "follow-up" })],
+    addressedSignal: [
+      { lens: "naming-clarity", addressed: 1, ignored: 4, suppressed: true },
+    ],
+  };
+  const changed = reapplyAddressedSignal(state as never);
+  assert.equal(changed, 1);
+  assert.equal(state.findings[0].severity, "optional");
 });
