@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { buildSummaryArtifact } from "./summary_artifact.ts";
+import { loadConfig } from "./config.ts";
 
 function makeDeps(over: Record<string, unknown> = {}) {
   return {
@@ -66,6 +67,38 @@ test("buildSummaryArtifact assembles the run's computed facts", async () => {
   // wins over the mirror.
   assert.deepEqual(su.coverage_gaps, ["rtk disabled"]);
   assert.deepEqual(su.failed_experts, [{ name: "security", err: "5xx" }]);
+});
+
+test("buildSummaryArtifact populates files_touched with a production-shaped config (BOOP-396)", async () => {
+  const calls: string[][] = [];
+  const deps = makeDeps({
+    execFile: (async (_bin: string, args: string[]) => {
+      calls.push(args);
+      if (args.includes("--name-only")) {
+        return { stdout: "src/lib/a.ts\nsrc/lib/b.go\n", stderr: "" };
+      }
+      throw new Error(`unexpected git call: ${args.join(" ")}`);
+    }) as never,
+  });
+  const ctx = loadConfig({
+    PR_OWNER: "qubitquilt",
+    PR_REPO: "boop",
+    PR_NUMBER: "627",
+    PR_HEAD_SHA: "0123456789abcdef0123456789abcdef01234567",
+    PR_BASE_REF: "main",
+    GITHUB_APP_ID: "12345",
+    GITHUB_APP_INSTALLATION_ID: "67890",
+    BOOP_REPO_DIR: "/work/repo",
+  });
+  assert.equal("paths" in ctx, false, "production loadConfig does not build ctx.paths");
+  assert.equal("diffRange" in ctx, false, "the webhook path supplies no caller-pinned range");
+
+  const su = await buildSummaryArtifact({} as never, ctx, deps);
+
+  assert.deepEqual(su.files_touched, ["src/lib/a.ts", "src/lib/b.go"]);
+  const diff = calls.find((args) => args.includes("--name-only"));
+  assert.ok(diff, "the summary must read the changed files");
+  assert.ok(diff.includes(`main...${ctx.prHeadSha}`), "the range must come from the PR coordinates");
 });
 
 test("buildSummaryArtifact degrades when the files-touched read fails", async () => {

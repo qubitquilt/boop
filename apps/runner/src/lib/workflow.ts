@@ -535,8 +535,8 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "code-graph",
     statusStage: null,
     description:
-      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Gated on the `code_graph` feature flag AND a present index; silent no-op otherwise. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
-    input: "ctx.featureFlags, ctx.paths.repoDir, ctx.diffRange, deps.execFile, deps.fs",
+      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Gated on the `code_graph` feature flag AND a present index; flag-off runs are silent and a missing index logs its skip. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
+    input: "ctx.featureFlags, deps.paths.repoDir | ctx.paths.repoDir | ctx.repoDir, ctx.scope, deps.execFile, deps.fs",
     output: "state.codeGraphBriefing; ctx.codeGraphBlock",
     idempotent: true,
     retryable: false,
@@ -3115,14 +3115,14 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
  * this orchestrator — `onGateFailure` marks the whole run
  * parseFailed and short-circuits it. An optional stage therefore
  * cannot express "off" through its gate; it gates open and
- * decides in `run`, which no-ops silently.
+ * decides in `run`, including any visible skip log.
  */
 async function codeGraphGate(): Promise<GateResult> {
   return { ok: true };
 }
 
 async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
-  const repoDir = ctx.paths?.repoDir;
+  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
   if (!repoDir) {
     return;
   }
@@ -3185,7 +3185,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // common case for a while after this ships.
   const hasIndex = await codeGraphIndexPresent(deps.fs, repoDir);
   if (!hasIndex) {
-    // Silent by design, logged once. The normal case for anything
+    // Expected and non-fatal, logged once. The normal case for anything
     // not re-onboarded since BOOP-107.
     deps.log("code-graph", "no index; skipping graph queries", { dir: repoDir });
     return;
