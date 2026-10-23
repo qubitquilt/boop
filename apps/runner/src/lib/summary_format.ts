@@ -114,6 +114,30 @@ function location(loc: string): string {
   return `<br><sub>\`${clean}\`</sub>`;
 }
 
+// renderPresentedRow assembles one row of a presented table: the
+// identity cell (a badge image, or plain text), the bold finding,
+// and the location as the sub line under it. The anchored and
+// unanchored tables share this one builder so a change to the
+// presented shape cannot be hand-synced in two places. Where their
+// contracts differ, the call site decides:
+//
+//   - empty body → the anchored table DROPS the row (the narrator
+//     never writes an empty summary cell; an empty row is a parse
+//     artifact), the unanchored table keeps it with an em dash (the
+//     fold invariant is that every comment lands, and the id and
+//     path still identify the finding).
+function renderPresentedRow(
+  identity: string,
+  body: string,
+  pathLine: string,
+  emptyBody: "drop" | "placeholder",
+): string | null {
+  const text = escapeCell(body);
+  if (!text && emptyBody === "drop") return null;
+  const main = text ? `**${text}**` : "—";
+  return `| ${identity} | ${main}${location(pathLine)} |`;
+}
+
 function renderFindingRow(
   id: string,
   tier: string,
@@ -122,12 +146,7 @@ function renderFindingRow(
 ): string | null {
   const badge = tierGroupBadge(id, tier);
   if (!badge) return null;
-  const main = escapeCell(summary);
-  if (!main) return null;
-  const loc = location(pathLine);
-  // The finding text stays the emphasized element it was in the list
-  // form; the location rides under it as the sub line.
-  return `| ${badge} | **${main}**${loc} |`;
+  return renderPresentedRow(badge, summary, pathLine, "drop");
 }
 
 // --- verdict -------------------------------------------------------------
@@ -330,9 +349,25 @@ function rewriteFindingsSection(
 
 // --- unanchored findings → the same table shape --------------------------
 
+// unanchoredBullet is the bullet the narrate stage appends for a
+// finding it could not anchor (foldUnanchoredIntoSummary in
+// workflow.ts calls this). The builder and the presented-form parser
+// below live in the same module so the bullet grammar has one owner:
+// a change to one fails the other's tests in the same file, instead
+// of silently reverting the section to a raw list.
+export function unanchoredBullet(
+  id: string | null | undefined,
+  path: string,
+  body: string,
+): string {
+  const idPart = id ? `\`${id}\` ` : "";
+  const pathPart = path ? `(${path}) ` : "";
+  return `- ${idPart}${pathPart}${body}`;
+}
+
 // The narrate stage appends the findings it could not anchor as
 // bullets. Two shapes are conforming, both written by
-// foldUnanchoredIntoSummary:
+// unanchoredBullet:
 //
 //   - `ID` (path) body   — the comment carried a narrator id
 //   - (path) body        — no narrator id; the runner still writes it
@@ -343,7 +378,20 @@ function rewriteFindingsSection(
 // the rewrite: a half-rendered table is worse than the list.
 const UNANCHORED_HEADING_RE = /^Findings without a resolved anchor$/i;
 
-const UNANCHORED_ROW_RE = /^-\s+(?:`([^`]+)`\s*)?(?:\(([^)\s]+)\)\s*)?(.*)$/;
+const UNANCHORED_BULLET_RE = /^-\s+(.*)$/;
+const UNANCHORED_ID_RE = /^`([^`]+)`\s+/;
+const UNANCHORED_PATH_RE = /^\(([^)]*)\)\s?/;
+
+// The parenthesized group is a location only when it looks like a
+// repo path: a directory separator, or a file extension. Git paths
+// carry spaces, so the group allows them; prose parentheticals
+// ("(nit) rename the flag") fail the check and stay in the body
+// cell. A root-level file with no extension (Dockerfile) is the
+// known miss — the bullet then bails and the section stays a list,
+// which loses nothing.
+function looksLikePath(s: string): boolean {
+  return /[/]/.test(s) || /\.[A-Za-z0-9]{1,12}$/.test(s);
+}
 
 // rewriteUnanchoredSection renders the unanchored findings as a
 // table. A bullet that is not one of the fold's two shapes bails the
@@ -356,29 +404,41 @@ function rewriteUnanchoredSection(body: string): string {
 
   const parsed: Array<{ id: string; path: string; body: string }> = [];
   for (const line of section.lines) {
-    if (!/^\s*-\s+/.test(line)) continue;
-    const m = UNANCHORED_ROW_RE.exec(line);
-    if (!m) return body;
-    const id = (m[1] || "").trim();
-    const path = (m[2] || "").trim();
+    const bullet = UNANCHORED_BULLET_RE.exec(line);
+    if (!bullet) continue;
+    let id = "";
+    let remainder = bullet[1] || "";
+    const idMatch = UNANCHORED_ID_RE.exec(remainder);
+    if (idMatch) {
+      id = (idMatch[1] || "").trim();
+      remainder = remainder.slice(idMatch[0].length);
+    }
+    let path = "";
+    const pathMatch = UNANCHORED_PATH_RE.exec(remainder);
+    if (pathMatch && looksLikePath(pathMatch[1] || "")) {
+      path = (pathMatch[1] || "").trim();
+      remainder = remainder.slice(pathMatch[0].length);
+    }
     // No id and no path: the runner did not write this bullet.
     if (!id && !path) return body;
-    parsed.push({ id, path, body: m[3] || "" });
+    parsed.push({ id, path, body: remainder });
   }
   if (parsed.length === 0) return body;
 
   const rendered: string[] = [];
   for (const row of parsed) {
     const badge = inlineTierBadge(row.id);
-    // The fold invariant (workflow.ts) is that every comment passed
-    // to the fold lands in the posted review. An empty body must not
-    // drop the row — the id and the path still identify the finding,
-    // so the cell reads as "no description".
-    const text = escapeCell(row.body);
-    const main = text ? `**${text}**` : "—";
-    const identity = badge || (row.id ? escapeCell(row.id) : "—");
-    const loc = row.path ? location(row.path) : "";
-    rendered.push(`| ${identity} | ${main}${loc} |`);
+    // A missing narrator id is not a tier to guess: the identity cell
+    // says so in plain text. The wording differs from the body's em
+    // dash so a reader can tell which field is missing.
+    const identity = badge || (row.id ? escapeCell(row.id) : "(no id)");
+    const renderedRow = renderPresentedRow(
+      identity,
+      row.body,
+      row.path,
+      "placeholder",
+    );
+    if (renderedRow) rendered.push(renderedRow);
   }
   if (rendered.length === 0) return body;
 

@@ -654,6 +654,12 @@ function dropEmptyLocations(text: string): string {
   return text.replace(EMPTY_LOCATION_RE, "");
 }
 
+// An empty key set is the "nothing may be referenced" input the
+// empty-keys branch of dropUnreferencedPathLineRefs feeds through the
+// same strip mechanism the keyed path uses. A stable module const, so
+// the two paths strip identically by construction.
+const EMPTY_INLINE_KEYS: ReadonlySet<string> = new Set();
+
 // Exported for unit tests; production callers reach it
 // via postReview's inlineKeys parameter.
 export function dropUnreferencedPathLineRefs(
@@ -661,31 +667,25 @@ export function dropUnreferencedPathLineRefs(
   inlineKeys: ReadonlySet<string>,
 ): string {
   if (!inlineKeys || inlineKeys.size === 0) {
-    // No inline keys = nothing the summary can reference.
-    // Drop every path:line token (the summary is allowed
-    // to keep prose). A line that loses all its content
-    // collapses.
+    // No inline keys = nothing the summary can reference: every
+    // reference is unreferenced. Same strip mechanism as the keyed
+    // path below — pass-through for reference-less lines, the same
+    // residue cleanup, drop-on-empty. The one difference is the trim:
+    // a line that lost its reference has nothing left worth
+    // preserving position for.
     //
-    // Lines WITHOUT a reference pass through byte for byte. Blank
+    // Reference-less lines pass through UNTOUCHED either way. Blank
     // lines are Markdown block structure, not prose: the presented
     // tables need the blank line before them, and a `</details>`
     // needs the blank line after it or the next heading and table
-    // become literal text inside the HTML block. Trimming every line
-    // here (the old behavior) corrupted the whole comment on a run
-    // where nothing anchored.
-    const lines: string[] = [];
+    // become literal text inside the HTML block.
+    const out: string[] = [];
     for (const line of body.split("\n")) {
-      PATH_LINE_PATTERN.lastIndex = 0;
-      if (!PATH_LINE_PATTERN.test(line)) {
-        lines.push(line);
-        continue;
-      }
-      const stripped = dropEmptyLocations(
-        line.replace(PATH_LINE_PATTERN, ""),
-      ).trim();
-      if (!isBlankResidue(stripped)) lines.push(stripped);
+      const cleaned = stripUnreferencedRefs(line, EMPTY_INLINE_KEYS);
+      if (cleaned === null) continue;
+      out.push(cleaned === line ? line : cleaned.trim());
     }
-    return lines.join("\n");
+    return out.join("\n");
   }
   const out: string[] = [];
   for (const line of body.split("\n")) {

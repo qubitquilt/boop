@@ -7,6 +7,7 @@ import {
   formatReviewAndVerdict,
   formatReviewComment,
   stripEmojiFromProse,
+  unanchoredBullet,
 } from "./summary_format.ts";
 import type { Finding } from "../types.ts";
 
@@ -80,9 +81,12 @@ test("formatReviewComment: the findings table becomes a presented table", () => 
 });
 
 test("formatReviewComment: the unanchored findings get the same table shape", () => {
-  // The fold writes a bare path, never a path:line — an unanchored
-  // finding has no inline key, so a line reference would be stripped
-  // by the placement check and the sub line would never ship.
+  // The bullets are built by unanchoredBullet — the same builder the
+  // fold (workflow.ts) calls — so this test parses the producer's
+  // real output, not a hand-copy of its shape. The fold emits a bare
+  // path, never a path:line: an unanchored finding has no inline key,
+  // so a line reference would be stripped by the placement check and
+  // the sub line would never ship.
   const summary = [
     "## Findings",
     "",
@@ -94,7 +98,7 @@ test("formatReviewComment: the unanchored findings get the same table shape", ()
     "",
     "These findings could not be anchored to a line in the diff.",
     "",
-    "- `F2` (apps/x/workflow.test.ts) Only the prompt-level framing test seeds an empty skill list",
+    unanchoredBullet("F2", "apps/x/workflow.test.ts", "Only the prompt-level framing test seeds an empty skill list"),
     "",
     "Commented",
   ].join("\n");
@@ -104,6 +108,42 @@ test("formatReviewComment: the unanchored findings get the same table shape", ()
   assert.ok(!out.includes("- `F2` (apps/x"), "the bullet form is gone");
 });
 
+test("formatReviewComment: an unanchored path with spaces keeps its location", () => {
+  // Git paths carry spaces, and the fold emits them verbatim. The
+  // location must survive into the sub line, not dissolve into the
+  // body cell.
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    unanchoredBullet("F1", "docs/My File.md", "the doc is stale"),
+    "",
+    "Commented",
+  ].join("\n");
+  const out = formatReviewComment(summary, findings());
+  assert.match(
+    out,
+    /\| !\[F1 Follow-up\]\([^)]*\) \| \*\*the doc is stale\*\*<br><sub>`docs\/My File\.md`<\/sub> \|/,
+  );
+});
+
+test("formatReviewComment: a parenthesized prose bullet is not a location", () => {
+  // `(nit) rename the flag` is prose, not a path: the parenthetical
+  // must stay in the body cell — and since it carries neither an id
+  // nor a path, the bullet is not the runner's shape and the section
+  // bails rather than inventing a row.
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    "- (nit) rename the flag",
+    "",
+    "Commented",
+  ].join("\n");
+  const out = formatReviewComment(summary, findings());
+  assert.match(out, /- \(nit\) rename the flag/);
+  assert.ok(!out.includes("<sub>`nit`</sub>"), "prose rendered as a location");
+  assert.ok(!out.includes("| ID | Finding |"), "no half-rendered table");
+});
+
 test("formatReviewComment: an unanchored body with a pipe cannot break the table", () => {
   // The body is the first line of an inline comment, which often
   // carries code with a pipe (`a || b`, `x | y`). Unescaped, it ends
@@ -111,7 +151,7 @@ test("formatReviewComment: an unanchored body with a pipe cannot break the table
   const summary = [
     "## Findings without a resolved anchor",
     "",
-    "- `F1` (apps/x/workflow.ts) `run() || fallback()` hides the error path | silently",
+    unanchoredBullet("F1", "apps/x/workflow.ts", "`run() || fallback()` hides the error path | silently"),
     "",
     "Commented",
   ].join("\n");
@@ -126,11 +166,13 @@ test("formatReviewComment: an unanchored body with a pipe cannot break the table
 test("formatReviewComment: an unanchored finding with an empty body still lands", () => {
   // The fold invariant (workflow.ts) is that every comment passed to
   // it lands in the posted review. A body that reduces to empty must
-  // not drop the row — the id and the path still identify it.
+  // not drop the row — the id and the path still identify it, so the
+  // cell reads as "no description" (an em dash, distinct from the
+  // identity column's "(no id)").
   const summary = [
     "## Findings without a resolved anchor",
     "",
-    "- `F3` (apps/x/workflow.ts) ",
+    unanchoredBullet("F3", "apps/x/workflow.ts", ""),
     "",
     "Commented",
   ].join("\n");
@@ -145,18 +187,20 @@ test("formatReviewComment: an unanchored finding with an empty body still lands"
 test("formatReviewComment: an id-less unanchored bullet still renders a row", () => {
   // The fold emits `- (path) body` when the comment carried no
   // narrator id. It is a conforming shape — the finding must reach
-  // the table with a plain fallback in the identity column.
+  // the table with a plain fallback in the identity column. The
+  // wording differs from the body's em dash so the reader can tell
+  // which field is missing when either column shows a filler.
   const summary = [
     "## Findings without a resolved anchor",
     "",
-    "- (apps/x/workflow.ts) The fold emits this shape for an id-less comment",
+    unanchoredBullet(null, "apps/x/workflow.ts", "The fold emits this shape for an id-less comment"),
     "",
     "Commented",
   ].join("\n");
   const out = formatReviewComment(summary, findings());
   assert.match(
     out,
-    /\| — \| \*\*The fold emits this shape for an id-less comment\*\*<br><sub>`apps\/x\/workflow\.ts`<\/sub> \|/,
+    /\| \(no id\) \| \*\*The fold emits this shape for an id-less comment\*\*<br><sub>`apps\/x\/workflow\.ts`<\/sub> \|/,
   );
 });
 

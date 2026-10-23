@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { CHECKLIST_ROWS } from "./checklist.ts";
-import { formatReviewComment } from "./summary_format.ts";
+import { formatReviewComment, unanchoredBullet } from "./summary_format.ts";
 import {
   postStatus,
   postReview,
@@ -597,7 +597,7 @@ test("postReview carries the presented findings table through formatter, placeme
     "",
     "## Findings without a resolved anchor",
     "",
-    "- `F1` (src/orphan.ts) `x | y` in the switch",
+    unanchoredBullet("F1", "src/orphan.ts", "`x | y` in the switch"),
     "",
     "Commented",
   ].join("\n");
