@@ -12,6 +12,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
@@ -280,6 +281,51 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 		}
 	}
 	t.Error("BOOP_DASHBOARD_TOKEN not in env")
+}
+
+// BOOP-391: the fake clientset does not validate labels, so check every
+// value on the Job and its pod template the way the API server does. Owner
+// and repo stay in separate labels so distinct coordinates cannot collide.
+func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
+	job, err := buildInitJobForTenantRepo(
+		tenantRepoResourceNames{
+			PVCName: "boop-acme-my-org-boop",
+			InitJob: "boop-init-acme-my-org-boop",
+		},
+		"acme/team", "my-org", "boop", "main",
+		"http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		"test-token", "runner:dev", 5,
+	)
+	if err != nil {
+		t.Fatalf("build init job: %v", err)
+	}
+
+	if got := job.Labels["boop.qubit/owner"]; got != "my-org" {
+		t.Errorf("owner label = %q, want %q", got, "my-org")
+	}
+	if got := job.Labels["boop.qubit/repo"]; got != "boop" {
+		t.Errorf("repo label = %q, want %q", got, "boop")
+	}
+	if _, ok := job.Labels["boop.qubit/owner-repo"]; ok {
+		t.Error("joined owner-repo label is still present")
+	}
+
+	for _, target := range []struct {
+		name   string
+		labels map[string]string
+	}{
+		{name: "Job", labels: job.Labels},
+		{name: "pod template", labels: job.Spec.Template.Labels},
+	} {
+		if got := target.labels["boop.qubit/tenant"]; got != "acme-team" {
+			t.Errorf("%s tenant label = %q, want %q", target.name, got, "acme-team")
+		}
+		for key, value := range target.labels {
+			if problems := validation.IsValidLabelValue(value); len(problems) > 0 {
+				t.Errorf("%s label %q has invalid value %q: %v", target.name, key, value, problems)
+			}
+		}
+	}
 }
 
 // BOOP-107: the init Job must mount the tenant PVC at the
