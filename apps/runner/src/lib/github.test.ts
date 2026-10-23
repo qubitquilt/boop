@@ -411,7 +411,7 @@ test("postReview posts summary with head-SHA marker", async () => {  let capture
   assert.equal(captured.repo, "boop");
   assert.equal(captured.issue_number, 42);
   assert.match(captured.body, /## Boop review/);
-  assert.match(captured.body, /!\[Confidence: High\]\(https:\/\/img\.shields\.io\/badge\/Confidence-High-brightgreen\?style=flat-square\)/);
+  assert.match(captured.body, /!\[Confidence: High\]\(https:\/\/shieldcn\.dev\/badge\/Confidence-High-brightgreen\.svg\?size=xs\)/);
   assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
 });
 
@@ -468,7 +468,7 @@ test("postReview uses re-review header when reviewNumber > 1", async () => {
   });
   await postReview(octokit, "body", 3, "low", ctx);
   assert.match(captured.body, /## Boop re-review #3/);
-  assert.match(captured.body, /!\[Confidence: Low\]\(https:\/\/img\.shields\.io\/badge\/Confidence-Low-critical\?style=flat-square\)/);
+  assert.match(captured.body, /!\[Confidence: Low\]\(https:\/\/shieldcn\.dev\/badge\/Confidence-Low-critical\.svg\?size=xs\)/);
   assert.match(captured.body, /review #3/);
 });
 
@@ -542,6 +542,22 @@ test("postReview trims body to 65KB with truncation marker", async () => {
   await postReview(octokit, huge, 1, "medium", ctx);
   assert.ok(captured.body.length <= 65500);
   assert.match(captured.body, /\u2026\(truncated\)/);
+});
+
+test("dropUnreferencedPathLineRefs: strips a table cell's location without leaving an empty sub", () => {
+  // The presented findings table carries the location inside the
+  // finding cell (`<br><sub>`path:line`</sub>`). A stripped
+  // reference must not leave `<br><sub></sub>` behind — the cell
+  // would render a blank second line.
+  const body = [
+    "| ![B1 Blocking](x) | **Fix it**<br><sub>`src/gone.ts:9`</sub> |",
+    "| ![F1 Follow-up](y) | **Keep me**<br><sub>`src/kept.ts:42`</sub> |",
+  ].join("\n");
+  const keys = new Set(["src/kept.ts:42"]);
+  const out = dropUnreferencedPathLineRefs(body, keys);
+  assert.match(out, /\*\*Keep me\*\*<br><sub>`src\/kept\.ts:42`<\/sub>/, "matching reference kept");
+  assert.match(out, /\*\*Fix it\*\* \|/, "the finding survives without its location");
+  assert.ok(!out.includes("<br><sub></sub>"), `empty location residue shipped: ${out}`);
 });
 
 test("dropUnreferencedPathLineRefs: drops path:line with no matching inline", () => {

@@ -62,15 +62,54 @@ function tableSummary(): string {
   ].join("\n");
 }
 
-test("formatReviewComment: the findings table becomes a badge list", () => {
+test("formatReviewComment: the findings table becomes a presented table", () => {
   const out = formatReviewComment(tableSummary(), findings());
-  // Badge + summary main line + path sub line; no table syntax left.
-  assert.match(out, /- !\[B1 Blocking\]\(https:\/\/img\.shields\.io\/badge\/B1%20Blocking-Blocking-critical\?style=flat-square\) \*\*Prompt marker pair omits the skill paths\*\*/);
-  assert.match(out, /\n  <sub>`apps\/x\/workflow\.ts:2773`<\/sub>/);
-  assert.match(out, /- !\[F1 Follow-up\].*Only the prompt-level framing test/);
-  assert.match(out, /\n  <sub>`apps\/x\/workflow\.test\.ts:5509`<\/sub>/);
-  assert.ok(!out.includes("| ID | Tier |"), "table header gone");
+  // Two columns: the joined id+tier badge, and the finding with its
+  // location as the sub line.
+  assert.match(out, /\| ID \| Finding \|\n\| -- \| ------- \|/);
+  assert.match(
+    out,
+    /\| !\[B1 Blocking\]\(https:\/\/shieldcn\.dev\/group\/badge\/B1-grey\+badge\/Blocking-critical\.svg\?size=xs&color=critical\) \| \*\*Prompt marker pair omits the skill paths\*\*<br><sub>`apps\/x\/workflow\.ts:2773`<\/sub> \|/,
+  );
+  assert.match(out, /!\[F1 Follow-up\].*Only the prompt-level framing test/);
+  assert.match(out, /<sub>`apps\/x\/workflow\.test\.ts:5509`<\/sub>/);
+  assert.ok(!out.includes("| ID | Tier |"), "the narrator's table header is gone");
   assert.ok(!out.includes("🔴"), "tier emoji gone");
+});
+
+test("formatReviewComment: the unanchored findings get the same table shape", () => {
+  const summary = [
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | Blocking | `apps/x/workflow.ts:2773` | Off-by-one |",
+    "",
+    "## Findings without a resolved anchor",
+    "",
+    "These findings could not be anchored to a line in the diff.",
+    "",
+    "- `F2` (apps/x/workflow.test.ts:5509) Only the prompt-level framing test seeds an empty skill list",
+    "",
+    "Commented",
+  ].join("\n");
+  const out = formatReviewComment(summary, findings());
+  assert.match(out, /## Findings without a resolved anchor/);
+  assert.match(out, /\| !\[F2 Follow-up\]\(https:\/\/shieldcn\.dev\/group\/badge\/F2-grey\+badge\/Follow--up-important\.svg\?size=xs&color=important\) \| \*\*Only the prompt-level framing test seeds an empty skill list\*\*<br><sub>`apps\/x\/workflow\.test\.ts:5509`<\/sub> \|/);
+  assert.ok(!out.includes("- `F2` (apps/x"), "the bullet form is gone");
+});
+
+test("formatReviewComment: a nonconforming unanchored bullet leaves the section alone", () => {
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    "- a bullet the runner did not write",
+    "",
+    "Commented",
+  ].join("\n");
+  const out = formatReviewComment(summary, findings());
+  assert.match(out, /- a bullet the runner did not write/);
+  assert.ok(!out.includes("| ID | Finding |"), "no half-rendered table");
 });
 
 test("formatReviewComment: a missing path cell falls back to the canonical finding", () => {
@@ -79,7 +118,7 @@ test("formatReviewComment: a missing path cell falls back to the canonical findi
     "| B1 | 🔴 Blocking |  |",
   );
   const out = formatReviewComment(summary, findings());
-  assert.match(out, /\n  <sub>`src\/a\.ts:10`<\/sub>/);
+  assert.match(out, /<sub>`src\/a\.ts:10`<\/sub>/);
 });
 
 test("formatReviewComment: Non-Issues moves after does-well and collapses", () => {

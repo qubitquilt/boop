@@ -219,10 +219,12 @@ badge beside the confidence badge, and derives the badge from the
 final tier mix first (a token that disagrees with the findings loses).
 
 The posted comment reshapes the table mechanically: each row becomes a
-badge line (`ID` + tier), the summary cell becomes the main line, and
-the file:line becomes the sub line; the Non-Issues section collapses
-after "What this PR does well". The model still writes the table form
-above — the reconciler reads and patches it before the runner formats.
+two-column row (the `ID` and tier as one joined badge image, then the
+finding with the file:line as a sub line under it); the findings that
+could not be anchored render as the same table, with the file as the
+sub line; the Non-Issues section collapses after "What this PR does
+well". The model still writes the table form above — the reconciler
+reads and patches it before the runner formats.
 
 Boop does not repeat the `## Boop review` header in the body — the
 runner adds that. Boop does not repeat the footer — the runner adds

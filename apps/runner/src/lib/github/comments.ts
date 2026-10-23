@@ -640,6 +640,20 @@ const PATH_LINE_PATTERN = /(`[^`\n]+`\s*:\d+|`[^`\n]+`\s*:?line\s*\d+|[a-zA-Z0-9
 // the bad reference alongside prose has the reference
 // stripped.
 //
+// EMPTY_LOCATION_RE matches the location sub line a stripping pass
+// leaves behind. The presented findings table puts the path:line in
+// the finding cell as `<br><sub>`path:line`</sub>`; when the
+// placement check removes the reference, the cell keeps an empty
+// `<br><sub></sub>` (or `<br><sub>``</sub>` — the bare-path
+// alternative of the pattern strips the token but not its backtick
+// pair). Either way the cell would render a blank second line the
+// reader would read as a missing row.
+const EMPTY_LOCATION_RE = /<br\s*\/?>\s*<sub>\s*[`\s]*<\/sub>/gi;
+
+function dropEmptyLocations(text: string): string {
+  return text.replace(EMPTY_LOCATION_RE, "");
+}
+
 // Exported for unit tests; production callers reach it
 // via postReview's inlineKeys parameter.
 export function dropUnreferencedPathLineRefs(
@@ -653,7 +667,9 @@ export function dropUnreferencedPathLineRefs(
     // collapse.
     const lines: string[] = [];
     for (const line of body.split("\n")) {
-      const stripped = line.replace(PATH_LINE_PATTERN, "").trim();
+      const stripped = dropEmptyLocations(
+        line.replace(PATH_LINE_PATTERN, ""),
+      ).trim();
       if (!isBlankResidue(stripped)) lines.push(stripped);
     }
     return lines.join("\n");
@@ -713,6 +729,9 @@ function stripUnreferencedRefs(
     }
   }
   rebuilt += line.slice(cursor);
+  // A stripped reference can leave the location sub line empty
+  // (`<br><sub></sub>`); drop it so the finding cell keeps one line.
+  rebuilt = dropEmptyLocations(rebuilt);
   const trimmed = rebuilt.trim();
   // Drop the line entirely when nothing is left (see
   // isBlankResidue). Tags and backticks count as nothing, so the

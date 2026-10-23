@@ -4,9 +4,12 @@
 // table, Non-Issues, does-well, verdict token). This module turns
 // that body into what the author actually sees:
 //
-//   - the findings table becomes a list — the id + tier render as
-//     a badge image, the summary is the main line, the path:line
-//     the sub line;
+//   - the findings table becomes a two-column table — the id + tier
+//     render as one joined badge image (a ButtonGroup), and the
+//     summary plus the path:line share the finding cell, the
+//     location as a sub line under the finding;
+//   - the findings that could not be anchored get the same table
+//     shape, with the path as the sub line (no line was resolved);
 //   - Non-Issues moves after "What this PR does well" and collapses
 //     into a <details> block;
 //   - the closing verdict token is stripped (the runner renders the
@@ -21,7 +24,11 @@
 // scans for, so a finding that lost its inline still loses its
 // reference here.
 
-import { badge, TIER_COLORS, TIER_LABELS, type ReviewVerdict } from "./badges.ts";
+import {
+  inlineTierBadge,
+  tierGroupBadge,
+  type ReviewVerdict,
+} from "./badges.ts";
 import type { Finding } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -63,7 +70,7 @@ export function stripEmojiFromProse(text: string): string {
   return out.join("\n");
 }
 
-// --- findings table → badge list ----------------------------------------
+// --- findings table → presented table ------------------------------------
 
 // The table header the narrator is contracted to write. A row
 // outside this shape is left alone — the reconciler upstream
@@ -74,11 +81,37 @@ const ROW_HEADER_RE =
 const ROW_RE =
   /^\|\s*([A-Za-z]+)(\d+)\s*\|\s*([^|]+?)\s*\|\s*`?([^|`]*?)(?::(\d+))?`?\s*\|\s*(.+?)\s*\|\s*$/;
 
+// The presented table has two columns: the joined id+tier badge,
+// and the finding (with the location as its sub line).
+const PRESENTED_HEADER = ["| ID | Finding |", "| -- | ------- |"];
+
 // The tier cell arrives with the narrator's emoji prefix; strip
 // everything but the word.
 function tierFromCell(cell: string): string {
   const m = /(Blocking|Follow-up|Optional|Inquiry|Info)/i.exec(cell || "");
   return m?.[1] ? m[1].toLowerCase() : "info";
+}
+
+// escapeCell keeps a cell from breaking the table: a pipe ends the
+// cell, a newline ends the row. The narrator's own table cannot
+// carry either, but the presented cell is assembled from parts and
+// must not trust that.
+function escapeCell(text: string): string {
+  return text
+    .replace(/\r?\n/g, " ")
+    .replace(/\|/g, "\\|")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+// location renders the path:line as the sub line under the finding
+// in the same cell. The backticked shape is what the placement
+// check (`dropUnreferencedPathLineRefs`) scans for, so a finding
+// that lost its inline still loses its reference here.
+function location(loc: string): string {
+  const clean = loc.trim().replace(/^`|`$/g, "");
+  if (!clean) return "";
+  return `<br><sub>\`${clean}\`</sub>`;
 }
 
 function renderFindingRow(
@@ -87,17 +120,14 @@ function renderFindingRow(
   pathLine: string,
   summary: string,
 ): string | null {
-  const color = TIER_COLORS[tier];
-  const label = TIER_LABELS[tier];
-  if (!color || !label) return null;
-  const main = summary.trim().replace(/\s*\|\s*$/, "");
+  const badge = tierGroupBadge(id, tier);
+  if (!badge) return null;
+  const main = escapeCell(summary);
   if (!main) return null;
-  const lines = [
-    `- ${badge(id ? `${id} ${label}` : label, label, color, id ? `${id} ${label}` : label)} **${main}**`,
-  ];
-  const loc = pathLine.trim().replace(/^`|`$/g, "");
-  if (loc) lines.push(`  <sub>\`${loc}\`</sub>`);
-  return lines.join("\n");
+  const loc = location(pathLine);
+  // The finding text stays the emphasized element it was in the list
+  // form; the location rides under it as the sub line.
+  return `| ${badge} | **${main}**${loc} |`;
 }
 
 // --- verdict -------------------------------------------------------------
@@ -228,7 +258,7 @@ export function formatReviewAndVerdict(
 }
 
 // formatReviewComment renders the presented form of the summary:
-// findings as a badge list, Non-Issues collapsed after the
+// findings as a two-column table, Non-Issues collapsed after the
 // does-well section, the verdict token stripped, emoji stripped.
 // Bodies that carry no findings table (placeholder paths) pass
 // through with only the token strip and emoji scrub applied.
@@ -243,15 +273,19 @@ export function formatReviewComment(
   //    badge next to the confidence badge.
   body = extractVerdictToken(body).body;
 
-  // 2. Findings table → badge list. Only rewrite the section when at
-  //    least one row parses; a table the reconciler left empty stays
-  //    as-is rather than being silently deleted.
+  // 2. Findings table → presented table. Only rewrite the section
+  //    when at least one row parses; a table the reconciler left
+  //    empty stays as-is rather than being silently deleted.
   body = rewriteFindingsSection(body, findings);
 
-  // 3. Move Non-Issues after "What this PR does well" and collapse.
+  // 3. The findings that could not be anchored get the same table
+  //    shape (the narrate stage appended them as bullets).
+  body = rewriteUnanchoredSection(body);
+
+  // 4. Move Non-Issues after "What this PR does well" and collapse.
   body = moveAndCollapseNonIssues(body);
 
-  // 4. Emoji scrub (fence-aware).
+  // 5. Emoji scrub (fence-aware).
   body = stripEmojiFromProse(body);
 
   return body.trim();
@@ -290,7 +324,67 @@ function rewriteFindingsSection(
   if (rowsSeen === 0 || rendered.length === 0) return body;
   // Keep the section heading; replace only the table rows.
   const heading = section.lines[0] ?? "## Findings";
-  section.lines = [heading, "", ...rendered];
+  section.lines = [heading, "", ...PRESENTED_HEADER, ...rendered];
+  return joinSections(preamble, sections);
+}
+
+// --- unanchored findings → the same table shape --------------------------
+
+// The narrate stage appends the findings it could not anchor as
+// bullets: the id in backticks, the path in parentheses, then the
+// body. The presented form is the same two-column table the anchored
+// findings use, with the path as the sub line (no line was resolved,
+// so there is none to show).
+const UNANCHORED_HEADING_RE = /^Findings without a resolved anchor$/i;
+
+const UNANCHORED_ROW_RE = /^-\s+`([^`]+)`\s*(?:\(([^)]*)\))?\s*(.*)$/;
+
+// rewriteUnanchoredSection renders the unanchored findings as a
+// table. A bullet that does not parse bails the whole section: a
+// half-rendered table (some rows as bullets, some as rows) is worse
+// than the bullet list it replaced.
+function rewriteUnanchoredSection(body: string): string {
+  const { preamble, sections } = splitSections(body);
+  const idx = sections.findIndex((s) => UNANCHORED_HEADING_RE.test(s.heading));
+  const section = idx >= 0 ? sections[idx] : undefined;
+  if (!section) return body;
+
+  const parsed: Array<{ id: string; path: string; body: string }> = [];
+  for (const line of section.lines) {
+    if (!/^\s*-\s+/.test(line)) continue;
+    const m = UNANCHORED_ROW_RE.exec(line);
+    if (!m) return body;
+    // A bullet without an id is not one the runner wrote — bail the
+    // whole section rather than render a row with an empty badge.
+    if (!(m[1] || "").trim()) return body;
+    parsed.push({ id: m[1] || "", path: m[2] || "", body: m[3] || "" });
+  }
+  if (parsed.length === 0) return body;
+
+  const rendered: string[] = [];
+  for (const row of parsed) {
+    const badge = inlineTierBadge(row.id);
+    const main = escapeCell(row.body);
+    if (!main) continue;
+    const id = badge || escapeCell(row.id);
+    const loc = row.path ? location(row.path) : "";
+    // The same bold finding the anchored table renders — the two
+    // tables share a shape, so they share a column styling.
+    rendered.push(`| ${id} | **${main}**${loc} |`);
+  }
+  if (rendered.length === 0) return body;
+
+  // Keep the heading and the prose under it; replace the bullets.
+  const out: string[] = [];
+  for (const line of section.lines) {
+    if (/^\s*-\s+/.test(line)) continue;
+    out.push(line);
+  }
+  // Drop the trailing blank lines the bullet list left behind, then
+  // open one blank line before the table — GFM only starts a table
+  // when its header row begins a new block.
+  while (out.length > 0 && !out[out.length - 1]!.trim()) out.pop();
+  section.lines = [...out, "", ...PRESENTED_HEADER, ...rendered];
   return joinSections(preamble, sections);
 }
 

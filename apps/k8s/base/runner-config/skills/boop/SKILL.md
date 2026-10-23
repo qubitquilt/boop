@@ -427,12 +427,12 @@ The SUMMARY section is the one comment posted to the PR with the
 `## Boop review` header. Use this structure:
 
 The runner reshapes the posted comment after the STE polish: the
-findings table becomes a badge list (the ID and tier render as one
-badge image, the summary is the main line, the file:line the sub
-line), Non-Issues collapses after "What this PR does well", the
-closing token becomes a verdict badge, and confidence renders as a
-badge. Write the plain structure below — never emit badge images or
-emoji yourself.
+findings table becomes a two-column table (the ID and tier render as
+one joined badge image in the first column, the finding is the second
+column with the file:line as a sub line under it), Non-Issues collapses
+after "What this PR does well", the closing token becomes a verdict
+badge, and confidence renders as a badge. Write the plain structure
+below — never emit badge images or emoji yourself.
 
 ```markdown
 ## TL;DR
