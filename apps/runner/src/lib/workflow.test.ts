@@ -6365,10 +6365,6 @@ test("narrate keeps an id-less unanchorable comment's row and folds its body (BO
   // The id-less form is the legacy shape. It carries no ownership
   // signal, so the drop never fires for it: a row dropped on path
   // proximity alone can belong to a finding whose own inline never
-  // anchored, and that finding would vanish from the posted review.</think><tool_call>edit<arg_key>newString</arg_key><arg_value>test("narrate keeps an id-less unanchorable comment's row and folds its body (BOOP-438)", async () => {
-  // The id-less form is the legacy shape. It carries no ownership
-  // signal, so the drop never fires for it: a row dropped on path
-  // proximity alone can belong to a finding whose own inline never
   // anchored, and that finding would vanish from the posted review.
   const block = anchorBlock(
     [
@@ -6455,6 +6451,173 @@ test("narrate keeps an id-less unanchorable comment's row beside an anchored inl
   assert.match(review.summary, /\|\s*B1\s*\|/);
   assert.match(review.summary, /src\/bar\.ts:2/);
   assert.match(review.summary, /cannot anchor/);
+});
+
+// runNarrateStage drives the narrate sub-stage directly, so the
+// BOOP-357 wiring and fold branches run without the upstream scope
+// sub-stage refusing a fixture whose git calls are stubbed.
+async function runNarrateStage(
+  block: string,
+  findings: AnchorFinding[],
+  ctx: Record<string, unknown>,
+  depsOverrides: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const deps = recordingDeps({
+    fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
+    ...depsOverrides,
+  });
+  const narrate = REVIEW_SUB_STAGES.find((s) => s.id === "narrate")!;
+  const state: Record<string, unknown> = {
+    openrouterApiKey: "fake",
+    walkthrough: "(test fixture walkthrough)",
+    findings,
+  };
+  await narrate.run(
+    ctx as never,
+    deps as never,
+    { runNarrator: async () => parseReviewOutput(block) } as never,
+    state as never,
+  );
+  return state;
+}
+
+test("narrate anchors a guessed in-diff line against the scope's changed-file set (BOOP-357)", async () => {
+  // The narrate stage reads `scope.changedFiles` and passes it to the
+  // resolver. The snippet matches nothing, but the file is in scope, so
+  // the comment stays postable at the first new-side line instead of
+  // being folded to summary-only.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | guess me |"],
+    ['{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"guess me"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "guess me", body: "The snippet did not match, but the file is in the reviewed scope.", path: "src/foo.ts", line: 10 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 1);
+  assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
+  assert.equal(review.inlineComments[0]!.line, 10);
+  assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
+  assert.equal(state.unanchoredInlineCount, 0);
+});
+
+test("narrate folds snippet comments when scope resolution fails (BOOP-357)", async () => {
+  // A failed scope is not a licence to guess: every snippet comment is
+  // folded to the line-0 sentinel and the finding stays visible in the
+  // summary's folded section.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | guess me |"],
+    ['{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"guess me"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "guess me", body: "The snippet cannot be resolved because the scope could not be established.", path: "src/foo.ts", line: 10 },
+    ],
+    { ...fakeCtx },
+    {
+      // Fail only the scope's changed-file read. The anchoring diff
+      // fetch still succeeds, so a removed fold branch would try to
+      // post against the unscoped result instead of folding.
+      execFile: async (cmd: string, args: string[]) => {
+        if (args.includes("--name-only")) throw new Error("git name-only failed");
+        if (cmd === "git" && args[0] === "diff") return { stdout: ANCHOR_DIFF };
+        return { stdout: "" };
+      },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 0);
+  assert.match(review.summary, /Findings without a resolved anchor/);
+  assert.match(review.summary, /guess me/);
+  assert.equal(state.unanchoredInlineCount, 1);
+});
+
+test("narrate splits a postable guess from a folded comment in one review (BOOP-357)", async () => {
+  // The realistic mixed shape: one in-scope snippet guesses a line,
+  // one out-of-scope snippet folds. Both buckets and the recorded
+  // unanchored count must stay distinct.
+  const block = anchorBlock(
+    [
+      "| B1 | 🔴 Blocking | `src/foo.ts:10` | guess row |",
+      "| F1 | 🟡 Follow-up | `src/bar.ts:1` | fold me |",
+    ],
+    [
+      '{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"guess body"}',
+      '{"id":"F1","path":"src/bar.ts","existing_code":"const alsoAbsent = 0;","body":"fold me"}',
+    ],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "guess row", body: "The in-scope snippet did not match.", path: "src/foo.ts", line: 10 },
+      { id: "F-1", expert: "stub-expert", severity: "follow-up", title: "fold me", body: "The out-of-scope snippet cannot be anchored.", path: "src/bar.ts", line: 1 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 1);
+  assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
+  assert.equal(review.inlineComments[0]!.line, 10);
+  assert.match(review.summary, /Findings without a resolved anchor/);
+  assert.match(review.summary, /fold me/);
+  assert.doesNotMatch(review.summary, /guess body/, "the postable guess is not folded");
+  assert.equal(state.unanchoredInlineCount, 1);
+});
+
+test("narrate folds snippet comments when the run has no checkout (BOOP-357)", async () => {
+  // The extracted fold helper's other caller: no repoDir means there is
+  // nothing to resolve against, so even an in-scope snippet folds.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | no checkout |"],
+    ['{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"no checkout"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "no checkout", body: "There is no checkout to resolve the anchor against.", path: "src/foo.ts", line: 10 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    { paths: {} },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 0);
+  assert.match(review.summary, /Findings without a resolved anchor/);
+  assert.match(review.summary, /no checkout/);
+  assert.equal(state.unanchoredInlineCount, 1);
 });
 
 test("checklistUpdatesForStage: inlines row reads the stage-recorded unanchored count (BOOP-438)", () => {

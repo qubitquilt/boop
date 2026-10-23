@@ -29,10 +29,16 @@
 //      unique match. Zero or multiple hits decline — guessing between
 //      candidates would trade one wrong location for another.
 //
-// On failure the line is `0`: a sentinel, never a fabricated line. A
-// `0`-line comment is posted as summary-only (see `postInlineComments`
-// and the narrate stage's folding). The legacy `<path>:<line>` form
-// stays accepted — a comment without a snippet keeps its model line.
+// On failure (no snippet match and the path is outside the scope) the
+// line is `0`: a sentinel, never a fabricated line. A `0`-line
+// comment is posted as summary-only. When the path IS in scope
+// (`changedFiles`) but the snippet still fails, the guess resolves
+// to the file's first new-side line (`line > 0`) with `lineGuessed:
+// true` and `anchored: false` — never to `0`. A comment without a
+// snippet keeps its model line. `resolveReviewAnchors` is the marker's
+// one consumer: it uses it to keep a guess in the postable bucket. The
+// marker is not serialized; `line === 0` identifies an out-of-diff
+// demotion.
 
 import path from "node:path";
 import type { ExecFileLike, FsLike, InlineComment, LogFn } from "../types.ts";
@@ -79,6 +85,14 @@ export type ResolvedAnchor = {
   // True when the resolver moved the comment to a different file
   // (the cross-file re-filing path).
   relocated: boolean;
+  // True only when the path is inside the PR's changed-file set but
+  // the snippet did not match — the finding is anchored to a guessed
+  // first new-side line and must never be demoted to prose-only.
+  // Consumed by `resolveReviewAnchors` to choose the postable bucket;
+  // not serialized. The field is always present, so no reader can
+  // mistake its absence for "out of diff"; out-of-diff demotions are
+  // `line === 0`.
+  lineGuessed: boolean;
 };
 
 type IndexedLine = { lineNum: number; content: string };
@@ -325,7 +339,14 @@ async function relocateAcrossFiles(
 
 // unanchorable returns the sentinel result: line 0, never a guess.
 function unanchorable(p: string): ResolvedAnchor {
-  return { path: p, line: 0, endLine: 0, anchored: false, relocated: false };
+  return {
+    path: p,
+    line: 0,
+    endLine: 0,
+    anchored: false,
+    relocated: false,
+    lineGuessed: false,
+  };
 }
 
 // resolveInlineAnchor resolves one comment. A comment without a
@@ -346,6 +367,7 @@ export async function resolveInlineAnchor(
   opts: {
     diffs: ParsedFileDiff[];
     readFile: (p: string) => Promise<string | null>;
+    changedFiles: string[];
   },
 ): Promise<ResolvedAnchor> {
   const existing = (comment.existingCode ?? "").trim();
@@ -360,6 +382,7 @@ export async function resolveInlineAnchor(
       endLine: line,
       anchored: line > 0,
       relocated: false,
+      lineGuessed: false,
     };
   }
   const targets = splitAndNormalizeAnchor(existing);
@@ -375,6 +398,7 @@ export async function resolveInlineAnchor(
         endLine: m.end,
         anchored: true,
         relocated: false,
+        lineGuessed: false,
       };
     }
   }
@@ -395,23 +419,78 @@ export async function resolveInlineAnchor(
       endLine: relocated.end,
       anchored: true,
       relocated: true,
+      lineGuessed: false,
     };
   }
+
+  // BOOP-357: a path inside the PR's changed-file set that did not
+  // match its snippet must not be demoted to prose-only. It resolves to
+  // the file's first new-side line, stays unanchored (the snippet did
+  // not match), and carries the line-guessed marker so the resolver can
+  // keep it in the postable bucket.
+  //
+  // Membership follows the same rename convention as `findDiff`: the
+  // scope's changed-file set is rename-aware (it names the new path), so
+  // a comment filed on the old path of a renamed file still counts and
+  // is returned under the new path.
+  const changedPath = own ? pickPath(own) : comment.path;
+  const pathChanged = opts.changedFiles.includes(changedPath);
+  if (pathChanged) {
+    // Derive the guess from the first actual new-side line across the
+    // file's hunks, not the first hunk's header newStart: a
+    // deletion-only hunk has no postable line, and a leading blank is
+    // dropped from the matched set, so the first surviving line can be
+    // past newStart. A later hunk still supplies a postable line when
+    // an earlier one is deletion-only.
+    let firstNewSideLine = 0;
+    for (const hunk of own?.hunks ?? []) {
+      const sideLines = extractNewSideLines(hunk);
+      if (sideLines.length > 0) {
+        firstNewSideLine = sideLines[0]!.lineNum;
+        break;
+      }
+    }
+    if (firstNewSideLine > 0) {
+      return {
+        path: changedPath,
+        line: firstNewSideLine,
+        endLine: firstNewSideLine,
+        anchored: false,
+        relocated: false,
+        lineGuessed: true,
+      };
+    }
+    // No usable diff hunk for this in-diff path: genuinely
+    // unanchorable (the file is in the changed set but carries no
+    // post-diff line we can guess).
+  }
+
   return unanchorable(comment.path);
 }
 
+// hasPostableLine is the postable policy in one place: a positive line
+// that either matched a snippet / legacy model line (`anchored`) or was
+// guessed inside the scope (`lineGuessed`). A guess never carries line
+// 0, and a folded result carries neither flag.
+function hasPostableLine(resolved: ResolvedAnchor): boolean {
+  return resolved.line > 0 && (resolved.anchored || resolved.lineGuessed);
+}
+
 // resolveReviewAnchors resolves every comment and splits the result
-// into anchored (postable) and unanchored (summary-only) sets. The
-// reader is cached per call so a cross-file relocation sweep re-reads
-// each file at most once — keep the cache, or a run with many
-// unanchorable comments re-reads every changed file once per comment.
+// into postable and folded (summary-only) sets. `postable` means "has a
+// line that may be posted", not "a snippet verified it": a guessed
+// in-diff line is postable with `anchored: false`. The reader is cached
+// per call so a cross-file relocation sweep re-reads each file at most
+// once — keep the cache, or a run with many folded comments re-reads
+// every changed file once per comment.
 export async function resolveReviewAnchors<T extends AnchorCandidate>(
   comments: T[],
   opts: {
     diffs: ParsedFileDiff[];
     readFile: (p: string) => Promise<string | null>;
+    changedFiles: string[];
   },
-): Promise<{ anchored: Array<T & ResolvedAnchor>; unanchored: Array<T & ResolvedAnchor> }> {
+): Promise<{ postable: Array<T & ResolvedAnchor>; folded: Array<T & ResolvedAnchor> }> {
   const cache = new Map<string, Promise<string | null>>();
   const readFile = (p: string): Promise<string | null> => {
     const hit = cache.get(p);
@@ -420,15 +499,22 @@ export async function resolveReviewAnchors<T extends AnchorCandidate>(
     cache.set(p, pending);
     return pending;
   };
-  const anchored: Array<T & ResolvedAnchor> = [];
-  const unanchored: Array<T & ResolvedAnchor> = [];
+  const postable: Array<T & ResolvedAnchor> = [];
+  const folded: Array<T & ResolvedAnchor> = [];
   for (const c of comments) {
-    const resolved = await resolveInlineAnchor(c, { diffs: opts.diffs, readFile });
+    const resolved = await resolveInlineAnchor(c, {
+      diffs: opts.diffs,
+      readFile,
+      changedFiles: opts.changedFiles,
+    });
     const merged = { ...c, ...resolved } as T & ResolvedAnchor;
-    if (resolved.anchored) anchored.push(merged);
-    else unanchored.push(merged);
+    // BOOP-357: a line-guessed finding (snippet did not match, but the
+    // path is in the PR's changed-file set) stays postable — it is not
+    // demoted to prose-only — while `anchored` remains false.
+    if (hasPostableLine(resolved)) postable.push(merged);
+    else folded.push(merged);
   }
-  return { anchored, unanchored };
+  return { postable, folded };
 }
 
 // resolveInsideRepo guards a model-supplied path against a `..`
