@@ -111,12 +111,14 @@ merge-readiness signal.]
 </details>
 ```
 
-The confidence and verdict render as shields.io badge images. The
+The confidence and verdict render as shieldcn badge images. The
 verdict comes from the findings: any Blocking → **Changes requested**,
 otherwise any Follow-up → **Commented**, otherwise **Approved**; a
-low-confidence run is never an approval. The findings list shows the
-finding ID and tier as one badge, the summary as the main line, and
-the file:line as a sub line. Non-Issues is collapsed and sits after
+low-confidence run is never an approval. The findings render as a
+two-column table: the finding ID and tier as one joined badge image,
+then the finding with the file:line as a sub line under it. The
+unanchorable findings render as the same table, with the file as the
+sub line. Non-Issues is collapsed and sits after
 "What this PR does well". No comment body uses emoji.
 
 A footer (added by the runner, not by the skill) reads:

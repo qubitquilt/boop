@@ -1141,7 +1141,7 @@ test("run: state-PATCH-502 + pod-2-starts -> no duplicate posts (QUB-103)", asyn
       {
         id: 42,
         body:
-          "## Boop review\n\n![Confidence: High](https://img.shields.io/badge/Confidence-High-brightgreen?style=flat-square)\n\n" +
+          "## Boop review\n\n![Confidence: High](https://shieldcn.dev/badge/Confidence-High-brightgreen.svg?size=xs)\n\n" +
           "## TL;DR\nLooks good.\n\n" +
           "<sub>Posted by [BoopPr](https://booppr.com) · [PR `0123456`](https://app.booppr.com/t/qubitquilt/prs/qubitquilt/boop/42) · [review #1](https://app.booppr.com/t/qubitquilt/runs/boop-x) · good boy powered</sub>\n" +
           "<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->\n",

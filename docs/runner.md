@@ -1093,8 +1093,8 @@ feature flag, skipped with one log line when the flag is off.
     mined-rules-miner → record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
-    findings badges, collapsed Non-Issues, boop-head-sha /
-    boop-review-id dedup markers, artifacts block)
+    findings table (joined ID+tier badges), collapsed Non-Issues,
+    boop-head-sha / boop-review-id dedup markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
 7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
     (BOOP-157/BOOP-160/BOOP-161); silence when nothing is fixable

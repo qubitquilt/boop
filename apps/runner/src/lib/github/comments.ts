@@ -640,6 +640,26 @@ const PATH_LINE_PATTERN = /(`[^`\n]+`\s*:\d+|`[^`\n]+`\s*:?line\s*\d+|[a-zA-Z0-9
 // the bad reference alongside prose has the reference
 // stripped.
 //
+// EMPTY_LOCATION_RE matches the location sub line a stripping pass
+// leaves behind. The presented findings table puts the path:line in
+// the finding cell as `<br><sub>`path:line`</sub>`; when the
+// placement check removes the reference, the cell keeps an empty
+// `<br><sub></sub>` (or `<br><sub>``</sub>` — the bare-path
+// alternative of the pattern strips the token but not its backtick
+// pair). Either way the cell would render a blank second line the
+// reader would read as a missing row.
+const EMPTY_LOCATION_RE = /<br\s*\/?>\s*<sub>\s*[`\s]*<\/sub>/gi;
+
+function dropEmptyLocations(text: string): string {
+  return text.replace(EMPTY_LOCATION_RE, "");
+}
+
+// An empty key set is the "nothing may be referenced" input the
+// empty-keys branch of dropUnreferencedPathLineRefs feeds through the
+// same strip mechanism the keyed path uses. A stable module const, so
+// the two paths strip identically by construction.
+const EMPTY_INLINE_KEYS: ReadonlySet<string> = new Set();
+
 // Exported for unit tests; production callers reach it
 // via postReview's inlineKeys parameter.
 export function dropUnreferencedPathLineRefs(
@@ -647,16 +667,25 @@ export function dropUnreferencedPathLineRefs(
   inlineKeys: ReadonlySet<string>,
 ): string {
   if (!inlineKeys || inlineKeys.size === 0) {
-    // No inline keys = nothing the summary can reference.
-    // Drop every path:line token (the summary is allowed
-    // to keep prose). Lines that lose all their content
-    // collapse.
-    const lines: string[] = [];
+    // No inline keys = nothing the summary can reference: every
+    // reference is unreferenced. Same strip mechanism as the keyed
+    // path below — pass-through for reference-less lines, the same
+    // residue cleanup, drop-on-empty. The one difference is the trim:
+    // a line that lost its reference has nothing left worth
+    // preserving position for.
+    //
+    // Reference-less lines pass through UNTOUCHED either way. Blank
+    // lines are Markdown block structure, not prose: the presented
+    // tables need the blank line before them, and a `</details>`
+    // needs the blank line after it or the next heading and table
+    // become literal text inside the HTML block.
+    const out: string[] = [];
     for (const line of body.split("\n")) {
-      const stripped = line.replace(PATH_LINE_PATTERN, "").trim();
-      if (!isBlankResidue(stripped)) lines.push(stripped);
+      const cleaned = stripUnreferencedRefs(line, EMPTY_INLINE_KEYS);
+      if (cleaned === null) continue;
+      out.push(cleaned === line ? line : cleaned.trim());
     }
-    return lines.join("\n");
+    return out.join("\n");
   }
   const out: string[] = [];
   for (const line of body.split("\n")) {
@@ -713,6 +742,9 @@ function stripUnreferencedRefs(
     }
   }
   rebuilt += line.slice(cursor);
+  // A stripped reference can leave the location sub line empty
+  // (`<br><sub></sub>`); drop it so the finding cell keeps one line.
+  rebuilt = dropEmptyLocations(rebuilt);
   const trimmed = rebuilt.trim();
   // Drop the line entirely when nothing is left (see
   // isBlankResidue). Tags and backticks count as nothing, so the

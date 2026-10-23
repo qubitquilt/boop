@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { CHECKLIST_ROWS } from "./checklist.ts";
+import { formatReviewComment, unanchoredBullet } from "./summary_format.ts";
 import {
   postStatus,
   postReview,
@@ -411,7 +412,7 @@ test("postReview posts summary with head-SHA marker", async () => {  let capture
   assert.equal(captured.repo, "boop");
   assert.equal(captured.issue_number, 42);
   assert.match(captured.body, /## Boop review/);
-  assert.match(captured.body, /!\[Confidence: High\]\(https:\/\/img\.shields\.io\/badge\/Confidence-High-brightgreen\?style=flat-square\)/);
+  assert.match(captured.body, /!\[Confidence: High\]\(https:\/\/shieldcn\.dev\/badge\/Confidence-High-brightgreen\.svg\?size=xs\)/);
   assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
 });
 
@@ -468,7 +469,7 @@ test("postReview uses re-review header when reviewNumber > 1", async () => {
   });
   await postReview(octokit, "body", 3, "low", ctx);
   assert.match(captured.body, /## Boop re-review #3/);
-  assert.match(captured.body, /!\[Confidence: Low\]\(https:\/\/img\.shields\.io\/badge\/Confidence-Low-critical\?style=flat-square\)/);
+  assert.match(captured.body, /!\[Confidence: Low\]\(https:\/\/shieldcn\.dev\/badge\/Confidence-Low-critical\.svg\?size=xs\)/);
   assert.match(captured.body, /review #3/);
 });
 
@@ -533,6 +534,94 @@ test("postReview drops a findings sub-line whose only reference was unreferenced
   assert.match(captured.body, /\*\*Fix it\*\*/);
 });
 
+test("postReview: a zero-inline-key run keeps the presented table rendering", async () => {
+  // B1 (PR #687 review): when every finding failed to anchor, the
+  // inline key set is empty. The old empty-keys branch trimmed and
+  // collapsed every line, which ate the blank line before the table
+  // and the one after `</details>` — the whole comment then rendered
+  // as literal text. Pin the composed path end to end.
+  const presented = [
+    "## Findings",
+    "",
+    "| ID | Finding |",
+    "| -- | ------- |",
+    "| ![B1 Blocking](x) | **Fix it**<br><sub>`src/gone.ts:9`</sub> |",
+    "",
+    "## What this PR does well",
+    "",
+    "Clean change.",
+    "",
+    "<details>",
+    "<summary>Non-Issues (explicitly verified)</summary>",
+    "",
+    "- Checked and fine.",
+    "",
+    "</details>",
+    "",
+    "## Findings without a resolved anchor",
+    "",
+    "These findings could not be anchored.",
+    "",
+    "| ID | Finding |",
+    "| -- | ------- |",
+    "| ![F1 Follow-up](y) | **Keep me**<br><sub>`src/orphan.ts`</sub> |",
+  ].join("\n");
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(octokit, presented, 1, "high", ctx, {}, new Set());
+  const body: string = captured.body;
+  // Both tables render: header, separator, and rows contiguous, with
+  // the blank lines around them intact.
+  assert.match(body, /## Findings\n\n\| ID \| Finding \|\n\| -- \| ------- \|\n\| !\[B1 Blocking\]\(x\) \| \*\*Fix it\*\* \|/);
+  assert.match(body, /<\/details>\n\n## Findings without a resolved anchor/);
+  assert.match(body, /could not be anchored\.\n\n\| ID \| Finding \|\n\| -- \| ------- \|\n\| !\[F1 Follow-up\]\(y\) \|/);
+  // The unreferenced path:line is still dropped, and no residue ships.
+  assert.ok(!body.includes(":9"), "unreferenced path:line shipped");
+  assert.ok(!/<br><sub>[`\s]*<\/sub>/.test(body), `empty location residue shipped: ${body}`);
+});
+
+test("postReview carries the presented findings table through formatter, placement check, and scrub", async () => {
+  // F6: the presented table is the composition of formatReviewComment
+  // (table reshape + cell escaping) and postReview (placement check,
+  // emoji scrub, trim). One anchored and one unanchored location must
+  // survive it end to end, and a pipe in a cell body must still be
+  // escaped when it reaches the posted body.
+  const narrator = [
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| B1 | Blocking | `src/kept.ts:42` | The guard folds instead of guessing |",
+    "",
+    "## Findings without a resolved anchor",
+    "",
+    unanchoredBullet("F1", "src/orphan.ts", "`x | y` in the switch"),
+    "",
+    "Commented",
+  ].join("\n");
+  const presented = formatReviewComment(narrator, []);
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(octokit, presented, 1, "high", ctx, {}, new Set(["src/kept.ts:42"]));
+  const body: string = captured.body;
+  // The anchored location survives the placement check (its key is
+  // in the set).
+  assert.match(body, /\*\*The guard folds instead of guessing\*\*<br><sub>`src\/kept\.ts:42`<\/sub> \|/);
+  // The unanchored row keeps the bare path (no inline key by
+  // definition, so there is no line reference to strip) and the pipe
+  // in its body is escaped for the table.
+  assert.match(body, /!\[F1 Follow-up\]\([^)]*\) \| \*\*`x \\\| y` in the switch\*\*<br><sub>`src\/orphan\.ts`<\/sub> \|/);
+  // Both tables stay contiguous — no stripped blank line between the
+  // separator and the rows.
+  assert.match(body, /\| ID \| Finding \|\n\| -- \| ------- \|\n\|/);
+  // No empty location residue shipped.
+  assert.ok(!/<br><sub>[`\s]*<\/sub>/.test(body), `empty location residue shipped: ${body}`);
+});
+
 test("postReview trims body to 65KB with truncation marker", async () => {
   let captured;
   const octokit = makeFakeOctokit({
@@ -542,6 +631,56 @@ test("postReview trims body to 65KB with truncation marker", async () => {
   await postReview(octokit, huge, 1, "medium", ctx);
   assert.ok(captured.body.length <= 65500);
   assert.match(captured.body, /\u2026\(truncated\)/);
+});
+
+test("dropUnreferencedPathLineRefs: strips a table cell's location without leaving an empty sub", () => {
+  // The presented findings table carries the location inside the
+  // finding cell (`<br><sub>`path:line`</sub>`). A stripped
+  // reference must not leave `<br><sub></sub>` behind — the cell
+  // would render a blank second line. The strip's real residue is
+  // the backtick pair (`<br><sub>``</sub>`): the bare-path
+  // alternative of PATH_LINE_PATTERN consumes the token, not the
+  // backticks around it.
+  const body = [
+    "| ![B1 Blocking](x) | **Fix it**<br><sub>`src/gone.ts:9`</sub> |",
+    "| ![F1 Follow-up](y) | **Keep me**<br><sub>`src/kept.ts:42`</sub> |",
+  ].join("\n");
+  const keys = new Set(["src/kept.ts:42"]);
+  const out = dropUnreferencedPathLineRefs(body, keys);
+  assert.match(out, /\*\*Keep me\*\*<br><sub>`src\/kept\.ts:42`<\/sub>/, "matching reference kept");
+  assert.match(out, /\*\*Fix it\*\* \|/, "the finding survives without its location");
+  // The strip's real residue is the backtick pair (`<br><sub>``</sub>`):
+  // the bare-path alternative of PATH_LINE_PATTERN consumes the token,
+  // not the backticks around it. Assert the family, not the bare form —
+  // an empty-sub check alone stays green on code without the fix.
+  assert.ok(!/<br><sub>[`\s]*<\/sub>/.test(out), `empty location residue shipped: ${out}`);
+});
+
+test("dropUnreferencedPathLineRefs: an empty key set keeps the blank lines the tables need", () => {
+  // The normal all-unanchored run has zero inline keys. Blank lines
+  // are Markdown block structure: dropping the one before a table
+  // header (or the one after a `</details>`) turns the rendered
+  // comment into literal text.
+  const body = [
+    "## Findings",
+    "",
+    "| ID | Finding |",
+    "| -- | ------- |",
+    "| ![B1 Blocking](x) | **Fix it**<br><sub>`src/gone.ts:9`</sub> |",
+    "",
+    "</details>",
+    "",
+    "## After",
+    "",
+  ].join("\n");
+  const out = dropUnreferencedPathLineRefs(body, new Set());
+  assert.match(
+    out,
+    /## Findings\n\n\| ID \| Finding \|\n\| -- \| ------- \|\n\| !\[B1 Blocking\]\(x\) \| \*\*Fix it\*\* \|/,
+    "the table header and rows stay contiguous with their blank line",
+  );
+  assert.match(out, /<\/details>\n\n## After/, "the blank line after </details> survives");
+  assert.ok(!out.includes(":9"), "the unreferenced path:line is dropped");
 });
 
 test("dropUnreferencedPathLineRefs: drops path:line with no matching inline", () => {

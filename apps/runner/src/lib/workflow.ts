@@ -168,7 +168,7 @@ import {
   dropFindingsRows,
   parseNarratorTag,
 } from "./summary_reconcile.ts";
-import { formatReviewAndVerdict } from "./summary_format.ts";
+import { formatReviewAndVerdict, unanchoredBullet } from "./summary_format.ts";
 import {
   fetchDiffForAnchoring,
   readRepoFileText,
@@ -5157,12 +5157,16 @@ function foldUnanchoredIntoSummary(
   unanchored: Review["inlineComments"],
 ): string {
   if (unanchored.length === 0) return summary;
-  const lines = unanchored.map((c) => {
-    const id = c.narratorId ? `\`${c.narratorId}\` ` : "";
-    const loc = c.path ? `(${c.path}) ` : "";
-    const body = (c.body || "").split("\n")[0]!.trim().slice(0, 300);
-    return `- ${id}${loc}${body}`;
-  });
+  // unanchoredBullet (summary_format.ts) owns the bullet grammar; the
+  // presented-form parser reads the same module, so a shape change
+  // fails there instead of silently reverting the section to a list.
+  const lines = unanchored.map((c) =>
+    unanchoredBullet(
+      c.narratorId,
+      c.path || "",
+      (c.body || "").split("\n")[0]!.trim().slice(0, 300),
+    ),
+  );
   return [
     summary.trimEnd(),
     "",
