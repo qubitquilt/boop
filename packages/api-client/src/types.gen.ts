@@ -1743,7 +1743,6 @@ export interface components {
         PlanLimits: {
             priority_class: string;
             storage_quota_gb: number;
-            daily_review_limit: number;
             monthly_review_limit: number;
         };
         TenantConfig: {
@@ -2050,7 +2049,6 @@ export interface components {
         Bucket: "hour" | "day" | "week";
         TenantKpi: {
             reviews_today: number;
-            daily_review_limit: number;
             success_rate: number;
             cost_this_month: number;
             monthly_budget_usd: number;
@@ -2203,7 +2201,6 @@ export interface components {
             monthly_price_usd: number;
             paused: boolean;
             reviews_today: number;
-            daily_review_limit: number;
             monthly_review_limit: number;
             spend_this_month_usd: number;
             monthly_budget_usd: number;

@@ -5,8 +5,8 @@ package store
 // transition); MarkCanceledRuns moves pending/running rows to
 // `canceled` and releases the tracked-PR anchor; the orphan
 // pass skips cancel-requested rows so a deleted Job's run is
-// never labeled a failure; and the daily-cap counter excludes
-// canceled runs (maintainer decision: cap-exempt).
+// never labeled a failure; and the reviews-today usage count
+// excludes canceled runs.
 
 import (
 	"context"
@@ -188,7 +188,7 @@ func TestMarkOrphanedRuns_SkipsCancelRequested(t *testing.T) {
 func TestCountTenantReviewsToday_ExcludesCanceled(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanPowerSolo, StorageQuotaGB: 10, DailyReviewLimit: 5}); err != nil {
+	if _, err := st.UpsertTenant(ctx, Tenant{ID: "acme", DisplayName: "Acme", Plan: PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()

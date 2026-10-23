@@ -93,17 +93,6 @@ export default async function TenantHome(props: {
         <KpiCard
           label="Reviews today"
           value={kpis.reviews_today}
-          delta={{
-            pct: 0,
-            direction: "flat",
-            caption: `limit ${kpis.daily_review_limit}`,
-          }}
-          accent={
-            kpis.daily_review_limit > 0 &&
-            kpis.reviews_today >= kpis.daily_review_limit
-              ? "bad"
-              : "default"
-          }
         />
         <KpiCard
           label="Cost this month"

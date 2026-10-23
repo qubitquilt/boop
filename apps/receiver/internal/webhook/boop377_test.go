@@ -68,7 +68,6 @@ func newBOOP377Fixture(t *testing.T, jobStatus string) (*httptest.Server, *store
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
-		DailyReviewLimit: 50,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}

@@ -165,8 +165,7 @@ Ack body shape (always JSON, status 202):
 ```
 
 `status` is one of: `accepted`, `duplicate`, `ignored`, or a
-rate-limit reason (`tenant_paused` / `daily_cap` — see
-[BOOP-21](#daily-cap--priorityclass-boop-231)). The
+rate-limit reason (`tenant_paused` / `monthly_budget`). The
 `X-GitHub-Delivery` ID is logged for every event so GitHub's redelivery
 tool can be cross-referenced.
 
@@ -456,7 +455,6 @@ carries:
   `BOOP_DASHBOARD_TOKEN`, `BOOP_JOB_NAME`; `OPENROUTER_MODEL`,
   `OPENROUTER_HTTP_REFERER`/`_APP_TITLE`/`_APP_CATEGORIES`;
   `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`;
-  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-21);
   `BOOP_MODEL_ROUTING_JSON` (BOOP-309 — the diff-size routing table
   the runner picks the run's model from, forwarded from the
   receiver's own optional env var of the same name);
@@ -843,10 +841,10 @@ list 403s every `/api/admin/*` call.
 
 `internal/store/pricing.go` is the pricing ladder as code:
 `PlanSpecFor(plan)` resolves Solo / Power Solo / Team / Enterprise to
-(priority class, storage quota, daily/monthly review limits). Every
-writer of the tenants table — onboarding, the homelab seed, the config
-API — stamps the same numbers. Unknown or empty plans fall back to
-Solo's limits, never to uncapped.
+priority class, storage quota, monthly review-limit metadata, and
+review depth. Every writer of the tenants table — onboarding, the
+homelab seed, the config API — stamps the same values. Unknown or
+empty plans fall back to Solo's settings.
 
 The **review-depth ladder** (BOOP-329) is the other axis of the same
 table: a review runs at `base`, `plus` or `apex`, and each plan buys
@@ -871,14 +869,13 @@ terminal-Job pass releases it with a compare-and-set on
 `holderIdentity`. A repo without a Lease (pre-BOOP-14) runs on the
 legacy EmptyDir work volume.
 
-## Daily cap + PriorityClass (BOOP-21)
+## Tenant pause + PriorityClass (BOOP-21)
 
-Before submitting, the webhook checks the tenant's pause flag and
-`daily_review_limit` against `CountTenantReviewsToday` (UTC-midnight
-boundary). A trip acks `rate_limited` with the reason
-(`tenant_paused` / `daily_cap`) and the reset time — next UTC
-midnight. The Job carries `BOOP_DAILY_REVIEW_LIMIT`/`_USED` and the
-tenant's `boop-low`/`boop-medium`/`boop-high` PriorityClass
+Before submitting, the webhook checks the tenant's pause flag. A
+paused tenant acks `rate_limited` with reason `tenant_paused` and no
+Job is created. The submit path separately retains the monthly-budget
+gate. The Job carries the tenant's
+`boop-low`/`boop-medium`/`boop-high` PriorityClass
 (`apps/k8s/base/priority-class.yaml`).
 
 ## Artifact presign (BOOP-18)

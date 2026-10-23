@@ -808,7 +808,6 @@ type BillingResponse struct {
 
 // BillingRow defines model for BillingRow.
 type BillingRow struct {
-	DailyReviewLimit int     `json:"daily_review_limit"`
 	DisplayName      string  `json:"display_name"`
 	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
 
@@ -1075,7 +1074,6 @@ type PersonaTierMin string
 
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
-	DailyReviewLimit   int    `json:"daily_review_limit"`
 	MonthlyReviewLimit int    `json:"monthly_review_limit"`
 	PriorityClass      string `json:"priority_class"`
 	StorageQuotaGb     int    `json:"storage_quota_gb"`
@@ -1498,7 +1496,6 @@ type TenantFindingsResponse struct {
 type TenantKpi struct {
 	ActiveMembers    int     `json:"active_members"`
 	CostThisMonth    float32 `json:"cost_this_month"`
-	DailyReviewLimit int     `json:"daily_review_limit"`
 	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
 	ReviewsToday     int     `json:"reviews_today"`
 	SuccessRate      float32 `json:"success_rate"`

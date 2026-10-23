@@ -421,10 +421,9 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	// docs/pricing.md publishes — instead of the
 	// hardcoded solo/boop-low/10GB/uncapped shape this
 	// path carried before the ladder existed. New installs
-	// land on Solo (1 GB PVC per repo, 5 reviews/day,
-	// boop-low); a plan upgrade is the operator's move
-	// (BOOP-26's billing page surfaces the limits the
-	// tier buys).
+	// land on Solo (1 GB PVC per repo, boop-low); a plan
+	// upgrade is the operator's move (BOOP-26's billing
+	// page surfaces the quotas the tier buys).
 	spec := store.PlanSpecFor(store.PlanSolo)
 	tenant := store.Tenant{
 		ID:                       meta.AccountLogin,
@@ -439,16 +438,15 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 		// against the tenant from day one. The allow-list is
 		// operator-editable (public client ids, not secrets).
 		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
-		// The spec's numbers ride onto the row so the
-		// BOOP-21 daily cap and the BOOP-14 PVC sizing
-		// enforce what the tier advertises. The display
-		// name defaults to the account login so the
+		// The spec's values ride onto the row so the
+		// priority class and BOOP-14 PVC sizing match
+		// the tier. The display name defaults to the
+		// account login so the
 		// dashboard's tenant list shows something useful
 		// until the admin lands on /t/<slug>/settings and
 		// renames it.
-		PriorityClass:    spec.PriorityClass,
-		StorageQuotaGB:   spec.StorageQuotaGB,
-		DailyReviewLimit: spec.DailyReviewLimit,
+		PriorityClass:  spec.PriorityClass,
+		StorageQuotaGB: spec.StorageQuotaGB,
 	}
 	row, err := h.store.UpsertTenant(ctx, tenant)
 	if err != nil {

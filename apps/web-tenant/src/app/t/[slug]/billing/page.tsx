@@ -6,9 +6,9 @@ import type { TenantKpi, TenantSummary } from "@boop/api-client/tenant";
 
 /**
  * BOOP-42 / D5: the billing view. Plan card from
- * getTenantSummary (plan + PlanLimits), usage progress from
- * getTenantKPIs (cost vs budget, reviews today vs daily
- * limit). Invoices are an empty-state placeholder (Stripe
+ * getTenantSummary (plan + PlanLimits), usage from
+ * getTenantKPIs (cost vs budget and reviews today). Invoices
+ * are an empty-state placeholder (Stripe
  * is a stub per BOOP-26).
  */
 
@@ -42,8 +42,6 @@ export default async function TenantBillingPage(props: {
 
   const costRatio =
     kpis.monthly_budget_usd > 0 ? kpis.cost_this_month / kpis.monthly_budget_usd : 0;
-  const dailyRatio =
-    kpis.daily_review_limit > 0 ? kpis.reviews_today / kpis.daily_review_limit : 0;
 
   return (
     <PageContainer gap="gap-6" maxWidth={980}>
@@ -86,19 +84,6 @@ export default async function TenantBillingPage(props: {
             </div>
             <strong style={{ color: "var(--boop-fg)" }}>
               {summary.plan_limits.storage_quota_gb} GB
-            </strong>
-          </div>
-          <div>
-            <div
-              style={{
-                color: "var(--boop-fg-muted)",
-                fontSize: "var(--boop-font-size-2xs)",
-              }}
-            >
-              Daily review limit
-            </div>
-            <strong style={{ color: "var(--boop-fg)" }}>
-              {summary.plan_limits.daily_review_limit}
             </strong>
           </div>
           <div>
@@ -174,11 +159,8 @@ export default async function TenantBillingPage(props: {
               }}
             >
               <span>Reviews today</span>
-              <span>
-                {kpis.reviews_today} / {kpis.daily_review_limit}
-              </span>
+              <span>{kpis.reviews_today}</span>
             </div>
-            <Meter ratio={dailyRatio} />
           </div>
         </div>
       </Surface>

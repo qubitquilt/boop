@@ -238,7 +238,6 @@ export const ADMIN_BILLING = {
       monthly_price_usd: 400,
       paused: false,
       reviews_today: 7,
-      daily_review_limit: 25,
       monthly_review_limit: 500,
       spend_this_month_usd: 41.2,
       monthly_budget_usd: 200,

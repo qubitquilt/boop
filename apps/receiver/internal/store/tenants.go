@@ -68,6 +68,10 @@ var ErrUnknownTenantRepo = errors.New("store: unknown tenant_repo")
 // database; a nil/empty slice is the zero value the helpers
 // write when the column is unset, and the read path leaves
 // a nil slice when the column is NULL.
+//
+// tenants.daily_review_limit is deprecated (BOOP-383). The
+// column remains in the database for schema compatibility, but
+// this projection and every tenant write deliberately omit it.
 type Tenant struct {
 	ID                       string
 	DisplayName              string
@@ -78,7 +82,6 @@ type Tenant struct {
 	WebhookSecretEnc         []byte
 	OpenRouterAPIKeyEnc      []byte
 	OpenRouterMonthlyBudget  *float64
-	DailyReviewLimit         int
 	MonthlyReviewLimit       int
 	PriorityClass            string
 	StorageQuotaGB           int
@@ -162,11 +165,11 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			webhook_secret_enc,
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
-			daily_review_limit, monthly_review_limit,
+			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			allowed_cli_client_ids,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
@@ -191,7 +194,6 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			webhook_secret_enc          = COALESCE(excluded.webhook_secret_enc, tenants.webhook_secret_enc),
 			openrouter_api_key_enc      = excluded.openrouter_api_key_enc,
 			openrouter_monthly_budget_usd = excluded.openrouter_monthly_budget_usd,
-			daily_review_limit          = excluded.daily_review_limit,
 			monthly_review_limit        = excluded.monthly_review_limit,
 			priority_class              = excluded.priority_class,
 			storage_quota_gb            = excluded.storage_quota_gb,
@@ -207,7 +209,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 		nullBytes(t.WebhookSecretEnc),
 		nullBytes(t.OpenRouterAPIKeyEnc),
 		nullFloat64Ptr(t.OpenRouterMonthlyBudget),
-		t.DailyReviewLimit, t.MonthlyReviewLimit,
+		t.MonthlyReviewLimit,
 		t.PriorityClass, t.StorageQuotaGB, boolToInt(t.Paused),
 		marshalCLIClientIDs(t.AllowedCLIClientIDs),
 		t.CreatedAt.Format(time.RFC3339Nano), t.UpdatedAt.Format(time.RFC3339Nano),
@@ -230,7 +232,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			webhook_secret_enc,
 			openrouter_api_key_enc,
 			openrouter_monthly_budget_usd,
-			daily_review_limit, monthly_review_limit,
+			monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
 			COALESCE(allowed_cli_client_ids, '[]'),
 			offboarded_at, COALESCE(offboarded_by, ''),
@@ -257,7 +259,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&t.GitHubAppClientID,
 		&clientSecret, &webhookEnc, &openrouter,
 		&budget,
-		&t.DailyReviewLimit, &t.MonthlyReviewLimit,
+		&t.MonthlyReviewLimit,
 		&t.PriorityClass, &t.StorageQuotaGB, &paused,
 		&cliIDs,
 		&offboardedAt, &offboardedBy,
@@ -680,11 +682,8 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 // rows for a tenant created since the given UTC
 // midnight. The query joins on `runs.tenant_id`
 // (the BOOP-21 column) and filters by `created_at`,
-// not `started_at`, because the cap fires before
-// submitJob — a webhook that lands at 23:59 UTC and
-// gets rate_limited never inserts a row, so it does
-// not count toward tomorrow's quota; a webhook that
-// lands at 00:00:01 UTC counts toward the new day.
+// so the KPI counts review rows accepted since the
+// start of the UTC day.
 //
 // The query uses `idx_runs_tenant_created` (added in
 // migration v10) so the lookup is O(log n) as the
@@ -706,11 +705,9 @@ func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, mi
 		SELECT COUNT(*) FROM runs
 		WHERE tenant_id = $1
 		  AND created_at >= $2
-		  -- BOOP-143 (maintainer decision): a canceled run does
-		  -- not count against the daily cap — a tenant who
-		  -- cancels a runaway should not pay for it twice.
-		  -- The row still exists (it was created at submit);
-		  -- the exclusion frees the slot at cancel time.
+		  -- BOOP-143: canceled runs stay out of the
+		  -- reviews-today usage count. The row remains in
+		  -- history; it is only excluded from this aggregate.
 		  AND status != 'canceled'
 	`, tenantID, midnightUTC.UTC().Format(time.RFC3339Nano)).Scan(&count); err != nil {
 		return 0, fmt.Errorf("store: count tenant reviews today: %w", err)

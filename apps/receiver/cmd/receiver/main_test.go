@@ -144,9 +144,9 @@ func TestParseInt64List(t *testing.T) {
 }
 
 // BOOP-26: the homelab seed writes the Power Solo rung of
-// the plan ladder — plan=power_solo, boop-medium, 30 GB,
-// 50 reviews/day — and stays a no-op once any tenant
-// exists. This is the exit criterion's seed assertion.
+// the plan ladder — plan=power_solo, boop-medium, 30 GB —
+// and stays a no-op once any tenant exists. This is the
+// exit criterion's seed assertion.
 func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 	t.Setenv("BOOP_HOMELAB_TENANT_ID", "qubitquilt")
 	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
@@ -168,9 +168,6 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 	}
 	if tenant.StorageQuotaGB != 30 {
 		t.Errorf("storage_quota_gb = %d, want 30", tenant.StorageQuotaGB)
-	}
-	if tenant.DailyReviewLimit != 50 {
-		t.Errorf("daily_review_limit = %d, want 50", tenant.DailyReviewLimit)
 	}
 
 	// BOOP-27: the seed writes the tenant_config row with
@@ -209,7 +206,7 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 
 // BOOP-26: the plan env override still wins for dev
 // clusters, and an unknown plan value degrades to the solo
-// rung's limits (never uncapped, never high priority).
+// rung's settings (never high priority or deep review).
 func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
 	t.Setenv("BOOP_HOMELAB_TENANT_ID", "devlab")
 	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
@@ -227,8 +224,8 @@ func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
 	if tenant.Plan != store.PlanTeam {
 		t.Errorf("plan = %q, want team", tenant.Plan)
 	}
-	if tenant.DailyReviewLimit != 200 || tenant.StorageQuotaGB != 100 {
-		t.Errorf("limits = %d/day %d GB, want the team rung (200/day, 100 GB)", tenant.DailyReviewLimit, tenant.StorageQuotaGB)
+	if tenant.StorageQuotaGB != 100 {
+		t.Errorf("storage_quota_gb = %d, want the team rung's 100 GB", tenant.StorageQuotaGB)
 	}
 }
 

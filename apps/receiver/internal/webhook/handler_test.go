@@ -395,6 +395,66 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 	}
 }
 
+// BOOP-383: a legacy daily_review_limit value no longer refuses
+// work or reaches the Job, while the independent operator pause
+// still refuses submission.
+func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	if _, err := st.DB().ExecContext(ctx, `UPDATE tenants SET daily_review_limit = 1 WHERE id = 'acme'`); err != nil {
+		t.Fatalf("set legacy daily limit: %v", err)
+	}
+	now := clampToToday(time.Now().UTC())
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: "previous-review", Owner: "qubitquilt", Repo: "boop", PRNumber: 512,
+		CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1,
+		Status: store.StatusSucceeded, StartedAt: now, CreatedAt: now, TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed today's review: %v", err)
+	}
+
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-no-daily-cap", owner: "qubitquilt", repo: "boop", number: 513,
+		headSHA: "bbbbbbb", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submit above legacy daily limit: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("outcome = %v (reason %q), want accepted despite the legacy daily limit", res.Outcome, res.ResetReason)
+	}
+
+	jobName := store.BuildJobName("qubitquilt", "boop", 513, "bbbbbbb")
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "BOOP_DAILY_REVIEW_LIMIT" || env.Name == "BOOP_DAILY_REVIEW_USED" {
+			t.Errorf("Job carries removed daily-cap env var %s", env.Name)
+		}
+	}
+
+	if err := st.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	res, err = h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-paused", owner: "qubitquilt", repo: "boop", number: 514,
+		headSHA: "ccccccc", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submit paused tenant: %v", err)
+	}
+	if res.Outcome != outcomeRateLimited || res.ResetReason != "tenant_paused" {
+		t.Fatalf("paused outcome = %v, reason = %q; want rate limited tenant_paused", res.Outcome, res.ResetReason)
+	}
+}
+
 func TestBuildJob(t *testing.T) {
 	job, err := buildJob(templateVars{
 		Owner:           "michaelruelas",

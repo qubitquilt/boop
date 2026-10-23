@@ -24,8 +24,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/michaelruelas/boop-receiver/internal/auth"
 	openapi "github.com/michaelruelas/boop-receiver/internal/api"
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -55,7 +55,7 @@ func writeListParamError(w http.ResponseWriter, field, message string) {
 // (BOOP-40/BOOP-41) will edit; fields the caller cannot act on
 // at member level (encrypted blobs, budget) are
 // deliberately absent. The BOOP-26 plan-limit block
-// (priority class, quotas, caps) is what the billing page
+// (priority class and quotas) is what the billing page
 // (/t/<slug>/billing, BOOP-42) renders — no separate
 // billing endpoint needed.
 type TenantSummaryResponse struct {
@@ -79,7 +79,6 @@ type TenantSummaryResponse struct {
 type PlanLimits struct {
 	PriorityClass      string `json:"priority_class"`
 	StorageQuotaGB     int    `json:"storage_quota_gb"`
-	DailyReviewLimit   int    `json:"daily_review_limit"`
 	MonthlyReviewLimit int    `json:"monthly_review_limit"`
 }
 
@@ -122,7 +121,6 @@ func (h *Handler) TenantSummary(w http.ResponseWriter, r *http.Request) {
 		PlanLimits: PlanLimits{
 			PriorityClass:      t.PriorityClass,
 			StorageQuotaGB:     t.StorageQuotaGB,
-			DailyReviewLimit:   t.DailyReviewLimit,
 			MonthlyReviewLimit: t.MonthlyReviewLimit,
 		},
 		Paused:    t.Paused,

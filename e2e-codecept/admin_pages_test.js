@@ -27,7 +27,7 @@ Scenario("the header renders the summary the row list promised", async ({ I }) =
   I.see("team");
   I.see("3 repos");
   I.see("boop-medium");
-  I.see("25 reviews/day");
+  I.dontSee("reviews/day");
   I.see("20 GB");
   I.seeNoConsoleErrors();
 });
@@ -317,7 +317,8 @@ Scenario("the billing table shows plan, usage, and spend", async ({ I }) => {
   I.waitForText("Acme Corp", 15);
   I.see("Team");
   I.see("$400");
-  I.see("7 / 25");
+  I.see("Reviews today");
+  I.see("7");
   I.see("500");
   I.see("$41.20");
   I.dontSee("No billing rows.");

@@ -4,9 +4,8 @@ package webhook
 // recorded with the maintainer before this code:
 //
 //   1. `canceled` is a fifth run status (not `failed` + a
-//      failure class) and does NOT count against the tenant's
-//      daily cap — a tenant who cancels a runaway should not
-//      pay for it twice.
+//      failure class) and is excluded from the tenant's
+//      reviews-today usage count.
 //   2. Recorded spend stays recorded; refunds ride the
 //      existing manual flow.
 //   3. Platform admin only; tenant-facing cancel would be a

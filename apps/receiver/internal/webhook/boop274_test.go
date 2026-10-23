@@ -45,7 +45,7 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	} {
 		if _, err := st.UpsertTenant(ctx, store.Tenant{
 			ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo,
-			StorageQuotaGB: 5, DailyReviewLimit: 50,
+			StorageQuotaGB: 5,
 		}); err != nil {
 			t.Fatalf("seed tenant %s: %v", tc.id, err)
 		}
@@ -96,10 +96,10 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	if _, err := st.UpsertPR(ctx, store.PR{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 1,
 		HeadSHA: "aaaaaaa", Title: "Add the thing",
-		State:             store.PRStateOpen,
-		AuthorLogin:       "alice",
-		AuthorUserID:      4242,
-		LastSeenAt:        now.Add(-time.Hour),
+		State:        store.PRStateOpen,
+		AuthorLogin:  "alice",
+		AuthorUserID: 4242,
+		LastSeenAt:   now.Add(-time.Hour),
 	}); err != nil {
 		t.Fatalf("seed acme pr: %v", err)
 	}
@@ -574,8 +574,8 @@ func TestBOOP274_TenantKPIs(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.DailyReviewLimit != 50 {
-		t.Errorf("daily_review_limit = %d, want 50", got.DailyReviewLimit)
+	if strings.Contains(body, `"daily_review_limit"`) {
+		t.Errorf("KPIs expose the deprecated daily limit: %s", body)
 	}
 	if got.ActiveMembers != 2 {
 		t.Errorf("active_members = %d, want 2 (alice + bob)", got.ActiveMembers)

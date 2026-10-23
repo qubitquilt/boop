@@ -79,8 +79,8 @@ export function BillingTable({ rows }: { rows: Row[] }) {
         { key: "paused", header: "Paused", value: (r) => (r.paused ? "yes" : "no") },
         {
           key: "reviews_today",
-          header: "Today / limit",
-          value: (r) => `${r.reviews_today} / ${r.daily_review_limit}`,
+          header: "Reviews today",
+          value: (r) => r.reviews_today,
         },
         { key: "monthly_review_limit", header: "Monthly limit", align: "right" },
         {

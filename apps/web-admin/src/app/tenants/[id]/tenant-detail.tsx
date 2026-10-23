@@ -113,8 +113,7 @@ export function TenantDetail({
             <strong style={{ color: "var(--boop-fg-soft)", fontWeight: 500 }}>
               {summary.plan_limits?.priority_class}
             </strong>{" "}
-            · {summary.plan_limits?.daily_review_limit} reviews/day ·{" "}
-            {summary.plan_limits?.storage_quota_gb} GB
+            · {summary.plan_limits?.storage_quota_gb} GB
           </p>
         ) : null}
         <Tabs

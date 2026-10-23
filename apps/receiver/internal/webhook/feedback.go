@@ -81,9 +81,9 @@ func (h *Handler) allowFeedback(userID int64) bool {
 }
 
 // allowOnDemandReview is the BOOP-31 per-tenant
-// variant of allowFeedback. The cap is 10/hour so a
-// misbehaving dashboard cannot pin a tenant at its
-// daily review limit by spamming "Review now".
+// variant of allowFeedback. The 10/hour cap prevents a
+// misbehaving dashboard from triggering unbounded reviews
+// by spamming "Review now".
 //
 // The nil-map lazy-init fallback mirrors allowFeedback:
 // NewHandler initialises both maps at boot; this is the

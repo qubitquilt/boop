@@ -385,7 +385,7 @@ func newSubmitCoreTestHandler(st *store.Store, kube *kubefake.Clientset) *Handle
 // BOOP-112: a legacy-path delivery (no verified tenant) whose
 // installation.id resolves to no tenant row is refused with
 // no_tenant — not run unattributed. The old ("", "") fall-through
-// meant no daily cap, the platform OpenRouter key paying, and a
+// meant no tenant policy, the platform OpenRouter key paying, and a
 // run row with an empty tenant_id, all reachable by anyone who
 // installed the platform App. The refusal lands no run row and
 // no K8s Job.
@@ -485,7 +485,7 @@ func TestHandlePullRequest_UnresolvedTenantAcksNoTenant(t *testing.T) {
 // 2026-09-17 review F1: a delivery HMAC-verified against tenant
 // acme's secret but carrying tenant globex's installation id
 // must be refused, not attributed to globex. Before the fix the
-// run row, PriorityClass, and daily-cap counters all followed
+// run row, PriorityClass, and usage counters all followed
 // the body-parsed installation id. The refusal lands no run row
 // and no K8s Job.
 func TestSubmitJobCore_VerifiedTenantMismatchIsRefused(t *testing.T) {

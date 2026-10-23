@@ -32,7 +32,6 @@ export const TENANT_SUMMARY = {
   plan_limits: {
     priority_class: "boop-medium",
     storage_quota_gb: 20,
-    daily_review_limit: 25,
     monthly_review_limit: 500,
   },
   paused: false,
@@ -42,7 +41,6 @@ export const TENANT_SUMMARY = {
 
 export const TENANT_KPIS = {
   reviews_today: 7,
-  daily_review_limit: 25,
   cost_this_month: 41.2,
   monthly_budget_usd: 200,
   success_rate: 0.94,
