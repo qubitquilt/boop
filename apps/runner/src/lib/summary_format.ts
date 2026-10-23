@@ -331,18 +331,23 @@ function rewriteFindingsSection(
 // --- unanchored findings → the same table shape --------------------------
 
 // The narrate stage appends the findings it could not anchor as
-// bullets: the id in backticks, the path in parentheses, then the
-// body. The presented form is the same two-column table the anchored
+// bullets. Two shapes are conforming, both written by
+// foldUnanchoredIntoSummary:
+//
+//   - `ID` (path) body   — the comment carried a narrator id
+//   - (path) body        — no narrator id; the runner still writes it
+//
+// The presented form is the same two-column table the anchored
 // findings use, with the path as the sub line (no line was resolved,
-// so there is none to show).
+// so there is none to show). Anything else — a prose bullet — bails
+// the rewrite: a half-rendered table is worse than the list.
 const UNANCHORED_HEADING_RE = /^Findings without a resolved anchor$/i;
 
-const UNANCHORED_ROW_RE = /^-\s+`([^`]+)`\s*(?:\(([^)]*)\))?\s*(.*)$/;
+const UNANCHORED_ROW_RE = /^-\s+(?:`([^`]+)`\s*)?(?:\(([^)\s]+)\)\s*)?(.*)$/;
 
 // rewriteUnanchoredSection renders the unanchored findings as a
-// table. A bullet that does not parse bails the whole section: a
-// half-rendered table (some rows as bullets, some as rows) is worse
-// than the bullet list it replaced.
+// table. A bullet that is not one of the fold's two shapes bails the
+// whole section, so prose is never turned into invented rows.
 function rewriteUnanchoredSection(body: string): string {
   const { preamble, sections } = splitSections(body);
   const idx = sections.findIndex((s) => UNANCHORED_HEADING_RE.test(s.heading));
@@ -354,23 +359,26 @@ function rewriteUnanchoredSection(body: string): string {
     if (!/^\s*-\s+/.test(line)) continue;
     const m = UNANCHORED_ROW_RE.exec(line);
     if (!m) return body;
-    // A bullet without an id is not one the runner wrote — bail the
-    // whole section rather than render a row with an empty badge.
-    if (!(m[1] || "").trim()) return body;
-    parsed.push({ id: m[1] || "", path: m[2] || "", body: m[3] || "" });
+    const id = (m[1] || "").trim();
+    const path = (m[2] || "").trim();
+    // No id and no path: the runner did not write this bullet.
+    if (!id && !path) return body;
+    parsed.push({ id, path, body: m[3] || "" });
   }
   if (parsed.length === 0) return body;
 
   const rendered: string[] = [];
   for (const row of parsed) {
     const badge = inlineTierBadge(row.id);
-    const main = escapeCell(row.body);
-    if (!main) continue;
-    const id = badge || escapeCell(row.id);
+    // The fold invariant (workflow.ts) is that every comment passed
+    // to the fold lands in the posted review. An empty body must not
+    // drop the row — the id and the path still identify the finding,
+    // so the cell reads as "no description".
+    const text = escapeCell(row.body);
+    const main = text ? `**${text}**` : "—";
+    const identity = badge || (row.id ? escapeCell(row.id) : "—");
     const loc = row.path ? location(row.path) : "";
-    // The same bold finding the anchored table renders — the two
-    // tables share a shape, so they share a column styling.
-    rendered.push(`| ${id} | **${main}**${loc} |`);
+    rendered.push(`| ${identity} | ${main}${loc} |`);
   }
   if (rendered.length === 0) return body;
 

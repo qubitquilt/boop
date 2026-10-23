@@ -663,10 +663,23 @@ export function dropUnreferencedPathLineRefs(
   if (!inlineKeys || inlineKeys.size === 0) {
     // No inline keys = nothing the summary can reference.
     // Drop every path:line token (the summary is allowed
-    // to keep prose). Lines that lose all their content
-    // collapse.
+    // to keep prose). A line that loses all its content
+    // collapses.
+    //
+    // Lines WITHOUT a reference pass through byte for byte. Blank
+    // lines are Markdown block structure, not prose: the presented
+    // tables need the blank line before them, and a `</details>`
+    // needs the blank line after it or the next heading and table
+    // become literal text inside the HTML block. Trimming every line
+    // here (the old behavior) corrupted the whole comment on a run
+    // where nothing anchored.
     const lines: string[] = [];
     for (const line of body.split("\n")) {
+      PATH_LINE_PATTERN.lastIndex = 0;
+      if (!PATH_LINE_PATTERN.test(line)) {
+        lines.push(line);
+        continue;
+      }
       const stripped = dropEmptyLocations(
         line.replace(PATH_LINE_PATTERN, ""),
       ).trim();

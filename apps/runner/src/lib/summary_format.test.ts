@@ -65,11 +65,13 @@ function tableSummary(): string {
 test("formatReviewComment: the findings table becomes a presented table", () => {
   const out = formatReviewComment(tableSummary(), findings());
   // Two columns: the joined id+tier badge, and the finding with its
-  // location as the sub line.
-  assert.match(out, /\| ID \| Finding \|\n\| -- \| ------- \|/);
+  // location as the sub line. The header, separator, and first row
+  // must be contiguous — a blank line anywhere in that run stops GFM
+  // from rendering a table at all, so the three are asserted as one
+  // string.
   assert.match(
     out,
-    /\| !\[B1 Blocking\]\(https:\/\/shieldcn\.dev\/group\/badge\/B1-grey\+badge\/Blocking-critical\.svg\?size=xs&color=critical\) \| \*\*Prompt marker pair omits the skill paths\*\*<br><sub>`apps\/x\/workflow\.ts:2773`<\/sub> \|/,
+    /\| ID \| Finding \|\n\| -- \| ------- \|\n\| !\[B1 Blocking\]\(https:\/\/shieldcn\.dev\/group\/badge\/B1-grey\+badge\/Blocking-critical\.svg\?size=xs&color=critical\) \| \*\*Prompt marker pair omits the skill paths\*\*<br><sub>`apps\/x\/workflow\.ts:2773`<\/sub> \|/,
   );
   assert.match(out, /!\[F1 Follow-up\].*Only the prompt-level framing test/);
   assert.match(out, /<sub>`apps\/x\/workflow\.test\.ts:5509`<\/sub>/);
@@ -78,6 +80,9 @@ test("formatReviewComment: the findings table becomes a presented table", () => 
 });
 
 test("formatReviewComment: the unanchored findings get the same table shape", () => {
+  // The fold writes a bare path, never a path:line — an unanchored
+  // finding has no inline key, so a line reference would be stripped
+  // by the placement check and the sub line would never ship.
   const summary = [
     "## Findings",
     "",
@@ -89,14 +94,70 @@ test("formatReviewComment: the unanchored findings get the same table shape", ()
     "",
     "These findings could not be anchored to a line in the diff.",
     "",
-    "- `F2` (apps/x/workflow.test.ts:5509) Only the prompt-level framing test seeds an empty skill list",
+    "- `F2` (apps/x/workflow.test.ts) Only the prompt-level framing test seeds an empty skill list",
     "",
     "Commented",
   ].join("\n");
   const out = formatReviewComment(summary, findings());
   assert.match(out, /## Findings without a resolved anchor/);
-  assert.match(out, /\| !\[F2 Follow-up\]\(https:\/\/shieldcn\.dev\/group\/badge\/F2-grey\+badge\/Follow--up-important\.svg\?size=xs&color=important\) \| \*\*Only the prompt-level framing test seeds an empty skill list\*\*<br><sub>`apps\/x\/workflow\.test\.ts:5509`<\/sub> \|/);
+  assert.match(out, /\| ID \| Finding \|\n\| -- \| ------- \|\n\| !\[F2 Follow-up\]\(https:\/\/shieldcn\.dev\/group\/badge\/F2-grey\+badge\/Follow--up-important\.svg\?size=xs&color=important\) \| \*\*Only the prompt-level framing test seeds an empty skill list\*\*<br><sub>`apps\/x\/workflow\.test\.ts`<\/sub> \|/);
   assert.ok(!out.includes("- `F2` (apps/x"), "the bullet form is gone");
+});
+
+test("formatReviewComment: an unanchored body with a pipe cannot break the table", () => {
+  // The body is the first line of an inline comment, which often
+  // carries code with a pipe (`a || b`, `x | y`). Unescaped, it ends
+  // the cell and splits the row into extra columns.
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    "- `F1` (apps/x/workflow.ts) `run() || fallback()` hides the error path | silently",
+    "",
+    "Commented",
+  ].join("\n");
+  const out = formatReviewComment(summary, findings());
+  assert.ok(out.includes("\\| silently"), `pipe not escaped: ${out}`);
+  assert.ok(
+    !/\*\*[^|]*[^\\]\|[^|]*\*\*/.test(out),
+    `an unescaped pipe reached a table cell: ${out}`,
+  );
+});
+
+test("formatReviewComment: an unanchored finding with an empty body still lands", () => {
+  // The fold invariant (workflow.ts) is that every comment passed to
+  // it lands in the posted review. A body that reduces to empty must
+  // not drop the row — the id and the path still identify it.
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    "- `F3` (apps/x/workflow.ts) ",
+    "",
+    "Commented",
+  ].join("\n");
+  const out = formatReviewComment(summary, findings());
+  assert.match(
+    out,
+    /\| !\[F3 Follow-up\]\([^)]*\) \| —<br><sub>`apps\/x\/workflow\.ts`<\/sub> \|/,
+  );
+  assert.ok(!out.includes("- `F3`"), "the finding rendered as a bullet, not a row");
+});
+
+test("formatReviewComment: an id-less unanchored bullet still renders a row", () => {
+  // The fold emits `- (path) body` when the comment carried no
+  // narrator id. It is a conforming shape — the finding must reach
+  // the table with a plain fallback in the identity column.
+  const summary = [
+    "## Findings without a resolved anchor",
+    "",
+    "- (apps/x/workflow.ts) The fold emits this shape for an id-less comment",
+    "",
+    "Commented",
+  ].join("\n");
+  const out = formatReviewComment(summary, findings());
+  assert.match(
+    out,
+    /\| — \| \*\*The fold emits this shape for an id-less comment\*\*<br><sub>`apps\/x\/workflow\.ts`<\/sub> \|/,
+  );
 });
 
 test("formatReviewComment: a nonconforming unanchored bullet leaves the section alone", () => {
