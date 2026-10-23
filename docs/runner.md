@@ -1665,10 +1665,12 @@ the diff via `lib/line_anchor.ts`:
   authoritative changed-file set (`ctx.scope.changedFiles`). A snippet
   whose file IS in the PR's changed set but whose snippet did not match
   is never demoted to prose-only: it resolves to that file's first
-  new-side line, carries `pathInDiff: true`, and stays `anchored: false`
-  so consumers can tell a guessed line from a real snippet match and
-  from a genuinely out-of-diff finding (which is demoted with no
-  `pathInDiff` marker).
+  new-side line and stays `anchored: false`. The resolver records the
+  guess internally as `lineGuessed: true`; it is not serialized today
+  because no consumer reads it. Out-of-diff findings remain
+  distinguishable by their `line: 0` sentinel, not by a marker's
+  absence. If a comment is filed on the old path of a renamed file,
+  membership and the returned path use the diff entry's new-side path.
 
 The reconcile/synthesis passes (`summary_reconcile.ts`) treat a `0` line
 as "no inline anchor": they ignore it rather than emitting a `path:0`

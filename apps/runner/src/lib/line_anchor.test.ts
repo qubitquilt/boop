@@ -41,6 +41,41 @@ const RENAME_DIFF = [
   " const c = 4;",
 ].join("\n");
 
+// A rename with zero hunks: the zero-new-side-line fall-through the
+// in-diff guess must fold rather than invent a line from the header.
+const RENAME_ONLY_DIFF = [
+  "diff --git a/old/name.ts b/new/name.ts",
+  "similarity index 100%",
+  "rename from old/name.ts",
+  "rename to new/name.ts",
+].join("\n");
+
+// A deletion-only first hunk: the header carries a newStart but the
+// hunk has no new-side line, so it is not postable.
+const DELETION_ONLY_DIFF = [
+  "diff --git a/src/deleted.ts b/src/deleted.ts",
+  "--- a/src/deleted.ts",
+  "+++ b/src/deleted.ts",
+  "@@ -10,2 +10,0 @@",
+  "-const goneOne = 1;",
+  "-const goneTwo = 2;",
+].join("\n");
+
+// The first hunk opens on a deleted line, then a blank context line.
+// The header's newStart (10) is not the first postable line: the blank
+// is dropped and the first actual new-side line is 11. A derivation
+// that falls back to the header start would guess 10.
+const DELETION_LEADING_DIFF = [
+  "diff --git a/src/shifted.ts b/src/shifted.ts",
+  "--- a/src/shifted.ts",
+  "+++ b/src/shifted.ts",
+  "@@ -10,4 +10,4 @@",
+  "-const removed = 0;",
+  " ",
+  "+const added = 1;",
+  " const kept = 2;",
+].join("\n");
+
 // reader builds an async readFile from a path→text map; missing
 // paths read as null (the resolver's "no content" case).
 function reader(files: Record<string, string>) {
@@ -70,7 +105,7 @@ test("parseUnifiedDiff captures new paths and hunk line numbers", () => {
 test("resolveInlineAnchor finds a snippet in the new-side hunk", async () => {
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", body: "b", existingCode: "const c = 3;" },
-    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, true);
   assert.equal(r.line, 13);
@@ -80,7 +115,7 @@ test("resolveInlineAnchor finds a snippet in the new-side hunk", async () => {
 test("resolveInlineAnchor ignores indentation and a copied diff marker", async () => {
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", body: "b", existingCode: "   +const c = 3;   " },
-    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.line, 13);
 });
@@ -91,7 +126,7 @@ test("a moved line resolves to its current line, not a stale number", async () =
   // line 13 after the insert shifted it.
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", line: 12, body: "b", existingCode: "const c = 3;" },
-    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.line, 13);
 });
@@ -103,7 +138,7 @@ test("a multi-line snippet resolves to its first and last line", async () => {
       body: "b",
       existingCode: "const b = 2;\nconst c = 3;",
     },
-    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.line, 12);
   assert.equal(r.endLine, 13);
@@ -119,6 +154,7 @@ test("a snippet on a path with no diff entry is unanchorable, not content-matche
     {
       diffs: parseUnifiedDiff(MOVE_DIFF),
       readFile: reader({ "src/other.ts": "a\n\nconst untouched = 9;\nb\n" }),
+      changedFiles: [],
     },
   );
   assert.equal(r.anchored, false);
@@ -128,22 +164,23 @@ test("a snippet on a path with no diff entry is unanchorable, not content-matche
 test("a degraded (empty) diff list folds every snippet comment", async () => {
   // fetchDiffForAnchoring returns null on a git failure and the workflow
   // passes an empty list; no snippet may anchor from file content alone.
-  const { anchored, unanchored } = await resolveReviewAnchors(
+  const { postable, folded } = await resolveReviewAnchors(
     [{ path: "src/foo.ts", body: "b", existingCode: "const c = 3;" }],
     {
       diffs: [],
       readFile: reader({ "src/foo.ts": "const c = 3;\n" }),
+      changedFiles: [],
     },
   );
-  assert.equal(anchored.length, 0);
-  assert.equal(unanchored.length, 1);
-  assert.equal(unanchored[0]!.line, 0);
+  assert.equal(postable.length, 0);
+  assert.equal(folded.length, 1);
+  assert.equal(folded[0]!.line, 0);
 });
 
 test("an unanchorable snippet gets the sentinel line 0, never a guess", async () => {
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", line: 12, body: "b", existingCode: "const nope = 0;" },
-    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
@@ -153,7 +190,7 @@ test("an unanchorable snippet gets the sentinel line 0, never a guess", async ()
 test("a snippet unique to another file is re-filed there", async () => {
   const r = await resolveInlineAnchor(
     { path: "src/wrong.ts", body: "b", existingCode: "const c = 3;" },
-    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, true);
   assert.equal(r.relocated, true);
@@ -174,7 +211,7 @@ test("an ambiguous cross-file snippet declines the re-file", async () => {
   );
   const r = await resolveInlineAnchor(
     { path: "src/wrong.ts", body: "b", existingCode: "const c = 3;" },
-    { diffs, readFile: reader({}) },
+    { diffs, readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
@@ -195,7 +232,7 @@ test("own-file match wins over a coincidental match elsewhere", async () => {
   );
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", body: "b", existingCode: "const c = 3;" },
-    { diffs, readFile: reader({}) },
+    { diffs, readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, true);
   assert.equal(r.relocated, false);
@@ -206,7 +243,7 @@ test("own-file match wins over a coincidental match elsewhere", async () => {
 test("a rename is followed via the new path", async () => {
   const r = await resolveInlineAnchor(
     { path: "new/name.ts", body: "b", existingCode: "const c = 4;" },
-    { diffs: parseUnifiedDiff(RENAME_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(RENAME_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, true);
   assert.equal(r.path, "new/name.ts");
@@ -216,7 +253,7 @@ test("a rename is followed via the new path", async () => {
 test("a legacy comment with no snippet keeps its model line", async () => {
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", line: 7, body: "b" },
-    { diffs: [], readFile: reader({}) },
+    { diffs: [], readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, true);
   assert.equal(r.line, 7);
@@ -226,25 +263,25 @@ test("a legacy comment with no snippet keeps its model line", async () => {
 test("a legacy comment with no line is unanchorable", async () => {
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", body: "b" },
-    { diffs: [], readFile: reader({}) },
+    { diffs: [], readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
 });
 
-test("resolveReviewAnchors splits anchored from unanchored", async () => {
-  const { anchored, unanchored } = await resolveReviewAnchors(
+test("resolveReviewAnchors splits postable from folded", async () => {
+  const { postable, folded } = await resolveReviewAnchors(
     [
       { path: "src/foo.ts", body: "ok", existingCode: "const c = 3;" },
       { path: "src/foo.ts", body: "lost", existingCode: "const nope = 0;" },
       { path: "src/foo.ts", line: 4, body: "legacy" },
     ],
-    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(MOVE_DIFF), readFile: reader({}), changedFiles: [] },
   );
-  assert.equal(anchored.length, 2);
-  assert.equal(unanchored.length, 1);
-  assert.equal(unanchored[0]!.body, "lost");
-  assert.equal(unanchored[0]!.line, 0);
+  assert.equal(postable.length, 2);
+  assert.equal(folded.length, 1);
+  assert.equal(folded[0]!.body, "lost");
+  assert.equal(folded[0]!.line, 0);
 });
 
 // --- BOOP-438 review fixes: no wrong-side anchors, no out-of-diff lines --
@@ -255,7 +292,7 @@ test("a deleted-line snippet is not anchored to the new side (right-side comment
   // post-diff line that holds different code.
   const r = await resolveInlineAnchor(
     { path: "new/name.ts", body: "b", existingCode: "-const b = 2;" },
-    { diffs: parseUnifiedDiff(RENAME_DIFF), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(RENAME_DIFF), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
@@ -263,7 +300,7 @@ test("a deleted-line snippet is not anchored to the new side (right-side comment
 
 test("a snippet outside the changed set is unanchorable (no-changed-set fallback)", async () => {
   // File absent from changedFiles; the snippet matches outside the
-  // hunk, so it is unanchorable (line 0, no pathInDiff marker).
+  // hunk, so it is unanchorable (line 0, no guess).
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", body: "b", existingCode: "const far = 1;" },
     {
@@ -289,7 +326,7 @@ test("a blank line inside a hunk does not break adjacency", async () => {
   ].join("\n");
   const r = await resolveInlineAnchor(
     { path: "src/b.ts", body: "b", existingCode: "ctx()\n\nadded()" },
-    { diffs: parseUnifiedDiff(diff), readFile: reader({}) },
+    { diffs: parseUnifiedDiff(diff), readFile: reader({}), changedFiles: [] },
   );
   assert.equal(r.anchored, true);
   assert.equal(r.line, 1);
@@ -318,6 +355,7 @@ test("the file-content fallback anchors when the start line is inside a hunk", a
     {
       diffs: parseUnifiedDiff(diff),
       readFile: reader({ "src/span.ts": "ctxA()\nadded()\nctxB()\nfar1()\nfar2()\n" }),
+      changedFiles: [],
     },
   );
   assert.equal(r.anchored, true);
@@ -327,11 +365,11 @@ test("the file-content fallback anchors when the start line is inside a hunk", a
 
 // --- BOOP-357: in-diff demotion rule ---
 
-test("in-diff no-match resolves to first new-side line with pathInDiff", async () => {
+test("in-diff no-match resolves to the first new-side line and is marked guessed", async () => {
   // The file is in changedFiles but the snippet does not match any
   // hunk. It must not be demoted to prose-only; it resolves to the
-  // file's first new-side line, stays unanchored, and carries the
-  // path-in-diff marker.
+  // file's first new-side line, stays unanchored, and says the line
+  // was guessed.
   const r = await resolveInlineAnchor(
     { path: "src/foo.ts", body: "b", existingCode: "const nope = 0;" },
     {
@@ -343,13 +381,14 @@ test("in-diff no-match resolves to first new-side line with pathInDiff", async (
   assert.equal(r.anchored, false);
   assert.equal(r.line, 10);
   assert.equal(r.endLine, 10);
-  assert.equal(r.pathInDiff, true);
+  assert.equal(r.lineGuessed, true);
   assert.equal(r.relocated, false);
 });
 
-test("resolveReviewAnchors puts pathInDiff in anchored, not unanchored", async () => {
-  // BOOP-357 split logic: a pathInDiff result stays postable.
-  const { anchored, unanchored } = await resolveReviewAnchors(
+test("resolveReviewAnchors puts a guessed line in postable, not folded", async () => {
+  // BOOP-357 split logic: a guessed in-diff result stays postable even
+  // though `anchored` is false.
+  const { postable, folded } = await resolveReviewAnchors(
     [{ path: "src/foo.ts", body: "b", existingCode: "const nope = 0;" }],
     {
       diffs: parseUnifiedDiff(MOVE_DIFF),
@@ -357,30 +396,29 @@ test("resolveReviewAnchors puts pathInDiff in anchored, not unanchored", async (
       changedFiles: ["src/foo.ts"],
     },
   );
-  assert.equal(anchored.length, 1);
-  assert.equal(unanchored.length, 0);
-  assert.equal(anchored[0]!.pathInDiff, true);
-  assert.equal(anchored[0]!.anchored, false);
-  assert.equal(anchored[0]!.line, 10);
+  assert.equal(postable.length, 1);
+  assert.equal(folded.length, 0);
+  assert.equal(postable[0]!.lineGuessed, true);
+  assert.equal(postable[0]!.anchored, false);
+  assert.equal(postable[0]!.line, 10);
 });
 
-test("composition: in-diff no-match resolves to first actual new-side line (BOOP-357 wiring pin)", async () => {
-  // This pins the path from `anchorReviewInlines` (reads
-  // `ctx.scope?.changedFiles`) through `resolveReviewAnchors`
-  // to the `pathInDiff`-marked result — a wiring regression here
-  // would not be caught by resolver-only fixtures.
-  const { anchored } = await resolveReviewAnchors(
-    [{ path: "src/foo.ts", body: "no such snippet", existingCode: "const nope = 0;" }],
+test("composition: a guessed line derives from the first actual new-side line", async () => {
+  // The first hunk starts on a deleted line followed by a blank context
+  // line. `newStart` is 10, but the first postable line is 11. A
+  // derivation that fell back to the header start would guess 10.
+  const r = await resolveInlineAnchor(
+    { path: "src/shifted.ts", body: "b", existingCode: "const nope = 0;" },
     {
-      diffs: parseUnifiedDiff(MOVE_DIFF),
+      diffs: parseUnifiedDiff(DELETION_LEADING_DIFF),
       readFile: reader({}),
-      changedFiles: ["src/foo.ts"],
+      changedFiles: ["src/shifted.ts"],
     },
   );
-  assert.equal(anchored.length, 1);
-  assert.equal(anchored[0]!.anchored, false);
-  assert.equal(anchored[0]!.pathInDiff, true);
-  assert.equal(anchored[0]!.line, 10);
+  assert.equal(r.anchored, false);
+  assert.equal(r.line, 11);
+  assert.equal(r.endLine, 11);
+  assert.equal(r.lineGuessed, true);
 });
 
 test("out-of-diff keeps unanchorable behavior", async () => {
@@ -396,13 +434,31 @@ test("out-of-diff keeps unanchorable behavior", async () => {
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
   assert.equal(r.endLine, 0);
-  assert.equal(r.pathInDiff, undefined);
+  assert.equal(r.lineGuessed, false);
   assert.equal(r.relocated, false);
+});
+
+test("a comment filed on the old path of a renamed file guesses on the new path", async () => {
+  // findDiff follows both sides of a rename, and the scope's file set
+  // is rename-aware. Membership and the returned path must agree with
+  // that convention, or the comment folds despite its hunks.
+  const r = await resolveInlineAnchor(
+    { path: "old/name.ts", body: "b", existingCode: "const nope = 0;" },
+    {
+      diffs: parseUnifiedDiff(RENAME_DIFF),
+      readFile: reader({}),
+      changedFiles: ["new/name.ts"],
+    },
+  );
+  assert.equal(r.anchored, false);
+  assert.equal(r.line, 1);
+  assert.equal(r.lineGuessed, true);
+  assert.equal(r.path, "new/name.ts");
 });
 
 // --- BOOP-357 guard matrix ---
 
-test("guard: no diff entry with populated changedFiles falls through unanchored", async () => {
+test("guard: no diff entry with populated changedFiles falls through folded", async () => {
   const r = await resolveInlineAnchor(
     { path: "missing.ts", body: "b", existingCode: "const x = 1;" },
     {
@@ -413,40 +469,43 @@ test("guard: no diff entry with populated changedFiles falls through unanchored"
   );
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
-  assert.equal(r.pathInDiff, undefined);
+  assert.equal(r.lineGuessed, false);
 });
 
-test("guard: rename-only file with empty hunks and changedFiles", async () => {
+test("guard: a zero-hunk rename-only entry with changedFiles folds", async () => {
+  // A rename with no hunks has no new-side line to guess, so it folds
+  // instead of deriving one from the header.
   const r = await resolveInlineAnchor(
     { path: "new/name.ts", body: "b", existingCode: "const c = 4;" },
     {
-      diffs: parseUnifiedDiff(RENAME_DIFF),
+      diffs: parseUnifiedDiff(RENAME_ONLY_DIFF),
       readFile: reader({}),
       changedFiles: ["new/name.ts"],
     },
   );
-  // RENAME_DIFF carries hunks; snippet matches, so anchored.
-  assert.equal(r.anchored, true);
-  assert.equal(r.line, 3);
-  assert.equal(r.pathInDiff, undefined);
+  assert.equal(r.anchored, false);
+  assert.equal(r.line, 0);
+  assert.equal(r.lineGuessed, false);
 });
 
-test("guard: emptied file (zero new-side lines) with changedFiles", async () => {
+test("guard: a deletion-only first hunk with changedFiles folds", async () => {
+  // The hunk header names a newStart but the hunk carries no new-side
+  // line. Guessing the header start would produce an unpostable line.
   const r = await resolveInlineAnchor(
-    { path: "empty.ts", body: "b", existingCode: "const nothing = 0;" },
+    { path: "src/deleted.ts", body: "b", existingCode: "const nothing = 0;" },
     {
-      diffs: [],
+      diffs: parseUnifiedDiff(DELETION_ONLY_DIFF),
       readFile: reader({}),
-      changedFiles: ["empty.ts"],
+      changedFiles: ["src/deleted.ts"],
     },
   );
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
-  assert.equal(r.pathInDiff, undefined);
+  assert.equal(r.lineGuessed, false);
 });
 
 test("guard: degraded diff list with populated changedFiles folds all snippet comments", async () => {
-  const { anchored, unanchored } = await resolveReviewAnchors(
+  const { postable, folded } = await resolveReviewAnchors(
     [{ path: "src/foo.ts", body: "b", existingCode: "const nope = 0;" }],
     {
       diffs: [],
@@ -454,8 +513,8 @@ test("guard: degraded diff list with populated changedFiles folds all snippet co
       changedFiles: ["src/foo.ts"],
     },
   );
-  assert.equal(anchored.length, 0);
-  assert.equal(unanchored.length, 1);
-  assert.equal(unanchored[0]!.pathInDiff, undefined);
-  assert.equal(unanchored[0]!.line, 0);
+  assert.equal(postable.length, 0);
+  assert.equal(folded.length, 1);
+  assert.equal(folded[0]!.lineGuessed, false);
+  assert.equal(folded[0]!.line, 0);
 });

@@ -5044,10 +5044,31 @@ export function attachFindingSnippets(
   });
 }
 
+// foldSnippetComments folds every snippet-bearing comment to the
+// line-0 sentinel and leaves snippet-less (legacy) comments in the
+// review untouched. One owner for the fold policy: the no-checkout and
+// failed-scope branches both use it, so a change to what "folded"
+// means lands in one place.
+function foldSnippetComments(
+  review: Review,
+  comments: Review["inlineComments"],
+  stage: string,
+  message: string,
+  deps: Deps,
+): { review: Review; unanchored: Review["inlineComments"] } {
+  const unanchored = comments
+    .filter((c) => c && c.existingCode)
+    .map((c) => ({ ...c, line: 0, endLine: 0 }));
+  const rest = comments.filter((c) => !(c && c.existingCode));
+  deps.errlog(stage, message, { unanchored: unanchored.length });
+  return { review: { ...review, inlineComments: rest }, unanchored };
+}
+
 // anchorReviewInlines resolves the BOOP-438 snippet anchors for every
-// inline comment, then splits the review into anchored (postable)
-// comments and unanchored (summary-only) ones. Comments with no
-// `existingCode` are left exactly as parsed — the legacy path.
+// inline comment, then splits the review into postable and folded
+// (summary-only) comments. "Postable" is about the line, not the
+// match: an in-scope guess is postable with anchored=false. Comments
+// with no `existingCode` are left exactly as parsed — the legacy path.
 //
 // The diff is fetched once, only when at least one comment carries a
 // snippet (so legacy reviews pay nothing). A failed fetch yields an
@@ -5066,26 +5087,24 @@ async function anchorReviewInlines(
   if (!repoDir) {
     // No checkout to resolve against. Every snippet comment is
     // unanchorable — never guessed.
-    const unanchored = comments
-      .filter((c) => c && c.existingCode)
-      .map((c) => ({ ...c, line: 0, endLine: 0 }));
-    const rest = comments.filter((c) => !(c && c.existingCode));
-    deps.errlog("narrate", "no repo dir to resolve snippet anchors; folding them", {
-      unanchored: unanchored.length,
-    });
-    return { review: { ...review, inlineComments: rest }, unanchored };
+    return foldSnippetComments(
+      review,
+      comments,
+      "narrate",
+      "no repo dir to resolve snippet anchors; folding them",
+      deps,
+    );
   }
   const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
   if (!scope) {
     // Scope resolution failed; fold snippet comments rather than guess.
-    const unanchored = comments
-      .filter((c) => c && c.existingCode)
-      .map((c) => ({ ...c, line: 0, endLine: 0 }));
-    const rest = comments.filter((c) => !(c && c.existingCode));
-    deps.errlog("narrate", "scope resolution failed; folding snippet comments", {
-      unanchored: unanchored.length,
-    });
-    return { review: { ...review, inlineComments: rest }, unanchored };
+    return foldSnippetComments(
+      review,
+      comments,
+      "narrate",
+      "scope resolution failed; folding snippet comments",
+      deps,
+    );
   }
   const range = scopeRange(ctx);
   const diffs =
@@ -5093,27 +5112,26 @@ async function anchorReviewInlines(
     [];
   const readFile = (p: string): Promise<string | null> =>
     readRepoFileText(deps.fs, repoDir, p);
-  const { anchored, unanchored } = await resolveReviewAnchors(comments, {
+  const { postable, folded } = await resolveReviewAnchors(comments, {
     diffs,
     readFile,
     changedFiles: scope.changedFiles,
   });
   deps.log("narrate", "resolved inline snippet anchors", {
     inspected: comments.length,
-    anchored: anchored.length,
-    unanchored: unanchored.length,
-    relocated: anchored.filter((c) => c.relocated).length,
+    postable: postable.length,
+    folded: folded.length,
+    relocated: postable.filter((c) => c.relocated).length,
   });
-  const anchoredComments: Review["inlineComments"] = anchored.map((c) => ({
+  const postableComments: Review["inlineComments"] = postable.map((c) => ({
     path: c.path,
     line: c.line,
     body: c.body,
     ...(c.narratorId ? { narratorId: c.narratorId } : {}),
     ...(c.existingCode ? { existingCode: c.existingCode } : {}),
     ...(Number.isInteger(c.endLine) ? { endLine: c.endLine } : {}),
-    ...(c.pathInDiff ? { pathInDiff: true } : {}),
   }));
-  const unanchoredComments: Review["inlineComments"] = unanchored.map((c) => ({
+  const foldedComments: Review["inlineComments"] = folded.map((c) => ({
     path: c.path,
     line: 0,
     body: c.body,
@@ -5121,8 +5139,8 @@ async function anchorReviewInlines(
     ...(c.existingCode ? { existingCode: c.existingCode } : {}),
   }));
   return {
-    review: { ...review, inlineComments: anchoredComments },
-    unanchored: unanchoredComments,
+    review: { ...review, inlineComments: postableComments },
+    unanchored: foldedComments,
   };
 }
 
