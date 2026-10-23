@@ -6548,6 +6548,78 @@ test("narrate folds snippet comments when scope resolution fails (BOOP-357)", as
   assert.equal(state.unanchoredInlineCount, 1);
 });
 
+test("narrate splits a postable guess from a folded comment in one review (BOOP-357)", async () => {
+  // The realistic mixed shape: one in-scope snippet guesses a line,
+  // one out-of-scope snippet folds. Both buckets and the recorded
+  // unanchored count must stay distinct.
+  const block = anchorBlock(
+    [
+      "| B1 | 🔴 Blocking | `src/foo.ts:10` | guess row |",
+      "| F1 | 🟡 Follow-up | `src/bar.ts:1` | fold me |",
+    ],
+    [
+      '{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"guess body"}',
+      '{"id":"F1","path":"src/bar.ts","existing_code":"const alsoAbsent = 0;","body":"fold me"}',
+    ],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "guess row", body: "The in-scope snippet did not match.", path: "src/foo.ts", line: 10 },
+      { id: "F-1", expert: "stub-expert", severity: "follow-up", title: "fold me", body: "The out-of-scope snippet cannot be anchored.", path: "src/bar.ts", line: 1 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 1);
+  assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
+  assert.equal(review.inlineComments[0]!.line, 10);
+  assert.match(review.summary, /Findings without a resolved anchor/);
+  assert.match(review.summary, /fold me/);
+  assert.doesNotMatch(review.summary, /guess body/, "the postable guess is not folded");
+  assert.equal(state.unanchoredInlineCount, 1);
+});
+
+test("narrate folds snippet comments when the run has no checkout (BOOP-357)", async () => {
+  // The extracted fold helper's other caller: no repoDir means there is
+  // nothing to resolve against, so even an in-scope snippet folds.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | no checkout |"],
+    ['{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"no checkout"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "no checkout", body: "There is no checkout to resolve the anchor against.", path: "src/foo.ts", line: 10 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    { paths: {} },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 0);
+  assert.match(review.summary, /Findings without a resolved anchor/);
+  assert.match(review.summary, /no checkout/);
+  assert.equal(state.unanchoredInlineCount, 1);
+});
+
 test("checklistUpdatesForStage: inlines row reads the stage-recorded unanchored count (BOOP-438)", () => {
   // The inlines stage copies the narrate-stage count into
   // `inlinePostCounts.unanchored`. With that field set and no narrate

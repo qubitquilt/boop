@@ -35,9 +35,10 @@
 // (`changedFiles`) but the snippet still fails, the guess resolves
 // to the file's first new-side line (`line > 0`) with `lineGuessed:
 // true` and `anchored: false` — never to `0`. A comment without a
-// snippet keeps its model line. The guess marker is resolver-internal:
-// no consumer reads it today, and `line === 0` is what identifies an
-// out-of-diff demotion.
+// snippet keeps its model line. `resolveReviewAnchors` is the marker's
+// one consumer: it uses it to keep a guess in the postable bucket. The
+// marker is not serialized; `line === 0` identifies an out-of-diff
+// demotion.
 
 import path from "node:path";
 import type { ExecFileLike, FsLike, InlineComment, LogFn } from "../types.ts";
@@ -86,10 +87,11 @@ export type ResolvedAnchor = {
   relocated: boolean;
   // True only when the path is inside the PR's changed-file set but
   // the snippet did not match — the finding is anchored to a guessed
-  // first new-side line and must never be demoted to prose-only. The
-  // field is always present, so no consumer can mistake its absence
-  // for "out of diff". Out-of-diff demotions are `line === 0`.
-  // Resolver-internal until a consumer needs the distinction.
+  // first new-side line and must never be demoted to prose-only.
+  // Consumed by `resolveReviewAnchors` to choose the postable bucket;
+  // not serialized. The field is always present, so no reader can
+  // mistake its absence for "out of diff"; out-of-diff demotions are
+  // `line === 0`.
   lineGuessed: boolean;
 };
 
@@ -434,15 +436,18 @@ export async function resolveInlineAnchor(
   const changedPath = own ? pickPath(own) : comment.path;
   const pathChanged = opts.changedFiles.includes(changedPath);
   if (pathChanged) {
-    // Derive the guess from the first actual new-side line of the
-    // first hunk, not the header's newStart: a deletion-only hunk has
-    // no postable line, and a leading blank is dropped from the
-    // matched set, so the first surviving line can be past newStart.
+    // Derive the guess from the first actual new-side line across the
+    // file's hunks, not the first hunk's header newStart: a
+    // deletion-only hunk has no postable line, and a leading blank is
+    // dropped from the matched set, so the first surviving line can be
+    // past newStart. A later hunk still supplies a postable line when
+    // an earlier one is deletion-only.
     let firstNewSideLine = 0;
-    if (own && own.hunks.length > 0) {
-      const sideLines = extractNewSideLines(own.hunks[0]!);
+    for (const hunk of own?.hunks ?? []) {
+      const sideLines = extractNewSideLines(hunk);
       if (sideLines.length > 0) {
         firstNewSideLine = sideLines[0]!.lineNum;
+        break;
       }
     }
     if (firstNewSideLine > 0) {
@@ -461,6 +466,14 @@ export async function resolveInlineAnchor(
   }
 
   return unanchorable(comment.path);
+}
+
+// hasPostableLine is the postable policy in one place: a positive line
+// that either matched a snippet / legacy model line (`anchored`) or was
+// guessed inside the scope (`lineGuessed`). A guess never carries line
+// 0, and a folded result carries neither flag.
+function hasPostableLine(resolved: ResolvedAnchor): boolean {
+  return resolved.line > 0 && (resolved.anchored || resolved.lineGuessed);
 }
 
 // resolveReviewAnchors resolves every comment and splits the result
@@ -498,7 +511,7 @@ export async function resolveReviewAnchors<T extends AnchorCandidate>(
     // BOOP-357: a line-guessed finding (snippet did not match, but the
     // path is in the PR's changed-file set) stays postable — it is not
     // demoted to prose-only — while `anchored` remains false.
-    if (resolved.anchored || resolved.lineGuessed) postable.push(merged);
+    if (hasPostableLine(resolved)) postable.push(merged);
     else folded.push(merged);
   }
   return { postable, folded };

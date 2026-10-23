@@ -61,6 +61,22 @@ const DELETION_ONLY_DIFF = [
   "-const goneTwo = 2;",
 ].join("\n");
 
+// A deletion-only first hunk followed by a hunk that adds lines. The
+// file has a postable new-side line; reading only the first hunk would
+// wrongly fold it.
+const DELETION_THEN_ADD_DIFF = [
+  "diff --git a/src/two.ts b/src/two.ts",
+  "--- a/src/two.ts",
+  "+++ b/src/two.ts",
+  "@@ -10,2 +10,0 @@",
+  "-const goneOne = 1;",
+  "-const goneTwo = 2;",
+  "@@ -20,2 +18,3 @@",
+  " const context = 0;",
+  "+const added = 1;",
+  " const after = 2;",
+].join("\n");
+
 // The first hunk opens on a deleted line, then a blank context line.
 // The header's newStart (10) is not the first postable line: the blank
 // is dropped and the first actual new-side line is 11. A derivation
@@ -198,6 +214,31 @@ test("a snippet unique to another file is re-filed there", async () => {
   assert.equal(r.line, 13);
 });
 
+test("a unique re-file wins over an in-scope guess on the filed path", async () => {
+  // The filed path is in changedFiles, so the guess branch is live. A
+  // snippet that exists only in another file must relocate rather than
+  // guess on the original path — the ordered contract the previous
+  // empty-changedFiles fixtures could not see.
+  const diffs = parseUnifiedDiff(
+    [
+      MOVE_DIFF,
+      "diff --git a/src/only.ts b/src/only.ts",
+      "--- a/src/only.ts",
+      "+++ b/src/only.ts",
+      "@@ -1,1 +1,1 @@",
+      "+const onlyThere = 9;",
+    ].join("\n"),
+  );
+  const r = await resolveInlineAnchor(
+    { path: "src/foo.ts", body: "b", existingCode: "const onlyThere = 9;" },
+    { diffs, readFile: reader({}), changedFiles: ["src/foo.ts"] },
+  );
+  assert.equal(r.anchored, true);
+  assert.equal(r.relocated, true);
+  assert.equal(r.path, "src/only.ts");
+  assert.equal(r.line, 1);
+});
+
 test("an ambiguous cross-file snippet declines the re-file", async () => {
   const diffs = parseUnifiedDiff(
     [
@@ -311,6 +352,23 @@ test("a snippet outside the changed set is unanchorable (no-changed-set fallback
   );
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
+});
+
+test("an in-scope snippet outside every hunk resolves to the guessed hunk line", async () => {
+  // The file is in scope, so the unmatched snippet must not fold. The
+  // snippet itself matches an unchanged line at 4 outside every hunk;
+  // the pin is the guessed hunk line 10, never the content-match line.
+  const r = await resolveInlineAnchor(
+    { path: "src/foo.ts", body: "b", existingCode: "const far = 1;" },
+    {
+      diffs: parseUnifiedDiff(MOVE_DIFF),
+      readFile: reader({ "src/foo.ts": "a\nb\nc\nconst far = 1;\n" }),
+      changedFiles: ["src/foo.ts"],
+    },
+  );
+  assert.equal(r.anchored, false);
+  assert.equal(r.line, 10);
+  assert.equal(r.lineGuessed, true);
 });
 
 test("a blank line inside a hunk does not break adjacency", async () => {
@@ -502,6 +560,23 @@ test("guard: a deletion-only first hunk with changedFiles folds", async () => {
   assert.equal(r.anchored, false);
   assert.equal(r.line, 0);
   assert.equal(r.lineGuessed, false);
+});
+
+test("guard: a later hunk supplies the guess when the first hunk is deletion-only", async () => {
+  // Reading only the first hunk would fold this file even though its
+  // second hunk carries a postable new-side line.
+  const r = await resolveInlineAnchor(
+    { path: "src/two.ts", body: "b", existingCode: "const nothing = 0;" },
+    {
+      diffs: parseUnifiedDiff(DELETION_THEN_ADD_DIFF),
+      readFile: reader({}),
+      changedFiles: ["src/two.ts"],
+    },
+  );
+  assert.equal(r.anchored, false);
+  assert.equal(r.line, 18);
+  assert.equal(r.endLine, 18);
+  assert.equal(r.lineGuessed, true);
 });
 
 test("guard: degraded diff list with populated changedFiles folds all snippet comments", async () => {
