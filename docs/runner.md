@@ -1661,6 +1661,14 @@ the diff via `lib/line_anchor.ts`:
 - A multi-line snippet (`endLine > line`) posts as GitHub's
   `start_line`/`line` range; a single-line snippet keeps the one-line
   shape.
+- **BOOP-357 (scope-aware demotion).** The anchorer reads the scope's
+  authoritative changed-file set (`ctx.scope.changedFiles`). A snippet
+  whose file IS in the PR's changed set but whose snippet did not match
+  is never demoted to prose-only: it resolves to that file's first
+  new-side line, carries `pathInDiff: true`, and stays `anchored: false`
+  so consumers can tell a guessed line from a real snippet match and
+  from a genuinely out-of-diff finding (which is demoted with no
+  `pathInDiff` marker).
 
 The reconcile/synthesis passes (`summary_reconcile.ts`) treat a `0` line
 as "no inline anchor": they ignore it rather than emitting a `path:0`

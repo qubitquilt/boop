@@ -1286,6 +1286,11 @@ export type InlineComment = {
   // Equal to `line` for a single-line anchor; `0` when the
   // comment is unanchorable.
   endLine?: number;
+  // BOOP-357: true when the path is inside the PR's changed-file set
+  // but the snippet did not match — a guessed first new-side line,
+  // never a real snippet anchor. Consumers tell it apart from both
+  // anchored comments (anchored=true) and out-of-diff demotions.
+  pathInDiff?: boolean;
   // The finding label the narrator tagged this inline with: normally its
   // row label (`B1`, `F2`), but the canonical-shaped `B-1` is accepted
   // too — the reconciler normalizes either to the row's

@@ -5075,6 +5075,18 @@ async function anchorReviewInlines(
     });
     return { review: { ...review, inlineComments: rest }, unanchored };
   }
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  if (!scope) {
+    // Scope resolution failed; fold snippet comments rather than guess.
+    const unanchored = comments
+      .filter((c) => c && c.existingCode)
+      .map((c) => ({ ...c, line: 0, endLine: 0 }));
+    const rest = comments.filter((c) => !(c && c.existingCode));
+    deps.errlog("narrate", "scope resolution failed; folding snippet comments", {
+      unanchored: unanchored.length,
+    });
+    return { review: { ...review, inlineComments: rest }, unanchored };
+  }
   const range = scopeRange(ctx);
   const diffs =
     (await fetchDiffForAnchoring(deps.execFile, repoDir, range, { log: deps.log })) ||
@@ -5084,6 +5096,7 @@ async function anchorReviewInlines(
   const { anchored, unanchored } = await resolveReviewAnchors(comments, {
     diffs,
     readFile,
+    changedFiles: scope.changedFiles,
   });
   deps.log("narrate", "resolved inline snippet anchors", {
     inspected: comments.length,
@@ -5098,6 +5111,7 @@ async function anchorReviewInlines(
     ...(c.narratorId ? { narratorId: c.narratorId } : {}),
     ...(c.existingCode ? { existingCode: c.existingCode } : {}),
     ...(Number.isInteger(c.endLine) ? { endLine: c.endLine } : {}),
+    ...(c.pathInDiff ? { pathInDiff: true } : {}),
   }));
   const unanchoredComments: Review["inlineComments"] = unanchored.map((c) => ({
     path: c.path,
