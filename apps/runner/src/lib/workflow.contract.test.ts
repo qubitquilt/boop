@@ -20,6 +20,10 @@
 // and the code is the implementation. When a stage is added, the
 // implementation lands first and the document changes in the same
 // commit; the failure this file reports is "the document is stale".
+// The broken-contract cases are the second voice: they feed the
+// precondition and criterion guards a contract that breaks the rule
+// each guard exists for, so a weakened assertion fails its own case
+// instead of shipping green.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -200,15 +204,28 @@ test("every stage in the contract names a precondition the contract defines", ()
   }
 });
 
-test("every stage's criterion names the fact its precondition checks", () => {
+function assertPreconditionsRequireSomething(candidate: Contract): void {
+  for (const [id, precondition] of Object.entries(candidate.preconditions)) {
+    if (id === NO_PRECONDITION_ID) continue;
+    assert.ok(
+      precondition.requires.length > 0,
+      `the "${id}" precondition must require something`,
+    );
+  }
+}
+
+function assertCriteriaMatchPreconditions(candidate: Contract): void {
   // The prose and the machine-readable id must talk about the same
   // fact, so a criterion cannot drift away from the precondition it
   // claims to describe.
-  const otherSubjects = Object.values(contract.preconditions)
+  // The subject guard rejects null and the empty string, so this
+  // list excludes both: an empty subject here would make
+  // includes("") vacuously true and blame the wrong stage.
+  const otherSubjects = Object.values(candidate.preconditions)
     .map((p) => p.subject)
-    .filter((s): s is string => s !== null);
-  for (const stage of [...contract.macroStages, ...contract.subStages]) {
-    const precondition = contract.preconditions[stage.precondition];
+    .filter((s): s is string => s !== null && s !== "");
+  for (const stage of [...candidate.macroStages, ...candidate.subStages]) {
+    const precondition = candidate.preconditions[stage.precondition];
     if (stage.precondition === NO_PRECONDITION_ID) {
       // A stage with no pre-condition must not claim one. The
       // criterion says so in the contract's own words, and names no
@@ -226,16 +243,151 @@ test("every stage's criterion names the fact its precondition checks", () => {
       continue;
     }
     // A precondition that requires a fact has to name it, and the
-    // criterion has to name it too.
+    // criterion has to name it too. A truthiness guard also rejects
+    // the empty string, which every criterion would otherwise contain.
+    const subject = precondition.subject;
     assert.ok(
-      precondition.subject !== null,
+      subject,
       `${stage.id}: the precondition "${stage.precondition}" requires ${precondition.requires.join(", ")} and must name the fact it checks`,
     );
     assert.ok(
-      stage.criterion.includes(precondition.subject as string),
-      `${stage.id}: the criterion must mention "${precondition.subject}"`,
+      stage.criterion.includes(subject),
+      `${stage.id}: the criterion must mention "${subject}"`,
     );
   }
+}
+
+test("every precondition other than always requires something", () => {
+  assertPreconditionsRequireSomething(contract);
+});
+
+test("every stage's criterion names the fact its precondition checks", () => {
+  assertCriteriaMatchPreconditions(contract);
+});
+
+/**
+ * A minimal contract that isolates one stage, so a guard can be
+ * tested against a contract that breaks exactly one rule.
+ *
+ * The precondition id and the stage-list name are parameters on
+ * purpose: the always branch and the subStages leg of the guards
+ * have no other case that fails when they are weakened, so a test
+ * has to reach them. The entry the stage points at replaces the
+ * map's entry of the same id; the real entries stay, so an always
+ * case still sees the facts it must not claim.
+ */
+function brokenContract(
+  preconditionId: string,
+  precondition: Precondition,
+  criterion: string,
+  stageList: "macroStages" | "subStages" = "macroStages",
+): Contract {
+  const stage: ContractStage = {
+    id: "broken",
+    precondition: preconditionId,
+    criterion,
+    failureMode: "forward",
+  };
+  return {
+    ...contract,
+    preconditions: {
+      ...contract.preconditions,
+      [preconditionId]: precondition,
+    },
+    macroStages: stageList === "macroStages" ? [stage] : [],
+    subStages: stageList === "subStages" ? [stage] : [],
+  };
+}
+
+test("the subject guard rejects a required fact with no subject", () => {
+  const broken = brokenContract(
+    "broken",
+    { subject: "", requires: ["review"] },
+    "state.review exists.",
+  );
+  // The empty subject is deliberate: includes("") would pass if the
+  // subject guard were removed.
+  assert.throws(
+    () => assertCriteriaMatchPreconditions(broken),
+    /must name the fact it checks/,
+  );
+});
+
+test("the requirement guard rejects a precondition that requires nothing", () => {
+  const broken = brokenContract(
+    "broken",
+    { subject: "state.review", requires: [] },
+    "state.review exists.",
+  );
+  assert.throws(
+    () => assertPreconditionsRequireSomething(broken),
+    /"broken" precondition must require something/,
+  );
+});
+
+test("the criterion guard rejects a criterion that names no fact", () => {
+  const broken = brokenContract(
+    "broken",
+    { subject: "state.review", requires: ["review"] },
+    "The review exists.",
+  );
+  assert.throws(
+    () => assertCriteriaMatchPreconditions(broken),
+    /criterion must mention "state.review"/,
+  );
+});
+
+test("the always branch rejects a criterion without the no-precondition phrase", () => {
+  const broken = brokenContract(
+    NO_PRECONDITION_ID,
+    { subject: null, requires: [] },
+    "The stage always runs.",
+  );
+  assert.throws(
+    () => assertCriteriaMatchPreconditions(broken),
+    /the criterion must start with "No pre-condition"/,
+  );
+});
+
+test("the always branch rejects a criterion that claims another precondition's fact", () => {
+  const broken = brokenContract(
+    NO_PRECONDITION_ID,
+    { subject: null, requires: [] },
+    "No pre-condition. state.review is set.",
+  );
+  assert.throws(
+    () => assertCriteriaMatchPreconditions(broken),
+    /the criterion claims "state.review" but the stage has no pre-condition/,
+  );
+});
+
+test("the subject guard runs over the sub-stage list too", () => {
+  // The same broken shape as the subject-guard case, placed in
+  // subStages: a loop that dropped the sub-stage leg would check
+  // nothing here and stay green.
+  const broken = brokenContract(
+    "broken",
+    { subject: "", requires: ["review"] },
+    "state.review exists.",
+    "subStages",
+  );
+  assert.throws(
+    () => assertCriteriaMatchPreconditions(broken),
+    /must name the fact it checks/,
+  );
+});
+
+test("an unreferenced empty subject does not fail the always branch", () => {
+  // The empty subject is deliberate: reverting the truthiness filter
+  // in otherSubjects would make includes("") vacuously true, and this
+  // case would fail with the wrong guard blamed. With the filter in
+  // place the subject is unreferenced, so the always branch is clean.
+  const broken = brokenContract(
+    "always",
+    { subject: "", requires: [] },
+    "No pre-condition. The stage runs.",
+  );
+  assert.doesNotThrow(() => assertCriteriaMatchPreconditions(broken));
 });
 
 test("every gate matches its documented precondition", async () => {
@@ -306,7 +458,7 @@ test("a gate that checks nothing is open for a state with nothing in it", async 
   // read the state.
   for (const stage of [...STAGES, ...REVIEW_SUB_STAGES]) {
     const entry = entryFor(stage.id);
-    if (entry.precondition !== "always") continue;
+    if (entry.precondition !== NO_PRECONDITION_ID) continue;
     const result: GateResult = await stage.gate(
       violatingState(),
       {} as Ctx,
