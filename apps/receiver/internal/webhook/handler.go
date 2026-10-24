@@ -1636,7 +1636,7 @@ const (
 type submitJobResult struct {
 	Outcome     submitJobOutcome
 	JobName     string
-	ResetAt     time.Time // populated for outcome == outcomeRateLimited
+	ResetAt     time.Time // populated for outcome == outcomeRateLimited; zero for tenant_paused (an operator resumes the tenant, so no reset is promised)
 	ResetReason string    // populated for outcome == outcomeRateLimited
 	Detail      string    // populated for outcome == outcomeDuplicate
 }
@@ -1680,8 +1680,18 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 		writeAck(w, "duplicate", res.JobName, args.delivery)
 		return false, nil
 	case outcomeRateLimited:
-		h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason, "reset_at", res.ResetAt.Format(time.RFC3339))
-		writeAck(w, res.ResetReason, fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04")), args.delivery)
+		// A zero ResetAt (tenant_paused) promises no reset time:
+		// time does not fix a paused tenant — an operator resumes
+		// it (2026-10-23 review, O2). The other rate-limit reasons
+		// (the monthly budget period) carry a real reset.
+		detail := fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04"))
+		if res.ResetAt.IsZero() {
+			detail = "rate_limited; the tenant is paused — an operator must resume it"
+			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason)
+		} else {
+			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason, "reset_at", res.ResetAt.Format(time.RFC3339))
+		}
+		writeAck(w, res.ResetReason, detail, args.delivery)
 		return false, nil
 	case outcomeRefused:
 		h.logger.Info("submit refused", "delivery", args.delivery, "reason", res.ResetReason)
@@ -1851,12 +1861,13 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 
 	// BOOP-21: the operator pause gate runs after tenant
 	// resolution and before any Job work. Pausing is an
-	// independent operator control.
+	// independent operator control. No ResetAt: time does not
+	// fix a paused tenant — an operator resumes it — so the ack
+	// promises no reset (2026-10-23 review, O2).
 	if h.tenantPaused(ctx, tenantID) {
 		res.Outcome = outcomeRateLimited
-		res.ResetAt = nextUTCMidnight(time.Now().UTC())
 		res.ResetReason = "tenant_paused"
-		h.logger.Info("tenant paused", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID, "reset_at", res.ResetAt.Format(time.RFC3339))
+		h.logger.Info("tenant paused", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID)
 		return res, nil
 	}
 
@@ -3001,14 +3012,6 @@ func (h *Handler) tenantPaused(ctx context.Context, tenantID string) bool {
 		return false
 	}
 	return tenant.Paused
-}
-
-// nextUTCMidnight returns the next 00:00:00 UTC after
-// `now`. The tenant-pause outcome uses it for the reset
-// time on the rate_limited ack.
-func nextUTCMidnight(now time.Time) time.Time {
-	t := now.UTC()
-	return time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
 }
 
 // nextUTCMonthStart returns 00:00:00 UTC on the first day of

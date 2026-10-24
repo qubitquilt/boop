@@ -2542,8 +2542,8 @@ export interface components {
          * @description One run row (the runs store table). status is
          *     pending | running | succeeded | failed | canceled —
          *     the values the runs table persists. A canceled run
-         *     (BOOP-143) does not count against the tenant's daily
-         *     cap and stays out of every success-rate denominator.
+         *     (BOOP-143) stays out of every success-rate
+         *     denominator.
          */
         AdminRun: {
             /** @description The run id — the K8s Job name. */

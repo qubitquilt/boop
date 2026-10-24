@@ -455,6 +455,39 @@ func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
 	}
 }
 
+// 2026-10-23 review (F1): tenantPaused fails open on store
+// errors — a transient DB hiccup must not refuse every
+// submission. Pin the contract so a refactor inverting it to
+// fail-closed turns this test red. The healthy-store half
+// proves the true branch still exists; the broken-store half
+// proves the error branch answers false (not paused).
+//
+// DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
+// the store suite.
+func TestTenantPaused_FailsOpenOnStoreError(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	if err := st.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
+
+	if !h.tenantPaused(ctx, "acme") {
+		t.Fatalf("healthy store: tenantPaused = false, want true for a paused tenant")
+	}
+
+	// Break the store: a closed DB makes GetTenant return a real
+	// store error (not ErrUnknownTenant) — the shape the
+	// fail-open branch is written for.
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	if h.tenantPaused(ctx, "acme") {
+		t.Fatalf("store error: tenantPaused = true, want fail-open false")
+	}
+}
+
 func TestBuildJob(t *testing.T) {
 	job, err := buildJob(templateVars{
 		Owner:           "michaelruelas",
