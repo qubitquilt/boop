@@ -16,6 +16,7 @@ import {
   DEFAULT_BACKOFF_MAX_MS,
 } from "./workflow.ts";
 import { affectedTestsMessage } from "./setup.ts";
+import { loadConfig } from "./config.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import { applyVerdicts } from "./validate.ts";
@@ -23,7 +24,7 @@ import { SKILL_NAMES, configureDispatchCeiling, configureResolvedSkills } from "
 import { parseReviewOutput } from "./openrouter.ts";
 import { renderChunkCoverage } from "./chunking.ts";
 import { pickModel } from "./agents_config.ts";
-import type { Finding } from "../types.ts";
+import type { Ctx, Finding } from "../types.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -101,9 +102,9 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //     consumes it as shared context.
   //   - code-graph (BOOP-108): render structural context
   //     (callers / callees / blast radius) for the changed
-  //     symbols from the CodeGraph index. Flag-gated and a
-  //     silent no-op when the repo has no index, so the
-  //     common path is byte-identical to today.
+  //     symbols from the CodeGraph index. Flag-gated; a repo
+  //     with no index logs its skip and continues without
+  //     structural context.
   //   - classify (QUB-94): identify the PR type
   //   - dispatch (QUB-95): pick + run experts in parallel
   //   - gather (QUB-95): de-dupe the findings
@@ -320,6 +321,53 @@ test("the risk-areas stage reads the scope's range, not a range of its own (BOOP
   // a stage that derived a range of its own would read it again.
   const listReads = calls.filter((c) => c.includes("--name-only"));
   assert.equal(listReads.length, 1, "the file list is read once, by the scope");
+});
+
+test("the risk-areas stage resolves the repo directory through the shared lookup", async () => {
+  // Re-review #2 (O2 → F3): the stage read deps.paths?.repoDir
+  // directly, so a hand-built context carrying only ctx.repoDir
+  // silently produced no overlap. Routing it through repoDirFor
+  // makes the fallback real; this test is what catches the revert —
+  // with only ctx.repoDir set, the changed-line read must still run.
+  const calls: string[][] = [];
+  let diffCwd: string | undefined;
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[], opts?: { cwd?: string }) => {
+      calls.push([cmd, ...args]);
+      if (args.includes("--unified=0")) diffCwd = opts?.cwd;
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([
+        { path: "src/a.ts", line_start: 1, line_end: 5, tenant_id: "t", owner: "o", repo: "r" },
+      ]),
+      json: async () => [],
+    }),
+  });
+  delete (deps as { paths?: unknown }).paths;
+  const ctx: any = {
+    ...fakeCtx,
+    paths: undefined,
+    repoDir: "/from/ctx",
+    featureFlags: { risk_areas: true },
+    dashboardUrl: "https://dashboard.example",
+    dashboardToken: "token",
+    reviewNumber: 2,
+    previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    checkpointAllowsNarrowing: true,
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "risk-areas")!;
+  await stage.run(ctx, deps as never, {} as never, {});
+  const diff = calls.find((c) => c.includes("--unified=0"));
+  assert.ok(diff, "the changed-line read must run through the ctx.repoDir fallback");
+  // Re-review #4 (F4): the read running is not enough — it must run
+  // IN the resolved directory. The read carried a different cwd would
+  // diff the wrong tree while the test stayed green. The argv keeps
+  // the sibling tests' recording shape; the cwd rides its own
+  // variable (re-review #5, O1).
+  assert.equal(diffCwd, "/from/ctx");
 });
 
 test("the scope sub-stage re-measures the diff shape over the scope's range (BOOP-358)", async () => {
@@ -952,8 +1000,9 @@ test("summary stage appends the degraded note past bare-marker narrator prose (B
 //
 // The stage is optional by construction, which makes its
 // failure modes the interesting part: flag off, no index, and no
-// resolvable symbol must all be silent no-ops that leave the
-// prompt byte-identical to today. A gate returning ok:false here
+// resolvable symbol must all leave the prompt byte-identical to
+// today. Flag-off and unresolved symbols stay silent; a missing
+// index logs one visible skip. A gate returning ok:false here
 // would NOT skip — onGateFailure marks the whole run parseFailed.
 
 /** Reads a tool's name out of the SDK's {type,function} wrapper. */
@@ -1043,6 +1092,23 @@ async function runCodeGraph(
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   await stage.run(ctx, deps, {}, state);
   return { ctx, state, deps };
+}
+
+function productionRunnerCtx(): Ctx {
+  const ctx: Ctx = loadConfig({
+    PR_OWNER: "qubitquilt",
+    PR_REPO: "boop",
+    PR_NUMBER: "627",
+    PR_HEAD_SHA: "0123456789abcdef0123456789abcdef01234567",
+    PR_BASE_REF: "main",
+    GITHUB_APP_ID: "12345",
+    GITHUB_APP_INSTALLATION_ID: "67890",
+    BOOP_REPO_DIR: "/work/repo",
+    BOOP_FEATURE_FLAGS_JSON: JSON.stringify({ code_graph: true }),
+  });
+  assert.equal(ctx.paths, undefined, "production loadConfig does not build ctx.paths");
+  assert.equal(ctx.diffRange, undefined, "the webhook path supplies no caller-pinned range");
+  return ctx;
 }
 
 test("code-graph sub-stage gates open even when it cannot run", async () => {
@@ -1624,6 +1690,32 @@ test("code-graph sets ctx.codeGraphBlock and state.codeGraphBriefing", async () 
   assert.equal(state.codeGraphBriefing.text, ctx.codeGraphBlock);
 });
 
+test("code-graph runs with a production-shaped config (BOOP-396)", async () => {
+  const deps = codeGraphDeps({
+    symbols: {
+      ...GIT_SYMBOLS,
+      "affected:src/lib/git.ts": {
+        changedFiles: ["src/lib/git.ts"],
+        affectedTests: ["src/lib/git.test.ts"],
+      },
+    },
+  });
+  const ctx = productionRunnerCtx();
+  const state = {};
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
+
+  await stage.run(ctx, deps, {}, state);
+
+  assert.equal(ctx.scope?.range, `main...${ctx.prHeadSha}`);
+  assert.ok(ctx.codeGraphBlock, "the structural briefing must render without ctx.paths or ctx.diffRange");
+  assert.match(ctx.codeGraphBlock, /src\/lib\/git\.ts/);
+  assert.deepEqual(state.affectedTests, ["src/lib/git.test.ts"]);
+  assert.ok(
+    deps.calls.log.some((line) => line.stage === "code-graph" && line.msg === "briefing rendered"),
+    "the code-graph stage must be visible in the run log",
+  );
+});
+
 test("code-graph no-ops silently when the flag is off", async () => {
   const { ctx, state } = await runCodeGraph({ featureFlags: {} });
   assert.equal(ctx.codeGraphBlock, undefined);
@@ -1635,22 +1727,112 @@ test("code-graph no-ops silently when ctx has no flags at all", async () => {
   assert.equal(ctx.codeGraphBlock, undefined);
 });
 
-test("code-graph no-ops silently when the repo has no index", async () => {
-  const deps = recordingDeps();
-  deps.fs = { readFile: async () => "fake", stat: async () => { throw new Error("ENOENT"); } };
-  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
-  const ctx = {
-    ...fakeCtx,
-    paths: { repoDir: "/work/repo" },
-    diffRange: "main...abc",
-    featureFlags: { code_graph: true },
-  };
+test("code-graph logs its no-index skip with a production-shaped config (BOOP-396)", async () => {
+  const deps = codeGraphDeps({ present: false });
+  const ctx = productionRunnerCtx();
   const state = {};
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
+
   await stage.run(ctx, deps, {}, state);
+
   assert.equal(ctx.codeGraphBlock, undefined);
+  assert.equal(state.affectedTests, undefined);
+  const skip = deps.calls.log.find(
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+  );
+  assert.ok(skip, "a repo without an index must log its skip visibly");
+  assert.equal(skip.extra.dir, "/work/repo");
 });
 
-test("code-graph no-ops when there is no range to read", async () => {
+// 2026-10-23 review (O1): the lookup's precedence was untested, and
+// the recording deps set deps.paths to the same "/work/repo" the
+// production context carries — so the production-shaped tests could
+// not tell which arm resolved. The no-index skip log names the
+// resolved directory, which makes it the observation point for the
+// arms: deps.paths wins, ctx.paths is the middle arm (re-review #2,
+// O1 — it never won in a test before), and ctx.repoDir is the last
+// resort.
+test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
+
+  // deps.paths wins even when the context carries a different directory.
+  const depsA = codeGraphDeps({ present: false });
+  depsA.paths = { repoDir: "/from/deps", configSrc: "", netrc: "", gitconfig: "" };
+  const stateA = {};
+  await stage.run(
+    { ...fakeCtx, paths: { repoDir: "/from/ctx-paths" }, repoDir: "/from/ctx", featureFlags: { code_graph: true } } as Ctx,
+    depsA,
+    {},
+    stateA,
+  );
+  const skipA = depsA.calls.log.find(
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+  );
+  assert.ok(skipA, "the no-index skip must fire so the resolved directory is observable");
+  assert.equal(skipA.extra.dir, "/from/deps");
+
+  // No deps.paths → ctx.repoDir is the last resort (a hand-built
+  // context without the orchestrator's wiring).
+  const depsB = codeGraphDeps({ present: false }) as typeof depsA;
+  delete (depsB as { paths?: unknown }).paths;
+  const stateB = {};
+  await stage.run(
+    { ...fakeCtx, paths: undefined, repoDir: "/from/ctx", featureFlags: { code_graph: true } } as Ctx,
+    depsB,
+    {},
+    stateB,
+  );
+  const skipB = depsB.calls.log.find(
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+  );
+  assert.ok(skipB, "the no-index skip must fire so the resolved directory is observable");
+  assert.equal(skipB.extra.dir, "/from/ctx");
+
+  // Re-review #2 (O1): the middle arm never won in a test — the
+  // helper documents three arms, the test above teaches two. deps.paths
+  // absent, ctx.paths present and disagreeing with ctx.repoDir: the
+  // middle arm must win, which is the only observation that pins the
+  // ordering between arms 2 and 3.
+  const depsC = codeGraphDeps({ present: false }) as typeof depsA;
+  delete (depsC as { paths?: unknown }).paths;
+  const stateC = {};
+  await stage.run(
+    { ...fakeCtx, paths: { repoDir: "/from/ctx-paths" }, repoDir: "/from/ctx", featureFlags: { code_graph: true } } as Ctx,
+    depsC,
+    {},
+    stateC,
+  );
+  const skipC = depsC.calls.log.find(
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+  );
+  assert.ok(skipC, "the no-index skip must fire so the resolved directory is observable");
+  assert.equal(skipC.extra.dir, "/from/ctx-paths");
+});
+
+test("the code-graph stage logs its no-repoDir skip instead of returning quietly", async () => {
+  // 2026-10-23 review (F2) made the missing-directory exit visible;
+  // this test is what catches its revert (re-review #2, F2: reverting
+  // the log line used to keep the suite green). With no repoDir
+  // reachable from any arm, the stage must say why and stop — no
+  // scope fetch, no index stat, no briefing, no state.
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
+  const deps = codeGraphDeps({ present: false });
+  delete (deps as { paths?: unknown }).paths;
+  const state = {};
+  await stage.run(
+    { ...fakeCtx, paths: undefined, repoDir: undefined, featureFlags: { code_graph: true } } as Ctx,
+    deps,
+    {},
+    state,
+  );
+  const skip = deps.calls.log.find(
+    (line) => line.stage === "code-graph" && line.msg === "no repo directory; skipping graph queries",
+  );
+  assert.ok(skip, "the no-repoDir skip must be logged — a silent exit reads as a clean one");
+  assert.deepEqual(state, {}, "the skipped stage must leave no state behind");
+});
+
+test("code-graph no-ops when neither the scope nor the coordinates yield a range", async () => {
   // BOOP-358: the range comes from the review scope, and from the
   // coordinates when there is no scope. With neither there is nothing
   // to read, and the stage no-ops.

@@ -458,7 +458,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "BOOP-297: deterministically choose which changed files this review covers, before any LLM call. Reads the diff metadata (numstat + name-status) over the review range, runs the pure selector, records the decisions on state.selection, and renders the scope block the walkthrough + narrator prompts consume. Fail-soft: any collector error leaves selection unset and the review proceeds with the whole diff.",
-    input: "ctx.diffRange, deps.paths.repoDir, deps.execFile, .boop/review.yaml, deps.env",
+    input: "ctx.diffRange, repoDirFor(ctx, deps), deps.execFile, .boop/review.yaml, deps.env",
     output: "state.selection; ctx.reviewScopeBlock",
     idempotent: true,
     retryable: false,
@@ -471,7 +471,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "BOOP-306: read the repository's own AGENTS.md and its skill files (nested SKILL.md files and the .boop skills directory) and render a capped DATA block the walkthrough, experts, and narrator consume. A missing file is a no-op; prompt-injection containment is the block's explicit untrusted header. The block itself is rendered by the walkthrough stage, which settles the prompt's one marker pair.",
-    input: "deps.paths.repoDir, deps.fs, deps.execFile",
+    input: "repoDirFor(ctx, deps), deps.fs, deps.execFile",
     output: "state.repoContext",
     idempotent: true,
     retryable: false,
@@ -484,7 +484,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "BOOP-307: read the repo-relative CI artifact named by BOOP_CI_ARTIFACT_PATH and render it as clearly delimited untrusted data for the experts and narrator. A missing path, missing file, or unreadable file is a no-op; the block cannot change role, schema, or instructions. The block itself is rendered by the walkthrough stage, which settles the prompt's one marker pair.",
-    input: "ctx.ciArtifactPath, deps.paths.repoDir, deps.fs",
+    input: "ctx.ciArtifactPath, repoDirFor(ctx, deps), deps.fs",
     output: "state.ciArtifact",
     idempotent: true,
     retryable: false,
@@ -535,9 +535,10 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "code-graph",
     statusStage: null,
     description:
-      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Gated on the `code_graph` feature flag AND a present index; silent no-op otherwise. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
-    input: "ctx.featureFlags, ctx.paths.repoDir, ctx.diffRange, deps.execFile, deps.fs",
-    output: "state.codeGraphBriefing; ctx.codeGraphBlock",
+      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Decides in `run`, never in the gate — a gate failure marks the whole run parseFailed, so the `code_graph` flag and a present index are both checked in the run body: flag-off runs are silent and a missing index logs its skip. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
+    input: "ctx.featureFlags, repoDirFor(ctx, deps), ctx.scope, deps.execFile, deps.fs",
+    output:
+      "state.codeGraphBriefing; ctx.codeGraphBlock; ctx.coChangeBlock; state.affectedTests; state.codeGraphStats",
     idempotent: true,
     retryable: false,
     failureMode: "forward",
@@ -575,7 +576,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "BOOP-326: find risk areas touching the current change and render them into ctx.riskAreasBlock. Risk areas are code locations where bugs were fixed in prior PRs. The match is a line OVERLAP against the changed ranges, not a path comparison: an area recorded at lines 10-14 fires for an edit at line 12 and not for an edit at line 200 of the same file. With no diff range the stage shows nothing — it fails closed. Gated on the `risk_areas` feature flag; silent no-op otherwise.",
-    input: "ctx.featureFlags, ctx.prOwner, ctx.prRepo, ctx.diffRange, ctx.dashboardUrl, ctx.dashboardToken, deps.execFile, deps.paths.repoDir",
+    input: "ctx.featureFlags, ctx.prOwner, ctx.prRepo, ctx.diffRange, ctx.dashboardUrl, ctx.dashboardToken, deps.execFile, repoDirFor(ctx, deps)",
     output: "state.riskAreas, ctx.riskAreasBlock",
     idempotent: true,
     retryable: false,
@@ -2640,13 +2641,38 @@ async function selectGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
   return { ok: true };
 }
 
+/**
+ * repoDirFor is the one repoDir lookup for the sub-stages.
+ *
+ * Precedence, documented once because four stages used to carry four
+ * hand-rolled copies of this chain that could (and did) drift:
+ *
+ *   1. `deps.paths.repoDir` — the wiring the orchestrator built for
+ *      the stage; production derives it from `ctx.repoDir`
+ *      (apps/runner/src/index.ts, BOOP-396).
+ *   2. `ctx.paths.repoDir` — the pre-BOOP-396 context shape. Dead in
+ *      production (loadConfig no longer builds `ctx.paths`); kept so
+ *      run state or a hand-built context from before the change
+ *      still resolves.
+ *   3. `ctx.repoDir` — what production `loadConfig` sets, the last
+ *      resort for hand-built contexts.
+ *
+ * What a stage does when this returns undefined is the stage's own
+ * policy: some degrade with a reason, some skip visibly, one used to
+ * skip silently (fixed 2026-10-23 — the code-graph stage now logs
+ * its skip like the no-index one does).
+ */
+function repoDirFor(ctx: Ctx, deps: Deps): string | undefined {
+  return deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+}
+
 async function selectSubStage(
   ctx: Ctx,
   deps: Deps,
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
     state.selectionDegradedReason = "no repo directory was available to diff";
     return;
@@ -2724,7 +2750,7 @@ async function ciArtifactSubStage(
 ): Promise<void> {
   const configured = ctx.ciArtifactPath;
   if (!configured) return;
-  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir || !deps.fs) {
     state.ciArtifactUnavailableReason =
       "configured CI artifact could not be read: no repo directory or filesystem is available";
@@ -2790,7 +2816,7 @@ async function repoContextSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir || !deps.fs || !deps.execFile) return;
   try {
     state.repoContext = await loadRepoContext(
@@ -3115,15 +3141,19 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
  * this orchestrator — `onGateFailure` marks the whole run
  * parseFailed and short-circuits it. An optional stage therefore
  * cannot express "off" through its gate; it gates open and
- * decides in `run`, which no-ops silently.
+ * decides in `run`, including any visible skip log.
  */
 async function codeGraphGate(): Promise<GateResult> {
   return { ok: true };
 }
 
 async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
-  const repoDir = ctx.paths?.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
+    // 2026-10-23 review (F2): this was the stage's last quiet exit.
+    // Say why, the way the no-index skip below does — a skipped
+    // structural context must not read as a clean one.
+    deps.log("code-graph", "no repo directory; skipping graph queries", {});
     return;
   }
   // BOOP-358: the stage reads the review scope, resolved through the
@@ -3185,7 +3215,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // common case for a while after this ships.
   const hasIndex = await codeGraphIndexPresent(deps.fs, repoDir);
   if (!hasIndex) {
-    // Silent by design, logged once. The normal case for anything
+    // Expected and non-fatal, logged once. The normal case for anything
     // not re-onboarded since BOOP-107.
     deps.log("code-graph", "no index; skipping graph queries", { dir: repoDir });
     return;
@@ -5440,7 +5470,7 @@ async function riskAreasSubStage(
   // The diff read is best-effort. With no ranges there is no overlap
   // to test, so the stage shows nothing — it fails closed rather
   // than showing every risk area in every changed file.
-  const repoDir = deps.paths?.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   // BOOP-358: the same scope every other consumer reads, resolved
   // through the same memoized resolver. A stage that derived a range
   // of its own would look at a different diff than the review.
