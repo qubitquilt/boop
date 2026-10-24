@@ -106,8 +106,7 @@ function stageMs(stage: StageTimelineStage): number | null {
   return end - start;
 }
 
-/** The status a stage shows, derived from what the runner reported. */
-export function stageStatusLabel(stage: StageTimelineStage): string {
+export function stageStatusLabel(stage: StageTimelineStage): StageStatus {
   switch (stage.status) {
     case "passed":
       return "passed";
@@ -289,14 +288,24 @@ export function StageTimeline({
         // which for a run that is still open is now. Without this the
         // stage in flight drew a zero-width bar, which is the empty
         // column the scale was supposed to remove.
-        const stageEnd = stage.ended_at ? Date.parse(stage.ended_at) : t1;
+        //
+        // A terminal stage (passed/failed) that ended without a stamped
+        // end time has no known duration: we cannot measure it against
+        // Date.now() and produce a bar that keeps growing. It gets no
+        // bar rather than a bar that lies about its length.
+        const terminal = status === "passed" || status === "failed";
+        const stageEnd = stage.ended_at
+          ? Date.parse(stage.ended_at)
+          : terminal
+            ? NaN
+            : t1;
         const elapsed =
           Number.isNaN(start) || Number.isNaN(stageEnd) ? null : Math.max(0, stageEnd - start);
         const width = elapsed !== null ? elapsed / span : 0;
         // The receiver's stamped duration is the truth for a stage
         // that ended; the elapsed time is the truth for one that has
-        // not.
-        const duration = ms ?? elapsed;
+        // not. A terminal stage with no known end has no duration.
+        const duration = ms ?? (terminal ? null : elapsed);
         // The tooltip reads the same state the bar does, so a closed
         // stage never says "open".
         const tooltip =
@@ -374,7 +383,7 @@ export function StageTimeline({
             <div style={{ fontSize: 12, textAlign: "right", color: statusColor(status) }}>
               {status}
               {typeof stage.attempts === "number" && stage.attempts > 1
-                ? ` · ${stage.attempts} tries`
+                ? ` · ${stage.attempts} attempt${stage.attempts === 2 ? "" : "s"}`
                 : ""}
             </div>
             {showArtifacts && stageArtifacts.length > 0 ? (
