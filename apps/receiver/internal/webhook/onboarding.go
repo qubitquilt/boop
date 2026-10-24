@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -82,13 +81,17 @@ func storageQuotaGi(storageQuotaGB int) resource.Quantity {
 // Lease serialization (BOOP-16) because the LFS cache
 // lives alongside the working tree and the controller
 // may schedule review Jobs on different nodes.
+// tenantLabel is the sanitized `boop.qubit/tenant` value
+// the init Job carries (2026-10-23 review, F3: deriving the
+// label by splitting the PVC name truncated hyphenated
+// tenants, so the PVC and the Job disagreed).
 //
 // Already-exists is treated as success so a re-onboard
 // (operator deletes the tenant_repo row, recreates it,
 // runs OnboardTenantRepo again) does not fail on the
 // PVC's lifetime. The Lease and init Job follow the same
 // pattern.
-func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, storageQuotaGB int) error {
+func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, tenantLabel string, storageQuotaGB int) error {
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.PVCName,
@@ -96,7 +99,7 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 			Labels: map[string]string{
 				"app":               "boop",
 				"boop.qubit/role":   "tenant-repo-pvc",
-				"boop.qubit/tenant": extractTenantLabel(names.PVCName),
+				"boop.qubit/tenant": tenantLabel,
 			},
 		},
 		Spec: corev1.PersistentVolumeClaimSpec{
@@ -123,6 +126,11 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 // the runner acquires it (BOOP-16) before reading the
 // working tree and releases it after.
 //
+// tenantLabel is the sanitized `boop.qubit/tenant` value,
+// derived once by newTenantRepoIdentity and passed in by
+// OnboardTenantRepo — matching the PVC builder's contract,
+// so the two resources can never disagree (2026-10-23 review, F3).
+//
 // We initialise holderIdentity to an empty string and
 // acquireTime / renewTime to nil — the Lease object
 // exists for the runner's mutual-exclusion, not as a
@@ -132,7 +140,7 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 // last holder release?" can read the Lease's
 // Transitions field (Kubernetes populates it on every
 // acquire / release).
-func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames) error {
+func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, tenantLabel string) error {
 	lease := &coordinationv1.Lease{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.LeaseName,
@@ -140,7 +148,7 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 			Labels: map[string]string{
 				"app":               "boop",
 				"boop.qubit/role":   "tenant-repo-lock",
-				"boop.qubit/tenant": extractTenantLabel(names.PVCName),
+				"boop.qubit/tenant": tenantLabel,
 			},
 		},
 	}
@@ -152,6 +160,33 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 		return fmt.Errorf("create lease %s: %w", names.LeaseName, err)
 	}
 	return nil
+}
+
+// tenantRepoIdentity keeps the raw tenant/repo coordinates and the
+// sanitized tenant label together through init Job construction.
+type tenantRepoIdentity struct {
+	TenantID    string
+	TenantLabel string
+	Owner       string
+	Name        string
+}
+
+// newTenantRepoIdentity derives the tenant label once so every
+// onboarding resource can share it.
+func newTenantRepoIdentity(tenantID, owner, name string) tenantRepoIdentity {
+	return tenantRepoIdentity{
+		TenantID:    tenantID,
+		TenantLabel: sanitizeLabelValue(tenantID),
+		Owner:       owner,
+		Name:        name,
+	}
+}
+
+// initJobDashboard keeps the receiver URL and per-Job token together so
+// call sites cannot transpose them.
+type initJobDashboard struct {
+	URL   string
+	Token string
 }
 
 // buildInitJobForTenantRepo builds the typed batchv1.Job
@@ -178,12 +213,26 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 // SubPath the init Job wrote its clone to <pvc>/repo — a path
 // no review Job mounts — and every review silently re-cloned.
 // See the comment on the mount below.
+//
+// identity.TenantLabel is the sanitized `boop.qubit/tenant` value,
+// derived once by newTenantRepoIdentity. OnboardTenantRepo passes
+// the same value to the PVC, Lease, and init Job builders, so all
+// three resources carry the same derivation (re-review #3,
+// F1: the builder used to sanitize the raw tenant ID independently,
+// which kept the one-derivation rule true only by coincidence
+// of identical inputs).
 func buildInitJobForTenantRepo(
 	names tenantRepoResourceNames,
-	tenantID, owner, name, defaultBranch, dashboardURL, dashboardToken, image string,
+	identity tenantRepoIdentity,
+	defaultBranch string,
+	dashboard initJobDashboard,
+	image string,
 	storageQuotaGB int,
 ) (*batchv1.Job, error) {
-	if dashboardToken == "" {
+	if identity.TenantLabel == "" {
+		return nil, errors.New("build init job: empty tenant label")
+	}
+	if dashboard.Token == "" {
 		return nil, errors.New("build init job: empty dashboard token (BOOP-13 wiring gap)")
 	}
 	if image == "" {
@@ -221,9 +270,9 @@ func buildInitJobForTenantRepo(
 	}
 
 	annotations := map[string]string{
-		"boop/owner":  owner,
-		"boop/repo":   name,
-		"boop/tenant": tenantID,
+		"boop/owner":  identity.Owner,
+		"boop/repo":   identity.Name,
+		"boop/tenant": identity.TenantID,
 	}
 
 	return &batchv1.Job{
@@ -231,11 +280,12 @@ func buildInitJobForTenantRepo(
 			Name:      names.InitJob,
 			Namespace: jobNamespace,
 			Labels: map[string]string{
-				"app":                   "boop",
-				"boop.qubit/init":       "true",
-				"boop.qubit/role":       "tenant-repo-init",
-				"boop.qubit/tenant":     tenantID,
-				"boop.qubit/owner-repo": owner + "/" + name,
+				"app":               "boop",
+				"boop.qubit/init":   "true",
+				"boop.qubit/role":   "tenant-repo-init",
+				"boop.qubit/tenant": identity.TenantLabel,
+				"boop.qubit/owner":  sanitizeLabelValue(identity.Owner),
+				"boop.qubit/repo":   sanitizeLabelValue(identity.Name),
 			},
 			Annotations: annotations,
 		},
@@ -249,7 +299,7 @@ func buildInitJobForTenantRepo(
 						"app":               "boop",
 						"boop.qubit/init":   "true",
 						"boop.qubit/role":   "tenant-repo-init",
-						"boop.qubit/tenant": tenantID,
+						"boop.qubit/tenant": identity.TenantLabel,
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -273,10 +323,10 @@ func buildInitJobForTenantRepo(
 								// (without the env var) still gets the
 								// init path.
 								{Name: "BOOP_INIT_MODE", Value: "1"},
-								{Name: "PR_OWNER", Value: owner},
-								{Name: "PR_REPO", Value: name},
+								{Name: "PR_OWNER", Value: identity.Owner},
+								{Name: "PR_REPO", Value: identity.Name},
 								{Name: "PR_DEFAULT_BRANCH", Value: defaultBranch},
-								{Name: "BOOP_TENANT_ID", Value: tenantID},
+								{Name: "BOOP_TENANT_ID", Value: identity.TenantID},
 								// The init path needs to post back
 								// the "complete" notification; the
 								// receiver's internal route accepts
@@ -284,8 +334,8 @@ func buildInitJobForTenantRepo(
 								// runs inside the cluster and can be
 								// read off the receiver's
 								// internal-only endpoint).
-								{Name: "BOOP_DASHBOARD_URL", Value: dashboardURL},
-								{Name: "BOOP_DASHBOARD_TOKEN", Value: dashboardToken},
+								{Name: "BOOP_DASHBOARD_URL", Value: dashboard.URL},
+								{Name: "BOOP_DASHBOARD_TOKEN", Value: dashboard.Token},
 								{Name: "BOOP_JOB_NAME", Value: names.InitJob},
 							},
 							SecurityContext: contSec,
@@ -328,7 +378,7 @@ func buildInitJobForTenantRepo(
 									// it is also what makes the BOOP-107
 									// code graph (written to .codegraph/
 									// inside the repo) visible to reviews.
-									SubPath: tenantRepoSubPath(tenantID, owner, name),
+									SubPath: tenantRepoSubPath(identity.TenantID, identity.Owner, identity.Name),
 								},
 								{Name: tmpVolume, MountPath: tmpMountPath},
 							},
@@ -364,10 +414,13 @@ func createInitJobForTenantRepo(
 	ctx context.Context,
 	kube kubernetes.Interface,
 	names tenantRepoResourceNames,
-	tenantID, owner, name, defaultBranch, dashboardURL, dashboardToken, image string,
+	identity tenantRepoIdentity,
+	defaultBranch string,
+	dashboard initJobDashboard,
+	image string,
 	storageQuotaGB int,
 ) error {
-	job, err := buildInitJobForTenantRepo(names, tenantID, owner, name, defaultBranch, dashboardURL, dashboardToken, image, storageQuotaGB)
+	job, err := buildInitJobForTenantRepo(names, identity, defaultBranch, dashboard, image, storageQuotaGB)
 	if err != nil {
 		return err
 	}
@@ -379,44 +432,6 @@ func createInitJobForTenantRepo(
 		return fmt.Errorf("create init job %s: %w", names.InitJob, err)
 	}
 	return nil
-}
-
-// extractTenantLabel derives the tenant slug from a PVC
-// or Lease name. The receiver uses the segment between
-// the "boop-" prefix and the next "-" as the tenant id;
-// the K8s label is just for `kubectl get pvc -l
-// boop.qubit/tenant=acme` filters.
-//
-// The receiver is the only writer; the label is metadata
-// for operators, not a security boundary. The init Job
-// name (boop-init-<tenant>-<owner>-<name>) is a special
-// case — its first segment after "boop-" is "init", not
-// the tenant. We strip "boop-init-" first and then
-// split on the next "-".
-func extractTenantLabel(name string) string {
-	const (
-		pvcPrefix  = "boop-"
-		initPrefix = "boop-init-"
-	)
-	if strings.HasPrefix(name, initPrefix) {
-		rest := name[len(initPrefix):]
-		for i := 0; i < len(rest); i++ {
-			if rest[i] == '-' {
-				return rest[:i]
-			}
-		}
-		return rest
-	}
-	if !strings.HasPrefix(name, pvcPrefix) {
-		return ""
-	}
-	rest := name[len(pvcPrefix):]
-	for i := 0; i < len(rest); i++ {
-		if rest[i] == '-' {
-			return rest[:i]
-		}
-	}
-	return rest
 }
 
 // OnboardTenantRepo provisions the cluster-side
@@ -454,10 +469,14 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		return store.TenantRepo{}, err
 	}
 
-	if err := createPVCForTenantRepo(ctx, h.kube, names, tenant.StorageQuotaGB); err != nil {
+	// The identity constructor derives the tenant label once. The PVC,
+	// Lease, and init Job builders all receive it; none re-derive it.
+	identity := newTenantRepoIdentity(tenantID, owner, name)
+
+	if err := createPVCForTenantRepo(ctx, h.kube, names, identity.TenantLabel, tenant.StorageQuotaGB); err != nil {
 		return store.TenantRepo{}, err
 	}
-	if err := createLeaseForTenantRepo(ctx, h.kube, names); err != nil {
+	if err := createLeaseForTenantRepo(ctx, h.kube, names, identity.TenantLabel); err != nil {
 		return store.TenantRepo{}, err
 	}
 
@@ -467,16 +486,18 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 	// same gate. The deadline is the init Job's
 	// ActiveDeadlineSeconds + 5-minute grace (the
 	// jobTokenGrace constant in dashboard.go).
-	dashboardURL := "http://boop-receiver.dev-tools.svc.cluster.local:8080"
 	initToken, err := mintJobToken(h.cfg.JobTokenSecret, names.InitJob, jobTokenDeadline(time.Now(), 30*time.Minute))
 	if err != nil {
 		return store.TenantRepo{}, fmt.Errorf("onboarding: mint init job token: %w", err)
 	}
+	dashboard := initJobDashboard{
+		URL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		Token: initToken,
+	}
 
 	if err := createInitJobForTenantRepo(
-		ctx, h.kube, names,
-		tenantID, owner, name, "main",
-		dashboardURL, initToken, h.cfg.JobImage, tenant.StorageQuotaGB,
+		ctx, h.kube, names, identity, "main", dashboard,
+		h.cfg.JobImage, tenant.StorageQuotaGB,
 	); err != nil {
 		return store.TenantRepo{}, err
 	}
@@ -707,11 +728,3 @@ func (h *Handler) InternalOnboardingComplete(w http.ResponseWriter, r *http.Requ
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
-
-// Ensure writeJSON's strings-package import is not
-// flagged as unused — strings is used by
-// extractTenantLabel above. The blank import would
-// never appear, but the comment is the right place to
-// remind a future editor that the import is load-bearing
-// (rather than dropping it on a tidy pass).
-var _ = strings.HasPrefix
