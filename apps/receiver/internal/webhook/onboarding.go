@@ -162,6 +162,15 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 	return nil
 }
 
+// tenantRepoIdentity keeps the raw tenant/repo coordinates and the
+// sanitized tenant label together through init Job construction.
+type tenantRepoIdentity struct {
+	TenantID    string
+	TenantLabel string
+	Owner       string
+	Name        string
+}
+
 // buildInitJobForTenantRepo builds the typed batchv1.Job
 // that runs the heavy clone. The Job is intentionally
 // narrow — it does not run any of the LLM stages; the
@@ -187,16 +196,17 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 // no review Job mounts — and every review silently re-cloned.
 // See the comment on the mount below.
 //
-// tenantLabel is the sanitized `boop.qubit/tenant` value,
+// identity.TenantLabel is the sanitized `boop.qubit/tenant` value,
 // derived once by the caller (OnboardTenantRepo) and passed
 // in — matching the PVC and Lease builders' contract, so all
 // three resources carry the same derivation (re-review #3,
-// F1: the builder used to sanitize tenantID independently,
+// F1: the builder used to sanitize the raw tenant ID independently,
 // which kept the one-derivation rule true only by coincidence
 // of identical inputs).
 func buildInitJobForTenantRepo(
 	names tenantRepoResourceNames,
-	tenantID, tenantLabel, owner, name, defaultBranch, dashboardURL, dashboardToken, image string,
+	identity tenantRepoIdentity,
+	defaultBranch, dashboardURL, dashboardToken, image string,
 	storageQuotaGB int,
 ) (*batchv1.Job, error) {
 	if dashboardToken == "" {
@@ -237,9 +247,9 @@ func buildInitJobForTenantRepo(
 	}
 
 	annotations := map[string]string{
-		"boop/owner":  owner,
-		"boop/repo":   name,
-		"boop/tenant": tenantID,
+		"boop/owner":  identity.Owner,
+		"boop/repo":   identity.Name,
+		"boop/tenant": identity.TenantID,
 	}
 
 	return &batchv1.Job{
@@ -250,9 +260,9 @@ func buildInitJobForTenantRepo(
 				"app":               "boop",
 				"boop.qubit/init":   "true",
 				"boop.qubit/role":   "tenant-repo-init",
-				"boop.qubit/tenant": tenantLabel,
-				"boop.qubit/owner":  sanitizeLabelValue(owner),
-				"boop.qubit/repo":   sanitizeLabelValue(name),
+				"boop.qubit/tenant": identity.TenantLabel,
+				"boop.qubit/owner":  sanitizeLabelValue(identity.Owner),
+				"boop.qubit/repo":   sanitizeLabelValue(identity.Name),
 			},
 			Annotations: annotations,
 		},
@@ -266,7 +276,7 @@ func buildInitJobForTenantRepo(
 						"app":               "boop",
 						"boop.qubit/init":   "true",
 						"boop.qubit/role":   "tenant-repo-init",
-						"boop.qubit/tenant": tenantLabel,
+						"boop.qubit/tenant": identity.TenantLabel,
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -290,10 +300,10 @@ func buildInitJobForTenantRepo(
 								// (without the env var) still gets the
 								// init path.
 								{Name: "BOOP_INIT_MODE", Value: "1"},
-								{Name: "PR_OWNER", Value: owner},
-								{Name: "PR_REPO", Value: name},
+								{Name: "PR_OWNER", Value: identity.Owner},
+								{Name: "PR_REPO", Value: identity.Name},
 								{Name: "PR_DEFAULT_BRANCH", Value: defaultBranch},
-								{Name: "BOOP_TENANT_ID", Value: tenantID},
+								{Name: "BOOP_TENANT_ID", Value: identity.TenantID},
 								// The init path needs to post back
 								// the "complete" notification; the
 								// receiver's internal route accepts
@@ -345,7 +355,7 @@ func buildInitJobForTenantRepo(
 									// it is also what makes the BOOP-107
 									// code graph (written to .codegraph/
 									// inside the repo) visible to reviews.
-									SubPath: tenantRepoSubPath(tenantID, owner, name),
+									SubPath: tenantRepoSubPath(identity.TenantID, identity.Owner, identity.Name),
 								},
 								{Name: tmpVolume, MountPath: tmpMountPath},
 							},
@@ -381,10 +391,11 @@ func createInitJobForTenantRepo(
 	ctx context.Context,
 	kube kubernetes.Interface,
 	names tenantRepoResourceNames,
-	tenantID, tenantLabel, owner, name, defaultBranch, dashboardURL, dashboardToken, image string,
+	identity tenantRepoIdentity,
+	defaultBranch, dashboardURL, dashboardToken, image string,
 	storageQuotaGB int,
 ) error {
-	job, err := buildInitJobForTenantRepo(names, tenantID, tenantLabel, owner, name, defaultBranch, dashboardURL, dashboardToken, image, storageQuotaGB)
+	job, err := buildInitJobForTenantRepo(names, identity, defaultBranch, dashboardURL, dashboardToken, image, storageQuotaGB)
 	if err != nil {
 		return err
 	}
@@ -438,6 +449,12 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 	// sanitized value, computed once here — the PVC, Lease, and
 	// init Job builders receive it, none re-derive it.
 	tenantLabel := sanitizeLabelValue(tenantID)
+	identity := tenantRepoIdentity{
+		TenantID:    tenantID,
+		TenantLabel: tenantLabel,
+		Owner:       owner,
+		Name:        name,
+	}
 
 	if err := createPVCForTenantRepo(ctx, h.kube, names, tenantLabel, tenant.StorageQuotaGB); err != nil {
 		return store.TenantRepo{}, err
@@ -459,8 +476,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 	}
 
 	if err := createInitJobForTenantRepo(
-		ctx, h.kube, names,
-		tenantID, tenantLabel, owner, name, "main",
+		ctx, h.kube, names, identity, "main",
 		dashboardURL, initToken, h.cfg.JobImage, tenant.StorageQuotaGB,
 	); err != nil {
 		return store.TenantRepo{}, err

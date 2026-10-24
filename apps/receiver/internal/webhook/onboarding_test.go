@@ -280,10 +280,9 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 // in front of the API server's own check and fails it (2026-10-23
 // review, F2). The owner input is a sanitizer fixed point ("my-org"
 // is already a valid label), so dropping its wrapper stays green
-// here; that one derivation feeds every surface is what the
-// store-backed consistency test
-// (TestOnboardTenantRepo_TenantLabelConsistentAcrossResources) pins,
-// not label validity.
+// here. The one-derivation mechanism is the builder signature:
+// OnboardTenantRepo passes the shared identity.TenantLabel value
+// rather than having the builder derive it again from identity.TenantID.
 func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 	longRepo := "boop-with-a-repository-name-long-enough-to-breach-the-sixty-three-char-label-cap"
 	job, err := buildInitJobForTenantRepo(
@@ -291,8 +290,13 @@ func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 			PVCName: "boop-acme-team-my-org-" + longRepo,
 			InitJob: "boop-init-acme-team-my-org-" + longRepo,
 		},
-		"acme/team", "acme-team", "my-org", longRepo, "main",
-		"http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		tenantRepoIdentity{
+			TenantID:    "acme/team",
+			TenantLabel: "acme-team",
+			Owner:       "my-org",
+			Name:        longRepo,
+		},
+		"main", "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		"test-token", "runner:dev", 5,
 	)
 	if err != nil {
