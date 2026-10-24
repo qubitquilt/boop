@@ -220,7 +220,9 @@ Scenario("the secrets, billing, runs, and reports tabs render their slices", asy
   await seeTextLoose(I, "Spend vs budget");
   I.see("Team");
   I.see("$400");
-  I.see("7 of 25");
+  // BOOP-383: the usage row shows the bare count, not "N of limit".
+  await seeTextLoose(I, "Reviews today");
+  I.see("7");
   I.see("$41.20 / $200.00");
 
   I.click('[data-testid="boop-tab-runs"]');

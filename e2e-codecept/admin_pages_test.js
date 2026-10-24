@@ -317,7 +317,9 @@ Scenario("the billing table shows plan, usage, and spend", async ({ I }) => {
   I.waitForText("Acme Corp", 15);
   I.see("Team");
   I.see("$400");
-  I.see("Reviews today");
+  // seeTextLoose, not I.see: the DataTable header is visually
+  // uppercased via CSS, and I.see matches innerText.
+  await seeTextLoose(I, "Reviews today");
   I.see("7");
   I.see("500");
   I.see("$41.20");
