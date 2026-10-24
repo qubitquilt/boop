@@ -20,11 +20,12 @@
 //
 //   - BOOP_INIT_MODE=1 (early exit at the entry point)
 //   - BOOP_TENANT_ID env var carries the tenant slug
-//     (review Jobs resolve this from the per-tenant
-//     GitHub App installation; the init path has no
-//     installation because there's no PR to review)
-//   - BOOP_PR_DEFAULT_BRANCH is the branch to clone
-//     (a review Job uses PR_BASE_REF from the webhook)
+//   - PR_BASE_REF is the branch to clone, shared with
+//     the review Job's env contract
+//   - GITHUB_APP_INSTALLATION_ID identifies the tenant's
+//     installation; the orchestrator mints a token from
+//     the mounted App key unless a local token override
+//     is present
 //
 // The init mode shares the runner's existing git.ts
 // primitives: writeCredentialFile, writeGitconfig, the
@@ -55,10 +56,9 @@ export interface InitModeOpts {
   fs: FsLike;
   execFile: ExecFileLike;
   paths: { repoDir: string; netrc: string; gitconfig: string };
-  // Token to mint for the credential file. The init
-  // Job gets a fresh GitHub installation token via the
-  // service account's mount; for local dev the test
-  // passes a static PAT.
+  // GitHub installation token for the credential file. The
+  // orchestrator resolves an explicit local override or mints
+  // one from the mounted App key before calling runInitMode.
   installationToken: string;
   // Dashboard URL + token for the complete notification.
   dashboardUrl: string | null;
@@ -81,8 +81,7 @@ export interface InitModeOpts {
 // ported. The differences are:
 //
 //   1. The init path writes the credential file with the
-//      init Job's installation token (no GitHub app
-//      per-PR mint).
+//      installation token resolved by the orchestrator.
 //   2. The init path does a full `git lfs fetch` (no
 //      scope to a diff) because the working tree is
 //      shared across all future reviews.

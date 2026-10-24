@@ -864,12 +864,23 @@ re-validated against `/api/stats` before publishing.
 
 `OnboardTenantRepo` provisions a per-tenant-repo PVC (`RWX`), a Lease
 (`boop-<tenant>-<owner>-<name>-lock`), and a heavy-clone init Job, then
-flips `tenant_repos.onboarding_state` from `provisioning` to `ready`
-via the internal complete endpoint. At submitJob time the Lease
-serializes concurrent reviews of the same repo; the reconciler's
-terminal-Job pass releases it with a compare-and-set on
-`holderIdentity`. A repo without a Lease (pre-BOOP-14) runs on the
-legacy EmptyDir work volume.
+writes the tenant-repo row as `provisioning`. The init Job's internal
+complete callback flips `tenant_repos.onboarding_state` to `ready` and
+stamps the cloned head SHA.
+
+One `defaultBranch` local feeds both the row's `default_branch` column
+and the init Job's `PR_BASE_REF`, alongside `PR_OWNER` and `PR_REPO`.
+The Job reads `GITHUB_APP_ID` from `boop-secrets` and takes
+`GITHUB_APP_INSTALLATION_ID` from the tenant's `github_app_id`. The App
+private key is a read-only `SubPath` file mount from the same Secret,
+with mode `0400`, exactly as on a review Job; no GitHub installation
+token or private-key value enters the Job spec. Init mode does not mount
+`boop-runner-config`, because it never reads the skill registry.
+
+At submitJob time the Lease serializes concurrent reviews of the same
+repo; the reconciler's terminal-Job pass releases it with a
+compare-and-set on `holderIdentity`. A repo without a Lease
+(pre-BOOP-14) runs on the legacy EmptyDir work volume.
 
 ## Tenant pause + PriorityClass (BOOP-21)
 

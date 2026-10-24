@@ -44,10 +44,12 @@ func newOnboardingHandler(t *testing.T) (*Handler, *fake.Clientset) {
 // GetTenant call has something to read.
 func seedTenant(t *testing.T, s *store.Store, id string) {
 	t.Helper()
+	installationID := int64(67890)
 	if _, err := s.UpsertTenant(context.Background(), store.Tenant{
 		ID:             id,
 		DisplayName:    id,
 		Plan:           store.PlanSolo,
+		GitHubAppID:    &installationID,
 		StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -175,10 +177,12 @@ func TestOnboardTenantRepo_Idempotent(t *testing.T) {
 // conversion (e.g. base-10 units) is one place.
 func TestOnboardTenantRepo_PVCMatchesQuota(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
+	installationID := int64(67890)
 	if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
 		ID:             "acme",
 		DisplayName:    "acme",
 		Plan:           store.PlanTeam,
+		GitHubAppID:    &installationID,
 		StorageQuotaGB: 42,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
@@ -214,13 +218,14 @@ func TestOnboardTenantRepo_PVCAccessMode(t *testing.T) {
 	}
 }
 
-// BOOP-14: the init Job's env carries the BOOP_INIT_MODE
-// gate + the per-Job token. A future change to the env
-// shape (e.g. adding more BOOP_* knobs) is one place.
-func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
+// BOOP-393: the init Job carries the runner's init-mode env contract and
+// the same read-only App-key mount as a review Job. No GitHub token or
+// private-key value may ride the Job spec.
+func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+	row, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
@@ -230,37 +235,81 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 	if len(job.Spec.Template.Spec.Containers) != 1 {
 		t.Fatalf("containers = %d, want 1", len(job.Spec.Template.Spec.Containers))
 	}
-	env := job.Spec.Template.Spec.Containers[0].Env
+	container := job.Spec.Template.Spec.Containers[0]
+	env := make(map[string]corev1.EnvVar, len(container.Env))
+	for _, e := range container.Env {
+		env[e.Name] = e
+	}
 	want := map[string]string{
-		"BOOP_INIT_MODE":     "1",
-		"PR_OWNER":           "alpha",
-		"PR_REPO":            "boop",
-		"PR_DEFAULT_BRANCH":  "main",
-		"BOOP_TENANT_ID":     "acme",
-		"BOOP_DASHBOARD_URL": "http://boop-receiver.dev-tools.svc.cluster.local:8080",
-		"BOOP_JOB_NAME":      "boop-init-acme-alpha-boop",
+		"BOOP_INIT_MODE":                   "1",
+		"PR_OWNER":                         "alpha",
+		"PR_REPO":                          "boop",
+		"PR_BASE_REF":                      row.DefaultBranch,
+		"GITHUB_APP_INSTALLATION_ID":       "67890",
+		"BOOP_GITHUB_APP_PRIVATE_KEY_PATH": privateKeyMountPath,
+		"BOOP_TENANT_ID":                   "acme",
+		"BOOP_DASHBOARD_URL":               "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		"BOOP_JOB_NAME":                    "boop-init-acme-alpha-boop",
 	}
-	for _, e := range env {
-		if w, ok := want[e.Name]; ok {
-			if e.Value != w {
-				t.Errorf("env %s = %q, want %q", e.Name, e.Value, w)
-			}
-			delete(want, e.Name)
+	for name, value := range want {
+		e, ok := env[name]
+		if !ok {
+			t.Errorf("missing env var %s", name)
+			continue
+		}
+		if e.Value != value {
+			t.Errorf("env %s = %q, want %q", name, e.Value, value)
 		}
 	}
-	if len(want) > 0 {
-		t.Errorf("missing env vars: %+v", want)
-	}
-	// BOOP_DASHBOARD_TOKEN must be present and non-empty.
-	for _, e := range env {
-		if e.Name == "BOOP_DASHBOARD_TOKEN" {
-			if e.Value == "" {
-				t.Error("BOOP_DASHBOARD_TOKEN is empty")
-			}
-			return
+	for _, name := range []string{"PR_DEFAULT_BRANCH", "PR_NUMBER", "PR_HEAD_SHA", "BOOP_INSTALLATION_TOKEN", "GITHUB_APP_PRIVATE_KEY"} {
+		if _, ok := env[name]; ok {
+			t.Errorf("unexpected init Job env var %s", name)
 		}
 	}
-	t.Error("BOOP_DASHBOARD_TOKEN not in env")
+	if token := env["BOOP_DASHBOARD_TOKEN"].Value; token == "" {
+		t.Error("BOOP_DASHBOARD_TOKEN is missing or empty")
+	}
+
+	appID, ok := env["GITHUB_APP_ID"]
+	if !ok || appID.ValueFrom == nil || appID.ValueFrom.SecretKeyRef == nil {
+		t.Fatal("GITHUB_APP_ID is not a SecretKeyRef")
+	}
+	appIDRef := appID.ValueFrom.SecretKeyRef
+	if appIDRef.Name != boopSecretsName || appIDRef.Key != "GITHUB_APP_ID" {
+		t.Errorf("GITHUB_APP_ID ref = %s/%s, want %s/GITHUB_APP_ID", appIDRef.Name, appIDRef.Key, boopSecretsName)
+	}
+
+	var keyMount *corev1.VolumeMount
+	for i := range container.VolumeMounts {
+		if container.VolumeMounts[i].Name == privateKeyVolume {
+			keyMount = &container.VolumeMounts[i]
+			break
+		}
+	}
+	if keyMount == nil {
+		t.Fatal("init Job has no GitHub App private-key mount")
+	}
+	if keyMount.MountPath != privateKeyMountPath || keyMount.SubPath != "GITHUB_APP_PRIVATE_KEY" || !keyMount.ReadOnly {
+		t.Errorf("private-key mount = %+v, want read-only 0400 SubPath mount at %s", *keyMount, privateKeyMountPath)
+	}
+
+	var keyVolume *corev1.Volume
+	for i := range job.Spec.Template.Spec.Volumes {
+		if job.Spec.Template.Spec.Volumes[i].Name == privateKeyVolume {
+			keyVolume = &job.Spec.Template.Spec.Volumes[i]
+			break
+		}
+	}
+	if keyVolume == nil || keyVolume.Secret == nil {
+		t.Fatal("init Job has no GitHub App private-key Secret volume")
+	}
+	secret := keyVolume.Secret
+	if secret.SecretName != boopSecretsName || secret.DefaultMode == nil || *secret.DefaultMode != secretFileMode {
+		t.Errorf("private-key Secret volume = %+v, want %s with mode 0400", secret, boopSecretsName)
+	}
+	if len(secret.Items) != 1 || secret.Items[0].Key != "GITHUB_APP_PRIVATE_KEY" || secret.Items[0].Path != "GITHUB_APP_PRIVATE_KEY" {
+		t.Errorf("private-key Secret items = %+v, want only GITHUB_APP_PRIVATE_KEY", secret.Items)
+	}
 }
 
 // BOOP-391: the fake clientset does not validate labels, so check every
@@ -290,6 +339,7 @@ func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 		},
 		newTenantRepoIdentity("acme/team", "my-org", longRepo),
 		"main",
+		"67890",
 		initJobDashboard{
 			URL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 			Token: "test-token",
@@ -339,6 +389,7 @@ func TestBuildInitJobForTenantRepo_RejectsEmptyTenantLabel(t *testing.T) {
 		},
 		tenantRepoIdentity{TenantID: "acme", Owner: "my-org", Name: "boop"},
 		"main",
+		"67890",
 		initJobDashboard{URL: "http://dashboard", Token: "test-token"},
 		"runner:dev", 5,
 	)

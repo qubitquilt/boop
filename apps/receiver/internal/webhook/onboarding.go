@@ -225,6 +225,7 @@ func buildInitJobForTenantRepo(
 	names tenantRepoResourceNames,
 	identity tenantRepoIdentity,
 	defaultBranch string,
+	installationID string,
 	dashboard initJobDashboard,
 	image string,
 	storageQuotaGB int,
@@ -325,7 +326,18 @@ func buildInitJobForTenantRepo(
 								{Name: "BOOP_INIT_MODE", Value: "1"},
 								{Name: "PR_OWNER", Value: identity.Owner},
 								{Name: "PR_REPO", Value: identity.Name},
-								{Name: "PR_DEFAULT_BRANCH", Value: defaultBranch},
+								{Name: "PR_BASE_REF", Value: defaultBranch},
+								{
+									Name: "GITHUB_APP_ID",
+									ValueFrom: &corev1.EnvVarSource{
+										SecretKeyRef: &corev1.SecretKeySelector{
+											LocalObjectReference: corev1.LocalObjectReference{Name: boopSecretsName},
+											Key:                  "GITHUB_APP_ID",
+										},
+									},
+								},
+								{Name: "GITHUB_APP_INSTALLATION_ID", Value: installationID},
+								{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
 								{Name: "BOOP_TENANT_ID", Value: identity.TenantID},
 								// The init path needs to post back
 								// the "complete" notification; the
@@ -380,6 +392,12 @@ func buildInitJobForTenantRepo(
 									// inside the repo) visible to reviews.
 									SubPath: tenantRepoSubPath(identity.TenantID, identity.Owner, identity.Name),
 								},
+								{
+									Name:      privateKeyVolume,
+									ReadOnly:  true,
+									SubPath:   "GITHUB_APP_PRIVATE_KEY",
+									MountPath: privateKeyMountPath,
+								},
 								{Name: tmpVolume, MountPath: tmpMountPath},
 							},
 						},
@@ -390,6 +408,18 @@ func buildInitJobForTenantRepo(
 							VolumeSource: corev1.VolumeSource{
 								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
 									ClaimName: names.PVCName,
+								},
+							},
+						},
+						{
+							Name: privateKeyVolume,
+							VolumeSource: corev1.VolumeSource{
+								Secret: &corev1.SecretVolumeSource{
+									SecretName:  boopSecretsName,
+									DefaultMode: ptrInt32(secretFileMode),
+									Items: []corev1.KeyToPath{
+										{Key: "GITHUB_APP_PRIVATE_KEY", Path: "GITHUB_APP_PRIVATE_KEY"},
+									},
 								},
 							},
 						},
@@ -416,11 +446,12 @@ func createInitJobForTenantRepo(
 	names tenantRepoResourceNames,
 	identity tenantRepoIdentity,
 	defaultBranch string,
+	installationID string,
 	dashboard initJobDashboard,
 	image string,
 	storageQuotaGB int,
 ) error {
-	job, err := buildInitJobForTenantRepo(names, identity, defaultBranch, dashboard, image, storageQuotaGB)
+	job, err := buildInitJobForTenantRepo(names, identity, defaultBranch, installationID, dashboard, image, storageQuotaGB)
 	if err != nil {
 		return err
 	}
@@ -464,6 +495,9 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 	if err != nil {
 		return store.TenantRepo{}, fmt.Errorf("onboarding: load tenant: %w", err)
 	}
+	if tenant.GitHubAppID == nil || *tenant.GitHubAppID <= 0 {
+		return store.TenantRepo{}, errors.New("onboarding: tenant has no GitHub installation")
+	}
 	names, err := newTenantRepoResourceNames(tenantID, owner, name)
 	if err != nil {
 		return store.TenantRepo{}, err
@@ -495,8 +529,10 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		Token: initToken,
 	}
 
+	defaultBranch := "main"
+	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
 	if err := createInitJobForTenantRepo(
-		ctx, h.kube, names, identity, "main", dashboard,
+		ctx, h.kube, names, identity, defaultBranch, installationID, dashboard,
 		h.cfg.JobImage, tenant.StorageQuotaGB,
 	); err != nil {
 		return store.TenantRepo{}, err
@@ -511,7 +547,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		Name:            name,
 		PVCName:         names.PVCName,
 		LeaseName:       names.LeaseName,
-		DefaultBranch:   "main",
+		DefaultBranch:   defaultBranch,
 		OnboardingState: store.OnboardingProvisioning,
 	}
 	out, err := h.store.UpsertTenantRepo(ctx, row)

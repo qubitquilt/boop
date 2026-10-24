@@ -1061,8 +1061,15 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES`                                                          | Job template                                     | App identity headers on every OpenRouter call; empty values are dropped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `BOOP_OPENROUTER_RETRY_WINDOW_MS` / `BOOP_OPENROUTER_PROMPT_CACHE_KEY` / `BOOP_OPENROUTER_MODEL_FALLBACKS` / `BOOP_OPENROUTER_PROVIDER_*` | Job template                                     | BOOP-57/BOOP-59/BOOP-62 knobs — see [OpenRouter hardening](#openrouter-hardening-boop-306316).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
-The runner exits 1 if any required env var is missing. The Job template
-sets all of them; if a value is missing the Job fails to start.
+The runner exits 1 if a required env var is missing. Review mode requires
+the full PR coordinate set above. With `BOOP_INIT_MODE=1`, the PR-specific
+required list is only `PR_OWNER`, `PR_REPO`, and `PR_BASE_REF`; no PR number
+or head SHA exists before the clone. Init mode uses
+`BOOP_INSTALLATION_TOKEN` or `BOOP_LOCAL_INSTALLATION_TOKEN` when supplied
+as a local override. Otherwise it reads the App private key from
+`BOOP_GITHUB_APP_PRIVATE_KEY_PATH` and calls
+`mintInstallationToken` with the App and installation IDs before cloning.
+It never reads the runner-config ConfigMap or skill registry.
 
 ## Lifecycle (`main`)
 
