@@ -127,9 +127,9 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 // working tree and releases it after.
 //
 // tenantLabel is the sanitized `boop.qubit/tenant` value,
-// derived once by the caller (OnboardTenantRepo) and
-// passed in — matching the PVC builder's contract, so the
-// two resources can never disagree (2026-10-23 review, F3).
+// derived once by newTenantRepoIdentity and passed in by
+// OnboardTenantRepo — matching the PVC builder's contract,
+// so the two resources can never disagree (2026-10-23 review, F3).
 //
 // We initialise holderIdentity to an empty string and
 // acquireTime / renewTime to nil — the Lease object
@@ -171,6 +171,24 @@ type tenantRepoIdentity struct {
 	Name        string
 }
 
+// newTenantRepoIdentity derives the tenant label once so every
+// onboarding resource can share it.
+func newTenantRepoIdentity(tenantID, owner, name string) tenantRepoIdentity {
+	return tenantRepoIdentity{
+		TenantID:    tenantID,
+		TenantLabel: sanitizeLabelValue(tenantID),
+		Owner:       owner,
+		Name:        name,
+	}
+}
+
+// initJobDashboard keeps the receiver URL and per-Job token together so
+// call sites cannot transpose them.
+type initJobDashboard struct {
+	URL   string
+	Token string
+}
+
 // buildInitJobForTenantRepo builds the typed batchv1.Job
 // that runs the heavy clone. The Job is intentionally
 // narrow — it does not run any of the LLM stages; the
@@ -197,8 +215,8 @@ type tenantRepoIdentity struct {
 // See the comment on the mount below.
 //
 // identity.TenantLabel is the sanitized `boop.qubit/tenant` value,
-// derived once by the caller (OnboardTenantRepo) and passed
-// in — matching the PVC and Lease builders' contract, so all
+// derived once by newTenantRepoIdentity. OnboardTenantRepo passes
+// the same value to the PVC, Lease, and init Job builders, so all
 // three resources carry the same derivation (re-review #3,
 // F1: the builder used to sanitize the raw tenant ID independently,
 // which kept the one-derivation rule true only by coincidence
@@ -206,10 +224,15 @@ type tenantRepoIdentity struct {
 func buildInitJobForTenantRepo(
 	names tenantRepoResourceNames,
 	identity tenantRepoIdentity,
-	defaultBranch, dashboardURL, dashboardToken, image string,
+	defaultBranch string,
+	dashboard initJobDashboard,
+	image string,
 	storageQuotaGB int,
 ) (*batchv1.Job, error) {
-	if dashboardToken == "" {
+	if identity.TenantLabel == "" {
+		return nil, errors.New("build init job: empty tenant label")
+	}
+	if dashboard.Token == "" {
 		return nil, errors.New("build init job: empty dashboard token (BOOP-13 wiring gap)")
 	}
 	if image == "" {
@@ -311,8 +334,8 @@ func buildInitJobForTenantRepo(
 								// runs inside the cluster and can be
 								// read off the receiver's
 								// internal-only endpoint).
-								{Name: "BOOP_DASHBOARD_URL", Value: dashboardURL},
-								{Name: "BOOP_DASHBOARD_TOKEN", Value: dashboardToken},
+								{Name: "BOOP_DASHBOARD_URL", Value: dashboard.URL},
+								{Name: "BOOP_DASHBOARD_TOKEN", Value: dashboard.Token},
 								{Name: "BOOP_JOB_NAME", Value: names.InitJob},
 							},
 							SecurityContext: contSec,
@@ -392,10 +415,12 @@ func createInitJobForTenantRepo(
 	kube kubernetes.Interface,
 	names tenantRepoResourceNames,
 	identity tenantRepoIdentity,
-	defaultBranch, dashboardURL, dashboardToken, image string,
+	defaultBranch string,
+	dashboard initJobDashboard,
+	image string,
 	storageQuotaGB int,
 ) error {
-	job, err := buildInitJobForTenantRepo(names, identity, defaultBranch, dashboardURL, dashboardToken, image, storageQuotaGB)
+	job, err := buildInitJobForTenantRepo(names, identity, defaultBranch, dashboard, image, storageQuotaGB)
 	if err != nil {
 		return err
 	}
@@ -444,22 +469,14 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		return store.TenantRepo{}, err
 	}
 
-	// One derivation for the tenant label (2026-10-23 review, F3;
-	// re-review #2, O1): every resource below carries the same
-	// sanitized value, computed once here — the PVC, Lease, and
-	// init Job builders receive it, none re-derive it.
-	tenantLabel := sanitizeLabelValue(tenantID)
-	identity := tenantRepoIdentity{
-		TenantID:    tenantID,
-		TenantLabel: tenantLabel,
-		Owner:       owner,
-		Name:        name,
-	}
+	// The identity constructor derives the tenant label once. The PVC,
+	// Lease, and init Job builders all receive it; none re-derive it.
+	identity := newTenantRepoIdentity(tenantID, owner, name)
 
-	if err := createPVCForTenantRepo(ctx, h.kube, names, tenantLabel, tenant.StorageQuotaGB); err != nil {
+	if err := createPVCForTenantRepo(ctx, h.kube, names, identity.TenantLabel, tenant.StorageQuotaGB); err != nil {
 		return store.TenantRepo{}, err
 	}
-	if err := createLeaseForTenantRepo(ctx, h.kube, names, tenantLabel); err != nil {
+	if err := createLeaseForTenantRepo(ctx, h.kube, names, identity.TenantLabel); err != nil {
 		return store.TenantRepo{}, err
 	}
 
@@ -469,15 +486,18 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 	// same gate. The deadline is the init Job's
 	// ActiveDeadlineSeconds + 5-minute grace (the
 	// jobTokenGrace constant in dashboard.go).
-	dashboardURL := "http://boop-receiver.dev-tools.svc.cluster.local:8080"
 	initToken, err := mintJobToken(h.cfg.JobTokenSecret, names.InitJob, jobTokenDeadline(time.Now(), 30*time.Minute))
 	if err != nil {
 		return store.TenantRepo{}, fmt.Errorf("onboarding: mint init job token: %w", err)
 	}
+	dashboard := initJobDashboard{
+		URL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		Token: initToken,
+	}
 
 	if err := createInitJobForTenantRepo(
-		ctx, h.kube, names, identity, "main",
-		dashboardURL, initToken, h.cfg.JobImage, tenant.StorageQuotaGB,
+		ctx, h.kube, names, identity, "main", dashboard,
+		h.cfg.JobImage, tenant.StorageQuotaGB,
 	); err != nil {
 		return store.TenantRepo{}, err
 	}
