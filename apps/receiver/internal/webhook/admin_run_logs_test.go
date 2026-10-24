@@ -24,7 +24,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
-func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store) {
+func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store, *Handler) {
 	t.Helper()
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -92,11 +92,11 @@ func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	mux.HandleFunc("GET /api/admin/runs/{id}/artifacts/{artifactId}/raw", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminRunArtifactRaw)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, st
+	return srv, st, wh
 }
 
 func TestAdminRunLogs_PresignAndConflicts(t *testing.T) {
-	srv, _ := newAdminRunLogsFixture(t)
+	srv, _, _ := newAdminRunLogsFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	// Anonymous → 401; member session → 403.
@@ -166,7 +166,7 @@ func TestAdminRunLogs_PresignAndConflicts(t *testing.T) {
 // exercised here (the fixture's endpoint is unreachable); the auth
 // boundary and the states that short-circuit before the read are.
 func TestAdminRunLogsRaw_Gates(t *testing.T) {
-	srv, _ := newAdminRunLogsFixture(t)
+	srv, _, _ := newAdminRunLogsFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	code, _ := tenantAPIGet(t, srv, "", "/api/admin/runs/boop-acme-done-aaaaaaa/logs/raw")
@@ -201,7 +201,7 @@ func TestAdminRunLogsRaw_Gates(t *testing.T) {
 // TestAdminRunArtifactRaw_Gates covers the artifact byte route's
 // input and state handling.
 func TestAdminRunArtifactRaw_Gates(t *testing.T) {
-	srv, _ := newAdminRunLogsFixture(t)
+	srv, _, _ := newAdminRunLogsFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	code, _ := tenantAPIGet(t, srv, "", "/api/admin/runs/boop-acme-done-aaaaaaa/artifacts/1/raw")
@@ -224,3 +224,4 @@ func TestAdminRunArtifactRaw_Gates(t *testing.T) {
 		t.Errorf("unknown-run status = %d, want 404", code)
 	}
 }
+

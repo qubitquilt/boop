@@ -48,6 +48,10 @@ type adminRunLogsConflict struct {
 // registered but never uploaded (the PUT failed) is treated
 // as no artifact — minting a URL for bytes RustFS never
 // received would hand the UI a dead link.
+//
+// The row-state 404s stay silent on this route (BOOP-400): the
+// console reads the raw byte route below, which carries the
+// warns; this presign URL path keeps its pre-BOOP-400 shape.
 func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -78,13 +82,13 @@ func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, adminRunLogsConflict{Reason: "run_still_running"})
 		return
 	}
-	logs, found, err := h.findUploadedLogsArtifact(ctx, runID)
+	logs, state, err := h.findLogsArtifact(ctx, runID)
 	if err != nil {
 		h.logger.Warn("admin run logs list", "run", runID, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	if !found {
+	if state != logsArtifactUploaded {
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}
@@ -107,21 +111,45 @@ func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// findUploadedLogsArtifact returns the run's uploaded `logs` row
-// (BOOP-136). found=false means the run has no uploaded logs
-// artifact — either it never ran, or the PUT failed. A failed read
-// is an error the caller surfaces; an absent row is not.
-func (h *Handler) findUploadedLogsArtifact(ctx context.Context, runID string) (store.Artifact, bool, error) {
+// logsArtifactState is what findLogsArtifact found for a run's
+// `logs` row (BOOP-136).
+type logsArtifactState int
+
+const (
+	// No logs-kind row at all — the run never reached the
+	// persisting stage.
+	logsArtifactAbsent logsArtifactState = iota
+	// A row is registered but its PUT never finished.
+	logsArtifactUnuploaded
+	// A row exists and was uploaded.
+	logsArtifactUploaded
+)
+
+// findLogsArtifact returns the run's `logs` row and its
+// state. The first uploaded row wins over any registered-but-
+// unuploaded row; with no uploaded row, the first registered row
+// whose PUT never finished comes back so the caller can name it. A
+// failed read is an error the caller surfaces; an absent row is not.
+func (h *Handler) findLogsArtifact(ctx context.Context, runID string) (store.Artifact, logsArtifactState, error) {
 	rows, err := h.store.ListArtifacts(ctx, runID)
 	if err != nil {
-		return store.Artifact{}, false, err
+		return store.Artifact{}, logsArtifactAbsent, err
 	}
+	var unuploaded store.Artifact
+	state := logsArtifactAbsent
 	for _, a := range rows {
-		if a.Kind == "logs" && a.Uploaded {
-			return a, true, nil
+		if a.Kind != "logs" {
+			continue
+		}
+		if a.Uploaded {
+			return a, logsArtifactUploaded, nil
+		}
+		if state == logsArtifactAbsent {
+			unuploaded = a
+			state = logsArtifactUnuploaded
 		}
 	}
-	return store.Artifact{}, false, nil
+	return unuploaded, state, nil
 }
 
 // AdminRunLogsRaw handles GET /api/admin/runs/{id}/logs/raw: the
@@ -167,13 +195,22 @@ func (h *Handler) AdminRunLogsRaw(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, adminRunLogsConflict{Reason: "run_still_running"})
 		return
 	}
-	logs, found, err := h.findUploadedLogsArtifact(ctx, runID)
+	logs, state, err := h.findLogsArtifact(ctx, runID)
 	if err != nil {
 		h.logger.Warn("admin run logs raw list", "run", runID, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	if !found {
+	// The 404 states warn separately (BOOP-400): no logs row at all,
+	// a registered row whose PUT never finished, and an uploaded row
+	// whose object the store does not have.
+	if state == logsArtifactAbsent {
+		h.logger.Warn("admin run logs raw row missing", "run", runID)
+		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
+		return
+	}
+	if state == logsArtifactUnuploaded {
+		h.logger.Warn("admin run logs raw row never uploaded", "run", runID, "artifact", logs.ID, "key", logs.S3Key)
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}
@@ -187,6 +224,7 @@ func (h *Handler) AdminRunLogsRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		h.logger.Warn("admin run logs raw object missing", "run", runID, "artifact", logs.ID, "key", logs.S3Key)
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}
