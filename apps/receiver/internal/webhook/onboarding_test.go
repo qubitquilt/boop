@@ -271,15 +271,19 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 // only past char 63 would share a label; the raw names on the annotations
 // and env vars are the disambiguators).
 //
-// The tenant here carries a slash and the repo a >63-char name — the two
-// shapes the reported failure reached, and the two wrappers this test can
-// catch: dropping either puts a raw value in front of the API server's own
-// check and fails it (2026-10-23 review, F2 — plain inputs stayed green
-// without the wrappers). The owner input is a sanitizer fixed point
-// ("my-org" is already a valid label), so dropping its wrapper stays green
-// here; that one derivation feeds every surface is what the store-backed
-// consistency test (TestOnboardTenantRepo_TenantLabelConsistentAcrossResources)
-// pins, not label validity.
+// The tenant label arrives already sanitized — the handler derives
+// it once (OnboardTenantRepo) and passes it in, matching the PVC and
+// Lease builders — so this test pins that the passed value lands on
+// the Job and its pod template verbatim and valid. The repo name
+// breaches the 63-char cap, the shape the reported failure reached:
+// dropping the repo's sanitizeLabelValue wrapper puts the raw value
+// in front of the API server's own check and fails it (2026-10-23
+// review, F2). The owner input is a sanitizer fixed point ("my-org"
+// is already a valid label), so dropping its wrapper stays green
+// here; that one derivation feeds every surface is what the
+// store-backed consistency test
+// (TestOnboardTenantRepo_TenantLabelConsistentAcrossResources) pins,
+// not label validity.
 func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 	longRepo := "boop-with-a-repository-name-long-enough-to-breach-the-sixty-three-char-label-cap"
 	job, err := buildInitJobForTenantRepo(
@@ -287,7 +291,7 @@ func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 			PVCName: "boop-acme-team-my-org-" + longRepo,
 			InitJob: "boop-init-acme-team-my-org-" + longRepo,
 		},
-		"acme/team", "my-org", longRepo, "main",
+		"acme/team", "acme-team", "my-org", longRepo, "main",
 		"http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		"test-token", "runner:dev", 5,
 	)
