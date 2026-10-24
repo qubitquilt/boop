@@ -458,7 +458,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "BOOP-297: deterministically choose which changed files this review covers, before any LLM call. Reads the diff metadata (numstat + name-status) over the review range, runs the pure selector, records the decisions on state.selection, and renders the scope block the walkthrough + narrator prompts consume. Fail-soft: any collector error leaves selection unset and the review proceeds with the whole diff.",
-    input: "ctx.diffRange, deps.paths.repoDir, deps.execFile, .boop/review.yaml, deps.env",
+    input: "ctx.diffRange, repoDirFor(ctx, deps), deps.execFile, .boop/review.yaml, deps.env",
     output: "state.selection; ctx.reviewScopeBlock",
     idempotent: true,
     retryable: false,
@@ -471,7 +471,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "BOOP-306: read the repository's own AGENTS.md and its skill files (nested SKILL.md files and the .boop skills directory) and render a capped DATA block the walkthrough, experts, and narrator consume. A missing file is a no-op; prompt-injection containment is the block's explicit untrusted header. The block itself is rendered by the walkthrough stage, which settles the prompt's one marker pair.",
-    input: "deps.paths.repoDir, deps.fs, deps.execFile",
+    input: "repoDirFor(ctx, deps), deps.fs, deps.execFile",
     output: "state.repoContext",
     idempotent: true,
     retryable: false,
@@ -484,7 +484,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     statusStage: null,
     description:
       "BOOP-307: read the repo-relative CI artifact named by BOOP_CI_ARTIFACT_PATH and render it as clearly delimited untrusted data for the experts and narrator. A missing path, missing file, or unreadable file is a no-op; the block cannot change role, schema, or instructions. The block itself is rendered by the walkthrough stage, which settles the prompt's one marker pair.",
-    input: "ctx.ciArtifactPath, deps.paths.repoDir, deps.fs",
+    input: "ctx.ciArtifactPath, repoDirFor(ctx, deps), deps.fs",
     output: "state.ciArtifact",
     idempotent: true,
     retryable: false,
@@ -5470,7 +5470,7 @@ async function riskAreasSubStage(
   // The diff read is best-effort. With no ranges there is no overlap
   // to test, so the stage shows nothing — it fails closed rather
   // than showing every risk area in every changed file.
-  const repoDir = deps.paths?.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   // BOOP-358: the same scope every other consumer reads, resolved
   // through the same memoized resolver. A stage that derived a range
   // of its own would look at a different diff than the review.
