@@ -237,6 +237,78 @@ function standardOverrides(extra = {}) {
   };
 }
 
+// --- init mode ----------------------------------------------------------
+
+test("run: init mode mints a token from the mounted App key when no override is set", async () => {
+  const initEnv = {
+    BOOP_INIT_MODE: "1",
+    PR_OWNER: "qubitquilt",
+    PR_REPO: "boop",
+    PR_BASE_REF: "main",
+    GITHUB_APP_ID: "12345",
+    GITHUB_APP_INSTALLATION_ID: "67890",
+    BOOP_GITHUB_APP_PRIVATE_KEY_PATH: "/fake/private-key",
+    BOOP_TENANT_ID: "acme",
+    BOOP_DASHBOARD_URL: "http://boop-receiver:8080",
+    BOOP_DASHBOARD_TOKEN: "init-job-token",
+    BOOP_JOB_NAME: "boop-init-acme-qubitquilt-boop",
+  };
+  let mintCalls = 0;
+  let signCalls = 0;
+  let initToken = "";
+  await run(initEnv, {
+    fs: fakeFs(),
+    jwt: {
+      sign: (payload, privateKey) => {
+        signCalls++;
+        assert.equal(payload.iss, "12345");
+        assert.equal(privateKey, fakeSecrets["/fake/private-key"]);
+        return "fake-jwt";
+      },
+    },
+    fetchImpl: async (url) => {
+      assert.match(String(url), /\/app\/installations\/67890\/access_tokens$/);
+      mintCalls++;
+      return { ok: true, json: async () => ({ token: "ghs_minted_init_token" }) };
+    },
+    runInitMode: async (opts) => {
+      initToken = opts.installationToken;
+      assert.equal(opts.ctx.prBaseRef, "main");
+    },
+  });
+  assert.equal(signCalls, 1);
+  assert.equal(mintCalls, 1);
+  assert.equal(initToken, "ghs_minted_init_token");
+});
+
+test("run: init mode keeps installation-token env overrides for local runs", async () => {
+  for (const overrideEnv of ["BOOP_INSTALLATION_TOKEN", "BOOP_LOCAL_INSTALLATION_TOKEN"] as const) {
+    let initToken = "";
+    await run(
+      {
+        BOOP_INIT_MODE: "1",
+        PR_OWNER: "qubitquilt",
+        PR_REPO: "boop",
+        PR_BASE_REF: "main",
+        [overrideEnv]: "local-installation-token",
+        BOOP_TENANT_ID: "acme",
+        BOOP_DASHBOARD_URL: "http://boop-receiver:8080",
+        BOOP_DASHBOARD_TOKEN: "init-job-token",
+      },
+      {
+        fs: fakeFs(),
+        fetchImpl: async () => {
+          throw new Error("token override must not mint an App token");
+        },
+        runInitMode: async (opts) => {
+          initToken = opts.installationToken;
+        },
+      },
+    );
+    assert.equal(initToken, "local-installation-token");
+  }
+});
+
 // --- happy path ---------------------------------------------------------
 
 test("run: happy path advances the checklist and posts the review", async () => {

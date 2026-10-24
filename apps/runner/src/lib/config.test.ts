@@ -113,6 +113,24 @@ test("loadConfig rejects missing PR_HEAD_SHA", () => {
   assert.throws(() => loadConfig(env), /PR_HEAD_SHA/);
 });
 
+test("loadConfig init mode does not require PR_NUMBER or PR_HEAD_SHA", () => {
+  const env = { ...validEnv, BOOP_INIT_MODE: "1" };
+  delete env.PR_NUMBER;
+  delete env.PR_HEAD_SHA;
+  const ctx = loadConfig(env);
+  assert.equal(ctx.prOwner, "qubitquilt");
+  assert.equal(ctx.prRepo, "boop");
+  assert.equal(ctx.prBaseRef, "main");
+});
+
+test("loadConfig init mode still requires PR_OWNER, PR_REPO, and PR_BASE_REF", () => {
+  for (const name of ["PR_OWNER", "PR_REPO", "PR_BASE_REF"]) {
+    const env: NodeJS.ProcessEnv = { ...validEnv, BOOP_INIT_MODE: "1" };
+    delete env[name];
+    assert.throws(() => loadConfig(env), new RegExp(`missing required env var: ${name}`));
+  }
+});
+
 test("loadConfig rejects missing PR_BASE_REF", () => {
   const env = { ...validEnv };
   delete env.PR_BASE_REF;

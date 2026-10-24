@@ -245,7 +245,22 @@ jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_DASHBOARD_TOKEN
 /api/admin/tenants/<id>/repos`. OnboardTenantRepo is
    idempotent on already-exists.
 
-**Related tickets.** BOOP-14, BOOP-16.
+**BOOP-393 deploy-time acceptance (pugquilt).** The unit suites do not
+start the assembled init pod. After rollout, the operator must run
+onboarding for a tenant repo and verify all three live checks:
+
+1. The init pod starts, clones into the tenant PVC, POSTs the internal
+   completion callback, and the Job reaches `Complete`.
+2. `tenant_repos.onboarding_state` reaches `ready` and `last_synced_sha`
+   is stamped for that repo.
+3. The next review Job mounts the tenant PVC at subPath
+   `<tenant>/<owner>-<name>` instead of an EmptyDir.
+
+These checks are the ticket's remaining live acceptance gate. BOOP-393
+stays in review with its code PR and moves to done only after this
+operator run passes.
+
+**Related tickets.** BOOP-14, BOOP-16, BOOP-393.
 
 ### IngressRoute CR drift (BOOP-22)
 
