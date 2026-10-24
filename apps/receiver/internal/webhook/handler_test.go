@@ -455,36 +455,56 @@ func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
 	}
 }
 
-// 2026-10-23 review (F1): tenantPaused fails open on store
-// errors — a transient DB hiccup must not refuse every
-// submission. Pin the contract so a refactor inverting it to
-// fail-closed turns this test red. The healthy-store half
-// proves the true branch still exists; the broken-store half
-// proves the error branch answers false (not paused).
+// 2026-10-23 review (F1) asked for the pause-lookup contract to be
+// pinned; re-review #2 (B1) inverted it — the pause is an operator
+// control, so a store error must FAIL CLOSED: a transient DB outage
+// must not silently lift an operator's stop. This test pins the new
+// contract on all four arms:
+//
+//   - healthy store, unpaused tenant  → false
+//   - healthy store, paused tenant    → true
+//   - store error (closed DB)         → true (fail closed, refuse)
+//   - ErrUnknownTenant (healthy DB)   → false (a definitively missing
+//     row is not an outage)
+//
+// Any later inversion — either direction — turns this red.
 //
 // DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
 // the store suite.
-func TestTenantPaused_FailsOpenOnStoreError(t *testing.T) {
+func TestTenantPaused_FailsClosedOnStoreError(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	seedTenant(t, st, "acme")
+	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
+
+	if h.tenantPaused(ctx, "acme") {
+		t.Fatalf("healthy store, unpaused tenant: tenantPaused = true, want false")
+	}
 	if err := st.PauseTenant(ctx, "acme", true); err != nil {
 		t.Fatalf("pause tenant: %v", err)
 	}
-	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
-
 	if !h.tenantPaused(ctx, "acme") {
-		t.Fatalf("healthy store: tenantPaused = false, want true for a paused tenant")
+		t.Fatalf("healthy store, paused tenant: tenantPaused = false, want true")
 	}
 
 	// Break the store: a closed DB makes GetTenant return a real
-	// store error (not ErrUnknownTenant) — the shape the
-	// fail-open branch is written for.
+	// store error (not ErrUnknownTenant) — the outage shape. The
+	// gate must refuse.
 	if err := st.DB().Close(); err != nil {
 		t.Fatalf("close store db: %v", err)
 	}
-	if h.tenantPaused(ctx, "acme") {
-		t.Fatalf("store error: tenantPaused = true, want fail-open false")
+	if !h.tenantPaused(ctx, "acme") {
+		t.Fatalf("store error: tenantPaused = false, want fail-closed true")
+	}
+
+	// The outage refusal rides the tenant_paused path: outcome
+	// rate_limited, no reset time (an outage is not a reset).
+	// Reopen a fresh schema-level store for the unknown-tenant arm:
+	// a definitively missing row is not an outage.
+	st2 := openTestStore(t)
+	h2 := newSubmitCoreTestHandler(st2, fake.NewSimpleClientset())
+	if h2.tenantPaused(ctx, "ghost-tenant") {
+		t.Fatalf("unknown tenant: tenantPaused = true, want false (not an outage)")
 	}
 }
 

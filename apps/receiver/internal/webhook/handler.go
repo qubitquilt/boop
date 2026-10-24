@@ -2997,19 +2997,29 @@ func (h *Handler) reviewMaxDepthForTenant(ctx context.Context, tenantID string) 
 	return reviewMaxDepthForPlan(tenant.Plan)
 }
 
-// tenantPaused reports whether the operator has paused a tenant.
-// Store failures fail open, matching the other submit-time policy
-// lookups; the early webhook pause gate applies the same rule.
+// tenantPaused reports whether the operator has paused the tenant.
+//
+// Store failures FAIL CLOSED (re-review #2, B1): the pause is an
+// operator control, not a best-effort cost gate, so a lookup that
+// cannot confirm the tenant is unpaused refuses the submission — a
+// transient DB outage must not silently lift an operator's stop.
+// ErrUnknownTenant is not an outage: the row is definitively
+// absent, so the tenant cannot be paused and the submission
+// proceeds (the later policy gates stay fail-open). During an
+// outage the ack reads tenant_paused with no reset time; the warn
+// log line is what tells the operator the refusal was the outage,
+// not the pause.
 func (h *Handler) tenantPaused(ctx context.Context, tenantID string) bool {
 	if h.store == nil || tenantID == "" {
 		return false
 	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
-		if !errors.Is(err, store.ErrUnknownTenant) {
-			h.logger.Warn("tenant lookup for pause check failed", "tenant", tenantID, "err", err)
+		if errors.Is(err, store.ErrUnknownTenant) {
+			return false
 		}
-		return false
+		h.logger.Warn("tenant lookup for pause check failed; failing closed", "tenant", tenantID, "err", err)
+		return true
 	}
 	return tenant.Paused
 }
