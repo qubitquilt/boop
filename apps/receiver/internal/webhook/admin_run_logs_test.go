@@ -8,6 +8,7 @@ package webhook
 // whose PUT never finished is treated as no artifact.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
-func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store) {
+func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store, *Handler) {
 	t.Helper()
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -92,11 +94,11 @@ func newAdminRunLogsFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	mux.HandleFunc("GET /api/admin/runs/{id}/artifacts/{artifactId}/raw", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminRunArtifactRaw)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, st
+	return srv, st, wh
 }
 
 func TestAdminRunLogs_PresignAndConflicts(t *testing.T) {
-	srv, _ := newAdminRunLogsFixture(t)
+	srv, _, _ := newAdminRunLogsFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	// Anonymous → 401; member session → 403.
@@ -166,7 +168,7 @@ func TestAdminRunLogs_PresignAndConflicts(t *testing.T) {
 // exercised here (the fixture's endpoint is unreachable); the auth
 // boundary and the states that short-circuit before the read are.
 func TestAdminRunLogsRaw_Gates(t *testing.T) {
-	srv, _ := newAdminRunLogsFixture(t)
+	srv, _, _ := newAdminRunLogsFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	code, _ := tenantAPIGet(t, srv, "", "/api/admin/runs/boop-acme-done-aaaaaaa/logs/raw")
@@ -201,7 +203,7 @@ func TestAdminRunLogsRaw_Gates(t *testing.T) {
 // TestAdminRunArtifactRaw_Gates covers the artifact byte route's
 // input and state handling.
 func TestAdminRunArtifactRaw_Gates(t *testing.T) {
-	srv, _ := newAdminRunLogsFixture(t)
+	srv, _, _ := newAdminRunLogsFixture(t)
 	pa := adminRunsFixtureToken(t)
 
 	code, _ := tenantAPIGet(t, srv, "", "/api/admin/runs/boop-acme-done-aaaaaaa/artifacts/1/raw")
@@ -223,4 +225,75 @@ func TestAdminRunArtifactRaw_Gates(t *testing.T) {
 	if code != http.StatusNotFound {
 		t.Errorf("unknown-run status = %d, want 404", code)
 	}
+}
+
+// BOOP-400: an uploaded row whose object is absent is an operator-visible
+// store failure, not a silent 404. Both byte routes name the run, artifact,
+// and key at WARN; the artifact route's row miss has a distinct message.
+func TestBOOP400_MissingArtifactObjectLogsWarning(t *testing.T) {
+	srv, st, wh := newAdminRunLogsFixture(t)
+	missingObjects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `<Error><Code>NoSuchKey</Code></Error>`)
+	}))
+	t.Cleanup(missingObjects.Close)
+	wh.artifactsClient = artifacts.NewFromConfig(artifacts.Config{
+		Endpoint: missingObjects.URL, Bucket: "boop-artifacts",
+		AccessKey: "k", SecretKey: "s", UseSSL: false,
+	})
+	var logBuf bytes.Buffer
+	wh.logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	const runID = "boop-acme-done-aaaaaaa"
+	rows, err := st.ListArtifacts(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list artifacts: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("artifacts = %d, want 1", len(rows))
+	}
+	artifact := rows[0]
+	pa := adminRunsFixtureToken(t)
+
+	type logEntry struct {
+		Level    string `json:"level"`
+		Message  string `json:"msg"`
+		Run      string `json:"run"`
+		Artifact int64  `json:"artifact"`
+		Key      string `json:"key"`
+	}
+	assertWarning := func(t *testing.T, message string, artifactID int64, key string) {
+		t.Helper()
+		var got logEntry
+		if err := json.Unmarshal(logBuf.Bytes(), &got); err != nil {
+			t.Fatalf("decode warning %q: %v", logBuf.String(), err)
+		}
+		if got.Level != "WARN" || got.Message != message || got.Run != runID || got.Artifact != artifactID || got.Key != key {
+			t.Errorf("warning = %+v, want level WARN, msg %q, run %q, artifact %d, key %q", got, message, runID, artifactID, key)
+		}
+	}
+	getNotFound := func(t *testing.T, path string) {
+		t.Helper()
+		code, body := tenantAPIGet(t, srv, pa, path)
+		if code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404; body=%s", code, body)
+		}
+	}
+
+	t.Run("artifact row absent", func(t *testing.T) {
+		logBuf.Reset()
+		getNotFound(t, "/api/admin/runs/"+runID+"/artifacts/999999/raw")
+		assertWarning(t, "admin run artifact raw row unavailable", 999999, "")
+	})
+	t.Run("artifact object absent", func(t *testing.T) {
+		logBuf.Reset()
+		getNotFound(t, "/api/admin/runs/"+runID+"/artifacts/"+strconv.FormatInt(artifact.ID, 10)+"/raw")
+		assertWarning(t, "admin run artifact raw object missing", artifact.ID, artifact.S3Key)
+	})
+	t.Run("log object absent", func(t *testing.T) {
+		logBuf.Reset()
+		getNotFound(t, "/api/admin/runs/"+runID+"/logs/raw")
+		assertWarning(t, "admin run logs raw object missing", artifact.ID, artifact.S3Key)
+	})
 }

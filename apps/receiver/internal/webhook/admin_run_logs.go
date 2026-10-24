@@ -174,6 +174,7 @@ func (h *Handler) AdminRunLogsRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
+		h.logger.Warn("admin run logs raw row unavailable", "run", runID)
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}
@@ -187,6 +188,7 @@ func (h *Handler) AdminRunLogsRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		h.logger.Warn("admin run logs raw object missing", "run", runID, "artifact", logs.ID, "key", logs.S3Key)
 		http.Error(w, "no logs artifact for run "+runID, http.StatusNotFound)
 		return
 	}
