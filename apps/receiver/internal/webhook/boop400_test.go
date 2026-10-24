@@ -22,7 +22,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-func TestBOOP400_ArtifactNotFoundWarns(t *testing.T) {
+func TestBOOP400_ByteRoute404Warns(t *testing.T) {
 	srv, st, wh := newAdminRunLogsFixture(t)
 	missingObjects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
@@ -53,6 +53,21 @@ func TestBOOP400_ArtifactNotFoundWarns(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed unuploaded artifact: %v", err)
 	}
+	// A terminal run whose only artifact row is an uploaded non-logs
+	// kind: the Kind filter must keep the logs route off another
+	// kind's bytes.
+	if _, err := st.UpsertRun(context.Background(), store.Run{
+		ID: "boop-acme-diff-fffffff", Owner: "acme", Repo: "boop", PRNumber: 5,
+		CommitSHA: "fffffff", Status: store.StatusFailed,
+		StartedAt: time.Now().UTC().Add(-time.Hour), TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed diff-only run: %v", err)
+	}
+	if err := st.RecordArtifact(context.Background(), store.Artifact{
+		RunID: "boop-acme-diff-fffffff", Kind: "diff", S3Key: "boop-acme-diff-fffffff/diff.txt", Uploaded: true,
+	}); err != nil {
+		t.Fatalf("seed diff-only artifact: %v", err)
+	}
 	rows, err := st.ListArtifacts(context.Background(), runID)
 	if err != nil {
 		t.Fatalf("list artifacts: %v", err)
@@ -69,7 +84,8 @@ func TestBOOP400_ArtifactNotFoundWarns(t *testing.T) {
 		t.Fatalf("fixture rows wrong: uploaded=%+v unuploaded=%+v", uploaded, unuploaded)
 	}
 	// The fixture's failed run carries one registered-but-never-
-	// uploaded logs row — the logs route's own upload-missing state.
+	// uploaded logs row — the logs route's own row never uploaded
+	// state.
 	nologRows, err := st.ListArtifacts(context.Background(), "boop-acme-nolog-ccccccc")
 	if err != nil {
 		t.Fatalf("list nolog artifacts: %v", err)
@@ -134,5 +150,15 @@ func TestBOOP400_ArtifactNotFoundWarns(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/"+runID+"/logs/raw")
 		assertWarning(t, runID, "admin run logs raw object missing", uploaded.ID, uploaded.S3Key)
+	})
+	t.Run("logs route skips non-logs rows", func(t *testing.T) {
+		logBuf.Reset()
+		getNotFound(t, "/api/admin/runs/boop-acme-diff-fffffff/logs/raw")
+		assertWarning(t, "boop-acme-diff-fffffff", "admin run logs raw row missing", 0, "")
+		// The presign route stays silent for the same state.
+		code, _ := tenantAPIGet(t, srv, pa, "/api/admin/runs/boop-acme-diff-fffffff/logs")
+		if code != http.StatusNotFound {
+			t.Errorf("presign status = %d, want 404", code)
+		}
 	})
 }

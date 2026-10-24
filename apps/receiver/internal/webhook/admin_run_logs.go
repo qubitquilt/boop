@@ -48,6 +48,10 @@ type adminRunLogsConflict struct {
 // registered but never uploaded (the PUT failed) is treated
 // as no artifact — minting a URL for bytes RustFS never
 // received would hand the UI a dead link.
+//
+// The row-state 404s stay silent on this route (BOOP-400): the
+// console reads the raw byte route below, which carries the
+// warns; this presign URL path keeps its pre-BOOP-400 shape.
 func (h *Handler) AdminRunLogs(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -121,7 +125,7 @@ const (
 	logsArtifactUploaded
 )
 
-// findLogsArtifact returns the run's servable `logs` row and its
+// findLogsArtifact returns the run's `logs` row and its
 // state. The first uploaded row wins over any registered-but-
 // unuploaded row; with no uploaded row, the first registered row
 // whose PUT never finished comes back so the caller can name it. A
