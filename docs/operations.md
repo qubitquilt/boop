@@ -262,6 +262,50 @@ operator run passes.
 
 **Related tickets.** BOOP-14, BOOP-16, BOOP-393.
 
+### OpenRouter account out of credits (BOOP-387)
+
+**Background.** OpenRouter bills in arrears and can reach a zero or
+near-zero balance between billing cycles. The runner hits the 402
+first — the OpenRouter SDK retries with `Retry-After` honouring
+within a 6-minute window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`); when
+the window is exhausted the stage times out and the Job eventually
+hits its 30-minute `activeDeadlineSeconds`, which kills it.
+
+**Symptoms.**
+
+- The PR status comment is stuck at `Reviewing <sha>`.
+- The Job is terminated with `DeadlineExceeded`.
+- The runner log contains `status 402` and `limit_source:
+openrouter_credits`.
+
+**How to read the balance.** The `OPENROUTER_API_KEY` lives in
+`boop-secrets`. Two reads:
+
+```
+# account-level balance
+GET https://openrouter.ai/api/v1/credits
+Authorization: Bearer <OPENROUTER_API_KEY>
+
+# the key's own usage breakdown
+GET https://openrouter.ai/api/v1/auth/key
+Authorization: Bearer <OPENROUTER_API_KEY>
+```
+
+**Recovery.** Recharge the account at openrouter.ai. The 30-minute
+Job deadline clears the stuck Jobs on its own; cancelling them is
+optional rather than required.
+
+**What to do with runs that died.** The receiver deduplicates by SHA
+— a re-push of the same commit does **not** re-trigger a review.
+To re-trigger a specific run, POST to the admin API:
+
+```
+POST /api/admin/runs/{id}/rerun
+```
+
+**Related tickets.** BOOP-387, BOOP-386 (faster 402 failure, separate
+decision-gated change).
+
 ### IngressRoute CR drift (BOOP-22)
 
 The receiver's router controller reconciles one
