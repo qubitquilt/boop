@@ -223,11 +223,11 @@ func TestOnboardTenantRepo_PVCAccessMode(t *testing.T) {
 func TestOnboardTenantRepo_RejectsMissingInstallation(t *testing.T) {
 	zero := int64(0)
 	for _, tc := range []struct {
-		name  string
-		appID *int64
+		name           string
+		installationID *int64
 	}{
 		{name: "nil"},
-		{name: "zero", appID: &zero},
+		{name: "zero", installationID: &zero},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, kube := newOnboardingHandler(t)
@@ -235,7 +235,7 @@ func TestOnboardTenantRepo_RejectsMissingInstallation(t *testing.T) {
 				ID:             "acme",
 				DisplayName:    "acme",
 				Plan:           store.PlanSolo,
-				GitHubAppID:    tc.appID,
+				GitHubAppID:    tc.installationID,
 				StorageQuotaGB: 5,
 			}); err != nil {
 				t.Fatalf("seed tenant: %v", err)

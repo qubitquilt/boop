@@ -254,11 +254,13 @@ test("run: init mode mints a token from the mounted App key when no override is 
     BOOP_JOB_NAME: "boop-init-acme-qubitquilt-boop",
   };
   let mintCalls = 0;
+  let signCalls = 0;
   let initToken = "";
   await run(initEnv, {
     fs: fakeFs(),
     jwt: {
       sign: (payload, privateKey) => {
+        signCalls++;
         assert.equal(payload.iss, "12345");
         assert.equal(privateKey, fakeSecrets["/fake/private-key"]);
         return "fake-jwt";
@@ -274,6 +276,7 @@ test("run: init mode mints a token from the mounted App key when no override is 
       assert.equal(opts.ctx.prBaseRef, "main");
     },
   });
+  assert.equal(signCalls, 1);
   assert.equal(mintCalls, 1);
   assert.equal(initToken, "ghs_minted_init_token");
 });
