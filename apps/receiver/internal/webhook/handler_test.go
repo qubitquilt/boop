@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -561,6 +562,77 @@ func TestSubmitJobCore_StoreOutageFailsClosedAtPauseGate(t *testing.T) {
 	}
 	if jobs, _ := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{}); len(jobs.Items) != 0 {
 		t.Fatalf("outage created %d Jobs, want none — the gate must refuse before any work", len(jobs.Items))
+	}
+}
+
+// Re-review #4 (F2): the outage-vs-pause distinction must survive
+// the HTTP boundary, not just submitJobCore's result — the ack is
+// what GitHub and the operator actually see. A closed store acks
+// pause_unverified with the detail naming the outage; a paused
+// tenant acks tenant_paused with the detail naming the operator
+// action. Neither promises a reset time in its detail.
+//
+// DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
+// the store suite.
+func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
+
+	// The outage shape: closed store, verified delivery.
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	w := httptest.NewRecorder()
+	if _, err := h.submitJob(ctx, w, submitJobArgs{
+		delivery: "delivery-outage-ack", owner: "qubitquilt", repo: "boop", number: 516,
+		headSHA: "eeeeeee", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	}); err != nil {
+		t.Fatalf("submit during outage: %v", err)
+	}
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode outage ack: %v", err)
+	}
+	if ack.Status != "pause_unverified" {
+		t.Fatalf("outage ack status = %q, want pause_unverified", ack.Status)
+	}
+	if ack.Detail != "rate_limited; the pause check could not be verified (store unavailable)" {
+		t.Fatalf("outage ack detail = %q, want the outage named, not a pause", ack.Detail)
+	}
+
+	// The pause shape: healthy store, operator-paused tenant.
+	st2 := openTestStore(t)
+	seedTenant(t, st2, "acme")
+	if err := st2.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	h2 := newSubmitCoreTestHandler(st2, fake.NewSimpleClientset())
+	w2 := httptest.NewRecorder()
+	if _, err := h2.submitJob(ctx, w2, submitJobArgs{
+		delivery: "delivery-paused-ack", owner: "qubitquilt", repo: "boop", number: 517,
+		headSHA: "fffffff", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	}); err != nil {
+		t.Fatalf("submit paused tenant: %v", err)
+	}
+	var ack2 struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &ack2); err != nil {
+		t.Fatalf("decode paused ack: %v", err)
+	}
+	if ack2.Status != "tenant_paused" {
+		t.Fatalf("paused ack status = %q, want tenant_paused", ack2.Status)
+	}
+	if ack2.Detail != "rate_limited; the tenant is paused — an operator must resume it" {
+		t.Fatalf("paused ack detail = %q, want the operator action named", ack2.Detail)
 	}
 }
 
