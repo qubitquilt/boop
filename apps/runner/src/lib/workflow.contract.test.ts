@@ -200,15 +200,25 @@ test("every stage in the contract names a precondition the contract defines", ()
   }
 });
 
-test("every stage's criterion names the fact its precondition checks", () => {
+function assertPreconditionsRequireSomething(candidate: Contract): void {
+  for (const [id, precondition] of Object.entries(candidate.preconditions)) {
+    if (id === NO_PRECONDITION_ID) continue;
+    assert.ok(
+      precondition.requires.length > 0,
+      `the "${id}" precondition must require something`,
+    );
+  }
+}
+
+function assertCriteriaMatchPreconditions(candidate: Contract): void {
   // The prose and the machine-readable id must talk about the same
   // fact, so a criterion cannot drift away from the precondition it
   // claims to describe.
-  const otherSubjects = Object.values(contract.preconditions)
+  const otherSubjects = Object.values(candidate.preconditions)
     .map((p) => p.subject)
     .filter((s): s is string => s !== null);
-  for (const stage of [...contract.macroStages, ...contract.subStages]) {
-    const precondition = contract.preconditions[stage.precondition];
+  for (const stage of [...candidate.macroStages, ...candidate.subStages]) {
+    const precondition = candidate.preconditions[stage.precondition];
     if (stage.precondition === NO_PRECONDITION_ID) {
       // A stage with no pre-condition must not claim one. The
       // criterion says so in the contract's own words, and names no
@@ -226,16 +236,78 @@ test("every stage's criterion names the fact its precondition checks", () => {
       continue;
     }
     // A precondition that requires a fact has to name it, and the
-    // criterion has to name it too.
+    // criterion has to name it too. A truthiness guard also rejects
+    // the empty string, which every criterion would otherwise contain.
+    const subject = precondition.subject;
     assert.ok(
-      precondition.subject !== null,
+      subject,
       `${stage.id}: the precondition "${stage.precondition}" requires ${precondition.requires.join(", ")} and must name the fact it checks`,
     );
     assert.ok(
-      stage.criterion.includes(precondition.subject as string),
-      `${stage.id}: the criterion must mention "${precondition.subject}"`,
+      stage.criterion.includes(subject),
+      `${stage.id}: the criterion must mention "${subject}"`,
     );
   }
+}
+
+test("every precondition other than always requires something", () => {
+  assertPreconditionsRequireSomething(contract);
+});
+
+test("every stage's criterion names the fact its precondition checks", () => {
+  assertCriteriaMatchPreconditions(contract);
+});
+
+/** A minimal contract that isolates one precondition/criterion pair. */
+function brokenContract(precondition: Precondition, criterion: string): Contract {
+  return {
+    ...contract,
+    preconditions: { broken: precondition },
+    macroStages: [
+      {
+        id: "broken",
+        precondition: "broken",
+        criterion,
+        failureMode: "forward",
+      },
+    ],
+    subStages: [],
+  };
+}
+
+test("the subject guard rejects a required fact with no subject", () => {
+  const broken = brokenContract(
+    { subject: "", requires: ["review"] },
+    "state.review exists.",
+  );
+  // The empty subject is deliberate: includes("") would pass if the
+  // subject guard were removed.
+  assert.throws(
+    () => assertCriteriaMatchPreconditions(broken),
+    /must name the fact it checks/,
+  );
+});
+
+test("the requirement guard rejects a precondition that requires nothing", () => {
+  const broken = brokenContract(
+    { subject: "state.review", requires: [] },
+    "state.review exists.",
+  );
+  assert.throws(
+    () => assertPreconditionsRequireSomething(broken),
+    /"broken" precondition must require something/,
+  );
+});
+
+test("the criterion guard rejects a criterion that names no fact", () => {
+  const broken = brokenContract(
+    { subject: "state.review", requires: ["review"] },
+    "The review exists.",
+  );
+  assert.throws(
+    () => assertCriteriaMatchPreconditions(broken),
+    /criterion must mention "state.review"/,
+  );
 });
 
 test("every gate matches its documented precondition", async () => {
@@ -306,7 +378,7 @@ test("a gate that checks nothing is open for a state with nothing in it", async 
   // read the state.
   for (const stage of [...STAGES, ...REVIEW_SUB_STAGES]) {
     const entry = entryFor(stage.id);
-    if (entry.precondition !== "always") continue;
+    if (entry.precondition !== NO_PRECONDITION_ID) continue;
     const result: GateResult = await stage.gate(
       violatingState(),
       {} as Ctx,
