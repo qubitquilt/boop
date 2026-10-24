@@ -217,7 +217,7 @@ export async function writeArtifact(
   recorder: ArtifactRecorder,
   walkthrough: string,
   walkthroughCoverageGaps: string[],
-  // BOOP-97: reject_stage and validator_reason travel with each finding.
+  // BOOP-97: reject_stage and validatorReason travel with each finding.
   // Both were dropped by the projection this signature used to declare, so
   // findings.json could not tell a validator-confirmed finding from one the
   // validator was unavailable to check — which is exactly the distinction
@@ -230,7 +230,7 @@ export async function writeArtifact(
     body: string;
     path?: string;
     line?: number;
-    validator_reason?: string;
+    validatorReason?: string;
     reject_stage?: string;
     // BOOP-320: the verification receipt. The script never rides
     // along — only what the script checked, whether it passed, and
@@ -252,7 +252,7 @@ export async function writeArtifact(
     path?: string;
     line?: number;
     rejected_reason: string;
-    validator_reason?: string;
+    validatorReason?: string;
     reject_stage?: string;
   }>,
   priorFindingsSummary:

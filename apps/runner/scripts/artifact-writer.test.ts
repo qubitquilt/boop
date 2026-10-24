@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 
 import {
   writeArtifact,
@@ -48,6 +50,37 @@ async function freshOutDir(): Promise<string> {
   );
   return dir;
 }
+
+test("artifact finding projections only declare keys present on Finding (BOOP-429)", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const writer = readFileSync(path.join(here, "artifact-writer.ts"), "utf8");
+  const types = readFileSync(path.join(here, "../src/types.ts"), "utf8");
+  const findingBody = types.match(/export type Finding = \{([\s\S]*?)\n\};/)?.[1];
+  assert.ok(findingBody, "could not locate the Finding type");
+
+  const keysIn = (body: string): Set<string> =>
+    new Set(
+      [...body.matchAll(/^\s*([A-Za-z_$][\w$]*)\??\s*:/gm)].map(
+        (match) => match[1]!,
+      ),
+    );
+  const findingKeys = keysIn(findingBody);
+  const projections = [
+    ...writer.matchAll(/findings(?:Posted|Rejected): Array<\{([\s\S]*?)\n\s*\}>,/g),
+  ];
+  assert.equal(projections.length, 2, "could not locate both finding projections");
+
+  for (const projection of projections) {
+    const unknown = [...keysIn(projection[1]!)].filter(
+      (key) => !findingKeys.has(key),
+    );
+    assert.deepEqual(
+      unknown,
+      [],
+      "artifact projections must use the runtime Finding field names",
+    );
+  }
+});
 
 test("writeArtifact: emits run.jsonl when meta.runLog is non-empty", async () => {
   const outDir = await freshOutDir();
@@ -730,6 +763,56 @@ test("writeArtifact: manifest omits the streams block when nothing streamed", as
       await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
     ) as { streams?: unknown };
     assert.equal(manifest.streams, undefined, "no streams block when no stage streamed");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json carries the runtime validator field names (BOOP-429)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        {
+          id: "posted-1",
+          expert: "correctness",
+          severity: "blocking",
+          title: "posted",
+          body: "body",
+          validatorReason: "confirmed by the caller",
+        },
+      ],
+      [
+        {
+          id: "rejected-1",
+          expert: "correctness",
+          severity: "follow-up",
+          title: "rejected",
+          body: "body",
+          rejected_reason: "path not in diff",
+          validatorReason: "the anchor is absent",
+          reject_stage: "validator.not_in_diff",
+        },
+      ],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal(findings.posted[0].validatorReason, "confirmed by the caller");
+    assert.equal(findings.posted[0].validator_reason, undefined);
+    assert.equal(findings.rejected[0].validatorReason, "the anchor is absent");
+    assert.equal(findings.rejected[0].reject_stage, "validator.not_in_diff");
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }

@@ -340,8 +340,10 @@ function toRetroFinding(raw: unknown): RetroFinding | null {
     ...(typeof raw.reject_stage === "string"
       ? { reject_stage: raw.reject_stage }
       : {}),
-    ...(typeof raw.validator_reason === "string"
-      ? { validator_reason: raw.validator_reason }
+    // findings.json serializes Finding verbatim. Normalize its camelCase
+    // validatorReason to the retro packet's receiver-compatible field.
+    ...(typeof raw.validatorReason === "string"
+      ? { validator_reason: raw.validatorReason }
       : {}),
     ...(typeof raw.validator_verdict === "string"
       ? { validator_verdict: raw.validator_verdict }

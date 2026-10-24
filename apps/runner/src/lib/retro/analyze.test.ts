@@ -475,7 +475,7 @@ describe("buildRetroEvidenceFromBundle", () => {
           severity: "blocking",
           title: "t",
           body: "b",
-          validator_reason: "confirmed by the caller",
+          validatorReason: "confirmed by the caller",
           validator_verdict: "confirmed",
           reject_stage: "validator.not_in_diff",
           rejected_reason: "path not in diff",
