@@ -1625,7 +1625,7 @@ var errEmptySkillSet = errors.New("submitJobCore: empty skill set")
 const (
 	outcomeAccepted    submitJobOutcome = iota
 	outcomeDuplicate                    // a Job already exists for this head SHA
-	outcomeRateLimited                  // tenant_paused or monthly_budget
+	outcomeRateLimited                  // tenant_paused, pause_unverified, or monthly_budget
 	outcomeRefused                      // repo_not_allowed / tenant_mismatch / no_tenant — policy refusals, never a retry
 )
 
@@ -1681,19 +1681,12 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 		return false, nil
 	case outcomeRateLimited:
 		// A zero ResetAt promises no reset time: time does not
-		// fix the cause. tenant_paused means an operator resumes
-		// it (2026-10-23 review, O2); pause_unverified means the
-		// gate could not verify the pause state — a store outage,
-		// which recovery ends, not a pause (re-review #3, F1).
-		// The other rate-limit reasons (the monthly budget
-		// period) carry a real reset.
-		detail := fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04"))
+		// fix the cause. The detail is keyed on the reason, not
+		// on the reset time (re-review #8, F2) — a zero-reset
+		// reason must name itself, never inherit another gate's
+		// wording.
+		detail := rateLimitedDetail(res.ResetReason, res.ResetAt)
 		if res.ResetAt.IsZero() {
-			if res.ResetReason == "pause_unverified" {
-				detail = "rate_limited; the pause check could not be verified (store unavailable)"
-			} else {
-				detail = "rate_limited; the tenant is paused — an operator must resume it"
-			}
 			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason)
 		} else {
 			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason, "reset_at", res.ResetAt.Format(time.RFC3339))
@@ -2772,21 +2765,38 @@ func (h *Handler) pausedReason(ctx context.Context, delivery string, installatio
 	return "", false
 }
 
-// writePausedAck answers a muted delivery. Tenant pauses get
-// the rate_limited class (status "tenant_paused", detail
-// naming the mute); an unverified pause check gets the same
-// class with a detail naming the outage, not a pause
-// (re-review #3, F1); installation mutes keep the historic
-// "ignored / installation paused" shape (QUB-108).
-func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string) {
+// rateLimitedDetail renders the ack detail for a rate-limited
+// submission, keyed on the reset reason (re-review #8, F2). Each
+// zero-reset reason names itself — the paused wording is not a
+// catch-all another gate's reason can inherit — and a reset time
+// is promised only when one exists. Shared with the webhook entry
+// gate's writePausedAck so the two gates cannot drift.
+func rateLimitedDetail(reason string, resetAt time.Time) string {
 	switch reason {
 	case "tenant_paused":
-		writeAck(w, "tenant_paused", "rate_limited; tenant paused by a platform admin", delivery)
+		return "rate_limited; the tenant is paused — an operator must resume it"
 	case "pause_unverified":
-		writeAck(w, "pause_unverified", "rate_limited; the pause check could not be verified (store unavailable)", delivery)
-	default:
-		writeAck(w, "ignored", "installation paused", delivery)
+		return "rate_limited; the pause check could not be verified (store unavailable)"
 	}
+	if resetAt.IsZero() {
+		return "rate_limited"
+	}
+	return fmt.Sprintf("rate_limited; resets at %s UTC", resetAt.Format("15:04"))
+}
+
+// writePausedAck answers a muted delivery. Tenant pauses get
+// the rate_limited class (status "tenant_paused", detail
+// naming the operator action); an unverified pause check gets the
+// same class with a detail naming the outage, not a pause
+// (re-review #3, F1); installation mutes keep the historic
+// "ignored / installation paused" shape (QUB-108). The detail
+// rendering is the submit path's (re-review #8, F2).
+func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string) {
+	if reason == "tenant_paused" || reason == "pause_unverified" {
+		writeAck(w, reason, rateLimitedDetail(reason, time.Time{}), delivery)
+		return
+	}
+	writeAck(w, "ignored", "installation paused", delivery)
 }
 
 // resolveTenantPVCLease looks up the per-tenant-repo
@@ -3094,6 +3104,14 @@ const (
 //     honor or refute (the store maps only sql.ErrNoRows to the
 //     sentinel; closed DBs and scan errors hit the arm above).
 //
+// An offboarded tenant answers pauseSet even when its pause flag
+// has been cleared (re-review #8, B1): OffboardTenant stamps
+// paused=1 with the offboarding columns and the admin resume
+// clears only paused, so the row reads offboarded + not paused —
+// the entry gate refuses it the same way, and the dispatch paths
+// that bypass the entry gate (the coalesce tick, the on-demand
+// POST) reach this gate alone.
+//
 // The cost/policy gates (allowed_repos, monthly budget) keep their
 // fail-open contracts: they are best-effort controls. This one is
 // not. During an outage the ack reads pause_unverified with no
@@ -3114,7 +3132,7 @@ func (h *Handler) tenantPauseState(ctx context.Context, tenantID string) pauseSt
 		h.logger.Warn("tenant pause lookup failed; failing closed", "tenant", tenantID, "err", err)
 		return pauseUnknown
 	}
-	if tenant.Paused {
+	if tenant.Paused || tenant.OffboardedAt != nil {
 		return pauseSet
 	}
 	return pauseClear
