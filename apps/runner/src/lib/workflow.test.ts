@@ -329,10 +329,12 @@ test("the risk-areas stage resolves the repo directory through the shared lookup
   // silently produced no overlap. Routing it through repoDirFor
   // makes the fallback real; this test is what catches the revert —
   // with only ctx.repoDir set, the changed-line read must still run.
-  const calls: Array<{ argv: string[]; opts?: { cwd?: string } }> = [];
+  const calls: string[][] = [];
+  let diffCwd: string | undefined;
   const deps = recordingDeps({
     execFile: async (cmd: string, args: string[], opts?: { cwd?: string }) => {
-      calls.push({ argv: [cmd, ...args], opts });
+      calls.push([cmd, ...args]);
+      if (args.includes("--unified=0")) diffCwd = opts?.cwd;
       return { stdout: "", stderr: "", exitCode: 0 };
     },
     fetchImpl: async () => ({
@@ -358,12 +360,14 @@ test("the risk-areas stage resolves the repo directory through the shared lookup
   };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "risk-areas")!;
   await stage.run(ctx, deps as never, {} as never, {});
-  const diff = calls.find((c) => c.argv.includes("--unified=0"));
+  const diff = calls.find((c) => c.includes("--unified=0"));
   assert.ok(diff, "the changed-line read must run through the ctx.repoDir fallback");
   // Re-review #4 (F4): the read running is not enough — it must run
   // IN the resolved directory. The read carried a different cwd would
-  // diff the wrong tree while the test stayed green.
-  assert.equal(diff.opts?.cwd, "/from/ctx");
+  // diff the wrong tree while the test stayed green. The argv keeps
+  // the sibling tests' recording shape; the cwd rides its own
+  // variable (re-review #5, O1).
+  assert.equal(diffCwd, "/from/ctx");
 });
 
 test("the scope sub-stage re-measures the diff shape over the scope's range (BOOP-358)", async () => {
