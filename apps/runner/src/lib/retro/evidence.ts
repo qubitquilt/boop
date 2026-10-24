@@ -156,12 +156,13 @@ type BundleRunMeta = {
 /**
  * Read a local review bundle's `output/` directory and build the packet.
  *
- * The directory is the one `bun run review` writes: findings.json,
- * kill-filter.json, telemetry.json, prior-findings.json, coverage.json,
- * diff/files-changed.json, plus artifact-index.json when BOOP-65 streams
- * are on. Every file is optional — a bundle missing a file yields an empty
- * field, not a throw, so a half-written bundle still produces a packet the
- * autopsy pass can report on.
+ * The directory is the one `bun run review` writes: findings.json (the
+ * whole emitted ledger, `{ posted, rejected }`), telemetry.json,
+ * prior-findings.json, coverage.json, diff/files-changed.json, plus
+ * artifact-index.json when BOOP-65 streams are on. Every file is optional —
+ * a bundle missing a file yields an empty field, not a throw, so a
+ * half-written bundle still produces a packet the autopsy pass can report
+ * on.
  *
  * `readFile` is injected so tests never touch disk.
  */
@@ -208,13 +209,13 @@ export async function buildRetroEvidenceFromBundle(
     }
   };
 
-  const posted = await readJson<unknown[]>("findings.json", []);
-  const killFilter = await readJson<{ rejected?: unknown[] } | null>(
-    "kill-filter.json",
-    null,
-  );
-
-  evidence.findings = collectBundleFindings(posted, killFilter?.rejected);
+  // findings.json carries the whole emitted ledger — { posted, rejected }
+  // (plus `folded`, which the packet does not consume). kill-filter.json
+  // is aggregate counts only; reading a rejected array out of it was an
+  // imagined shape this reader launched with, and the flat-array
+  // expectation threw on every real bundle (BOOP-429 review Q1).
+  const ledger = await readJson<unknown>("findings.json", null);
+  evidence.findings = collectBundleFindings(ledger, evidence);
   evidence.telemetry = await readJson<Telemetry | null>("telemetry.json", null);
   evidence.lensTelemetry = await readJson<LensTelemetry[]>("lens-telemetry.json", []);
   evidence.stages = await readJson<RetroStageRow[]>("stages.json", []);
@@ -304,16 +305,49 @@ async function readBundleArtifacts(
 }
 
 /**
- * Bundle findings.json carries posted entries; kill-filter.json carries the
- * rejected ones. Both are emitted findings — the analyzer's pass 1 needs the
- * whole ledger, not just what reached the PR.
+ * findings.json carries the whole emitted ledger — posted and rejected —
+ * so the analyzer's pass 1 sees it, not just what reached the PR.
+ *
+ * The shape is checked, not assumed: a file that parses but does not carry
+ * the arrays (writer-version skew, corruption, an empty file) is recorded
+ * in fetchFailures rather than reading as a clean run that emitted nothing.
+ * The writer emits both arrays every time, so a missing one is recorded
+ * too, and a malformed half does not erase the good one — partial results
+ * stay explicit.
  */
 function collectBundleFindings(
-  posted: unknown[],
-  rejected: unknown[] | undefined,
+  ledger: unknown,
+  evidence: RetroEvidence,
 ): RetroFinding[] {
   const out: RetroFinding[] = [];
-  for (const raw of posted) {
+  if (!isRecord(ledger)) {
+    // readJson already records a missing or unparseable file. Reaching
+    // here without one means the file parsed to a non-object — a bare
+    // array (the shape this reader once expected), a literal null, or an
+    // empty file.
+    if (!evidence.fetchFailures["findings.json"]) {
+      evidence.fetchFailures["findings.json"] =
+        "unexpected shape — expected { posted, rejected } arrays";
+    }
+    return out;
+  }
+  const posted = ledgerArray(ledger, "posted", evidence);
+  const rejected = ledgerArray(ledger, "rejected", evidence);
+  if (ledger.posted === undefined && ledger.rejected === undefined) {
+    evidence.fetchFailures["findings.json"] =
+      "unexpected shape — expected { posted, rejected } arrays";
+    return out;
+  }
+  // The writer always emits both arrays, empty or not — a missing one is
+  // writer-version skew or a truncated file, and the packet must not read
+  // as complete without it (BOOP-429 re-review #3, B1).
+  if (ledger.posted === undefined) {
+    evidence.fetchFailures["findings.json:posted"] = "missing";
+  }
+  if (ledger.rejected === undefined) {
+    evidence.fetchFailures["findings.json:rejected"] = "missing";
+  }
+  for (const raw of posted ?? []) {
     const f = toRetroFinding(raw);
     if (f) out.push(f);
   }
@@ -324,7 +358,30 @@ function collectBundleFindings(
   return out;
 }
 
-function toRetroFinding(raw: unknown): RetroFinding | null {
+/**
+ * One ledger field: absent (recorded by the caller), or an array of the
+ * runtime's own Finding objects — the writer serializes them verbatim,
+ * which is the one cast at this trust boundary. Anything else is recorded
+ * and treated as absent, so a malformed half cannot erase the good one.
+ * Typing the elements as Finding is what puts the reader's key usage under
+ * the compiler: an invented or renamed key in toRetroFinding is a tsc
+ * error, not a silently absent field (BOOP-429 review round 2, O1).
+ */
+function ledgerArray(
+  ledger: Record<string, unknown>,
+  field: "posted" | "rejected",
+  evidence: RetroEvidence,
+): Finding[] | undefined {
+  const value = ledger[field];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    evidence.fetchFailures[`findings.json:${field}`] = "not an array";
+    return undefined;
+  }
+  return value as Finding[];
+}
+
+function toRetroFinding(raw: Finding): RetroFinding | null {
   if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id) return null;
   return {
     id: raw.id,
@@ -340,11 +397,15 @@ function toRetroFinding(raw: unknown): RetroFinding | null {
     ...(typeof raw.reject_stage === "string"
       ? { reject_stage: raw.reject_stage }
       : {}),
-    ...(typeof raw.validator_reason === "string"
-      ? { validator_reason: raw.validator_reason }
+    // findings.json serializes Finding verbatim, so both validator fields
+    // are camelCase there. The packet keeps the receiver-compatible
+    // snake_case names the online fetch path delivers (fetch.ts), so the
+    // offline and online packets stay shape-identical.
+    ...(typeof raw.validatorReason === "string"
+      ? { validator_reason: raw.validatorReason }
       : {}),
-    ...(typeof raw.validator_verdict === "string"
-      ? { validator_verdict: raw.validator_verdict }
+    ...(typeof raw.validatorVerdict === "string"
+      ? { validator_verdict: raw.validatorVerdict }
       : {}),
   };
 }

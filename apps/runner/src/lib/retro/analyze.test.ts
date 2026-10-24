@@ -348,12 +348,20 @@ describe("analyzeRun — deterministic autopsy", () => {
 
 describe("buildRetroEvidenceFromBundle", () => {
   test("builds a packet from a fixture bundle, tolerating missing files", async () => {
+    // findings.json models what writeArtifact actually emits — the whole
+    // emitted ledger as { posted, rejected }. The reader originally
+    // expected a flat array plus a rejected array inside kill-filter.json,
+    // a shape no writer version ever produced, and threw on every real
+    // bundle (BOOP-429 review Q1). kill-filter.json is aggregate counts
+    // only, so the fixture omits it.
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([
-        { id: "B-1", expert: "correctness", severity: "blocking", title: "t", body: "b", path: "a.ts", line: 4 },
-      ]),
-      "kill-filter.json": JSON.stringify({
-        rejected: [{ id: "B-2", expert: "testing", severity: "follow-up", title: "t2", body: "x", rejected_reason: "no path:line" }],
+      "findings.json": JSON.stringify({
+        posted: [
+          { id: "B-1", expert: "correctness", severity: "blocking", title: "t", body: "b", path: "a.ts", line: 4 },
+        ],
+        rejected: [
+          { id: "B-2", expert: "testing", severity: "follow-up", title: "t2", body: "x", rejected_reason: "no path:line" },
+        ],
       }),
       "telemetry.json": JSON.stringify({ model: "m", costUsd: 0.5, inputTokens: 1, outputTokens: 2 }),
       "lens-telemetry.json": JSON.stringify([{ lens: "correctness", model: "m", costUsd: 0.25 }]),
@@ -409,7 +417,7 @@ describe("buildRetroEvidenceFromBundle", () => {
 
   test("an unreadable file does not lose the whole packet", async () => {
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([{ id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b" }]),
+      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b" }], rejected: [] }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -467,20 +475,36 @@ describe("buildRetroEvidenceFromBundle", () => {
   });
 
   test("validator columns survive when present (BOOP-96/BOOP-91)", async () => {
+    // Both validator fields serialize camelCase (they are Finding keys);
+    // the packet keeps the receiver-compatible snake_case names the online
+    // fetch path delivers. The rejected entry models the validator-rejected
+    // case so the verdict survives on both sides of the ledger.
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([
-        {
-          id: "B-1",
-          expert: "e",
-          severity: "blocking",
-          title: "t",
-          body: "b",
-          validator_reason: "confirmed by the caller",
-          validator_verdict: "confirmed",
-          reject_stage: "validator.not_in_diff",
-          rejected_reason: "path not in diff",
-        },
-      ]),
+      "findings.json": JSON.stringify({
+        posted: [
+          {
+            id: "B-1",
+            expert: "e",
+            severity: "blocking",
+            title: "t",
+            body: "b",
+            validatorReason: "confirmed by the caller",
+            validatorVerdict: "confirmed",
+          },
+        ],
+        rejected: [
+          {
+            id: "B-2",
+            expert: "e",
+            severity: "follow-up",
+            title: "t",
+            body: "b",
+            rejected_reason: "path not in diff",
+            reject_stage: "validator.not_in_diff",
+            validatorVerdict: "rejected",
+          },
+        ],
+      }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -493,12 +517,12 @@ describe("buildRetroEvidenceFromBundle", () => {
     );
     assert.strictEqual(ev.findings[0]?.validator_reason, "confirmed by the caller");
     assert.strictEqual(ev.findings[0]?.validator_verdict, "confirmed");
-    assert.strictEqual(ev.findings[0]?.reject_stage, "validator.not_in_diff");
+    assert.strictEqual(ev.findings[1]?.validator_verdict, "rejected");
+    assert.strictEqual(ev.findings[1]?.reject_stage, "validator.not_in_diff");
   });
-
   test("an unknown severity degrades to info rather than dropping the finding", async () => {
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([{ id: "B-1", expert: "e", severity: "catastrophic", title: "t", body: "b" }]),
+      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "catastrophic", title: "t", body: "b" }], rejected: [] }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -511,5 +535,95 @@ describe("buildRetroEvidenceFromBundle", () => {
     );
     assert.strictEqual(ev.findings.length, 1);
     assert.strictEqual(ev.findings[0]?.severity, "info");
+  });
+
+  // A ledger that parses but carries neither array is writer-version skew
+  // or corruption — it must land in fetchFailures, not read as a clean run
+  // that emitted nothing (BOOP-429 review round 2, F1).
+  test("a ledger that parses but carries no arrays is recorded, not silent", async () => {
+    const files: Record<string, string> = {
+      "findings.json": JSON.stringify({}),
+    };
+    const ev = await buildRetroEvidenceFromBundle(
+      "/bundle",
+      { owner: "a", repo: "b", pr: 1 },
+      async (p) => {
+        const name = p.replace("/bundle/", "");
+        if (!(name in files)) throw new Error(`ENOENT ${name}`);
+        return files[name] as string;
+      },
+    );
+    assert.deepStrictEqual(ev.findings, []);
+    assert.match(
+      ev.fetchFailures["findings.json"] ?? "",
+      /unexpected shape/,
+      "a shapeless ledger must be explicit, not an empty findings list",
+    );
+  });
+
+  test("a bare-array ledger is writer-version skew, recorded explicitly", async () => {
+    // The flat array is the shape this reader originally expected and no
+    // writer version ever produced. It parses, so readJson records nothing;
+    // the shape check must.
+    const files: Record<string, string> = {
+      "findings.json": JSON.stringify([
+        { id: "B-1", expert: "e", severity: "info", title: "t", body: "b" },
+      ]),
+    };
+    const ev = await buildRetroEvidenceFromBundle(
+      "/bundle",
+      { owner: "a", repo: "b", pr: 1 },
+      async (p) => {
+        const name = p.replace("/bundle/", "");
+        if (!(name in files)) throw new Error(`ENOENT ${name}`);
+        return files[name] as string;
+      },
+    );
+    assert.deepStrictEqual(ev.findings, []);
+    assert.match(ev.fetchFailures["findings.json"] ?? "", /unexpected shape/);
+  });
+
+  test("a malformed half of the ledger does not erase the good half", async () => {
+    const files: Record<string, string> = {
+      "findings.json": JSON.stringify({
+        posted: 3,
+        rejected: [
+          { id: "B-2", expert: "e", severity: "info", title: "t", body: "b", rejected_reason: "no path:line" },
+        ],
+      }),
+    };
+    const ev = await buildRetroEvidenceFromBundle(
+      "/bundle",
+      { owner: "a", repo: "b", pr: 1 },
+      async (p) => {
+        const name = p.replace("/bundle/", "");
+        if (!(name in files)) throw new Error(`ENOENT ${name}`);
+        return files[name] as string;
+      },
+    );
+    assert.deepStrictEqual(ev.findings.map((f) => f.id), ["B-2"]);
+    assert.strictEqual(ev.fetchFailures["findings.json:posted"], "not an array");
+  });
+
+  // The writer emits both arrays, empty or not. A ledger carrying only one
+  // is writer-version skew or truncation — it must not read as a complete
+  // packet (BOOP-429 re-review #3, B1).
+  test("a ledger missing one array is recorded, not read as complete", async () => {
+    const files: Record<string, string> = {
+      "findings.json": JSON.stringify({
+        posted: [{ id: "B-1", expert: "e", severity: "info", title: "t", body: "b" }],
+      }),
+    };
+    const ev = await buildRetroEvidenceFromBundle(
+      "/bundle",
+      { owner: "a", repo: "b", pr: 1 },
+      async (p) => {
+        const name = p.replace("/bundle/", "");
+        if (!(name in files)) throw new Error(`ENOENT ${name}`);
+        return files[name] as string;
+      },
+    );
+    assert.deepStrictEqual(ev.findings.map((f) => f.id), ["B-1"]);
+    assert.strictEqual(ev.fetchFailures["findings.json:rejected"], "missing");
   });
 });

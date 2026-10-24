@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 
 import {
   writeArtifact,
@@ -48,6 +50,26 @@ async function freshOutDir(): Promise<string> {
   );
   return dir;
 }
+
+// The finding parameters are annotated as the runtime Finding type, not a
+// hand-copied projection. tsc does not see this file — tsconfig excludes
+// scripts/** — so nothing compile-time enforces the annotation; this pin
+// keeps a redeclared shape from returning (the drift class behind BOOP-97
+// and BOOP-429: a projection can only under-declare the fields that
+// serialize verbatim anyway). The reader-side half — evidence.ts may only
+// read keys Finding actually carries — is pinned in
+// src/lib/retro/analyze.test.ts.
+test("writeArtifact's finding parameters are the runtime Finding type (BOOP-429)", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const writer = readFileSync(path.join(here, "artifact-writer.ts"), "utf8");
+  assert.match(
+    writer,
+    /import type \{ Finding \} from "\.\.\/src\/types\.ts";/,
+    "the writer must import Finding from the runtime types",
+  );
+  assert.match(writer, /findingsPosted: Finding\[\],/);
+  assert.match(writer, /findingsRejected: Finding\[\],/);
+});
 
 test("writeArtifact: emits run.jsonl when meta.runLog is non-empty", async () => {
   const outDir = await freshOutDir();
@@ -730,6 +752,65 @@ test("writeArtifact: manifest omits the streams block when nothing streamed", as
       await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
     ) as { streams?: unknown };
     assert.equal(manifest.streams, undefined, "no streams block when no stage streamed");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+// Write-side pin: writeArtifact serializes the Finding objects it is
+// handed verbatim, so a projection that drops or renames a runtime field
+// (the BOOP-97 class) shows up here as a missing key in findings.json.
+// It deliberately does NOT cover the reader half — evidence.ts mapping the
+// serialized keys into the retro packet — which stays green even with that
+// fix reverted; that side is pinned by the fixtures and the source guard
+// in src/lib/retro/analyze.test.ts (BOOP-429 review O1).
+test("writeArtifact: findings.json carries the runtime validator field names (BOOP-429)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        {
+          id: "posted-1",
+          expert: "correctness",
+          severity: "blocking",
+          title: "posted",
+          body: "body",
+          validatorReason: "confirmed by the caller",
+          validatorVerdict: "confirmed",
+        },
+      ],
+      [
+        {
+          id: "rejected-1",
+          expert: "correctness",
+          severity: "follow-up",
+          title: "rejected",
+          body: "body",
+          rejected_reason: "path not in diff",
+          validatorReason: "the anchor is absent",
+          reject_stage: "validator.not_in_diff",
+        },
+      ],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal(findings.posted[0].validatorReason, "confirmed by the caller");
+    assert.equal(findings.posted[0].validatorVerdict, "confirmed");
+    assert.equal(findings.posted[0].validator_reason, undefined);
+    assert.equal(findings.rejected[0].validatorReason, "the anchor is absent");
+    assert.equal(findings.rejected[0].reject_stage, "validator.not_in_diff");
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }
