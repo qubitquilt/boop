@@ -703,6 +703,33 @@ func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
 	}
 }
 
+// Review of 05caf09 (B1): the detail renderer's arms must be
+// pinned — especially an unknown reason with no reset time, which
+// must not inherit the paused wording or promise a reset that does
+// not exist.
+func TestRateLimitedDetail_KeysOnReason(t *testing.T) {
+	reset := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		reason  string
+		resetAt time.Time
+		want    string
+	}{
+		{"paused, no reset", "tenant_paused", time.Time{}, "rate_limited; the tenant is paused — an operator must resume it"},
+		{"paused ignores a reset", "tenant_paused", reset, "rate_limited; the tenant is paused — an operator must resume it"},
+		{"unverified, no reset", "pause_unverified", time.Time{}, "rate_limited; the pause check could not be verified (store unavailable)"},
+		{"unverified ignores a reset", "pause_unverified", reset, "rate_limited; the pause check could not be verified (store unavailable)"},
+		{"budget, reset", "monthly_budget", reset, "rate_limited; resets at 00:00 UTC"},
+		{"unknown, no reset", "something_new", time.Time{}, "rate_limited"},
+		{"unknown, reset", "something_new", reset, "rate_limited; resets at 00:00 UTC"},
+	}
+	for _, c := range cases {
+		if got := rateLimitedDetail(c.reason, c.resetAt); got != c.want {
+			t.Errorf("%s: rateLimitedDetail(%q, %v) = %q, want %q", c.name, c.reason, c.resetAt, got, c.want)
+		}
+	}
+}
+
 // Re-review #8 (F1): the ENTRY gate's fail-closed arm — pausedReason
 // refusing with pause_unverified when the pause lookup cannot run —
 // was the only arm of the new contract with no test; reverting it
