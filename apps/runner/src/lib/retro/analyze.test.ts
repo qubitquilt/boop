@@ -417,7 +417,7 @@ describe("buildRetroEvidenceFromBundle", () => {
 
   test("an unreadable file does not lose the whole packet", async () => {
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b" }] }),
+      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b" }], rejected: [] }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -522,7 +522,7 @@ describe("buildRetroEvidenceFromBundle", () => {
   });
   test("an unknown severity degrades to info rather than dropping the finding", async () => {
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "catastrophic", title: "t", body: "b" }] }),
+      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "catastrophic", title: "t", body: "b" }], rejected: [] }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -603,5 +603,27 @@ describe("buildRetroEvidenceFromBundle", () => {
     );
     assert.deepStrictEqual(ev.findings.map((f) => f.id), ["B-2"]);
     assert.strictEqual(ev.fetchFailures["findings.json:posted"], "not an array");
+  });
+
+  // The writer emits both arrays, empty or not. A ledger carrying only one
+  // is writer-version skew or truncation — it must not read as a complete
+  // packet (BOOP-429 re-review #3, B1).
+  test("a ledger missing one array is recorded, not read as complete", async () => {
+    const files: Record<string, string> = {
+      "findings.json": JSON.stringify({
+        posted: [{ id: "B-1", expert: "e", severity: "info", title: "t", body: "b" }],
+      }),
+    };
+    const ev = await buildRetroEvidenceFromBundle(
+      "/bundle",
+      { owner: "a", repo: "b", pr: 1 },
+      async (p) => {
+        const name = p.replace("/bundle/", "");
+        if (!(name in files)) throw new Error(`ENOENT ${name}`);
+        return files[name] as string;
+      },
+    );
+    assert.deepStrictEqual(ev.findings.map((f) => f.id), ["B-1"]);
+    assert.strictEqual(ev.fetchFailures["findings.json:rejected"], "missing");
   });
 });

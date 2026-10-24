@@ -311,8 +311,9 @@ async function readBundleArtifacts(
  * The shape is checked, not assumed: a file that parses but does not carry
  * the arrays (writer-version skew, corruption, an empty file) is recorded
  * in fetchFailures rather than reading as a clean run that emitted nothing.
- * A malformed half does not erase the good one — partial results stay
- * explicit.
+ * The writer emits both arrays every time, so a missing one is recorded
+ * too, and a malformed half does not erase the good one — partial results
+ * stay explicit.
  */
 function collectBundleFindings(
   ledger: unknown,
@@ -337,6 +338,15 @@ function collectBundleFindings(
       "unexpected shape — expected { posted, rejected } arrays";
     return out;
   }
+  // The writer always emits both arrays, empty or not — a missing one is
+  // writer-version skew or a truncated file, and the packet must not read
+  // as complete without it (BOOP-429 re-review #3, B1).
+  if (ledger.posted === undefined) {
+    evidence.fetchFailures["findings.json:posted"] = "missing";
+  }
+  if (ledger.rejected === undefined) {
+    evidence.fetchFailures["findings.json:rejected"] = "missing";
+  }
   for (const raw of posted ?? []) {
     const f = toRetroFinding(raw);
     if (f) out.push(f);
@@ -349,13 +359,13 @@ function collectBundleFindings(
 }
 
 /**
- * One ledger field: absent, or an array of the runtime's own Finding
- * objects — the writer serializes them verbatim, which is the one cast at
- * this trust boundary. Anything else is recorded and treated as absent, so
- * a malformed half cannot erase the good one. Typing the elements as
- * Finding is what puts the reader's key usage under the compiler: an
- * invented or renamed key in toRetroFinding is a tsc error, not a silently
- * absent field (BOOP-429 review round 2, O1).
+ * One ledger field: absent (recorded by the caller), or an array of the
+ * runtime's own Finding objects — the writer serializes them verbatim,
+ * which is the one cast at this trust boundary. Anything else is recorded
+ * and treated as absent, so a malformed half cannot erase the good one.
+ * Typing the elements as Finding is what puts the reader's key usage under
+ * the compiler: an invented or renamed key in toRetroFinding is a tsc
+ * error, not a silently absent field (BOOP-429 review round 2, O1).
  */
 function ledgerArray(
   ledger: Record<string, unknown>,
