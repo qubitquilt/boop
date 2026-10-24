@@ -6,6 +6,9 @@
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   analyzeRun as analyze,
@@ -348,12 +351,20 @@ describe("analyzeRun — deterministic autopsy", () => {
 
 describe("buildRetroEvidenceFromBundle", () => {
   test("builds a packet from a fixture bundle, tolerating missing files", async () => {
+    // findings.json models what writeArtifact actually emits — the whole
+    // emitted ledger as { posted, rejected }. The reader originally
+    // expected a flat array plus a rejected array inside kill-filter.json,
+    // a shape no writer version ever produced, and threw on every real
+    // bundle (BOOP-429 review Q1). kill-filter.json is aggregate counts
+    // only, so the fixture omits it.
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([
-        { id: "B-1", expert: "correctness", severity: "blocking", title: "t", body: "b", path: "a.ts", line: 4 },
-      ]),
-      "kill-filter.json": JSON.stringify({
-        rejected: [{ id: "B-2", expert: "testing", severity: "follow-up", title: "t2", body: "x", rejected_reason: "no path:line" }],
+      "findings.json": JSON.stringify({
+        posted: [
+          { id: "B-1", expert: "correctness", severity: "blocking", title: "t", body: "b", path: "a.ts", line: 4 },
+        ],
+        rejected: [
+          { id: "B-2", expert: "testing", severity: "follow-up", title: "t2", body: "x", rejected_reason: "no path:line" },
+        ],
       }),
       "telemetry.json": JSON.stringify({ model: "m", costUsd: 0.5, inputTokens: 1, outputTokens: 2 }),
       "lens-telemetry.json": JSON.stringify([{ lens: "correctness", model: "m", costUsd: 0.25 }]),
@@ -409,7 +420,7 @@ describe("buildRetroEvidenceFromBundle", () => {
 
   test("an unreadable file does not lose the whole packet", async () => {
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([{ id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b" }]),
+      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b" }] }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -467,20 +478,36 @@ describe("buildRetroEvidenceFromBundle", () => {
   });
 
   test("validator columns survive when present (BOOP-96/BOOP-91)", async () => {
+    // Both validator fields serialize camelCase (they are Finding keys);
+    // the packet keeps the receiver-compatible snake_case names the online
+    // fetch path delivers. The rejected entry models the validator-rejected
+    // case so the verdict survives on both sides of the ledger.
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([
-        {
-          id: "B-1",
-          expert: "e",
-          severity: "blocking",
-          title: "t",
-          body: "b",
-          validatorReason: "confirmed by the caller",
-          validator_verdict: "confirmed",
-          reject_stage: "validator.not_in_diff",
-          rejected_reason: "path not in diff",
-        },
-      ]),
+      "findings.json": JSON.stringify({
+        posted: [
+          {
+            id: "B-1",
+            expert: "e",
+            severity: "blocking",
+            title: "t",
+            body: "b",
+            validatorReason: "confirmed by the caller",
+            validatorVerdict: "confirmed",
+          },
+        ],
+        rejected: [
+          {
+            id: "B-2",
+            expert: "e",
+            severity: "follow-up",
+            title: "t",
+            body: "b",
+            rejected_reason: "path not in diff",
+            reject_stage: "validator.not_in_diff",
+            validatorVerdict: "rejected",
+          },
+        ],
+      }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -493,12 +520,13 @@ describe("buildRetroEvidenceFromBundle", () => {
     );
     assert.strictEqual(ev.findings[0]?.validator_reason, "confirmed by the caller");
     assert.strictEqual(ev.findings[0]?.validator_verdict, "confirmed");
-    assert.strictEqual(ev.findings[0]?.reject_stage, "validator.not_in_diff");
+    assert.strictEqual(ev.findings[1]?.validator_verdict, "rejected");
+    assert.strictEqual(ev.findings[1]?.reject_stage, "validator.not_in_diff");
   });
 
   test("an unknown severity degrades to info rather than dropping the finding", async () => {
     const files: Record<string, string> = {
-      "findings.json": JSON.stringify([{ id: "B-1", expert: "e", severity: "catastrophic", title: "t", body: "b" }]),
+      "findings.json": JSON.stringify({ posted: [{ id: "B-1", expert: "e", severity: "catastrophic", title: "t", body: "b" }] }),
     };
     const ev = await buildRetroEvidenceFromBundle(
       "/bundle",
@@ -511,5 +539,51 @@ describe("buildRetroEvidenceFromBundle", () => {
     );
     assert.strictEqual(ev.findings.length, 1);
     assert.strictEqual(ev.findings[0]?.severity, "info");
+  });
+
+  // The bundle path is string-keyed: toRetroFinding reads `raw.<key>` off
+  // parsed JSON, so a Finding field rename surfaces as a silently absent
+  // key, not a compile error. This guard pins every key the reader reads
+  // to the runtime Finding type — the reader-side half of BOOP-429 (the
+  // writer side is the Finding[] parameter annotation pinned in
+  // scripts/artifact-writer.test.ts).
+  test("the bundle reader reads only keys the runtime Finding carries (BOOP-429)", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const reader = readFileSync(path.join(here, "evidence.ts"), "utf8");
+    const types = readFileSync(path.join(here, "../../types.ts"), "utf8");
+    // Anchored to the column-0 closer: a nested object type inside Finding
+    // closes with indentation, so the first unindented `};` ends the body.
+    const findingBody = types.match(/^export type Finding = \{([\s\S]*?)^};/m)?.[1];
+    assert.ok(findingBody, "could not locate the Finding type");
+    const findingKeys = new Set(
+      [...findingBody.matchAll(/^\s*([A-Za-z_$][\w$]*)\??\s*:/gm)].map(
+        (m) => m[1]!,
+      ),
+    );
+
+    // Scan exactly toRetroFinding's body — up to the next top-level
+    // function — so reads elsewhere in the file cannot pass for it.
+    const start = reader.indexOf("function toRetroFinding(");
+    assert.ok(start >= 0, "could not locate toRetroFinding");
+    let end = reader.indexOf("\nfunction ", start);
+    if (end < 0) end = reader.length;
+    const rawKeys = new Set(
+      [...reader.slice(start, end).matchAll(/\braw\.([A-Za-z_$][\w$]*)/g)].map(
+        (m) => m[1]!,
+      ),
+    );
+
+    // The fields this ticket is about must actually be read; a revert to a
+    // snake_case source key fails here twice over (missing from the set and
+    // unknown to Finding).
+    for (const key of ["validatorReason", "validatorVerdict", "reject_stage", "rejected_reason"]) {
+      assert.ok(rawKeys.has(key), `toRetroFinding must read Finding's \`${key}\``);
+    }
+    const unknown = [...rawKeys].filter((key) => !findingKeys.has(key));
+    assert.deepEqual(
+      unknown,
+      [],
+      "the bundle reader must not read a key the runtime Finding never writes",
+    );
   });
 });

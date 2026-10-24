@@ -51,7 +51,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { serializeExpertFailure } from "../src/lib/openrouter/sdk.ts";
-import type { FixInstruction, VerificationReceipt } from "../src/types.ts";
+import type { Finding } from "../src/types.ts";
 import type {
   ArtifactRecorder,
   ArtifactSummary,
@@ -217,44 +217,16 @@ export async function writeArtifact(
   recorder: ArtifactRecorder,
   walkthrough: string,
   walkthroughCoverageGaps: string[],
-  // BOOP-97: reject_stage and validatorReason travel with each finding.
-  // Both were dropped by the projection this signature used to declare, so
-  // findings.json could not tell a validator-confirmed finding from one the
-  // validator was unavailable to check — which is exactly the distinction
-  // BOOP-95's pass-1 evidence needs to read offline.
-  findingsPosted: Array<{
-    id: string;
-    expert: string;
-    severity: string;
-    title: string;
-    body: string;
-    path?: string;
-    line?: number;
-    validatorReason?: string;
-    reject_stage?: string;
-    // BOOP-320: the verification receipt. The script never rides
-    // along — only what the script checked, whether it passed, and
-    // what it printed. The names are the ones the runtime writes:
-    // the artifact serializes the finding verbatim. The type is the
-    // runtime's own, so the artifact cannot drift from it.
-    verification?: VerificationReceipt;
-    // BOOP-321: the structured remediation block. The type is the
-    // runtime's own, like the receipt's, so the artifact cannot
-    // drift from it.
-    fixInstruction?: FixInstruction;
-  }>,
-  findingsRejected: Array<{
-    id: string;
-    expert: string;
-    severity: string;
-    title: string;
-    body: string;
-    path?: string;
-    line?: number;
-    rejected_reason: string;
-    validatorReason?: string;
-    reject_stage?: string;
-  }>,
+  // BOOP-97: reject_stage and validatorReason travel with each finding —
+  // both were once dropped by a hand-copied projection declared here,
+  // which is exactly the drift BOOP-429 closed. The parameters below are
+  // the runtime Finding type itself, not a redeclared shape (BOOP-429
+  // review F1): findings.json serializes these objects verbatim, so a
+  // hand-copied projection could only ever under-declare the fields that
+  // ride along anyway. scripts/ sits outside tsc (tsconfig excludes it),
+  // so artifact-writer.test.ts pins this annotation.
+  findingsPosted: Finding[],
+  findingsRejected: Finding[],
   priorFindingsSummary:
     | {
         total: number;

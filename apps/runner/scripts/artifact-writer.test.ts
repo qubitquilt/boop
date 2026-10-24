@@ -51,35 +51,24 @@ async function freshOutDir(): Promise<string> {
   return dir;
 }
 
-test("artifact finding projections only declare keys present on Finding (BOOP-429)", () => {
+// The finding parameters are annotated as the runtime Finding type, not a
+// hand-copied projection. tsc does not see this file — tsconfig excludes
+// scripts/** — so nothing compile-time enforces the annotation; this pin
+// keeps a redeclared shape from returning (the drift class behind BOOP-97
+// and BOOP-429: a projection can only under-declare the fields that
+// serialize verbatim anyway). The reader-side half — evidence.ts may only
+// read keys Finding actually carries — is pinned in
+// src/lib/retro/analyze.test.ts.
+test("writeArtifact's finding parameters are the runtime Finding type (BOOP-429)", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const writer = readFileSync(path.join(here, "artifact-writer.ts"), "utf8");
-  const types = readFileSync(path.join(here, "../src/types.ts"), "utf8");
-  const findingBody = types.match(/export type Finding = \{([\s\S]*?)\n\};/)?.[1];
-  assert.ok(findingBody, "could not locate the Finding type");
-
-  const keysIn = (body: string): Set<string> =>
-    new Set(
-      [...body.matchAll(/^\s*([A-Za-z_$][\w$]*)\??\s*:/gm)].map(
-        (match) => match[1]!,
-      ),
-    );
-  const findingKeys = keysIn(findingBody);
-  const projections = [
-    ...writer.matchAll(/findings(?:Posted|Rejected): Array<\{([\s\S]*?)\n\s*\}>,/g),
-  ];
-  assert.equal(projections.length, 2, "could not locate both finding projections");
-
-  for (const projection of projections) {
-    const unknown = [...keysIn(projection[1]!)].filter(
-      (key) => !findingKeys.has(key),
-    );
-    assert.deepEqual(
-      unknown,
-      [],
-      "artifact projections must use the runtime Finding field names",
-    );
-  }
+  assert.match(
+    writer,
+    /import type \{ Finding \} from "\.\.\/src\/types\.ts";/,
+    "the writer must import Finding from the runtime types",
+  );
+  assert.match(writer, /findingsPosted: Finding\[\],/);
+  assert.match(writer, /findingsRejected: Finding\[\],/);
 });
 
 test("writeArtifact: emits run.jsonl when meta.runLog is non-empty", async () => {
@@ -768,6 +757,13 @@ test("writeArtifact: manifest omits the streams block when nothing streamed", as
   }
 });
 
+// Write-side pin: writeArtifact serializes the Finding objects it is
+// handed verbatim, so a projection that drops or renames a runtime field
+// (the BOOP-97 class) shows up here as a missing key in findings.json.
+// It deliberately does NOT cover the reader half — evidence.ts mapping the
+// serialized keys into the retro packet — which stays green even with that
+// fix reverted; that side is pinned by the fixtures and the source guard
+// in src/lib/retro/analyze.test.ts (BOOP-429 review O1).
 test("writeArtifact: findings.json carries the runtime validator field names (BOOP-429)", async () => {
   const outDir = await freshOutDir();
   try {
@@ -784,6 +780,7 @@ test("writeArtifact: findings.json carries the runtime validator field names (BO
           title: "posted",
           body: "body",
           validatorReason: "confirmed by the caller",
+          validatorVerdict: "confirmed",
         },
       ],
       [
@@ -810,6 +807,7 @@ test("writeArtifact: findings.json carries the runtime validator field names (BO
       await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
     );
     assert.equal(findings.posted[0].validatorReason, "confirmed by the caller");
+    assert.equal(findings.posted[0].validatorVerdict, "confirmed");
     assert.equal(findings.posted[0].validator_reason, undefined);
     assert.equal(findings.rejected[0].validatorReason, "the anchor is absent");
     assert.equal(findings.rejected[0].reject_stage, "validator.not_in_diff");

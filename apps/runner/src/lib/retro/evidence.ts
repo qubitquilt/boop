@@ -156,12 +156,13 @@ type BundleRunMeta = {
 /**
  * Read a local review bundle's `output/` directory and build the packet.
  *
- * The directory is the one `bun run review` writes: findings.json,
- * kill-filter.json, telemetry.json, prior-findings.json, coverage.json,
- * diff/files-changed.json, plus artifact-index.json when BOOP-65 streams
- * are on. Every file is optional — a bundle missing a file yields an empty
- * field, not a throw, so a half-written bundle still produces a packet the
- * autopsy pass can report on.
+ * The directory is the one `bun run review` writes: findings.json (the
+ * whole emitted ledger, `{ posted, rejected }`), telemetry.json,
+ * prior-findings.json, coverage.json, diff/files-changed.json, plus
+ * artifact-index.json when BOOP-65 streams are on. Every file is optional —
+ * a bundle missing a file yields an empty field, not a throw, so a
+ * half-written bundle still produces a packet the autopsy pass can report
+ * on.
  *
  * `readFile` is injected so tests never touch disk.
  */
@@ -208,13 +209,17 @@ export async function buildRetroEvidenceFromBundle(
     }
   };
 
-  const posted = await readJson<unknown[]>("findings.json", []);
-  const killFilter = await readJson<{ rejected?: unknown[] } | null>(
-    "kill-filter.json",
-    null,
-  );
+  // findings.json carries the whole emitted ledger — { posted, rejected }
+  // (plus `folded`, which the packet does not consume). kill-filter.json
+  // is aggregate counts only; reading a rejected array out of it was an
+  // imagined shape this reader launched with, and the flat-array
+  // expectation threw on every real bundle (BOOP-429 review Q1).
+  const ledger = await readJson<{
+    posted?: unknown[];
+    rejected?: unknown[];
+  } | null>("findings.json", null);
 
-  evidence.findings = collectBundleFindings(posted, killFilter?.rejected);
+  evidence.findings = collectBundleFindings(ledger?.posted, ledger?.rejected);
   evidence.telemetry = await readJson<Telemetry | null>("telemetry.json", null);
   evidence.lensTelemetry = await readJson<LensTelemetry[]>("lens-telemetry.json", []);
   evidence.stages = await readJson<RetroStageRow[]>("stages.json", []);
@@ -304,16 +309,15 @@ async function readBundleArtifacts(
 }
 
 /**
- * Bundle findings.json carries posted entries; kill-filter.json carries the
- * rejected ones. Both are emitted findings — the analyzer's pass 1 needs the
- * whole ledger, not just what reached the PR.
+ * findings.json carries the whole emitted ledger — posted and rejected —
+ * so the analyzer's pass 1 sees it, not just what reached the PR.
  */
 function collectBundleFindings(
-  posted: unknown[],
+  posted: unknown[] | undefined,
   rejected: unknown[] | undefined,
 ): RetroFinding[] {
   const out: RetroFinding[] = [];
-  for (const raw of posted) {
+  for (const raw of posted ?? []) {
     const f = toRetroFinding(raw);
     if (f) out.push(f);
   }
@@ -340,13 +344,15 @@ function toRetroFinding(raw: unknown): RetroFinding | null {
     ...(typeof raw.reject_stage === "string"
       ? { reject_stage: raw.reject_stage }
       : {}),
-    // findings.json serializes Finding verbatim. Normalize its camelCase
-    // validatorReason to the retro packet's receiver-compatible field.
+    // findings.json serializes Finding verbatim, so both validator fields
+    // are camelCase there. The packet keeps the receiver-compatible
+    // snake_case names the online fetch path delivers (fetch.ts), so the
+    // offline and online packets stay shape-identical.
     ...(typeof raw.validatorReason === "string"
       ? { validator_reason: raw.validatorReason }
       : {}),
-    ...(typeof raw.validator_verdict === "string"
-      ? { validator_verdict: raw.validator_verdict }
+    ...(typeof raw.validatorVerdict === "string"
+      ? { validator_verdict: raw.validatorVerdict }
       : {}),
   };
 }
