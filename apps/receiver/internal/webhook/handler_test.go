@@ -707,7 +707,7 @@ func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
 // pinned — especially an unknown reason with no reset time, which
 // must not inherit the paused wording or promise a reset that does
 // not exist.
-func TestRateLimitedDetail_KeysOnReason(t *testing.T) {
+func TestRateLimitedDetail_KeysOnReasonAndReset(t *testing.T) {
 	reset := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	// A budget doc whose period_start is an RFC3339 timestamp resets
 	// mid-day (windowStart.AddDate(0, 1, 0)), not at midnight — the
