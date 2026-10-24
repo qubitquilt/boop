@@ -20,7 +20,6 @@ func sampleTenant(id, displayName string, plan TenantPlan) Tenant {
 		Plan:                    plan,
 		GitHubAppID:             &appID,
 		GitHubAppClientID:       "Iv1.abc123",
-		DailyReviewLimit:        50,
 		MonthlyReviewLimit:      1000,
 		PriorityClass:           "boop-low",
 		StorageQuotaGB:          5,
@@ -42,8 +41,8 @@ func sampleTenantRepo(tenantID, owner, name string) TenantRepo {
 }
 
 // BOOP-10: a fresh UpsertTenant + GetTenant round-trips
-// every field the migration declared, including the
-// nullable ones. The encrypted-blob columns round-trip as
+// every projected field, including the nullable ones.
+// The encrypted-blob columns round-trip as
 // raw []byte (BOOP-12 wraps them in a KMS envelope; this
 // test pins the storage shape only).
 func TestUpsertTenant_RoundTrip(t *testing.T) {
@@ -85,9 +84,6 @@ func TestUpsertTenant_RoundTrip(t *testing.T) {
 	}
 	if got.OpenRouterMonthlyBudget == nil || *got.OpenRouterMonthlyBudget != 25.0 {
 		t.Errorf("budget = %v, want 25.0", got.OpenRouterMonthlyBudget)
-	}
-	if got.DailyReviewLimit != 50 {
-		t.Errorf("daily = %d, want 50", got.DailyReviewLimit)
 	}
 	if got.MonthlyReviewLimit != 1000 {
 		t.Errorf("monthly = %d, want 1000", got.MonthlyReviewLimit)
@@ -134,7 +130,6 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 	second := first
 	second.DisplayName = "Acme Corp"
 	second.Plan = PlanTeam
-	second.DailyReviewLimit = 200
 	// BOOP-113: even an explicit Paused: true must not move the
 	// column on conflict — PauseTenant is paused's only writer.
 	second.Paused = true
@@ -153,9 +148,6 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 	}
 	if got.Plan != PlanTeam {
 		t.Errorf("plan = %q, want team", got.Plan)
-	}
-	if got.DailyReviewLimit != 200 {
-		t.Errorf("daily = %d, want 200", got.DailyReviewLimit)
 	}
 	if got.Paused {
 		t.Errorf("paused = true after an upsert that set it, want untouched (BOOP-113: PauseTenant is the only writer)")

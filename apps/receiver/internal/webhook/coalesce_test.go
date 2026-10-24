@@ -156,7 +156,6 @@ func seedCoalesceTenant(t *testing.T, h *Handler) {
 		DisplayName:        "Acme",
 		Plan:               store.PlanSolo,
 		GitHubAppID:        &installID,
-		DailyReviewLimit:   100,
 		MonthlyReviewLimit: 100,
 		StorageQuotaGB:     5,
 	}); err != nil {

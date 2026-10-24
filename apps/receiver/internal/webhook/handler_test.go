@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -392,6 +393,384 @@ func TestSubmitJobCoreStampsPublicPRURL(t *testing.T) {
 	}
 	if artifactPath != ".boop/ci/build.log" {
 		t.Errorf("BOOP_CI_ARTIFACT_PATH = %q, want %q", artifactPath, ".boop/ci/build.log")
+	}
+}
+
+// BOOP-383: a legacy daily_review_limit value no longer refuses
+// work or reaches the Job, while the independent operator pause
+// still refuses submission.
+func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	if _, err := st.DB().ExecContext(ctx, `UPDATE tenants SET daily_review_limit = 1 WHERE id = 'acme'`); err != nil {
+		t.Fatalf("set legacy daily limit: %v", err)
+	}
+	now := clampToToday(time.Now().UTC())
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: "previous-review", Owner: "qubitquilt", Repo: "boop", PRNumber: 512,
+		CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1,
+		Status: store.StatusSucceeded, StartedAt: now, CreatedAt: now, TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed today's review: %v", err)
+	}
+
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-no-daily-cap", owner: "qubitquilt", repo: "boop", number: 513,
+		headSHA: "bbbbbbb", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submit above legacy daily limit: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("outcome = %v (reason %q), want accepted despite the legacy daily limit", res.Outcome, res.ResetReason)
+	}
+
+	jobName := store.BuildJobName("qubitquilt", "boop", 513, "bbbbbbb")
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "BOOP_DAILY_REVIEW_LIMIT" || env.Name == "BOOP_DAILY_REVIEW_USED" {
+			t.Errorf("Job carries removed daily-cap env var %s", env.Name)
+		}
+	}
+
+	if err := st.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	res, err = h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-paused", owner: "qubitquilt", repo: "boop", number: 514,
+		headSHA: "ccccccc", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submit paused tenant: %v", err)
+	}
+	if res.Outcome != outcomeRateLimited || res.ResetReason != "tenant_paused" {
+		t.Fatalf("paused outcome = %v, reason = %q; want rate limited tenant_paused", res.Outcome, res.ResetReason)
+	}
+	if !res.ResetAt.IsZero() {
+		t.Fatalf("paused ResetAt = %v, want zero — time does not fix a paused tenant, an operator resumes it (O2)", res.ResetAt)
+	}
+}
+
+// 2026-10-23 review (F1) asked for the pause-lookup contract to be
+// pinned; re-review #2 (B1) inverted it — the pause is an operator
+// control, so a store error must FAIL CLOSED: a transient DB outage
+// must not silently lift an operator's stop. This test pins the new
+// contract on all four arms:
+//
+//   - healthy store, unpaused tenant  → false
+//   - healthy store, paused tenant    → true
+//   - store error (closed DB)         → true (fail closed, refuse)
+//   - ErrUnknownTenant (healthy DB)   → false (a definitively missing
+//     row is not an outage)
+//
+// Any later inversion — either direction — turns this red.
+//
+// DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
+// the store suite.
+func TestTenantPauseState_Contract(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
+
+	if got := h.tenantPauseState(ctx, "acme"); got != pauseClear {
+		t.Fatalf("healthy store, unpaused tenant: state = %v, want pauseClear", got)
+	}
+	if err := st.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	if got := h.tenantPauseState(ctx, "acme"); got != pauseSet {
+		t.Fatalf("healthy store, paused tenant: state = %v, want pauseSet", got)
+	}
+
+	// Re-review #8 (B1): an offboarded tenant whose pause flag the
+	// admin resume cleared (PauseTenant(false) writes only paused;
+	// the offboarding columns stay) must still answer pauseSet —
+	// the entry gate refuses the same row, and the coalesce tick
+	// and the on-demand POST reach this gate without the entry
+	// gate.
+	if err := st.OffboardTenant(ctx, "acme", "operator"); err != nil {
+		t.Fatalf("offboard tenant: %v", err)
+	}
+	if err := st.PauseTenant(ctx, "acme", false); err != nil {
+		t.Fatalf("resume tenant: %v", err)
+	}
+	if got := h.tenantPauseState(ctx, "acme"); got != pauseSet {
+		t.Fatalf("offboarded-then-resumed tenant: state = %v, want pauseSet", got)
+	}
+
+	// Break the store: a closed DB makes GetTenant return a real
+	// store error (not ErrUnknownTenant) — the outage shape. The
+	// gate must refuse, and refuse as UNVERIFIED, not as paused
+	// (re-review #3, F1: nobody set a pause).
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	if got := h.tenantPauseState(ctx, "acme"); got != pauseUnknown {
+		t.Fatalf("store error: state = %v, want fail-closed pauseUnknown", got)
+	}
+
+	// Re-review #3 (B1): the empty tenant id is the same outage one
+	// step earlier — resolveTenantForJob's fail-open lands ("", "",
+	// nil) here and the verified-tenant reconciliation fails the
+	// same way — so the empty id must not bypass the gate. With a
+	// store present it refuses; it is not the legacy shape.
+	if got := h.tenantPauseState(ctx, ""); got != pauseUnknown {
+		t.Fatalf("empty tenant id with a store: state = %v, want pauseUnknown (outage fingerprint)", got)
+	}
+
+	// Reopen a fresh schema-level store for the unknown-tenant arm:
+	// a definitively missing row is not an outage.
+	st2 := openTestStore(t)
+	h2 := newSubmitCoreTestHandler(st2, fake.NewSimpleClientset())
+	if got := h2.tenantPauseState(ctx, "ghost-tenant"); got != pauseClear {
+		t.Fatalf("unknown tenant: state = %v, want pauseClear (not an outage)", got)
+	}
+
+	// The legacy arm: no data layer, no pause control to enforce.
+	if got := newSubmitCoreTestHandler(nil, fake.NewSimpleClientset()).tenantPauseState(ctx, "acme"); got != pauseClear {
+		t.Fatalf("nil store: state = %v, want pauseClear (legacy mode)", got)
+	}
+}
+
+// Re-review #3 (B1, F3): the outage refusal must be observable at
+// the submit boundary, not just in the gate's return value. A
+// closed store defeats tenant resolution (resolveTenantForJob's
+// fail-open) and the verified-tenant reconciliation in the same
+// request, so the gate is reached with an empty tenant id — the
+// shape that used to bypass it. The submission must come back
+// rate-limited with the pause_unverified reason, no reset time
+// (an outage is not a reset), and no K8s Job: nothing did work.
+//
+// DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
+// the store suite.
+func TestSubmitJobCore_StoreOutageFailsClosedAtPauseGate(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-outage", owner: "qubitquilt", repo: "boop", number: 515,
+		headSHA: "ddddddd", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submit during outage: %v", err)
+	}
+	if res.Outcome != outcomeRateLimited || res.ResetReason != "pause_unverified" {
+		t.Fatalf("outage outcome = %v, reason = %q; want rate limited pause_unverified", res.Outcome, res.ResetReason)
+	}
+	if !res.ResetAt.IsZero() {
+		t.Fatalf("outage ResetAt = %v, want zero (an outage is not a reset)", res.ResetAt)
+	}
+	if jobs, _ := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{}); len(jobs.Items) != 0 {
+		t.Fatalf("outage created %d Jobs, want none — the gate must refuse before any work", len(jobs.Items))
+	}
+}
+
+// Re-review #4 (F2): the outage-vs-pause distinction must survive
+// the HTTP boundary, not just submitJobCore's result — the ack is
+// what GitHub and the operator actually see. A closed store acks
+// pause_unverified with the detail naming the outage; a paused
+// tenant acks tenant_paused with the detail naming the operator
+// action. Neither promises a reset time in its detail.
+//
+// DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
+// the store suite.
+func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
+
+	// The outage shape: closed store, verified delivery.
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	w := httptest.NewRecorder()
+	if _, err := h.submitJob(ctx, w, submitJobArgs{
+		delivery: "delivery-outage-ack", owner: "qubitquilt", repo: "boop", number: 516,
+		headSHA: "eeeeeee", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	}); err != nil {
+		t.Fatalf("submit during outage: %v", err)
+	}
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode outage ack: %v", err)
+	}
+	if ack.Status != "pause_unverified" {
+		t.Fatalf("outage ack status = %q, want pause_unverified", ack.Status)
+	}
+	if ack.Detail != "rate_limited; the pause check could not be verified (store unavailable)" {
+		t.Fatalf("outage ack detail = %q, want the outage named, not a pause", ack.Detail)
+	}
+
+	// The pause shape: healthy store, operator-paused tenant.
+	st2 := openTestStore(t)
+	seedTenant(t, st2, "acme")
+	if err := st2.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	h2 := newSubmitCoreTestHandler(st2, fake.NewSimpleClientset())
+	w2 := httptest.NewRecorder()
+	if _, err := h2.submitJob(ctx, w2, submitJobArgs{
+		delivery: "delivery-paused-ack", owner: "qubitquilt", repo: "boop", number: 517,
+		headSHA: "fffffff", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	}); err != nil {
+		t.Fatalf("submit paused tenant: %v", err)
+	}
+	var ack2 struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &ack2); err != nil {
+		t.Fatalf("decode paused ack: %v", err)
+	}
+	if ack2.Status != "tenant_paused" {
+		t.Fatalf("paused ack status = %q, want tenant_paused", ack2.Status)
+	}
+	if ack2.Detail != "rate_limited; the tenant is paused — an operator must resume it" {
+		t.Fatalf("paused ack detail = %q, want the operator action named", ack2.Detail)
+	}
+
+	// The budget shape (re-review #8, O2): the monthly-budget gate
+	// is a different mechanism — its own reason, and a reset time
+	// the ack must keep promising. Seeded over a $5 cap with $7.50
+	// of spend, the submit acks monthly_budget with the reset in
+	// the detail; the pause gate's zero-reset wording must not
+	// leak onto it.
+	st3 := openTestStore(t)
+	seedTenant(t, st3, "acme")
+	ctx3 := context.Background()
+	c := store.DefaultTenantConfig("acme")
+	c.Budget = json.RawMessage(`{"monthly_usd_cap": 5, "on_cap_behavior": "pause"}`)
+	if _, err := st3.UpsertTenantConfig(ctx3, c); err != nil {
+		t.Fatalf("upsert config: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := st3.UpsertRun(ctx3, store.Run{
+		ID: "run-budget-ack", Owner: "qubitquilt", Repo: "boop", PRNumber: 1,
+		TenantID: "acme", Status: store.StatusSucceeded,
+		StartedAt: now.Add(-time.Hour), UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	if err := st3.RecordTelemetry(ctx3, store.Telemetry{
+		RunID: "run-budget-ack", Model: "m", InputTokens: 1, OutputTokens: 1,
+		TotalTokens: 2, CostUSD: 7.5, RecordedAt: now,
+	}); err != nil {
+		t.Fatalf("seed telemetry: %v", err)
+	}
+	h3 := newSubmitCoreTestHandler(st3, fake.NewSimpleClientset())
+	w3 := httptest.NewRecorder()
+	if _, err := h3.submitJob(ctx3, w3, submitJobArgs{
+		delivery: "delivery-budget-ack", owner: "qubitquilt", repo: "boop", number: 518,
+		headSHA: "0000000", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	}); err != nil {
+		t.Fatalf("submit over budget: %v", err)
+	}
+	var ack3 struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w3.Body.Bytes(), &ack3); err != nil {
+		t.Fatalf("decode budget ack: %v", err)
+	}
+	if ack3.Status != "monthly_budget" {
+		t.Fatalf("budget ack status = %q, want monthly_budget", ack3.Status)
+	}
+	if !strings.Contains(ack3.Detail, "resets at") {
+		t.Fatalf("budget ack detail = %q, want a promised reset time", ack3.Detail)
+	}
+}
+
+// Review of 05caf09 (B1): the detail renderer's arms must be
+// pinned — especially an unknown reason with no reset time, which
+// must not inherit the paused wording or promise a reset that does
+// not exist.
+func TestRateLimitedDetail_KeysOnReasonAndReset(t *testing.T) {
+	reset := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	// A budget doc whose period_start is an RFC3339 timestamp resets
+	// mid-day (windowStart.AddDate(0, 1, 0)), not at midnight — the
+	// clock must render untruncated (review of a0ec383, F1).
+	midDay := time.Date(2026, 11, 1, 13, 45, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		reason  string
+		resetAt time.Time
+		want    string
+	}{
+		{"paused, no reset", "tenant_paused", time.Time{}, "rate_limited; the tenant is paused — an operator must resume it"},
+		{"paused ignores a reset", "tenant_paused", reset, "rate_limited; the tenant is paused — an operator must resume it"},
+		{"unverified, no reset", "pause_unverified", time.Time{}, "rate_limited; the pause check could not be verified (store unavailable)"},
+		{"unverified ignores a reset", "pause_unverified", reset, "rate_limited; the pause check could not be verified (store unavailable)"},
+		{"budget, midnight reset", "monthly_budget", reset, "rate_limited; resets at 00:00 UTC"},
+		{"budget, mid-day period reset", "monthly_budget", midDay, "rate_limited; resets at 13:45 UTC"},
+		{"unknown, no reset", "something_new", time.Time{}, "rate_limited"},
+		{"unknown, midnight reset", "something_new", reset, "rate_limited; resets at 00:00 UTC"},
+		{"unknown, mid-day reset", "something_new", midDay, "rate_limited; resets at 13:45 UTC"},
+	}
+	for _, c := range cases {
+		if got := rateLimitedDetail(c.reason, c.resetAt); got != c.want {
+			t.Errorf("%s: rateLimitedDetail(%q, %v) = %q, want %q", c.name, c.reason, c.resetAt, got, c.want)
+		}
+	}
+}
+
+// Re-review #8 (F1): the ENTRY gate's fail-closed arm — pausedReason
+// refusing with pause_unverified when the pause lookup cannot run —
+// was the only arm of the new contract with no test; reverting it
+// turned nothing red. A closed store pins the arm and the ack it
+// renders. (The full HandleTenantWebhook composition is unreachable
+// during an outage — resolveVerifySecretBySlug fails closed at HMAC
+// verify first — so this is the entry gate's reachable seam: the
+// gate and the ack its caller renders.)
+func TestEntryPauseGate_StoreOutageNamesTheOutage(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
+
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	reason, paused := h.pausedReason(ctx, "delivery-entry-outage", 999, "acme")
+	if !paused || reason != "pause_unverified" {
+		t.Fatalf("entry gate during outage = (%q, %v), want pause_unverified refused", reason, paused)
+	}
+	w := httptest.NewRecorder()
+	h.writePausedAck(w, "delivery-entry-outage", reason)
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode entry outage ack: %v", err)
+	}
+	if ack.Status != "pause_unverified" {
+		t.Fatalf("entry outage ack status = %q, want pause_unverified", ack.Status)
+	}
+	if ack.Detail != "rate_limited; the pause check could not be verified (store unavailable)" {
+		t.Fatalf("entry outage ack detail = %q, want the outage named, not a pause", ack.Detail)
 	}
 }
 

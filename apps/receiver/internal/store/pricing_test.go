@@ -1,13 +1,10 @@
 package store
 
 // BOOP-26: the ladder is a contract between the public
-// pricing page (docs/pricing.md) and the enforcement code.
+// pricing page (docs/pricing.md) and the receiver code.
 // These tests pin the contract so the two can only drift
-// together, and guard the two failure modes that would be
-// expensive in production: a paid tier that silently ships
-// uncapped (DailyReviewLimit 0 reads as "no cap" in
-// BOOP-21) and a priority class the API server does not
-// recognise.
+// together, including the storage quotas and priority
+// classes every tier stamps.
 
 import (
 	"testing"
@@ -23,35 +20,32 @@ func TestPlanLadder_PinsDocumentedNumbers(t *testing.T) {
 		{
 			plan: PlanSolo,
 			wantSpec: PlanSpec{
-				Plan:             PlanSolo,
-				DisplayName:      "Solo",
-				MonthlyPriceUSD:  15,
-				PriorityClass:    "boop-low",
-				StorageQuotaGB:   1,
-				DailyReviewLimit: 5,
+				Plan:            PlanSolo,
+				DisplayName:     "Solo",
+				MonthlyPriceUSD: 15,
+				PriorityClass:   "boop-low",
+				StorageQuotaGB:  1,
 			},
 		},
 		{
 			plan: PlanPowerSolo,
 			wantSpec: PlanSpec{
-				Plan:             PlanPowerSolo,
-				DisplayName:      "Power Solo",
-				MonthlyPriceUSD:  100,
-				PriorityClass:    "boop-medium",
-				StorageQuotaGB:   30,
-				DailyReviewLimit: 50,
+				Plan:            PlanPowerSolo,
+				DisplayName:     "Power Solo",
+				MonthlyPriceUSD: 100,
+				PriorityClass:   "boop-medium",
+				StorageQuotaGB:  30,
 			},
 		},
 		{
 			plan: PlanTeam,
 			wantSpec: PlanSpec{
-				Plan:             PlanTeam,
-				DisplayName:      "Team",
-				MonthlyPriceUSD:  400,
-				PriorityClass:    "boop-medium",
-				StorageQuotaGB:   100,
-				DailyReviewLimit: 200,
-				MultiUser:        true,
+				Plan:            PlanTeam,
+				DisplayName:     "Team",
+				MonthlyPriceUSD: 400,
+				PriorityClass:   "boop-medium",
+				StorageQuotaGB:  100,
+				MultiUser:       true,
 			},
 		},
 		{
@@ -61,7 +55,7 @@ func TestPlanLadder_PinsDocumentedNumbers(t *testing.T) {
 				DisplayName:   "Enterprise",
 				PriorityClass: "boop-high",
 				MultiUser:     true,
-				// Price / storage / caps are custom:
+				// Price and storage are custom:
 				// zero here means operator-set.
 			},
 		},
@@ -84,9 +78,6 @@ func TestPlanLadder_PinsDocumentedNumbers(t *testing.T) {
 		if got.StorageQuotaGB != want.StorageQuotaGB {
 			t.Errorf("%s: storage = %d, want %d", tc.plan, got.StorageQuotaGB, want.StorageQuotaGB)
 		}
-		if got.DailyReviewLimit != want.DailyReviewLimit {
-			t.Errorf("%s: daily cap = %d, want %d", tc.plan, got.DailyReviewLimit, want.DailyReviewLimit)
-		}
 		if got.MultiUser != want.MultiUser {
 			t.Errorf("%s: multi_user = %v, want %v", tc.plan, got.MultiUser, want.MultiUser)
 		}
@@ -94,33 +85,26 @@ func TestPlanLadder_PinsDocumentedNumbers(t *testing.T) {
 }
 
 // TestPlanLadder_UnknownPlanFallsBackToSolo: a hand-edited
-// plan value must degrade to the cheapest tier's limits,
-// never to something uncapped or high-priority.
+// plan value must degrade to the cheapest tier's settings,
+// never to a high-priority or deep-review shape.
 func TestPlanLadder_UnknownPlanFallsBackToSolo(t *testing.T) {
 	for _, plan := range []TenantPlan{"", "platinum", "SOLO", "solo legacy"} {
 		got := PlanSpecFor(plan)
 		if got.Plan != PlanSolo {
 			t.Errorf("PlanSpecFor(%q): plan = %q, want solo fallback", plan, got.Plan)
 		}
-		if got.DailyReviewLimit != 5 || got.PriorityClass != "boop-low" {
-			t.Errorf("PlanSpecFor(%q): %+v, want the solo limits", plan, got)
+		if got.PriorityClass != "boop-low" {
+			t.Errorf("PlanSpecFor(%q): %+v, want the solo settings", plan, got)
 		}
 	}
 }
 
-// TestPlanLadder_PaidTiersAreCapped: the enforcement path
-// treats DailyReviewLimit <= 0 as uncapped (BOOP-21), so
-// the self-serve tiers must never ship a zero cap — that
-// would silently un-limit every new tenant on the plan.
-// Enterprise is the deliberate exception: its caps are
-// negotiated and operator-set.
-func TestPlanLadder_PaidTiersAreCapped(t *testing.T) {
+// TestPlanLadder_PaidTiersHaveStorageQuotas keeps the
+// custom-quota sentinel on Enterprise only.
+func TestPlanLadder_PaidTiersHaveStorageQuotas(t *testing.T) {
 	for _, spec := range PlanLadder() {
 		if spec.Plan == PlanEnterprise {
 			continue
-		}
-		if spec.DailyReviewLimit <= 0 {
-			t.Errorf("%s: daily cap = %d; a paid tier must never be uncapped", spec.Plan, spec.DailyReviewLimit)
 		}
 		if spec.StorageQuotaGB <= 0 {
 			t.Errorf("%s: storage = %d; a paid tier must never carry the custom-quota sentinel", spec.Plan, spec.StorageQuotaGB)

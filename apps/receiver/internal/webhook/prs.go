@@ -181,9 +181,8 @@ type onDemandReviewResponse struct {
 // submitJobCore consumes a token, which matches the
 // rate-limit's intent
 // ("reviews the dashboard actually triggered"). The
-// cap prevents a misbehaving dashboard from pinning a
-// tenant at its daily review limit; a human clicking
-// "Review now" lands at most a handful per day.
+// cap prevents a misbehaving dashboard from triggering
+// unbounded reviews through "Review now".
 //
 // A tenant without a GitHub App installation id
 // cannot be reviewed on-demand — the handler returns

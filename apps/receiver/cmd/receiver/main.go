@@ -1217,14 +1217,10 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	displayName := getenv("BOOP_HOMELAB_DISPLAY_NAME", tenantID)
 	// BOOP-26: the homelab tenant seeds on the Power Solo
 	// rung of the plan ladder (internal/store/pricing.go):
-	// boop-medium priority, 30 GB quota, 50 reviews/day.
-	// Before the ladder the seed wrote plan=solo / boop-low
-	// / 10 GB / no daily cap — the cap gap meant the
-	// homelab tenant (and any tenant the operator forgot
-	// to tune) ran uncapped. BOOP_HOMELAB_PLAN and
-	// BOOP_HOMELAB_PRIORITY_CLASS still override for dev
-	// clusters; the limits ride on the resolved spec so
-	// the row matches what docs/pricing.md publishes.
+	// boop-medium priority and a 30 GB quota.
+	// BOOP_HOMELAB_PLAN and BOOP_HOMELAB_PRIORITY_CLASS
+	// still override for dev clusters; the values ride on
+	// the resolved spec so the row matches docs/pricing.md.
 	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", string(store.PlanPowerSolo)))
 	spec := store.PlanSpecFor(plan)
 	tenant := store.Tenant{
@@ -1234,7 +1230,6 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		WebhookSecretEnc:   cipher,
 		PriorityClass:      getenv("BOOP_HOMELAB_PRIORITY_CLASS", spec.PriorityClass),
 		StorageQuotaGB:     spec.StorageQuotaGB,
-		DailyReviewLimit:   spec.DailyReviewLimit,
 		MonthlyReviewLimit: spec.MonthlyReviewLimit,
 		// BOOP-46: the seeded tenant allows the CLI's
 		// well-known client id, matching the v20 backfill
@@ -1275,7 +1270,7 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	}); err != nil {
 		return fmt.Errorf("seed homelab feature flag: %w", err)
 	}
-	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil, "sample_flag_seeded", true)
+	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil, "sample_flag_seeded", true)
 	return nil
 }
 

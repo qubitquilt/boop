@@ -513,6 +513,9 @@ func TestAdminAPI_BillingAndTenantManagement(t *testing.T) {
 	if row.StripeStatus != "stubbed" {
 		t.Errorf("stripe status = %q, want the stub marker", row.StripeStatus)
 	}
+	if strings.Contains(body, `"daily_review_limit"`) {
+		t.Errorf("billing exposes the deprecated daily limit: %s", body)
+	}
 
 	// Tenant list, filtered.
 	code, body = tenantAPIGet(t, srv, pa, "/api/admin/tenants?q=Other")

@@ -63,12 +63,28 @@ The upsert never touches `review_status` (that is
 `MarkPRReviewStatus`'s column). Unknown-tenant deliveries (legacy path,
 no slug match) stay untracked.
 
-### `rate_limited` ack (BOOP-21)
+### `rate_limited` ack (BOOP-21, BOOP-30)
 
-A paused tenant or a reached `daily_review_limit` acks `rate_limited`
-(handler.go:1334, 2261-2311) with the reason code in the status
-field (`tenant_paused` or `daily_cap`) and the reset time in the
-detail — next UTC midnight.
+The operator pause gate (BOOP-21) acks `rate_limited` with the
+reason code in the status field:
+
+- `tenant_paused` — an operator paused the tenant. No reset time:
+  time does not fix a pause, an operator resumes it
+  (`tenant_config`), so the detail says so instead of promising a
+  reset.
+- `pause_unverified` — the pause lookup could not run (a store
+  outage), or no tenant could be resolved in the same request. The
+  gate refuses fail-closed, and the detail names the outage rather
+  than a pause. Recovery ends it; a coalesced pending head
+  re-dispatches after recovery.
+
+The monthly-budget gate is a separate check (BOOP-30, one of the
+`tenant_config` policy gates), not part of the pause gate; it also
+acks `rate_limited`, with reason `monthly_budget` and the reset
+time in the detail — the next UTC month start.
+
+The daily review cap is removed (BOOP-383); the legacy
+`daily_review_limit` column stays in place, unused.
 
 ### `skip-review` label gate
 

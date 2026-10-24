@@ -365,7 +365,6 @@ type PlatformBillingRow struct {
 	MonthlyPriceUSD    int     `json:"monthly_price_usd"`
 	Paused             bool    `json:"paused"`
 	ReviewsToday       int64   `json:"reviews_today"`
-	DailyReviewLimit   int     `json:"daily_review_limit"`
 	MonthlyReviewLimit int     `json:"monthly_review_limit"`
 	SpendThisMonthUSD  float64 `json:"spend_this_month_usd"`
 	MonthlyBudgetUSD   float64 `json:"monthly_budget_usd"`
@@ -375,7 +374,7 @@ type PlatformBillingRow struct {
 }
 
 // PlatformBilling returns the per-tenant billing overview
-// (BOOP-32). Reviews.today reuses the cap-check counter;
+// (BOOP-32). Reviews.today reuses the tenant usage counter;
 // spend rides the TenantSpendSince aggregation so the
 // admin billing page and the tenant billing page can never
 // disagree.
@@ -410,7 +409,6 @@ func (s *Store) PlatformBilling(ctx context.Context) ([]PlatformBillingRow, erro
 			MonthlyPriceUSD:    spec.MonthlyPriceUSD,
 			Paused:             t.Paused,
 			ReviewsToday:       reviewsToday,
-			DailyReviewLimit:   t.DailyReviewLimit,
 			MonthlyReviewLimit: t.MonthlyReviewLimit,
 			SpendThisMonthUSD:  spend,
 			MonthlyBudgetUSD:   budget,

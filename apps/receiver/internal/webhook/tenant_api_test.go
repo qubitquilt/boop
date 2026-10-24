@@ -278,8 +278,11 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		// it without a second endpoint. The seeded row
 		// wrote the limits explicitly; the response must
 		// echo them verbatim.
-		if got.PlanLimits.StorageQuotaGB != 10 || got.PlanLimits.DailyReviewLimit != 0 {
+		if got.PlanLimits.StorageQuotaGB != 10 {
 			t.Errorf("plan_limits = %+v, want the seeded row's values", got.PlanLimits)
+		}
+		if strings.Contains(body, `"daily_review_limit"`) {
+			t.Errorf("summary exposes the deprecated daily limit: %s", body)
 		}
 	})
 	t.Run("plan limits reflect the ladder on a power_solo row", func(t *testing.T) {
@@ -293,7 +296,7 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if _, err := st.UpsertTenant(ctx, store.Tenant{
 			ID: "powers", DisplayName: "Powers", Plan: spec.Plan,
 			PriorityClass: spec.PriorityClass, StorageQuotaGB: spec.StorageQuotaGB,
-			DailyReviewLimit: spec.DailyReviewLimit, MonthlyReviewLimit: spec.MonthlyReviewLimit,
+			MonthlyReviewLimit: spec.MonthlyReviewLimit,
 		}); err != nil {
 			t.Fatalf("seed powers: %v", err)
 		}
@@ -315,9 +318,8 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 			t.Errorf("plan = %q, want power_solo", got.Plan)
 		}
 		want := PlanLimits{
-			PriorityClass:    spec.PriorityClass,
-			StorageQuotaGB:   spec.StorageQuotaGB,
-			DailyReviewLimit: spec.DailyReviewLimit,
+			PriorityClass:  spec.PriorityClass,
+			StorageQuotaGB: spec.StorageQuotaGB,
 		}
 		if got.PlanLimits != want {
 			t.Errorf("plan_limits = %+v, want %+v", got.PlanLimits, want)
@@ -462,4 +464,3 @@ func TestTenantRuns_QueryValidation(t *testing.T) {
 		}
 	})
 }
-

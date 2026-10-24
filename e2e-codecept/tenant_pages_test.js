@@ -33,13 +33,14 @@ Scenario("the plan, limits, usage meters, and the invoice stub render", async ({
   await seeTextLoose(I, "Plan: team");
   I.see("boop-medium");
   I.see("20 GB");
-  I.see("25");
+  I.dontSee("Daily review limit");
   I.see("500");
 
   await seeTextLoose(I, "Usage this month");
   I.see("4 active members");
   I.see("$41.20 / $200.00");
-  I.see("7 / 25");
+  I.see("Reviews today");
+  I.see("7");
 
   await seeTextLoose(I, "Invoices");
   await seeTextLoose(I, "No invoices yet");

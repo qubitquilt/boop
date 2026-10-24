@@ -1625,7 +1625,7 @@ var errEmptySkillSet = errors.New("submitJobCore: empty skill set")
 const (
 	outcomeAccepted    submitJobOutcome = iota
 	outcomeDuplicate                    // a Job already exists for this head SHA
-	outcomeRateLimited                  // tenant_paused, daily_cap, or monthly_budget
+	outcomeRateLimited                  // tenant_paused, pause_unverified, or monthly_budget
 	outcomeRefused                      // repo_not_allowed / tenant_mismatch / no_tenant — policy refusals, never a retry
 )
 
@@ -1636,7 +1636,7 @@ const (
 type submitJobResult struct {
 	Outcome     submitJobOutcome
 	JobName     string
-	ResetAt     time.Time // populated for outcome == outcomeRateLimited
+	ResetAt     time.Time // populated for outcome == outcomeRateLimited; zero for tenant_paused (an operator resumes the tenant, so no reset is promised)
 	ResetReason string    // populated for outcome == outcomeRateLimited
 	Detail      string    // populated for outcome == outcomeDuplicate
 }
@@ -1680,8 +1680,18 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 		writeAck(w, "duplicate", res.JobName, args.delivery)
 		return false, nil
 	case outcomeRateLimited:
-		h.logger.Info("daily cap hit", "delivery", args.delivery, "reset_at", res.ResetAt.Format(time.RFC3339))
-		writeAck(w, res.ResetReason, fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04")), args.delivery)
+		// A zero ResetAt promises no reset time: time does not
+		// fix the cause. The detail is keyed on the reason, not
+		// on the reset time (re-review #8, F2) — a zero-reset
+		// reason must name itself, never inherit another gate's
+		// wording.
+		detail := rateLimitedDetail(res.ResetReason, res.ResetAt)
+		if res.ResetAt.IsZero() {
+			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason)
+		} else {
+			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason, "reset_at", res.ResetAt.Format(time.RFC3339))
+		}
+		writeAck(w, res.ResetReason, detail, args.delivery)
 		return false, nil
 	case outcomeRefused:
 		h.logger.Info("submit refused", "delivery", args.delivery, "reason", res.ResetReason)
@@ -1735,7 +1745,7 @@ type submitJobArgs struct {
 
 // submitJobCore does the work both the webhook path
 // and the on-demand POST need: tenant resolution,
-// daily-cap gate, run-row upsert, lease acquire,
+// pause gate, run-row upsert, lease acquire,
 // K8s Job create, MarkPRReviewStatus, MarkPRTriggeredBy,
 // audit. It NEVER writes to ResponseWriter so two
 // callers cannot double-respond.
@@ -1771,19 +1781,18 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 
 	// BOOP-20 + BOOP-21: tenant resolution happens once
 	// at the top of submitJob so the priority class,
-	// the run row's tenant_id, and the daily-cap gate
-	// see the same data. Empty (legacy single-tenant
-	// path) keeps the pre-BOOP-21 behaviour intact:
-	// no per-tenant PriorityClass, no tenant_id on the
-	// run row, no cap to enforce.
+	// the run row's tenant_id, and the pause gate see
+	// the same data. Empty (legacy single-tenant path)
+	// keeps the pre-tenant behaviour intact: no per-tenant
+	// PriorityClass, no tenant_id on the run row, and no
+	// tenant gate to enforce.
 	tenantID, priorityClass, reviewMaxDepth, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
 
 	// BOOP-112: a delivery whose installation.id resolves to no
 	// tenant row is refused, not run unattributed. The old ("",
-	// "") fall-through compounded three problems — the daily
-	// cap never engaged (tenantDailyCapSnapshot returns (0, 0)
-	// for an empty tenant), the Job ran on the platform
-	// OpenRouter key, and UpsertRun wrote tenant_id = "" — all
+	// "") fall-through compounded three problems — tenant policy
+	// never engaged, the Job ran on the platform OpenRouter key,
+	// and UpsertRun wrote tenant_id = "" — all
 	// one root cause: the receiver cannot attribute the work,
 	// so it must not do the work. Same class as the
 	// tenant_mismatch refusal below.
@@ -1814,15 +1823,15 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	//     tenant row. A delivery signed with tenant A's secret
 	//     but carrying tenant B's installation.id would
 	//     otherwise land the run row, PriorityClass, and
-	//     daily-cap counters on B. Refuse (outcomeRefused →
+	//     usage counters on B. Refuse (outcomeRefused →
 	//     acked / 414) and attribute nothing.
 	//   - unresolved: the installation resolves to no tenant
 	//     row (legacy install, or a transient store error
 	//     logged inside resolveTenantForJob) while the HMAC
 	//     verified against a real tenant. Attribute to the
 	//     verified tenant so the run row, the prs
-	//     stamps, and the cap counters all follow the slug
-	//     the delivery arrived on.
+	//     stamps, and the usage counters all follow the
+	//     slug the delivery arrived on.
 	//
 	// The legacy path passes verifiedTenantID="" (or the
 	// installation-resolved tenant itself), so both branches
@@ -1850,25 +1859,30 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		}
 	}
 
-	// BOOP-21: pause + daily-cap gate. Runs after the
-	// tenant lookup but before submitJob. The pause
-	// check short-circuits before the count query to
-	// save the round-trip; the count query fires only
-	// for non-paused tenants. The cap fires regardless
-	// of how full the Jobs-on-the-floor are — a Solo
-	// tenant with limit 5 reaches the cap even when no
-	// Job is in flight, because the row that counts was
-	// already inserted in this same handler.
-	dailyLimit, dailyUsed := tenantDailyCapSnapshot(ctx, h.store, tenantID)
-	if reason := h.checkDailyCapWith(ctx, tenantID, dailyLimit, dailyUsed); reason != "" {
-		// Reset is the next 00:00:00 UTC. The caller
-		// renders 429 + Retry-After. submitJobCore never
-		// writes to ResponseWriter — that is the whole
-		// point of the split.
+	// BOOP-21: the operator pause gate runs after tenant
+	// resolution and before any Job work. Pausing is an
+	// independent operator control. No ResetAt: time does not
+	// fix a paused tenant — an operator resumes it — so the ack
+	// promises no reset (2026-10-23 review, O2).
+	//
+	// Re-review #3 (B1, F1): the gate also refuses when it
+	// cannot verify the state (a store outage, or the empty
+	// tenant id that outage leaves after resolution and the
+	// reconciliation lookup both fail) — but it does not call
+	// that a pause. pauseUnknown carries its own reset reason
+	// and the ack detail names the outage, so an operator
+	// reading the ack is never told a pause nobody set.
+	pause := h.tenantPauseState(ctx, tenantID)
+	if pause != pauseClear {
 		res.Outcome = outcomeRateLimited
-		res.ResetAt = nextUTCMidnight(time.Now().UTC())
-		res.ResetReason = reason
-		h.logger.Info("daily cap hit", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID, "reason", reason, "limit", dailyLimit, "used", dailyUsed, "reset_at", res.ResetAt.Format(time.RFC3339))
+		if pause == pauseSet {
+			res.ResetReason = "tenant_paused"
+			h.logger.Info("tenant paused", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID)
+		} else {
+			res.ResetReason = "pause_unverified"
+			h.logger.Warn("tenant pause unverified; failing closed",
+				"delivery", args.delivery, "installation", args.installationID, "tenant", tenantID)
+		}
 		return res, nil
 	}
 
@@ -1907,8 +1921,8 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	}
 	// BOOP-30: per-tenant config inline. The ticket's
 	// "last thing the handler does before submitJob" —
-	// after the cap check so a rate-limited review
-	// never reads the row. Empty inline fields when
+	// after the policy gates so a refused review never
+	// reads the row. Empty inline fields when
 	// the row is missing or the column is the table
 	// default; the Job builder omits the env var and
 	// the runner uses its built-in defaults.
@@ -1931,7 +1945,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	}
 
 	// BOOP-44 D1: feature-flag resolution. Ordered after
-	// the cap gates and before the spec build (the plan's
+	// the policy gates and before the spec build (the plan's
 	// contract: flags can influence the Job spec via the
 	// runner's accessor, but never receiver routing). The
 	// bucketed user hash is the trigger's GitHub user id
@@ -2034,15 +2048,6 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// referencing one the API server may not
 		// recognise at startup time.
 		PriorityClass: priorityClass,
-		// BOOP-21: cap counters forwarded as Job env
-		// vars (BOOP_DAILY_REVIEW_LIMIT /
-		// BOOP_DAILY_REVIEW_USED) so the runner can
-		// render "5/5 reviews today" without a
-		// separate API call. The mirror in BOOP-44
-		// lets the admin UI render the same string
-		// from the same source.
-		DailyLimit: dailyLimit,
-		DailyUsed:  int(dailyUsed),
 		// QUB-94 / QUB-98: forwarded into BOOP_USE_OPENROUTER_SDK.
 		// The runner's only invocation path is the in-process
 		// OpenRouter SDK; the flag is preserved for the QUB-N
@@ -2127,9 +2132,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// be the one that ensures the row exists.
 	//
 	// BOOP-21: tenant_id on the run row. The same lookup
-	// that drove the priority-class + cap checks feeds the
-	// `tenant_id` column on UpsertRun; the daily-cap counter
-	// joins on it (the v10 idx_runs_tenant_created index).
+	// that drives the priority-class + pause checks feeds the
+	// `tenant_id` column on UpsertRun; the usage counters
+	// join on it (the v10 idx_runs_tenant_created index).
 	// Empty when the tenant cannot be resolved (legacy single-
 	// tenant installs), preserving the pre-BOOP-21 row shape.
 	if h.store != nil {
@@ -2407,17 +2412,6 @@ type templateVars struct {
 	// `boop-low` so a freshly-seeded row never lands an
 	// unrecognised class.
 	PriorityClass string
-	// BOOP-21: tenant-scoped cap counters the runner
-	// and dashboard surface. DailyLimit is 0 when no
-	// cap is enforced (the schema default); DailyUsed
-	// is the live count after this review consumes one
-	// slot. The runner reads these so it can render
-	// "5/5 reviews today" without a separate API call
-	// — mirrors the admin UI shape (BOOP-44) so a
-	// single copy of the dashboard component renders
-	// both views.
-	DailyLimit int
-	DailyUsed  int
 	// BOOP-30: per-tenant config inline. The receiver
 	// reads the live tenant_config row at submit time
 	// (after the BOOP-21 + BOOP-30 gates) and inlines
@@ -2445,8 +2439,8 @@ type templateVars struct {
 	// BOOP-44 D1: the RESOLVED feature-flag set for this
 	// run — BOOP_FEATURE_FLAGS_JSON. The receiver resolves
 	// the tenant's enabled feature_flags rows against the
-	// run's bucketed user hash at submit time (after the cap
-	// check, before the spec build), so the runner reads one
+	// run's bucketed user hash at submit time (after the
+	// policy gates, before the spec build), so the runner reads one
 	// JSON map and never talks to the store. Empty = no
 	// flags apply (the runner's accessor defaults to empty).
 	FeatureFlags string
@@ -2705,9 +2699,10 @@ func isReviewableAction(a string) bool {
 // attacker-influenced. The check is intentionally cheap —
 // two single-row SELECTs — and runs before any K8s or
 // GitHub work so a paused install costs only an SQLite
-// read per webhook. An error from the store is treated as
-// "not paused" (fail-open) so a transient DB hiccup
-// doesn't mute every install.
+// read per webhook. The tenant pause lookup fails CLOSED
+// (re-review #3, F2 — the same contract as the submit-time
+// gate); the install mute stays best-effort, and a delivery
+// it waves through during an outage is refused downstream.
 //
 // BOOP-43 splits the two answers: pauseReason distinguishes
 // the tenant-pause (the admin surface's mute, acked with the
@@ -2727,11 +2722,23 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 //     submitJob path's tenant_paused reset reason: the exit
 //     criterion's "receiver starts rejecting webhooks with
 //     rate_limited" reads the same on both paths.
+//   - "pause_unverified" — the tenant pause lookup could not
+//     run (a store outage). Re-review #3 (F2): the entry gate
+//     shares the submit-time gate's fail-closed contract — an
+//     operator control the lookup cannot verify refuses the
+//     delivery rather than wave it through — and carries its
+//     own reason so the ack names the outage, not a pause.
 //   - "install_paused" — the dashboard's per-installation
 //     mute (QUB-108). Acked as plain "ignored".
 //   - "" — nothing is muted.
 //
-// Fail-open on store errors, same as isPaused.
+// The install mute keeps its best-effort contract: its ack
+// class is "ignored", not a rate limit, and a delivery it
+// waves through during an outage is still refused by the
+// fail-closed tenant gate downstream (or, for a legacy
+// delivery with no verified tenant, by the submit-time
+// gate's unverified arm) — so the weak link cannot let work
+// proceed.
 func (h *Handler) pausedReason(ctx context.Context, delivery string, installationID int64, verifiedTenantID string) (string, bool) {
 	if h.store == nil {
 		return "", false
@@ -2747,7 +2754,8 @@ func (h *Handler) pausedReason(ctx context.Context, delivery string, installatio
 	if verifiedTenantID != "" {
 		tenant, terr := h.store.GetTenant(ctx, verifiedTenantID)
 		if terr != nil && !errors.Is(terr, store.ErrUnknownTenant) {
-			h.logger.Warn("tenant pause check", "delivery", delivery, "tenant", verifiedTenantID, "err", terr)
+			h.logger.Warn("tenant pause check unverified; failing closed", "delivery", delivery, "tenant", verifiedTenantID, "err", terr)
+			return "pause_unverified", true
 		}
 		if terr == nil && (tenant.Paused || tenant.OffboardedAt != nil) {
 			h.logger.Info("tenant paused, dropping webhook", "delivery", delivery, "tenant", verifiedTenantID)
@@ -2757,13 +2765,35 @@ func (h *Handler) pausedReason(ctx context.Context, delivery string, installatio
 	return "", false
 }
 
+// rateLimitedDetail renders the ack detail for a rate-limited
+// submission, keyed on the reset reason (re-review #8, F2). Each
+// zero-reset reason names itself — the paused wording is not a
+// catch-all another gate's reason can inherit — and a reset time
+// is promised only when one exists. Shared with the webhook entry
+// gate's writePausedAck so the two gates cannot drift.
+func rateLimitedDetail(reason string, resetAt time.Time) string {
+	switch reason {
+	case "tenant_paused":
+		return "rate_limited; the tenant is paused — an operator must resume it"
+	case "pause_unverified":
+		return "rate_limited; the pause check could not be verified (store unavailable)"
+	}
+	if resetAt.IsZero() {
+		return "rate_limited"
+	}
+	return fmt.Sprintf("rate_limited; resets at %s UTC", resetAt.Format("15:04"))
+}
+
 // writePausedAck answers a muted delivery. Tenant pauses get
 // the rate_limited class (status "tenant_paused", detail
-// naming the mute); installation mutes keep the historic
-// "ignored / installation paused" shape (QUB-108).
+// naming the operator action); an unverified pause check gets the
+// same class with a detail naming the outage, not a pause
+// (re-review #3, F1); installation mutes keep the historic
+// "ignored / installation paused" shape (QUB-108). The detail
+// rendering is the submit path's (re-review #8, F2).
 func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string) {
-	if reason == "tenant_paused" {
-		writeAck(w, "tenant_paused", "rate_limited; tenant paused by a platform admin", delivery)
+	if reason == "tenant_paused" || reason == "pause_unverified" {
+		writeAck(w, reason, rateLimitedDetail(reason, time.Time{}), delivery)
 		return
 	}
 	writeAck(w, "ignored", "installation paused", delivery)
@@ -2969,6 +2999,11 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //     Operators spot a sustained backend failure from the
 //     receiver logs and recover via the existing tenant
 //     seeding runbook (see seedHomelabTenant in main.go).
+//     The empty id does not reach work unattributed: the
+//     operator pause gate reads it as the outage's
+//     fingerprint and refuses (tenantPauseState, re-review #3
+//     B1), so the fail-open here only shapes the return
+//     value, not the outcome.
 //
 // A nil store (data layer disabled) returns ("", "", nil): the
 // legacy pre-BOOP-10 behaviour, unchanged.
@@ -3018,95 +3053,89 @@ func (h *Handler) reviewMaxDepthForTenant(ctx context.Context, tenantID string) 
 	return reviewMaxDepthForPlan(tenant.Plan)
 }
 
-// checkDailyCapWith enforces the BOOP-21 daily cap
-// and pause-state. Returns the empty string when the
-// webhook should proceed, or a reason code when it
-// should be rejected (with a `rate_limited` ack):
+// pauseState is what the operator pause gate learned about the
+// tenant. Three answers, because the gate now refuses on two
+// different grounds and the ack must not conflate them
+// (re-review #3, F1):
 //
-//   - "tenant_paused"  — operator-paused tenant. Short-
-//     circuits before any count query
-//     so a paused tenant doesn't pay
-//     for the round-trip.
-//   - "daily_cap"      — tenant's daily_review_limit is
-//     reached. The count is computed
-//     once upstream (by
-//     tenantDailyCapSnapshot) and
-//     passed in; this keeps the
-//     count and the Job's
-//     DailyLimit/DailyUsed env vars in
-//     agreement.
+//   - pauseClear — the tenant exists and is not paused. Submit.
+//   - pauseSet — an operator paused the tenant. Refuse on the
+//     tenant_paused path; no reset time, an operator resumes it.
+//   - pauseUnknown — the lookup could not run (a store outage),
+//     or no tenant could be resolved at all. Refuse fail-closed:
+//     the pause is an operator control, so a gate that cannot
+//     verify the stop must not wave the delivery through. The
+//     refusal carries its own reset reason (pause_unverified)
+//     so nobody is told a pause nobody set.
+type pauseState int
+
+const (
+	pauseClear pauseState = iota
+	pauseSet
+	pauseUnknown
+)
+
+// tenantPauseState resolves the operator pause state for the
+// tenant the submission is attributed to.
 //
-// Paused tenants are still subject to the daily-cap
-// query: the count only matters when the gate trips.
-// `dailyLimit <= 0` short-circuits to "no cap"; the
-// schema default is 0 and remains the escape hatch for
-// Enterprise's negotiated caps. BOOP-26 closed the
-// uncapped-by-default gap: the plan ladder
-// (internal/store/pricing.go) stamps a real cap onto
-// every self-serve tenant at onboarding and seed time,
-// and the store tests pin the paid tiers to nonzero
-// caps. The column stays operator-tunable on top of the
-// ladder.
-func (h *Handler) checkDailyCapWith(ctx context.Context, tenantID string, dailyLimit int, dailyUsed int64) string {
-	if h.store == nil || tenantID == "" {
-		return ""
+// Store failures FAIL CLOSED (re-review #2, B1): the pause is an
+// operator control, not a best-effort cost gate, so a lookup that
+// cannot confirm the tenant is unpaused refuses the submission — a
+// transient DB outage must not silently lift an operator's stop.
+//
+// Two shapes answer pauseUnknown rather than pauseSet, and the
+// distinction is the point (re-review #3, B1 + F1):
+//
+//   - a non-empty tenant whose GetTenant errors is an outage at
+//     the gate itself;
+//   - an EMPTY tenant id is the same outage one step earlier —
+//     resolveTenantForJob's documented fail-open lands ("", "", nil)
+//     here, and the verified-tenant reconciliation lookup fails the
+//     same way, so the empty id is the outage's fingerprint, not a
+//     legacy shape. The earlier code returned "not paused" for it,
+//     which let an outage bypass the gate entirely.
+//
+// The arms that stay pauseClear:
+//
+//   - a nil store is the legacy pre-BOOP-10 mode: no data layer,
+//     no pause control to enforce (unchanged);
+//   - ErrUnknownTenant is not an outage — the store answered and
+//     the row is definitively absent, so there is nothing to
+//     honor or refute (the store maps only sql.ErrNoRows to the
+//     sentinel; closed DBs and scan errors hit the arm above).
+//
+// An offboarded tenant answers pauseSet even when its pause flag
+// has been cleared (re-review #8, B1): OffboardTenant stamps
+// paused=1 with the offboarding columns and the admin resume
+// clears only paused, so the row reads offboarded + not paused —
+// the entry gate refuses it the same way, and the dispatch paths
+// that bypass the entry gate (the coalesce tick, the on-demand
+// POST) reach this gate alone.
+//
+// The cost/policy gates (allowed_repos, monthly budget) keep their
+// fail-open contracts: they are best-effort controls. This one is
+// not. During an outage the ack reads pause_unverified with no
+// reset time; the Warn log line is what tells the operator the
+// refusal was the outage, not the pause.
+func (h *Handler) tenantPauseState(ctx context.Context, tenantID string) pauseState {
+	if h.store == nil {
+		return pauseClear
+	}
+	if tenantID == "" {
+		return pauseUnknown
 	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
-		if !errors.Is(err, store.ErrUnknownTenant) {
-			h.logger.Warn("tenant lookup for cap check failed", "tenant", tenantID, "err", err)
+		if errors.Is(err, store.ErrUnknownTenant) {
+			return pauseClear
 		}
-		return ""
+		h.logger.Warn("tenant pause lookup failed; failing closed", "tenant", tenantID, "err", err)
+		return pauseUnknown
 	}
-	if tenant.Paused {
-		return "tenant_paused"
+	if tenant.Paused || tenant.OffboardedAt != nil {
+		return pauseSet
 	}
-	if dailyLimit <= 0 {
-		return ""
-	}
-	if dailyUsed >= int64(dailyLimit) {
-		return "daily_cap"
-	}
-	return ""
-}
-
-// tenantDailyCapSnapshot returns the (limit, used)
-// pair the BOOP-21 Job template + gate use. Looks up
-// the tenant by id, then queries CountTenantReviewsToday
-// for the today's running count. Empty tenantID returns
-// (0, 0) — the pre-BOOP-21 "no cap" behaviour.
-func tenantDailyCapSnapshot(ctx context.Context, st *store.Store, tenantID string) (int, int64) {
-	if st == nil || tenantID == "" {
-		return 0, 0
-	}
-	tenant, err := st.GetTenant(ctx, tenantID)
-	if err != nil {
-		// Silent on ErrUnknownTenant — preserves
-		// the "single-tenant legacy" path. Other
-		// errors fall through to log + (0, 0) so
-		// a transient store error does not block
-		// a review with a 500 (the cap is best-
-		// effort).
-		return 0, 0
-	}
-	if tenant.Paused || tenant.DailyReviewLimit <= 0 {
-		return tenant.DailyReviewLimit, 0
-	}
-	now := time.Now().UTC()
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	count, err := st.CountTenantReviewsToday(ctx, tenant.ID, midnight)
-	if err != nil {
-		return tenant.DailyReviewLimit, 0
-	}
-	return tenant.DailyReviewLimit, count
-}
-
-// nextUTCMidnight returns the next 00:00:00 UTC after
-// `now`. Used by checkDailyCap to surface the reset
-// time on the rate_limited ack.
-func nextUTCMidnight(now time.Time) time.Time {
-	t := now.UTC()
-	return time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
+	return pauseClear
 }
 
 // nextUTCMonthStart returns 00:00:00 UTC on the first day of
@@ -3175,7 +3204,7 @@ func (h *Handler) checkAllowedRepos(ctx context.Context, tenantID, owner, repo s
 //     proceeds (warned).
 //
 // A corrupt budget doc or a failed spend query fails open
-// (logged) — the gate is best-effort, like the daily cap.
+// (logged) — the gate is best-effort, like the other policy gates.
 func (h *Handler) checkMonthlyBudget(ctx context.Context, tenantID string) (string, time.Time) {
 	if h.store == nil || tenantID == "" {
 		return "", time.Time{}

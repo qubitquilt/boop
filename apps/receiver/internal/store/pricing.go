@@ -1,19 +1,16 @@
 package store
 
 // BOOP-26: the pricing ladder as code. The four tiers and
-// their per-plan limits live in one table so every writer
+// their per-plan settings live in one table so every writer
 // of the tenants table — the BOOP-23 onboarding path, the
 // BOOP-12 homelab seed, and the future BOOP-30 config
-// API — stamps the same numbers the public pricing page
-// (docs/pricing.md) advertises. Before this table the
-// onboarding path hardcoded plan=solo / boop-low / 10 GB /
-// no cap, and a tenant the operator never tuned ran with
-// no daily limit at all (BOOP-21 treats <=0 as uncapped).
+// API — stamps the same values the public pricing page
+// (docs/pricing.md) advertises.
 //
 // The money side of the ladder ($/mo, break-even volumes,
 // the $0.10 per-review compute cost and the 50% gross-
 // margin floor) lives in docs/pricing.md; this file holds
-// the enforcement side that maps onto the tenants table.
+// the receiver side that maps onto the tenants table.
 
 // PlanSpec is one rung of the pricing ladder: the public
 // identity of the tier plus the limits the receiver
@@ -40,18 +37,9 @@ type PlanSpec struct {
 	// operator sets the column by hand; nothing in this
 	// package may auto-apply a 0 quota to a PVC.
 	StorageQuotaGB int
-	// DailyReviewLimit is tenants.daily_review_limit, the
-	// BOOP-21 cap. 0 means uncapped in the enforcement
-	// path — legitimate only for Enterprise, whose caps
-	// are negotiated. Solo / Power Solo / Team must never
-	// ship a 0 here (a silent uncapped tier is the exact
-	// bug BOOP-26 closes); pricing_test.go pins that.
-	DailyReviewLimit int
 	// MonthlyReviewLimit is tenants.monthly_review_limit.
-	// The enforcement path only implements the daily cap
-	// today; the monthly column is surfaced on the billing
-	// page (BOOP-42) and reserved for a future
-	// enforcement pass. 0 = not set.
+	// The monthly column is surfaced on the billing page
+	// (BOOP-42) and has no receiver enforcement. 0 = not set.
 	MonthlyReviewLimit int
 	// MultiUser marks the tiers whose dashboard is built
 	// for several members (BOOP-41 members page). Solo
@@ -172,7 +160,6 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyPriceUSD:    15,
 		PriorityClass:      "boop-low",
 		StorageQuotaGB:     1,
-		DailyReviewLimit:   5,
 		MonthlyReviewLimit: 0,
 		MultiUser:          false,
 		MaxReviewDepth:     ReviewDepthBase,
@@ -183,7 +170,6 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyPriceUSD:    100,
 		PriorityClass:      "boop-medium",
 		StorageQuotaGB:     30,
-		DailyReviewLimit:   50,
 		MonthlyReviewLimit: 0,
 		MultiUser:          false,
 		MaxReviewDepth:     ReviewDepthPlus,
@@ -194,7 +180,6 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyPriceUSD:    400,
 		PriorityClass:      "boop-medium",
 		StorageQuotaGB:     100,
-		DailyReviewLimit:   200,
 		MonthlyReviewLimit: 0,
 		MultiUser:          true,
 		MaxReviewDepth:     ReviewDepthApex,
@@ -205,7 +190,6 @@ var planLadder = map[TenantPlan]PlanSpec{
 		MonthlyPriceUSD:    0, // custom pricing
 		PriorityClass:      "boop-high",
 		StorageQuotaGB:     0, // custom quotas; operator-set
-		DailyReviewLimit:   0, // negotiated; 0 reads as uncapped
 		MonthlyReviewLimit: 0,
 		MultiUser:          true,
 		MaxReviewDepth:     ReviewDepthApex,
@@ -216,8 +200,8 @@ var planLadder = map[TenantPlan]PlanSpec{
 // Solo for the empty or unknown values a hand-edited row or
 // an older seed may carry. The fallback is deliberate: a
 // typo'd plan value must degrade to the cheapest tier's
-// limits (and the operators notice via the billing page),
-// never to an uncapped or high-priority shape.
+// settings (and the operators notice via the billing page),
+// never to a high-priority or deep-review shape.
 func PlanSpecFor(plan TenantPlan) PlanSpec {
 	if spec, ok := planLadder[plan]; ok {
 		return spec

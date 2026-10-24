@@ -9,7 +9,6 @@ package webhook
 //
 //   - reviews_today        count of runs created today
 //                          (UTC midnight to now)
-//   - daily_review_limit   the tenant's plan cap
 //   - success_rate         succeeded / total over the
 //                          last 30 days
 //   - cost_this_month      sum of telemetry.cost_usd
@@ -29,7 +28,7 @@ import (
 
 // TenantKPIs serves GET /api/tenants/<id}/kpis
 // (BOOP-31). RBAC: tenant member. Delegates to
-// store.TenantKPIBlock for the six-number summary.
+// store.TenantKPIBlock for the five-number summary.
 func (h *Handler) TenantKPIs(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

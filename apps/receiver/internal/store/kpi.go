@@ -3,16 +3,12 @@ package store
 // BOOP-31: the tenant KPI block store.
 //
 // The home-page summary the tenant UI's KPI strip renders
-// is six numbers:
+// is five numbers:
 //
 //   - reviews_today        : the count of reviews the
 //                            tenant has run today (UTC
 //                            midnight to now). Reuses
 //                            CountTenantReviewsToday.
-//   - daily_review_limit   : the tenant's plan limit (the
-//                            schema default is 0; the plan
-//                            ladder stamps nonzero values
-//                            at seed time).
 //   - success_rate         : succeeded / total over the
 //                            last 30 days. Defaults to 0
 //                            when the window is empty.
@@ -28,7 +24,7 @@ package store
 //                            user_ids in the tenant's
 //                            membership rows.
 //
-// All six are computed from existing tables; this file
+// All five are computed from existing tables; this file
 // only adds the wiring for the second half (success_rate,
 // cost_this_month, monthly_budget_usd,
 // active_members). CountTenantReviewsToday was added in
@@ -47,15 +43,14 @@ import (
 // formats it as "no cap").
 type TenantKPI struct {
 	ReviewsToday     int64   `json:"reviews_today"`
-	DailyReviewLimit int     `json:"daily_review_limit"`
 	SuccessRate      float64 `json:"success_rate"`
 	CostThisMonth    float64 `json:"cost_this_month"`
 	MonthlyBudgetUSD float64 `json:"monthly_budget_usd"`
 	ActiveMembers    int     `json:"active_members"`
 }
 
-// TenantKPIBlock computes the six-number summary the
-// BOOP-31 endpoint returns. All six numbers come from
+// TenantKPIBlock computes the five-number summary the
+// BOOP-31 endpoint returns. All five numbers come from
 // one tenant_id; the function issues the smallest set of
 // queries that can produce them (4 SELECTs: count
 // reviews today, succeeded/total over the last 30 days,
@@ -73,8 +68,7 @@ func (s *Store) TenantKPIBlock(ctx context.Context, tenantID string) (TenantKPI,
 	}
 	var out TenantKPI
 
-	// Reviews today: same call the BOOP-21 cap check
-	// uses, computed against UTC midnight.
+	// Reviews today: the tenant usage count from UTC midnight.
 	now := time.Now().UTC()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	count, err := s.CountTenantReviewsToday(ctx, tenantID, midnight)
@@ -83,13 +77,11 @@ func (s *Store) TenantKPIBlock(ctx context.Context, tenantID string) (TenantKPI,
 	}
 	out.ReviewsToday = count
 
-	// Daily limit + monthly budget: read the tenant
-	// row once and project both fields.
+	// Monthly budget comes from the tenant row.
 	tenant, err := s.GetTenant(ctx, tenantID)
 	if err != nil {
 		return TenantKPI{}, fmt.Errorf("store: kpi tenant: %w", err)
 	}
-	out.DailyReviewLimit = tenant.DailyReviewLimit
 	if tenant.OpenRouterMonthlyBudget != nil {
 		out.MonthlyBudgetUSD = *tenant.OpenRouterMonthlyBudget
 	}

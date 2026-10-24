@@ -2516,11 +2516,10 @@ components:
         created_at: { type: string, format: date-time }
     PlanLimits:
       type: object
-      required: [priority_class, storage_quota_gb, daily_review_limit, monthly_review_limit]
+      required: [priority_class, storage_quota_gb, monthly_review_limit]
       properties:
         priority_class: { type: string }
         storage_quota_gb: { type: integer }
-        daily_review_limit: { type: integer }
         monthly_review_limit: { type: integer }
     TenantConfig:
       type: object
@@ -2923,10 +2922,9 @@ components:
       enum: [hour, day, week]
     TenantKpi:
       type: object
-      required: [reviews_today, daily_review_limit, success_rate, cost_this_month, monthly_budget_usd, active_members]
+      required: [reviews_today, success_rate, cost_this_month, monthly_budget_usd, active_members]
       properties:
         reviews_today: { type: integer }
-        daily_review_limit: { type: integer }
         success_rate: { type: number }
         cost_this_month: { type: number }
         monthly_budget_usd: { type: number }
@@ -3092,7 +3090,7 @@ components:
         next_cursor: { type: string }
     BillingRow:
       type: object
-      required: [tenant_id, display_name, plan, plan_display_name, monthly_price_usd, paused, reviews_today, daily_review_limit, monthly_review_limit, spend_this_month_usd, monthly_budget_usd]
+      required: [tenant_id, display_name, plan, plan_display_name, monthly_price_usd, paused, reviews_today, monthly_review_limit, spend_this_month_usd, monthly_budget_usd]
       properties:
         tenant_id: { type: string }
         display_name: { type: string }
@@ -3103,7 +3101,6 @@ components:
           description: The ladder's list price; 0 = custom (Enterprise).
         paused: { type: boolean }
         reviews_today: { type: integer }
-        daily_review_limit: { type: integer }
         monthly_review_limit: { type: integer }
         spend_this_month_usd: { type: number }
         monthly_budget_usd: { type: number }
@@ -3609,8 +3606,8 @@ components:
         One run row (the runs store table). status is
         pending | running | succeeded | failed | canceled —
         the values the runs table persists. A canceled run
-        (BOOP-143) does not count against the tenant's daily
-        cap and stays out of every success-rate denominator.
+        (BOOP-143) stays out of every success-rate
+        denominator.
       properties:
         id: { type: string, description: The run id — the K8s Job name. }
         owner: { type: string }

@@ -500,8 +500,8 @@ type AdminRetrospectivesResponse struct {
 // AdminRun One run row (the runs store table). status is
 // pending | running | succeeded | failed | canceled —
 // the values the runs table persists. A canceled run
-// (BOOP-143) does not count against the tenant's daily
-// cap and stays out of every success-rate denominator.
+// (BOOP-143) stays out of every success-rate
+// denominator.
 type AdminRun struct {
 	BaseRef      *string    `json:"base_ref,omitempty"`
 	CommitSha    string     `json:"commit_sha"`
@@ -606,8 +606,8 @@ type AdminRunWithDiagnostics struct {
 	// ParentRun One run row (the runs store table). status is
 	// pending | running | succeeded | failed | canceled —
 	// the values the runs table persists. A canceled run
-	// (BOOP-143) does not count against the tenant's daily
-	// cap and stays out of every success-rate denominator.
+	// (BOOP-143) stays out of every success-rate
+	// denominator.
 	ParentRun    *AdminRun `json:"parent_run,omitempty"`
 	ParentRunId  *string   `json:"parent_run_id,omitempty"`
 	PrNumber     int       `json:"pr_number"`
@@ -631,8 +631,8 @@ type AdminRunWithDiagnostics struct {
 	// SupersededBy One run row (the runs store table). status is
 	// pending | running | succeeded | failed | canceled —
 	// the values the runs table persists. A canceled run
-	// (BOOP-143) does not count against the tenant's daily
-	// cap and stays out of every success-rate denominator.
+	// (BOOP-143) stays out of every success-rate
+	// denominator.
 	SupersededBy   *AdminRun `json:"superseded_by,omitempty"`
 	SupersededById *string   `json:"superseded_by_id,omitempty"`
 
@@ -808,7 +808,6 @@ type BillingResponse struct {
 
 // BillingRow defines model for BillingRow.
 type BillingRow struct {
-	DailyReviewLimit int     `json:"daily_review_limit"`
 	DisplayName      string  `json:"display_name"`
 	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
 
@@ -1075,7 +1074,6 @@ type PersonaTierMin string
 
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
-	DailyReviewLimit   int    `json:"daily_review_limit"`
 	MonthlyReviewLimit int    `json:"monthly_review_limit"`
 	PriorityClass      string `json:"priority_class"`
 	StorageQuotaGb     int    `json:"storage_quota_gb"`
@@ -1498,7 +1496,6 @@ type TenantFindingsResponse struct {
 type TenantKpi struct {
 	ActiveMembers    int     `json:"active_members"`
 	CostThisMonth    float32 `json:"cost_this_month"`
-	DailyReviewLimit int     `json:"daily_review_limit"`
 	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
 	ReviewsToday     int     `json:"reviews_today"`
 	SuccessRate      float32 `json:"success_rate"`

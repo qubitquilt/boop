@@ -111,11 +111,7 @@ export function BillingTab({
         </span>
         <span style={{ color: "var(--boop-fg-muted)" }}>Reviews today</span>
         <span style={{ color: "var(--boop-fg)" }}>
-          {row
-            ? `${row.reviews_today} of ${row.daily_review_limit}`
-            : summary?.plan_limits
-              ? `0 of ${summary.plan_limits.daily_review_limit}`
-              : "—"}
+          {row ? row.reviews_today : "—"}
         </span>
         <span style={{ color: "var(--boop-fg-muted)" }}>Monthly limit</span>
         <span style={{ color: "var(--boop-fg)" }}>
