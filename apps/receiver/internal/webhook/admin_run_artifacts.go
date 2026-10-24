@@ -91,7 +91,7 @@ func (h *Handler) AdminRunArtifactRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !artifact.Uploaded {
-		h.logger.Warn("admin run artifact raw upload missing", "run", runID, "artifact", artifactID, "key", artifact.S3Key)
+		h.logger.Warn("admin run artifact raw row never uploaded", "run", runID, "artifact", artifactID, "key", artifact.S3Key)
 		http.Error(w, "artifact not found", http.StatusNotFound)
 		return
 	}
