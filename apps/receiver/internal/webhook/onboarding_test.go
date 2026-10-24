@@ -218,6 +218,39 @@ func TestOnboardTenantRepo_PVCAccessMode(t *testing.T) {
 	}
 }
 
+// A missing installation cannot produce a Job with an empty credential
+// coordinate, and it must fail before any cluster resource is created.
+func TestOnboardTenantRepo_RejectsMissingInstallation(t *testing.T) {
+	zero := int64(0)
+	for _, tc := range []struct {
+		name  string
+		appID *int64
+	}{
+		{name: "nil"},
+		{name: "zero", appID: &zero},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, kube := newOnboardingHandler(t)
+			if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
+				ID:             "acme",
+				DisplayName:    "acme",
+				Plan:           store.PlanSolo,
+				GitHubAppID:    tc.appID,
+				StorageQuotaGB: 5,
+			}); err != nil {
+				t.Fatalf("seed tenant: %v", err)
+			}
+			_, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop")
+			if err == nil || err.Error() != "onboarding: tenant has no GitHub installation" {
+				t.Fatalf("onboard err = %v, want missing-installation error", err)
+			}
+			if actions := kube.Actions(); len(actions) != 0 {
+				t.Errorf("kube actions = %+v, want no cluster resources", actions)
+			}
+		})
+	}
+}
+
 // BOOP-393: the init Job carries the runner's init-mode env contract and
 // the same read-only App-key mount as a review Job. No GitHub token or
 // private-key value may ride the Job spec.
@@ -261,10 +294,13 @@ func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 			t.Errorf("env %s = %q, want %q", name, e.Value, value)
 		}
 	}
-	for _, name := range []string{"PR_DEFAULT_BRANCH", "PR_NUMBER", "PR_HEAD_SHA", "BOOP_INSTALLATION_TOKEN", "GITHUB_APP_PRIVATE_KEY"} {
+	for _, name := range []string{"PR_DEFAULT_BRANCH", "PR_NUMBER", "PR_HEAD_SHA", "BOOP_INSTALLATION_TOKEN", "BOOP_LOCAL_INSTALLATION_TOKEN", "GITHUB_APP_PRIVATE_KEY"} {
 		if _, ok := env[name]; ok {
 			t.Errorf("unexpected init Job env var %s", name)
 		}
+	}
+	if len(container.EnvFrom) != 0 {
+		t.Errorf("init Job envFrom = %+v, want none so credentials cannot arrive indirectly", container.EnvFrom)
 	}
 	if token := env["BOOP_DASHBOARD_TOKEN"].Value; token == "" {
 		t.Error("BOOP_DASHBOARD_TOKEN is missing or empty")
@@ -395,6 +431,37 @@ func TestBuildInitJobForTenantRepo_RejectsEmptyTenantLabel(t *testing.T) {
 	)
 	if err == nil {
 		t.Fatal("build init job accepted an empty tenant label")
+	}
+}
+
+// The builder keeps the review Job's installation-ID guard even if a
+// future caller bypasses OnboardTenantRepo's tenant-row check.
+func TestBuildInitJobForTenantRepo_RejectsInvalidInstallationID(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		installationID string
+	}{
+		{name: "empty"},
+		{name: "zero", installationID: "0"},
+		{name: "negative", installationID: "-1"},
+		{name: "not an integer", installationID: "not-a-number"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := buildInitJobForTenantRepo(
+				tenantRepoResourceNames{
+					PVCName: "boop-acme-my-org-boop",
+					InitJob: "boop-init-acme-my-org-boop",
+				},
+				newTenantRepoIdentity("acme", "my-org", "boop"),
+				"main",
+				tc.installationID,
+				initJobDashboard{URL: "http://dashboard", Token: "test-token"},
+				"runner:dev", 5,
+			)
+			if err == nil {
+				t.Fatal("build init job accepted an invalid installation ID")
+			}
+		})
 	}
 }
 

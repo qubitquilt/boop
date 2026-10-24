@@ -258,7 +258,8 @@ test("run: init mode mints a token from the mounted App key when no override is 
   await run(initEnv, {
     fs: fakeFs(),
     jwt: {
-      sign: (_payload, privateKey) => {
+      sign: (payload, privateKey) => {
+        assert.equal(payload.iss, "12345");
         assert.equal(privateKey, fakeSecrets["/fake/private-key"]);
         return "fake-jwt";
       },

@@ -233,6 +233,9 @@ func buildInitJobForTenantRepo(
 	if identity.TenantLabel == "" {
 		return nil, errors.New("build init job: empty tenant label")
 	}
+	if err := validateInstallationIDString(installationID); err != nil {
+		return nil, fmt.Errorf("build init job: %w", err)
+	}
 	if dashboard.Token == "" {
 		return nil, errors.New("build init job: empty dashboard token (BOOP-13 wiring gap)")
 	}
@@ -530,6 +533,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 	}
 
 	defaultBranch := "main"
+	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
 	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
 	if err := createInitJobForTenantRepo(
 		ctx, h.kube, names, identity, defaultBranch, installationID, dashboard,
