@@ -82,8 +82,16 @@ func (h *Handler) AdminRunArtifactRaw(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if !found || !artifact.Uploaded {
-		h.logger.Warn("admin run artifact raw row unavailable", "run", runID, "artifact", artifactID)
+	// Three 404 states stay distinguishable in the log: an id that
+	// names no row, a row whose PUT never finished, and an uploaded
+	// row whose object the store does not have (BOOP-400).
+	if !found {
+		h.logger.Warn("admin run artifact raw row missing", "run", runID, "artifact", artifactID)
+		http.Error(w, "artifact not found", http.StatusNotFound)
+		return
+	}
+	if !artifact.Uploaded {
+		h.logger.Warn("admin run artifact raw upload missing", "run", runID, "artifact", artifactID, "key", artifact.S3Key)
 		http.Error(w, "artifact not found", http.StatusNotFound)
 		return
 	}
