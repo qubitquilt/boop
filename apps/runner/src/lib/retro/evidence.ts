@@ -214,12 +214,8 @@ export async function buildRetroEvidenceFromBundle(
   // is aggregate counts only; reading a rejected array out of it was an
   // imagined shape this reader launched with, and the flat-array
   // expectation threw on every real bundle (BOOP-429 review Q1).
-  const ledger = await readJson<{
-    posted?: unknown[];
-    rejected?: unknown[];
-  } | null>("findings.json", null);
-
-  evidence.findings = collectBundleFindings(ledger?.posted, ledger?.rejected);
+  const ledger = await readJson<unknown>("findings.json", null);
+  evidence.findings = collectBundleFindings(ledger, evidence);
   evidence.telemetry = await readJson<Telemetry | null>("telemetry.json", null);
   evidence.lensTelemetry = await readJson<LensTelemetry[]>("lens-telemetry.json", []);
   evidence.stages = await readJson<RetroStageRow[]>("stages.json", []);
@@ -311,12 +307,36 @@ async function readBundleArtifacts(
 /**
  * findings.json carries the whole emitted ledger — posted and rejected —
  * so the analyzer's pass 1 sees it, not just what reached the PR.
+ *
+ * The shape is checked, not assumed: a file that parses but does not carry
+ * the arrays (writer-version skew, corruption, an empty file) is recorded
+ * in fetchFailures rather than reading as a clean run that emitted nothing.
+ * A malformed half does not erase the good one — partial results stay
+ * explicit.
  */
 function collectBundleFindings(
-  posted: unknown[] | undefined,
-  rejected: unknown[] | undefined,
+  ledger: unknown,
+  evidence: RetroEvidence,
 ): RetroFinding[] {
   const out: RetroFinding[] = [];
+  if (!isRecord(ledger)) {
+    // readJson already records a missing or unparseable file. Reaching
+    // here without one means the file parsed to a non-object — a bare
+    // array (the shape this reader once expected), a literal null, or an
+    // empty file.
+    if (!evidence.fetchFailures["findings.json"]) {
+      evidence.fetchFailures["findings.json"] =
+        "unexpected shape — expected { posted, rejected } arrays";
+    }
+    return out;
+  }
+  const posted = ledgerArray(ledger, "posted", evidence);
+  const rejected = ledgerArray(ledger, "rejected", evidence);
+  if (ledger.posted === undefined && ledger.rejected === undefined) {
+    evidence.fetchFailures["findings.json"] =
+      "unexpected shape — expected { posted, rejected } arrays";
+    return out;
+  }
   for (const raw of posted ?? []) {
     const f = toRetroFinding(raw);
     if (f) out.push(f);
@@ -328,7 +348,30 @@ function collectBundleFindings(
   return out;
 }
 
-function toRetroFinding(raw: unknown): RetroFinding | null {
+/**
+ * One ledger field: absent, or an array of the runtime's own Finding
+ * objects — the writer serializes them verbatim, which is the one cast at
+ * this trust boundary. Anything else is recorded and treated as absent, so
+ * a malformed half cannot erase the good one. Typing the elements as
+ * Finding is what puts the reader's key usage under the compiler: an
+ * invented or renamed key in toRetroFinding is a tsc error, not a silently
+ * absent field (BOOP-429 review round 2, O1).
+ */
+function ledgerArray(
+  ledger: Record<string, unknown>,
+  field: "posted" | "rejected",
+  evidence: RetroEvidence,
+): Finding[] | undefined {
+  const value = ledger[field];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    evidence.fetchFailures[`findings.json:${field}`] = "not an array";
+    return undefined;
+  }
+  return value as Finding[];
+}
+
+function toRetroFinding(raw: Finding): RetroFinding | null {
   if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id) return null;
   return {
     id: raw.id,

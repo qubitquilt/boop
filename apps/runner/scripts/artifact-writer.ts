@@ -219,12 +219,19 @@ export async function writeArtifact(
   walkthroughCoverageGaps: string[],
   // BOOP-97: reject_stage and validatorReason travel with each finding —
   // both were once dropped by a hand-copied projection declared here,
-  // which is exactly the drift BOOP-429 closed. The parameters below are
-  // the runtime Finding type itself, not a redeclared shape (BOOP-429
-  // review F1): findings.json serializes these objects verbatim, so a
-  // hand-copied projection could only ever under-declare the fields that
-  // ride along anyway. scripts/ sits outside tsc (tsconfig excludes it),
-  // so artifact-writer.test.ts pins this annotation.
+  // which is exactly the drift BOOP-429 closed. The two finding parameters
+  // below are the runtime Finding type itself, not a redeclared shape
+  // (BOOP-429 review round 1, F1): findings.json serializes these objects
+  // verbatim, so a hand-copied projection could only ever under-declare
+  // the fields that ride along anyway. scripts/ sits outside tsc (tsconfig
+  // excludes it), so artifact-writer.test.ts pins this annotation.
+  //
+  // priorFindingsSummary below is deliberately still a hand-copied shape:
+  // it merges the runtime PriorFindingSummary with a projection of the
+  // runtime prior findings, and serializing those verbatim would widen the
+  // persisted prior-findings.json beyond what any consumer reads — against
+  // BOOP-74's artifact diet and without a ticket asking for it (BOOP-429
+  // review round 2, O2).
   findingsPosted: Finding[],
   findingsRejected: Finding[],
   priorFindingsSummary:
