@@ -126,6 +126,11 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 // the runner acquires it (BOOP-16) before reading the
 // working tree and releases it after.
 //
+// tenantLabel is the sanitized `boop.qubit/tenant` value,
+// derived once by the caller (OnboardTenantRepo) and
+// passed in — matching the PVC builder's contract, so the
+// two resources can never disagree (2026-10-23 review, F3).
+//
 // We initialise holderIdentity to an empty string and
 // acquireTime / renewTime to nil — the Lease object
 // exists for the runner's mutual-exclusion, not as a
@@ -385,7 +390,6 @@ func createInitJobForTenantRepo(
 	return nil
 }
 
-
 // OnboardTenantRepo provisions the cluster-side
 // resources for a tenant-repo: PVC + Lease + init Job,
 // then writes the tenant_repos row with the assigned
@@ -421,10 +425,16 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		return store.TenantRepo{}, err
 	}
 
-	if err := createPVCForTenantRepo(ctx, h.kube, names, sanitizeLabelValue(tenantID), tenant.StorageQuotaGB); err != nil {
+	// One derivation for the tenant label (2026-10-23 review, F3;
+	// re-review #2, O1): every resource below carries the same
+	// sanitized value, computed once here — the PVC, Lease, and
+	// init Job builders receive it, none re-derive it.
+	tenantLabel := sanitizeLabelValue(tenantID)
+
+	if err := createPVCForTenantRepo(ctx, h.kube, names, tenantLabel, tenant.StorageQuotaGB); err != nil {
 		return store.TenantRepo{}, err
 	}
-	if err := createLeaseForTenantRepo(ctx, h.kube, names, sanitizeLabelValue(tenantID)); err != nil {
+	if err := createLeaseForTenantRepo(ctx, h.kube, names, tenantLabel); err != nil {
 		return store.TenantRepo{}, err
 	}
 
@@ -674,5 +684,3 @@ func (h *Handler) InternalOnboardingComplete(w http.ResponseWriter, r *http.Requ
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
-
-
