@@ -709,6 +709,10 @@ func TestSubmitJob_RateLimitedAcksNameTheCause(t *testing.T) {
 // not exist.
 func TestRateLimitedDetail_KeysOnReason(t *testing.T) {
 	reset := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	// A budget doc whose period_start is an RFC3339 timestamp resets
+	// mid-day (windowStart.AddDate(0, 1, 0)), not at midnight — the
+	// clock must render untruncated (review of a0ec383, F1).
+	midDay := time.Date(2026, 11, 1, 13, 45, 0, 0, time.UTC)
 	cases := []struct {
 		name    string
 		reason  string
@@ -719,9 +723,11 @@ func TestRateLimitedDetail_KeysOnReason(t *testing.T) {
 		{"paused ignores a reset", "tenant_paused", reset, "rate_limited; the tenant is paused — an operator must resume it"},
 		{"unverified, no reset", "pause_unverified", time.Time{}, "rate_limited; the pause check could not be verified (store unavailable)"},
 		{"unverified ignores a reset", "pause_unverified", reset, "rate_limited; the pause check could not be verified (store unavailable)"},
-		{"budget, reset", "monthly_budget", reset, "rate_limited; resets at 00:00 UTC"},
+		{"budget, midnight reset", "monthly_budget", reset, "rate_limited; resets at 00:00 UTC"},
+		{"budget, mid-day period reset", "monthly_budget", midDay, "rate_limited; resets at 13:45 UTC"},
 		{"unknown, no reset", "something_new", time.Time{}, "rate_limited"},
-		{"unknown, reset", "something_new", reset, "rate_limited; resets at 00:00 UTC"},
+		{"unknown, midnight reset", "something_new", reset, "rate_limited; resets at 00:00 UTC"},
+		{"unknown, mid-day reset", "something_new", midDay, "rate_limited; resets at 13:45 UTC"},
 	}
 	for _, c := range cases {
 		if got := rateLimitedDetail(c.reason, c.resetAt); got != c.want {
