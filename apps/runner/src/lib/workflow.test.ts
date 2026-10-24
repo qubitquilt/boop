@@ -323,6 +323,45 @@ test("the risk-areas stage reads the scope's range, not a range of its own (BOOP
   assert.equal(listReads.length, 1, "the file list is read once, by the scope");
 });
 
+test("the risk-areas stage resolves the repo directory through the shared lookup", async () => {
+  // Re-review #2 (O2 → F3): the stage read deps.paths?.repoDir
+  // directly, so a hand-built context carrying only ctx.repoDir
+  // silently produced no overlap. Routing it through repoDirFor
+  // makes the fallback real; this test is what catches the revert —
+  // with only ctx.repoDir set, the changed-line read must still run.
+  const calls: string[][] = [];
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([
+        { path: "src/a.ts", line_start: 1, line_end: 5, tenant_id: "t", owner: "o", repo: "r" },
+      ]),
+      json: async () => [],
+    }),
+  });
+  delete (deps as { paths?: unknown }).paths;
+  const ctx: any = {
+    ...fakeCtx,
+    paths: undefined,
+    repoDir: "/from/ctx",
+    featureFlags: { risk_areas: true },
+    dashboardUrl: "https://dashboard.example",
+    dashboardToken: "token",
+    reviewNumber: 2,
+    previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    checkpointAllowsNarrowing: true,
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "risk-areas")!;
+  await stage.run(ctx, deps as never, {} as never, {});
+  const diff = calls.find((c) => c.includes("--unified=0"));
+  assert.ok(diff, "the changed-line read must run through the ctx.repoDir fallback");
+});
+
 test("the scope sub-stage re-measures the diff shape over the scope's range (BOOP-358)", async () => {
   // The fetch stage measures the PR's full range, before the
   // checkpoint gate can narrow a re-review to the delta. When the
