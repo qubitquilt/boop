@@ -535,9 +535,10 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "code-graph",
     statusStage: null,
     description:
-      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Gated on the `code_graph` feature flag AND a present index; flag-off runs are silent and a missing index logs its skip. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
-    input: "ctx.featureFlags, deps.paths.repoDir | ctx.paths.repoDir | ctx.repoDir, ctx.scope, deps.execFile, deps.fs",
-    output: "state.codeGraphBriefing; ctx.codeGraphBlock",
+      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Decides in `run`, never in the gate — a gate failure marks the whole run parseFailed, so the `code_graph` flag and a present index are both checked in the run body: flag-off runs are silent and a missing index logs its skip. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
+    input: "ctx.featureFlags, repoDirFor(ctx, deps), ctx.scope, deps.execFile, deps.fs",
+    output:
+      "state.codeGraphBriefing; ctx.codeGraphBlock; ctx.coChangeBlock; state.affectedTests; state.codeGraphStats",
     idempotent: true,
     retryable: false,
     failureMode: "forward",
@@ -2640,13 +2641,38 @@ async function selectGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
   return { ok: true };
 }
 
+/**
+ * repoDirFor is the one repoDir lookup for the sub-stages.
+ *
+ * Precedence, documented once because four stages used to carry four
+ * hand-rolled copies of this chain that could (and did) drift:
+ *
+ *   1. `deps.paths.repoDir` — the wiring the orchestrator built for
+ *      the stage; production derives it from `ctx.repoDir`
+ *      (apps/runner/src/index.ts, BOOP-396).
+ *   2. `ctx.paths.repoDir` — the pre-BOOP-396 context shape. Dead in
+ *      production (loadConfig no longer builds `ctx.paths`); kept so
+ *      run state or a hand-built context from before the change
+ *      still resolves.
+ *   3. `ctx.repoDir` — what production `loadConfig` sets, the last
+ *      resort for hand-built contexts.
+ *
+ * What a stage does when this returns undefined is the stage's own
+ * policy: some degrade with a reason, some skip visibly, one used to
+ * skip silently (fixed 2026-10-23 — the code-graph stage now logs
+ * its skip like the no-index one does).
+ */
+function repoDirFor(ctx: Ctx, deps: Deps): string | undefined {
+  return deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+}
+
 async function selectSubStage(
   ctx: Ctx,
   deps: Deps,
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
     state.selectionDegradedReason = "no repo directory was available to diff";
     return;
@@ -2724,7 +2750,7 @@ async function ciArtifactSubStage(
 ): Promise<void> {
   const configured = ctx.ciArtifactPath;
   if (!configured) return;
-  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir || !deps.fs) {
     state.ciArtifactUnavailableReason =
       "configured CI artifact could not be read: no repo directory or filesystem is available";
@@ -2790,7 +2816,7 @@ async function repoContextSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir || !deps.fs || !deps.execFile) return;
   try {
     state.repoContext = await loadRepoContext(
@@ -3122,8 +3148,12 @@ async function codeGraphGate(): Promise<GateResult> {
 }
 
 async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
-  const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
+  const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
+    // 2026-10-23 review (F2): this was the stage's last quiet exit.
+    // Say why, the way the no-index skip below does — a skipped
+    // structural context must not read as a clean one.
+    deps.log("code-graph", "no repo directory; skipping graph queries", {});
     return;
   }
   // BOOP-358: the stage reads the review scope, resolved through the

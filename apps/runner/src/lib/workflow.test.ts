@@ -1047,7 +1047,7 @@ async function runCodeGraph(
   return { ctx, state, deps };
 }
 
-function productionCodeGraphCtx(): Ctx {
+function productionRunnerCtx(): Ctx {
   const ctx: Ctx = loadConfig({
     PR_OWNER: "qubitquilt",
     PR_REPO: "boop",
@@ -1653,7 +1653,7 @@ test("code-graph runs with a production-shaped config (BOOP-396)", async () => {
       },
     },
   });
-  const ctx = productionCodeGraphCtx();
+  const ctx = productionRunnerCtx();
   const state = {};
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
 
@@ -1682,7 +1682,7 @@ test("code-graph no-ops silently when ctx has no flags at all", async () => {
 
 test("code-graph logs its no-index skip with a production-shaped config (BOOP-396)", async () => {
   const deps = codeGraphDeps({ present: false });
-  const ctx = productionCodeGraphCtx();
+  const ctx = productionRunnerCtx();
   const state = {};
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
 
@@ -1697,7 +1697,50 @@ test("code-graph logs its no-index skip with a production-shaped config (BOOP-39
   assert.equal(skip.extra.dir, "/work/repo");
 });
 
-test("code-graph no-ops when there is no range to read", async () => {
+// 2026-10-23 review (O1): the lookup's precedence was untested, and
+// the recording deps set deps.paths to the same "/work/repo" the
+// production context carries — so the production-shaped tests could
+// not tell which arm resolved. The no-index skip log names the
+// resolved directory, which makes it the observation point for both
+// arms: deps.paths wins, and ctx.repoDir is the last resort.
+test("the code-graph repoDir lookup prefers deps.paths, then ctx.repoDir", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph")!;
+
+  // deps.paths wins even when the context carries a different directory.
+  const depsA = codeGraphDeps({ present: false });
+  depsA.paths = { repoDir: "/from/deps", configSrc: "", netrc: "", gitconfig: "" };
+  const stateA = {};
+  await stage.run(
+    { ...fakeCtx, paths: { repoDir: "/from/ctx-paths" }, repoDir: "/from/ctx", featureFlags: { code_graph: true } } as Ctx,
+    depsA,
+    {},
+    stateA,
+  );
+  const skipA = depsA.calls.log.find(
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+  );
+  assert.ok(skipA, "the no-index skip must fire so the resolved directory is observable");
+  assert.equal(skipA.extra.dir, "/from/deps");
+
+  // No deps.paths → ctx.repoDir is the last resort (a hand-built
+  // context without the orchestrator's wiring).
+  const depsB = codeGraphDeps({ present: false }) as typeof depsA;
+  delete (depsB as { paths?: unknown }).paths;
+  const stateB = {};
+  await stage.run(
+    { ...fakeCtx, paths: undefined, repoDir: "/from/ctx", featureFlags: { code_graph: true } } as Ctx,
+    depsB,
+    {},
+    stateB,
+  );
+  const skipB = depsB.calls.log.find(
+    (line) => line.stage === "code-graph" && line.msg === "no index; skipping graph queries",
+  );
+  assert.ok(skipB, "the no-index skip must fire so the resolved directory is observable");
+  assert.equal(skipB.extra.dir, "/from/ctx");
+});
+
+test("code-graph no-ops when neither the scope nor the coordinates yield a range", async () => {
   // BOOP-358: the range comes from the review scope, and from the
   // coordinates when there is no scope. With neither there is nothing
   // to read, and the stage no-ops.
