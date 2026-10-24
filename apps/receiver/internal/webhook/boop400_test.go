@@ -155,10 +155,15 @@ func TestBOOP400_ByteRoute404Warns(t *testing.T) {
 		logBuf.Reset()
 		getNotFound(t, "/api/admin/runs/boop-acme-diff-fffffff/logs/raw")
 		assertWarning(t, "boop-acme-diff-fffffff", "admin run logs raw row missing", 0, "")
-		// The presign route stays silent for the same state.
+		// The presign route stays silent for the same state: same
+		// 404, no warn — the byte route carries the log line.
+		logBuf.Reset()
 		code, _ := tenantAPIGet(t, srv, pa, "/api/admin/runs/boop-acme-diff-fffffff/logs")
 		if code != http.StatusNotFound {
 			t.Errorf("presign status = %d, want 404", code)
+		}
+		if logBuf.Len() != 0 {
+			t.Errorf("presign route logged %q, want silence", logBuf.String())
 		}
 	})
 }
