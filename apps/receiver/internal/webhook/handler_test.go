@@ -453,6 +453,9 @@ func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
 	if res.Outcome != outcomeRateLimited || res.ResetReason != "tenant_paused" {
 		t.Fatalf("paused outcome = %v, reason = %q; want rate limited tenant_paused", res.Outcome, res.ResetReason)
 	}
+	if !res.ResetAt.IsZero() {
+		t.Fatalf("paused ResetAt = %v, want zero — time does not fix a paused tenant, an operator resumes it (O2)", res.ResetAt)
+	}
 }
 
 // 2026-10-23 review (F1) asked for the pause-lookup contract to be
@@ -471,40 +474,93 @@ func TestSubmitJobCore_DailyCapRemovedAndPausedTenantRefused(t *testing.T) {
 //
 // DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
 // the store suite.
-func TestTenantPaused_FailsClosedOnStoreError(t *testing.T) {
+func TestTenantPauseState_Contract(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	seedTenant(t, st, "acme")
 	h := newSubmitCoreTestHandler(st, fake.NewSimpleClientset())
 
-	if h.tenantPaused(ctx, "acme") {
-		t.Fatalf("healthy store, unpaused tenant: tenantPaused = true, want false")
+	if got := h.tenantPauseState(ctx, "acme"); got != pauseClear {
+		t.Fatalf("healthy store, unpaused tenant: state = %v, want pauseClear", got)
 	}
 	if err := st.PauseTenant(ctx, "acme", true); err != nil {
 		t.Fatalf("pause tenant: %v", err)
 	}
-	if !h.tenantPaused(ctx, "acme") {
-		t.Fatalf("healthy store, paused tenant: tenantPaused = false, want true")
+	if got := h.tenantPauseState(ctx, "acme"); got != pauseSet {
+		t.Fatalf("healthy store, paused tenant: state = %v, want pauseSet", got)
 	}
 
 	// Break the store: a closed DB makes GetTenant return a real
 	// store error (not ErrUnknownTenant) — the outage shape. The
-	// gate must refuse.
+	// gate must refuse, and refuse as UNVERIFIED, not as paused
+	// (re-review #3, F1: nobody set a pause).
 	if err := st.DB().Close(); err != nil {
 		t.Fatalf("close store db: %v", err)
 	}
-	if !h.tenantPaused(ctx, "acme") {
-		t.Fatalf("store error: tenantPaused = false, want fail-closed true")
+	if got := h.tenantPauseState(ctx, "acme"); got != pauseUnknown {
+		t.Fatalf("store error: state = %v, want fail-closed pauseUnknown", got)
 	}
 
-	// The outage refusal rides the tenant_paused path: outcome
-	// rate_limited, no reset time (an outage is not a reset).
+	// Re-review #3 (B1): the empty tenant id is the same outage one
+	// step earlier — resolveTenantForJob's fail-open lands ("", "",
+	// nil) here and the verified-tenant reconciliation fails the
+	// same way — so the empty id must not bypass the gate. With a
+	// store present it refuses; it is not the legacy shape.
+	if got := h.tenantPauseState(ctx, ""); got != pauseUnknown {
+		t.Fatalf("empty tenant id with a store: state = %v, want pauseUnknown (outage fingerprint)", got)
+	}
+
 	// Reopen a fresh schema-level store for the unknown-tenant arm:
 	// a definitively missing row is not an outage.
 	st2 := openTestStore(t)
 	h2 := newSubmitCoreTestHandler(st2, fake.NewSimpleClientset())
-	if h2.tenantPaused(ctx, "ghost-tenant") {
-		t.Fatalf("unknown tenant: tenantPaused = true, want false (not an outage)")
+	if got := h2.tenantPauseState(ctx, "ghost-tenant"); got != pauseClear {
+		t.Fatalf("unknown tenant: state = %v, want pauseClear (not an outage)", got)
+	}
+
+	// The legacy arm: no data layer, no pause control to enforce.
+	if got := newSubmitCoreTestHandler(nil, fake.NewSimpleClientset()).tenantPauseState(ctx, "acme"); got != pauseClear {
+		t.Fatalf("nil store: state = %v, want pauseClear (legacy mode)", got)
+	}
+}
+
+// Re-review #3 (B1, F3): the outage refusal must be observable at
+// the submit boundary, not just in the gate's return value. A
+// closed store defeats tenant resolution (resolveTenantForJob's
+// fail-open) and the verified-tenant reconciliation in the same
+// request, so the gate is reached with an empty tenant id — the
+// shape that used to bypass it. The submission must come back
+// rate-limited with the pause_unverified reason, no reset time
+// (an outage is not a reset), and no K8s Job: nothing did work.
+//
+// DB-backed: needs BOOP_TEST_DATABASE_URL, like the rest of
+// the store suite.
+func TestSubmitJobCore_StoreOutageFailsClosedAtPauseGate(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenant(t, st, "acme")
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	if err := st.DB().Close(); err != nil {
+		t.Fatalf("close store db: %v", err)
+	}
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery: "delivery-outage", owner: "qubitquilt", repo: "boop", number: 515,
+		headSHA: "ddddddd", baseRef: "main", reason: "pull_request.opened",
+		installationID: 999, reviewNumber: 1, verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submit during outage: %v", err)
+	}
+	if res.Outcome != outcomeRateLimited || res.ResetReason != "pause_unverified" {
+		t.Fatalf("outage outcome = %v, reason = %q; want rate limited pause_unverified", res.Outcome, res.ResetReason)
+	}
+	if !res.ResetAt.IsZero() {
+		t.Fatalf("outage ResetAt = %v, want zero (an outage is not a reset)", res.ResetAt)
+	}
+	if jobs, _ := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{}); len(jobs.Items) != 0 {
+		t.Fatalf("outage created %d Jobs, want none — the gate must refuse before any work", len(jobs.Items))
 	}
 }
 

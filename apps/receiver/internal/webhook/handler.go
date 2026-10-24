@@ -1680,13 +1680,20 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 		writeAck(w, "duplicate", res.JobName, args.delivery)
 		return false, nil
 	case outcomeRateLimited:
-		// A zero ResetAt (tenant_paused) promises no reset time:
-		// time does not fix a paused tenant — an operator resumes
-		// it (2026-10-23 review, O2). The other rate-limit reasons
-		// (the monthly budget period) carry a real reset.
+		// A zero ResetAt promises no reset time: time does not
+		// fix the cause. tenant_paused means an operator resumes
+		// it (2026-10-23 review, O2); pause_unverified means the
+		// gate could not verify the pause state — a store outage,
+		// which recovery ends, not a pause (re-review #3, F1).
+		// The other rate-limit reasons (the monthly budget
+		// period) carry a real reset.
 		detail := fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04"))
 		if res.ResetAt.IsZero() {
-			detail = "rate_limited; the tenant is paused — an operator must resume it"
+			if res.ResetReason == "pause_unverified" {
+				detail = "rate_limited; the pause check could not be verified (store unavailable)"
+			} else {
+				detail = "rate_limited; the tenant is paused — an operator must resume it"
+			}
 			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason)
 		} else {
 			h.logger.Info("submit rate limited", "delivery", args.delivery, "reason", res.ResetReason, "reset_at", res.ResetAt.Format(time.RFC3339))
@@ -1864,10 +1871,25 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// independent operator control. No ResetAt: time does not
 	// fix a paused tenant — an operator resumes it — so the ack
 	// promises no reset (2026-10-23 review, O2).
-	if h.tenantPaused(ctx, tenantID) {
+	//
+	// Re-review #3 (B1, F1): the gate also refuses when it
+	// cannot verify the state (a store outage, or the empty
+	// tenant id that outage leaves after resolution and the
+	// reconciliation lookup both fail) — but it does not call
+	// that a pause. pauseUnknown carries its own reset reason
+	// and the ack detail names the outage, so an operator
+	// reading the ack is never told a pause nobody set.
+	pause := h.tenantPauseState(ctx, tenantID)
+	if pause != pauseClear {
 		res.Outcome = outcomeRateLimited
-		res.ResetReason = "tenant_paused"
-		h.logger.Info("tenant paused", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID)
+		if pause == pauseSet {
+			res.ResetReason = "tenant_paused"
+			h.logger.Info("tenant paused", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID)
+		} else {
+			res.ResetReason = "pause_unverified"
+			h.logger.Warn("tenant pause unverified; failing closed",
+				"delivery", args.delivery, "installation", args.installationID, "tenant", tenantID)
+		}
 		return res, nil
 	}
 
@@ -2684,9 +2706,10 @@ func isReviewableAction(a string) bool {
 // attacker-influenced. The check is intentionally cheap —
 // two single-row SELECTs — and runs before any K8s or
 // GitHub work so a paused install costs only an SQLite
-// read per webhook. An error from the store is treated as
-// "not paused" (fail-open) so a transient DB hiccup
-// doesn't mute every install.
+// read per webhook. The tenant pause lookup fails CLOSED
+// (re-review #3, F2 — the same contract as the submit-time
+// gate); the install mute stays best-effort, and a delivery
+// it waves through during an outage is refused downstream.
 //
 // BOOP-43 splits the two answers: pauseReason distinguishes
 // the tenant-pause (the admin surface's mute, acked with the
@@ -2706,11 +2729,23 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 //     submitJob path's tenant_paused reset reason: the exit
 //     criterion's "receiver starts rejecting webhooks with
 //     rate_limited" reads the same on both paths.
+//   - "pause_unverified" — the tenant pause lookup could not
+//     run (a store outage). Re-review #3 (F2): the entry gate
+//     shares the submit-time gate's fail-closed contract — an
+//     operator control the lookup cannot verify refuses the
+//     delivery rather than wave it through — and carries its
+//     own reason so the ack names the outage, not a pause.
 //   - "install_paused" — the dashboard's per-installation
 //     mute (QUB-108). Acked as plain "ignored".
 //   - "" — nothing is muted.
 //
-// Fail-open on store errors, same as isPaused.
+// The install mute keeps its best-effort contract: its ack
+// class is "ignored", not a rate limit, and a delivery it
+// waves through during an outage is still refused by the
+// fail-closed tenant gate downstream (or, for a legacy
+// delivery with no verified tenant, by the submit-time
+// gate's unverified arm) — so the weak link cannot let work
+// proceed.
 func (h *Handler) pausedReason(ctx context.Context, delivery string, installationID int64, verifiedTenantID string) (string, bool) {
 	if h.store == nil {
 		return "", false
@@ -2726,7 +2761,8 @@ func (h *Handler) pausedReason(ctx context.Context, delivery string, installatio
 	if verifiedTenantID != "" {
 		tenant, terr := h.store.GetTenant(ctx, verifiedTenantID)
 		if terr != nil && !errors.Is(terr, store.ErrUnknownTenant) {
-			h.logger.Warn("tenant pause check", "delivery", delivery, "tenant", verifiedTenantID, "err", terr)
+			h.logger.Warn("tenant pause check unverified; failing closed", "delivery", delivery, "tenant", verifiedTenantID, "err", terr)
+			return "pause_unverified", true
 		}
 		if terr == nil && (tenant.Paused || tenant.OffboardedAt != nil) {
 			h.logger.Info("tenant paused, dropping webhook", "delivery", delivery, "tenant", verifiedTenantID)
@@ -2738,14 +2774,19 @@ func (h *Handler) pausedReason(ctx context.Context, delivery string, installatio
 
 // writePausedAck answers a muted delivery. Tenant pauses get
 // the rate_limited class (status "tenant_paused", detail
-// naming the mute); installation mutes keep the historic
+// naming the mute); an unverified pause check gets the same
+// class with a detail naming the outage, not a pause
+// (re-review #3, F1); installation mutes keep the historic
 // "ignored / installation paused" shape (QUB-108).
 func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string) {
-	if reason == "tenant_paused" {
+	switch reason {
+	case "tenant_paused":
 		writeAck(w, "tenant_paused", "rate_limited; tenant paused by a platform admin", delivery)
-		return
+	case "pause_unverified":
+		writeAck(w, "pause_unverified", "rate_limited; the pause check could not be verified (store unavailable)", delivery)
+	default:
+		writeAck(w, "ignored", "installation paused", delivery)
 	}
-	writeAck(w, "ignored", "installation paused", delivery)
 }
 
 // resolveTenantPVCLease looks up the per-tenant-repo
@@ -2948,6 +2989,11 @@ func (h *Handler) publicPRURL(tenantID, owner, repo string, number int) string {
 //     Operators spot a sustained backend failure from the
 //     receiver logs and recover via the existing tenant
 //     seeding runbook (see seedHomelabTenant in main.go).
+//     The empty id does not reach work unattributed: the
+//     operator pause gate reads it as the outage's
+//     fingerprint and refuses (tenantPauseState, re-review #3
+//     B1), so the fail-open here only shapes the return
+//     value, not the outcome.
 //
 // A nil store (data layer disabled) returns ("", "", nil): the
 // legacy pre-BOOP-10 behaviour, unchanged.
@@ -2997,31 +3043,81 @@ func (h *Handler) reviewMaxDepthForTenant(ctx context.Context, tenantID string) 
 	return reviewMaxDepthForPlan(tenant.Plan)
 }
 
-// tenantPaused reports whether the operator has paused the tenant.
+// pauseState is what the operator pause gate learned about the
+// tenant. Three answers, because the gate now refuses on two
+// different grounds and the ack must not conflate them
+// (re-review #3, F1):
+//
+//   - pauseClear — the tenant exists and is not paused. Submit.
+//   - pauseSet — an operator paused the tenant. Refuse on the
+//     tenant_paused path; no reset time, an operator resumes it.
+//   - pauseUnknown — the lookup could not run (a store outage),
+//     or no tenant could be resolved at all. Refuse fail-closed:
+//     the pause is an operator control, so a gate that cannot
+//     verify the stop must not wave the delivery through. The
+//     refusal carries its own reset reason (pause_unverified)
+//     so nobody is told a pause nobody set.
+type pauseState int
+
+const (
+	pauseClear pauseState = iota
+	pauseSet
+	pauseUnknown
+)
+
+// tenantPauseState resolves the operator pause state for the
+// tenant the submission is attributed to.
 //
 // Store failures FAIL CLOSED (re-review #2, B1): the pause is an
 // operator control, not a best-effort cost gate, so a lookup that
 // cannot confirm the tenant is unpaused refuses the submission — a
 // transient DB outage must not silently lift an operator's stop.
-// ErrUnknownTenant is not an outage: the row is definitively
-// absent, so the tenant cannot be paused and the submission
-// proceeds (the later policy gates stay fail-open). During an
-// outage the ack reads tenant_paused with no reset time; the warn
-// log line is what tells the operator the refusal was the outage,
-// not the pause.
-func (h *Handler) tenantPaused(ctx context.Context, tenantID string) bool {
-	if h.store == nil || tenantID == "" {
-		return false
+//
+// Two shapes answer pauseUnknown rather than pauseSet, and the
+// distinction is the point (re-review #3, B1 + F1):
+//
+//   - a non-empty tenant whose GetTenant errors is an outage at
+//     the gate itself;
+//   - an EMPTY tenant id is the same outage one step earlier —
+//     resolveTenantForJob's documented fail-open lands ("", "", nil)
+//     here, and the verified-tenant reconciliation lookup fails the
+//     same way, so the empty id is the outage's fingerprint, not a
+//     legacy shape. The earlier code returned "not paused" for it,
+//     which let an outage bypass the gate entirely.
+//
+// The arms that stay pauseClear:
+//
+//   - a nil store is the legacy pre-BOOP-10 mode: no data layer,
+//     no pause control to enforce (unchanged);
+//   - ErrUnknownTenant is not an outage — the store answered and
+//     the row is definitively absent, so there is nothing to
+//     honor or refute (the store maps only sql.ErrNoRows to the
+//     sentinel; closed DBs and scan errors hit the arm above).
+//
+// The cost/policy gates (allowed_repos, monthly budget) keep their
+// fail-open contracts: they are best-effort controls. This one is
+// not. During an outage the ack reads pause_unverified with no
+// reset time; the Warn log line is what tells the operator the
+// refusal was the outage, not the pause.
+func (h *Handler) tenantPauseState(ctx context.Context, tenantID string) pauseState {
+	if h.store == nil {
+		return pauseClear
+	}
+	if tenantID == "" {
+		return pauseUnknown
 	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenant) {
-			return false
+			return pauseClear
 		}
-		h.logger.Warn("tenant lookup for pause check failed; failing closed", "tenant", tenantID, "err", err)
-		return true
+		h.logger.Warn("tenant pause lookup failed; failing closed", "tenant", tenantID, "err", err)
+		return pauseUnknown
 	}
-	return tenant.Paused
+	if tenant.Paused {
+		return pauseSet
+	}
+	return pauseClear
 }
 
 // nextUTCMonthStart returns 00:00:00 UTC on the first day of
