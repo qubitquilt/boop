@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -82,13 +81,17 @@ func storageQuotaGi(storageQuotaGB int) resource.Quantity {
 // Lease serialization (BOOP-16) because the LFS cache
 // lives alongside the working tree and the controller
 // may schedule review Jobs on different nodes.
+// tenantLabel is the sanitized `boop.qubit/tenant` value
+// the init Job carries (2026-10-23 review, F3: deriving the
+// label by splitting the PVC name truncated hyphenated
+// tenants, so the PVC and the Job disagreed).
 //
 // Already-exists is treated as success so a re-onboard
 // (operator deletes the tenant_repo row, recreates it,
 // runs OnboardTenantRepo again) does not fail on the
 // PVC's lifetime. The Lease and init Job follow the same
 // pattern.
-func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, storageQuotaGB int) error {
+func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, tenantLabel string, storageQuotaGB int) error {
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.PVCName,
@@ -96,7 +99,7 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 			Labels: map[string]string{
 				"app":               "boop",
 				"boop.qubit/role":   "tenant-repo-pvc",
-				"boop.qubit/tenant": extractTenantLabel(names.PVCName),
+				"boop.qubit/tenant": tenantLabel,
 			},
 		},
 		Spec: corev1.PersistentVolumeClaimSpec{
@@ -132,7 +135,7 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 // last holder release?" can read the Lease's
 // Transitions field (Kubernetes populates it on every
 // acquire / release).
-func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames) error {
+func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, tenantLabel string) error {
 	lease := &coordinationv1.Lease{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.LeaseName,
@@ -140,7 +143,7 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 			Labels: map[string]string{
 				"app":               "boop",
 				"boop.qubit/role":   "tenant-repo-lock",
-				"boop.qubit/tenant": extractTenantLabel(names.PVCName),
+				"boop.qubit/tenant": tenantLabel,
 			},
 		},
 	}
@@ -382,43 +385,6 @@ func createInitJobForTenantRepo(
 	return nil
 }
 
-// extractTenantLabel derives the tenant slug from a PVC
-// or Lease name. The receiver uses the segment between
-// the "boop-" prefix and the next "-" as the tenant id;
-// the K8s label is just for `kubectl get pvc -l
-// boop.qubit/tenant=acme` filters.
-//
-// The receiver is the only writer; the label is metadata
-// for operators, not a security boundary. The init Job
-// name (boop-init-<tenant>-<owner>-<name>) is a special
-// case — its first segment after "boop-" is "init", not
-// the tenant. We strip "boop-init-" first and then
-// split on the next "-".
-func extractTenantLabel(name string) string {
-	const (
-		pvcPrefix  = "boop-"
-		initPrefix = "boop-init-"
-	)
-	if strings.HasPrefix(name, initPrefix) {
-		rest := name[len(initPrefix):]
-		for i := 0; i < len(rest); i++ {
-			if rest[i] == '-' {
-				return rest[:i]
-			}
-		}
-		return rest
-	}
-	if !strings.HasPrefix(name, pvcPrefix) {
-		return ""
-	}
-	rest := name[len(pvcPrefix):]
-	for i := 0; i < len(rest); i++ {
-		if rest[i] == '-' {
-			return rest[:i]
-		}
-	}
-	return rest
-}
 
 // OnboardTenantRepo provisions the cluster-side
 // resources for a tenant-repo: PVC + Lease + init Job,
@@ -455,10 +421,10 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		return store.TenantRepo{}, err
 	}
 
-	if err := createPVCForTenantRepo(ctx, h.kube, names, tenant.StorageQuotaGB); err != nil {
+	if err := createPVCForTenantRepo(ctx, h.kube, names, sanitizeLabelValue(tenantID), tenant.StorageQuotaGB); err != nil {
 		return store.TenantRepo{}, err
 	}
-	if err := createLeaseForTenantRepo(ctx, h.kube, names); err != nil {
+	if err := createLeaseForTenantRepo(ctx, h.kube, names, sanitizeLabelValue(tenantID)); err != nil {
 		return store.TenantRepo{}, err
 	}
 
@@ -709,10 +675,4 @@ func (h *Handler) InternalOnboardingComplete(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Ensure writeJSON's strings-package import is not
-// flagged as unused — strings is used by
-// extractTenantLabel above. The blank import would
-// never appear, but the comment is the right place to
-// remind a future editor that the import is load-bearing
-// (rather than dropping it on a tidy pass).
-var _ = strings.HasPrefix
+

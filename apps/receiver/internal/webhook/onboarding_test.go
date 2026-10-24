@@ -111,26 +111,6 @@ func TestStorageQuotaGi(t *testing.T) {
 	}
 }
 
-// BOOP-14: extractTenantLabel derives the tenant slug
-// from a PVC or Lease name. Used for the
-// `boop.qubit/tenant=acme` filter on `kubectl get pvc -l`.
-func TestExtractTenantLabel(t *testing.T) {
-	cases := []struct {
-		in, want string
-	}{
-		{"boop-acme-alpha-boop", "acme"},
-		{"boop-acme-alpha-boop-lock", "acme"},
-		{"boop-init-acme-alpha-boop", "acme"},
-		{"not-a-boop-name", ""},
-		{"boop-", ""},
-	}
-	for _, c := range cases {
-		if got := extractTenantLabel(c.in); got != c.want {
-			t.Errorf("in=%q: got %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 // BOOP-14: OnboardTenantRepo creates PVC + Lease +
 // init Job + tenant_repos row. Re-call is idempotent
 // (already-exists is treated as success).
@@ -285,14 +265,24 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 
 // BOOP-391: the fake clientset does not validate labels, so check every
 // value on the Job and its pod template the way the API server does. Owner
-// and repo stay in separate labels so distinct coordinates cannot collide.
+// and repo stay in separate labels so distinct coordinates cannot collide —
+// a property that holds within the 63-char label cap the sanitizer enforces
+// (2026-10-23 review, O1: longer names truncate, so two repos differing
+// only past char 63 would share a label; the raw names on the annotations
+// and env vars are the disambiguators).
+//
+// The tenant here carries a slash and the repo a >63-char name, the shape
+// the reported failure reached: dropping a sanitizeLabelValue wrapper makes
+// the raw value fail the API server's own check (2026-10-23 review, F2 —
+// plain "my-org"/"boop" inputs stayed green without the wrappers).
 func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
+	longRepo := "boop-with-a-repository-name-long-enough-to-breach-the-sixty-three-char-label-cap"
 	job, err := buildInitJobForTenantRepo(
 		tenantRepoResourceNames{
-			PVCName: "boop-acme-my-org-boop",
-			InitJob: "boop-init-acme-my-org-boop",
+			PVCName: "boop-acme-team-my-org-" + longRepo,
+			InitJob: "boop-init-acme-team-my-org-" + longRepo,
 		},
-		"acme/team", "my-org", "boop", "main",
+		"acme/team", "my-org", longRepo, "main",
 		"http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		"test-token", "runner:dev", 5,
 	)
@@ -300,11 +290,12 @@ func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 		t.Fatalf("build init job: %v", err)
 	}
 
+	wantRepo := longRepo[:63]
 	if got := job.Labels["boop.qubit/owner"]; got != "my-org" {
 		t.Errorf("owner label = %q, want %q", got, "my-org")
 	}
-	if got := job.Labels["boop.qubit/repo"]; got != "boop" {
-		t.Errorf("repo label = %q, want %q", got, "boop")
+	if got := job.Labels["boop.qubit/repo"]; got != wantRepo {
+		t.Errorf("repo label = %q, want the 63-char cap %q", got, wantRepo)
 	}
 	if _, ok := job.Labels["boop.qubit/owner-repo"]; ok {
 		t.Error("joined owner-repo label is still present")
@@ -324,6 +315,45 @@ func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 			if problems := validation.IsValidLabelValue(value); len(problems) > 0 {
 				t.Errorf("%s label %q has invalid value %q: %v", target.name, key, value, problems)
 			}
+		}
+	}
+}
+
+// 2026-10-23 review (F3): the PVC and the Lease used to derive the
+// tenant label by splitting the resource name, which truncated a
+// hyphenated tenant — the PVC said acme while the init Job said
+// acme-team, so one kubectl label filter could not select both. All
+// three resources now carry the same sanitized tenant value.
+func TestOnboardTenantRepo_TenantLabelConsistentAcrossResources(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme-team")
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme-team", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-team-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pvc: %v", err)
+	}
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), "boop-acme-team-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-team-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	want := "acme-team"
+	for _, target := range []struct {
+		name   string
+		labels map[string]string
+	}{
+		{name: "pvc", labels: pvc.Labels},
+		{name: "lease", labels: lease.Labels},
+		{name: "init job", labels: job.Labels},
+		{name: "init pod template", labels: job.Spec.Template.Labels},
+	} {
+		if got := target.labels["boop.qubit/tenant"]; got != want {
+			t.Errorf("%s tenant label = %q, want %q", target.name, got, want)
 		}
 	}
 }
