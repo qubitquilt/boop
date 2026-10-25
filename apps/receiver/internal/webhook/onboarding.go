@@ -544,11 +544,18 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// keeps cloning the branch the row records — the init Job env
 	// and the default_branch column cannot disagree. A fresh
 	// onboarding with no row and no resolution falls back to main.
+	// The resolution failure already warned; these name the value
+	// the row will carry, so a fallback branch is distinguishable
+	// from a resolved one when provisioning later sticks.
 	if defaultBranch == "" {
 		if existing, err := h.store.GetTenantRepo(ctx, tenantID, owner, name); err == nil && existing.DefaultBranch != "" {
 			defaultBranch = existing.DefaultBranch
+			h.logger.Info("onboarding: default branch unresolved; keeping the row's value",
+				"tenant", tenantID, "owner", owner, "name", name, "default_branch", defaultBranch)
 		} else {
 			defaultBranch = "main"
+			h.logger.Info("onboarding: default branch unresolved; falling back to main",
+				"tenant", tenantID, "owner", owner, "name", name)
 		}
 	}
 	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
@@ -746,20 +753,36 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 // (existing row, then main) decides. Returning "main" here would
 // clobber a correct default_branch the installation path wrote —
 // the exact defect this resolves.
+//
+// Every failure return warns with the repo coordinates: a first
+// onboarding under a GitHub outage bakes the fallback into the
+// tenant_repos row, and without the log a stuck provisioning is
+// indistinguishable from a real resolution.
 func (h *Handler) resolveDefaultBranch(ctx context.Context, tenantID, owner, name string) string {
 	if h.ghClient == nil || h.store == nil {
+		// A wiring gap, not a transient outage — the routes
+		// calling this always carry both.
+		h.logger.Warn("resolve default branch: no github client or store",
+			"tenant", tenantID, "owner", owner, "name", name)
 		return ""
 	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
+		h.logger.Warn("resolve default branch: read tenant",
+			"tenant", tenantID, "owner", owner, "name", name, "err", err)
 		return ""
 	}
 	if tenant.GitHubAppID == nil || *tenant.GitHubAppID <= 0 {
+		h.logger.Warn("resolve default branch: tenant has no github installation",
+			"tenant", tenantID, "owner", owner, "name", name)
 		return ""
 	}
 	client := h.ghClient.ClientFor(*tenant.GitHubAppID)
 	branch, err := client.FetchRepoDefaultBranch(ctx, owner, name)
 	if err != nil {
+		h.logger.Warn("resolve default branch: github call failed",
+			"tenant", tenantID, "owner", owner, "name", name,
+			"installation", *tenant.GitHubAppID, "err", err)
 		return ""
 	}
 	return branch
