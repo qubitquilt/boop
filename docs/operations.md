@@ -279,9 +279,8 @@ hits its 30-minute `activeDeadlineSeconds`, which kills it.
   `OpenRouter completion failed (402): <body>`. The body
   fields (`limit_source: openrouter_credits`, the model, and
   the full upstream response) are preserved in the
-  `boop-expert-failure` artifact — artifact fields are capped
-  (error body ≤ 500 chars, walkthrough ≤ 2000 chars, raw ≤ 4000
-  chars). A job killed by `activeDeadlineSeconds` may never push
+  `boop-expert-failure` artifact — `error.body` is capped at 2,000
+  chars and `error.raw` at 4,000 chars. A job killed by `activeDeadlineSeconds` may never push
   its artifacts to storage if it dies before the push.
 
 **How to read the balance.** The `OPENROUTER_API_KEY` lives in
@@ -296,6 +295,14 @@ Authorization: Bearer <OPENROUTER_API_KEY>
 GET https://openrouter.ai/api/v1/auth/key
 Authorization: Bearer <OPENROUTER_API_KEY>
 ```
+
+**How to read the artifact.** The `boop-expert-failure` artifact
+lives at `GET /api/admin/runs/{id}/artifacts/{artifactId}/raw`.
+First find the artifact id: `GET /api/admin/runs/{id}` returns an
+`artifacts` array; look for the entry whose `kind` is
+`boop-expert-failure` and copy its integer `id`. Then
+`GET /api/admin/runs/{id}/artifacts/{artifactId}/raw` streams the
+artifact body (the same endpoint the admin console uses).
 
 **Recovery.** Recharge the account at openrouter.ai. The 30-minute
 Job deadline clears the stuck Jobs on its own; cancelling them is
@@ -318,19 +325,17 @@ Content-Type: application/json
 }
 ```
 
-The handler returns 400 if `confirm` is not `true` or `reason` is
-empty, and 409 if the prior run is not yet terminal. A Job killed by
-`activeDeadlineSeconds` reaches a terminal run row within ~30s: the
-reconciler flips the row to `failed` when it next syncs (every 30s)
-and sees the dead Job, so the rerun precondition holds once that tick
-completes.
+The full rerun contract — confirm/reason body, 400/409 responses,
+and the optional `stage`/`scope` retrigger fields — is documented in
+[receiver.md](./receiver.md).
 
 **Related tickets.** BOOP-387, BOOP-386 (faster 402 failure, separate
 decision-gated change).
 
-> **Note.** The receiver has no automated test confirming this rerun
-> contract against the running binary. Doc claims are based on code
-> inspection; a follow-up should add integration coverage (BOOP-609).
+> **Note.** The 400/409/202 wire shape is pinned at handler level in
+> `rerun_test.go`; the empty-reason 400 branch is accurate but unpinned
+> by tests. Doc claims are based on code inspection; a follow-up should
+> add integration coverage (BOOP-609).
 
 ### IngressRoute CR drift (BOOP-22)
 
