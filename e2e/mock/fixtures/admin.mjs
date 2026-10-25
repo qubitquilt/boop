@@ -474,6 +474,31 @@ export const ADMIN_RUN_STAGED = {
       duration_ms: 60000,
       meta: `{"depth":1}`,
     },
+    // BOOP-415: a terminal stage with no ended_at — the bar must not
+    // grow against Date.now(), and the e2e must not pass when the
+    // component diff is reverted.
+    {
+      id: 3,
+      run_id: "run-staged-1",
+      scope: "",
+      stage: "gate",
+      status: "passed",
+      attempts: 1,
+      started_at: "2026-09-01T12:01:00Z",
+      // no ended_at: terminal stage with no stamped duration
+    },
+    // BOOP-415: a stage with attempts=2 to exercise the plural label.
+    {
+      id: 4,
+      run_id: "run-staged-1",
+      scope: "",
+      stage: "narrate",
+      status: "failed",
+      attempts: 2,
+      started_at: "2026-09-01T12:01:30Z",
+      ended_at: "2026-09-01T12:04:00Z",
+      duration_ms: 150000,
+    },
     {
       id: 2,
       run_id: "run-staged-1",

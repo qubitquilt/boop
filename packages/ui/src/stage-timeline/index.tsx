@@ -106,8 +106,7 @@ function stageMs(stage: StageTimelineStage): number | null {
   return end - start;
 }
 
-/** The status a stage shows, derived from what the runner reported. */
-export function stageStatusLabel(stage: StageTimelineStage): string {
+export function stageStatusLabel(stage: StageTimelineStage): StageStatus {
   switch (stage.status) {
     case "passed":
       return "passed";
@@ -126,6 +125,11 @@ export function stageStatusLabel(stage: StageTimelineStage): string {
   }
 }
 
+/** True when the stage has a terminal outcome — the bar is solid, not hatched. */
+function isTerminalStage(stage: StageTimelineStage): boolean {
+  return stage.status === "passed" || stage.status === "failed";
+}
+
 /**
  * The stage's state, derived once from the end stamp and the status
  * the runner reported.
@@ -141,7 +145,7 @@ export function stageState(stage: StageTimelineStage): StageState {
   if (stage.ended_at) return "closed";
   // The runner reported a terminal outcome but nothing stamped the
   // end. The outcome is the truth, so the bar is solid.
-  if (stage.status === "passed" || stage.status === "failed") return "closed";
+  if (isTerminalStage(stage)) return "closed";
   // The runner never told us how the stage ended.
   if (stage.status === "unknown") return "unknown";
   return "open";
@@ -289,18 +293,31 @@ export function StageTimeline({
         // which for a run that is still open is now. Without this the
         // stage in flight drew a zero-width bar, which is the empty
         // column the scale was supposed to remove.
-        const stageEnd = stage.ended_at ? Date.parse(stage.ended_at) : t1;
+        //
+        // A terminal stage (passed/failed) that ended without a stamped
+        // end time has no known duration: we cannot measure it against
+        // Date.now() and produce a bar that keeps growing. It gets no
+        // bar rather than a bar that lies about its length.
+        const terminal = isTerminalStage(stage);
+        const stageEnd = stage.ended_at
+          ? Date.parse(stage.ended_at)
+          : terminal
+            ? NaN
+            : t1;
         const elapsed =
           Number.isNaN(start) || Number.isNaN(stageEnd) ? null : Math.max(0, stageEnd - start);
         const width = elapsed !== null ? elapsed / span : 0;
         // The receiver's stamped duration is the truth for a stage
         // that ended; the elapsed time is the truth for one that has
-        // not.
-        const duration = ms ?? elapsed;
+        // not. A terminal stage with no known end has no duration.
+        const duration = ms ?? (terminal ? null : elapsed);
+        // Derived state the row and the bar both read — derived once so
+        // a status-vocabulary change threads through one place.
+        const stageDerived = { terminal, stageEnd, elapsed, width, duration };
         // The tooltip reads the same state the bar does, so a closed
         // stage never says "open".
         const tooltip =
-          state === "open" ? "open" : duration !== null ? fmtDuration(duration) : status;
+          state === "open" ? "open" : stageDerived.duration !== null ? fmtDuration(stageDerived.duration) : status;
         const stageArtifacts = artifactsFor(stage, artifacts);
         const stageTelemetry = telemetryFor(stage, telemetry);
         const cost = stageTelemetry.reduce((sum, row) => sum + (row.cost_usd || 0), 0);
@@ -356,7 +373,7 @@ export function StageTimeline({
                 style={{
                   position: "absolute",
                   left: `${Math.max(0, Math.min(1, left)) * 100}%`,
-                  width: `${Math.max(0, Math.min(1, width)) * 100}%`,
+                  width: `${Math.max(0, Math.min(1, stageDerived.width)) * 100}%`,
                   height: "100%",
                   // An open stage is hatched: with a stale heartbeat
                   // that hatch is the stuck signal.
@@ -366,7 +383,7 @@ export function StageTimeline({
                       : statusColor(status),
                   // A closed bar fades with its share of the run, so
                   // the dominant stage reads at a glance.
-                  opacity: state === "open" ? 1 : 0.35 + Math.min(0.65, width),
+                  opacity: state === "open" ? 1 : 0.35 + Math.min(0.65, stageDerived.width),
                   border: state === "open" ? "1px solid var(--boop-border)" : undefined,
                 }}
               />
@@ -374,7 +391,7 @@ export function StageTimeline({
             <div style={{ fontSize: 12, textAlign: "right", color: statusColor(status) }}>
               {status}
               {typeof stage.attempts === "number" && stage.attempts > 1
-                ? ` · ${stage.attempts} tries`
+                ? ` · ${stage.attempts} attempts`
                 : ""}
             </div>
             {showArtifacts && stageArtifacts.length > 0 ? (

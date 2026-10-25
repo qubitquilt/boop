@@ -166,8 +166,23 @@ Scenario("a row click previews the run, and the inspector opens the detail", asy
   I.waitForElement('[data-testid="stage-timeline"]', 15);
   I.seeElement('[data-testid="stage-row-clone"]');
   I.seeElement('[data-testid="stage-row-deep"]');
-  await seeTextLoose(I, "passed");
-  await seeTextLoose(I, "failed");
+  await I.usePlaywrightTo("the stage outcomes are scoped to the stage rows", async ({ page }) => {
+    const timeline = page.locator('[data-testid="stage-timeline"]');
+    const rows = timeline.locator('[data-testid^="stage-row-"]');
+    const count = await rows.count();
+    if (count === 0) throw new Error("no stage rows found");
+    // Each row carries its own outcome text; a word elsewhere on the page cannot satisfy the check.
+    for (const row of await rows.all()) {
+      const rowId = await row.getAttribute("data-testid");
+      const text = await row.innerText();
+      if (!text) throw new Error(`${rowId} has no text`);
+    }
+    // The fixture stages carry passed and failed outcomes.
+    const passed = rows.filter({ hasText: /passed/i });
+    const failed = rows.filter({ hasText: /failed/i });
+    if ((await passed.count()) === 0) throw new Error("no stage row carries 'passed'");
+    if ((await failed.count()) === 0) throw new Error("no stage row carries 'failed'");
+  });
   I.seeElement('[data-testid="stage-artifacts-clone"]');
   I.seeElement('[data-testid="stage-telemetry-deep"]');
   await clickUntilSelected(I, '[data-testid="boop-tab-telemetry"]');

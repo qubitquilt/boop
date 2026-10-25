@@ -1690,7 +1690,7 @@ type TenantRun struct {
 
 // TenantRunStage One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads.
 type TenantRunStage struct {
-	// Attempts The retry budget the stage spent. Zero is a real answer — the stage did not retry — so the field is always present.
+	// Attempts The retry budget the stage spent. Zero is a real answer — the stage ran once and succeeded — so the field is always present.
 	Attempts   int        `json:"attempts"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
