@@ -24,6 +24,7 @@ export {
   STEP_CAP,
   callOpenRouter,
   extractAssistantText,
+  isPermanent402,
   parseEnvProvider,
   serializeExpertFailure,
   type SerializedExpertFailure,

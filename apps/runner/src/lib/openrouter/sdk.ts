@@ -369,7 +369,11 @@ const resolvedPromptCacheKey =
               maxElapsedTime: retryWindowMs,
             },
           },
-          retryCodes: ["402", "429", "5XX"],
+          // BOOP-386: 402 is handled specially. Permanent 402s
+          // (limit_source: openrouter_credits) must NOT retry;
+          // transient 402s (in_flight_budget_exhausted) still get
+          // a retry loop via the caller's re-invoke below.
+          retryCodes: ["429", "5XX"],
         }
       : { retries: { strategy: "none" as const } }),
   };
@@ -405,6 +409,16 @@ const resolvedPromptCacheKey =
     try {
       result = await callModelFn(request, options);
     } catch (err) {
+      // BOOP-386: permanent 402 (account out of credits) fails
+      // immediately — no retries, no placeholder walkthrough.
+      // The caller's re-invoke loop handles transient 402
+      // (in_flight_budget_exhausted) via Retry-After honouring
+      // the backoff loop. We throw the wrapped error as-is so
+      // the caller can distinguish permanent from transient via
+      // isPermanent402().
+      if (isPermanent402(err)) {
+        throw wrapSdkError(err, startedAt);
+      }
       // Exhausted retries, non-retryable status, or AbortError.
       // Wrap the SDK error so the caller sees the standard
       // "OpenRouter completion failed (<status>): <msg>" shape
@@ -676,6 +690,18 @@ const ABORT_ERROR_NAMES: ReadonlySet<string> = new Set([
   "TimeoutError",
   "RequestTimeoutError",
 ]);
+
+// BOOP-386: permanent 402 — account out of credits, never retry.
+// OpenRouter returns `{"error":{"message":"...","limit_source":"openrouter_credits"}}`
+// for this case. Transient 402 (in_flight_budget_exhausted) keeps
+// the normal retry path.
+export function isPermanent402(err: unknown): boolean {
+  if (err == null || typeof err !== "object") return false;
+  const e = err as { statusCode?: unknown; errorBody?: unknown; body?: unknown };
+  if (e.statusCode !== 402) return false;
+  const raw = String(e.errorBody ?? e.body ?? "");
+  return raw.includes("limit_source") && raw.includes("openrouter_credits");
+}
 
 export function isAbortError(err: unknown): boolean {
   return (

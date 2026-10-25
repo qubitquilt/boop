@@ -174,7 +174,7 @@ import {
   readRepoFileText,
   resolveReviewAnchors,
 } from "./line_anchor.ts";
-import { runNarrator as defaultRunNarrator } from "./openrouter.ts";
+import { isPermanent402, runNarrator as defaultRunNarrator } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
 import {
@@ -4888,6 +4888,18 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
         throw err;
       }
     } catch (err) {
+      // BOOP-386: permanent 402 (account out of credits) fails
+      // immediately — no partial-failure synthesis, no placeholder
+      // review. The run ends with a status comment that names
+      // credit exhaustion so the author knows what happened.
+      if (isPermanent402(err)) {
+        deps.errlog("narrate", "permanent 402 (credits exhausted); failing fast", {
+          error: String(err instanceof Error ? err.message : err),
+          errorName: err instanceof Error ? err.name : undefined,
+          findingCount: findings.length,
+        });
+        throw err;
+      }
       const failedExperts = state.failedExperts || [];
       deps.errlog("narrate", "narrator failed; synthesising partial-failure review", {
         error: String(err instanceof Error ? err.message : err),

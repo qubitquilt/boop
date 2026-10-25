@@ -52,7 +52,7 @@
 // through an apology would propagate the same failure
 // downstream that the no-tools path used to produce.
 
-import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
+import { buildTelemetry, isPermanent402, stripOpenRouterPrefix } from "./openrouter.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
 import { RANGE_UNAVAILABLE, establishedScopeRange } from "./diff_scope.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
@@ -215,6 +215,18 @@ export async function generateWalkthrough(
       ...(typeof walkthroughTemperature === "number" ? { temperature: walkthroughTemperature } : {}),
     });
   } catch (err) {
+    // BOOP-386: permanent 402 (account out of credits) fails
+    // immediately — no placeholder, no retries. Re-throw so
+    // the workflow catches it and the run fails visibly with a
+    // status comment that names credit exhaustion.
+    if (isPermanent402(err)) {
+      deps.log?.("walkthrough", "permanent 402 (credits exhausted); failing fast", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+      throw err;
+    }
+    // Transient failure or non-402 permanent error: fall back to
+    // the placeholder so experts read the diff directly.
     deps.log?.("walkthrough", "llm call failed; using placeholder", {
       err: String(err instanceof Error ? err.message : err),
     });

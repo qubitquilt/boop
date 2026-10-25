@@ -13,6 +13,7 @@ import {
   buildBoopPrompt,
   parseEnvProvider,
   stripOpenRouterPrefix,
+  isPermanent402,
 } from "./openrouter.ts";
 import { loadConfig } from "./config.ts";
 import { REAL_BRIEFING } from "./codegraph.test.ts";
@@ -696,17 +697,19 @@ test("callOpenRouter throws when the SDK returns a 4xx", async () => {
 // retry behavior. The runner tests that the contract is right;
 // the SDK tests the engine itself.
 
-test("callOpenRouter forwards retryCodes for 402 / 429 / 5XX (BOOP-57)", async () => {
+test("callOpenRouter forwards retryCodes for 429 / 5XX (BOOP-57, BOOP-386)", async () => {
   // The 2026-08-29 boop-214 cascade produced 402
-  // in_flight_budget_exhausted; 429 is the standard
-  // Too-Many-Requests; 5XX is the SDK default. We want all
-  // three on the wire so the SDK retries the whole family.
+  // in_flight_budget_exhausted (transient); 429 is the standard
+  // Too-Many-Requests; 5XX is the SDK default. 402 is excluded
+  // from retryCodes because permanent 402 (limit_source:
+  // openrouter_credits) must fail fast — the caller handles
+  // that distinction via isPermanent402() in the catch block.
   const { fn: callModel, sent } = makeFakeCallModel({
     response: makeAssistantResponse(),
   });
   await callOpenRouter("p", { ...baseDeps(), callModel });
   const opts = sent.calls[0].options;
-  assert.deepEqual(opts.retryCodes, ["402", "429", "5XX"]);
+  assert.deepEqual(opts.retryCodes, ["429", "5XX"]);
 });
 
 test("callOpenRouter forwards bounded RetryConfig on RequestOptions (BOOP-57)", async () => {
@@ -795,6 +798,61 @@ test("callOpenRouter wraps non-retryable errors (BOOP-57)", async () => {
     () => callOpenRouter("p", { ...baseDeps(), callModel }),
     /OpenRouter completion failed \(400\)/,
   );
+});
+
+test("isPermanent402 returns true for limit_source: openrouter_credits (BOOP-386)", () => {
+  // The permanent 402 shape — account out of credits
+  assert.equal(
+    isPermanent402({ statusCode: 402, errorBody: '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}' }),
+    true,
+  );
+  // body (alternative field) also works
+  assert.equal(
+    isPermanent402({ statusCode: 402, body: '{"error":{"limit_source":"openrouter_credits"}}' }),
+    true,
+  );
+});
+
+test("isPermanent402 returns false for in_flight_budget_exhausted (BOOP-386)", () => {
+  // The transient 402 shape — in-flight budget exhausted, NOT permanent
+  assert.equal(
+    isPermanent402({ statusCode: 402, errorBody: '{"error":{"message":"in_flight_budget_exhausted"}}' }),
+    false,
+  );
+});
+
+test("isPermanent402 returns false for non-402 errors (BOOP-386)", () => {
+  assert.equal(isPermanent402({ statusCode: 429 }), false);
+  assert.equal(isPermanent402({ statusCode: 500 }), false);
+  assert.equal(isPermanent402({ statusCode: 402, errorBody: '{"error":{"message":"some other 402"}}' }), false);
+  assert.equal(isPermanent402(new Error("plain")), false);
+  assert.equal(isPermanent402(null), false);
+  assert.equal(isPermanent402(undefined), false);
+});
+
+test("callOpenRouter throws immediately on permanent 402 without retrying (BOOP-386)", async () => {
+  // A permanent 402 must fail fast — the callModel should be
+  // invoked exactly once, then the runner throws immediately
+  // without entering a retry loop.
+  let callCount = 0;
+  const { fn: callModel } = makeFakeCallModel({
+    error: Object.assign(new Error("insufficient credits"), {
+      statusCode: 402,
+      errorBody: '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
+    }),
+  });
+  await assert.rejects(
+    () =>
+      callOpenRouter("p", {
+        ...baseDeps(),
+        callModel: (req, opts) => {
+          callCount++;
+          return callModel(req, opts);
+        },
+      }),
+    /OpenRouter completion failed \(402\)/,
+  );
+  assert.equal(callCount, 1, "callModel must be invoked exactly once (no retry loop)");
 });
 
 test("callOpenRouter preserves AbortError without wrapping (BOOP-57)", async () => {
