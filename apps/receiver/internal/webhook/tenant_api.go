@@ -252,9 +252,27 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	// BOOP-413: the list carries each run's stage rows, the same rows
+	// the run detail carries — an empty list meant a run with stage
+	// rows read back as one that reported none. One batched read for
+	// the whole page, the same shape the telemetry batch uses.
+	runIDs := make([]string, 0, len(page.Runs))
+	for _, rt := range page.Runs {
+		runIDs = append(runIDs, rt.Run.ID)
+	}
+	stagesByRun, err := h.store.ListRunStagesForRuns(ctx, runIDs)
+	if err != nil {
+		h.logger.Warn("tenant runs stages", "tenant", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
 	out := make([]TenantRunResponse, 0, len(page.Runs))
 	for _, rt := range page.Runs {
-		out = append(out, newTenantRunResponse(rt))
+		resp := newTenantRunResponse(rt)
+		// A run whose runner has not reported a stage yet keeps the
+		// empty list; tenantRunStages of a nil slice is one.
+		resp.Stages = tenantRunStages(stagesByRun[rt.Run.ID])
+		out = append(out, resp)
 	}
 	writeJSON(w, http.StatusOK, TenantRunsResponse{
 		Runs:       out,
@@ -301,8 +319,10 @@ type TenantRunResponse struct {
 	CostUSD      float64 `json:"cost_usd"`
 	StepCount    int     `json:"step_count"`
 	// BOOP-375: the run's stages, so the tenant console draws the
-	// same stage list the admin console does. Empty (never null)
-	// when the runner has not reported a stage yet.
+	// same stage list the admin console does. BOOP-413: the list
+	// carries them as well as the detail — a run with stage rows
+	// reads back with them on both. Empty (never null) when the
+	// runner has not reported a stage yet.
 	//
 	// The member-facing projection, not the store's row: the
 	// persistence `meta` blob does not belong on this surface.

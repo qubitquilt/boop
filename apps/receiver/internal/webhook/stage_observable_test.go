@@ -199,6 +199,102 @@ func TestBOOP372_ArtifactLinksToItsStage(t *testing.T) {
 	if len(artifacts) != 1 {
 		t.Fatalf("artifacts = %d, want 1", len(artifacts))
 	}
+	// BOOP-413: the read-back carries the scope the link was written
+	// under, so the timeline's (scope, stage) key can match the
+	// artifact to exactly one stage row.
+	if artifacts[0].Stage != "narrate" || artifacts[0].Scope != "sniff" {
+		t.Errorf("artifact = %+v, want stage narrate / scope sniff", artifacts[0])
+	}
+}
+
+func TestBOOP413_ArtifactReadsBackTheScopeOfItsStage(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	// The sub-stage's artifact: the scope names the macro stage that
+	// hosts it, the same key the stage row is booked under.
+	res := boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
+		"kind": "prompt", "key": "boop-acme-boop-7-abc1234/prompt/narrate-1.json",
+		"size_bytes": 12, "sha256": "abc", "stage": "narrate", "scope": "sniff",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("sub-stage artifact status = %d, want 204", res.StatusCode)
+	}
+	// A macro stage's artifact: no scope on the wire.
+	res = boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
+		"kind": "response", "key": "boop-acme-boop-7-abc1234/response/handshake-1.json",
+		"size_bytes": 7, "sha256": "def", "stage": "handshake",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("macro artifact status = %d, want 204", res.StatusCode)
+	}
+	// A run-level artifact: no stage at all.
+	res = boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
+		"kind": "diff", "key": "boop-acme-boop-7-abc1234/diff/diff.json",
+		"size_bytes": 3, "sha256": "ghi",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("run-level artifact status = %d, want 204", res.StatusCode)
+	}
+
+	rows, err := st.ListArtifacts(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list artifacts: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("artifacts = %d, want 3", len(rows))
+	}
+	byKind := map[string]store.Artifact{}
+	for _, a := range rows {
+		byKind[a.Kind] = a
+	}
+	// The sub-stage's artifact carries both halves of the (scope,
+	// stage) key the timeline matches on.
+	if byKind["prompt"].Stage != "narrate" || byKind["prompt"].Scope != "sniff" {
+		t.Errorf("prompt artifact = stage %q scope %q, want narrate/sniff", byKind["prompt"].Stage, byKind["prompt"].Scope)
+	}
+	// A macro stage's artifact carries the stage and no scope.
+	if byKind["response"].Stage != "handshake" || byKind["response"].Scope != "" {
+		t.Errorf("response artifact = stage %q scope %q, want handshake/empty", byKind["response"].Stage, byKind["response"].Scope)
+	}
+	// A run-level artifact carries neither.
+	if byKind["diff"].Stage != "" || byKind["diff"].Scope != "" {
+		t.Errorf("diff artifact = stage %q scope %q, want empty/empty", byKind["diff"].Stage, byKind["diff"].Scope)
+	}
+}
+
+// A run-level artifact (no stage on the index POST) reads back with
+// an empty scope and stage — the diff, the summary, the run log
+// belong to the run, not to a stage row.
+func TestBOOP413_RunLevelArtifactCarriesNoScope(t *testing.T) {
+	srv, st := newBOOP372Fixture(t)
+	const runID = "boop-acme-boop-7-abc1234"
+
+	res := boop372Post(t, srv, runID, "/artifacts/index", map[string]any{
+		"kind": "diff", "key": "boop-acme-boop-7-abc1234/diff/diff.json",
+		"size_bytes": 90, "sha256": "def",
+	})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", res.StatusCode)
+	}
+
+	artifacts, err := st.ListArtifacts(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list artifacts: %v", err)
+	}
+	if len(artifacts) != 1 {
+		t.Fatalf("artifacts = %d, want 1", len(artifacts))
+	}
+	if artifacts[0].Stage != "" || artifacts[0].Scope != "" {
+		t.Errorf("run-level artifact = %+v, want empty stage and scope", artifacts[0])
+	}
+	links, err := st.ListRunStageArtifacts(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("list links: %v", err)
+	}
+	if len(links) != 0 {
+		t.Errorf("links = %d, want 0 (a run-level artifact links to no stage)", len(links))
+	}
 }
 
 func TestBOOP372_LensRowCarriesItsStage(t *testing.T) {

@@ -374,6 +374,34 @@ test("postStage flips `ended` to true on the end POST", async () => {
   assert.deepEqual(JSON.parse(sent[0].init.body), { stage: "clone", ended: true });
 });
 
+test("postStage sends the scope the stage row is booked under (BOOP-413)", async () => {
+  // The timeline keys a stage row by (scope, stage), so the wire
+  // body — not just the opts the workflow hands over — has to carry
+  // the scope. A body that drops it would book every sub-stage under
+  // the empty macro scope and write a second macro row.
+  sent.length = 0;
+  await postStage(
+    "narrate",
+    makeCtx(),
+    { log: () => {}, fetchImpl: makeFetchOK() },
+    { ended: true, status: "passed", scope: "sniff", attempts: 2 },
+  );
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0].init.body), {
+    stage: "narrate",
+    ended: true,
+    status: "passed",
+    scope: "sniff",
+    attempts: 2,
+  });
+
+  // A macro stage's scope is empty, and an omitted key is how the
+  // runner sends it — the receiver reads the absent field as "".
+  sent.length = 0;
+  await postStage("clone", makeCtx(), { log: () => {}, fetchImpl: makeFetchOK() }, { scope: "" });
+  assert.ok(!("scope" in JSON.parse(sent[0].init.body)), "an empty macro scope is omitted, not sent as a key");
+});
+
 test("postStage is a no-op when dashboardUrl is unset", async () => {
   sent.length = 0;
   await postStage("clone", { dashboardUrl: null, dashboardToken: "x", jobName: "j" }, { log: () => {}, fetchImpl: makeFetchOK() });

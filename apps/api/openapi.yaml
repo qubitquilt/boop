@@ -2609,10 +2609,11 @@ components:
         scope:
           type: string
           description: >-
-            The macro stage a sub-stage lives in; empty for a macro stage.
-            `unscoped` is the scope a sub-stage is booked under when its
-            sub-workflow ran without a host — a named value, because the
-            empty scope is the macro stage's and the two would collide.
+            The macro stage a sub-stage lives in — the parent stage's id,
+            not a permission scope. Empty for a macro stage. `unscoped`
+            is the scope a sub-stage is booked under when its sub-workflow
+            ran without a host — a named value, because the empty scope is
+            the macro stage's and the two would collide.
         stage: { type: string }
         status:
           $ref: "#/components/schemas/RunStageStatus"
@@ -2856,7 +2857,10 @@ components:
       description: >-
         One artifacts row as the tenant console sees it. BOOP-372: the
         stage says which stage produced the artifact (empty for a
-        run-level artifact).
+        run-level artifact). BOOP-413: the scope is the scope of that
+        stage — the macro stage a sub-stage lives in; empty for a macro
+        stage and for a run-level artifact — so the timeline's
+        (scope, stage) key matches the artifact to exactly one row.
       properties:
         id: { type: integer }
         run_id: { type: string }
@@ -2867,6 +2871,12 @@ components:
         uploaded: { type: boolean }
         created_at: { type: string, format: date-time }
         stage: { type: string, description: The stage that produced the artifact; empty for a run-level artifact. }
+        scope:
+          type: string
+          description: >-
+            The scope of the stage that produced the artifact — the
+            macro stage a sub-stage lives in; empty for a macro stage
+            and for a run-level artifact.
     ArtifactKind:
       type: string
       enum: [prompt, response, diff, tool_invocation, telemetry, index, logs, summary]
@@ -3755,7 +3765,7 @@ components:
       properties:
         id: { type: integer, format: int64 }
         run_id: { type: string }
-        scope: { type: string, description: The macro stage a sub-stage lives in; empty for a macro stage. }
+        scope: { type: string, description: "The macro stage a sub-stage lives in — the parent stage's id, not a permission scope. Empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide." }
         stage: { type: string }
         status:
           $ref: "#/components/schemas/RunStageStatus"
@@ -3772,6 +3782,11 @@ components:
         id: { type: integer, format: int64 }
         run_id: { type: string }
         lens: { type: string }
+        stage:
+          type: string
+          description: >-
+            The stage the row belongs to (BOOP-372); empty means the run
+            as a whole.
         model: { type: string }
         provider: { type: string }
         input_tokens: { type: integer, format: int64 }
@@ -3788,7 +3803,11 @@ components:
       description: >-
         One artifacts row (BOOP-18). The download flow is BOOP-127's by-id
         shape; this lists only. BOOP-372: the stage says which stage
-        produced the artifact (empty for a run-level artifact).
+        produced the artifact (empty for a run-level artifact). BOOP-413:
+        the scope is the scope of that stage — the macro stage a sub-stage
+        lives in; empty for a macro stage and for a run-level artifact —
+        so the timeline's (scope, stage) key matches the artifact to
+        exactly one row.
       properties:
         id: { type: integer, format: int64 }
         run_id: { type: string }
@@ -3799,6 +3818,12 @@ components:
         uploaded: { type: boolean }
         created_at: { type: string, format: date-time }
         stage: { type: string, description: The stage that produced the artifact; empty for a run-level artifact. }
+        scope:
+          type: string
+          description: >-
+            The scope of the stage that produced the artifact — the
+            macro stage a sub-stage lives in; empty for a macro stage
+            and for a run-level artifact.
     AdminCancelRequest:
       type: object
       required: [confirm, reason]
@@ -3841,10 +3866,11 @@ components:
         scope:
           type: string
           description: >-
-            The macro stage a sub-stage lives in; empty for a macro stage.
-            Read with `stage`: a scope names a host, so the two together
-            have to be a real host and sub-stage pair. A scope without a
-            stage names no stage, and the request is rejected.
+            The macro stage a sub-stage lives in — the parent stage's id,
+            not a permission scope. Empty for a macro stage. Read with
+            `stage`: a scope names a host, so the two together have to be
+            a real host and sub-stage pair. A scope without a stage names
+            no stage, and the request is rejected.
           example: ""
     AdminRerunResponse:
       type: object

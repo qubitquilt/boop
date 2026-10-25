@@ -420,7 +420,7 @@ type AdminRerunRequest struct {
 	Confirm bool   `json:"confirm"`
 	Reason  string `json:"reason"`
 
-	// Scope The macro stage a sub-stage lives in; empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair. A scope without a stage names no stage, and the request is rejected.
+	// Scope The macro stage a sub-stage lives in — the parent stage's id, not a permission scope. Empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair. A scope without a stage names no stage, and the request is rejected.
 	Scope *string `json:"scope,omitempty"`
 
 	// Stage The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names the macro stage it lives in — `narrate` in `sniff`, for example. A stage or a scope the runner does not know fails the run.
@@ -758,15 +758,18 @@ type AdminTenantReposResponse struct {
 // AdminTenantReposResponseReposOnboardingState defines model for AdminTenantReposResponse.Repos.OnboardingState.
 type AdminTenantReposResponseReposOnboardingState string
 
-// Artifact One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact).
+// Artifact One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). BOOP-413: the scope is the scope of that stage — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact — so the timeline's (scope, stage) key matches the artifact to exactly one row.
 type Artifact struct {
 	CreatedAt time.Time    `json:"created_at"`
 	Id        int64        `json:"id"`
 	Kind      ArtifactKind `json:"kind"`
 	RunId     string       `json:"run_id"`
 	S3Key     string       `json:"s3_key"`
-	Sha256    string       `json:"sha256"`
-	SizeBytes int64        `json:"size_bytes"`
+
+	// Scope The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact.
+	Scope     *string `json:"scope,omitempty"`
+	Sha256    string  `json:"sha256"`
+	SizeBytes int64   `json:"size_bytes"`
 
 	// Stage The stage that produced the artifact; empty for a run-level artifact.
 	Stage    *string `json:"stage,omitempty"`
@@ -783,15 +786,18 @@ type ArtifactDownload struct {
 // ArtifactKind defines model for ArtifactKind.
 type ArtifactKind string
 
-// ArtifactMeta One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact).
+// ArtifactMeta One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). BOOP-413: the scope is the scope of that stage — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact — so the timeline's (scope, stage) key matches the artifact to exactly one row.
 type ArtifactMeta struct {
 	CreatedAt time.Time    `json:"created_at"`
 	Id        int          `json:"id"`
 	Kind      ArtifactKind `json:"kind"`
 	RunId     string       `json:"run_id"`
 	S3Key     string       `json:"s3_key"`
-	Sha256    string       `json:"sha256"`
-	SizeBytes int          `json:"size_bytes"`
+
+	// Scope The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact.
+	Scope     *string `json:"scope,omitempty"`
+	Sha256    string  `json:"sha256"`
+	SizeBytes int     `json:"size_bytes"`
 
 	// Stage The stage that produced the artifact; empty for a run-level artifact.
 	Stage    *string `json:"stage,omitempty"`
@@ -953,7 +959,10 @@ type LensTelemetryRow struct {
 	ReasoningTokens  int64     `json:"reasoning_tokens"`
 	RecordedAt       time.Time `json:"recorded_at"`
 	RunId            string    `json:"run_id"`
-	StepCount        int       `json:"step_count"`
+
+	// Stage The stage the row belongs to (BOOP-372); empty means the run as a whole.
+	Stage     *string `json:"stage,omitempty"`
+	StepCount int     `json:"step_count"`
 }
 
 // MeTenantsResponse defines model for MeTenantsResponse.
@@ -1264,7 +1273,7 @@ type RunStage struct {
 	Meta  *string `json:"meta,omitempty"`
 	RunId string  `json:"run_id"`
 
-	// Scope The macro stage a sub-stage lives in; empty for a macro stage.
+	// Scope The macro stage a sub-stage lives in — the parent stage's id, not a permission scope. Empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide.
 	Scope     *string   `json:"scope,omitempty"`
 	Stage     string    `json:"stage"`
 	StartedAt time.Time `json:"started_at"`
@@ -1695,7 +1704,7 @@ type TenantRunStage struct {
 	DurationMs *int64     `json:"duration_ms,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 
-	// Scope The macro stage a sub-stage lives in; empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide.
+	// Scope The macro stage a sub-stage lives in — the parent stage's id, not a permission scope. Empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide.
 	Scope     *string   `json:"scope,omitempty"`
 	Stage     string    `json:"stage"`
 	StartedAt time.Time `json:"started_at"`
