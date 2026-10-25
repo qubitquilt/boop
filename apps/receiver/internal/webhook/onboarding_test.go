@@ -180,11 +180,13 @@ func TestOnboardTenantRepo_Idempotent(t *testing.T) {
 	}
 }
 
-// BOOP-394: OnboardTenantRepo carries the resolved default branch
-// onto both the init Job's PR_BASE_REF and the tenant_repos row —
-// the two consumers of the branch cannot disagree because the value
-// is resolved once and passed in. A repo defaulting to "develop"
-// must clone at origin/develop, not origin/main.
+// BOOP-394: a callerBranch that carries a resolution feeds both
+// consumers — the init Job's PR_BASE_REF clones it and the row
+// write records it, so under a resolved branch the two agree. A
+// repo defaulting to "develop" must clone at origin/develop, not
+// origin/main. The fallback arms differ by design: there the env
+// carries the fallback while the store's guard keeps the row (see
+// TestOnboardTenantRepo_FaultingRowReadDefersToStoreGuard).
 func TestOnboardTenantRepo_NonMainDefaultBranch(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
@@ -209,10 +211,11 @@ func TestOnboardTenantRepo_NonMainDefaultBranch(t *testing.T) {
 }
 
 // BOOP-394: an empty branch falls back to the tenant_repo row's
-// existing value — the fallback chain when the caller could not
-// resolve from GitHub — and only a fresh onboarding with no row
-// falls back to "main". The init Job env and the row's column
-// stay equal in every branch of the chain.
+// recorded value — the chain's recovery half when the caller and
+// the GitHub leg could not resolve — and only a fresh onboarding
+// with no row falls back to "main". The env carries that fallback
+// while the row write stays empty, so the store's guard keeps the
+// recorded branch rather than a guessed value.
 func TestOnboardTenantRepo_EmptyBranchPrefersExistingRow(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")

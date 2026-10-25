@@ -477,8 +477,11 @@ func createInitJobForTenantRepo(
 //
 // callerBranch is the caller's already-resolved default branch —
 // the installation payload's value on the webhook path — or empty
-// to let resolveOnboardingBranch resolve it (the admin /
-// tenant-console paths pass empty). The name is the contract:
+// to let resolveOnboardingBranch resolve it (the admin onboard
+// route and the tenant-console add/resync routes pass empty; the
+// admin tenant-resume pass passes the row's recorded branch, the
+// one caller whose value is row-provenance). The name is the
+// contract:
 // whatever the caller passes here is treated as resolved and will
 // write the row, so a caller without a resolution passes empty
 // rather than a guess. The chain returns two values: the init
