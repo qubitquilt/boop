@@ -548,7 +548,15 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// the row will carry, so a fallback branch is distinguishable
 	// from a resolved one when provisioning later sticks.
 	if defaultBranch == "" {
-		if existing, err := h.store.GetTenantRepo(ctx, tenantID, owner, name); err == nil && existing.DefaultBranch != "" {
+		existing, err := h.store.GetTenantRepo(ctx, tenantID, owner, name)
+		if err != nil && !errors.Is(err, store.ErrUnknownTenantRepo) {
+			// The read itself failed (DB, network) — fail
+			// closed so the error is visible and
+			// distinguishable from a genuinely absent row.
+			defaultBranch = "main"
+			h.logger.Info("onboarding: default branch unresolved; tenant-repo read failed, falling back to main",
+				"tenant", tenantID, "owner", owner, "name", name, "err", err)
+		} else if existing.DefaultBranch != "" {
 			defaultBranch = existing.DefaultBranch
 			h.logger.Info("onboarding: default branch unresolved; keeping the row's value",
 				"tenant", tenantID, "owner", owner, "name", name, "default_branch", defaultBranch)
