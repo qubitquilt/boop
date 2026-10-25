@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -198,18 +199,11 @@ func TestOnboardTenantRepo_NonMainDefaultBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get init job: %v", err)
 	}
-	var baseRef string
-	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "PR_BASE_REF" {
-			baseRef = e.Value
-			break
-		}
-	}
-	if baseRef != "develop" {
+	if baseRef := initJobBaseRef(t, job); baseRef != "develop" {
 		t.Errorf("PR_BASE_REF = %q, want develop", baseRef)
 	}
 	// The env var and the column come from the same value.
-	if baseRef != row.DefaultBranch {
+	if baseRef := initJobBaseRef(t, job); baseRef != row.DefaultBranch {
 		t.Errorf("PR_BASE_REF %q and default_branch %q disagree", baseRef, row.DefaultBranch)
 	}
 }
@@ -244,10 +238,8 @@ func TestOnboardTenantRepo_EmptyBranchPrefersExistingRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get init job: %v", err)
 	}
-	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "PR_BASE_REF" && e.Value != "develop" {
-			t.Errorf("PR_BASE_REF = %q, want develop (the row's value)", e.Value)
-		}
+	if baseRef := initJobBaseRef(t, job); baseRef != "develop" {
+		t.Errorf("PR_BASE_REF = %q, want develop (the row's value)", baseRef)
 	}
 }
 
@@ -268,10 +260,8 @@ func TestOnboardTenantRepo_EmptyBranchFallsBackToMain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get init job: %v", err)
 	}
-	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "PR_BASE_REF" && e.Value != "main" {
-			t.Errorf("PR_BASE_REF = %q, want main", e.Value)
-		}
+	if baseRef := initJobBaseRef(t, job); baseRef != "main" {
+		t.Errorf("PR_BASE_REF = %q, want main", baseRef)
 	}
 }
 
@@ -1111,6 +1101,39 @@ func findLogLine(t *testing.T, buf *bytes.Buffer, msg string) map[string]any {
 	return nil
 }
 
+// initJobBaseRef returns the init Job's PR_BASE_REF value, failing
+// the test when the env var is absent — the found-flag pattern, so
+// a dropped or renamed key cannot pass silently (PR #704 review).
+func initJobBaseRef(t *testing.T, job *batchv1.Job) string {
+	t.Helper()
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "PR_BASE_REF" {
+			return e.Value
+		}
+	}
+	t.Fatalf("init job has no PR_BASE_REF env var: %+v", job.Spec.Template.Spec.Containers[0].Env)
+	return ""
+}
+
+// assertNoLogLine fails the test when a line with msg was
+// captured — the inverse of findLogLine, for pinning that a clean
+// resolution emitted no fallback noise.
+func assertNoLogLine(t *testing.T, buf *bytes.Buffer, msg string) {
+	t.Helper()
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if raw == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			continue
+		}
+		if m["msg"] == msg {
+			t.Fatalf("unexpected log line %q: %s", msg, raw)
+		}
+	}
+}
+
 // logField renders a decoded slog JSON field for comparison — the
 // handler emits numbers as float64 regardless of the source type.
 func logField(t *testing.T, line map[string]any, key string) string {
@@ -1123,11 +1146,8 @@ func logField(t *testing.T, line map[string]any, key string) string {
 }
 
 // PR #704 review, F2: resolveDefaultBranch's failure warns only
-// matter if a test can see them. Each reachable failure return is
-// pinned with its message and fields; the read-tenant arm is the
-// one shape not reachable here (the concrete store has no seam to
-// fault a GetTenant on a healthy row, and the review scoped the
-// seam to the tenant_repo read).
+// matter if a test can see them. Every failure return is pinned
+// with its message and fields.
 func TestResolveDefaultBranch_FailureLogs(t *testing.T) {
 	s := storetest.Open(t)
 	ctx := context.Background()
@@ -1143,6 +1163,38 @@ func TestResolveDefaultBranch_FailureLogs(t *testing.T) {
 			if got := logField(t, line, key); got != want {
 				t.Errorf("log %s = %q, want %q", key, got, want)
 			}
+		}
+	})
+
+	t.Run("read tenant failed", func(t *testing.T) {
+		// A bogus tenant id drives GetTenant to ErrUnknownTenant —
+		// no store seam needed (PR #704 review: this arm is
+		// pinnable with the recording client).
+		buf := &bytes.Buffer{}
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatalf("rsa.GenerateKey: %v", err)
+		}
+		endpoints, err := boopgithub.FromBase("http://github.test")
+		if err != nil {
+			t.Fatalf("FromBase: %v", err)
+		}
+		h := &Handler{
+			store:    s,
+			logger:   slog.New(slog.NewJSONHandler(buf, nil)),
+			ghClient: boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints}),
+		}
+		if got := h.resolveDefaultBranch(ctx, "ghost", "alpha", "boop"); got != "" {
+			t.Fatalf("resolveDefaultBranch = %q, want empty", got)
+		}
+		line := findLogLine(t, buf, "resolve default branch: read tenant")
+		for key, want := range map[string]string{"tenant": "ghost", "owner": "alpha", "name": "boop"} {
+			if got := logField(t, line, key); got != want {
+				t.Errorf("log %s = %q, want %q", key, got, want)
+			}
+		}
+		if got := logField(t, line, "err"); got == "" {
+			t.Error("log err is empty; the read failure must ride the line")
 		}
 	})
 
@@ -1273,10 +1325,8 @@ func TestOnboardTenantRepo_FaultingRowReadDefersToStoreGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get init job: %v", err)
 	}
-	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "PR_BASE_REF" && e.Value != "main" {
-			t.Errorf("PR_BASE_REF = %q, want main (the chain's last resort)", e.Value)
-		}
+	if baseRef := initJobBaseRef(t, job); baseRef != "main" {
+		t.Errorf("PR_BASE_REF = %q, want main (the chain's last resort)", baseRef)
 	}
 	// …while the row keeps the branch the read could not see.
 	if out.DefaultBranch != "develop" {
@@ -1304,13 +1354,13 @@ func TestOnboardTenantRepo_FaultingRowReadDefersToStoreGuard(t *testing.T) {
 	if got := logField(t, line, "err"); got != "injected tenant-repo read failure" {
 		t.Errorf("log err = %q, want the injected failure", got)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
 		var m map[string]any
-		if err := json.Unmarshal([]byte(line), &m); err != nil {
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
 			continue
 		}
 		if m["msg"] == "onboarding: default branch unresolved; using the row's recorded value" {
-			t.Fatalf("row-value arm fired on a failed read: %s", line)
+			t.Fatalf("row-value arm fired on a failed read: %s", raw)
 		}
 	}
 }
@@ -1331,4 +1381,77 @@ func TestOnboardTenantRepo_NoRowFallbackLog(t *testing.T) {
 	if _, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{}); err != nil {
 		t.Fatalf("get init job: %v", err)
 	}
+}
+
+// PR #704 review: every fallback test drove the GitHub leg into
+// failure, so a regression that made rowBranch always return empty
+// would keep the suite green — and a renamed default branch would
+// then stop updating the column. This pins the success path: the
+// GitHub leg resolves, the Job clones the resolution, and the row
+// write carries it, so a row recorded under an older branch
+// updates to the repo's current truth.
+func TestOnboardTenantRepo_GitHubResolutionWritesRow(t *testing.T) {
+	s := storetest.Open(t)
+	seedTenant(t, s, "acme") // installation 67890
+	// A row from a prior onboarding, recorded under the old branch.
+	if _, err := s.UpsertTenantRepo(context.Background(), store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "alpha",
+		Name:            "boop",
+		DefaultBranch:   "main",
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+
+	h, kube, buf := newCapturingOnboardingHandler(t)
+	h.store = s
+	// GitHub resolves the repo's NEW default branch — the rename case.
+	rt := &recordingRoundTripper{}
+	rt.handler = func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/app/installations/67890/access_tokens":
+			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+		case req.URL.Path == "/repos/alpha/boop":
+			return jsonResp(200, `{"name":"boop","default_branch":"trunk"}`), nil
+		}
+		return jsonResp(404, `{"message":"not found: `+req.URL.Path+`"}`), nil
+	}
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey: %v", err)
+	}
+	endpoints, err := boopgithub.FromBase("http://github.test")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	h.ghClient = boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints, HTTPClient: &http.Client{Transport: rt}})
+
+	out, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "")
+	if err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	if baseRef := initJobBaseRef(t, job); baseRef != "trunk" {
+		t.Errorf("PR_BASE_REF = %q, want trunk (the GitHub resolution)", baseRef)
+	}
+	if out.DefaultBranch != "trunk" {
+		t.Errorf("returned default_branch = %q, want trunk", out.DefaultBranch)
+	}
+	row, err := s.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get row: %v", err)
+	}
+	if row.DefaultBranch != "trunk" {
+		t.Errorf("row default_branch = %q, want trunk (the resolution writes; a rename must update the column)", row.DefaultBranch)
+	}
+	// A clean resolution emits no fallback noise.
+	assertNoLogLine(t, buf, "resolve default branch: github call failed")
+	assertNoLogLine(t, buf, "onboarding: default branch unresolved; using the row's recorded value")
+	assertNoLogLine(t, buf, "onboarding: tenant_repo read failed; default branch falls back to main")
+	assertNoLogLine(t, buf, "onboarding: no tenant_repo row; default branch falls back to main")
 }

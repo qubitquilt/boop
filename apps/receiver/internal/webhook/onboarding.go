@@ -475,14 +475,17 @@ func createInitJobForTenantRepo(
 // flips the state to "ready" when the working tree is
 // ready (via POST /api/internal/onboarding/.../complete).
 //
-// defaultBranch is the caller's already-resolved default branch —
+// callerBranch is the caller's already-resolved default branch —
 // the installation payload's value on the webhook path — or empty
 // to let resolveOnboardingBranch resolve it (the admin /
-// tenant-console paths pass empty). The chain returns two values:
-// the init Job's PR_BASE_REF always carries a concrete branch,
-// while the row write carries empty unless a resolution outside
-// the row produced one, so the store's empty-means-no-change
-// guard decides what a conflicting row keeps (BOOP-394).
+// tenant-console paths pass empty). The name is the contract:
+// whatever the caller passes here is treated as resolved and will
+// write the row, so a caller without a resolution passes empty
+// rather than a guess. The chain returns two values: the init
+// Job's PR_BASE_REF always carries a concrete branch, while the
+// row write carries empty unless callerBranch or the GitHub fetch
+// produced one, so the store's empty-means-no-change guard
+// decides what a conflicting row keeps (BOOP-394).
 //
 // The function is idempotent on re-call: every K8s
 // resource creation is already-exists-tolerant, and the
@@ -496,7 +499,7 @@ func createInitJobForTenantRepo(
 // leaves the cluster in a recoverable state but the
 // tenant_repos row in its old shape; the operator can
 // re-run OnboardTenantRepo to resume.
-func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, defaultBranch string) (store.TenantRepo, error) {
+func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, callerBranch string) (store.TenantRepo, error) {
 	if h.store == nil {
 		return store.TenantRepo{}, errors.New("onboarding: data layer disabled")
 	}
@@ -546,7 +549,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// home. The Job's PR_BASE_REF always carries a concrete branch;
 	// the row write carries empty whenever the chain ended in a
 	// guess, and the store's empty-means-no-change guard decides.
-	jobBranch, rowBranch := h.resolveOnboardingBranch(ctx, tenantID, owner, name, defaultBranch)
+	jobBranch, rowBranch := h.resolveOnboardingBranch(ctx, tenantID, owner, name, callerBranch)
 	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
 	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
 	if err := createInitJobForTenantRepo(
@@ -738,8 +741,9 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 // indistinguishable from a real resolution.
 func (h *Handler) resolveDefaultBranch(ctx context.Context, tenantID, owner, name string) string {
 	if h.ghClient == nil || h.store == nil {
-		// A wiring gap, not a transient outage — the routes
-		// calling this always carry both.
+		// A wiring gap, not a transient outage: only the chain
+		// calls this, so reaching it with both nil means a
+		// hand-built Handler (or a boot) carries neither.
 		h.logger.Warn("resolve default branch: no github client or store",
 			"tenant", tenantID, "owner", owner, "name", name)
 		return ""
@@ -766,11 +770,16 @@ func (h *Handler) resolveDefaultBranch(ctx context.Context, tenantID, owner, nam
 	return branch
 }
 
-// tenantRepoReader returns the tenant_repo read seam: the
-// injected faulting reader when one is wired, otherwise the
-// concrete store. OnboardTenantRepo guards a nil store at entry,
-// so the seam always returns a callable reader.
-func (h *Handler) tenantRepoReader() tenantRepoReader {
+// tenantRepoRead returns the tenant_repo read seam: the injected
+// faulting reader when one is wired, otherwise the concrete
+// store. Named for the pendingReviewRead sibling. Unlike that
+// accessor it has no not-wired arm: the only caller,
+// resolveOnboardingBranch, runs behind OnboardTenantRepo's
+// nil-store entry guard, so the returned reader is always
+// callable — and when neither seam nor store is wired the
+// interface would wrap a nil store, which is why that guard
+// exists.
+func (h *Handler) tenantRepoRead() tenantRepoReader {
 	if h.tenantRepoReads != nil {
 		return h.tenantRepoReads
 	}
@@ -801,19 +810,21 @@ func (h *Handler) tenantRepoReader() tenantRepoReader {
 //   - jobBranch: what the init Job's PR_BASE_REF carries. Always
 //     non-empty — the chain ends at "main", and the runner's
 //     assertSafeRef rejects an empty ref.
-//   - rowBranch: what the tenant_repos upsert receives. Non-empty
-//     only when a resolution OUTSIDE the row produced it (the
-//     payload or a GitHub fetch) — the store's documented
-//     contract writes a resolved branch, so a renamed default
-//     branch updates the column together with the env it feeds.
-//     When the chain ended in a guess, rowBranch is empty: the
+//   - rowBranch: what the tenant_repos upsert receives. It
+//     mirrors callerBranch when the caller supplied one and the
+//     GitHub fetch otherwise; the chain never invents a row value
+//     of its own. When the chain fell back — to the row's
+//     recorded value or to "main" — rowBranch is empty: the
 //     INSERT coerces it to 'main' (a fresh onboarding is
 //     byte-identical to the old hardcoded value) and the
-//     empty-means-no-change COALESCE guard — not the guess —
-//     decides what a conflicting row keeps. That matters when the
-//     row read itself failed: the row may exist and record a
-//     different branch, and a guessed "main" would permanently
-//     rewrite it.
+//     empty-means-no-change COALESCE guard — not the fallback —
+//     decides what a conflicting row keeps. That matters when
+//     the row read itself failed: the row may exist and record
+//     a different branch, and a guessed "main" would permanently
+//     rewrite it. The flip side is on the caller: a callerBranch
+//     the caller did not resolve (a hardcoded branch) WILL write
+//     the row, which is why the parameter carries its contract in
+//     its name.
 func (h *Handler) resolveOnboardingBranch(ctx context.Context, tenantID, owner, name, callerBranch string) (jobBranch, rowBranch string) {
 	branch := callerBranch
 	if branch == "" {
@@ -824,8 +835,7 @@ func (h *Handler) resolveOnboardingBranch(ctx context.Context, tenantID, owner, 
 	}
 	// Both halves unresolved. The row is the recovery half; its
 	// value feeds the Job but never rewrites the row itself.
-	reader := h.tenantRepoReader()
-	existing, err := reader.GetTenantRepo(ctx, tenantID, owner, name)
+	existing, err := h.tenantRepoRead().GetTenantRepo(ctx, tenantID, owner, name)
 	if err == nil && existing.DefaultBranch != "" {
 		h.logger.Warn("onboarding: default branch unresolved; using the row's recorded value",
 			"tenant", tenantID, "owner", owner, "name", name,

@@ -300,10 +300,8 @@ func TestHandleInstallation_OnboardCreated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get infra init job: %v", err)
 	}
-	for _, e := range infraJob.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "PR_BASE_REF" && e.Value != "develop" {
-			t.Errorf("infra PR_BASE_REF = %q, want develop", e.Value)
-		}
+	if baseRef := initJobBaseRef(t, infraJob); baseRef != "develop" {
+		t.Errorf("infra PR_BASE_REF = %q, want develop", baseRef)
 	}
 	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(ctx, "boop-qubitquilt-qubitquilt-boop", metav1.GetOptions{})
 	if err != nil {
