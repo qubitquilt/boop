@@ -465,6 +465,7 @@ func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 	longRepo := "boop-with-a-repository-name-long-enough-to-breach-the-sixty-three-char-label-cap"
 	job, err := buildInitJobForTenantRepo(
+		"dev-tools",
 		tenantRepoResourceNames{
 			PVCName: "boop-acme-team-my-org-" + longRepo,
 			InitJob: "boop-init-acme-team-my-org-" + longRepo,
@@ -515,6 +516,7 @@ func TestBuildInitJobForTenantRepo_LabelValuesAreValid(t *testing.T) {
 // means the caller omitted the shared tenant label. Fail closed instead.
 func TestBuildInitJobForTenantRepo_RejectsEmptyTenantLabel(t *testing.T) {
 	_, err := buildInitJobForTenantRepo(
+		"dev-tools",
 		tenantRepoResourceNames{
 			PVCName: "boop-acme-my-org-boop",
 			InitJob: "boop-init-acme-my-org-boop",
@@ -544,6 +546,7 @@ func TestBuildInitJobForTenantRepo_RejectsInvalidInstallationID(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := buildInitJobForTenantRepo(
+				"dev-tools",
 				tenantRepoResourceNames{
 					PVCName: "boop-acme-my-org-boop",
 					InitJob: "boop-init-acme-my-org-boop",

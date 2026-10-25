@@ -28,9 +28,13 @@ var baseRefRegex = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 var hexSHAFullRegex = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 const (
-	// Namespace every review Job is created in. Centralised so the
-	// buildJob function and the kube client agree without a
-	// cross-package constant.
+	// Namespace stamped on a review Job's ObjectMeta by
+	// buildJob. The namespace every K8s API call targets —
+	// createJob, the Lease acquire/release, the onboarding
+	// builders — comes from Config.TargetNamespace (BOOP-395),
+	// not this constant; the two agree only when
+	// TARGET_NAMESPACE is "dev-tools". TestBuildJob pins the
+	// spec value.
 	jobNamespace = "dev-tools"
 
 	// Volume and mount names. Kept short and stable so a kubectl

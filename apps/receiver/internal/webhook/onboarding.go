@@ -86,16 +86,20 @@ func storageQuotaGi(storageQuotaGB int) resource.Quantity {
 // label by splitting the PVC name truncated hyphenated
 // tenants, so the PVC and the Job disagreed).
 //
+// namespace is where the PVC is created; OnboardTenantRepo
+// passes Config.TargetNamespace so onboarding follows the
+// same namespace the review path reads (BOOP-395).
+//
 // Already-exists is treated as success so a re-onboard
 // (operator deletes the tenant_repo row, recreates it,
 // runs OnboardTenantRepo again) does not fail on the
 // PVC's lifetime. The Lease and init Job follow the same
 // pattern.
-func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, tenantLabel string, storageQuotaGB int) error {
+func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, namespace string, names tenantRepoResourceNames, tenantLabel string, storageQuotaGB int) error {
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.PVCName,
-			Namespace: jobNamespace,
+			Namespace: namespace,
 			Labels: map[string]string{
 				"app":               "boop",
 				"boop.qubit/role":   "tenant-repo-pvc",
@@ -111,7 +115,7 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 			},
 		},
 	}
-	_, err := kube.CoreV1().PersistentVolumeClaims(jobNamespace).Create(ctx, pvc, metav1.CreateOptions{})
+	_, err := kube.CoreV1().PersistentVolumeClaims(namespace).Create(ctx, pvc, metav1.CreateOptions{})
 	if isAlreadyExists(err) {
 		return nil
 	}
@@ -131,6 +135,11 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 // OnboardTenantRepo — matching the PVC builder's contract,
 // so the two resources can never disagree (2026-10-23 review, F3).
 //
+// namespace is where the Lease is created; OnboardTenantRepo
+// passes Config.TargetNamespace so the review path's
+// acquire/release (handler.go, k8s_reconcile.go) resolves the
+// same object (BOOP-395).
+//
 // We initialise holderIdentity to an empty string and
 // acquireTime / renewTime to nil — the Lease object
 // exists for the runner's mutual-exclusion, not as a
@@ -140,11 +149,11 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 // last holder release?" can read the Lease's
 // Transitions field (Kubernetes populates it on every
 // acquire / release).
-func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, tenantLabel string) error {
+func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, namespace string, names tenantRepoResourceNames, tenantLabel string) error {
 	lease := &coordinationv1.Lease{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.LeaseName,
-			Namespace: jobNamespace,
+			Namespace: namespace,
 			Labels: map[string]string{
 				"app":               "boop",
 				"boop.qubit/role":   "tenant-repo-lock",
@@ -152,7 +161,7 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 			},
 		},
 	}
-	_, err := kube.CoordinationV1().Leases(jobNamespace).Create(ctx, lease, metav1.CreateOptions{})
+	_, err := kube.CoordinationV1().Leases(namespace).Create(ctx, lease, metav1.CreateOptions{})
 	if isAlreadyExists(err) {
 		return nil
 	}
@@ -221,7 +230,12 @@ type initJobDashboard struct {
 // F1: the builder used to sanitize the raw tenant ID independently,
 // which kept the one-derivation rule true only by coincidence
 // of identical inputs).
+//
+// namespace is where the init Job is created; OnboardTenantRepo
+// passes Config.TargetNamespace so the init Job lands next to
+// the PVC and Lease it provisions (BOOP-395).
 func buildInitJobForTenantRepo(
+	namespace string,
 	names tenantRepoResourceNames,
 	identity tenantRepoIdentity,
 	defaultBranch string,
@@ -282,7 +296,7 @@ func buildInitJobForTenantRepo(
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.InitJob,
-			Namespace: jobNamespace,
+			Namespace: namespace,
 			Labels: map[string]string{
 				"app":               "boop",
 				"boop.qubit/init":   "true",
@@ -446,6 +460,7 @@ func buildInitJobForTenantRepo(
 func createInitJobForTenantRepo(
 	ctx context.Context,
 	kube kubernetes.Interface,
+	namespace string,
 	names tenantRepoResourceNames,
 	identity tenantRepoIdentity,
 	defaultBranch string,
@@ -454,11 +469,11 @@ func createInitJobForTenantRepo(
 	image string,
 	storageQuotaGB int,
 ) error {
-	job, err := buildInitJobForTenantRepo(names, identity, defaultBranch, installationID, dashboard, image, storageQuotaGB)
+	job, err := buildInitJobForTenantRepo(namespace, names, identity, defaultBranch, installationID, dashboard, image, storageQuotaGB)
 	if err != nil {
 		return err
 	}
-	_, err = kube.BatchV1().Jobs(jobNamespace).Create(ctx, job, metav1.CreateOptions{})
+	_, err = kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
 	if isAlreadyExists(err) {
 		return nil
 	}
@@ -525,10 +540,15 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// Lease, and init Job builders all receive it; none re-derive it.
 	identity := newTenantRepoIdentity(tenantID, owner, name)
 
-	if err := createPVCForTenantRepo(ctx, h.kube, names, identity.TenantLabel, tenant.StorageQuotaGB); err != nil {
+	// BOOP-395: every onboarding resource is created in
+	// Config.TargetNamespace — the namespace the rest of the
+	// receiver already uses — so the Lease the review path's
+	// AcquireLease/ReleaseLease (handler.go, k8s_reconcile.go)
+	// target is the same object createLeaseForTenantRepo made.
+	if err := createPVCForTenantRepo(ctx, h.kube, h.cfg.TargetNamespace, names, identity.TenantLabel, tenant.StorageQuotaGB); err != nil {
 		return store.TenantRepo{}, err
 	}
-	if err := createLeaseForTenantRepo(ctx, h.kube, names, identity.TenantLabel); err != nil {
+	if err := createLeaseForTenantRepo(ctx, h.kube, h.cfg.TargetNamespace, names, identity.TenantLabel); err != nil {
 		return store.TenantRepo{}, err
 	}
 
@@ -556,7 +576,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
 	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
 	if err := createInitJobForTenantRepo(
-		ctx, h.kube, names, identity, jobBranch, installationID, dashboard,
+		ctx, h.kube, h.cfg.TargetNamespace, names, identity, jobBranch, installationID, dashboard,
 		h.cfg.JobImage, tenant.StorageQuotaGB,
 	); err != nil {
 		return store.TenantRepo{}, err

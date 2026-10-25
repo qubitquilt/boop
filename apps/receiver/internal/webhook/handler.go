@@ -2217,7 +2217,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// recovery from docs/operations.md.
 	leaseAcquired := false
 	if leaseName != "" {
-		held, err := AcquireLease(ctx, h.kube, jobNamespace, leaseName, jobName)
+		held, err := AcquireLease(ctx, h.kube, h.cfg.TargetNamespace, leaseName, jobName)
 		if err != nil {
 			if errors.Is(err, errLeaseNotProvisioned) {
 				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", args.delivery, "lease", leaseName, "job", jobName)
@@ -2248,7 +2248,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// the defer, and the release is best-effort.
 		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer releaseCancel()
-		if err := ReleaseLease(releaseCtx, h.kube, jobNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
+		if err := ReleaseLease(releaseCtx, h.kube, h.cfg.TargetNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
 			h.logger.Warn("submit-job lease release", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
 		}
 	}()
