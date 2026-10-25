@@ -296,17 +296,15 @@ GET https://openrouter.ai/api/v1/auth/key
 Authorization: Bearer <OPENROUTER_API_KEY>
 ```
 
-**How to read the artifact.** (Platform-admin gated.)
-`boop-expert-failure` schema does not appear as a `kind` in the
-artifact table — the upload pipeline records it with `kind: index`
-(the run's batch manifest). To find it: `GET /api/admin/runs/{id}`
-returns an `artifacts` array; the entry carrying the 402 detail
-has `filename: expert-failures-detail.json` (the BOOP-63 split:
-`expert-failures.json` is the lightweight summary, the `-detail`
-file carries the full `statusCode`, `body`, `raw`, and
-`retryAfterMs`). Copy that entry's integer `id`, then
-`GET /api/admin/runs/{id}/artifacts/{artifactId}/raw` streams the
-artifact body.
+**How to read the diagnostic.** The runner log carries the
+wrapped 402 at the `openrouter` lens line:
+`OpenRouter completion failed (402): <body>`. The body fields
+(`limit_source: openrouter_credits`, the model, and the full
+upstream response) are serialized into the run's dispatch
+snapshot (`serializeExpertFailure` in `sdk.ts:816`). A Job
+killed by `activeDeadlineSeconds` may never flush its artifacts
+to storage; the dispatch snapshot is written to the Job's work
+volume and is not available via the artifact API.
 
 **Recovery.** Recharge the account at openrouter.ai. The 30-minute
 Job deadline clears the stuck Jobs on its own; cancelling them is
