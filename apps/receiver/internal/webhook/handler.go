@@ -293,6 +293,17 @@ type pendingReviewReader interface {
 	GetPendingReview(ctx context.Context, owner, repo string, prNumber int) (store.PendingReview, error)
 }
 
+// tenantRepoReader is the read half of the tenant_repo store the
+// onboarding branch fallback consumes (BOOP-394). Same shape as
+// pendingReviewReader: *store.Store satisfies it directly,
+// production leaves the Handler field nil and reads through
+// store, and the onboarding tests inject a faulting reader to
+// reach the failed-row-read arm — a transient store failure the
+// concrete type cannot produce on demand.
+type tenantRepoReader interface {
+	GetTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error)
+}
+
 type Handler struct {
 	cfg      Config
 	logger   *slog.Logger
@@ -310,6 +321,15 @@ type Handler struct {
 	// refuse-to-write-through guards that keep a read outage from
 	// overwriting or erasing a pending head.
 	pendingReads pendingReviewReader
+	// tenantRepoReads is the read seam over tenant_repos for the
+	// onboarding default-branch fallback (BOOP-394). nil falls
+	// back to store, same contract as pendingReads; the onboarding
+	// tests inject a faulting reader to pin what a failed row read
+	// does to the branch the init Job clones and the row keeps.
+	// Writes never route through the seam — the store's
+	// empty-means-no-change guard, not the seam, decides what a
+	// conflicting row keeps.
+	tenantRepoReads tenantRepoReader
 	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation

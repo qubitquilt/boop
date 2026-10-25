@@ -475,6 +475,21 @@ func createInitJobForTenantRepo(
 // flips the state to "ready" when the working tree is
 // ready (via POST /api/internal/onboarding/.../complete).
 //
+// callerBranch is the caller's already-resolved default branch —
+// the installation payload's value on the webhook path — or empty
+// to let resolveOnboardingBranch resolve it (the admin onboard
+// route and the tenant-console add/resync routes pass empty; the
+// admin tenant-resume pass passes the row's recorded branch, the
+// one caller whose value is row-provenance). The name is the
+// contract:
+// whatever the caller passes here is treated as resolved and will
+// write the row, so a caller without a resolution passes empty
+// rather than a guess. The chain returns two values: the init
+// Job's PR_BASE_REF always carries a concrete branch, while the
+// row write carries empty unless callerBranch or the GitHub fetch
+// produced one, so the store's empty-means-no-change guard
+// decides what a conflicting row keeps (BOOP-394).
+//
 // The function is idempotent on re-call: every K8s
 // resource creation is already-exists-tolerant, and the
 // tenant_repos row is upserted. A re-onboard is the
@@ -487,7 +502,7 @@ func createInitJobForTenantRepo(
 // leaves the cluster in a recoverable state but the
 // tenant_repos row in its old shape; the operator can
 // re-run OnboardTenantRepo to resume.
-func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error) {
+func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, callerBranch string) (store.TenantRepo, error) {
 	if h.store == nil {
 		return store.TenantRepo{}, errors.New("onboarding: data layer disabled")
 	}
@@ -532,11 +547,16 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		Token: initToken,
 	}
 
-	defaultBranch := "main"
+	// BOOP-394: the default branch is resolved through one chain —
+	// resolveOnboardingBranch — so the fallback policy has a single
+	// home. The Job's PR_BASE_REF always carries a concrete branch;
+	// the row write carries empty whenever the chain ended in a
+	// guess, and the store's empty-means-no-change guard decides.
+	jobBranch, rowBranch := h.resolveOnboardingBranch(ctx, tenantID, owner, name, callerBranch)
 	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
 	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
 	if err := createInitJobForTenantRepo(
-		ctx, h.kube, names, identity, defaultBranch, installationID, dashboard,
+		ctx, h.kube, names, identity, jobBranch, installationID, dashboard,
 		h.cfg.JobImage, tenant.StorageQuotaGB,
 	); err != nil {
 		return store.TenantRepo{}, err
@@ -551,7 +571,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		Name:            name,
 		PVCName:         names.PVCName,
 		LeaseName:       names.LeaseName,
-		DefaultBranch:   defaultBranch,
+		DefaultBranch:   rowBranch,
 		OnboardingState: store.OnboardingProvisioning,
 	}
 	out, err := h.store.UpsertTenantRepo(ctx, row)
@@ -683,7 +703,13 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "owner and name are required", http.StatusBadRequest)
 		return
 	}
-	out, err := h.OnboardTenantRepo(r.Context(), tenantID, body.Owner, body.Name)
+
+	// BOOP-394: the default branch resolves inside
+	// OnboardTenantRepo — resolveOnboardingBranch fetches it from
+	// GitHub through the App installation client when the caller
+	// passes empty, so the init Job's PR_BASE_REF and the
+	// tenant_repos.default_branch column carry the same resolution.
+	out, err := h.OnboardTenantRepo(r.Context(), tenantID, body.Owner, body.Name, "")
 	if err != nil {
 		h.logger.Warn("onboard tenant repo", "tenant", tenantID, "owner", body.Owner, "name", body.Name, "err", err)
 		http.Error(w, "onboard failed", http.StatusInternalServerError)
@@ -697,6 +723,140 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 		LeaseName:       out.LeaseName,
 		OnboardingState: string(out.OnboardingState),
 	})
+}
+
+// resolveDefaultBranch resolves a repository's default branch
+// from GitHub through the App installation client. It is the
+// GitHub leg of resolveOnboardingBranch — the fallback policy's
+// single home — and no longer has direct route callers: the
+// admin / tenant-console paths pass an empty branch to
+// OnboardTenantRepo and the chain fetches for them.
+//
+// The resolution is best-effort: a nil ghClient, a failed call,
+// or an unknown tenant returns "" (not "main") so the chain
+// moves to its next half. Returning "main" here would clobber a
+// correct default_branch the installation path wrote — the exact
+// defect BOOP-394 resolves.
+//
+// Every failure return warns with the repo coordinates: a first
+// onboarding under a GitHub outage bakes the fallback into the
+// tenant_repos row, and without the log a stuck provisioning is
+// indistinguishable from a real resolution.
+func (h *Handler) resolveDefaultBranch(ctx context.Context, tenantID, owner, name string) string {
+	if h.ghClient == nil || h.store == nil {
+		// A wiring gap, not a transient outage: only the chain
+		// calls this, so reaching it with both nil means a
+		// hand-built Handler (or a boot) carries neither.
+		h.logger.Warn("resolve default branch: no github client or store",
+			"tenant", tenantID, "owner", owner, "name", name)
+		return ""
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		h.logger.Warn("resolve default branch: read tenant",
+			"tenant", tenantID, "owner", owner, "name", name, "err", err)
+		return ""
+	}
+	if tenant.GitHubAppID == nil || *tenant.GitHubAppID <= 0 {
+		h.logger.Warn("resolve default branch: tenant has no github installation",
+			"tenant", tenantID, "owner", owner, "name", name)
+		return ""
+	}
+	client := h.ghClient.ClientFor(*tenant.GitHubAppID)
+	branch, err := client.FetchRepoDefaultBranch(ctx, owner, name)
+	if err != nil {
+		h.logger.Warn("resolve default branch: github call failed",
+			"tenant", tenantID, "owner", owner, "name", name,
+			"installation", *tenant.GitHubAppID, "err", err)
+		return ""
+	}
+	return branch
+}
+
+// tenantRepoRead returns the tenant_repo read seam: the injected
+// faulting reader when one is wired, otherwise the concrete
+// store. Named for the pendingReviewRead sibling. Unlike that
+// accessor it has no not-wired arm: the only caller,
+// resolveOnboardingBranch, runs behind OnboardTenantRepo's
+// nil-store entry guard, so the returned reader is always
+// callable — and when neither seam nor store is wired the
+// interface would wrap a nil store, which is why that guard
+// exists.
+func (h *Handler) tenantRepoRead() tenantRepoReader {
+	if h.tenantRepoReads != nil {
+		return h.tenantRepoReads
+	}
+	return h.store
+}
+
+// resolveOnboardingBranch is the single home for the onboarding
+// default-branch fallback policy (BOOP-394): one chain, two
+// consumers. callerBranch is the value the caller already
+// resolved — the installation payload's default_branch — or empty
+// to let the chain resolve.
+//
+// The chain, in order:
+//
+//  1. callerBranch, when non-empty (the webhook payload).
+//  2. a GitHub fetch through the installation client
+//     (resolveDefaultBranch — the admin / tenant-console paths'
+//     resolution; warns on failure).
+//  3. the tenant_repo row's recorded value — the re-onboard
+//     recovery half: the Job keeps cloning the branch the row
+//     records. Warns, distinguishing a failed read from a
+//     genuinely absent row so a store outage is not mistaken for
+//     onboarding state.
+//  4. "main" as the last resort.
+//
+// It returns two values:
+//
+//   - jobBranch: what the init Job's PR_BASE_REF carries. Always
+//     non-empty — the chain ends at "main", and the runner's
+//     assertSafeRef rejects an empty ref.
+//   - rowBranch: what the tenant_repos upsert receives. It
+//     mirrors callerBranch when the caller supplied one and the
+//     GitHub fetch otherwise; the chain never invents a row value
+//     of its own. When the chain fell back — to the row's
+//     recorded value or to "main" — rowBranch is empty: the
+//     INSERT coerces it to 'main' (a fresh onboarding is
+//     byte-identical to the old hardcoded value) and the
+//     empty-means-no-change COALESCE guard — not the fallback —
+//     decides what a conflicting row keeps. That matters when
+//     the row read itself failed: the row may exist and record
+//     a different branch, and a guessed "main" would permanently
+//     rewrite it. The flip side is on the caller: a callerBranch
+//     the caller did not resolve (a hardcoded branch) WILL write
+//     the row, which is why the parameter carries its contract in
+//     its name.
+func (h *Handler) resolveOnboardingBranch(ctx context.Context, tenantID, owner, name, callerBranch string) (jobBranch, rowBranch string) {
+	branch := callerBranch
+	if branch == "" {
+		branch = h.resolveDefaultBranch(ctx, tenantID, owner, name)
+	}
+	if branch != "" {
+		return branch, branch
+	}
+	// Both halves unresolved. The row is the recovery half; its
+	// value feeds the Job but never rewrites the row itself.
+	existing, err := h.tenantRepoRead().GetTenantRepo(ctx, tenantID, owner, name)
+	if err == nil && existing.DefaultBranch != "" {
+		h.logger.Warn("onboarding: default branch unresolved; using the row's recorded value",
+			"tenant", tenantID, "owner", owner, "name", name,
+			"default_branch", existing.DefaultBranch)
+		return existing.DefaultBranch, ""
+	}
+	if err != nil && !errors.Is(err, store.ErrUnknownTenantRepo) {
+		// The read itself failed (DB, network). Surface the
+		// error and fall back to main — distinguish it from a
+		// genuinely absent row so a store outage is not
+		// mistaken for onboarding state.
+		h.logger.Warn("onboarding: tenant_repo read failed; default branch falls back to main",
+			"tenant", tenantID, "owner", owner, "name", name, "err", err)
+		return "main", ""
+	}
+	h.logger.Warn("onboarding: no tenant_repo row; default branch falls back to main",
+		"tenant", tenantID, "owner", owner, "name", name)
+	return "main", ""
 }
 
 // CompleteOnboardingRequest is the body of POST

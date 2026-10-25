@@ -138,7 +138,7 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 			if repo.OnboardingState == store.OnboardingReady {
 				continue
 			}
-			if _, err := h.OnboardTenantRepo(provisionCtx, tenantID, repo.Owner, repo.Name); err != nil {
+			if _, err := h.OnboardTenantRepo(provisionCtx, tenantID, repo.Owner, repo.Name, repo.DefaultBranch); err != nil {
 				h.logger.Warn("admin tenant resume provision", "tenant", tenantID, "owner", repo.Owner, "name", repo.Name, "err", err)
 				http.Error(w, "provision failed; retry resume", http.StatusInternalServerError)
 				return

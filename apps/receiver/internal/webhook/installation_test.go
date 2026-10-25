@@ -285,6 +285,24 @@ func TestHandleInstallation_OnboardCreated(t *testing.T) {
 	if len(repos) != 3 {
 		t.Fatalf("repos = %d, want 3: %+v", len(repos), repos)
 	}
+	// BOOP-394: the payload's default_branch lands on the row
+	// and the init Job. The sample's infra repo defaults to
+	// develop — the installation path must record it, not a
+	// hardcoded main.
+	infra, err := st.GetTenantRepo(ctx, "qubitquilt", "qubitquilt", "infra")
+	if err != nil {
+		t.Fatalf("get infra repo: %v", err)
+	}
+	if infra.DefaultBranch != "develop" {
+		t.Errorf("infra default_branch = %q, want develop", infra.DefaultBranch)
+	}
+	infraJob, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, "boop-init-qubitquilt-qubitquilt-infra", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get infra init job: %v", err)
+	}
+	if baseRef := initJobBaseRef(t, infraJob); baseRef != "develop" {
+		t.Errorf("infra PR_BASE_REF = %q, want develop", baseRef)
+	}
 	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(ctx, "boop-qubitquilt-qubitquilt-boop", metav1.GetOptions{})
 	if err != nil {
 		t.Errorf("pvc not created: %v", err)

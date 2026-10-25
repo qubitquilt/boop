@@ -1,21 +1,29 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
@@ -121,7 +129,7 @@ func TestOnboardTenantRepo_HappyPath(t *testing.T) {
 	seedTenant(t, h.store, "acme")
 	ctx := context.Background()
 
-	out, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop")
+	out, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main")
 	if err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
@@ -159,16 +167,104 @@ func TestOnboardTenantRepo_Idempotent(t *testing.T) {
 	seedTenant(t, h.store, "acme")
 	ctx := context.Background()
 
-	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 	// Second call must not error on already-exists.
-	out, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop")
+	out, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main")
 	if err != nil {
 		t.Fatalf("second: %v", err)
 	}
 	if out.OnboardingState != store.OnboardingProvisioning {
 		t.Errorf("state after re-onboard = %q", out.OnboardingState)
+	}
+}
+
+// BOOP-394: a callerBranch that carries a resolution feeds both
+// consumers — the init Job's PR_BASE_REF clones it and the row
+// write records it, so under a resolved branch the two agree. A
+// repo defaulting to "develop" must clone at origin/develop, not
+// origin/main. The fallback arms differ by design: there the env
+// carries the fallback while the store's guard keeps the row (see
+// TestOnboardTenantRepo_FaultingRowReadDefersToStoreGuard).
+func TestOnboardTenantRepo_NonMainDefaultBranch(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	row, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "develop")
+	if err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	if row.DefaultBranch != "develop" {
+		t.Errorf("default_branch = %q, want develop", row.DefaultBranch)
+	}
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	if baseRef := initJobBaseRef(t, job); baseRef != "develop" {
+		t.Errorf("PR_BASE_REF = %q, want develop", baseRef)
+	}
+	// The env var and the column come from the same value.
+	if baseRef := initJobBaseRef(t, job); baseRef != row.DefaultBranch {
+		t.Errorf("PR_BASE_REF %q and default_branch %q disagree", baseRef, row.DefaultBranch)
+	}
+}
+
+// BOOP-394: an empty branch falls back to the tenant_repo row's
+// recorded value — the chain's recovery half when the caller and
+// the GitHub leg could not resolve — and only a fresh onboarding
+// with no row falls back to "main". The env carries that fallback
+// while the row write stays empty, so the store's guard keeps the
+// recorded branch rather than a guessed value.
+func TestOnboardTenantRepo_EmptyBranchPrefersExistingRow(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	ctx := context.Background()
+	// Seed the row the installation path wrote (a non-main branch).
+	if _, err := h.store.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "alpha",
+		Name:            "boop",
+		DefaultBranch:   "develop",
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+	row, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "")
+	if err != nil {
+		t.Fatalf("re-onboard: %v", err)
+	}
+	if row.DefaultBranch != "develop" {
+		t.Errorf("default_branch after re-onboard = %q, want develop (kept from the row)", row.DefaultBranch)
+	}
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	if baseRef := initJobBaseRef(t, job); baseRef != "develop" {
+		t.Errorf("PR_BASE_REF = %q, want develop (the row's value)", baseRef)
+	}
+}
+
+// BOOP-394: an empty branch with no existing row falls back to
+// "main" so a first onboarding that cannot resolve still produces
+// a usable Job and row.
+func TestOnboardTenantRepo_EmptyBranchFallsBackToMain(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	row, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "")
+	if err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	if row.DefaultBranch != "main" {
+		t.Errorf("default_branch = %q, want main", row.DefaultBranch)
+	}
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	if baseRef := initJobBaseRef(t, job); baseRef != "main" {
+		t.Errorf("PR_BASE_REF = %q, want main", baseRef)
 	}
 }
 
@@ -187,7 +283,7 @@ func TestOnboardTenantRepo_PVCMatchesQuota(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
-	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-alpha-boop", metav1.GetOptions{})
@@ -206,7 +302,7 @@ func TestOnboardTenantRepo_PVCMatchesQuota(t *testing.T) {
 func TestOnboardTenantRepo_PVCAccessMode(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-alpha-boop", metav1.GetOptions{})
@@ -240,7 +336,7 @@ func TestOnboardTenantRepo_RejectsMissingInstallation(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("seed tenant: %v", err)
 			}
-			_, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop")
+			_, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main")
 			if err == nil || err.Error() != "onboarding: tenant has no GitHub installation" {
 				t.Fatalf("onboard err = %v, want missing-installation error", err)
 			}
@@ -257,7 +353,7 @@ func TestOnboardTenantRepo_RejectsMissingInstallation(t *testing.T) {
 func TestOnboardTenantRepo_InitJobContract(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	row, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop")
+	row, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main")
 	if err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
@@ -475,7 +571,7 @@ func TestBuildInitJobForTenantRepo_RejectsInvalidInstallationID(t *testing.T) {
 func TestOnboardTenantRepo_TenantLabelConsistentAcrossResources(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme-team-")
-	if _, err := h.OnboardTenantRepo(context.Background(), "acme-team-", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme-team-", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-team--alpha-boop", metav1.GetOptions{})
@@ -527,7 +623,7 @@ func TestOnboardTenantRepo_TenantLabelConsistentAcrossResources(t *testing.T) {
 func TestOnboardTenantRepo_InitJobSharesSubPathWithReviewJob(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
@@ -571,7 +667,7 @@ func TestCompleteTenantRepoOnboarding(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
 	ctx := context.Background()
-	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	if err := h.CompleteTenantRepoOnboarding(ctx, "acme", "alpha", "boop", "abc1234567890def"); err != nil {
@@ -732,7 +828,7 @@ func TestAdminOnboardTenantRepo_RejectsEmptyFields(t *testing.T) {
 func TestInternalOnboardingComplete_HappyPath(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 
@@ -767,7 +863,7 @@ func TestInternalOnboardingComplete_HappyPath(t *testing.T) {
 func TestInternalOnboardingComplete_WrongTokenRejected(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	mux := http.NewServeMux()
@@ -810,6 +906,82 @@ var errEOF = readEOF{}
 type readEOF struct{}
 
 func (readEOF) Error() string { return "EOF" }
+
+// BOOP-394: resolveDefaultBranch fetches the repository's default
+// branch through the App's installation client — the admin /
+// tenant-console paths' resolution leg. The recording transport
+// routes on URL path only, so the access-token mint and the repo
+// GET both land on the same fixture.
+func TestResolveDefaultBranch_ResolvesFromGitHub(t *testing.T) {
+	s := storetest.Open(t)
+	seedTenant(t, s, "acme") // seeds installation 67890
+	rt := &recordingRoundTripper{}
+	rt.handler = func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/app/installations/67890/access_tokens":
+			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+		case req.URL.Path == "/repos/alpha/boop":
+			return jsonResp(200, `{"name":"boop","default_branch":"develop"}`), nil
+		}
+		return jsonResp(404, `{"message":"not found: `+req.URL.Path+`"}`), nil
+	}
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey: %v", err)
+	}
+	endpoints, err := boopgithub.FromBase("http://github.test")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	h := &Handler{
+		cfg:      Config{JobTokenSecret: "test-job-token-secret"},
+		store:    s,
+		ghClient: boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints, HTTPClient: &http.Client{Transport: rt}}),
+		logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	if got := h.resolveDefaultBranch(context.Background(), "acme", "alpha", "boop"); got != "develop" {
+		t.Errorf("resolveDefaultBranch = %q, want develop", got)
+	}
+}
+
+// BOOP-394: an unresolvable branch is "", never a guessed branch.
+// The empty value hands OnboardTenantRepo the fallback chain
+// (existing row, then main); returning "main" here would clobber a
+// correct default_branch whenever GitHub is unreachable.
+func TestResolveDefaultBranch_UnresolvableReturnsEmpty(t *testing.T) {
+	s := storetest.Open(t)
+	seedTenant(t, s, "acme")
+	rt := &recordingRoundTripper{}
+	rt.handler = func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/app/installations/67890/access_tokens":
+			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+		}
+		return jsonResp(404, `{"message":"not found: `+req.URL.Path+`"}`), nil
+	}
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey: %v", err)
+	}
+	endpoints, err := boopgithub.FromBase("http://github.test")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	h := &Handler{
+		cfg:      Config{JobTokenSecret: "test-job-token-secret"},
+		store:    s,
+		ghClient: boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints, HTTPClient: &http.Client{Transport: rt}}),
+		logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	if got := h.resolveDefaultBranch(context.Background(), "acme", "alpha", "boop"); got != "" {
+		t.Errorf("resolveDefaultBranch = %q, want empty on a failed resolution", got)
+	}
+	// No GitHub client configured at all is the same answer.
+	h.ghClient = nil
+	if got := h.resolveDefaultBranch(context.Background(), "acme", "alpha", "boop"); got != "" {
+		t.Errorf("resolveDefaultBranch with no ghClient = %q, want empty", got)
+	}
+}
 
 // BOOP-75: every route under /api/admin/* now runs the same
 // dashboard-session + platform-admin gate. main.go wires
@@ -867,4 +1039,422 @@ func TestAdminOnboardTenantRepo_SessionGate(t *testing.T) {
 	if w := doPost(""); w.Code != http.StatusUnauthorized {
 		t.Errorf("no session status = %d, want 401", w.Code)
 	}
+}
+
+// failingTenantRepoReader faults GetTenantRepo so the onboarding
+// tests can reach the failed-row-read arm of the branch fallback
+// (PR #704 review): the contract under test is what onboarding
+// does when the row read fails while the row itself exists — a
+// transient store failure the concrete store type cannot produce
+// on demand. Mirrors failingPendingReviewReader, the pendingReads
+// seam's test double. The seam is read-only: writes still run
+// against the real store, and the store's empty-means-no-change
+// guard — not the seam — decides what a conflicting row keeps.
+type failingTenantRepoReader struct {
+	inner *store.Store
+	err   error
+}
+
+func (f *failingTenantRepoReader) GetTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error) {
+	if f.err != nil {
+		return store.TenantRepo{}, f.err
+	}
+	return f.inner.GetTenantRepo(ctx, tenantID, owner, name)
+}
+
+// newCapturingOnboardingHandler builds a Handler wired like
+// newOnboardingHandler but routes the structured log output into
+// a buffer the test can assert on — the default handler discards
+// it, so removing a diagnostic or one of its fields would
+// otherwise still pass (PR #704 review, F2).
+func newCapturingOnboardingHandler(t *testing.T) (*Handler, *fake.Clientset, *bytes.Buffer) {
+	t.Helper()
+	s := storetest.Open(t)
+	kube := fake.NewSimpleClientset()
+	buf := &bytes.Buffer{}
+	return &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
+			JobTokenSecret:  "test-job-token-secret",
+		},
+		store:  s,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(buf, nil)),
+	}, kube, buf
+}
+
+// findLogLine decodes the captured JSON log lines and returns the
+// first one whose msg matches, failing the test when absent.
+func findLogLine(t *testing.T, buf *bytes.Buffer, msg string) map[string]any {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("decode log line %q: %v", line, err)
+		}
+		if m["msg"] == msg {
+			return m
+		}
+	}
+	t.Fatalf("no log line with msg %q in:\n%s", msg, buf.String())
+	return nil
+}
+
+// initJobBaseRef returns the init Job's PR_BASE_REF value, failing
+// the test when the env var is absent — the found-flag pattern, so
+// a dropped or renamed key cannot pass silently (PR #704 review).
+func initJobBaseRef(t *testing.T, job *batchv1.Job) string {
+	t.Helper()
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "PR_BASE_REF" {
+			return e.Value
+		}
+	}
+	t.Fatalf("init job has no PR_BASE_REF env var: %+v", job.Spec.Template.Spec.Containers[0].Env)
+	return ""
+}
+
+// assertNoLogLine fails the test when a line with msg was
+// captured — the inverse of findLogLine, for pinning that a clean
+// resolution emitted no fallback noise.
+func assertNoLogLine(t *testing.T, buf *bytes.Buffer, msg string) {
+	t.Helper()
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if raw == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			continue
+		}
+		if m["msg"] == msg {
+			t.Fatalf("unexpected log line %q: %s", msg, raw)
+		}
+	}
+}
+
+// logField renders a decoded slog JSON field for comparison — the
+// handler emits numbers as float64 regardless of the source type.
+func logField(t *testing.T, line map[string]any, key string) string {
+	t.Helper()
+	v, ok := line[key]
+	if !ok {
+		t.Fatalf("log line %+v has no %q field", line, key)
+	}
+	return fmt.Sprint(v)
+}
+
+// PR #704 review, F2: resolveDefaultBranch's failure warns only
+// matter if a test can see them. Every failure return is pinned
+// with its message and fields.
+func TestResolveDefaultBranch_FailureLogs(t *testing.T) {
+	s := storetest.Open(t)
+	ctx := context.Background()
+
+	t.Run("no github client", func(t *testing.T) {
+		buf := &bytes.Buffer{}
+		h := &Handler{store: s, logger: slog.New(slog.NewJSONHandler(buf, nil))}
+		if got := h.resolveDefaultBranch(ctx, "acme", "alpha", "boop"); got != "" {
+			t.Fatalf("resolveDefaultBranch = %q, want empty", got)
+		}
+		line := findLogLine(t, buf, "resolve default branch: no github client or store")
+		for key, want := range map[string]string{"tenant": "acme", "owner": "alpha", "name": "boop"} {
+			if got := logField(t, line, key); got != want {
+				t.Errorf("log %s = %q, want %q", key, got, want)
+			}
+		}
+	})
+
+	t.Run("read tenant failed", func(t *testing.T) {
+		// A bogus tenant id drives GetTenant to ErrUnknownTenant —
+		// no store seam needed (PR #704 review: this arm is
+		// pinnable with the recording client).
+		buf := &bytes.Buffer{}
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatalf("rsa.GenerateKey: %v", err)
+		}
+		endpoints, err := boopgithub.FromBase("http://github.test")
+		if err != nil {
+			t.Fatalf("FromBase: %v", err)
+		}
+		h := &Handler{
+			store:    s,
+			logger:   slog.New(slog.NewJSONHandler(buf, nil)),
+			ghClient: boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints}),
+		}
+		if got := h.resolveDefaultBranch(ctx, "ghost", "alpha", "boop"); got != "" {
+			t.Fatalf("resolveDefaultBranch = %q, want empty", got)
+		}
+		line := findLogLine(t, buf, "resolve default branch: read tenant")
+		for key, want := range map[string]string{"tenant": "ghost", "owner": "alpha", "name": "boop"} {
+			if got := logField(t, line, key); got != want {
+				t.Errorf("log %s = %q, want %q", key, got, want)
+			}
+		}
+		if got := logField(t, line, "err"); got == "" {
+			t.Error("log err is empty; the read failure must ride the line")
+		}
+	})
+
+	t.Run("tenant has no installation", func(t *testing.T) {
+		appID := int64(0)
+		if _, err := s.UpsertTenant(ctx, store.Tenant{
+			ID: "noapp", DisplayName: "noapp", Plan: store.PlanSolo,
+			GitHubAppID: &appID, StorageQuotaGB: 5,
+		}); err != nil {
+			t.Fatalf("seed tenant: %v", err)
+		}
+		buf := &bytes.Buffer{}
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatalf("rsa.GenerateKey: %v", err)
+		}
+		endpoints, err := boopgithub.FromBase("http://github.test")
+		if err != nil {
+			t.Fatalf("FromBase: %v", err)
+		}
+		h := &Handler{
+			store:    s,
+			logger:   slog.New(slog.NewJSONHandler(buf, nil)),
+			ghClient: boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints}),
+		}
+		if got := h.resolveDefaultBranch(ctx, "noapp", "alpha", "boop"); got != "" {
+			t.Fatalf("resolveDefaultBranch = %q, want empty", got)
+		}
+		line := findLogLine(t, buf, "resolve default branch: tenant has no github installation")
+		if got := logField(t, line, "tenant"); got != "noapp" {
+			t.Errorf("log tenant = %q, want noapp", got)
+		}
+	})
+
+	t.Run("github call failed", func(t *testing.T) {
+		seedTenant(t, s, "acme") // installation 67890
+		buf := &bytes.Buffer{}
+		rt := &recordingRoundTripper{}
+		rt.handler = func(req *http.Request) (*http.Response, error) {
+			switch {
+			case req.URL.Path == "/app/installations/67890/access_tokens":
+				return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+			}
+			return jsonResp(404, `{"message":"not found: `+req.URL.Path+`"}`), nil
+		}
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatalf("rsa.GenerateKey: %v", err)
+		}
+		endpoints, err := boopgithub.FromBase("http://github.test")
+		if err != nil {
+			t.Fatalf("FromBase: %v", err)
+		}
+		h := &Handler{
+			store:    s,
+			logger:   slog.New(slog.NewJSONHandler(buf, nil)),
+			ghClient: boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints, HTTPClient: &http.Client{Transport: rt}}),
+		}
+		if got := h.resolveDefaultBranch(ctx, "acme", "alpha", "boop"); got != "" {
+			t.Fatalf("resolveDefaultBranch = %q, want empty", got)
+		}
+		line := findLogLine(t, buf, "resolve default branch: github call failed")
+		for key, want := range map[string]string{"tenant": "acme", "owner": "alpha", "name": "boop", "installation": "67890"} {
+			if got := logField(t, line, key); got != want {
+				t.Errorf("log %s = %q, want %q", key, got, want)
+			}
+		}
+		if got := logField(t, line, "err"); got == "" {
+			t.Error("log err is empty; the GitHub failure must ride the line")
+		}
+	})
+}
+
+// PR #704 review (round 2): no test reached the failed-row-read
+// arm of the branch fallback — the concrete store type has no
+// seam to force a read error. The tenantRepoReads seam plus the
+// capturing logger pins both the outcome and the log line, and
+// the guard the arm exists for: when the GitHub lookup and the
+// row read both fail, the Job clones the "main" last resort while
+// a row the read could not see keeps its recorded branch — the
+// store's empty-means-no-change guard decides, not the guess.
+func TestOnboardTenantRepo_FaultingRowReadDefersToStoreGuard(t *testing.T) {
+	s := storetest.Open(t)
+	seedTenant(t, s, "acme")
+	// The row the installation path wrote: the value a transient
+	// read failure must not let the fallback rewrite.
+	if _, err := s.UpsertTenantRepo(context.Background(), store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "alpha",
+		Name:            "boop",
+		DefaultBranch:   "develop",
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+
+	h, kube, buf := newCapturingOnboardingHandler(t)
+	h.store = s
+
+	// GitHub leg fails (the outage half of the double failure)…
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey: %v", err)
+	}
+	endpoints, err := boopgithub.FromBase("http://github.test")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	rt := &recordingRoundTripper{}
+	rt.handler = func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/app/installations/67890/access_tokens":
+			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+		}
+		return jsonResp(404, `{"message":"not found: `+req.URL.Path+`"}`), nil
+	}
+	h.ghClient = boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints, HTTPClient: &http.Client{Transport: rt}})
+	// …and the row read fails (the store half).
+	h.tenantRepoReads = &failingTenantRepoReader{inner: s, err: errors.New("injected tenant-repo read failure")}
+
+	out, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "")
+	if err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+
+	// The Job clones the chain's last resort…
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	if baseRef := initJobBaseRef(t, job); baseRef != "main" {
+		t.Errorf("PR_BASE_REF = %q, want main (the chain's last resort)", baseRef)
+	}
+	// …while the row keeps the branch the read could not see.
+	if out.DefaultBranch != "develop" {
+		t.Errorf("returned default_branch = %q, want develop (the store guard kept it)", out.DefaultBranch)
+	}
+	row, err := s.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get row: %v", err)
+	}
+	if row.DefaultBranch != "develop" {
+		t.Errorf("row default_branch = %q, want develop (a guessed main would have rewritten it)", row.DefaultBranch)
+	}
+
+	// The logs carry the double failure with its context: the
+	// GitHub leg names the installation and the error, the row
+	// read names its error, and the row-value arm never fired.
+	line := findLogLine(t, buf, "resolve default branch: github call failed")
+	if got := logField(t, line, "installation"); got != "67890" {
+		t.Errorf("log installation = %q, want 67890", got)
+	}
+	if got := logField(t, line, "err"); got == "" {
+		t.Error("github-call-failed log has an empty err")
+	}
+	line = findLogLine(t, buf, "onboarding: tenant_repo read failed; default branch falls back to main")
+	if got := logField(t, line, "err"); got != "injected tenant-repo read failure" {
+		t.Errorf("log err = %q, want the injected failure", got)
+	}
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			continue
+		}
+		if m["msg"] == "onboarding: default branch unresolved; using the row's recorded value" {
+			t.Fatalf("row-value arm fired on a failed read: %s", raw)
+		}
+	}
+}
+
+// PR #704 review, F1: a genuinely absent row and a failed read
+// must land in distinguishable log lines. The no-row arm runs on
+// the same chain with the seam unwired.
+func TestOnboardTenantRepo_NoRowFallbackLog(t *testing.T) {
+	h, kube, buf := newCapturingOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", ""); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	line := findLogLine(t, buf, "onboarding: no tenant_repo row; default branch falls back to main")
+	if _, hasErr := line["err"]; hasErr {
+		t.Errorf("no-row log carries an err field: %+v", line)
+	}
+	if _, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{}); err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+}
+
+// PR #704 review: every fallback test drove the GitHub leg into
+// failure, so a regression that made rowBranch always return empty
+// would keep the suite green — and a renamed default branch would
+// then stop updating the column. This pins the success path: the
+// GitHub leg resolves, the Job clones the resolution, and the row
+// write carries it, so a row recorded under an older branch
+// updates to the repo's current truth.
+func TestOnboardTenantRepo_GitHubResolutionWritesRow(t *testing.T) {
+	s := storetest.Open(t)
+	seedTenant(t, s, "acme") // installation 67890
+	// A row from a prior onboarding, recorded under the old branch.
+	if _, err := s.UpsertTenantRepo(context.Background(), store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "alpha",
+		Name:            "boop",
+		DefaultBranch:   "main",
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+
+	h, kube, buf := newCapturingOnboardingHandler(t)
+	h.store = s
+	// GitHub resolves the repo's NEW default branch — the rename case.
+	rt := &recordingRoundTripper{}
+	rt.handler = func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Path == "/app/installations/67890/access_tokens":
+			return jsonResp(200, `{"token":"ghs_test","expires_at":"2030-01-01T00:00:00Z"}`), nil
+		case req.URL.Path == "/repos/alpha/boop":
+			return jsonResp(200, `{"name":"boop","default_branch":"trunk"}`), nil
+		}
+		return jsonResp(404, `{"message":"not found: `+req.URL.Path+`"}`), nil
+	}
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey: %v", err)
+	}
+	endpoints, err := boopgithub.FromBase("http://github.test")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	h.ghClient = boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints, HTTPClient: &http.Client{Transport: rt}})
+
+	out, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "")
+	if err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	if baseRef := initJobBaseRef(t, job); baseRef != "trunk" {
+		t.Errorf("PR_BASE_REF = %q, want trunk (the GitHub resolution)", baseRef)
+	}
+	if out.DefaultBranch != "trunk" {
+		t.Errorf("returned default_branch = %q, want trunk", out.DefaultBranch)
+	}
+	row, err := s.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get row: %v", err)
+	}
+	if row.DefaultBranch != "trunk" {
+		t.Errorf("row default_branch = %q, want trunk (the resolution writes; a rename must update the column)", row.DefaultBranch)
+	}
+	// A clean resolution emits no fallback noise.
+	assertNoLogLine(t, buf, "resolve default branch: github call failed")
+	assertNoLogLine(t, buf, "onboarding: default branch unresolved; using the row's recorded value")
+	assertNoLogLine(t, buf, "onboarding: tenant_repo read failed; default branch falls back to main")
+	assertNoLogLine(t, buf, "onboarding: no tenant_repo row; default branch falls back to main")
 }

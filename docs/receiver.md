@@ -868,8 +868,21 @@ writes the tenant-repo row as `provisioning`. The init Job's internal
 complete callback flips `tenant_repos.onboarding_state` to `ready` and
 stamps the cloned head SHA.
 
-One `defaultBranch` local feeds both the row's `default_branch` column
-and the init Job's `PR_BASE_REF`, alongside `PR_OWNER` and `PR_REPO`.
+The default branch is resolved once per onboarding through one
+chain — `resolveOnboardingBranch` — and feeds both the row's
+`default_branch` column and the init Job's `PR_BASE_REF`, alongside
+`PR_OWNER` and `PR_REPO` (BOOP-394). The chain tries the install
+payload's branch (webhook path), a GitHub fetch through the App's
+installation client (admin and tenant-console paths), the row's
+recorded `default_branch`, then `main`; every unresolved step warns
+with the repo coordinates, so a fallback branch is distinguishable
+from a resolved one in operator logs. The Job always receives a
+concrete branch. The row write receives one only when the payload
+or the GitHub fetch produced it: when the chain ends in a guess —
+including when the row read itself fails — the write hands in the
+empty value, the INSERT coerces it to `main`, and the
+"empty means no change" COALESCE contract the tenant credential
+columns use protects whatever a conflicting row already records.
 The Job reads `GITHUB_APP_ID` from `boop-secrets` and takes
 `GITHUB_APP_INSTALLATION_ID` from the tenant's `github_app_id`. The App
 private key is a read-only `SubPath` file mount from the same Secret,

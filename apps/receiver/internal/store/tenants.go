@@ -508,12 +508,19 @@ func (s *Store) HasWebhookSecret(ctx context.Context, id string) (bool, error) {
 // configurable fields are overwritten. The (tenant_id,
 // owner, name) keys are immutable — they identify the
 // (GitHub customer, GitHub repo) the row is about.
+//
+// default_branch follows the "empty means no change" COALESCE
+// contract the tenant credential columns use (BOOP-394): a caller
+// with no resolution available hands in "" and the stored value
+// survives — a re-onboard cannot clobber the branch a previous
+// onboarding recorded. A caller that resolved the branch (the
+// installation payload, or a GitHub API fetch) writes it, so a
+// repo whose default branch changed updates the column together
+// with the init Job env it feeds. The INSERT slot coerces "" to
+// 'main' so a fresh row never stores an empty branch.
 func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo, error) {
 	if r.TenantID == "" || r.Owner == "" || r.Name == "" {
 		return TenantRepo{}, errors.New("store: UpsertTenantRepo: empty key")
-	}
-	if r.DefaultBranch == "" {
-		r.DefaultBranch = "main"
 	}
 	if r.OnboardingState == "" {
 		r.OnboardingState = OnboardingPending
@@ -525,11 +532,15 @@ func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo,
 			default_branch, lfs_enabled,
 			onboarding_state,
 			last_synced_at, last_synced_sha
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		) VALUES ($1, $2, $3, $4, $5, COALESCE(NULLIF($6, ''), 'main'), $7, $8, $9, $10)
 		ON CONFLICT(tenant_id, owner, name) DO UPDATE SET
 			pvc_name         = excluded.pvc_name,
 			lease_name       = excluded.lease_name,
-			default_branch   = excluded.default_branch,
+			-- The raw $6 parameter (not excluded.default_branch,
+			-- which already carries the INSERT-time 'main'
+			-- coercion) so an empty caller value keeps the
+			-- stored branch instead of rewriting it to 'main'.
+			default_branch   = COALESCE(NULLIF($6, ''), tenant_repos.default_branch),
 			lfs_enabled      = excluded.lfs_enabled,
 			onboarding_state = excluded.onboarding_state,
 			last_synced_at   = excluded.last_synced_at,

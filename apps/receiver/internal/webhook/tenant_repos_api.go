@@ -123,7 +123,10 @@ func (h *Handler) TenantRepoAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	row, err := h.OnboardTenantRepo(ctx, id, body.Owner, body.Name)
+	// BOOP-394: an empty branch lets OnboardTenantRepo's
+	// resolveOnboardingBranch chain fetch the default branch from
+	// GitHub (and fall back to the row, then main when it cannot).
+	row, err := h.OnboardTenantRepo(ctx, id, body.Owner, body.Name, "")
 	if err != nil {
 		h.logger.Warn("tenant repo onboard", "tenant", id, "owner", body.Owner, "name", body.Name, "err", err)
 		http.Error(w, "onboard failed", http.StatusInternalServerError)
@@ -170,7 +173,11 @@ func (h *Handler) TenantRepoResync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	row, err := h.OnboardTenantRepo(ctx, id, owner, name)
+	// BOOP-394: an empty branch lets OnboardTenantRepo's
+	// resolveOnboardingBranch chain resolve — a successful GitHub
+	// fetch writes the fresh resolution; a failed one leaves the
+	// row's branch to the store's empty-means-no-change guard.
+	row, err := h.OnboardTenantRepo(ctx, id, owner, name, "")
 	if err != nil {
 		h.logger.Warn("tenant repo resync", "tenant", id, "owner", owner, "name", name, "err", err)
 		http.Error(w, "resync failed", http.StatusInternalServerError)

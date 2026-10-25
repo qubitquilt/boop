@@ -269,7 +269,7 @@ func TestResolveTenantPVC_HappyPath(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
-	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	if err := h.store.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingReady); err != nil {
@@ -303,7 +303,7 @@ func TestResolveTenantPVC_NotReady(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
-	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop"); err != nil {
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
 	// onboarding_state is "provisioning" — resolveTenantPVCLease
