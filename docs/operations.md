@@ -279,8 +279,10 @@ hits its 30-minute `activeDeadlineSeconds`, which kills it.
   `OpenRouter completion failed (402): <body>`. The body
   fields (`limit_source: openrouter_credits`, the model, and
   the full upstream response) are preserved in the
-  `boop-expert-failure` artifact — fetch it with
-  `GET /api/admin/runs/{id}/artifacts/boop-expert-failure/presign`.
+  `boop-expert-failure` artifact — artifact fields are capped
+  (error body ≤ 500 chars, walkthrough ≤ 2000 chars, raw ≤ 4000
+  chars). A job killed by `activeDeadlineSeconds` may never push
+  its artifacts to storage if it dies before the push.
 
 **How to read the balance.** The `OPENROUTER_API_KEY` lives in
 `boop-secrets`. Two reads:
@@ -318,13 +320,17 @@ Content-Type: application/json
 
 The handler returns 400 if `confirm` is not `true` or `reason` is
 empty, and 409 if the prior run is not yet terminal. A Job killed by
-`activeDeadlineSeconds` may not have a terminal run row in the store
-(the reconciler's terminal-state backfill never fired); in that case
-the run is stuck at `running` and a rerun is not possible until the
-row is resolved — file a ticket.
+`activeDeadlineSeconds` reaches a terminal run row within ~30s: the
+reconciler flips the row to `failed` when it next syncs (every 30s)
+and sees the dead Job, so the rerun precondition holds once that tick
+completes.
 
 **Related tickets.** BOOP-387, BOOP-386 (faster 402 failure, separate
 decision-gated change).
+
+> **Note.** The receiver has no automated test confirming this rerun
+> contract against the running binary. Doc claims are based on code
+> inspection; a follow-up should add integration coverage (BOOP-609).
 
 ### IngressRoute CR drift (BOOP-22)
 
