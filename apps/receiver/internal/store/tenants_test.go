@@ -413,6 +413,57 @@ func TestUpsertTenantRepo_AppliesDefaults(t *testing.T) {
 	}
 }
 
+// BOOP-394: UpsertTenantRepo's default_branch follows the
+// "empty means no change" COALESCE contract the tenant credential
+// columns use. A caller with no resolution available hands in ""
+// and the stored value survives — a re-onboard cannot clobber the
+// branch a previous onboarding recorded. A caller that resolved
+// the branch (a fresh fetch or a newer payload) writes it, so a
+// repo whose default branch changed updates the column together
+// with the init Job env the same resolution feeds.
+func TestUpsertTenantRepo_PreservesDefaultBranchOnConflict(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	first := sampleTenantRepo("acme", "alpha", "boop")
+	first.DefaultBranch = "develop"
+	first.OnboardingState = OnboardingReady
+	if _, err := s.UpsertTenantRepo(ctx, first); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	// An unresolved re-onboard hands in "" — the column keeps the
+	// value the first write recorded.
+	second := sampleTenantRepo("acme", "alpha", "boop")
+	second.DefaultBranch = ""
+	second.OnboardingState = OnboardingProvisioning
+	got, err := s.UpsertTenantRepo(ctx, second)
+	if err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+	if got.DefaultBranch != "develop" {
+		t.Errorf("default_branch after empty re-onboard = %q, want develop (unchanged)", got.DefaultBranch)
+	}
+	if got.OnboardingState != OnboardingProvisioning {
+		t.Errorf("onboarding_state = %q, want provisioning (still follows excluded)", got.OnboardingState)
+	}
+	// A caller that resolved the branch writes it — the repo
+	// renamed its default branch and the column follows.
+	third := sampleTenantRepo("acme", "alpha", "boop")
+	third.DefaultBranch = "trunk"
+	if _, err := s.UpsertTenantRepo(ctx, third); err != nil {
+		t.Fatalf("third upsert: %v", err)
+	}
+	final, err := s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("final get: %v", err)
+	}
+	if final.DefaultBranch != "trunk" {
+		t.Errorf("default_branch after resolved re-onboard = %q, want trunk", final.DefaultBranch)
+	}
+}
+
 // BOOP-10: empty composite key fields are rejected.
 // Each of (tenant_id, owner, name) is part of the natural
 // key and must be present.

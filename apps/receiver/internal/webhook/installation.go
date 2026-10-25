@@ -506,12 +506,12 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 			continue
 		}
 		if row.Paused {
-			if err := h.ensureTenantRepoRow(ctx, meta.AccountLogin, r.Owner, r.Name); err != nil {
+			if err := h.ensureTenantRepoRow(ctx, meta.AccountLogin, r.Owner, r.Name, r.DefaultBranch); err != nil {
 				return fmt.Errorf("onboard: record repo %s/%s: %w", r.Owner, r.Name, err)
 			}
 			continue
 		}
-		if _, err := h.OnboardTenantRepo(ctx, meta.AccountLogin, r.Owner, r.Name); err != nil {
+		if _, err := h.OnboardTenantRepo(ctx, meta.AccountLogin, r.Owner, r.Name, r.DefaultBranch); err != nil {
 			return fmt.Errorf("onboard: onboard repo %s/%s: %w", r.Owner, r.Name, err)
 		}
 	}
@@ -525,10 +525,14 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 // repo whose onboarding_state is not ready — picks it up at
 // activation.
 //
+// defaultBranch is the repository's default branch from the
+// installation payload (BOOP-394); it lands on the row so the
+// resume branch provisions onto the correct ref.
+//
 // An existing row is left untouched: an operator-paused live
 // tenant's rows carry PVC / Lease names and a ready (or
 // in-flight provisioning) state that must survive the webhook.
-func (h *Handler) ensureTenantRepoRow(ctx context.Context, tenantID, owner, name string) error {
+func (h *Handler) ensureTenantRepoRow(ctx context.Context, tenantID, owner, name, defaultBranch string) error {
 	if _, err := h.store.GetTenantRepo(ctx, tenantID, owner, name); err == nil {
 		return nil
 	} else if !errors.Is(err, store.ErrUnknownTenantRepo) {
@@ -538,7 +542,7 @@ func (h *Handler) ensureTenantRepoRow(ctx context.Context, tenantID, owner, name
 		TenantID:        tenantID,
 		Owner:           owner,
 		Name:            name,
-		DefaultBranch:   "main",
+		DefaultBranch:   defaultBranch,
 		OnboardingState: store.OnboardingPending,
 	}); err != nil {
 		return fmt.Errorf("upsert tenant_repo: %w", err)
@@ -735,12 +739,12 @@ func (h *Handler) syncInstallationRepositories(ctx context.Context, tenantID str
 			continue
 		}
 		if paused {
-			if err := h.ensureTenantRepoRow(ctx, tenantID, r.Owner, r.Name); err != nil {
+			if err := h.ensureTenantRepoRow(ctx, tenantID, r.Owner, r.Name, r.DefaultBranch); err != nil {
 				h.logger.Warn("record paused tenant repo", "tenant", tenantID, "owner", r.Owner, "name", r.Name, "err", err)
 			}
 			continue
 		}
-		if _, err := h.OnboardTenantRepo(ctx, tenantID, r.Owner, r.Name); err != nil {
+		if _, err := h.OnboardTenantRepo(ctx, tenantID, r.Owner, r.Name, r.DefaultBranch); err != nil {
 			h.logger.Warn("add tenant repo", "tenant", tenantID, "owner", r.Owner, "name", r.Name, "err", err)
 		}
 	}

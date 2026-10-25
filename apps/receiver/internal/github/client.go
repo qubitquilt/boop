@@ -297,6 +297,28 @@ func extractPriorReviewSHA(body string) string {
 	return m[1]
 }
 
+// FetchRepoDefaultBranch returns the repository's default branch
+// (e.g. "main", "master", "develop"). Used by the onboarding path
+// (BOOP-394) so the init Job's PR_BASE_REF and the tenant_repos
+// row's default_branch column carry the same resolved value.
+func (c *Client) FetchRepoDefaultBranch(ctx context.Context, owner, repo string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubCallTimeout)
+	defer cancel()
+	client, err := c.installationClient(ctx)
+	if err != nil {
+		return "", err
+	}
+	r, _, err := client.Repositories.Get(ctx, owner, repo)
+	if err != nil {
+		return "", fmt.Errorf("get repository %s/%s: %w", owner, repo, err)
+	}
+	branch := r.GetDefaultBranch()
+	if branch == "" {
+		return "main", nil
+	}
+	return branch, nil
+}
+
 // CountPriorReviews returns the number of Boop summary comments
 // already on the issue/PR, plus the head SHA of the MOST RECENT one
 // (empty if no SHA marker was present). The next review's number is

@@ -123,7 +123,8 @@ func (h *Handler) TenantRepoAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	row, err := h.OnboardTenantRepo(ctx, id, body.Owner, body.Name)
+	defaultBranch := h.resolveDefaultBranch(ctx, id, body.Owner, body.Name)
+	row, err := h.OnboardTenantRepo(ctx, id, body.Owner, body.Name, defaultBranch)
 	if err != nil {
 		h.logger.Warn("tenant repo onboard", "tenant", id, "owner", body.Owner, "name", body.Name, "err", err)
 		http.Error(w, "onboard failed", http.StatusInternalServerError)
@@ -170,7 +171,11 @@ func (h *Handler) TenantRepoResync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	row, err := h.OnboardTenantRepo(ctx, id, owner, name)
+	// BOOP-394: resync resolves the branch from GitHub as a
+	// fallback; when resolution fails the empty value makes
+	// OnboardTenantRepo keep the existing row's branch.
+	defaultBranch := h.resolveDefaultBranch(ctx, id, owner, name)
+	row, err := h.OnboardTenantRepo(ctx, id, owner, name, defaultBranch)
 	if err != nil {
 		h.logger.Warn("tenant repo resync", "tenant", id, "owner", owner, "name", name, "err", err)
 		http.Error(w, "resync failed", http.StatusInternalServerError)

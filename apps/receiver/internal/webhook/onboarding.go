@@ -475,6 +475,12 @@ func createInitJobForTenantRepo(
 // flips the state to "ready" when the working tree is
 // ready (via POST /api/internal/onboarding/.../complete).
 //
+// defaultBranch is the repository's canonical default
+// branch (e.g. "main", "master", "develop"). The value
+// lands on both the init Job's PR_BASE_REF env var and
+// the tenant_repos.default_branch column — resolved once
+// before the call so the two cannot disagree (BOOP-394).
+//
 // The function is idempotent on re-call: every K8s
 // resource creation is already-exists-tolerant, and the
 // tenant_repos row is upserted. A re-onboard is the
@@ -487,7 +493,7 @@ func createInitJobForTenantRepo(
 // leaves the cluster in a recoverable state but the
 // tenant_repos row in its old shape; the operator can
 // re-run OnboardTenantRepo to resume.
-func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error) {
+func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, defaultBranch string) (store.TenantRepo, error) {
 	if h.store == nil {
 		return store.TenantRepo{}, errors.New("onboarding: data layer disabled")
 	}
@@ -532,7 +538,19 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name s
 		Token: initToken,
 	}
 
-	defaultBranch := "main"
+	// BOOP-394: an empty defaultBranch means the caller had no
+	// resolution available (GitHub unreachable, no client). Fall
+	// back to the tenant_repo row's existing value so a re-onboard
+	// keeps cloning the branch the row records — the init Job env
+	// and the default_branch column cannot disagree. A fresh
+	// onboarding with no row and no resolution falls back to main.
+	if defaultBranch == "" {
+		if existing, err := h.store.GetTenantRepo(ctx, tenantID, owner, name); err == nil && existing.DefaultBranch != "" {
+			defaultBranch = existing.DefaultBranch
+		} else {
+			defaultBranch = "main"
+		}
+	}
 	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
 	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
 	if err := createInitJobForTenantRepo(
@@ -660,6 +678,14 @@ type OnboardTenantRepoResponse struct {
 // InternalOnboardingComplete handler at /api/internal/)
 // as the only per-Job-token route.
 //
+// BOOP-394: the default branch is resolved from GitHub
+// via the App installation client. The resolved value
+// is passed to OnboardTenantRepo so the init Job's
+// PR_BASE_REF and the tenant_repos.default_branch
+// column carry the same branch. An unresolvable value
+// is "" — OnboardTenantRepo's fallback chain (existing
+// row, then main) decides.
+//
 // Body shape: { "owner": "...", "name": "..." }.
 // Missing owner / name is a 400. The handler writes
 // the response as JSON for the admin UI; the test
@@ -683,7 +709,17 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "owner and name are required", http.StatusBadRequest)
 		return
 	}
-	out, err := h.OnboardTenantRepo(r.Context(), tenantID, body.Owner, body.Name)
+
+	// BOOP-394: resolve the repository's default branch
+	// from GitHub before handing it to OnboardTenantRepo.
+	// The installation path carries the branch on the
+	// webhook payload (r.DefaultBranch); the admin path
+	// resolves it here so the two paths agree. An empty
+	// result (no client, failed call) lets OnboardTenantRepo's
+	// fallback chain (existing row, then main) decide.
+	defaultBranch := h.resolveDefaultBranch(r.Context(), tenantID, body.Owner, body.Name)
+
+	out, err := h.OnboardTenantRepo(r.Context(), tenantID, body.Owner, body.Name, defaultBranch)
 	if err != nil {
 		h.logger.Warn("onboard tenant repo", "tenant", tenantID, "owner", body.Owner, "name", body.Name, "err", err)
 		http.Error(w, "onboard failed", http.StatusInternalServerError)
@@ -697,6 +733,36 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 		LeaseName:       out.LeaseName,
 		OnboardingState: string(out.OnboardingState),
 	})
+}
+
+// resolveDefaultBranch resolves a repository's default branch
+// from GitHub for the admin / tenant-console onboarding paths
+// (BOOP-394). The installation path does not use it — the
+// webhook payload already carries the branch.
+//
+// The resolution is best-effort: a nil ghClient, a failed call,
+// or an unknown tenant returns "" (not "main") so the caller
+// hands OnboardTenantRepo an empty value and the fallback chain
+// (existing row, then main) decides. Returning "main" here would
+// clobber a correct default_branch the installation path wrote —
+// the exact defect this resolves.
+func (h *Handler) resolveDefaultBranch(ctx context.Context, tenantID, owner, name string) string {
+	if h.ghClient == nil || h.store == nil {
+		return ""
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		return ""
+	}
+	if tenant.GitHubAppID == nil || *tenant.GitHubAppID <= 0 {
+		return ""
+	}
+	client := h.ghClient.ClientFor(*tenant.GitHubAppID)
+	branch, err := client.FetchRepoDefaultBranch(ctx, owner, name)
+	if err != nil {
+		return ""
+	}
+	return branch
 }
 
 // CompleteOnboardingRequest is the body of POST
