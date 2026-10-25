@@ -266,7 +266,7 @@ operator run passes.
 
 **Background.** OpenRouter bills in arrears and can reach a zero or
 near-zero balance between billing cycles. The runner hits the 402
-first — the OpenRouter SDK retries with `Retry-After` honouring
+first — the OpenRouter SDK retries with `Retry-After` honored
 within a 6-minute window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`); when
 the window is exhausted the stage times out and the Job eventually
 hits its 30-minute `activeDeadlineSeconds`, which kills it.
@@ -275,8 +275,12 @@ hits its 30-minute `activeDeadlineSeconds`, which kills it.
 
 - The PR status comment is stuck at `Reviewing <sha>`.
 - The Job is terminated with `DeadlineExceeded`.
-- The runner log contains `status 402` and `limit_source:
-openrouter_credits`.
+- The runner log contains the wrapped OpenRouter error:
+  `OpenRouter completion failed (402): <body>`. The body
+  fields (`limit_source: openrouter_credits`, the model, and
+  the full upstream response) are preserved in the
+  `boop-expert-failure` artifact — fetch it with
+  `GET /api/admin/runs/{id}/artifacts/boop-expert-failure/presign`.
 
 **How to read the balance.** The `OPENROUTER_API_KEY` lives in
 `boop-secrets`. Two reads:
@@ -297,11 +301,27 @@ optional rather than required.
 
 **What to do with runs that died.** The receiver deduplicates by SHA
 — a re-push of the same commit does **not** re-trigger a review.
-To re-trigger a specific run, POST to the admin API:
+To re-trigger a specific run, first confirm the prior run reached
+`failed` (check `GET /api/admin/runs/{id}`), then POST to the admin
+API with a body that includes `confirm: true` and a `reason` for the
+audit trail:
 
 ```
 POST /api/admin/runs/{id}/rerun
+Content-Type: application/json
+
+{
+  "confirm": true,
+  "reason": "OpenRouter credits exhausted, retry after recharge"
+}
 ```
+
+The handler returns 400 if `confirm` is not `true` or `reason` is
+empty, and 409 if the prior run is not yet terminal. A Job killed by
+`activeDeadlineSeconds` may not have a terminal run row in the store
+(the reconciler's terminal-state backfill never fired); in that case
+the run is stuck at `running` and a rerun is not possible until the
+row is resolved — file a ticket.
 
 **Related tickets.** BOOP-387, BOOP-386 (faster 402 failure, separate
 decision-gated change).
