@@ -262,6 +262,87 @@ operator run passes.
 
 **Related tickets.** BOOP-14, BOOP-16, BOOP-393.
 
+### OpenRouter account out of credits (BOOP-387)
+
+**Background.** OpenRouter bills in arrears and can reach a zero or
+near-zero balance between billing cycles. The runner hits the 402
+first — the OpenRouter SDK retries with `Retry-After` honored
+within a 6-minute window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`); when
+the window is exhausted the stage times out and the Job eventually
+hits its 30-minute `activeDeadlineSeconds`, which kills it.
+
+**Symptoms.**
+
+- The PR status comment is stuck at `Reviewing <sha>`.
+- The Job is terminated with `DeadlineExceeded`.
+- The runner log contains the wrapped OpenRouter error:
+  `OpenRouter completion failed (402): <body>`. The body
+  fields (`limit_source: openrouter_credits`, the model, and
+  the full upstream response) are preserved in the
+  `boop-expert-failure` artifact — `error.body` is capped at 2,000
+  chars and `error.raw` at 4,000 chars. A job killed by `activeDeadlineSeconds` may never push
+  its artifacts to storage if it dies before the push.
+
+**How to read the balance.** The `OPENROUTER_API_KEY` lives in
+`boop-secrets`. Two reads:
+
+```
+# account-level balance
+GET https://openrouter.ai/api/v1/credits
+Authorization: Bearer <OPENROUTER_API_KEY>
+
+# the key's own usage breakdown
+GET https://openrouter.ai/api/v1/auth/key
+Authorization: Bearer <OPENROUTER_API_KEY>
+```
+
+**How to read the diagnostic.** The runner log carries the
+wrapped 402 at the `openrouter` lens line:
+`OpenRouter completion failed (402): <body>`. The body fields
+(`limit_source: openrouter_credits`, the model, and the full
+upstream response) are serialized into the run's dispatch
+snapshot (`serializeExpertFailure` in `sdk.ts:816`). A Job
+killed by `activeDeadlineSeconds` may never flush its artifacts
+to storage; the dispatch snapshot is written to the Job's work
+volume and is not available via the artifact API.
+
+**Recovery.** Recharge the account at openrouter.ai. The 30-minute
+Job deadline clears the stuck Jobs on its own; cancelling them is
+optional rather than required.
+
+**What to do with runs that died.** The receiver deduplicates by SHA
+— a re-push of the same commit does **not** re-trigger a review.
+To re-trigger a specific run, first confirm the prior run reached
+`failed` (check `GET /api/admin/runs/{id}`), then POST to the admin
+API with a body that includes `confirm: true` and a `reason` for the
+audit trail:
+
+```
+POST /api/admin/runs/{id}/rerun
+Content-Type: application/json
+
+{
+  "confirm": true,
+  "reason": "OpenRouter credits exhausted, retry after recharge"
+}
+```
+
+The full rerun contract — `{confirm, reason}` body, 400 when
+`confirm` is false or `reason` is empty, 409 on a non-terminal prior
+run, and the optional `stage`/`scope` retrigger fields — is
+documented in [receiver.md](./receiver.md). A `failed` row is
+guaranteed within ~30 s of the Job's `activeDeadlineSeconds` firing:
+the reconciler syncs every 30 s and flips deadline-killed rows to
+`failed` on the tick after the Job exits.
+
+**Related tickets.** BOOP-387, BOOP-386 (faster 402 failure, separate
+decision-gated change).
+
+> **Note.** The 400/409/202 wire shape is pinned at handler level in
+> `rerun_test.go`; the empty-reason 400 branch is accurate but unpinned
+> by tests. Doc claims are based on code inspection; a follow-up should
+> add integration coverage (BOOP-609).
+
 ### IngressRoute CR drift (BOOP-22)
 
 The receiver's router controller reconciles one
