@@ -306,10 +306,13 @@ export function StageTimeline({
         // that ended; the elapsed time is the truth for one that has
         // not. A terminal stage with no known end has no duration.
         const duration = ms ?? (terminal ? null : elapsed);
+        // Derived state the row and the bar both read — derived once so
+        // a status-vocabulary change threads through one place.
+        const stageDerived = { terminal, stageEnd, elapsed, width, duration };
         // The tooltip reads the same state the bar does, so a closed
         // stage never says "open".
         const tooltip =
-          state === "open" ? "open" : duration !== null ? fmtDuration(duration) : status;
+          state === "open" ? "open" : stageDerived.duration !== null ? fmtDuration(stageDerived.duration) : status;
         const stageArtifacts = artifactsFor(stage, artifacts);
         const stageTelemetry = telemetryFor(stage, telemetry);
         const cost = stageTelemetry.reduce((sum, row) => sum + (row.cost_usd || 0), 0);
@@ -365,7 +368,7 @@ export function StageTimeline({
                 style={{
                   position: "absolute",
                   left: `${Math.max(0, Math.min(1, left)) * 100}%`,
-                  width: `${Math.max(0, Math.min(1, width)) * 100}%`,
+                  width: `${Math.max(0, Math.min(1, stageDerived.width)) * 100}%`,
                   height: "100%",
                   // An open stage is hatched: with a stale heartbeat
                   // that hatch is the stuck signal.
@@ -375,7 +378,7 @@ export function StageTimeline({
                       : statusColor(status),
                   // A closed bar fades with its share of the run, so
                   // the dominant stage reads at a glance.
-                  opacity: state === "open" ? 1 : 0.35 + Math.min(0.65, width),
+                  opacity: state === "open" ? 1 : 0.35 + Math.min(0.65, stageDerived.width),
                   border: state === "open" ? "1px solid var(--boop-border)" : undefined,
                 }}
               />
@@ -383,7 +386,7 @@ export function StageTimeline({
             <div style={{ fontSize: 12, textAlign: "right", color: statusColor(status) }}>
               {status}
               {typeof stage.attempts === "number" && stage.attempts > 1
-                ? ` · ${stage.attempts} attempt${stage.attempts === 2 ? "" : "s"}`
+                ? ` · ${stage.attempts} attempts`
                 : ""}
             </div>
             {showArtifacts && stageArtifacts.length > 0 ? (

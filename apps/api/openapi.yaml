@@ -2619,7 +2619,7 @@ components:
         attempts:
           type: integer
           description: >-
-            The number of attempts the stage has made. Zero is a real
+            The retry budget the stage spent. Zero is a real
             answer — the stage ran once and succeeded — so the field
             is always present.
         started_at: { type: string, format: date-time }
@@ -3759,7 +3759,7 @@ components:
         stage: { type: string }
         status:
           $ref: "#/components/schemas/RunStageStatus"
-        attempts: { type: integer, description: The number of attempts the stage has made. }
+        attempts: { type: integer, description: The retry budget the stage has spent. }
         started_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
         duration_ms: { type: integer, format: int64 }

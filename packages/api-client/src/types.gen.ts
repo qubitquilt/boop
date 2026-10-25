@@ -1804,7 +1804,7 @@ export interface components {
             scope?: string;
             stage: string;
             status: components["schemas"]["RunStageStatus"];
-            /** @description The retry budget the stage spent. Zero is a real answer — the stage did not retry — so the field is always present. */
+            /** @description The retry budget the stage spent. Zero is a real answer — the stage ran once and succeeded — so the field is always present. */
             attempts: number;
             /** Format: date-time */
             started_at: string;
