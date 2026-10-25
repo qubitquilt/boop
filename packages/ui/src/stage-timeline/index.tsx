@@ -125,6 +125,11 @@ export function stageStatusLabel(stage: StageTimelineStage): StageStatus {
   }
 }
 
+/** True when the stage has a terminal outcome — the bar is solid, not hatched. */
+function isTerminalStage(stage: StageTimelineStage): boolean {
+  return stage.status === "passed" || stage.status === "failed";
+}
+
 /**
  * The stage's state, derived once from the end stamp and the status
  * the runner reported.
@@ -140,7 +145,7 @@ export function stageState(stage: StageTimelineStage): StageState {
   if (stage.ended_at) return "closed";
   // The runner reported a terminal outcome but nothing stamped the
   // end. The outcome is the truth, so the bar is solid.
-  if (stage.status === "passed" || stage.status === "failed") return "closed";
+  if (isTerminalStage(stage)) return "closed";
   // The runner never told us how the stage ended.
   if (stage.status === "unknown") return "unknown";
   return "open";
@@ -293,7 +298,7 @@ export function StageTimeline({
         // end time has no known duration: we cannot measure it against
         // Date.now() and produce a bar that keeps growing. It gets no
         // bar rather than a bar that lies about its length.
-        const terminal = status === "passed" || status === "failed";
+        const terminal = isTerminalStage(stage);
         const stageEnd = stage.ended_at
           ? Date.parse(stage.ended_at)
           : terminal
