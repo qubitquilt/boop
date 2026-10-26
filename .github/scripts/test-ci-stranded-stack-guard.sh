@@ -94,12 +94,12 @@ run_guard() {
   local dir="$1"
   local ahead="$2"
   local merged="$3"
-  local repo="${4:-}"
+  local owner_repo="${4:-}"
   local pr_number="${5:-}"
   local base_branch="${6:-}"
   AHEAD_BY="${ahead}" MERGED_COUNT="${merged}" BASE_FIXTURE="${base_branch}" \
     GITHUB_OUTPUT='' GITHUB_ENV='' \
-    PATH="${dir}:${PATH}" bash "${GUARD}" "${repo}" "${pr_number}" "${base_branch}"
+    PATH="${dir}:${PATH}" bash "${GUARD}" "${owner_repo}" "${pr_number}" "${base_branch}"
 }
 
 # --- 1. base is main → pass ---------------------------------------------
@@ -295,6 +295,17 @@ err="$(env -u BASE_FIXTURE AHEAD_BY=0 MERGED_COUNT=0 \
 [ "${rc}" -eq 1 ] || fail "fixture accepted a run with no expected base (exit ${rc})"
 echo "${err}" | grep -q "BASE_FIXTURE" \
   || fail "unset-base refusal was not named: ${err}"
-echo "ok: the fixture rejects another repository, a wrong base, and an unset expectation"
+
+# The empty-value case is the real pin for the :? guard: without it, an
+# empty BASE_FIXTURE compares equal to an empty binding and the fixture
+# answers vacuously. set -u cannot catch this shape; the guard must.
+rc=0
+err="$(AHEAD_BY=0 MERGED_COUNT=0 BASE_FIXTURE='' \
+  "${work}/gh-selftest/gh" --jq '.data' \
+  -f "query=${good_query}" -f base= 2>&1 >/dev/null)" || rc=$?
+[ "${rc}" -eq 1 ] || fail "fixture accepted an empty expected base (exit ${rc})"
+echo "${err}" | grep -q "BASE_FIXTURE" \
+  || fail "empty-base refusal was not named: ${err}"
+echo "ok: the fixture rejects another repository, a wrong base, and unset or empty expectations"
 
 echo "all ci-stranded-stack-guard tests passed"
