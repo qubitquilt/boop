@@ -284,20 +284,12 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// BOOP-372: the artifact row and the link to the stage that
-	// produced it land in one transaction, so a stage's artifacts can
-	// never read back as empty because the link write failed on its
-	// own.
-	var stageLink *store.RunStageArtifact
-	if req.Stage != "" {
-		stageLink = &store.RunStageArtifact{
-			RunID: jobName,
-			Scope: req.Scope,
-			Stage: req.Stage,
-			Kind:  req.Kind,
-			S3Key: key,
-		}
-	}
+	// BOOP-372 + BOOP-413: the artifact row and the link to the stage
+	// that produced it land in one transaction, so a stage's artifacts
+	// can never read back as empty because the link write failed on
+	// its own. The scope and stage ride the artifact struct itself —
+	// the link is read from the same struct as the row, so the link's
+	// key cannot disagree with the row it links.
 	if err := h.store.RecordArtifactForStage(r.Context(), store.Artifact{
 		RunID:     jobName,
 		Kind:      req.Kind,
@@ -305,7 +297,9 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		SizeBytes: req.SizeBytes,
 		SHA256:    req.SHA256,
 		Uploaded:  true,
-	}, stageLink); err != nil {
+		Scope:     req.Scope,
+		Stage:     req.Stage,
+	}); err != nil {
 		http.Error(w, "record: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

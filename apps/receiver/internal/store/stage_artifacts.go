@@ -33,6 +33,26 @@ type RunStageArtifact struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// insertRunStageArtifact is the one link upsert both writers run:
+// LinkRunStageArtifact (a link on its own) and RecordArtifactForStage
+// (the artifact row and its link in one transaction). A re-post of
+// the same artifact is idempotent on (run_id, scope, stage, kind,
+// s3_key). It runs over the package's execer (migration.go) — the
+// *sql.DB / *sql.Tx subset — so the standalone writer and the
+// transaction share one insert instead of copies that can drift.
+func insertRunStageArtifact(ctx context.Context, db execer, a RunStageArtifact) error {
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO run_stage_artifacts (run_id, scope, stage, kind, s3_key, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT(run_id, scope, stage, kind, s3_key) DO NOTHING
+	`,
+		a.RunID, a.Scope, a.Stage, a.Kind, a.S3Key, time.Now().UTC().Format(time.RFC3339Nano),
+	); err != nil {
+		return fmt.Errorf("store: link run stage artifact: %w", err)
+	}
+	return nil
+}
+
 // LinkRunStageArtifact records that a stage produced an artifact.
 //
 // A stage that produced nothing links nothing: the link is the
@@ -50,17 +70,7 @@ func (s *Store) LinkRunStageArtifact(ctx context.Context, a RunStageArtifact) er
 	if a.S3Key == "" {
 		return fmt.Errorf("store: LinkRunStageArtifact: empty s3 key")
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_stage_artifacts (run_id, scope, stage, kind, s3_key, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT(run_id, scope, stage, kind, s3_key) DO NOTHING
-	`,
-		a.RunID, a.Scope, a.Stage, a.Kind, a.S3Key, time.Now().UTC().Format(time.RFC3339Nano),
-	)
-	if err != nil {
-		return fmt.Errorf("store: link run stage artifact: %w", err)
-	}
-	return nil
+	return insertRunStageArtifact(ctx, s.db, a)
 }
 
 // ListRunStageArtifacts returns every artifact link for a run,

@@ -145,6 +145,50 @@ func (s *Store) ListRunStages(ctx context.Context, runID string) ([]RunStage, er
 	return out, nil
 }
 
+// ListRunStagesForRuns returns every stage row for the named runs,
+// keyed by run id and ordered by start time within each run. A run
+// with no stage rows is absent from the map, which is the same answer
+// ListRunStages gives for one.
+//
+// The tenant run list draws every run's stage rows on one page; a
+// per-run ListRunStages call is the N+1 shape SP-006 removed from the
+// runs list, so the page reads its stages in one query (BOOP-413).
+func (s *Store) ListRunStagesForRuns(ctx context.Context, runIDs []string) (map[string][]RunStage, error) {
+	out := make(map[string][]RunStage, len(runIDs))
+	if len(runIDs) == 0 {
+		return out, nil
+	}
+	// BOOP-47: the condBuilder numbers the IN-list's $N markers
+	// positionally, the same way ListRunsWithTelemetry builds its
+	// telemetry batch.
+	cb := newCondBuilder()
+	ph := cb.placeholders(len(runIDs))
+	ids := make([]any, 0, len(runIDs))
+	for _, id := range runIDs {
+		ids = append(ids, id)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, run_id, scope, stage, status, attempts, started_at, ended_at, duration_ms, COALESCE(meta, '')
+		FROM run_stages WHERE run_id IN (`+ph+`)
+		ORDER BY started_at ASC, id ASC
+	`, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("store: list run stages batch: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		st, err := scanRunStage(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: scan run stage: %w", err)
+		}
+		out[st.RunID] = append(out[st.RunID], st)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: run stages rows: %w", err)
+	}
+	return out, nil
+}
+
 // TouchRunHeartbeat updates the run's last_heartbeat_at to
 // now (server clock). Called on every runner heartbeat POST
 // (Phase 2). The stuck-runs panel reads the gap between

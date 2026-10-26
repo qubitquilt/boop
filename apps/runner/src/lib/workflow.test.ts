@@ -9077,6 +9077,14 @@ test("the stage row carries the attempts the stage spent (BOOP-373)", async () =
 
   await runSubWorkflow([stage] as never, ctx, deps, {} as never, state);
 
+  // BOOP-413: both posts of the stage — the start and the end — carry
+  // the scope. A start post that forgets it writes the row under the
+  // macro scope before the end post lands on the right key, and the
+  // end post then lands beside it instead of on it — two rows for one
+  // stage.
+  const started = posted.find((p) => p.status === "running");
+  assert.ok(started, `the stage must post its start: ${JSON.stringify(posted)}`);
+  assert.equal(started.scope, "sniff", "the start post must carry the stage's scope");
   const ended = posted.find((p) => p.status === "passed");
   assert.ok(ended, `the stage must post its end: ${JSON.stringify(posted)}`);
   // The count is the budget the stage spent: the two attempts it

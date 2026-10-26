@@ -464,3 +464,80 @@ func TestTenantRuns_QueryValidation(t *testing.T) {
 		}
 	})
 }
+
+// BOOP-413: the tenant run list carries the run's stage rows — the
+// macro row with no scope and the sub-stage with its host — the same
+// rows the run detail projects, where it used to ship `stages: []`
+// for a run that had stage rows. The stage timeline keys a row by
+// (scope, stage), so the scope half has to reach the list too.
+func TestBOOP413_TenantRunListCarriesStageRows(t *testing.T) {
+	srv, st := newTenantAPIFixture(t)
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	member := sessionToken(t, sessions, "acme", 777, store.RoleMember)
+
+	// The first acme run has a macro stage row and a sub-stage row;
+	// the second has none, so the list also pins the empty shape.
+	ctx := context.Background()
+	const run1 = "boop-acme-boop-1-aaaaaaa"
+	const run2 = "boop-acme-boop-2-bbbbbbb"
+	if _, err := st.UpsertRunStage(ctx, store.RunStage{
+		RunID: run1, Stage: "handshake", Status: "passed",
+		StartedAt: clampToToday(time.Now().UTC()),
+	}); err != nil {
+		t.Fatalf("seed macro stage: %v", err)
+	}
+	if _, err := st.UpsertRunStage(ctx, store.RunStage{
+		RunID: run1, Scope: "sniff", Stage: "narrate", Status: "passed",
+		StartedAt: clampToToday(time.Now().UTC().Add(time.Minute)),
+	}); err != nil {
+		t.Fatalf("seed sub-stage: %v", err)
+	}
+
+	code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", code, body)
+	}
+	var got TenantRunsResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	byRun := map[string]TenantRunResponse{}
+	for _, r := range got.Runs {
+		byRun[r.ID] = r
+	}
+	first, ok := byRun[run1]
+	if !ok {
+		t.Fatalf("run %s missing from the list", run1)
+	}
+	if len(first.Stages) != 2 {
+		t.Fatalf("run stages = %d, want 2", len(first.Stages))
+	}
+	byStage := map[string]string{}
+	for _, s := range first.Stages {
+		scope := ""
+		if s.Scope != nil {
+			scope = *s.Scope
+		}
+		byStage[s.Stage] = scope
+	}
+	if byStage["narrate"] != "sniff" {
+		t.Errorf("sub-stage scope = %q, want %q (the sub-stage carries its host)", byStage["narrate"], "sniff")
+	}
+	if byStage["handshake"] != "" {
+		t.Errorf("macro scope = %q, want empty (the macro stage carries none)", byStage["handshake"])
+	}
+
+	second, ok := byRun[run2]
+	if !ok {
+		t.Fatalf("run %s missing from the list", run2)
+	}
+	if second.Stages == nil || len(second.Stages) != 0 {
+		t.Errorf("stage-less run stages = %#v, want an empty (never null) list", second.Stages)
+	}
+	if !strings.Contains(body, `"stages":[]`) {
+		t.Errorf("body = %s, want a literal empty stages array for the stage-less run", body)
+	}
+}

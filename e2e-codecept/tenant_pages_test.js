@@ -160,6 +160,15 @@ Scenario("the stages tab lists the run's stages with their outcome", async ({ I 
   // A sub-stage carries the macro stage it lives in.
   I.seeElement('[data-testid="stage-row-narrate"]');
   await seeTextLoose(I, "sniff · narrate");
+  // BOOP-413: the scoped sub-stage lists its own artifacts, read from
+  // the artifact fixture the tab fetches — the narrate response under
+  // the sub-stage row, the fetch diff under its macro row, and the
+  // macro sniff row claims neither.
+  I.seeElement('[data-testid="stage-artifacts-narrate"]');
+  I.see("response", '[data-testid="stage-artifacts-narrate"]');
+  I.seeElement('[data-testid="stage-artifacts-fetch"]');
+  I.see("diff", '[data-testid="stage-artifacts-fetch"]');
+  I.dontSeeElement('[data-testid="stage-artifacts-sniff"]');
   I.seeNoConsoleErrors();
 });
 

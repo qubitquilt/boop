@@ -384,6 +384,22 @@ export const RUN_99_ARTIFACTS = {
       // run as a whole.
       stage: "fetch",
     },
+    // BOOP-413: the scoped sub-stage's own artifact. The timeline keys
+    // a stage row by (scope, stage), so the artifact carries both
+    // halves: the narrate sub-stage's artifact is stage narrate under
+    // scope sniff, and the macro sniff row must not claim it.
+    {
+      id: 12,
+      run_id: "run-99",
+      kind: "response",
+      s3_key: "run-99/response/narrate-1.json",
+      size_bytes: 4096,
+      sha256: "def456abc7890123",
+      uploaded: true,
+      created_at: "2026-09-01T12:03:30Z",
+      stage: "narrate",
+      scope: "sniff",
+    },
   ],
 };
 
