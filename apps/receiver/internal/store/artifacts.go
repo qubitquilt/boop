@@ -56,9 +56,41 @@ type Artifact struct {
 // row matches the id.
 var ErrUnknownArtifact = errors.New("store: unknown artifact")
 
+// insertArtifact is the one row upsert both writers run:
+// RecordArtifact (a row on its own) and RecordArtifactForStage
+// (the row and its link in one transaction). One insert, or the two
+// copies drift exactly the way the link insert did (PR #710 review
+// F1).
+func insertArtifact(ctx context.Context, db execer, a Artifact, now string, uploadedAt sql.NullString) error {
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO artifacts (
+			run_id, kind, s3_key,
+			size_bytes, sha256,
+			created_at, uploaded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT(run_id, kind, s3_key) DO UPDATE SET
+			size_bytes  = excluded.size_bytes,
+			sha256      = excluded.sha256,
+			uploaded_at = excluded.uploaded_at
+	`,
+		a.RunID, a.Kind, a.S3Key,
+		a.SizeBytes, a.SHA256,
+		now, uploadedAt,
+	); err != nil {
+		return fmt.Errorf("store: record artifact: %w", err)
+	}
+	return nil
+}
+
 // GetArtifact returns one artifact row by its id (BOOP-127: the
 // id-keyed download route resolves exactly the row the caller
 // named, instead of the first row matching a kind).
+//
+// The stage and its scope come from the run_stage_artifacts link,
+// the same lateral join ListArtifacts runs, so the by-id read
+// carries the same (scope, stage) pair the list read does — a
+// linked sub-stage artifact must not read back as a run-level one
+// just because the caller asked by id (PR #710 review O1).
 func (s *Store) GetArtifact(ctx context.Context, id int64) (Artifact, error) {
 	if id <= 0 {
 		return Artifact{}, ErrUnknownArtifact
@@ -69,10 +101,21 @@ func (s *Store) GetArtifact(ctx context.Context, id int64) (Artifact, error) {
 		createdAt  string
 	)
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, run_id, kind, s3_key, size_bytes, sha256, uploaded_at, created_at
-		FROM artifacts
-		WHERE id = $1
-	`, id).Scan(&a.ID, &a.RunID, &a.Kind, &a.S3Key, &a.SizeBytes, &a.SHA256, &uploadedAt, &createdAt)
+		SELECT a.id, a.run_id, a.kind, a.s3_key, a.size_bytes, a.sha256,
+			a.uploaded_at, a.created_at,
+			COALESCE(sa.stage, ''), COALESCE(sa.scope, '')
+		FROM artifacts a
+		LEFT JOIN LATERAL (
+			SELECT sa.stage, sa.scope FROM run_stage_artifacts sa
+			WHERE sa.run_id = a.run_id
+			  AND sa.kind = a.kind
+			  AND sa.s3_key = a.s3_key
+			ORDER BY sa.created_at ASC
+			LIMIT 1
+		) sa ON TRUE
+		WHERE a.id = $1
+	`, id).Scan(&a.ID, &a.RunID, &a.Kind, &a.S3Key, &a.SizeBytes, &a.SHA256,
+		&uploadedAt, &createdAt, &a.Stage, &a.Scope)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Artifact{}, ErrUnknownArtifact
@@ -106,25 +149,7 @@ func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
 		uploadedAt.String = now
 		uploadedAt.Valid = true
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO artifacts (
-			run_id, kind, s3_key,
-			size_bytes, sha256,
-			created_at, uploaded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		ON CONFLICT(run_id, kind, s3_key) DO UPDATE SET
-			size_bytes  = excluded.size_bytes,
-			sha256      = excluded.sha256,
-			uploaded_at = excluded.uploaded_at
-	`,
-		a.RunID, a.Kind, a.S3Key,
-		a.SizeBytes, a.SHA256,
-		now, uploadedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("store: record artifact: %w", err)
-	}
-	return nil
+	return insertArtifact(ctx, s.db, a, now, uploadedAt)
 }
 
 // RecordArtifactForStage records an artifact and, when the artifact
@@ -168,22 +193,8 @@ func (s *Store) RecordArtifactForStage(ctx context.Context, a Artifact) error {
 		uploadedAt.String = now
 		uploadedAt.Valid = true
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO artifacts (
-			run_id, kind, s3_key,
-			size_bytes, sha256,
-			created_at, uploaded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		ON CONFLICT(run_id, kind, s3_key) DO UPDATE SET
-			size_bytes  = excluded.size_bytes,
-			sha256      = excluded.sha256,
-			uploaded_at = excluded.uploaded_at
-	`,
-		a.RunID, a.Kind, a.S3Key,
-		a.SizeBytes, a.SHA256,
-		now, uploadedAt,
-	); err != nil {
-		return fmt.Errorf("store: record artifact: %w", err)
+	if err := insertArtifact(ctx, tx, a, now, uploadedAt); err != nil {
+		return err
 	}
 	if err := insertRunStageArtifact(ctx, tx, RunStageArtifact{
 		RunID: a.RunID,
@@ -209,11 +220,16 @@ func (s *Store) ListArtifacts(ctx context.Context, runID string) ([]Artifact, er
 	// one row. The link row selected is the FIRST link for the
 	// artifact keyed on (run_id, kind, s3_key), earliest created_at:
 	// a re-POST of the same artifact upserts one link row, so first is
-	// "the" link. A run-level artifact (the diff, the summary, the run
-	// log) has no link, and the lateral join keeps it with an empty
-	// scope and stage (BOOP-372; the scope half is BOOP-413 — the
-	// timeline keys a stage row by (scope, stage), so the artifact
-	// carries both halves of the key).
+	// "the" link. A second link for the same artifact key is
+	// representable — the row upsert keys on (run_id, kind, s3_key)
+	// while the link upsert keys on (run_id, scope, stage, kind,
+	// s3_key), so a re-POST under a different (scope, stage) lands
+	// beside the first — and this read keeps serving the earliest one.
+	// A run-level artifact (the diff, the summary, the run log) has no
+	// link, and the lateral join keeps it with an empty scope and
+	// stage (BOOP-372; the scope half is BOOP-413 — the timeline keys
+	// a stage row by (scope, stage), so the artifact carries both
+	// halves of the key).
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.id, a.run_id, a.kind, a.s3_key,
 			a.size_bytes, a.sha256,

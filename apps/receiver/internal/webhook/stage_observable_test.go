@@ -261,6 +261,32 @@ func TestBOOP413_ArtifactReadsBackTheScopeOfItsStage(t *testing.T) {
 	if byKind["diff"].Stage != "" || byKind["diff"].Scope != "" {
 		t.Errorf("diff artifact = stage %q scope %q, want empty/empty", byKind["diff"].Stage, byKind["diff"].Scope)
 	}
+
+	// The by-id read carries the same (scope, stage) pair the list
+	// read does: a linked sub-stage artifact must not read back as a
+	// run-level one just because the caller asked by id (PR #710
+	// review O1).
+	byID, err := st.GetArtifact(context.Background(), byKind["prompt"].ID)
+	if err != nil {
+		t.Fatalf("get artifact by id: %v", err)
+	}
+	if byID.Stage != "narrate" || byID.Scope != "sniff" {
+		t.Errorf("by-id artifact = stage %q scope %q, want narrate/sniff", byID.Stage, byID.Scope)
+	}
+	byID, err = st.GetArtifact(context.Background(), byKind["response"].ID)
+	if err != nil {
+		t.Fatalf("get artifact by id: %v", err)
+	}
+	if byID.Stage != "handshake" || byID.Scope != "" {
+		t.Errorf("by-id artifact = stage %q scope %q, want handshake/empty", byID.Stage, byID.Scope)
+	}
+	byID, err = st.GetArtifact(context.Background(), byKind["diff"].ID)
+	if err != nil {
+		t.Fatalf("get artifact by id: %v", err)
+	}
+	if byID.Stage != "" || byID.Scope != "" {
+		t.Errorf("by-id run-level artifact = stage %q scope %q, want empty/empty", byID.Stage, byID.Scope)
+	}
 }
 
 // A run-level artifact (no stage on the index POST) reads back with
