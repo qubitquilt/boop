@@ -84,13 +84,16 @@ SCRIPT
 
 # Run the guard against a fixture. Usage: run_guard <dir> <ahead> <merged> [args...]
 # The third remaining argument is the base branch under test; the
-# fixture checks that the query names exactly that branch.
+# fixture checks that the query names exactly that branch. GITHUB_OUTPUT
+# and GITHUB_ENV are blanked because Actions exports both for every
+# step; a case that means to exercise one of them sets it explicitly.
 run_guard() {
   local dir="$1"
   local ahead="$2"
   local merged="$3"
   shift 3
   AHEAD_BY="${ahead}" MERGED_COUNT="${merged}" BASE_FIXTURE="${3:-}" \
+    GITHUB_OUTPUT='' GITHUB_ENV='' \
     PATH="${dir}:${PATH}" bash "${GUARD}" "$@"
 }
 
@@ -154,8 +157,10 @@ echo "ok: missing ref with merged PR → pass"
 make_fake_gh "${work}/gh-output"
 mkdir -p "${work}/output-dir"
 rc=0
-GITHUB_OUTPUT="${work}/output-dir/output" \
-  run_guard "${work}/gh-output" 3 0 "${OWNER_REPO}" 111 some-branch >/dev/null 2>&1 || rc=$?
+AHEAD_BY=3 MERGED_COUNT=0 BASE_FIXTURE=some-branch \
+  GITHUB_OUTPUT="${work}/output-dir/output" GITHUB_ENV='' \
+  PATH="${work}/gh-output:${PATH}" \
+  bash "${GUARD}" "${OWNER_REPO}" 111 some-branch >/dev/null 2>&1 || rc=$?
 [ "${rc}" -eq 1 ] || fail "should exit 1 with GITHUB_OUTPUT set, got ${rc}"
 grep -qx 'base_branch=some-branch' "${work}/output-dir/output" \
   || fail "base_branch line missing from GITHUB_OUTPUT"
@@ -166,8 +171,10 @@ echo "ok: GITHUB_OUTPUT receives the exact keys"
 # --- 8. GITHUB_ENV alone receives the same lines when OUTPUT is unset ----
 make_fake_gh "${work}/gh-env"
 rc=0
-GITHUB_ENV="${work}/env-file" \
-  run_guard "${work}/gh-env" 3 0 "${OWNER_REPO}" 222 env-branch >/dev/null 2>&1 || rc=$?
+AHEAD_BY=3 MERGED_COUNT=0 BASE_FIXTURE=env-branch \
+  GITHUB_OUTPUT='' GITHUB_ENV="${work}/env-file" \
+  PATH="${work}/gh-env:${PATH}" \
+  bash "${GUARD}" "${OWNER_REPO}" 222 env-branch >/dev/null 2>&1 || rc=$?
 [ "${rc}" -eq 1 ] || fail "should exit 1 with GITHUB_ENV set, got ${rc}"
 grep -qx 'base_branch=env-branch' "${work}/env-file" \
   || fail "base_branch line missing from GITHUB_ENV fallback"
@@ -178,8 +185,10 @@ echo "ok: GITHUB_ENV fallback receives the exact keys"
 # --- 9. With both set, GITHUB_OUTPUT wins and GITHUB_ENV stays empty -----
 make_fake_gh "${work}/gh-both"
 rc=0
-GITHUB_OUTPUT="${work}/both-output" GITHUB_ENV="${work}/both-env" \
-  run_guard "${work}/gh-both" 3 0 "${OWNER_REPO}" 333 both-branch >/dev/null 2>&1 || rc=$?
+AHEAD_BY=3 MERGED_COUNT=0 BASE_FIXTURE=both-branch \
+  GITHUB_OUTPUT="${work}/both-output" GITHUB_ENV="${work}/both-env" \
+  PATH="${work}/gh-both:${PATH}" \
+  bash "${GUARD}" "${OWNER_REPO}" 333 both-branch >/dev/null 2>&1 || rc=$?
 [ "${rc}" -eq 1 ] || fail "should exit 1 with both set, got ${rc}"
 grep -qx 'base_branch=both-branch' "${work}/both-output" \
   || fail "GITHUB_OUTPUT was not preferred"
