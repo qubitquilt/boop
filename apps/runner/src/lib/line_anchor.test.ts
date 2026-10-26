@@ -646,6 +646,10 @@ test("the path-in-diff marker is rename-aware (BOOP-356)", async () => {
   );
   assert.equal(r.line, 0);
   assert.equal(r.pathInDiff, true);
+  // The folded row carries the diff's own name for the file, aligned
+  // with the marker (PR #719 F1): a consumer joining the row's path
+  // against the changed set reads agreement, not a rename trap.
+  assert.equal(r.path, "new/name.ts");
 });
 
 test("a legacy comment (no snippet) carries the marker too (BOOP-356)", async () => {

@@ -74,6 +74,26 @@ test("writeArtifact's finding parameters are the runtime Finding type (BOOP-429)
   assert.match(writer, /findingsRejected: Finding\[\],/);
 });
 
+test("review.ts threads State.unanchoredInlines into both writeArtifact passes (BOOP-356, PR #719 F2)", () => {
+  // review.ts is tsc-invisible (tsconfig excludes scripts/**) and
+  // unimportable in a test (main() runs at module load), so nothing
+  // compile-time or runtime pins its meta construction — dropping the
+  // passthrough would keep both suites green while findings.json
+  // silently lost its unanchored array. Same rationale as the BOOP-429
+  // guard above: read the source, assert the threading.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const review = readFileSync(path.join(here, "review.ts"), "utf8");
+  const calls = review.match(
+    /unanchoredInlines: finalState\?\.unanchoredInlines,/g,
+  );
+  assert.ok(calls, "the passthrough must be present");
+  assert.equal(
+    calls.length,
+    2,
+    "both writeArtifact passes must thread unanchoredInlines — the first pass must not write an artifact that quietly drops the rows",
+  );
+});
+
 test("writeArtifact: emits run.jsonl when meta.runLog is non-empty", async () => {
   const outDir = await freshOutDir();
   try {

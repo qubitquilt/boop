@@ -1705,12 +1705,16 @@ the diff via `lib/line_anchor.ts`:
   artifact writer emits them as the `unanchored` array of
   `findings.json`, counted as `findingUnanchored` in the manifest.
   The marker is the resolver's rename-followed membership of the
-  row's path in the scope's changed-file set: `true` = a real PR file
-  that lost its anchor (for example a deletion-only file),
-  `false` = a path outside the diff, absent = the fold ran without a
-  resolvable scope (no checkout, failed scope resolution). A postable
-  guess is a posted inline, never an unanchored row. The scripts read
-  State; they never re-resolve anchors.
+  finding's location in the scope's changed-file set, and the folded
+  row's path is the diff entry's new-side path — the rule the guess
+  branch already used — so a row's path and its marker agree (a
+  comment filed on a renamed file's old path reports the new-side
+  path). `true` = a real PR file that lost its anchor (for example a
+  deletion-only file), `false` = a path outside the diff, absent = the
+  fold ran without a resolvable scope (no checkout, failed scope
+  resolution). A postable guess is a posted inline, never an
+  unanchored row. The scripts read State; they never re-resolve
+  anchors.
 
 The reconcile/synthesis passes (`summary_reconcile.ts`) treat a `0` line
 as "no inline anchor": they ignore it rather than emitting a `path:0`

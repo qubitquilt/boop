@@ -39,8 +39,10 @@
 // to keep a guess in the postable bucket; the folded rows additionally
 // carry the resolved path-in-diff marker (`pathInDiff`, BOOP-356),
 // which the narrate stage threads into State for the artifact writer.
-// Neither marker is serialized onto a postable comment; `line === 0`
-// identifies an out-of-diff demotion.
+// Neither marker is serialized onto a postable comment. `line === 0`
+// marks the demotion to summary-only and says nothing about
+// membership: a demoted row can be in the diff (`pathInDiff: true`,
+// a file with no postable line) or outside it (`false`).
 
 import path from "node:path";
 import type { ExecFileLike, FsLike, InlineComment, LogFn } from "../types.ts";
@@ -101,9 +103,13 @@ export type ResolvedAnchor = {
   // `lineGuessed`. It rides the resolution result into the narrate
   // stage, which carries it on State's unanchored rows for the local
   // artifact writer; it is never serialized onto a postable inline
-  // comment (BOOP-357 keeps that boundary). On a relocated comment it
-  // describes the filed path — the destination is already carried by
-  // `relocated`.
+  // comment (BOOP-357 keeps that boundary). The returned `path` aligns
+  // with it: guess and fold rows alike carry the diff entry's new-side
+  // path — the rule the guess branch already used — so for those rows
+  // `path in changedFiles` agrees with the marker. Two documented
+  // exceptions: a relocated comment carries the destination path
+  // (`relocated` says so) while the marker describes the filed path,
+  // and a legacy (snippet-less) comment keeps its parsed path.
   pathInDiff: boolean;
 };
 
@@ -410,7 +416,7 @@ export async function resolveInlineAnchor(
     };
   }
   const targets = splitAndNormalizeAnchor(existing);
-  if (targets.length === 0) return unanchorable(comment.path, pathInDiff);
+  if (targets.length === 0) return unanchorable(effectivePath, pathInDiff);
 
   if (own) {
     const m = await matchAgainstFileDiff(own, targets, opts.readFile);
@@ -485,7 +491,7 @@ export async function resolveInlineAnchor(
     // post-diff line we can guess).
   }
 
-  return unanchorable(comment.path, pathInDiff);
+  return unanchorable(effectivePath, pathInDiff);
 }
 
 // hasPostableLine is the postable policy in one place: a positive line
