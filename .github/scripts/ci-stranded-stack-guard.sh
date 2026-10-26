@@ -47,27 +47,31 @@ check_base_on_main() {
   local base_branch="$2"
   local owner="${owner_repo%/*}"
   local repo="${owner_repo#*/}"
-  local result status output
+  local result status output query
 
   # `gh api graphql` exits non-zero on network or API errors.
   # The query asks: how many commits is this base branch ahead of main?
   # If the answer is 0 (or null/empty), the branch has landed on main.
-  output="$(gh api graphql --jq '.data.repository.ref.target.aheadBy' \
-    -f query='
-      query($owner: String!, $repo: String!, $base: String!) {
-        repository(owner: $owner, name: $repo) {
-          ref(qualifiedName: $base) {
-            target {
-              ... on Commit {
-                ancestors(first: 1) {
-                  nodes { ancestors(first: 100) { nodes { oid } } }
-                }
-              }
-            }
+  # A quoted heredoc keeps $owner/$repo/$base literal — they are GraphQL
+  # variables, not shell expansions.
+  query="$(cat <<'GRAPHQL'
+query($owner: String!, $repo: String!, $base: String!) {
+  repository(owner: $owner, name: $repo) {
+    ref(qualifiedName: $base) {
+      target {
+        ... on Commit {
+          ancestors(first: 1) {
+            nodes { ancestors(first: 100) { nodes { oid } } }
           }
         }
       }
-    ' \
+    }
+  }
+}
+GRAPHQL
+)"
+  output="$(gh api graphql --jq '.data.repository.ref.target.aheadBy' \
+    -f query="${query}" \
     -f owner="${owner}" \
     -f repo="${repo}" \
     -f base="refs/heads/${base_branch}" 2>&1)" || status=$?

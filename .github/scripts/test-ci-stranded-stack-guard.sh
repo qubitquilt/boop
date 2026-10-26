@@ -17,12 +17,11 @@ fail() {
   exit 1
 }
 
-# Build a fake `gh` that responds to the GraphQL query with a given
-# aheadBy value. The query format is fixed, so a simple grep on the
-# query string is enough to select the response.
+# Build a fake `gh` that responds to the GraphQL query with the
+# AHEAD_BY value from its environment. The query format is fixed, so a
+# simple grep on the query string is enough to select the response.
 make_fake_gh() {
   local dir="$1"
-  local ahead_by="$2"
   mkdir -p "${dir}"
   cat > "${dir}/gh" <<"SCRIPT"
 #!/usr/bin/env bash
@@ -42,7 +41,7 @@ SCRIPT
 }
 
 # --- 1. base is main → pass ---------------------------------------------
-make_fake_gh "${work}/gh-main" "0"
+make_fake_gh "${work}/gh-main"
 AHEAD_BY="0" PATH="${work}/gh-main:${PATH}" \
   bash "${GUARD}" "${OWNER_REPO}" 123 main 2>&1
 rc=$?
@@ -50,7 +49,7 @@ rc=$?
 echo "ok: base is main → pass"
 
 # --- 2. base is a branch on main (aheadBy == 0) → pass ------------------
-make_fake_gh "${work}/gh-on-main" "0"
+make_fake_gh "${work}/gh-on-main"
 AHEAD_BY="0" PATH="${work}/gh-on-main:${PATH}" \
   bash "${GUARD}" "${OWNER_REPO}" 456 my-topic-branch 2>&1
 rc=$?
@@ -58,7 +57,7 @@ rc=$?
 echo "ok: base is a branch on main → pass"
 
 # --- 3. base is a branch NOT on main (aheadBy > 0) → fail, naming branch ---
-make_fake_gh "${work}/gh-off-main" "7"
+make_fake_gh "${work}/gh-off-main"
 out="$(AHEAD_BY="7" PATH="${work}/gh-off-main:${PATH}" \
   bash "${GUARD}" "${OWNER_REPO}" 789 wave-2/coalesce 2>&1)" || rc=$?
 [ "${rc}" -eq 1 ] || fail "base not on main should exit 1, got ${rc}: ${out}"
@@ -73,7 +72,7 @@ echo "ok: base is a branch not on main → fail with naming message"
 # --- 4. GITHUB_OUTPUT is preferred over GITHUB_ENV ----------------------
 # The guard prefers GITHUB_OUTPUT when it is set (Actions convention).
 # Verify it writes there and exits 1.
-make_fake_gh "${work}/gh-output" "3"
+make_fake_gh "${work}/gh-output"
 mkdir -p "${work}/output-dir"
 set +e
 AHEAD_BY="3" PATH="${work}/gh-output:${PATH}" \
@@ -87,7 +86,7 @@ set -e
 echo "ok: GITHUB_OUTPUT is preferred"
 
 # --- 5. Missing args exits 2 --------------------------------------------
-make_fake_gh "${work}/gh-any" "0"
+make_fake_gh "${work}/gh-any"
 # Disable `set -e` for these assertions: the guard exits 2, which
 # would terminate the harness before `rc=$?` is evaluated.
 set +e
@@ -141,7 +140,7 @@ echo "ok: a broken gh exits 2"
 # --- 7. An empty ahead-by response is treated as 0 ----------------------
 # If the branch has no commits or has landed, GitHub may return
 # null/empty. The guard must treat that as "on main".
-make_fake_gh "${work}/gh-empty" ""
+make_fake_gh "${work}/gh-empty"
 AHEAD_BY="" PATH="${work}/gh-empty:${PATH}" \
   bash "${GUARD}" "${OWNER_REPO}" 321 empty-branch 2>&1
 rc=$?
