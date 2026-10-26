@@ -168,6 +168,8 @@ import {
   extractSummaryRows,
   dropFindingsRows,
   parseNarratorTag,
+  narratorTagToCanonicalId,
+  appendAdjacentObservations,
 } from "./summary_reconcile.ts";
 import { formatReviewAndVerdict, unanchoredBullet } from "./summary_format.ts";
 import {
@@ -724,7 +726,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "narrate",
     statusStage: null,
     description:
-      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected.",
+      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected. BOOP-361: the reconciliation pass receives the scope's changed-file set (ctx.scope.changedFiles) and moves any finding whose path sits outside it out of the Findings table into the tier-less Adjacent observations section, so tiering never outranks relevance.",
     input: "state.findings, ctx, /work/repo",
     output: "state.review = { summary, inlineComments, confidence, telemetry }",
     idempotent: false,
@@ -4995,7 +4997,21 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     review.summary || "",
     state.findings || [],
     review.inlineComments,
+    // BOOP-361: the scope's changed-file set is the adjacent bucket's
+    // definition — a finding outside it cannot carry a PR tier
+    // (ADR-RETRO-C-03). scopeForRun memoized the scope on ctx during the
+    // anchoring call above, so a resumed pod whose scope sub-stage a
+    // prior pod passed still reads the set here. An unresolvable scope
+    // leaves it undefined: every finding then tiers as before, because a
+    // set nobody established must not demote findings.
+    ctx.scope?.changedFiles,
   );
+  if (reconciliation.report.rowsAdjacent > 0) {
+    deps.log("narrate", "out-of-scope findings moved to Adjacent observations", {
+      count: reconciliation.report.rowsAdjacent,
+      paths: reconciliation.report.adjacentRows.slice(0, 5).map((r) => r.path),
+    });
+  }
   // BOOP-94 decision 6: the reconciler patches rows against the
   // findings ledger and so catches a row that OMITS a finding, but
   // not one that MISATTRIBUTES a finding to the wrong id. One
@@ -5021,6 +5037,44 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // same finding in prose. Drop that row and render the finding once,
   // in the "Findings without a resolved anchor" section. The drop
   // count goes to the run log so a wrong drop is visible, not silent.
+  //
+  // BOOP-361: a folded comment whose path sits outside the changed-file
+  // set renders under "Adjacent observations", not under the fold
+  // section — the fold's presented table derives a tier badge from the
+  // id prefix, and no tier applies to a file this PR does not change
+  // (ADR-RETRO-C-03). Two exclusions keep the finding single-rendered:
+  // a comment whose id the reconciler already moved (its finding is an
+  // adjacent bullet carrying the canonical body — the narrator's inline
+  // text is a paraphrase of it) and a comment the route promotes to an
+  // adjacent bullet itself. The marker is only evidence when the set it
+  // was measured against is populated — an empty set says nothing about
+  // membership (the validator's rule: doubt reviews more) — and a
+  // comment folded without a resolvable scope carries no marker at all.
+  // Both keep today's fold. The routing is computed before the gate
+  // below so the dedupe record's filter can read it.
+  const scopeFiles = ctx.scope?.changedFiles ?? [];
+  const scopeUsable = scopeFiles.length > 0;
+  // Both sides normalize through the shared parser (BOOP-361 review
+  // round 2, F2): a row spelled `b1` and an inline tagged `B-1` name
+  // the same finding, the same resolution the record filter below
+  // reads, so a spelling mismatch cannot double-render it.
+  const adjacentIds = new Set(
+    reconciliation.report.adjacentRows
+      .map((r) => parseNarratorTag(r.narratorId))
+      .filter((v): v is string => v != null),
+  );
+  const alreadyAdjacent = (c: { narratorId?: string }): boolean => {
+    const tag = parseNarratorTag(c.narratorId);
+    return tag != null && adjacentIds.has(tag);
+  };
+  const adjacentRouted = scopeUsable
+    ? anchoredReview.unanchored.filter(
+        (c) => c.pathInDiff === false && !alreadyAdjacent(c),
+      )
+    : [];
+  const foldable = anchoredReview.unanchored.filter(
+    (c) => !(scopeUsable && c.pathInDiff === false) && !alreadyAdjacent(c),
+  );
   if (anchoredReview.unanchored.length > 0) {
     // The anchored set is threaded from the resolver's own result, not
     // re-read off `state.review`: the ownership guard needs to know
@@ -5033,13 +5087,21 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
         anchored: anchoredReview.review.inlineComments,
       },
     );
+    let summary = dropped.summary;
+    if (adjacentRouted.length > 0) {
+      summary = appendAdjacentObservations(
+        summary,
+        adjacentRouted.map((c) => ({ path: c.path, body: c.body })),
+      );
+    }
     state.review = {
       ...state.review,
-      summary: foldUnanchoredIntoSummary(dropped.summary, anchoredReview.unanchored),
+      summary: foldUnanchoredIntoSummary(summary, foldable),
     };
     deps.log("narrate", "unanchored inline findings folded into the summary", {
-      count: anchoredReview.unanchored.length,
+      count: foldable.length,
       rowsDropped: dropped.rowsDropped,
+      ...(adjacentRouted.length > 0 ? { adjacentRouted: adjacentRouted.length } : {}),
     });
   }
   // Pin the folded-findings record (2026-09-16 retro, action
@@ -5049,7 +5111,24 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // record is the bridge ("two experts found the same thing;
   // the table shows one row") and the run log line makes the
   // merge visible without opening the artifact.
-  state.dedupeRecord = reconciliation.report.canonicalFolded;
+  // BOOP-361 (review, F4): a comment the route promoted to an adjacent
+  // bullet renders its finding in that section, but the reconciler's
+  // fold computation ran before the route (it cannot see the unanchored
+  // set) and recorded the finding as a narrator fold. Drop the entries
+  // the routed comments resolve to, so the artifact says
+  // rendered-adjacent instead of merged-into-prose. A routed comment
+  // whose tag resolves to nothing (out of range, id-less) names no
+  // finding, drops no entry, and keeps the record honest rather than
+  // guessing by path — the same proximity-not-ownership rule the fold's
+  // drop applies.
+  const routedCanonicalIds = new Set(
+    adjacentRouted
+      .map((c) => narratorTagToCanonicalId(c.narratorId, state.findings || []))
+      .filter((v): v is string => v != null),
+  );
+  state.dedupeRecord = reconciliation.report.canonicalFolded.filter(
+    (e) => !routedCanonicalIds.has(e.id),
+  );
   if (state.dedupeRecord.length > 0) {
     deps.log("narrate", "findings folded by narrator", {
       folded: state.dedupeRecord.length,

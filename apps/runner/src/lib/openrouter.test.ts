@@ -2281,7 +2281,8 @@ test("parseReviewOutput rejects summary shorter than 200 bytes", () => {
 test("parseReviewOutput accepts a real review with required structure", () => {
   // Positive control: a real review summary with TL;DR, a findings
   // table, a Non-Issues section, and a What-this-PR-does-well
-  // section must pass the structure check and round-trip.
+  // section must pass the structure check and round-trip. The
+  // Adjacent observations section (BOOP-361) rides beside them.
   const out = [
     "=== SUMMARY ===",
     "## TL;DR",
@@ -2293,6 +2294,12 @@ test("parseReviewOutput accepts a real review with required structure", () => {
     "|----|------|-------------|---------|",
     "| B1 | 🔴 Blocking | `apps/k8s/base/runner-config/skills/boop/SKILL.md:117` | Tier-order text in the ID-scheme table omits Q-N despite the Step 3 §Number globally text including it. |",
     "| F1 | 🟡 Follow-up | `apps/k8s/base/runner-config/skills/boop/SKILL.md:301` | The closing-line token table could be referenced from the TL;DR block. |",
+    "",
+    "## Adjacent observations",
+    "",
+    "These findings point at files this PR does not change. A tier describes a change this PR makes, so these carry none.",
+    "",
+    "- `docs/retro/25551.md` — the retro's own tier vocabulary drifts from the shipped table.",
     "",
     "## Non-Issues (explicitly verified)",
     "- The runner image does not need a rebuild for the SKILL.md or lens changes; the parser is already a passthrough on Q-N text.",
@@ -2310,6 +2317,7 @@ test("parseReviewOutput accepts a real review with required structure", () => {
   assert.equal(r.parseError, null);
   assert.match(r.summary, /## TL;DR/);
   assert.match(r.summary, /## Findings/);
+  assert.match(r.summary, /## Adjacent observations/);
   assert.equal(r.confidence, "medium");
   assert.equal(r.inlineComments.length, 1);
   assert.equal(r.inlineComments[0].path, "apps/k8s/base/runner-config/skills/boop/SKILL.md");
@@ -2756,6 +2764,22 @@ test("buildBoopPrompt places SYSTEM INSTRUCTIONS before DATA", async () => {
     systemIdx < dataIdx,
     `SYSTEM INSTRUCTIONS must appear before DATA block (system=${systemIdx}, data=${dataIdx})`,
   );
+});
+
+test("buildBoopPrompt carries the Adjacent observations rule (BOOP-361)", async () => {
+  // The scope-aware tiering contract the narrator agrees to: findings on
+  // files the PR does not change are rendered under the tier-less
+  // section, never as a tier (ADR-RETRO-C-03). The reconciler enforces
+  // the same rule against ctx.scope.changedFiles; this pin keeps the
+  // narrator-side instruction from drifting away from it.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
+  assert.match(prompt, /## Adjacent observations/);
+  assert.match(prompt, /cannot carry a tier/);
+  assert.match(prompt, /no tier-prefixed id/);
+  assert.match(prompt, /Emit that section only when it has content/);
 });
 
 test("buildBoopPrompt inlines ONLY the dispatched skills in multi-skill mode", async () => {

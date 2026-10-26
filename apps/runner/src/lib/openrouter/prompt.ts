@@ -595,6 +595,12 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
       "findings.",
     `- Comments must be on lines that were ADDED or MODIFIED in the diff ` +
       `range \`${diffRange}\`. Don't comment on unchanged code.`,
+    "- A finding whose file is outside the PR's changed-file set is not " +
+      "this PR's code, so it cannot carry a tier. Put each one under " +
+      "`## Adjacent observations` as a plain bullet with the file path " +
+      "and the observation — no tier, no tier-prefixed id (B/F/O/Q), no " +
+      "line number. Emit that section only when it has content. The " +
+      "findings table and its tiers stay for files this PR changes.",
     "- Don't include empty SUMMARY or INLINE COMMENTS sections.",
     "- The CONFIDENCE line is the merge signal: `high` if no Blocking " +
       "findings and full coverage, `medium` if Follow-ups only, `low` " +

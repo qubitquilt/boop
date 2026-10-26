@@ -6826,6 +6826,99 @@ test("narrate anchors a guessed in-diff line against the scope's changed-file se
   assert.deepEqual(state.unanchoredInlines, []);
 });
 
+test("narrate routes an out-of-scope comment with no moved row to Adjacent observations (BOOP-361 review F1/F4, O1)", async () => {
+  // The route, not the skip: the narrator folded the finding, so its
+  // table row does not exist, the reconciler moved nothing, and the
+  // comment itself becomes the adjacent bullet. A regression here falls
+  // back to the tier-badged fold section — the exact shape BOOP-361
+  // exists to remove. The fixture also pins the record contract (F4):
+  // the routed finding drops out of the dedupe record instead of
+  // reading as a narrator merge, and the reading order (O1): the fresh
+  // section sits between the Findings table and the prose sections.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | guess row |"],
+    [
+      '{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"guess body"}',
+      '{"id":"F1","path":"src/bar.ts","existing_code":"const alsoAbsent = 0;","body":"the caller side also needs the guard"}',
+    ],
+  )
+    // Prose sections after the table, so the fresh section's insert
+    // position is observable (O1).
+    .replace(
+      "\n=== INLINE COMMENTS ===",
+      "\n\n## Non-Issues (explicitly verified)\n\n- Verified the guard holds.\n\n## What this PR does well\n\nThe guard reads clearly.\n\n=== INLINE COMMENTS ===",
+    );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "guess row", body: "The in-scope snippet did not match.", path: "src/foo.ts", line: 10 },
+      { id: "F-1", expert: "stub-expert", severity: "follow-up", title: "fold me", body: "The out-of-scope snippet cannot be anchored.", path: "src/bar.ts", line: 1 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 1);
+  assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
+  // The route, not the skip: the comment's own body renders as the
+  // adjacent bullet — the finding has no row, so no canonical body
+  // arrived ahead of it.
+  assert.match(review.summary, /## Adjacent observations/);
+  assert.match(review.summary, /- `src\/bar\.ts` — the caller side also needs the guard/);
+  assert.doesNotMatch(review.summary, /The out-of-scope snippet cannot be anchored\./);
+  assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
+  assert.doesNotMatch(review.summary, /Follow-up/);
+  // Single render: exactly one bullet under the heading (BOOP-361
+  // review, B1's count pattern).
+  const adjacentAt = review.summary.indexOf("## Adjacent observations");
+  const nextHeading = review.summary.indexOf("\n## ", adjacentAt + 1);
+  const section = review.summary.slice(adjacentAt, nextHeading);
+  assert.equal(
+    section.split("\n").filter((l) => l.startsWith("- ")).length,
+    1,
+    "the routed finding renders once",
+  );
+  // Reading order (O1): findings above the praise sections, the same
+  // order the walk route enforces.
+  const findingsAt = review.summary.indexOf("## Findings");
+  const b1Row = review.summary.indexOf("| B1 |");
+  const nonIssuesAt = review.summary.indexOf("## Non-Issues");
+  const wellAt = review.summary.indexOf("## What this PR does well");
+  assert.ok(
+    findingsAt < b1Row && b1Row < adjacentAt && adjacentAt < nonIssuesAt && nonIssuesAt < wellAt,
+    "the fresh section sits between the Findings table and the prose sections",
+  );
+  // The anchoring truth is unchanged: the routed comment is still a
+  // folded row on State, with its path-in-diff marker.
+  assert.equal(state.unanchoredInlineCount, 1);
+  assert.deepEqual(state.unanchoredInlines, [
+    {
+      path: "src/bar.ts",
+      body: "the caller side also needs the guard",
+      narratorId: "F1",
+      pathInDiff: false,
+    },
+  ]);
+  assertRowsJoinFindings(
+    (state.unanchoredInlines ?? []) as Array<{ narratorId?: string }>,
+    (state.findings ?? []) as Array<{ id: string }>,
+  );
+  // The record contract (F4): the routed finding renders in the
+  // section, so the dedupe record must not report it as a narrator
+  // merge; the kept in-scope row is not folded either.
+  assert.deepEqual(state.dedupeRecord, []);
+});
+
 test("narrate folds snippet comments when scope resolution fails (BOOP-357)", async () => {
   // A failed scope is not a licence to guess: every snippet comment is
   // folded to the line-0 sentinel and the finding stays visible in the
@@ -6868,10 +6961,66 @@ test("narrate folds snippet comments when scope resolution fails (BOOP-357)", as
   );
 });
 
-test("narrate splits a postable guess from a folded comment in one review (BOOP-357)", async () => {
-  // The realistic mixed shape: one in-scope snippet guesses a line,
-  // one out-of-scope snippet folds. Both buckets and the recorded
-  // unanchored count must stay distinct.
+test("narrate normalizes the adjacent exclusion's tag spellings (BOOP-361 review round 2, F2)", async () => {
+  // A row spelled `b1` and an inline tagged `B-1` name the same
+  // finding. The exclusion normalizes both sides through the shared
+  // parser — the same resolution the record filter reads — so the
+  // spelling mismatch cannot double-render the finding through the
+  // route.
+  const block = anchorBlock(
+    ["| b1 | 🔴 Blocking | `src/bar.ts:1` | out of scope |"],
+    ['{"id":"B-1","path":"src/bar.ts","existing_code":"const absent = 0;","body":"fold me"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "out of scope", body: "The out-of-scope snippet cannot be anchored.", path: "src/bar.ts", line: 1 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  // The row demotes (its anchor sits outside the set) and the comment
+  // is skipped through the normalized id: one bullet, no fold section,
+  // and the comment body never renders beside the canonical body.
+  assert.match(review.summary, /## Adjacent observations/);
+  assert.match(review.summary, /- `src\/bar\.ts` — The out-of-scope snippet cannot be anchored\./);
+  const adjacentAt = review.summary.indexOf("## Adjacent observations");
+  const nextHeading = review.summary.indexOf("\n## ", adjacentAt + 1);
+  const section = review.summary.slice(
+    adjacentAt,
+    nextHeading === -1 ? review.summary.length : nextHeading,
+  );
+  assert.equal(
+    section.split("\n").filter((l) => l.startsWith("- ")).length,
+    1,
+    "the finding renders once under the section",
+  );
+  assert.doesNotMatch(review.summary, /fold me/);
+  assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
+  assert.equal(state.unanchoredInlineCount, 1);
+  // The record contract: the moved finding renders adjacent, so the
+  // dedupe record stays empty.
+  assert.deepEqual(state.dedupeRecord, []);
+});
+
+test("narrate splits a postable guess from an out-of-scope finding routed to Adjacent observations (BOOP-357, BOOP-361)", async () => {
+  // The realistic mixed shape: one in-scope snippet guesses a line, one
+  // out-of-scope snippet cannot anchor at all. Both buckets and the
+  // recorded unanchored count must stay distinct — and BOOP-361 moves
+  // the out-of-scope bucket to "Adjacent observations": the fold
+  // section's presented table derives a tier badge from the id prefix,
+  // and no tier applies to a file this PR does not change.
   const block = anchorBlock(
     [
       "| B1 | 🔴 Blocking | `src/foo.ts:10` | guess row |",
@@ -6905,13 +7054,41 @@ test("narrate splits a postable guess from a folded comment in one review (BOOP-
   assert.equal(review.inlineComments.length, 1);
   assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
   assert.equal(review.inlineComments[0]!.line, 10);
-  assert.match(review.summary, /Findings without a resolved anchor/);
-  assert.match(review.summary, /fold me/);
-  assert.doesNotMatch(review.summary, /guess body/, "the postable guess is not folded");
+  // The in-scope finding tiers as today; the out-of-scope one renders
+  // once, under "Adjacent observations", carrying the canonical body and
+  // neither a tier cell nor its tier-prefixed id.
+  assert.match(review.summary, /\|\s*B1\s*\|/);
+  assert.match(review.summary, /## Adjacent observations/);
+  assert.match(review.summary, /- `src\/bar\.ts` — The out-of-scope snippet cannot be anchored\./);
+  assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
+  assert.doesNotMatch(review.summary, /Follow-up/);
+  // The single-render contract (BOOP-361 review, B1): the finding
+  // renders exactly once, through the reconciler's moved row. A broken
+  // alreadyAdjacent check would route the comment as well and add a
+  // second bullet; a broken demotion would leave the tiered row in the
+  // table. Both shapes put the narrator's comment body or the tier back
+  // into the summary, so the bullet count and the comment body's
+  // absence pin what the positive matches above cannot.
+  const adjacentAt = review.summary.indexOf("## Adjacent observations");
+  const nextHeading = review.summary.indexOf("\n## ", adjacentAt + 1);
+  const section = review.summary.slice(
+    adjacentAt,
+    nextHeading === -1 ? review.summary.length : nextHeading,
+  );
+  assert.equal(
+    section.split("\n").filter((l) => l.startsWith("- ")).length,
+    1,
+    "the finding renders once under the section",
+  );
+  assert.doesNotMatch(
+    review.summary,
+    /fold me/,
+    "the narrator's comment body does not render beside the canonical body",
+  );
   assert.equal(state.unanchoredInlineCount, 1);
-  // BOOP-356: the folded row reaches State with the resolved
-  // path-in-diff marker — the out-of-diff fold is false, and the
-  // postable guess contributes no row.
+  // BOOP-356: the folded row still reaches State with the resolved
+  // path-in-diff marker — the artifact records the anchoring truth even
+  // when the summary renders the finding in the adjacent section.
   assert.deepEqual(state.unanchoredInlines, [
     { path: "src/bar.ts", body: "fold me", narratorId: "F1", pathInDiff: false },
   ]);
