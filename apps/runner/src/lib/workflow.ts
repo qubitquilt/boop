@@ -639,6 +639,19 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: obligationsSubStage,
   },
   {
+    id: "static-analysis",
+    statusStage: null,
+    description:
+      "BOOP-363: deterministic static-analysis pass using the repo's own tsc / eslint / oxlint toolchain on the changed files (ctx.scope.changedFiles). Project-aware tsc against the nearest tsconfig; classifier-free, budget-bounded, fail-soft. No LLM call; no skill catalog change (ADR-RETRO-C-02). Silent no-op when no toolchain is detected.",
+    input: "ctx.scope, deps.paths.repoDir, deps.fs, deps.execFile",
+    output: "state.findings (static-analysis findings appended)",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: staticAnalysisGate,
+    run: staticAnalysisSubStage,
+  },
+  {
     id: "kill-filter",
     statusStage: null,
     description:
@@ -730,19 +743,6 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     failureMode: "forward",
     gate: steLintMechanicalGate,
     run: steLintMechanicalSubStage,
-  },
-  {
-    id: "static-analysis",
-    statusStage: null,
-    description:
-      "BOOP-363: deterministic static-analysis pass using the repo's own tsc / eslint / oxlint toolchain on the changed files (ctx.scope.changedFiles). Classifier-free, budget-bounded, fail-soft. No LLM call; no skill catalog change (ADR-RETRO-C-02). Silent no-op when no toolchain is detected.",
-    input: "ctx.scope, ctx.repoDir",
-    output: "state.findings (static-analysis findings appended)",
-    idempotent: true,
-    retryable: false,
-    failureMode: "forward",
-    gate: staticAnalysisGate,
-    run: staticAnalysisSubStage,
   },
   {
     id: "ste-lint-polisher",
@@ -1210,9 +1210,10 @@ export function checklistUpdatesForStage(
         },
       };
     case "static-analysis":
-      // Findings from static-analysis feed the verify row alongside
-      // kill-filter / meta-review / adversary. Count refresh is
-      // handled by whichever of those stages runs next.
+      // The pass runs before kill-filter, so this is the FIRST
+      // refresh of the verify row that includes its findings;
+      // kill-filter, meta-review, and adversary all run after and
+      // refresh the count again as they reject or revise.
       return {
         verify: {
           state: "done",
@@ -5311,12 +5312,10 @@ async function staticAnalysisSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  // runStaticAnalysis handles its own state.findings mutation and
-  // the silent no-op when no toolchain is present.
+  // runStaticAnalysis handles its own state.findings mutation, its
+  // own run-log lines, and the silent no-op when no toolchain is
+  // present — no second "pass complete" line here.
   await runStaticAnalysis(ctx, deps, state);
-  deps.log("static-analysis", "pass complete", {
-    findings: state.findings?.length ?? 0,
-  });
 }
 
 // --- ste-lint-polisher sub-stage ----------------------------------------

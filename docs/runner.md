@@ -31,10 +31,11 @@ The `sniff` macro-stage walks this 29-sub-stage workflow
 
 checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-risk-areas → classify → dispatch → gather → obligations → kill-filter →
-prior-findings → relevance-provenance → meta-review → adversary →
-narrate → ste-lint-mechanical → static-analysis → ste-lint-polisher →
-reflection → mined-rules-miner → record-provenance → record-risk-areas.
+risk-areas → classify → dispatch → gather → obligations →
+static-analysis → kill-filter → prior-findings →
+relevance-provenance → meta-review → adversary → narrate →
+ste-lint-mechanical → ste-lint-polisher → reflection →
+mined-rules-miner → record-provenance → record-risk-areas.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
@@ -1097,8 +1098,10 @@ feature flag, skipped with one log line when the flag is off.
     pr-narrative → walkthrough → code-graph → learnings → mined-rules →
     risk-areas → classify → dispatch → gather → kill-filter →
     prior-findings → relevance-provenance → meta-review → adversary →
-    narrate → ste-lint-mechanical → static-analysis → ste-lint-polisher →
-    reflection → mined-rules-miner → record-provenance → record-risk-areas
+    gather → obligations → static-analysis → kill-filter →
+    prior-findings → relevance-provenance → meta-review → adversary →
+    narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
+    mined-rules-miner → record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
     findings table (joined ID+tier badges), collapsed Non-Issues,
@@ -1768,10 +1771,11 @@ runs the reviewed repo's own toolchain — `tsc --noEmit`, `eslint
 --format compact`, `oxlint --format json` — against the changed files
 from the review scope (`ctx.scope.changedFiles`, BOOP-358) and parses
 the output into findings that join `state.findings` under the
-`static-analysis` expert id. From there they meet the same gates every
-other finding meets: the kill filter, the validator, the narrator. It
-sits between the two STE stages so a finding the toolchain already
-proved is on the record before the polisher rewrites anything.
+`static-analysis` expert id. It runs **before the kill filter** —
+right after `obligations`, the same wiring that pass uses — so its
+findings meet the same gates every other finding meets: the kill
+filter, the validator, and the narrator, and they reach the table
+rows and inline comments the author actually reads.
 
 The pass is **mechanical** in the ADR-RETRO-C-02 sense: no LLM call, no
 skill catalog, no classifier. Tool detection is one
@@ -1781,10 +1785,24 @@ shape itself, so presence here means the run will find the tool too;
 fetch. A tool that is absent means its slot silently contributes
 nothing.
 
-The pass is **budget-bounded**: a 30-second timeout per tool
-invocation, lint runs chunked at 20 files per invocation, and a hard
-cap of 200 findings (the excess is logged and dropped, never buffered
-into the narrator's context).
+tsc runs **project-aware**: passing files as arguments makes tsc
+ignore tsconfig.json entirely — path aliases turn into false `TS2307`
+blocking findings and the repo's own strict flags never apply. The
+pass walks up from each changed TypeScript file to the repo root to
+find its nearest tsconfig.json, groups the files by the config that
+would check them, and runs one `tsc -p` check per distinct config —
+at most three, prioritized by how many changed files each covers.
+Each run's findings are re-based to repo-relative paths and filtered
+to the changed set, so a pre-existing error on an untouched file is
+dropped, never posted. Files no config claims fall back to the bare
+file-args form.
+
+The pass is **budget-bounded**: a 30-second timeout per lint
+invocation and a 60-second one per project tsc run, lint runs chunked
+at 20 files, and a hard cap of 200 findings. The cap trims
+round-robin across the tool runs rather than first-come-first-served,
+so one noisy tool cannot evict every other tool's findings when the
+cap bites; hitting the cap is logged, never a failure.
 
 The pass is **fail-soft**: a missing toolchain, an empty changed-file
 set, no `repoDir`, or a tool that crashes each land as a silent no-op
@@ -1801,45 +1819,12 @@ seam is `promisify(child_process.execFile)`, which resolves
 other exit. A linter's contract is inverted — it exits non-zero when
 it finds problems — so the pass treats a rejection carrying a numeric
 exit code as the findings payload, not a crash. Only a rejection
-without one (ENOENT, a timeout kill) drops the tool's slot.
+without one (ENOENT, a timeout kill) drops the tool's slot, along
+with its partial output.
 
 The stage's gate always passes — the no-op decision lives inside the
 run function, so a repo without a toolchain still records the stage in
 the checklist rather than skipping a row.
-
-## Static analysis (sub-workflow: `static-analysis`)
-
-The `static-analysis` sub-stage (BOOP-363) runs the **reviewed
-repository's own toolchain** — `tsc --noEmit`, `eslint --format
-compact`, `oxlint --format json` — against the changed files and
-folds the tool output into the findings list. It is not an LLM
-lens: no skill, no model call, no classifier (ADR-RETRO-C-02). Its
-surface is `lib/static_analysis.ts`.
-
-- **Scoped to the review scope.** The file list is
-  `ctx.scope.changedFiles` (BOOP-358) — the same authoritative set
-  every other consumer reads. A file the scope never resolved is
-  never linted.
-- **Budget-bounded.** `tsc` runs once over the changed TypeScript
-  files; eslint and oxlint run in 20-file chunks; each invocation
-  gets a 30 s timeout and a bounded output buffer. Findings are
-  capped at 200 — the cap is a budget, and hitting it is logged,
-  never a failure.
-- **Fail-soft everywhere.** Toolchain detection is `npx <tool>
---version` in the repo; a tool that is not installed is a silent
-  skip, and a repo with none of the three tools is a silent no-op
-  (`ran: false`), not a stage failure. A tool that crashes mid-run
-  costs its own findings, never the review.
-- **Findings meet the same gates.** Parsed findings join
-  `state.findings` under the `static-analysis` expert id with a
-  path + line, so the kill filter, the validator, and the narrator
-  treat them exactly like expert findings. `tsc` and eslint errors
-  land as `blocking`, warnings as `optional`.
-
-The sub-stage's gate always passes — the no-op conditions live
-inside the pass — and it sits between `ste-lint-mechanical` and
-`ste-lint-polisher` so the polish loop sees a findings list that
-already includes what the tools said.
 
 ## STE polish (sub-workflow: `ste-lint-mechanical` + `ste-lint-polisher`)
 

@@ -97,17 +97,25 @@ describe("static_analysis", () => {
       scope: overrides.scope as { changedFiles: string[] } | undefined,
     } as never);
 
-    const makeDeps = (execFileMock?: (cmd: string, args: string[], opts?: object) => object) => ({
+    const makeDeps = (
+      execFileMock?: (cmd: string, args: string[], opts?: object) => object,
+      opts: { paths?: Record<string, string>; fs?: unknown } = {},
+    ) => ({
       execFile: execFileMock as never,
       log: (...args: unknown[]) => { /* noop in test */ },
-      paths: { repoDir: "/work/repo" },
+      paths: opts.paths ?? { repoDir: "/work/repo" },
+      fs: opts.fs as never,
     });
 
-    const makeState = () => ({ findings: [] as never[] });
+    const makeState = (seed?: unknown[]) =>
+      ({ findings: seed ?? [] }) as never;
 
     it("returns ran=false when repoDir is empty", async () => {
-      const ctx = makeCtx({ repoDir: "" });
-      const deps = makeDeps();
+      // Changed files ARE present and BOTH repoDir sources are
+      // stripped, so the repoDir guard is the only possible exit —
+      // this test cannot stay green if the guard is deleted.
+      const ctx = makeCtx({ repoDir: "", scope: { changedFiles: ["src/foo.ts"] } });
+      const deps = makeDeps(undefined, { paths: {} });
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, false);
@@ -156,16 +164,25 @@ describe("static_analysis", () => {
       };
       const ctx = makeCtx({ scope: { changedFiles: ["src/foo.ts"] } });
       const deps = makeDeps(execFile);
-      const state = makeState();
+      const upstream = {
+        id: "expert-1",
+        expert: "silent-fallbacks",
+        severity: "optional",
+        title: "upstream finding",
+        body: "from an earlier lens",
+      };
+      const state = makeState([upstream]);
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
+      // Append, not replace: the upstream finding must survive.
+      assert.equal(state.findings.length, 2);
+      assert.equal((state.findings[0] as { id: string }).id, "expert-1");
       assert.equal(result.findings, 1);
-      assert.equal(state.findings.length, 1);
-      const finding = state.findings[0] as {
+      const finding = state.findings[1] as {
         id: string; expert: string; severity: string; title: string; path: string; line: number;
       };
       assert.equal(finding.expert, "static-analysis");
-      assert.equal(finding.path, "/work/repo/src/foo.ts");
+      assert.equal(finding.path, "src/foo.ts");
       assert.equal(finding.line, 10);
       assert.equal(finding.severity, "blocking");
     });
@@ -263,7 +280,9 @@ describe("static_analysis", () => {
       assert.equal(result.ran, true);
       assert.equal(result.findings, 1);
       const finding = state.findings[0] as { path: string; line: number };
-      assert.equal(finding.path, "/work/repo/src/bar.ts");
+      // The compact fixture reports an absolute path; findings carry
+      // the repo-relative form the diff anchors use.
+      assert.equal(finding.path, "src/bar.ts");
       assert.equal(finding.line, 10);
     });
 
@@ -318,6 +337,246 @@ describe("static_analysis", () => {
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
       assert.equal(result.findings, 1);
+    });
+
+    it("parses the current oxlint 1.89 wrapper shape (diagnostics + label spans)", async () => {
+      // Captured from oxlint 1.89: the top-level object carries a
+      // diagnostics array; the position lives in labels[0].span and
+      // the rule arrives as plugin(rule) with the severity worded
+      // "warning". A regression in any of these branches would
+      // silently emit zero oxlint findings on current repos.
+      const oxlintOutput = JSON.stringify({
+        diagnostics: [
+          {
+            message: "Function 'f' is declared but never used.",
+            code: "eslint(no-unused-vars)",
+            severity: "warning",
+            url: "https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-unused-vars.html",
+            help: "Consider removing this declaration.",
+            filename: "src/unused.ts",
+            labels: [
+              { label: "'f' is declared here", span: { offset: 9, length: 1, line: 1, column: 10 } },
+            ],
+          },
+        ],
+        number_of_files: 1,
+        number_of_rules: 96,
+      });
+
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "oxlint") {
+          return { exitCode: 1, stdout: oxlintOutput, stderr: "" };
+        }
+        if (cmd === "npx") return { exitCode: 0 };
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ scope: { changedFiles: ["src/unused.ts"] } });
+      const deps = makeDeps(execFile as never);
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps, state);
+      assert.equal(result.ran, true);
+      assert.equal(result.findings, 1);
+      const finding = state.findings[0] as {
+        path: string; line: number; severity: string; title: string;
+      };
+      assert.equal(finding.path, "src/unused.ts");
+      assert.equal(finding.line, 1);
+      assert.equal(finding.severity, "optional");
+      assert.match(finding.title, /no-unused-vars/);
+      assert.doesNotMatch(finding.title, /eslint\(/);
+    });
+
+    it("eslint Warning parses as optional", async () => {
+      const eslintOutput =
+        "src/warn.ts: line 2, col 3, Warning - Prefer const over let for never-reassigned variables (prefer-const)";
+
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "eslint") {
+          return { exitCode: 0, stdout: eslintOutput, stderr: "" };
+        }
+        if (cmd === "npx") return { exitCode: 0 };
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ scope: { changedFiles: ["src/warn.ts"] } });
+      const deps = makeDeps(execFile as never);
+      const state = makeState();
+      await runStaticAnalysis(ctx, deps, state);
+      const finding = state.findings[0] as { severity: string };
+      assert.equal(finding.severity, "optional");
+    });
+
+    it("falls back to ctx.changedPaths when the scope has none", async () => {
+      const tscOutput =
+        "src/legacy.ts(3,1): error TS2322: Type 'string' is not assignable to type 'number'.";
+      let sawTscWithFile = false;
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          sawTscWithFile = args.includes("src/legacy.ts");
+          return { exitCode: 1, stdout: tscOutput, stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ changedPaths: ["src/legacy.ts"] });
+      const deps = makeDeps(execFile as never);
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps, state);
+      assert.equal(result.ran, true);
+      assert.equal(sawTscWithFile, true);
+      assert.equal(result.findings, 1);
+    });
+
+    it("a tool that crashes mid-run drops its slot without failing the pass", async () => {
+      // Detection probes succeed; the invocation then dies with a
+      // rejection that carries no numeric exit code — a crash or a
+      // timeout kill, not a linter verdict. Its (partial) streams
+      // must be dropped, its slot reports exit 1, and the pass
+      // completes with zero findings rather than throwing.
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        throw new Error("tool crashed");
+      };
+      const ctx = makeCtx({ scope: { changedFiles: ["src/foo.ts"] } });
+      const deps = makeDeps(execFile as never);
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps, state);
+      assert.equal(result.ran, true);
+      assert.equal(result.findings, 0);
+      assert.deepEqual(state.findings, []);
+    });
+
+    it("two tools with findings: both join and the cap trims round-robin", async () => {
+      // 250 tsc findings + 4 eslint findings against a 200 cap. A
+      // first-come cap would fill on tsc and evict every eslint
+      // finding; round-robin keeps eslint's four and trims tsc to
+      // 196.
+      const manyTsc = Array.from({ length: 250 }, (_, i) =>
+        `src/t${i}.ts(${i + 1},1): error TS2345: msg ${i}`
+      ).join("\n");
+      const eslintLines = [1, 2, 3, 4]
+        .map((l) => `src/e.ts: line ${l}, col 1, Error - msg ${l} (no-var)`)
+        .join("\n");
+
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return { exitCode: 1, stdout: manyTsc, stderr: "" };
+        }
+        if (cmd === "npx" && args[0] === "eslint") {
+          // Only the chunk that actually contains src/e.ts reports
+          // findings; the other chunks are clean, the way real
+          // per-chunk output works.
+          if (args.includes("src/e.ts")) {
+            return { exitCode: 1, stdout: eslintLines, stderr: "" };
+          }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const files = [
+        ...Array.from({ length: 250 }, (_, i) => `src/t${i}.ts`),
+        "src/e.ts",
+      ];
+      const ctx = makeCtx({ scope: { changedFiles: files } });
+      const deps = makeDeps(execFile as never);
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps, state);
+      assert.equal(result.ran, true);
+      assert.equal(result.findings, 200);
+      assert.equal(result.exits.tsc, 1);
+      assert.equal(result.exits.eslint, 1);
+      const findings = state.findings as Array<{ path: string }>;
+      const eslintKept = findings.filter((f) => f.path === "src/e.ts").length;
+      assert.equal(eslintKept, 4);
+      assert.equal(findings.length - eslintKept, 196);
+    });
+
+    it("project-aware tsc: one -p run per nearest tsconfig, findings scoped to the diff", async () => {
+      // packages/a has a tsconfig; packages/b has none, so its file
+      // falls back to the bare file-args form. The project run's
+      // output also carries a pre-existing error on an unchanged
+      // file, which the changed-set filter must drop.
+      const fs = {
+        readFile: async (p: string) => {
+          if (p === "/work/repo/packages/a/tsconfig.json") return "{}";
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const projectOutput = [
+        "src/x.ts(2,1): error TS2322: Type 'string' is not assignable to type 'number'.",
+        "src/other.ts(9,1): error TS2345: pre-existing error on an unchanged file",
+      ].join("\n");
+      const tscCalls: Array<{ args: string[]; cwd?: string }> = [];
+      const execFile = async (cmd: string, args: string[], opts?: object) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          tscCalls.push({ args, cwd: (opts as { cwd?: string } | undefined)?.cwd });
+          if (args.includes("-p")) return { exitCode: 2, stdout: projectOutput, stderr: "" };
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({
+        scope: { changedFiles: ["packages/a/src/x.ts", "packages/b/src/y.ts"] },
+      });
+      const deps = makeDeps(execFile as never, { fs });
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(result.ran, true);
+      assert.equal(tscCalls.length, 2);
+      const projectCall = tscCalls.find((c) => c.args.includes("-p")) as {
+        args: string[]; cwd?: string;
+      };
+      const fallbackCall = tscCalls.find((c) => !c.args.includes("-p")) as {
+        args: string[]; cwd?: string;
+      };
+      assert.equal(projectCall.cwd, "/work/repo/packages/a");
+      assert.deepEqual(projectCall.args.slice(0, 5), ["tsc", "--noEmit", "--pretty", "false", "-p"]);
+      assert.equal(fallbackCall.cwd, "/work/repo");
+      assert.ok(fallbackCall.args.includes("packages/b/src/y.ts"));
+
+      assert.equal(result.findings, 1);
+      const finding = state.findings[0] as { path: string; line: number; severity: string };
+      // The project run reports paths relative to its config dir;
+      // findings carry the repo-relative path the diff anchors use.
+      assert.equal(finding.path, "packages/a/src/x.ts");
+      assert.equal(finding.line, 2);
+      assert.equal(finding.severity, "blocking");
+    });
+
+    it("no tsconfig anywhere: tsc keeps the bare file-args form", async () => {
+      const fs = {
+        readFile: async () => {
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      };
+      const tscCalls: Array<{ args: string[]; cwd?: string }> = [];
+      const execFile = async (cmd: string, args: string[], opts?: object) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          tscCalls.push({ args, cwd: (opts as { cwd?: string } | undefined)?.cwd });
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+
+      const ctx = makeCtx({ scope: { changedFiles: ["src/plain.ts"] } });
+      const deps = makeDeps(execFile as never, { fs });
+      const state = makeState();
+      await runStaticAnalysis(ctx, deps, state);
+
+      assert.equal(tscCalls.length, 1);
+      assert.equal(tscCalls[0].cwd, "/work/repo");
+      assert.ok(tscCalls[0].args.includes("src/plain.ts"));
+      assert.ok(!tscCalls[0].args.includes("-p"));
     });
   });
 });

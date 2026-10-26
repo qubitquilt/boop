@@ -1,9 +1,12 @@
 // Deterministic static-analysis pass (BOOP-363).
 //
 // Runs the repository's own TypeScript and lint toolchain
-// (tsc --noEmit, eslint, oxlint) against the changed files
-// and parses the output into findings that join the findings
-// list before the narrate stage.
+// (tsc --noEmit, eslint, oxlint) against the changed files and
+// parses the output into findings that join the findings list.
+// The sub-stage sits BEFORE the kill filter — the same wiring the
+// obligations pass uses — so its findings meet the same gates every
+// other finding meets: the kill filter, the validator, and the
+// narrator.
 //
 // The pass is:
 //   - classifier-free: no LLM call, no skill catalog
@@ -12,12 +15,21 @@
 //   - fail-soft: a missing or failing toolchain is a silent
 //     no-op, never a run failure
 //   - scoped: runs on changed files only (ctx.scope.changedFiles,
-//     resolved by the scope sub-stage per BOOP-358)
+//     resolved by the scope sub-stage per BOOP-358), and project
+//     findings are filtered back to that set
+//
+// tsc runs project-aware: passing files as arguments makes tsc
+// ignore tsconfig.json entirely, which turns path aliases into
+// false TS2307 blocking findings and drops the repo's own strict
+// flags. Each changed file is mapped to its nearest tsconfig.json
+// and one project check runs per distinct config (capped), with
+// the bare file-args form as the fallback.
 //
 // This is a mechanical sub-stage per ADR-RETRO-C-02. It is NOT
 // an LLM lens and requires no skill_index.gen.ts or
 // skillvolumes_gen.go regeneration.
 
+import { dirname, isAbsolute, join, relative } from "node:path";
 import type { Ctx, Deps, Finding, State } from "../types.ts";
 
 // --- output caps and budgets -------------------------------------------
@@ -25,21 +37,25 @@ import type { Ctx, Deps, Finding, State } from "../types.ts";
 /** Maximum lines of output per tool before truncation. */
 const OUTPUT_LINE_CAP = 500;
 
-/** Maximum time (ms) for a single tool invocation. */
+/** Maximum time (ms) for a single lint invocation. */
 const TOOL_TIMEOUT_MS = 30_000;
 
-/** Maximum files passed to one invocation. TypeScript's --noEmit is
- *  the slowest; 20 files keeps this well inside the Job budget. */
+/** Maximum time (ms) for one project tsc run. A project check is
+ *  the repo's own typecheck and can legitimately take longer than
+ *  a single-file compile, but it must still stay inside the Job
+ *  budget; a killed run costs its partial output, not the review. */
+const TSC_PROJECT_TIMEOUT_MS = 60_000;
+
+/** Maximum files passed to one lint invocation. eslint and oxlint
+ *  run chunked at this size; tsc runs per tsconfig project instead,
+ *  so this budget is the lint tools' alone. */
 const FILES_PER_INVOCATION = 20;
 
-/** Split an array into chunks of at most `size` elements. */
-function chunk<T>(arr: readonly T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += size) {
-    out.push(arr.slice(i, i + size));
-  }
-  return out;
-}
+/** Maximum distinct tsconfig projects one pass will check. */
+const MAX_TSC_PROJECTS = 3;
+
+/** Hard cap on findings the pass emits into state.findings. */
+const MAX_FINDINGS = 200;
 
 /** One normalized subprocess result, whatever the execFile seam did. */
 type ExecResult = { stdout: string; stderr: string; exitCode: number };
@@ -78,6 +94,79 @@ async function runExec(
       stderr: String(err?.stderr ?? ""),
     };
   }
+}
+
+// --- tsconfig discovery ------------------------------------------------
+
+/**
+ * One group of changed files that a single tsconfig project would
+ * check. `configDir: null` means no tsconfig.json was found above
+ * the file — those files fall back to the bare file-args tsc form.
+ */
+type TsconfigGroup = { configDir: string | null; files: string[] };
+
+/**
+ * groupByTsconfig walks up from each changed file to the repo root
+ * looking for the nearest tsconfig.json and groups the files by the
+ * config that would check them. Discovery is memoized per directory
+ * so a 250-file change set does not re-read the same directories.
+ * Any failure (an absent fs seam, an unreadable directory) degrades
+ * to the null group — the bare file-args fallback — never an error.
+ */
+async function groupByTsconfig(
+  repoDir: string,
+  files: readonly string[],
+  fs: Deps["fs"],
+): Promise<TsconfigGroup[]> {
+  const memo = new Map<string, string | null>();
+  const withinRepo = (dir: string): boolean =>
+    dir === repoDir || dir.startsWith(`${repoDir}/`);
+  const configFor = async (file: string): Promise<string | null> => {
+    let dir = dirname(join(repoDir, file));
+    const repoParent = dirname(repoDir);
+    while (withinRepo(dir) && dir !== repoParent) {
+      const cached = memo.get(dir);
+      if (cached !== undefined) return cached;
+      let found: string | null = null;
+      try {
+        await fs.readFile(join(dir, "tsconfig.json"));
+        found = dir;
+      } catch {
+        found = null;
+      }
+      memo.set(dir, found);
+      if (found) return found;
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return null;
+  };
+
+  const groups = new Map<string | null, string[]>();
+  for (const file of files) {
+    const configDir = await configFor(file);
+    const group = groups.get(configDir) ?? [];
+    group.push(file);
+    groups.set(configDir, group);
+  }
+  return [...groups].map(([configDir, groupFiles]) => ({
+    configDir,
+    files: groupFiles,
+  }));
+}
+
+/**
+ * repoRelative normalizes a tool-reported path to repo-relative form
+ * so it can be checked against the changed set. tsc's project runs
+ * report paths relative to their own config directory; the lint
+ * tools report what they were handed (repo-relative). Anything the
+ * tools report outside the repo cannot be a finding on the diff.
+ */
+function repoRelative(baseDir: string, repoDir: string, reported: string): string {
+  const clean = reported.startsWith("./") ? reported.slice(2) : reported;
+  const abs = isAbsolute(clean) ? clean : join(baseDir, clean);
+  return relative(repoDir, abs);
 }
 
 // --- tool detection ----------------------------------------------------
@@ -140,6 +229,10 @@ type RawToolOutput = {
   stdout: string;
   stderr: string;
   exitCode: number;
+  /** Directory tool-reported paths are relative to. tsc project runs
+   *  report relative to their config directory; everything else
+   *  reports relative to the repo. */
+  baseDir?: string;
 };
 
 // --- output parsers ----------------------------------------------------
@@ -334,32 +427,79 @@ export async function runStaticAnalysis(
     files: changedFiles.length,
   });
 
-  // Build the file list to pass. Filter to TypeScript / JavaScript files
-  // for tsc, and to the toolchain-relevant extensions for eslint/oxlint.
+  // Build the file lists. tsc gets the TypeScript/JavaScript files;
+  // eslint and oxlint get the same filter — a docs-only change set
+  // must not feed .md files to a JS linter, where an ignored-file
+  // warning would parse into a bogus finding the autofix stage
+  // could then select.
   const JS_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
   const tscFiles = changedFiles.filter((f) => JS_RE.test(f));
-  const lintFiles = changedFiles; // eslint and oxlint handle non-TS files too
+  const lintFiles = changedFiles.filter((f) => JS_RE.test(f));
 
-  const runs: Array<() => Promise<RawToolOutput | null>> = [];
+  const runs: Array<() => Promise<RawToolOutput>> = [];
 
   if (presence.tsc && tscFiles.length > 0) {
-    const f = tscFiles;
-    runs.push(async () => ({
-      tool: "tsc" as const,
-      // --pretty false keeps the output to the one-line-per-error
-      // shape the parser matches, even if a future TTY default
-      // changes under us.
-      ...(await runExec(execFile, "npx", ["tsc", "--noEmit", "--pretty", "false", ...f], {
-        cwd: repoDir,
-        timeout: TOOL_TIMEOUT_MS,
-        maxBuffer: OUTPUT_LINE_CAP * 200,
-      })),
-    }));
+    // tsc is project-aware. Passing files as arguments makes tsc
+    // ignore tsconfig.json entirely: path aliases turn into false
+    // TS2307 blocking findings and the repo's own strict flags never
+    // apply. So each changed file is mapped to its nearest
+    // tsconfig.json and one project check runs per distinct config;
+    // the bare file-args form survives only as the fallback for
+    // files no config claims.
+    let groups: TsconfigGroup[] = [{ configDir: null, files: [...tscFiles] }];
+    try {
+      groups = await groupByTsconfig(repoDir, tscFiles, deps.fs);
+    } catch {
+      // An unusable fs seam degrades to the fallback, never an error.
+    }
+    // Spend the project-run budget where the changed files
+    // concentrate: the configs covering the most files get the
+    // project checks, everything else folds into one file-args run
+    // so no file silently loses its tsc coverage.
+    const withConfig = groups
+      .filter((g) => g.configDir !== null)
+      .sort((a, b) => b.files.length - a.files.length);
+    const projectRuns = withConfig.slice(0, MAX_TSC_PROJECTS);
+    const fallbackFiles = [
+      ...withConfig.slice(MAX_TSC_PROJECTS),
+      ...groups.filter((g) => g.configDir === null),
+    ].flatMap((g) => g.files);
+
+    for (const g of projectRuns) {
+      const configDir = g.configDir as string;
+      runs.push(async () => ({
+        tool: "tsc" as const,
+        baseDir: configDir,
+        // -p . with cwd at the config dir checks that project with
+        // its own strict flags and path aliases. --pretty false
+        // keeps the output to the one-line-per-error shape the
+        // parser matches.
+        ...(await runExec(execFile, "npx", ["tsc", "--noEmit", "--pretty", "false", "-p", "."], {
+          cwd: configDir,
+          timeout: TSC_PROJECT_TIMEOUT_MS,
+          maxBuffer: 1 << 20,
+        })),
+      }));
+    }
+    if (fallbackFiles.length > 0) {
+      runs.push(async () => ({
+        tool: "tsc" as const,
+        ...(await runExec(
+          execFile,
+          "npx",
+          ["tsc", "--noEmit", "--pretty", "false", ...fallbackFiles],
+          {
+            cwd: repoDir,
+            timeout: TOOL_TIMEOUT_MS,
+            maxBuffer: OUTPUT_LINE_CAP * 200,
+          },
+        )),
+      }));
+    }
   }
 
   if (presence.eslint && lintFiles.length > 0) {
-    const chunks = chunk(lintFiles, FILES_PER_INVOCATION);
-    for (const batch of chunks) {
+    for (const batch of chunkFiles(lintFiles, FILES_PER_INVOCATION)) {
       const f = batch;
       runs.push(async () => ({
         tool: "eslint" as const,
@@ -373,8 +513,7 @@ export async function runStaticAnalysis(
   }
 
   if (presence.oxlint && lintFiles.length > 0) {
-    const chunks = chunk(lintFiles, FILES_PER_INVOCATION);
-    for (const batch of chunks) {
+    for (const batch of chunkFiles(lintFiles, FILES_PER_INVOCATION)) {
       const f = batch;
       runs.push(async () => ({
         tool: "oxlint" as const,
@@ -388,30 +527,53 @@ export async function runStaticAnalysis(
   }
 
   const outputs = await Promise.all(runs.map((r) => r()));
-  const collected = outputs.filter((r): r is RawToolOutput => r !== null);
 
   const exits: StaticAnalysisReport["exits"] = {};
-  const allFindings: Finding[] = [];
+  const changedSet = new Set(changedFiles.map((f) => (f.startsWith("./") ? f.slice(2) : f)));
+  const perRun: Finding[][] = [];
 
-  for (const out of collected) {
-    exits[out.tool] = out.exitCode;
+  for (const out of outputs) {
+    // Worst exit wins: eslint runs in chunks, and last-write-wins
+    // would report a failed chunk as clean because a later chunk
+    // exited 0.
+    const prev = exits[out.tool];
+    if (prev === undefined || out.exitCode > prev) {
+      exits[out.tool] = out.exitCode;
+    }
     const parsed =
       out.tool === "tsc"
         ? parseTsc(out.stdout)
         : out.tool === "eslint"
           ? parseEslint(out.stdout)
           : parseOxlint(out.stdout);
-    allFindings.push(...parsed);
+    // Scope discipline + path normalization. A project tsc run
+    // reports paths relative to its own config directory; findings
+    // must carry the repo-relative path the diff anchors use. And a
+    // finding on a path outside the changed set is not a finding on
+    // this diff — a project run reports the whole project's state,
+    // and pre-existing errors elsewhere are noise the kill filter
+    // and validator should not have to chew.
+    perRun.push(
+      parsed
+        .map((f) =>
+          f.path
+            ? { ...f, path: repoRelative(out.baseDir ?? repoDir, repoDir, f.path) }
+            : f,
+        )
+        .filter((f) => f.path !== undefined && changedSet.has(f.path)),
+    );
   }
 
-  // Budget cap: if we somehow collected more than 200 findings, trim
-  // the excess and log the cap.
-  const MAX_FINDINGS = 200;
-  const capped = allFindings.slice(0, MAX_FINDINGS);
-  if (allFindings.length > MAX_FINDINGS) {
+  // Budget cap: at most MAX_FINDINGS findings join state.findings.
+  // The trim is round-robin across the runs instead of first-come-
+  // first-served, so one noisy tool cannot evict every other tool's
+  // findings when the cap bites.
+  const total = perRun.reduce((n, g) => n + g.length, 0);
+  const capped = capFindings(perRun, MAX_FINDINGS);
+  if (total > MAX_FINDINGS) {
     deps.log?.("static-analysis", "finding cap exceeded; truncating", {
-      total: allFindings.length,
-      kept: MAX_FINDINGS,
+      total,
+      kept: capped.length,
     });
   }
 
@@ -426,7 +588,30 @@ export async function runStaticAnalysis(
   return { ran: true, exits, findings: capped.length };
 }
 
-/** Shared chunk helper — exported for the test seam. */
+/**
+ * capFindings interleaves the per-run finding groups round-robin and
+ * stops at `cap`, preserving order within each run.
+ */
+function capFindings(groups: Finding[][], cap: number): Finding[] {
+  const out: Finding[] = [];
+  for (let round = 0; out.length < cap; round++) {
+    let added = false;
+    for (const group of groups) {
+      if (out.length >= cap) break;
+      const finding = group[round];
+      if (finding) {
+        out.push(finding);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return out;
+}
+
+/** Split an array into chunks of at most `size` elements. The lint
+ *  tools run chunked through this helper, so its tests pin the real
+ *  call site's budget math. */
 export function chunkFiles<T>(arr: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < arr.length; i += size) {
