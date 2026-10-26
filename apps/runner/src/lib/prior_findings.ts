@@ -19,6 +19,16 @@
 // the window is identical, and "not verifiable" if the line
 // moved or the surrounding code changed too much to tell.
 //
+// BOOP-381: the recorded line is not the finding's identity —
+// the ledger key is (BOOP-301) — so a finding that carries the
+// verbatim snippet its prior review anchored to is located at
+// its new position in the file at HEAD before classification,
+// with the same matcher the inline anchor resolver uses
+// (line_anchor.ts). A moved but unchanged finding is still
+// open; a snippet that no longer appears is the flagged code
+// changing, which the window comparison already credits as a
+// fix. Rows without a snippet keep the line-only path.
+//
 // The narrator consumes this via state.priorFindings and
 // emits a "Prior findings: N fixed, N still open, N not
 // verifiable" line in the summary so the author can see
@@ -30,6 +40,7 @@ import path from "node:path";
 import type { Ctx, Deps, Finding, PriorFindingStatus } from "../types.ts";
 import { creditNotVerifiable } from "./decisions/new.ts";
 import { fetchRunJson } from "./dashboard.ts";
+import { matchFileContent, splitAndNormalizeAnchor } from "./line_anchor.ts";
 
 const execFileAsync = promisify(defaultExecFile);
 
@@ -172,6 +183,15 @@ export type PriorFindingInput = {
   identity?: string;
   fingerprint?: string;
   postedCommentId?: number;
+  // BOOP-381: the verbatim snippet the finding's prior review anchored
+  // its inline with (line_anchor's `existing_code`). The ledger reader
+  // below supplies it from the prior run's findings.json; the
+  // receiver's prior-findings wire carries only the one-way `k2:` key
+  // (the receiver stores no verbatim snippet), so endpoint rows are
+  // absent here and keep the line-only path. When present, the
+  // classifier locates the snippet at its new position before
+  // classifying against the recorded line.
+  snippet?: string;
 };
 
 // fetchPriorFindings calls the receiver's
@@ -347,6 +367,13 @@ export async function readPriorFindingsFromMetaDir(
         rationale: typeof f.body === "string" ? f.body.slice(0, 500) : "",
         severity: typeof f.severity === "string" ? f.severity : "info",
         lens: typeof f.expert === "string" ? f.expert : "prior-review",
+        // BOOP-381: the verbatim snippet the prior review anchored the
+        // finding with, when the ledger row carries one. The classifier
+        // locates the finding at its new position from it; a row
+        // without a snippet keeps the line-only path.
+        ...((typeof f.snippet === "string" && f.snippet.trim() !== "")
+          ? { snippet: f.snippet }
+          : {}),
       });
     }
     return out;
@@ -361,9 +388,13 @@ export async function readPriorFindingsFromMetaDir(
 //
 // The classifier is mechanical and deterministic — no
 // LLM call. The accuracy bar is "right 90% of the time";
-// the 10% of edge cases (a finding the prior review saw
-// at line 42 that genuinely moved to line 41 because of a
-// cosmetic refactor) are "not verifiable" by design.
+// the 10% of edge cases are the rows the mechanical
+// checks cannot ground. A row that carries the prior
+// review's anchored snippet is located at its new position
+// before the position-based checks run (BOOP-381), so the
+// classic "moved to line 41 by a cosmetic refactor" shape
+// classifies still-open instead of not-verifiable; rows
+// without a snippet keep the line-only path.
 export async function classifyPriorFindings(
   prior: PriorFindingInput[],
   ctx: Ctx,
@@ -479,6 +510,82 @@ async function classifyOne(
       status: "fixed",
       rationale: "the file is no longer present at HEAD (deleted)",
     };
+  }
+
+  // 1.5 (BOOP-381) Snippet re-anchor. A finding that carries the
+  //     verbatim snippet its prior review anchored to is located at
+  //     its new position in the file at HEAD before classification.
+  //     The ledger row is line-independent (BOOP-301), but the
+  //     recorded line is not: every check below compares positions,
+  //     so a finding whose code merely moved reads as "changed" even
+  //     though it is the same finding on the same ledger row. The
+  //     matcher is the one the inline anchor resolver uses
+  //     (line_anchor.ts, BOOP-438) — one matcher, one notion of
+  //     "the code is unchanged".
+  //
+  //     Found at the recorded line → the position is trustworthy;
+  //     the steps below run unchanged. Found elsewhere → the finding
+  //     moved with its code verbatim intact, so it is still open:
+  //     the concern's code exists at its new position, and the ±5
+  //     window comparison cannot help — its two windows would sit at
+  //     different positions and read the move itself as a change.
+  //     Not found → the snippet alone cannot say why, because a
+  //     ledger snippet is not guaranteed to have been verified at
+  //     post time (a line-guessed inline keeps its snippet). The
+  //     fixed credit is therefore grounded: only when the snippet is
+  //     present in the file at the previous head and gone at HEAD is
+  //     the flagged code demonstrably changed, the same evidence the
+  //     window comparison credits as a fix (BOOP-67). Any other
+  //     not-found shape (no previous head, unreadable prior blob, a
+  //     snippet that never matched this file) falls through to the
+  //     line-only path — a missing lookup fails closed, never into a
+  //     resolution.
+  //
+  //     The matcher returns the first occurrence: a pattern that
+  //     survives anywhere in the file keeps the finding open, which
+  //     is the conservative direction (a missed fix credit, never a
+  //     falsely resolved row), and the rationale names the line that
+  //     matched so a human can audit it.
+  const snippetTargets = splitAndNormalizeAnchor(p.snippet ?? "");
+  if (snippetTargets.length > 0) {
+    const m = matchFileContent(headLines.join("\n"), snippetTargets);
+    if (m) {
+      if (m.start !== p.line) {
+        return {
+          status: "still-open",
+          rationale:
+            p.line > 0
+              ? `the anchored snippet is unchanged; it moved from line ${p.line} to line ${m.start}`
+              : `the anchored snippet is unchanged; it sits at line ${m.start}`,
+        };
+      }
+      // Found at the recorded line: the finding did not move, and
+      // the position-based checks below classify it as before.
+    } else {
+      const prevSha = ctxPreviousSha(deps);
+      if (prevSha) {
+        try {
+          const prev = await exec(
+            "git",
+            ["show", `${prevSha}:${p.path}`],
+            { cwd: repoDir, maxBuffer: 1 << 20 },
+          );
+          if (matchFileContent(prev.stdout, snippetTargets)) {
+            return {
+              status: "fixed",
+              rationale: `the anchored snippet was present at ${prevSha.slice(0, 7)} and is gone at HEAD; the flagged code changed`,
+            };
+          }
+        } catch (err) {
+          deps.log?.("prior-findings", "prior blob for snippet grounding unreadable", {
+            path: p.path,
+            err: String(err instanceof Error ? err.message : err),
+          });
+        }
+      }
+      // Ungrounded: fall through to the line-only path, which
+      // answers from the recorded line as it always has.
+    }
   }
 
   // 2. If the line number is beyond the file's length,

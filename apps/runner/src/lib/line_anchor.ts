@@ -275,11 +275,16 @@ function matchSide(side: IndexedLine[], targets: string[]): Match | null {
   return { start: first.lineNum, end: last.lineNum };
 }
 
-// matchFileContent scans full new-file content. Blank lines are
+// matchFileContent scans full file content. Blank lines are
 // skipped so "consecutive" means adjacent non-blank lines — the same
 // rule upstream's resolveFromFileContent applies. Absolute line
 // numbers are preserved through the skip.
-function matchFileContent(fileText: string, targets: string[]): Match | null {
+//
+// Exported for the prior-finding classifier (BOOP-381): a prior
+// finding that carries the verbatim anchored snippet is located in
+// the file at HEAD with this same matcher before classification, so
+// both consumers agree on what "the code is unchanged" means.
+export function matchFileContent(fileText: string, targets: string[]): Match | null {
   const contents: string[] = [];
   const nums: number[] = [];
   const rawLines = fileText.split("\n");

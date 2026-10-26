@@ -88,6 +88,7 @@ async function makeHome(opts: {
             body: "the deadline only holds while ceilings stay low",
             path: "apps/runner/src/lib/openrouter.test.ts",
             line: 91,
+            snippet: "const deadline = 1000; // used",
           },
           {
             id: "api-nonissues-verified",
@@ -143,6 +144,7 @@ test("readPriorFindingsFromMetaDir: seeds posted, pathed findings from the newes
     rationale: "the deadline only holds while ceilings stay low",
     severity: "follow-up",
     lens: "cross-module-coupling",
+    snippet: "const deadline = 1000; // used",
   });
 });
 
@@ -321,6 +323,252 @@ test("classifyOne: a differing window near EOF still classifies fixed (BOOP-67)"
     deps,
   );
   assert.equal(classified.findings[0].status, "fixed");
+});
+
+// --- BOOP-381: snippet re-anchor ----------------------------------------
+//
+// The ledger row is line-independent (BOOP-301), the recorded line
+// is not. A row that carries the prior review's verbatim anchored
+// snippet is located at its new position in the file at HEAD before
+// the position-based checks run.
+
+test("classifyOne: a moved snippet re-anchors and classifies still-open (BOOP-381)", async () => {
+  // Three lines inserted above shift the flagged code from line 3
+  // to line 6 with its text unchanged. The line-only path would read
+  // the shift as a change and credit a fix the author did not make;
+  // the snippet locates the finding at its new position instead.
+  const deps = makeGitDeps({
+    "src/lib/moved.ts": {
+      prev: ["a", "b", "const deadline = 1000; // used", "c", "d"].join("\n"),
+      head: ["a", "b", "x", "y", "z", "const deadline = 1000; // used", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/moved.ts",
+      line: 3,
+      headline: "deadline",
+      rationale: "",
+      severity: "follow-up",
+      lens: "economy",
+      snippet: "const deadline = 1000; // used",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /moved from line 3 to line 6/);
+  assert.equal(classified.summary.stillOpen, 1);
+  assert.equal(classified.summary.fixed, 0);
+});
+
+test("classifyOne: a changed snippet classifies fixed with the reason recorded (BOOP-381)", async () => {
+  // The flagged code is present at the previous head and gone at
+  // HEAD — the same evidence the ±5-window comparison credits as a
+  // fix, independent of where the lines now sit.
+  const deps = makeGitDeps({
+    "src/lib/fixed.ts": {
+      prev: ["a", "b", "const deadline = 1000; // used", "c", "d"].join("\n"),
+      head: ["a", "b", "const deadline = 5000; // fixed", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/fixed.ts",
+      line: 3,
+      headline: "deadline",
+      rationale: "",
+      severity: "follow-up",
+      lens: "economy",
+      snippet: "const deadline = 1000; // used",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(
+    classified.findings[0].rationale,
+    /present at aaaaaaa and is gone at HEAD; the flagged code changed/,
+  );
+  assert.equal(classified.summary.fixed, 1);
+  assert.equal(classified.summary.stillOpen, 0);
+});
+
+test("classifyOne: a snippet that never verified against the prior file does not credit a fix (BOOP-381)", async () => {
+  // A line-guessed prior comment (BOOP-357) keeps its failed snippet
+  // on the wire. That snippet matches neither HEAD nor the prior
+  // file, so its absence must not read as "the code changed" — the
+  // credit is grounded first, and this row falls through to the
+  // line-only path, whose identical window leaves it still-open.
+  const content = ["a", "b", "unchanged line", "d", "e"].join("\n");
+  const deps = makeGitDeps({
+    "src/lib/guessed.ts": { prev: content, head: content },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/guessed.ts",
+      line: 3,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "never present in the file at all",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+  assert.equal(classified.summary.fixed, 0);
+});
+
+test("classifyOne: an unmatched snippet without a previous head keeps the line-only path (BOOP-381)", async () => {
+  // Without a previous head the absence cannot be grounded, so the
+  // snippet adds nothing and today's classification stands.
+  const deps = makeGitDeps(
+    { "src/lib/first.ts": { head: ["a", "b", "c"].join("\n") } },
+    { currentCtx: () => ({ repoDir: "/work/repo", previousHeadSha: null }) },
+  );
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/first.ts",
+      line: 2,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "nothing here matches",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+});
+
+test("classifyOne: a moved finding without a snippet keeps the line-only path (BOOP-381)", async () => {
+  // The same shape as the moved-snippet test, minus the snippet: the
+  // recorded line now holds different code, the ±5 window differs,
+  // and today's classification stands — the window comparison's fix
+  // credit is unchanged for legacy rows.
+  const deps = makeGitDeps({
+    "src/lib/moved-legacy.ts": {
+      prev: ["a", "b", "const deadline = 1000; // used", "c", "d"].join("\n"),
+      head: ["a", "b", "x", "y", "z", "const deadline = 1000; // used", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{ id: "f1", path: "src/lib/moved-legacy.ts", line: 3, headline: "deadline", rationale: "", severity: "follow-up", lens: "economy" }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(classified.findings[0].rationale, /changed between aaaaaaa and HEAD/);
+});
+
+test("classifyOne: a snippet at the recorded line keeps the window comparison (BOOP-381)", async () => {
+  // An unmoved snippet-carrying finding is classified by the same
+  // position-based checks as before: the fix beside it is still
+  // credited (BOOP-67).
+  const deps = makeGitDeps({
+    "src/lib/unmoved.ts": {
+      prev: ["a", "b", "const x = 1;", "d", "e"].join("\n"),
+      head: ["a", "b", "const x = 1;", "d-changed", "e"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/unmoved.ts",
+      line: 3,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "const x = 1;",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(classified.findings[0].rationale, /changed between aaaaaaa and HEAD/);
+});
+
+test("classifyOne: an empty snippet is the legacy case (BOOP-381)", async () => {
+  // A snippet that normalizes to nothing must not classify anything
+  // on its own; the row takes today's line-only path.
+  const content = ["a", "b", "c"].join("\n");
+  const deps = makeGitDeps({ "src/lib/blank.ts": { prev: content, head: content } });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/blank.ts",
+      line: 2,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "   ",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+});
+
+test("readPriorFindingsFromMetaDir: threads the ledger row's snippet through (BOOP-381)", async () => {
+  // The BOOP-301 ledger rows carry the verbatim anchored snippet on
+  // the findings they post; the seeded rows must carry it into the
+  // classifier, and rows without one must leave the field absent so
+  // the line-only path governs them.
+  const newerSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: newerSha,
+        startedAt: "2026-09-16T20:00:00.000Z",
+        posted: [
+          {
+            id: "anchored",
+            expert: "economy",
+            severity: "follow-up",
+            title: "anchored finding",
+            body: "b",
+            path: "a.ts",
+            line: 3,
+            snippet: "const x = 1;",
+          },
+          {
+            id: "legacy",
+            expert: "economy",
+            severity: "info",
+            title: "legacy finding",
+            body: "b2",
+            path: "b.ts",
+            line: 4,
+          },
+        ],
+      },
+    ],
+  });
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+    noopLog,
+  );
+  assert.equal(seeded.length, 2);
+  assert.equal(seeded[0].id, "anchored");
+  assert.equal(seeded[0].snippet, "const x = 1;");
+  assert.equal(seeded[1].id, "legacy");
+  assert.equal(seeded[1].snippet, undefined);
 });
 
 // --- newest-ledger contract (2026-09-16 review, B1) ---------------------
