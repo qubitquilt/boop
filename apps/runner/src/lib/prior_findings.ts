@@ -18,6 +18,18 @@
 // old diff-only check read as "still open"), "still open" if
 // the window is identical, and "not verifiable" if the line
 // moved or the surrounding code changed too much to tell.
+// That is the line-only baseline; the BOOP-381 paragraph
+// below locates snippet-carrying rows before it runs.
+//
+// BOOP-381: the recorded line is not the finding's identity —
+// the ledger key is (BOOP-301) — so a finding that carries the
+// verbatim snippet its prior review anchored to is located at
+// its new position in the file at HEAD before classification,
+// with the same matcher the inline anchor resolver uses
+// (line_anchor.ts). A moved but unchanged finding is still
+// open; a snippet that no longer appears is the flagged code
+// changing, which the window comparison already credits as a
+// fix. Rows without a snippet keep the line-only path.
 //
 // The narrator consumes this via state.priorFindings and
 // emits a "Prior findings: N fixed, N still open, N not
@@ -30,6 +42,7 @@ import path from "node:path";
 import type { Ctx, Deps, Finding, PriorFindingStatus } from "../types.ts";
 import { creditNotVerifiable } from "./decisions/new.ts";
 import { fetchRunJson } from "./dashboard.ts";
+import { matchFileContent, splitAndNormalizeAnchor } from "./line_anchor.ts";
 
 const execFileAsync = promisify(defaultExecFile);
 
@@ -172,6 +185,15 @@ export type PriorFindingInput = {
   identity?: string;
   fingerprint?: string;
   postedCommentId?: number;
+  // BOOP-381: the verbatim snippet the finding's prior review anchored
+  // its inline with (line_anchor's `existing_code`). The ledger reader
+  // below supplies it from the prior run's findings.json; the
+  // receiver's prior-findings wire carries only the one-way `k2:` key
+  // (the receiver stores no verbatim snippet), so endpoint rows are
+  // absent here and keep the line-only path. When present, the
+  // classifier locates the snippet at its new position before
+  // classifying against the recorded line.
+  snippet?: string;
 };
 
 // fetchPriorFindings calls the receiver's
@@ -347,11 +369,81 @@ export async function readPriorFindingsFromMetaDir(
         rationale: typeof f.body === "string" ? f.body.slice(0, 500) : "",
         severity: typeof f.severity === "string" ? f.severity : "info",
         lens: typeof f.expert === "string" ? f.expert : "prior-review",
+        // BOOP-381: the verbatim snippet the prior review anchored the
+        // finding with, when the ledger row carries one. The classifier
+        // locates the finding at its new position from it; a row
+        // without a snippet keeps the line-only path.
+        ...((typeof f.snippet === "string" && f.snippet.trim() !== "")
+          ? { snippet: f.snippet }
+          : {}),
       });
     }
     return out;
   }
   return [];
+}
+
+// pickPreviousHeadSha names the commit the classifier should diff
+// against: the newest prior run whose findings ledger is READABLE —
+// the same walk readPriorFindingsFromMetaDir applies when it seeds
+// the classification (BOOP-381 review O3, PR #722). The two
+// derivations must agree, because the classifier's prev-vs-HEAD
+// comparisons (the BOOP-67 window check, the snippet grounding)
+// measure the seeded findings against that tree: a previous head
+// naming a run whose ledger the reader skipped would measure a tree
+// the seeded findings never saw. The local review script previously
+// took the newest index row regardless of ledger readability, so a
+// corrupt newest ledger left the script on the unreadable run while
+// the reader fell back to an older one.
+//
+// Return contract (BOOP-381 review O5, PR #722):
+//   - prDir present and the fs can read: the newest candidate whose
+//     findings ledger reads, or "" when none does. An empty but
+//     readable ledger counts — the empty `posted` array is that
+//     run's real triage, the same rule the reader applies.
+//   - prDir absent, or an fs without readFile: NO ledger is
+//     consultable, so the readability filter cannot run and the
+//     NEWEST candidate's SHA is returned UNCHECKED ("" only when
+//     there are no candidates). The current caller passes rows only
+//     when it has a meta dir, so this branch carries no candidates
+//     for it today; a future caller without a meta dir gets the
+//     pre-O3 newest-row behavior and must treat the result as
+//     unverified.
+export async function pickPreviousHeadSha(
+  rows: RunIndexRow[],
+  prDir: string | null | undefined,
+  currentReviewId: string | null | undefined,
+  currentHeadSha: string | null | undefined,
+  fsLike: Deps["fs"],
+): Promise<string> {
+  const candidates = rows
+    .filter(
+      (r) =>
+        !!r?.headSha &&
+        r.headSha !== currentHeadSha &&
+        (!r.reviewId || !currentReviewId || r.reviewId !== currentReviewId),
+    )
+    .sort((a, b) =>
+      String(b.startedAt || "").localeCompare(String(a.startedAt || "")),
+    );
+  if (!prDir || typeof fsLike?.readFile !== "function") {
+    return candidates[0]?.headSha ?? "";
+  }
+  for (const row of candidates) {
+    try {
+      const raw = await fsLike.readFile(
+        findingsLedgerPath(prDir, row.headSha),
+        "utf8",
+      );
+      JSON.parse(String(raw));
+      return row.headSha;
+    } catch {
+      // Unreadable ledger (missing or corrupt) is a storage failure,
+      // not a triage decision — the reader skips this run too; keep
+      // walking to the newest readable one.
+    }
+  }
+  return "";
 }
 
 // classifyPriorFindings walks each prior finding and
@@ -361,9 +453,13 @@ export async function readPriorFindingsFromMetaDir(
 //
 // The classifier is mechanical and deterministic — no
 // LLM call. The accuracy bar is "right 90% of the time";
-// the 10% of edge cases (a finding the prior review saw
-// at line 42 that genuinely moved to line 41 because of a
-// cosmetic refactor) are "not verifiable" by design.
+// the 10% of edge cases are the rows the mechanical
+// checks cannot ground. A row that carries the prior
+// review's anchored snippet is located at its new position
+// before the position-based checks run (BOOP-381), so the
+// classic "moved to line 41 by a cosmetic refactor" shape
+// classifies still-open instead of not-verifiable; rows
+// without a snippet keep the line-only path.
 export async function classifyPriorFindings(
   prior: PriorFindingInput[],
   ctx: Ctx,
@@ -481,6 +577,111 @@ async function classifyOne(
     };
   }
 
+  // 1.5 (BOOP-381) Snippet re-anchor. A finding that carries the
+  //     verbatim snippet its prior review anchored to is located at
+  //     its new position in the file at HEAD before classification.
+  //     The ledger row is line-independent (BOOP-301), but the
+  //     recorded line is not: every check below compares positions,
+  //     so a finding whose code merely moved reads as "changed" even
+  //     though it is the same finding on the same ledger row. The
+  //     matcher is the one the inline anchor resolver uses
+  //     (line_anchor.ts, BOOP-438) — one matcher, one notion of
+  //     "the code is unchanged".
+  //
+  //     Found at the recorded line → the position is trustworthy;
+  //     the steps below run unchanged. Found elsewhere → the finding
+  //     moved with its code verbatim intact, so it is still open:
+  //     the concern's code exists at its new position, and the ±5
+  //     window comparison cannot help — its two windows would sit at
+  //     different positions and read the move itself as a change.
+  //     Not found → the snippet alone cannot say why, because a
+  //     ledger snippet is not guaranteed to have been verified at
+  //     post time (a line-guessed inline keeps its snippet). The
+  //     fixed credit is therefore grounded: only when the snippet is
+  //     present in the file at the previous head and gone at HEAD is
+  //     the flagged code demonstrably changed, the same evidence the
+  //     window comparison credits as a fix (BOOP-67). Any other
+  //     not-found shape (no previous head, unreadable prior blob, a
+  //     snippet that never matched this file) falls through to the
+  //     line-only path — a missing lookup fails closed, never into a
+  //     resolution.
+  //
+  //     The matcher returns the first occurrence, so the rationale
+  //     distinguishes a unique match (a real move it can name) from
+  //     a repeated pattern (positions, first match named) instead of
+  //     asserting a move it cannot see (BOOP-381 review O1). The
+  //     status is the same either way — the flagged code survives in
+  //     the file, which is the conservative answer.
+  const prevSha = ctxPreviousSha(deps);
+  // The previous head's copy of the file, fetched at most once per
+  // row and shared by the snippet grounding and the window
+  // comparison (BOOP-381 review O2 — a not-found snippet that falls
+  // through used to make the same `git show` twice). Null when there
+  // is no previous head or the blob is unreadable: the same skip
+  // both consumers had before.
+  let prevLines: string[] | null = null;
+  let prevLoaded = false;
+  const loadPrevLines = async (): Promise<string[] | null> => {
+    if (prevLoaded) return prevLines;
+    prevLoaded = true;
+    if (!prevSha) return prevLines;
+    try {
+      const prev = await exec(
+        "git",
+        ["show", `${prevSha}:${p.path}`],
+        { cwd: repoDir, maxBuffer: 1 << 20 },
+      );
+      prevLines = prev.stdout.split("\n");
+    } catch (err) {
+      deps.log?.("prior-findings", "prior blob read failed", {
+        path: p.path,
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
+    return prevLines;
+  };
+  const snippetTargets = splitAndNormalizeAnchor(p.snippet ?? "");
+  if (snippetTargets.length > 0) {
+    const headText = headLines.join("\n");
+    const m = matchFileContent(headText, snippetTargets);
+    if (m) {
+      if (m.start !== p.line) {
+        // The first match is not the recorded line: say "moved" only
+        // when the snippet is unique in the file (O1) — a repeated
+        // pattern's first occurrence may not be the finding's.
+        const seen = countSnippetMatches(headText, snippetTargets);
+        return {
+          status: "still-open",
+          rationale:
+            seen > 1
+              ? `the anchored snippet is unchanged; it matches multiple positions in the file, first at line ${m.start} (recorded line ${p.line})`
+              : p.line > 0
+                ? `the anchored snippet is unchanged; it moved from line ${p.line} to line ${m.start}`
+                : `the anchored snippet is unchanged; it sits at line ${m.start}`,
+        };
+      }
+      // Found at the recorded line: the finding did not move, and
+      // the position-based checks below classify it as before.
+    } else {
+      const prev = await loadPrevLines();
+      if (prev && prevSha && matchFileContent(prev.join("\n"), snippetTargets)) {
+        return {
+          status: "fixed",
+          // F1: state what the evidence shows, not the cause. The
+          // snippet left this file; whether it was edited in place
+          // or moved elsewhere is not visible from this path alone.
+          // The credit itself follows the classifier's existing
+          // semantics (a deleted file is "fixed"), and the k2 key
+          // includes the path, so a cross-file move is a new ledger
+          // identity the next re-report seeds on its own.
+          rationale: `the anchored snippet was present at ${prevSha.slice(0, 7)} and is gone from ${p.path} at HEAD (edited, moved, or removed)`,
+        };
+      }
+      // Ungrounded: fall through to the line-only path, which
+      // answers from the recorded line as it always has.
+    }
+  }
+
   // 2. If the line number is beyond the file's length,
   //    the surrounding code shrank — fix or refactor; the
   //    finding is "fixed" by line-shift.
@@ -504,15 +705,10 @@ async function classifyOne(
   //     anyway. previousHeadSha absent, or the prior blob
   //     unreadable (file created after the prior review) → skip
   //     the step, the current behavior.
-  const prevSha = ctxPreviousSha(deps);
   if (prevSha) {
-    try {
-      const prev = await exec(
-        "git",
-        ["show", `${prevSha}:${p.path}`],
-        { cwd: repoDir, maxBuffer: 1 << 20 },
-      );
-      const prevWindow = anchorWindow(prev.stdout.split("\n"), p.line);
+    const prev = await loadPrevLines();
+    if (prev) {
+      const prevWindow = anchorWindow(prev, p.line);
       const headWindow = anchorWindow(headLines, p.line);
       if (prevWindow.join("\n") !== headWindow.join("\n")) {
         return {
@@ -520,11 +716,6 @@ async function classifyOne(
           rationale: `code at ${p.path}:${p.line} changed between ${prevSha.slice(0, 7)} and HEAD`,
         };
       }
-    } catch (err) {
-      deps.log?.("prior-findings", "anchor-window check failed", {
-        path: p.path,
-        err: String(err instanceof Error ? err.message : err),
-      });
     }
   }
 
@@ -572,6 +763,24 @@ async function classifyOne(
 function ctxPreviousSha(deps: Deps): string | null {
   const ctx = (deps.currentCtx && deps.currentCtx()) as Ctx | undefined;
   return ctx?.previousHeadSha || null;
+}
+
+// countSnippetMatches counts the file's non-overlapping occurrences
+// of the normalized snippet by re-running the exported matcher over
+// the file's tail after each hit — the matcher stays the single owner
+// of what a match is. `cap` bounds the scan: the classifier's
+// rationale only distinguishes one occurrence from many (BOOP-381
+// review O1), never the exact count.
+function countSnippetMatches(fileText: string, targets: string[], cap = 2): number {
+  let count = 0;
+  let rest = fileText;
+  while (count < cap) {
+    const m = matchFileContent(rest, targets);
+    if (!m) break;
+    count += 1;
+    rest = rest.split("\n").slice(m.end).join("\n");
+  }
+  return count;
 }
 
 // anchorWindow is the ±5-line window the classifier compares

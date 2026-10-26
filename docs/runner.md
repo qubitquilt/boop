@@ -197,7 +197,18 @@ Three pieces shape the multi-expert dispatch:
 - **Prior-findings deltas, local mode** — on a re-review the
   `prior-findings` stage classifies each prior finding as
   `fixed | still-open | not-verifiable` against the new HEAD and
-  the narrator opens with the triage. In production the data
+  the narrator opens with the triage. A row that carries the prior
+  review's verbatim anchored snippet (BOOP-301; the local ledger
+  rows carry it — the receiver's prior-findings wire serves only the
+  one-way `k2:` key derived from it) is located at its new position
+  in the file at HEAD before the position-based checks run, with the
+  same matcher the inline anchor resolver uses (`line_anchor.ts`):
+  a moved but unchanged finding classifies `still-open`, and a
+  snippet present at the previous head but gone at HEAD classifies
+  `fixed` with the reason recorded. Any other not-found shape — no
+  previous head, an unreadable prior blob, a snippet that never
+  verified against this file — falls through to the line-only path.
+  In production the data
   comes from the receiver's `/api/runs/{job}/prior-findings`
   endpoint, which since BOOP-123 serves the PR's **open**
   `pr_findings` set — the input shrinks as findings resolve, so
@@ -226,7 +237,11 @@ Three pieces shape the multi-expert dispatch:
   not seed from itself). The
   index also supplies `PR_PREVIOUS_HEAD_SHA`, which turns the
   classifier's diff check from "skipped" into a real
-  fixed/still-open call. Best-effort: a missing index or ledger
+  fixed/still-open call — derived through the same readable-ledger
+  walk the reader applies (`pickPreviousHeadSha`), so the previous
+  head and the seeded findings always name the same run (a corrupt
+  newest ledger steps both back to the older readable one).
+  Best-effort: a missing index or ledger
   degrades to the old skip. The index itself now records a
   `started` row before each run (with `status`, and real
   `expertsCompleted`/`expertsFailed` on the final row), so a
@@ -896,7 +911,7 @@ apps/runner/
 │       ├── pr_narrative.ts         # BOOP-PR-META PR grounding narrative (local mode)
 │       ├── kill_filter.ts          # mechanical pre-narrate gate (orphan / underweight / duplicate findings)
 │       ├── rule_escalate.ts        # project-rule severity escalator
-│       ├── prior_findings.ts       # prior-run triage: fixed / still-open / not-verifiable
+│       ├── prior_findings.ts       # prior-run triage: fixed / still-open / not-verifiable; snippet re-anchor (BOOP-381)
 │       ├── checkpoint.ts           # BOOP-301 fail-closed re-review scope gate + config fingerprint
 │       ├── evidence.ts             # BOOP-316 bounded deterministic evidence pack for the validator
 │       ├── validate.ts             # findings validator: mechanical + LLM challenge, per-finding verdicts

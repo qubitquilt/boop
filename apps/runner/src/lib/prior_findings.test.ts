@@ -20,7 +20,9 @@ import {
   HARD_FINDING_TEXT,
   isHardFinding,
   NEVER_SUPPRESS_LENSES,
+  pickPreviousHeadSha,
   readPriorFindingsFromMetaDir,
+  type RunIndexRow,
 } from "./prior_findings.ts";
 
 const CURRENT_REVIEW_ID = "current-run-uuid";
@@ -88,6 +90,7 @@ async function makeHome(opts: {
             body: "the deadline only holds while ceilings stay low",
             path: "apps/runner/src/lib/openrouter.test.ts",
             line: 91,
+            snippet: "const deadline = 1000; // used",
           },
           {
             id: "api-nonissues-verified",
@@ -143,6 +146,7 @@ test("readPriorFindingsFromMetaDir: seeds posted, pathed findings from the newes
     rationale: "the deadline only holds while ceilings stay low",
     severity: "follow-up",
     lens: "cross-module-coupling",
+    snippet: "const deadline = 1000; // used",
   });
 });
 
@@ -321,6 +325,560 @@ test("classifyOne: a differing window near EOF still classifies fixed (BOOP-67)"
     deps,
   );
   assert.equal(classified.findings[0].status, "fixed");
+});
+
+// --- BOOP-381: snippet re-anchor ----------------------------------------
+//
+// The ledger row is line-independent (BOOP-301), the recorded line
+// is not. A row that carries the prior review's verbatim anchored
+// snippet is located at its new position in the file at HEAD before
+// the position-based checks run.
+
+test("classifyOne: a moved snippet re-anchors and classifies still-open (BOOP-381)", async () => {
+  // Three lines inserted above shift the flagged code from line 3
+  // to line 6 with its text unchanged. The line-only path would read
+  // the shift as a change and credit a fix the author did not make;
+  // the snippet locates the finding at its new position instead.
+  const deps = makeGitDeps({
+    "src/lib/moved.ts": {
+      prev: ["a", "b", "const deadline = 1000; // used", "c", "d"].join("\n"),
+      head: ["a", "b", "x", "y", "z", "const deadline = 1000; // used", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/moved.ts",
+      line: 3,
+      headline: "deadline",
+      rationale: "",
+      severity: "follow-up",
+      lens: "economy",
+      snippet: "const deadline = 1000; // used",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /moved from line 3 to line 6/);
+  assert.equal(classified.summary.stillOpen, 1);
+  assert.equal(classified.summary.fixed, 0);
+});
+
+test("classifyOne: a changed snippet classifies fixed with the reason recorded (BOOP-381)", async () => {
+  // The flagged code is present at the previous head and gone at
+  // HEAD — the same evidence the ±5-window comparison credits as a
+  // fix, independent of where the lines now sit.
+  const deps = makeGitDeps({
+    "src/lib/fixed.ts": {
+      prev: ["a", "b", "const deadline = 1000; // used", "c", "d"].join("\n"),
+      head: ["a", "b", "const deadline = 5000; // fixed", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/fixed.ts",
+      line: 3,
+      headline: "deadline",
+      rationale: "",
+      severity: "follow-up",
+      lens: "economy",
+      snippet: "const deadline = 1000; // used",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(
+    classified.findings[0].rationale,
+    /present at aaaaaaa and is gone from src\/lib\/fixed\.ts at HEAD \(edited, moved, or removed\)/,
+  );
+  assert.equal(classified.summary.fixed, 1);
+  assert.equal(classified.summary.stillOpen, 0);
+});
+
+test("classifyOne: a snippet that never verified against the prior file does not credit a fix (BOOP-381)", async () => {
+  // A line-guessed prior comment (BOOP-357) keeps its failed snippet
+  // on the wire. That snippet matches neither HEAD nor the prior
+  // file, so its absence must not read as "the code changed" — the
+  // credit is grounded first, and this row falls through to the
+  // line-only path, whose identical window leaves it still-open.
+  const content = ["a", "b", "unchanged line", "d", "e"].join("\n");
+  const deps = makeGitDeps({
+    "src/lib/guessed.ts": { prev: content, head: content },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/guessed.ts",
+      line: 3,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "never present in the file at all",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+  assert.equal(classified.summary.fixed, 0);
+});
+
+test("classifyOne: an unmatched snippet without a previous head keeps the line-only path (BOOP-381)", async () => {
+  // Without a previous head the absence cannot be grounded, so the
+  // snippet adds nothing and today's classification stands.
+  const deps = makeGitDeps(
+    { "src/lib/first.ts": { head: ["a", "b", "c"].join("\n") } },
+    { currentCtx: () => ({ repoDir: "/work/repo", previousHeadSha: null }) },
+  );
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/first.ts",
+      line: 2,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "nothing here matches",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+});
+
+test("classifyOne: a moved finding without a snippet keeps the line-only path (BOOP-381)", async () => {
+  // The same shape as the moved-snippet test, minus the snippet: the
+  // recorded line now holds different code, the ±5 window differs,
+  // and today's classification stands — the window comparison's fix
+  // credit is unchanged for legacy rows.
+  const deps = makeGitDeps({
+    "src/lib/moved-legacy.ts": {
+      prev: ["a", "b", "const deadline = 1000; // used", "c", "d"].join("\n"),
+      head: ["a", "b", "x", "y", "z", "const deadline = 1000; // used", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{ id: "f1", path: "src/lib/moved-legacy.ts", line: 3, headline: "deadline", rationale: "", severity: "follow-up", lens: "economy" }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(classified.findings[0].rationale, /changed between aaaaaaa and HEAD/);
+});
+
+test("classifyOne: a snippet at the recorded line keeps the window comparison (BOOP-381)", async () => {
+  // An unmoved snippet-carrying finding is classified by the same
+  // position-based checks as before: the fix beside it is still
+  // credited (BOOP-67).
+  const deps = makeGitDeps({
+    "src/lib/unmoved.ts": {
+      prev: ["a", "b", "const x = 1;", "d", "e"].join("\n"),
+      head: ["a", "b", "const x = 1;", "d-changed", "e"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/unmoved.ts",
+      line: 3,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "const x = 1;",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(classified.findings[0].rationale, /changed between aaaaaaa and HEAD/);
+});
+
+test("classifyOne: an empty snippet is the legacy case (BOOP-381)", async () => {
+  // A snippet that normalizes to nothing must not classify anything
+  // on its own; the row takes today's line-only path.
+  const content = ["a", "b", "c"].join("\n");
+  const deps = makeGitDeps({ "src/lib/blank.ts": { prev: content, head: content } });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/blank.ts",
+      line: 2,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "   ",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+});
+
+test("readPriorFindingsFromMetaDir: threads the ledger row's snippet through (BOOP-381)", async () => {
+  // The BOOP-301 ledger rows carry the verbatim anchored snippet on
+  // the findings they post; the seeded rows must carry it into the
+  // classifier, and rows without one must leave the field absent so
+  // the line-only path governs them.
+  const newerSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: newerSha,
+        startedAt: "2026-09-16T20:00:00.000Z",
+        posted: [
+          {
+            id: "anchored",
+            expert: "economy",
+            severity: "follow-up",
+            title: "anchored finding",
+            body: "b",
+            path: "a.ts",
+            line: 3,
+            snippet: "const x = 1;",
+          },
+          {
+            id: "legacy",
+            expert: "economy",
+            severity: "info",
+            title: "legacy finding",
+            body: "b2",
+            path: "b.ts",
+            line: 4,
+          },
+        ],
+      },
+    ],
+  });
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+    noopLog,
+  );
+  assert.equal(seeded.length, 2);
+  assert.equal(seeded[0].id, "anchored");
+  assert.equal(seeded[0].snippet, "const x = 1;");
+  assert.equal(seeded[1].id, "legacy");
+  assert.equal(seeded[1].snippet, undefined);
+});
+
+// --- BOOP-381 review round 1 (PR #722): F1/F3/O1/O2/O3 follow-ups -------
+
+test("classifyOne: a non-unique snippet says positions, not a move (BOOP-381 O1)", async () => {
+  // The matcher returns the FIRST occurrence, which need not be the
+  // finding's: the rationale must not claim a move it cannot see.
+  const deps = makeGitDeps({
+    "src/lib/repeat.ts": {
+      head: ["const x = 1;", "a", "b", "const x = 1;", "e", "f", "g"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/repeat.ts",
+      line: 4,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "const x = 1;",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(
+    classified.findings[0].rationale,
+    /matches multiple positions in the file, first at line 1 \(recorded line 4\)/,
+  );
+  assert.doesNotMatch(classified.findings[0].rationale, /moved from/);
+});
+
+test("classifyOne: a multi-line snippet re-anchors across its whole run (BOOP-381 F3)", async () => {
+  // Real ledger snippets span lines; the re-anchor must locate the
+  // whole run, not its first line.
+  const deps = makeGitDeps({
+    "src/lib/block.ts": {
+      prev: ["a", "b", "const deadline = 1000;", "schedule(death);", "// ticking", "c", "d"].join("\n"),
+      head: ["a", "b", "x", "y", "const deadline = 1000;", "schedule(death);", "// ticking", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/block.ts",
+      line: 3,
+      headline: "deadline",
+      rationale: "",
+      severity: "follow-up",
+      lens: "economy",
+      snippet: "const deadline = 1000;\nschedule(death);\n// ticking",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /moved from line 3 to line 5/);
+});
+
+test("classifyOne: a blank inside an unmoved snippet keeps the window comparison's credit (BOOP-381 F3, declined)", async () => {
+  // The matcher skips blank lines, so a blank inserted inside the
+  // snippet's span still matches at the recorded line and the row
+  // falls through to the position-based checks — where the window
+  // comparison's fix credit (BOOP-67) governs, exactly as it does
+  // for rows without a snippet. A blank anywhere in the ±5 window
+  // already credited fixed before this change; overriding that for
+  // snippet rows would trade the in-place-beside-fix credit for a
+  // cosmetic edge, so the current behavior is pinned as deliberate
+  // (declined in the follow-up commit body).
+  const deps = makeGitDeps({
+    "src/lib/blank-inside.ts": {
+      prev: ["a", "b", "const deadline = 1000;", "schedule(death);", "c", "d", "e"].join("\n"),
+      head: ["a", "b", "const deadline = 1000;", "", "schedule(death);", "c", "d", "e"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/blank-inside.ts",
+      line: 3,
+      headline: "deadline",
+      rationale: "",
+      severity: "follow-up",
+      lens: "economy",
+      snippet: "const deadline = 1000;\nschedule(death);",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(classified.findings[0].rationale, /changed between aaaaaaa and HEAD/);
+});
+
+test("classifyOne: an unreadable prior blob leaves the snippet ungrounded (BOOP-381 F3)", async () => {
+  // The prior file is missing from the store: the grounding catch
+  // fires, nothing is credited from the snippet, and the row falls
+  // through to the line-only path.
+  const deps = makeGitDeps({
+    "src/lib/orphan.ts": { head: ["a", "b", "surviving line", "d", "e"].join("\n") },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/orphan.ts",
+      line: 3,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "code from the missing prior blob",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+  assert.equal(classified.summary.fixed, 0);
+});
+
+test("classifyOne: a snippet-bearing row with no recorded line still re-anchors (BOOP-381 F3)", async () => {
+  // A row with line 0 (no line anchor) and a snippet: the snippet's
+  // position is the truth, and the rationale cannot claim a move
+  // from a line that was never recorded.
+  const deps = makeGitDeps({
+    "src/lib/noline.ts": {
+      prev: ["a", "b", "const deadline = 1000; // used", "c", "d"].join("\n"),
+      head: ["a", "b", "x", "const deadline = 1000; // used", "c", "d"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/noline.ts",
+      line: 0,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "const deadline = 1000; // used",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /it sits at line 4/);
+});
+
+test("classifyOne: an ungrounded snippet fetches the prior blob once (BOOP-381 O2)", async () => {
+  // The grounding step and the window comparison share one fetch:
+  // the not-found fall-through used to make the same `git show`
+  // twice for the same row.
+  const calls: string[] = [];
+  const base = makeGitDeps({
+    "src/lib/twice.ts": {
+      prev: ["a", "b", "old body", "c", "d"].join("\n"),
+      head: ["a", "b", "changed body", "c", "d"].join("\n"),
+    },
+  });
+  const inner = (base as { execFile: (bin: string, args: string[]) => Promise<{ stdout: string; stderr: string }> }).execFile;
+  const deps = {
+    ...base,
+    execFile: async (bin: string, args: string[]) => {
+      calls.push(args.join(" "));
+      return inner(bin, args);
+    },
+  } as unknown as Parameters<typeof classifyPriorFindings>[2];
+  const classified = await classifyPriorFindings(
+    [{
+      id: "f1",
+      path: "src/lib/twice.ts",
+      line: 3,
+      headline: "h",
+      rationale: "",
+      severity: "info",
+      lens: "economy",
+      snippet: "never present anywhere",
+    }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  // The fall-through still answers from the recorded line.
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(classified.findings[0].rationale, /changed between aaaaaaa and HEAD/);
+  const prevShows = calls.filter((c) => c.startsWith("show") && c.includes(PRIOR_SHA));
+  assert.equal(prevShows.length, 1, `expected one prior-blob fetch, got: ${calls.join(" | ")}`);
+});
+
+// --- BOOP-381 review O3: the previous head and the seeded findings ------
+// must name the same run.
+
+function indexRows(...rows: Array<{ reviewId: string; headSha: string; startedAt: string }>): RunIndexRow[] {
+  return rows.map((r) => ({
+    reviewId: r.reviewId,
+    headSha: r.headSha,
+    startedAt: r.startedAt,
+    finishedAt: "",
+    model: "test-model",
+    parseFailed: false,
+  }));
+}
+
+test("pickPreviousHeadSha: the newest readable ledger wins, agreeing with the reader (BOOP-381 O3)", async () => {
+  const corruptSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: corruptSha,
+        startedAt: "2026-09-16T20:00:00.000Z",
+        posted: [],
+        corruptLedger: true,
+      },
+    ],
+  });
+  const rows = indexRows(
+    { reviewId: CURRENT_REVIEW_ID, headSha: CURRENT_HEAD_SHA, startedAt: "2026-09-16T21:07:44.913Z" },
+    { reviewId: "newer-run-uuid", headSha: corruptSha, startedAt: "2026-09-16T20:00:00.000Z" },
+    { reviewId: PRIOR_REVIEW_ID, headSha: PRIOR_SHA, startedAt: "2026-09-16T19:09:26.552Z" },
+  );
+  const sha = await pickPreviousHeadSha(
+    rows,
+    path.dirname(metaDir),
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+  );
+  assert.equal(sha, PRIOR_SHA);
+  // The reader seeds from that same run's ledger — the agreement the
+  // grounding check depends on.
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+    noopLog,
+  );
+  assert.equal(seeded.length, 1);
+  assert.equal(seeded[0].id, "coupling-1s-deadline");
+});
+
+test("pickPreviousHeadSha: a readable empty ledger wins like the reader's (BOOP-381 O3)", async () => {
+  const newerSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: newerSha,
+        startedAt: "2026-09-16T20:00:00.000Z",
+        posted: [],
+      },
+    ],
+  });
+  const rows = indexRows(
+    { reviewId: CURRENT_REVIEW_ID, headSha: CURRENT_HEAD_SHA, startedAt: "2026-09-16T21:07:44.913Z" },
+    { reviewId: "newer-run-uuid", headSha: newerSha, startedAt: "2026-09-16T20:00:00.000Z" },
+    { reviewId: PRIOR_REVIEW_ID, headSha: PRIOR_SHA, startedAt: "2026-09-16T19:09:26.552Z" },
+  );
+  const sha = await pickPreviousHeadSha(
+    rows,
+    path.dirname(metaDir),
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+  );
+  assert.equal(sha, newerSha);
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+    noopLog,
+  );
+  assert.deepEqual(seeded, []);
+});
+
+test("pickPreviousHeadSha: skips the current head and rows with no readable ledger (BOOP-381 O3)", async () => {
+  // A readable-empty newest ledger normally wins; here it is corrupt
+  // AND the older row is the current head — nothing readable remains.
+  const corruptSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: corruptSha,
+        startedAt: "2026-09-16T20:00:00.000Z",
+        posted: [],
+        corruptLedger: true,
+      },
+    ],
+  });
+  const rows = indexRows(
+    { reviewId: CURRENT_REVIEW_ID, headSha: CURRENT_HEAD_SHA, startedAt: "2026-09-16T21:07:44.913Z" },
+    { reviewId: "newer-run-uuid", headSha: corruptSha, startedAt: "2026-09-16T20:00:00.000Z" },
+    { reviewId: "same-head", headSha: CURRENT_HEAD_SHA, startedAt: "2026-09-16T19:30:00.000Z" },
+  );
+  const sha = await pickPreviousHeadSha(
+    rows,
+    path.dirname(metaDir),
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+  );
+  assert.equal(sha, "");
+  // No meta dir: no ledger to check, the caller's no-index fallback.
+  const shaNoDir = await pickPreviousHeadSha(rows, null, CURRENT_REVIEW_ID, CURRENT_HEAD_SHA, fs);
+  assert.equal(shaNoDir, corruptSha);
 });
 
 // --- newest-ledger contract (2026-09-16 review, B1) ---------------------
