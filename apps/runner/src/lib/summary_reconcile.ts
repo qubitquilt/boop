@@ -322,8 +322,14 @@ function isValidInline(c: InlineProjection | null | undefined): c is InlineProje
 // one. In the real flow every snippet-carrying postable inline resolves
 // inside the changed set, so the rescue fires exactly where the
 // anchoring layer moved an anchor onto a changed line.
+//
+// The gate mirrors the anchor resolver's own condition —
+// `(existingCode ?? "").trim()` non-empty (line_anchor.ts) — so a
+// whitespace-only snippet is absent here exactly as it is there and the
+// unvalidated inline path cannot decide scope membership (BOOP-361
+// review round 3, F1).
 function adjacentAnchorPath(finding: Finding, inline: InlineProjection | undefined): string {
-  return inline?.existingCode ? inline.path : (finding.path as string);
+  return inline?.existingCode?.trim() ? inline.path : (finding.path as string);
 }
 
 // commentKey is the identity two inlines share when they describe the

@@ -1631,6 +1631,94 @@ test("reconcileSummary: a matching legacy inline does not exempt a row from demo
   assert.equal(report.rowsAdjacent, 1);
 });
 
+test("reconcileSummary: a whitespace-only snippet is not anchoring evidence (BOOP-361 review round 3, F1)", () => {
+  // The resolver trims the snippet and treats a whitespace-only one as
+  // absent: the inline was never judged, so the canonical pin stays the
+  // membership signal in both directions.
+  //
+  // Out-of-scope finding + a whitespace-snippet inline whose path sits
+  // inside the set: the inline's unvalidated path must not rescue the
+  // finding — it demotes on the canonical pin. The untrimmed gate would
+  // have kept the tier beside an inline the resolver never judged.
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "elsewhere",
+      body: "The guard disappears on that path.",
+      path: "docs/elsewhere.md",
+      line: 7,
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | elsewhere |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "docs/new-name.md",
+      line: 5,
+      body: "elsewhere",
+      narratorId: "F1",
+      existingCode: "   ",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, findings, inlines, [
+    "docs/new-name.md",
+  ]);
+  assert.doesNotMatch(out, /\|\s*F1\s*\|/);
+  assert.match(out, /## Adjacent observations/);
+  assert.match(out, /- `docs\/elsewhere\.md` — The guard disappears on that path\./);
+  assert.equal(report.rowsAdjacent, 1);
+});
+
+test("reconcileSummary: a whitespace-only snippet does not demote an in-scope finding (BOOP-361 review round 3, F1)", () => {
+  // The mirror quadrant: an in-scope finding whose whitespace-snippet
+  // inline points outside the set. The inline's unvalidated path must
+  // not demote the finding; the canonical pin keeps it in scope, and
+  // the row still mirrors the inline's location for display (the
+  // inline-preference rule is about the anchor, not the membership).
+  const findings: Finding[] = [
+    {
+      id: "B-1",
+      expert: "readability",
+      severity: "blocking",
+      title: "0-sentinel bug",
+      body: "The 0-sentinel read breaks the first page.",
+      path: "apps/receiver/internal/store/installations.go",
+      line: 191,
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "docs/elsewhere.md",
+      line: 3,
+      body: "0-sentinel bug",
+      narratorId: "B1",
+      existingCode: "\t",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, findings, inlines, [
+    "apps/receiver/internal/store/installations.go",
+  ]);
+  assert.doesNotMatch(out, /Adjacent observations/);
+  assert.equal(report.rowsAdjacent, 0);
+  assert.deepEqual(report.adjacentRows, []);
+  // The row keeps its tier and mirrors the inline's anchor for display.
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `docs\/elsewhere\.md:3` \| 0-sentinel bug \|/);
+});
+
 test("appendAdjacentObservations inserts before the first prose heading when no Findings table exists (BOOP-361 review round 2, F3)", () => {
   // The table-less fallback: the route's create path lands the section
   // between the TL;DR and the prose sections — the reading order the
