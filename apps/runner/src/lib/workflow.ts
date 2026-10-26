@@ -5054,11 +5054,19 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // below so the dedupe record's filter can read it.
   const scopeFiles = ctx.scope?.changedFiles ?? [];
   const scopeUsable = scopeFiles.length > 0;
+  // Both sides normalize through the shared parser (BOOP-361 review
+  // round 2, F2): a row spelled `b1` and an inline tagged `B-1` name
+  // the same finding, the same resolution the record filter below
+  // reads, so a spelling mismatch cannot double-render it.
   const adjacentIds = new Set(
-    reconciliation.report.adjacentRows.map((r) => r.narratorId),
+    reconciliation.report.adjacentRows
+      .map((r) => parseNarratorTag(r.narratorId))
+      .filter((v): v is string => v != null),
   );
-  const alreadyAdjacent = (c: { narratorId?: string }): boolean =>
-    c.narratorId != null && adjacentIds.has(c.narratorId);
+  const alreadyAdjacent = (c: { narratorId?: string }): boolean => {
+    const tag = parseNarratorTag(c.narratorId);
+    return tag != null && adjacentIds.has(tag);
+  };
   const adjacentRouted = scopeUsable
     ? anchoredReview.unanchored.filter(
         (c) => c.pathInDiff === false && !alreadyAdjacent(c),

@@ -10,6 +10,7 @@ import {
   dropFindingsRows,
   computeCanonicalFolded,
   narratorTagToCanonicalId,
+  appendAdjacentObservations,
 } from "./summary_reconcile.ts";
 import type { ReconcileLedger } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
@@ -1507,7 +1508,9 @@ test("reconcileSummary: a finding whose inline anchors on a changed line keeps i
   // rename-followed, relocation-aware membership — sits on a changed
   // line. The row keeps its tier at the inline's anchor: demoting it
   // would post an inline on a changed line beside a bullet calling the
-  // file unchanged.
+  // file unchanged. The inline carries its snippet, mirroring the real
+  // narrate flow: a snippet-carrying postable inline is one the
+  // anchoring layer judged.
   const findings: Finding[] = [
     {
       id: "F-1",
@@ -1527,7 +1530,13 @@ test("reconcileSummary: a finding whose inline anchors on a changed line keeps i
     "",
   ].join("\n");
   const inlines = [
-    { path: "docs/new-name.md", line: 5, body: "renamed", narratorId: "F1" },
+    {
+      path: "docs/new-name.md",
+      line: 5,
+      body: "renamed",
+      narratorId: "F1",
+      existingCode: "const guard = true;",
+    },
   ];
   const { summary: out, report } = reconcileSummary(summary, findings, inlines, [
     "docs/new-name.md",
@@ -1536,6 +1545,121 @@ test("reconcileSummary: a finding whose inline anchors on a changed line keeps i
   assert.doesNotMatch(out, /Adjacent observations/);
   assert.equal(report.rowsAdjacent, 0);
   assert.deepEqual(report.adjacentRows, []);
+});
+
+test("reconcileSummary: the synthesis route reads the same anchor-based membership (BOOP-361 review round 2, F1)", () => {
+  // The twin of the walk-branch rename test: the table keeps nothing,
+  // so the backfill runs, and the snippet-carrying inline the anchoring
+  // layer resolved onto the renamed file's new path must keep its tier
+  // there. A canonical-path check would demote it through this route
+  // and post the old-path bullet beside the inline.
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "renamed",
+      body: "The guard disappears on the renamed path.",
+      path: "docs/old-name.md",
+      line: 7,
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| X1 | ℹ️ Info | `lib/nowhere.ts:1` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "docs/new-name.md",
+      line: 5,
+      body: "renamed",
+      narratorId: "F1",
+      existingCode: "const guard = true;",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, findings, inlines, [
+    "docs/new-name.md",
+  ]);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \| `docs\/new-name\.md:5` \| renamed \|/);
+  assert.doesNotMatch(out, /Adjacent observations/);
+  assert.doesNotMatch(out, /old-name\.md/);
+  assert.equal(report.rowsAdjacent, 0);
+  assert.equal(report.rowsSynthesized, 1);
+});
+
+test("reconcileSummary: a matching legacy inline does not exempt a row from demotion (BOOP-361 review round 2, O1)", () => {
+  // The third quadrant of the membership predicate: an inline whose
+  // path sits outside the changed set. This one carries no snippet, so
+  // the anchoring layer never judged it — the canonical pin stays the
+  // membership signal and the row demotes. A regression that exempts
+  // rows with a matching inline from the demotion would keep this test
+  // from pinning the predicate's out-of-scope answer.
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "renamed",
+      body: "The guard disappears on the renamed path.",
+      path: "docs/elsewhere.md",
+      line: 7,
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | renamed |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "docs/elsewhere.md", line: 7, body: "renamed", narratorId: "F1" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, findings, inlines, [
+    "apps/receiver/internal/store/installations.go",
+  ]);
+  assert.doesNotMatch(out, /\|\s*F1\s*\|/);
+  assert.match(out, /## Adjacent observations/);
+  assert.match(out, /- `docs\/elsewhere\.md` — The guard disappears on the renamed path\./);
+  // Single render (the twin fixture exposed the walk-demotion +
+  // backfill re-render): the legacy inline's own body does not join the
+  // canonical body in the section.
+  assert.doesNotMatch(out, /— renamed/);
+  assert.equal(report.rowsAdjacent, 1);
+});
+
+test("appendAdjacentObservations inserts before the first prose heading when no Findings table exists (BOOP-361 review round 2, F3)", () => {
+  // The table-less fallback: the route's create path lands the section
+  // between the TL;DR and the prose sections — the reading order the
+  // table-derived path enforces — instead of below the praise sections.
+  const summary = [
+    "## TL;DR",
+    "",
+    "The PR swaps the cache key to a material hash.",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "",
+    "- Verified the hash covers every slot.",
+    "",
+    "## What this PR does well",
+    "",
+    "- The change is focused.",
+  ].join("\n");
+  const out = appendAdjacentObservations(summary, [
+    { path: "docs/elsewhere.md", body: "The retry deadline is hardcoded at 1s." },
+  ]);
+  const tldrAt = out.indexOf("## TL;DR");
+  const adjacentAt = out.indexOf("## Adjacent observations");
+  const nonIssuesAt = out.indexOf("## Non-Issues");
+  const wellAt = out.indexOf("## What this PR does well");
+  assert.ok(
+    tldrAt > -1 && tldrAt < adjacentAt && adjacentAt < nonIssuesAt && nonIssuesAt < wellAt,
+    "the section lands between the TL;DR and the prose sections",
+  );
+  assert.match(out, /- `docs\/elsewhere\.md` — The retry deadline is hardcoded at 1s\./);
 });
 
 test("narratorTagToCanonicalId resolves through the walk's own index (BOOP-361 review F4)", () => {

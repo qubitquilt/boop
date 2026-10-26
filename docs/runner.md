@@ -1762,15 +1762,19 @@ The runner then:
   canonical path (no line — the placement check strips a `path:line` no
   posted inline matches) and the finding's body, with neither a tier
   cell nor the tier-prefixed id. The membership check reads the row's
-  anchor — the snippet-resolved inline's path when one exists
-  (rename-followed and relocation-aware through the anchoring layer),
-  else the canonical pin — so a finding pinned at a renamed file's old
-  path keeps its tier when its inline anchors on the changed line; a
-  literal lookup would demote it beside an inline that posts there. The
+  anchor through one shared expression (the walk branch and the
+  synthesis branch cannot disagree): the snippet-resolved inline's path
+  when the row's matching inline carries a snippet — the anchoring
+  layer judged that anchor, rename-followed and relocation-aware —
+  else the canonical pin. A finding pinned at a renamed file's old path
+  keeps its tier when its inline anchors on the changed line; a literal
+  lookup would demote it beside an inline that posts there. A legacy
+  inline (no snippet) never went through the resolver, so its path is
+  the model's own claim and decides nothing. The
   section appears only when something landed in it, and it merges into
   the section when the narrator already wrote one. A synthesis-routed
-  inline whose canonical finding is out of scope takes the same route,
-  and the fold computation (`state.dedupeRecord`) does not count the
+  inline whose anchor sits out of scope takes the same route, and the
+  fold computation (`state.dedupeRecord`) does not count the
   finding as folded — it is rendered, just not as a tiered row. The
   narrate stage reads the moved rows' narrator ids so the unanchored
   fold cannot render the same finding a second time, and a comment the

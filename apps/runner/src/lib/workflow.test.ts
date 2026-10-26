@@ -6961,6 +6961,59 @@ test("narrate folds snippet comments when scope resolution fails (BOOP-357)", as
   );
 });
 
+test("narrate normalizes the adjacent exclusion's tag spellings (BOOP-361 review round 2, F2)", async () => {
+  // A row spelled `b1` and an inline tagged `B-1` name the same
+  // finding. The exclusion normalizes both sides through the shared
+  // parser — the same resolution the record filter reads — so the
+  // spelling mismatch cannot double-render the finding through the
+  // route.
+  const block = anchorBlock(
+    ["| b1 | 🔴 Blocking | `src/bar.ts:1` | out of scope |"],
+    ['{"id":"B-1","path":"src/bar.ts","existing_code":"const absent = 0;","body":"fold me"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "out of scope", body: "The out-of-scope snippet cannot be anchored.", path: "src/bar.ts", line: 1 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  // The row demotes (its anchor sits outside the set) and the comment
+  // is skipped through the normalized id: one bullet, no fold section,
+  // and the comment body never renders beside the canonical body.
+  assert.match(review.summary, /## Adjacent observations/);
+  assert.match(review.summary, /- `src\/bar\.ts` — The out-of-scope snippet cannot be anchored\./);
+  const adjacentAt = review.summary.indexOf("## Adjacent observations");
+  const nextHeading = review.summary.indexOf("\n## ", adjacentAt + 1);
+  const section = review.summary.slice(
+    adjacentAt,
+    nextHeading === -1 ? review.summary.length : nextHeading,
+  );
+  assert.equal(
+    section.split("\n").filter((l) => l.startsWith("- ")).length,
+    1,
+    "the finding renders once under the section",
+  );
+  assert.doesNotMatch(review.summary, /fold me/);
+  assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
+  assert.equal(state.unanchoredInlineCount, 1);
+  // The record contract: the moved finding renders adjacent, so the
+  // dedupe record stays empty.
+  assert.deepEqual(state.dedupeRecord, []);
+});
+
 test("narrate splits a postable guess from an out-of-scope finding routed to Adjacent observations (BOOP-357, BOOP-361)", async () => {
   // The realistic mixed shape: one in-scope snippet guesses a line, one
   // out-of-scope snippet cannot anchor at all. Both buckets and the

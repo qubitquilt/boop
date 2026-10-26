@@ -79,11 +79,19 @@ import type { DedupeRecordEntry, Finding } from "../types.ts";
 // accepted and normalized to the same key. When present the reconciler
 // matches by id instead of position (the boop-210-5 fix); when absent
 // (older output), it falls back to position.
+//
+// `existingCode` rides along when the narrate flow supplies it (the
+// postable inlines keep the snippet they anchored with). Its presence
+// is the signal that the anchoring layer judged the inline's path —
+// rename-followed and relocation-aware — which the adjacent demotion
+// reads as membership (BOOP-361 review rounds 1-2). A projection
+// without one is legacy output the resolver never saw.
 export type InlineProjection = {
   path: string;
   line: number;
   body: string;
   narratorId?: string;
+  existingCode?: string;
 };
 
 type Severity = Finding["severity"];
@@ -275,12 +283,7 @@ function lookupById(
   prefix: string,
   num: number,
   inlineById: Map<string, InlineProjection>,
-): {
-  finding: Finding;
-  narratorId: string;
-  inlinePathLine?: string;
-  inlinePath?: string;
-} | undefined {
+): { finding: Finding; narratorId: string; inlinePathLine?: string; inline?: InlineProjection } | undefined {
   const finding = findingAt(index, prefix, num);
   if (!finding) return undefined;
   const narratorId = `${prefix.toUpperCase()}${num}`;
@@ -292,11 +295,11 @@ function lookupById(
   return {
     finding,
     narratorId,
-    // `inlinePath` is the resolved path without the line — the anchor
-    // resolver's own output (rename-followed, relocation-aware). The
-    // adjacent demotion reads it as the row's membership; the walk keeps
-    // displaying `inlinePathLine`.
-    ...(inlineResolved ? { inlinePathLine, inlinePath: inlineResolved.path } : {}),
+    // `inline` is the matched projection itself: the adjacent demotion
+    // reads its `existingCode` (did the anchoring layer judge this
+    // anchor?) and its `path` (the resolved anchor) through the shared
+    // membership helper; the walk keeps displaying `inlinePathLine`.
+    ...(inlineResolved ? { inlinePathLine, inline: inlineResolved } : {}),
   };
 }
 
@@ -306,6 +309,21 @@ function lookupById(
 // count.
 function isValidInline(c: InlineProjection | null | undefined): c is InlineProjection {
   return !!c && typeof c.path === "string" && Number.isInteger(c.line) && c.line > 0;
+}
+
+// adjacentAnchorPath is the membership signal the adjacent demotion
+// reads, shared by the walk branch and the synthesis branch so the two
+// cannot disagree (BOOP-361 review round 2, F1): the anchoring layer's
+// resolved path when the row's matching inline carries a snippet — the
+// resolver judged that anchor, rename-followed and relocation-aware —
+// else the finding's canonical pin. A legacy inline (no snippet) never
+// went through the resolver: its path is the model's own claim, so it
+// must neither rescue an out-of-scope finding nor demote an in-scope
+// one. In the real flow every snippet-carrying postable inline resolves
+// inside the changed set, so the rescue fires exactly where the
+// anchoring layer moved an anchor onto a changed line.
+function adjacentAnchorPath(finding: Finding, inline: InlineProjection | undefined): string {
+  return inline?.existingCode ? inline.path : (finding.path as string);
 }
 
 // commentKey is the identity two inlines share when they describe the
@@ -517,7 +535,7 @@ function placeAdjacentSection(
     return;
   }
   const at =
-    insertAt ?? afterLastFindingsTable(out) ?? out.length;
+    insertAt ?? afterLastFindingsTable(out) ?? fallbackInsertPoint(out) ?? out.length;
   out.splice(
     at,
     0,
@@ -532,9 +550,10 @@ function placeAdjacentSection(
 
 // appendAdjacentObservations renders adjacent entries into a summary the
 // reconciler has already processed: the bullets merge into an existing
-// "Adjacent observations" heading, or the section appends at the body's
-// end when the reconciler created none. The narrate stage routes an
-// unanchorable comment whose path sits outside the changed-file set
+// "Adjacent observations" heading, or the section is created beside the
+// findings — after the body's last Findings table, or before the first
+// prose heading when the body carries no table. The narrate stage routes
+// an unanchorable comment whose path sits outside the changed-file set
 // here, so the finding renders once, in the tier-less bucket, instead of
 // the fold section's tier-badged table (BOOP-361).
 export function appendAdjacentObservations(
@@ -592,6 +611,7 @@ function synthesizeRowsFromInlines(
   findings: Finding[],
   inlines: InlineProjection[],
   changedFiles?: string[],
+  alreadyAdjacent?: Set<Finding>,
 ): {
   rows: string[];
   // The canonical findings the synthesized rows represent, by object
@@ -671,14 +691,26 @@ function synthesizeRowsFromInlines(
     let tier: Severity = "info";
     const idMatch = /^([A-Za-z]+)(\d+)$/.exec(narratorId);
     if (idMatch && idMatch[1] && idMatch[2]) {
-      const matched = lookupById(index, idMatch[1], Number(idMatch[2]), byId);
+            const matched = lookupById(index, idMatch[1], Number(idMatch[2]), byId);
       if (matched) {
-        // BOOP-361: the mapped finding sits outside the changed-file
-        // set. No tier applies to it, so the inline renders as an
-        // adjacent bullet instead of a table row.
-        if (scopeSet && !scopeSet.has(matched.finding.path as string)) {
-          adjacent.push({ path: matched.finding.path as string, body: c.body });
-          adjacentFindings.push(matched.finding);
+        // BOOP-361: the mapped finding's anchor sits outside the
+        // changed-file set. No tier applies to it, so the inline renders
+        // as an adjacent bullet instead of a table row. The membership
+        // reads the same shared expression the walk branch reads
+        // (BOOP-361 review round 2, F1): a snippet-carrying inline the
+        // anchoring layer resolved onto a changed line keeps its tier
+        // here too — the table keeping nothing must not change the
+        // answer the walk would have given. And when the walk already
+        // demoted this finding, the bullet exists: an identity check —
+        // never a path guess, two findings can share a path — skips the
+        // re-render the backfill would otherwise add beside it
+        // (BOOP-361 review round 2, the O1 twin fixture).
+        const anchorPath = adjacentAnchorPath(matched.finding, matched.inline);
+        if (scopeSet && !scopeSet.has(anchorPath)) {
+          if (!alreadyAdjacent?.has(matched.finding)) {
+            adjacent.push({ path: matched.finding.path as string, body: c.body });
+            adjacentFindings.push(matched.finding);
+          }
           continue;
         }
         tier = matched.finding.severity;
@@ -781,12 +813,28 @@ function findingsTableSpanAt(
 // afterLastFindingsTable locates the position just after the last
 // Findings table in `out` — the reading order the walk route enforces
 // (adjacent findings above the praise sections). Null when the body
-// carries no Findings table; the caller falls back to the body's end.
+// carries no Findings table; the caller falls back to the first prose
+// heading, then the body's end.
 // Function-declaration hoisting lets placeAdjacentSection read it.
 function afterLastFindingsTable(out: string[]): number | null {
   const spans = findingsTableSpans(out);
   const last = spans[spans.length - 1];
   return last ? last.rowEndIndex : null;
+}
+
+// fallbackInsertPoint locates where a fresh section goes when the body
+// carries no Findings table at all: before the first heading after the
+// TL;DR section, so the reading order matches the table-derived path
+// (adjacent findings above the prose sections) instead of landing below
+// the praise (BOOP-361 review round 2, F3). Null when the body has no
+// headings to sit before.
+function fallbackInsertPoint(out: string[]): number | null {
+  const tldrAt = out.findIndex((l) => /^##\s+TL;DR/i.test(l.trim()));
+  const start = tldrAt >= 0 ? tldrAt + 1 : 0;
+  for (let i = start; i < out.length; i += 1) {
+    if (/^##\s/.test(out[i] ?? "")) return i;
+  }
+  return null;
 }
 
 // findingsTableSpans locates every Findings table in `lines`. This is
@@ -973,6 +1021,9 @@ function backfillFromInlines(args: {
     findings,
     inlineComments,
     args.changedFiles,
+    // The walk's adjacent ledger: a finding it already demoted has its
+    // bullet, so the backfill must not re-render it from the inline.
+    args.ledger.adjacentFindings,
   );
   if (synth.rows.length === 0 && synth.adjacent.length === 0) return 0;
   if (synth.rows.length > 0) placeSynthesizedRows(out, synth.rows, emptyTable);
@@ -1168,11 +1219,6 @@ export function reconcileSummary(
   // anticipates) needs the separator inserted with the
   // synthesized rows, or the table renders as plain text.
   let firstEmptyTable: EmptyTableSlot | null = null;
-  // Position in `out` just after the LAST Findings table the walk
-  // walked — where the Adjacent observations section inserts (step 7).
-  // Null when the walk saw no table at all; the section then appends at
-  // the body's end, the same place the unanchored fold lands.
-  let adjacentInsertAt: number | null = null;
 
   for (const span of findingsTableSpans(lines)) {
     for (; cursor < span.headerIndex; cursor += 1) {
@@ -1244,15 +1290,16 @@ export function reconcileSummary(
       // tier-prefixed id. The bullet carries the canonical pin (path +
       // body), not the narrator's possibly-misrouted cells.
       //
-      // The membership check reads the row's ANCHOR, not a literal
-      // lookup on the canonical path (BOOP-361 review, F2): the
-      // anchoring layer resolves an inline rename-followed or re-filed
-      // onto a changed line, so a finding pinned at a renamed file's old
-      // path keeps its tier when its inline anchors there — demoting it
+      // The membership check reads the row's ANCHOR through the shared
+      // helper, not a literal lookup on the canonical path (BOOP-361
+      // review round 1, F2): the anchoring layer resolves a
+      // snippet-carrying inline rename-followed or re-filed onto a
+      // changed line, so a finding pinned at a renamed file's old path
+      // keeps its tier when its inline anchors there — demoting it
       // would post an inline on a changed line beside a bullet calling
-      // the file unchanged. Without an inline the canonical pin is the
-      // only membership signal.
-      const anchorPath = matched.inlinePath ?? matched.finding.path;
+      // the file unchanged. Without a judged anchor the canonical pin
+      // is the only membership signal.
+      const anchorPath = adjacentAnchorPath(matched.finding, matched.inline);
       if (scopeSet && !scopeSet.has(anchorPath)) {
         ledger.adjacentFindings.add(matched.finding);
         adjacentRows.push({ narratorId: rowNarratorId, path: matched.finding.path });
@@ -1295,10 +1342,6 @@ export function reconcileSummary(
         hadSeparator: span.separatorIndex != null,
       };
     }
-    // The Adjacent observations section goes right after the last
-    // Findings table the walk walked (BOOP-361), so the author reads
-    // the tiered findings first and the out-of-scope ones beside them.
-    adjacentInsertAt = out.length;
     cursor = span.rowEndIndex;
   }
   for (; cursor < lines.length; cursor += 1) {
@@ -1325,19 +1368,12 @@ export function reconcileSummary(
   // Step 7: the Adjacent observations section (BOOP-361). Rendered only
   // when the move collected something, merged into the narrator's own
   // section when the prompt-compliant narrator already wrote one. The
-  // insert position shifts by the lines the backfill spliced in at or
-  // before it.
+  // insert position derives from the rebuilt body's own Findings table,
+  // so the backfill's splice is already accounted for — one derivation
+  // for both the walk and the route (BOOP-361 review round 2, O4: the
+  // hand-tracked offset plus shift folded into the shared helper).
   if (adjacent.length > 0) {
-    let at = adjacentInsertAt;
-    if (
-      at != null &&
-      firstEmptyTable != null &&
-      firstEmptyTable.insertAt <= at &&
-      rowsSynthesized > 0
-    ) {
-      at += rowsSynthesized + (firstEmptyTable.hadSeparator ? 0 : 1);
-    }
-    placeAdjacentSection(out, adjacent, at);
+    placeAdjacentSection(out, adjacent, null);
   }
 
   // Canonical findings the summary folded away — see computeCanonicalFolded.
