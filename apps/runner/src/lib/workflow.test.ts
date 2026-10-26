@@ -6584,6 +6584,18 @@ const ANCHOR_DIFF = [
   " const c = 3;",
 ].join("\n");
 
+// Deletion-only file: the path is in the changed set but carries no
+// postable new-side line, so a snippet miss on it folds to the line-0
+// sentinel — the BOOP-356 exit-criterion case.
+const DELETION_ONLY_DIFF = [
+  "diff --git a/src/deleted.ts b/src/deleted.ts",
+  "--- a/src/deleted.ts",
+  "+++ b/src/deleted.ts",
+  "@@ -10,2 +10,0 @@",
+  "-const goneOne = 1;",
+  "-const goneTwo = 2;",
+].join("\n");
+
 function anchorBlock(rows: string[], inlines: string[]): string {
   return (
     "=== SUMMARY ===\n" +
@@ -6769,6 +6781,9 @@ test("narrate anchors a guessed in-diff line against the scope's changed-file se
   assert.equal(review.inlineComments[0]!.line, 10);
   assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
   assert.equal(state.unanchoredInlineCount, 0);
+  // BOOP-356: a postable guess is a posted inline, not an unanchored
+  // row — the artifact's `unanchored` array stays empty.
+  assert.deepEqual(state.unanchoredInlines, []);
 });
 
 test("narrate folds snippet comments when scope resolution fails (BOOP-357)", async () => {
@@ -6801,6 +6816,12 @@ test("narrate folds snippet comments when scope resolution fails (BOOP-357)", as
   assert.match(review.summary, /Findings without a resolved anchor/);
   assert.match(review.summary, /guess me/);
   assert.equal(state.unanchoredInlineCount, 1);
+  // BOOP-356: the folded rows land on State for the artifact writer.
+  // This fold ran without a resolvable scope, so the row carries no
+  // path-in-diff marker — unknown, not "out of diff".
+  assert.deepEqual(state.unanchoredInlines, [
+    { path: "src/foo.ts", body: "guess me", narratorId: "B1" },
+  ]);
 });
 
 test("narrate splits a postable guess from a folded comment in one review (BOOP-357)", async () => {
@@ -6844,10 +6865,60 @@ test("narrate splits a postable guess from a folded comment in one review (BOOP-
   assert.match(review.summary, /fold me/);
   assert.doesNotMatch(review.summary, /guess body/, "the postable guess is not folded");
   assert.equal(state.unanchoredInlineCount, 1);
+  // BOOP-356: the folded row reaches State with the resolved
+  // path-in-diff marker — the out-of-diff fold is false, and the
+  // postable guess contributes no row.
+  assert.deepEqual(state.unanchoredInlines, [
+    { path: "src/bar.ts", body: "fold me", narratorId: "F1", pathInDiff: false },
+  ]);
 });
 
-test("narrate folds snippet comments when the run has no checkout (BOOP-357)", async () => {
-  // The extracted fold helper's other caller: no repoDir means there is
+test("narrate exposes an in-diff fold as a structured row with the path-in-diff marker (BOOP-356)", async () => {
+  // The BOOP-356 exit criterion: a local run on an in-diff finding
+  // whose snippet did not match exposes it structurally, not only in
+  // prose. Post-BOOP-357 the general in-diff snippet miss stays
+  // postable at a guessed line; the case that still folds is an
+  // in-diff file with no postable new-side line (deletion-only). Its
+  // row must reach State with pathInDiff: true, so the artifact names
+  // it as a real-file finding rather than leaving it in prose.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/deleted.ts:10` | drop me |"],
+    ['{"id":"B1","path":"src/deleted.ts","existing_code":"const nothing = 0;","body":"drop me"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "drop me", body: "The snippet did not match and the file has no postable line.", path: "src/deleted.ts", line: 10 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/deleted.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: DELETION_ONLY_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 0);
+  assert.match(review.summary, /Findings without a resolved anchor/);
+  assert.match(review.summary, /drop me/);
+  assert.equal(state.unanchoredInlineCount, 1);
+  assert.deepEqual(state.unanchoredInlines, [
+    {
+      path: "src/deleted.ts",
+      narratorId: "B1",
+      body: "drop me",
+      pathInDiff: true,
+    },
+  ]);
+});
+
+test("narrate folds snippet comments when the run has no checkout (BOOP-357)", async () => {  // The extracted fold helper's other caller: no repoDir means there is
   // nothing to resolve against, so even an in-scope snippet folds.
   const block = anchorBlock(
     ["| B1 | 🔴 Blocking | `src/foo.ts:10` | no checkout |"],

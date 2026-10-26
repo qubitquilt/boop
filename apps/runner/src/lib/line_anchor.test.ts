@@ -577,6 +577,7 @@ test("guard: a later hunk supplies the guess when the first hunk is deletion-onl
   assert.equal(r.line, 18);
   assert.equal(r.endLine, 18);
   assert.equal(r.lineGuessed, true);
+  assert.equal(r.pathInDiff, true);
 });
 
 test("guard: degraded diff list with populated changedFiles folds all snippet comments", async () => {
@@ -592,4 +593,79 @@ test("guard: degraded diff list with populated changedFiles folds all snippet co
   assert.equal(folded.length, 1);
   assert.equal(folded[0]!.lineGuessed, false);
   assert.equal(folded[0]!.line, 0);
+  // BOOP-356: the fold still reports the resolved membership — the
+  // path IS in the changed set; the fold happened because there was
+  // no diff to match against.
+  assert.equal(folded[0]!.pathInDiff, true);
+});
+
+// --- BOOP-356: the path-in-diff marker on the resolved rows --------------
+
+test("folded rows carry the resolved path-in-diff marker (BOOP-356)", async () => {
+  // The marker is the narrate stage's input for State's unanchored
+  // rows: false says the path is not in the PR's changed-file set
+  // (a likely hallucinated path); true says it is (a real file that
+  // lost its anchor — here a deletion-only file with no postable
+  // line).
+  const outOfDiff = await resolveInlineAnchor(
+    { path: "src/elsewhere.ts", body: "b", existingCode: "const nope = 0;" },
+    {
+      diffs: parseUnifiedDiff(DELETION_ONLY_DIFF),
+      readFile: reader({}),
+      changedFiles: ["src/deleted.ts"],
+    },
+  );
+  assert.equal(outOfDiff.line, 0);
+  assert.equal(outOfDiff.pathInDiff, false);
+
+  const inDiffFold = await resolveInlineAnchor(
+    { path: "src/deleted.ts", body: "b", existingCode: "const nope = 0;" },
+    {
+      diffs: parseUnifiedDiff(DELETION_ONLY_DIFF),
+      readFile: reader({}),
+      changedFiles: ["src/deleted.ts"],
+    },
+  );
+  assert.equal(inDiffFold.line, 0);
+  assert.equal(inDiffFold.lineGuessed, false);
+  assert.equal(inDiffFold.pathInDiff, true);
+});
+
+test("the path-in-diff marker is rename-aware (BOOP-356)", async () => {
+  // A comment filed on the OLD path of a renamed file: membership
+  // follows the diff entry's new-side path (the same rule the guess
+  // branch uses), so the marker is true even though the filed path is
+  // not in the scope's set.
+  const r = await resolveInlineAnchor(
+    { path: "old/name.ts", body: "b", existingCode: "const c = 4;" },
+    {
+      diffs: parseUnifiedDiff(RENAME_ONLY_DIFF),
+      readFile: reader({}),
+      changedFiles: ["new/name.ts"],
+    },
+  );
+  assert.equal(r.line, 0);
+  assert.equal(r.pathInDiff, true);
+});
+
+test("a legacy comment (no snippet) carries the marker too (BOOP-356)", async () => {
+  // A comment without a snippet keeps its model line; a line-0 legacy
+  // row folds, and its marker is the membership of its own path.
+  const base = {
+    diffs: [],
+    readFile: reader({}),
+  };
+  const out = await resolveInlineAnchor(
+    { path: "src/claimed.ts", body: "b" },
+    { ...base, changedFiles: ["src/other.ts"] },
+  );
+  assert.equal(out.line, 0);
+  assert.equal(out.pathInDiff, false);
+
+  const inDiff = await resolveInlineAnchor(
+    { path: "src/claimed.ts", body: "b" },
+    { ...base, changedFiles: ["src/claimed.ts"] },
+  );
+  assert.equal(inDiff.line, 0);
+  assert.equal(inDiff.pathInDiff, true);
 });

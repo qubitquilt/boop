@@ -62,9 +62,12 @@ async function freshOutDir(): Promise<string> {
 test("writeArtifact's finding parameters are the runtime Finding type (BOOP-429)", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const writer = readFileSync(path.join(here, "artifact-writer.ts"), "utf8");
+  // The import may name other runtime types beside Finding (BOOP-356
+  // adds UnanchoredInline); what the pin guards is that Finding itself
+  // comes from the runtime types, never a redeclared shape.
   assert.match(
     writer,
-    /import type \{ Finding \} from "\.\.\/src\/types\.ts";/,
+    /import type \{[^}]*\bFinding\b[^}]*\} from "\.\.\/src\/types\.ts";/,
     "the writer must import Finding from the runtime types",
   );
   assert.match(writer, /findingsPosted: Finding\[\],/);
@@ -958,6 +961,166 @@ test("writeArtifact: findings.json omits `folded` when nothing was folded", asyn
       await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
     );
     assert.equal("folded" in findings, false);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+// --- BOOP-356: the unanchored rows ---------------------------------------
+
+test("writeArtifact: findings.json carries the unanchored rows with the path-in-diff marker (BOOP-356)", async () => {
+  // The rows are the narrator inline comments the anchor resolver
+  // folded into the summary's "Findings without a resolved anchor"
+  // section (State.unanchoredInlines). Each carries the finding id the
+  // summary bullet shows and the resolved path-in-diff marker, so the
+  // #25551-style consumer can act on a folded finding from the
+  // artifact instead of parsing summary.md prose.
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        findingPosted: 1,
+        findingEmitted: 1,
+        unanchoredInlines: [
+          {
+            path: "src/deleted.ts",
+            narratorId: "B2",
+            body: "The deletion drops the only guard on this invariant.",
+            pathInDiff: true,
+          },
+          {
+            path: "src/hallucinated.ts",
+            body: "This path is not in the diff.",
+            pathInDiff: false,
+          },
+        ],
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        { id: "kept-1", expert: "stub-expert", severity: "follow-up", title: "t", body: "b" },
+      ],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.deepEqual(findings.unanchored, [
+      {
+        path: "src/deleted.ts",
+        narratorId: "B2",
+        body: "The deletion drops the only guard on this invariant.",
+        pathInDiff: true,
+      },
+      {
+        path: "src/hallucinated.ts",
+        body: "This path is not in the diff.",
+        pathInDiff: false,
+      },
+    ]);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: an unanchored row without a resolved marker omits the key (BOOP-356)", async () => {
+  // The no-checkout / failed-scope folds happen without a resolvable
+  // scope, so those rows carry no marker. Omitted — unknown — never
+  // misread as "out of diff".
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        unanchoredInlines: [{ path: "src/x.ts", body: "b" }],
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal(findings.unanchored.length, 1);
+    assert.equal("pathInDiff" in findings.unanchored[0], false);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: manifest totals count the unanchored rows (BOOP-356)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        unanchoredInlines: [
+          { path: "src/deleted.ts", narratorId: "B2", body: "b", pathInDiff: true },
+        ],
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingUnanchored, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json omits `unanchored` and reports count 0 when there are none (BOOP-356)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal("unanchored" in findings, false);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingUnanchored, 0);
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }
