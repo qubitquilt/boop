@@ -237,7 +237,11 @@ Three pieces shape the multi-expert dispatch:
   not seed from itself). The
   index also supplies `PR_PREVIOUS_HEAD_SHA`, which turns the
   classifier's diff check from "skipped" into a real
-  fixed/still-open call. Best-effort: a missing index or ledger
+  fixed/still-open call — derived through the same readable-ledger
+  walk the reader applies (`pickPreviousHeadSha`), so the previous
+  head and the seeded findings always name the same run (a corrupt
+  newest ledger steps both back to the older readable one).
+  Best-effort: a missing index or ledger
   degrades to the old skip. The index itself now records a
   `started` row before each run (with `status`, and real
   `expertsCompleted`/`expertsFailed` on the final row), so a

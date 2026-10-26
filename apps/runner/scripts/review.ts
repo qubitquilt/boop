@@ -71,6 +71,7 @@ import { REVIEW_CLONE_DEPTH } from "../src/lib/git.ts";
 import {
   findingsLedgerPath,
   parseRunIndexRows,
+  pickPreviousHeadSha,
   type RunIndexRow,
 } from "../src/lib/prior_findings.ts";
 import type { Ctx, Deps, Finding } from "../src/types.ts";
@@ -611,18 +612,17 @@ async function main() {
   //     (2026-09-16 retro, action item 1).
   const prMetaDirForRun = args.workdir || args.outDir ? null : dirs.metaDir;
   const priorRows = prMetaDirForRun ? await readRunIndexRows(prMetaDirForRun) : [];
-  const previousHeadSha =
-    priorRows
-      .filter(
-        (r) =>
-          typeof r.headSha === "string" &&
-          r.headSha.length > 0 &&
-          r.headSha !== headSha &&
-          (!r.reviewId || r.reviewId !== reviewId),
-      )
-      .sort((a, b) =>
-        String(b.startedAt || "").localeCompare(String(a.startedAt || "")),
-      )[0]?.headSha ?? "";
+  // The readable-ledger filter lives in pickPreviousHeadSha
+  // (src/lib/prior_findings.ts) — the same walk the classifier's
+  // reader applies — so the previous head and the seeded findings
+  // always name the same run (BOOP-381 review O3, PR #722).
+  const previousHeadSha = await pickPreviousHeadSha(
+    priorRows,
+    prMetaDirForRun ? path.dirname(prMetaDirForRun) : null,
+    reviewId,
+    headSha,
+    fs,
+  );
 
   // Stage the OpenRouter key into the runner's secret path
   // (the runner reads it from a file, not env, via
