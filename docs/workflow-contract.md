@@ -455,6 +455,12 @@ apart. Edit both in the same commit.
       "failureMode": "forward"
     },
     {
+      "id": "static-analysis",
+      "precondition": "always",
+      "criterion": "No pre-condition. The stage is a silent no-op when there are no changed files or the toolchain is absent.",
+      "failureMode": "forward"
+    },
+    {
       "id": "kill-filter",
       "precondition": "always",
       "criterion": "No pre-condition. The stage drops findings mechanically and records the rejections.",

@@ -88,7 +88,7 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 
 // --- sub-workflow --------------------------------------------------------
 
-test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
+test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, obligations, static-analysis, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
   // Pinned by QUB-96 + multi-expert + STE polish. The
   // sub-workflow is structurally present. Today the list has
   // seventeen sub-stages:
@@ -158,6 +158,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "dispatch",
       "gather",
       "obligations",
+      "static-analysis",
       "kill-filter",
       "prior-findings",
       "relevance-provenance",
@@ -4000,15 +4001,16 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + BOOP-305 +
-  // BOOP-319 + BOOP-358 + the Wave 4 memory wave (BOOP-324/325/326):
-  // the sub-workflow now has twenty-eight sub-stages (checkpoint,
+  // BOOP-319 + BOOP-358 + BOOP-363 + the Wave 4 memory wave (BOOP-324/325/326):
+  // the sub-workflow now has twenty-nine sub-stages (checkpoint,
   // scope, select, repo-context, ci-artifact, rules, pr-narrative,
   // walkthrough, code-graph, learnings, mined-rules, risk-areas,
-  // classify, dispatch, gather, obligations, kill-filter,
-  // prior-findings, relevance-provenance, meta-review, adversary,
-  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection,
-  // mined-rules-miner, record-provenance, record-risk-areas). All
-  // twenty-eight are recorded in state.sub.sniff on a clean run —
+  // classify, dispatch, gather, obligations, static-analysis,
+  // kill-filter, prior-findings, relevance-provenance, meta-review,
+  // adversary, narrate, ste-lint-mechanical, ste-lint-polisher,
+  // reflection, mined-rules-miner, record-provenance,
+  // record-risk-areas). All
+  // twenty-nine are recorded in state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
@@ -4029,6 +4031,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "dispatch",
       "gather",
       "obligations",
+      "static-analysis",
       "kill-filter",
       "prior-findings",
       "relevance-provenance",
@@ -4796,6 +4799,14 @@ test("checklistUpdatesForStage: stage → row mapping table", () => {
       stageId: "kill-filter",
       state: { findings: [ {}, {} ], rejectedFindings: [ {} ] },
       expected: { verify: { state: "done", detail: "2 findings kept, 1 rejected" } },
+    },
+    {
+      // The static-analysis pass runs before kill-filter, so this is
+      // the first verify-row refresh that includes its findings.
+      name: "static-analysis refreshes the verify counts",
+      stageId: "static-analysis",
+      state: { findings: [ {}, {} ], rejectedFindings: [] },
+      expected: { verify: { state: "done", detail: "2 findings kept, 0 rejected" } },
     },
     {
       name: "singular finding wording",
