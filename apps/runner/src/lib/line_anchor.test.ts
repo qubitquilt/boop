@@ -652,6 +652,47 @@ test("the path-in-diff marker is rename-aware (BOOP-356)", async () => {
   assert.equal(r.path, "new/name.ts");
 });
 
+test("a legacy snippet-less fold keeps its parsed path beside a rename-followed marker (PR #719 F1)", async () => {
+  // The legacy branch (no existingCode) is "as parsed": the returned
+  // path stays the model's filed path even when a rename would re-file
+  // it — the documented exception to the fold rows' path/marker
+  // agreement. The marker still resolves rename-followed: the
+  // finding's location IS in the diff. runner.md names this
+  // disagreement; this fixture pins it.
+  const r = await resolveInlineAnchor(
+    { path: "old/name.ts", body: "b" },
+    {
+      diffs: parseUnifiedDiff(RENAME_ONLY_DIFF),
+      readFile: reader({}),
+      changedFiles: ["new/name.ts"],
+    },
+  );
+  assert.equal(r.line, 0);
+  assert.equal(r.path, "old/name.ts");
+  assert.equal(r.pathInDiff, true);
+});
+
+test("an all-marker snippet folds through the empty-targets return (PR #719 O1)", async () => {
+  // `existingCode: "+"` normalizes to nothing: splitAndNormalizeAnchor
+  // strips the marker and drops the blank, targets is empty, and the
+  // resolver takes the empty-snippet early return — the sibling of the
+  // rename-fold return the round-1 fix aligned. The row carries the
+  // diff's new-side path with the rename-followed marker.
+  const r = await resolveInlineAnchor(
+    { path: "old/name.ts", body: "b", existingCode: "+" },
+    {
+      diffs: parseUnifiedDiff(RENAME_ONLY_DIFF),
+      readFile: reader({}),
+      changedFiles: ["new/name.ts"],
+    },
+  );
+  assert.equal(r.line, 0);
+  assert.equal(r.anchored, false);
+  assert.equal(r.lineGuessed, false);
+  assert.equal(r.path, "new/name.ts");
+  assert.equal(r.pathInDiff, true);
+});
+
 test("a legacy comment (no snippet) carries the marker too (BOOP-356)", async () => {
   // A comment without a snippet keeps its model line; a line-0 legacy
   // row folds, and its marker is the membership of its own path.

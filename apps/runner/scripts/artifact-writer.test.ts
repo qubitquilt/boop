@@ -81,17 +81,34 @@ test("review.ts threads State.unanchoredInlines into both writeArtifact passes (
   // passthrough would keep both suites green while findings.json
   // silently lost its unanchored array. Same rationale as the BOOP-429
   // guard above: read the source, assert the threading.
+  //
+  // Per pass, not by count (PR #719 O2): each match must sit inside
+  // its own call's meta object (the span from `await writeArtifact(`
+  // to the recorder argument on its own line), so a third pass that
+  // OMITS the passthrough fails the count assert instead of hiding
+  // behind it.
   const here = path.dirname(fileURLToPath(import.meta.url));
   const review = readFileSync(path.join(here, "review.ts"), "utf8");
-  const calls = review.match(
-    /unanchoredInlines: finalState\?\.unanchoredInlines,/g,
+  const callSites = [...review.matchAll(/await writeArtifact\(/g)].map(
+    (m) => m.index ?? -1,
   );
-  assert.ok(calls, "the passthrough must be present");
   assert.equal(
-    calls.length,
+    callSites.length,
     2,
-    "both writeArtifact passes must thread unanchoredInlines — the first pass must not write an artifact that quietly drops the rows",
+    "expected two writeArtifact passes; a new pass must thread State.unanchoredInlines too",
   );
+  for (const at of callSites) {
+    // The delimiter is the newline-indented recorder argument, not
+    // the bare word: the second pass's meta carries a comment that
+    // ends in "…landed in the recorder,".
+    const end = review.indexOf("\n    recorder,", at);
+    assert.ok(end > at, "writeArtifact call shape changed; update this guard");
+    assert.match(
+      review.slice(at, end),
+      /unanchoredInlines: finalState\?\.unanchoredInlines,/,
+      "each writeArtifact pass must thread unanchoredInlines inside its meta — the first pass must not write an artifact that quietly drops the rows",
+    );
+  }
 });
 
 test("writeArtifact: emits run.jsonl when meta.runLog is non-empty", async () => {
