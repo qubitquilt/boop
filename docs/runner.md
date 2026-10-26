@@ -1756,21 +1756,29 @@ The runner then:
   back to the Info tier.
 - **BOOP-361 (Adjacent observations).** The reconciler also receives
   the scope's changed-file set (`ctx.scope.changedFiles`, BOOP-358). A
-  row whose canonical finding sits outside that set cannot carry a PR
-  tier — it is not this PR's code (ADR-RETRO-C-03) — so the row leaves
-  the Findings table and renders under **Adjacent observations**: a
-  bullet with the canonical path (no line — the placement check strips
-  a `path:line` no posted inline matches) and the finding's body, with
-  neither a tier cell nor the tier-prefixed id. The section appears
-  only when something landed in it, and it merges into the section
-  when the narrator already wrote one. A synthesis-routed inline whose
-  canonical finding is out of scope takes the same route, and the fold
-  computation (`state.dedupeRecord`) does not count the finding as
-  folded — it is rendered, just not as a tiered row. The narrate stage
-  reads the moved rows' narrator ids so the unanchored fold cannot
-  render the same finding a second time. Without a resolvable scope
-  (or with an empty set, which says nothing about membership) every
-  finding tiers as before.
+  row whose anchor sits outside that set cannot carry a PR tier — it is
+  not this PR's code (ADR-RETRO-C-03) — so the row leaves the Findings
+  table and renders under **Adjacent observations**: a bullet with the
+  canonical path (no line — the placement check strips a `path:line` no
+  posted inline matches) and the finding's body, with neither a tier
+  cell nor the tier-prefixed id. The membership check reads the row's
+  anchor — the snippet-resolved inline's path when one exists
+  (rename-followed and relocation-aware through the anchoring layer),
+  else the canonical pin — so a finding pinned at a renamed file's old
+  path keeps its tier when its inline anchors on the changed line; a
+  literal lookup would demote it beside an inline that posts there. The
+  section appears only when something landed in it, and it merges into
+  the section when the narrator already wrote one. A synthesis-routed
+  inline whose canonical finding is out of scope takes the same route,
+  and the fold computation (`state.dedupeRecord`) does not count the
+  finding as folded — it is rendered, just not as a tiered row. The
+  narrate stage reads the moved rows' narrator ids so the unanchored
+  fold cannot render the same finding a second time, and a comment the
+  route promotes (its finding had no table row) drops out of the dedupe
+  record through the same narrator-tag resolution, so the artifact says
+  rendered-adjacent rather than narrator-folded. Without a resolvable
+  scope (or with an empty set, which says nothing about membership)
+  every finding tiers as before.
   The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
   `rowsDropped` / `rowsSynthesized` / `rowsAdjacent` plus
   `canonicalFolded` — the

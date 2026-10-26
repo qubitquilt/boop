@@ -168,6 +168,7 @@ import {
   extractSummaryRows,
   dropFindingsRows,
   parseNarratorTag,
+  narratorTagToCanonicalId,
   appendAdjacentObservations,
 } from "./summary_reconcile.ts";
 import { formatReviewAndVerdict, unanchoredBullet } from "./summary_format.ts";
@@ -5036,6 +5037,36 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // same finding in prose. Drop that row and render the finding once,
   // in the "Findings without a resolved anchor" section. The drop
   // count goes to the run log so a wrong drop is visible, not silent.
+  //
+  // BOOP-361: a folded comment whose path sits outside the changed-file
+  // set renders under "Adjacent observations", not under the fold
+  // section — the fold's presented table derives a tier badge from the
+  // id prefix, and no tier applies to a file this PR does not change
+  // (ADR-RETRO-C-03). Two exclusions keep the finding single-rendered:
+  // a comment whose id the reconciler already moved (its finding is an
+  // adjacent bullet carrying the canonical body — the narrator's inline
+  // text is a paraphrase of it) and a comment the route promotes to an
+  // adjacent bullet itself. The marker is only evidence when the set it
+  // was measured against is populated — an empty set says nothing about
+  // membership (the validator's rule: doubt reviews more) — and a
+  // comment folded without a resolvable scope carries no marker at all.
+  // Both keep today's fold. The routing is computed before the gate
+  // below so the dedupe record's filter can read it.
+  const scopeFiles = ctx.scope?.changedFiles ?? [];
+  const scopeUsable = scopeFiles.length > 0;
+  const adjacentIds = new Set(
+    reconciliation.report.adjacentRows.map((r) => r.narratorId),
+  );
+  const alreadyAdjacent = (c: { narratorId?: string }): boolean =>
+    c.narratorId != null && adjacentIds.has(c.narratorId);
+  const adjacentRouted = scopeUsable
+    ? anchoredReview.unanchored.filter(
+        (c) => c.pathInDiff === false && !alreadyAdjacent(c),
+      )
+    : [];
+  const foldable = anchoredReview.unanchored.filter(
+    (c) => !(scopeUsable && c.pathInDiff === false) && !alreadyAdjacent(c),
+  );
   if (anchoredReview.unanchored.length > 0) {
     // The anchored set is threaded from the resolver's own result, not
     // re-read off `state.review`: the ownership guard needs to know
@@ -5047,34 +5078,6 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
         unanchored: anchoredReview.unanchored,
         anchored: anchoredReview.review.inlineComments,
       },
-    );
-    // BOOP-361: a folded comment whose path sits outside the changed-file
-    // set renders under "Adjacent observations", not under the fold
-    // section — the fold's presented table derives a tier badge from the
-    // id prefix, and no tier applies to a file this PR does not change
-    // (ADR-RETRO-C-03). Two exclusions keep the finding single-rendered:
-    // a comment whose id the reconciler already moved (its finding is an
-    // adjacent bullet carrying the canonical body — the narrator's inline
-    // text is a paraphrase of it) and a comment the route promotes to an
-    // adjacent bullet itself. The marker is only evidence when the set it
-    // was measured against is populated — an empty set says nothing about
-    // membership (the validator's rule: doubt reviews more) — and a
-    // comment folded without a resolvable scope carries no marker at all.
-    // Both keep today's fold.
-    const scopeFiles = ctx.scope?.changedFiles ?? [];
-    const scopeUsable = scopeFiles.length > 0;
-    const adjacentIds = new Set(
-      reconciliation.report.adjacentRows.map((r) => r.narratorId),
-    );
-    const alreadyAdjacent = (c: { narratorId?: string }): boolean =>
-      c.narratorId != null && adjacentIds.has(c.narratorId);
-    const adjacentRouted = scopeUsable
-      ? anchoredReview.unanchored.filter(
-          (c) => c.pathInDiff === false && !alreadyAdjacent(c),
-        )
-      : [];
-    const foldable = anchoredReview.unanchored.filter(
-      (c) => !(scopeUsable && c.pathInDiff === false) && !alreadyAdjacent(c),
     );
     let summary = dropped.summary;
     if (adjacentRouted.length > 0) {
@@ -5100,7 +5103,24 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // record is the bridge ("two experts found the same thing;
   // the table shows one row") and the run log line makes the
   // merge visible without opening the artifact.
-  state.dedupeRecord = reconciliation.report.canonicalFolded;
+  // BOOP-361 (review, F4): a comment the route promoted to an adjacent
+  // bullet renders its finding in that section, but the reconciler's
+  // fold computation ran before the route (it cannot see the unanchored
+  // set) and recorded the finding as a narrator fold. Drop the entries
+  // the routed comments resolve to, so the artifact says
+  // rendered-adjacent instead of merged-into-prose. A routed comment
+  // whose tag resolves to nothing (out of range, id-less) names no
+  // finding, drops no entry, and keeps the record honest rather than
+  // guessing by path — the same proximity-not-ownership rule the fold's
+  // drop applies.
+  const routedCanonicalIds = new Set(
+    adjacentRouted
+      .map((c) => narratorTagToCanonicalId(c.narratorId, state.findings || []))
+      .filter((v): v is string => v != null),
+  );
+  state.dedupeRecord = reconciliation.report.canonicalFolded.filter(
+    (e) => !routedCanonicalIds.has(e.id),
+  );
   if (state.dedupeRecord.length > 0) {
     deps.log("narrate", "findings folded by narrator", {
       folded: state.dedupeRecord.length,

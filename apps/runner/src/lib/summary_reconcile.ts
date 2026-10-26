@@ -275,18 +275,28 @@ function lookupById(
   prefix: string,
   num: number,
   inlineById: Map<string, InlineProjection>,
-): { finding: Finding; narratorId: string; inlinePathLine?: string } | undefined {
+): {
+  finding: Finding;
+  narratorId: string;
+  inlinePathLine?: string;
+  inlinePath?: string;
+} | undefined {
   const finding = findingAt(index, prefix, num);
   if (!finding) return undefined;
   const narratorId = `${prefix.toUpperCase()}${num}`;
   const inline = inlineById.get(narratorId);
-  const inlinePathLine = isValidInline(inline)
-    ? `${inline.path}:${inline.line}`
+  const inlineResolved = isValidInline(inline) ? inline : undefined;
+  const inlinePathLine = inlineResolved
+    ? `${inlineResolved.path}:${inlineResolved.line}`
     : undefined;
   return {
     finding,
     narratorId,
-    ...(inlinePathLine ? { inlinePathLine } : {}),
+    // `inlinePath` is the resolved path without the line — the anchor
+    // resolver's own output (rename-followed, relocation-aware). The
+    // adjacent demotion reads it as the row's membership; the walk keeps
+    // displaying `inlinePathLine`.
+    ...(inlineResolved ? { inlinePathLine, inlinePath: inlineResolved.path } : {}),
   };
 }
 
@@ -336,6 +346,25 @@ function tagResolvesToFinding(
   const m = id ? NARRATOR_ID_TAG_RE.exec(id) : null;
   if (!m?.[1] || !m[2]) return false;
   return findingAt(index, m[1], Number(m[2])) != null;
+}
+
+// narratorTagToCanonicalId resolves a raw narrator tag (`B1`, `b-1`) to
+// the canonical Finding.id it names, through the same severity index the
+// walk reads, or null when the tag fits no narrator-id shape or resolves
+// to nothing (out of range, unknown prefix). The narrate stage's
+// adjacent route uses it to keep the dedupe record honest about findings
+// the route rendered — a routed comment has no table row, so without
+// this resolution the record would misreport the rendering as a
+// narrator merge (BOOP-361 review, F4).
+export function narratorTagToCanonicalId(
+  tag: string | null | undefined,
+  findings: Finding[],
+): string | null {
+  const id = parseNarratorTag(tag);
+  const m = id ? NARRATOR_ID_TAG_RE.exec(id) : null;
+  if (!m?.[1] || !m[2]) return null;
+  const f = findingAt(indexBySeverity(findings), m[1], Number(m[2]));
+  return f ? f.id : null;
 }
 
 // buildInlineIndex maps narrator id -> the inline that backs it. Pure
@@ -473,8 +502,8 @@ function adjacentBullet(entry: AdjacentEntry): string {
 // append at that section's end so the narrator's own bullets keep their
 // order; otherwise the section is inserted at `insertAt` — the position
 // just after the last Findings table the walk walked. A null insertAt
-// (no walked table) appends at the body's end, the same place the
-// unanchored fold lands.
+// derives the position from the body's own Findings table (the route's
+// create path), falling back to the body's end when no table exists.
 function placeAdjacentSection(
   out: string[],
   entries: AdjacentEntry[],
@@ -487,7 +516,8 @@ function placeAdjacentSection(
     out.splice(end, 0, "", ...entries.map(adjacentBullet));
     return;
   }
-  const at = insertAt ?? out.length;
+  const at =
+    insertAt ?? afterLastFindingsTable(out) ?? out.length;
   out.splice(
     at,
     0,
@@ -746,6 +776,17 @@ function findingsTableSpanAt(
     rowStartIndex,
     rowEndIndex,
   };
+}
+
+// afterLastFindingsTable locates the position just after the last
+// Findings table in `out` — the reading order the walk route enforces
+// (adjacent findings above the praise sections). Null when the body
+// carries no Findings table; the caller falls back to the body's end.
+// Function-declaration hoisting lets placeAdjacentSection read it.
+function afterLastFindingsTable(out: string[]): number | null {
+  const spans = findingsTableSpans(out);
+  const last = spans[spans.length - 1];
+  return last ? last.rowEndIndex : null;
 }
 
 // findingsTableSpans locates every Findings table in `lines`. This is
@@ -1184,22 +1225,6 @@ export function reconcileSummary(
         recordDropped(ledger, pathLine, matched.finding.id);
         continue;
       }
-      // BOOP-361: the canonical finding sits outside the run's
-      // changed-file set, so it is not this PR's code and no PR
-      // tier applies to it (ADR-RETRO-C-03). The row leaves the
-      // Findings table and renders under "Adjacent observations"
-      // — no tier cell, no tier-prefixed id. The bullet carries
-      // the canonical pin (path + body), not the narrator's
-      // possibly-misrouted cells.
-      if (scopeSet && !scopeSet.has(matched.finding.path)) {
-        ledger.adjacentFindings.add(matched.finding);
-        adjacentRows.push({ narratorId: rowNarratorId, path: matched.finding.path });
-        adjacent.push({
-          path: matched.finding.path,
-          body: (matched.finding.body || "").trim(),
-        });
-        continue;
-      }
       // Prefer the inline's path:line over the expert's.
       // The author sees the inline on the diff; the table
       // must mirror that, otherwise postReview's placement
@@ -1212,6 +1237,31 @@ export function reconcileSummary(
       const expectedPathLine =
         matched.inlinePathLine ||
         `${matched.finding.path}:${matched.finding.line}`;
+      // BOOP-361: a finding whose row's anchor sits outside the run's
+      // changed-file set cannot carry a PR tier (ADR-RETRO-C-03): it is
+      // not this PR's code, so the row leaves the Findings table and
+      // renders under "Adjacent observations" — no tier cell, no
+      // tier-prefixed id. The bullet carries the canonical pin (path +
+      // body), not the narrator's possibly-misrouted cells.
+      //
+      // The membership check reads the row's ANCHOR, not a literal
+      // lookup on the canonical path (BOOP-361 review, F2): the
+      // anchoring layer resolves an inline rename-followed or re-filed
+      // onto a changed line, so a finding pinned at a renamed file's old
+      // path keeps its tier when its inline anchors there — demoting it
+      // would post an inline on a changed line beside a bullet calling
+      // the file unchanged. Without an inline the canonical pin is the
+      // only membership signal.
+      const anchorPath = matched.inlinePath ?? matched.finding.path;
+      if (scopeSet && !scopeSet.has(anchorPath)) {
+        ledger.adjacentFindings.add(matched.finding);
+        adjacentRows.push({ narratorId: rowNarratorId, path: matched.finding.path });
+        adjacent.push({
+          path: matched.finding.path,
+          body: (matched.finding.body || "").trim(),
+        });
+        continue;
+      }
       const expectedNarratorId = matched.narratorId;
       const tierOk = (tierText ?? "").trim() === expectedTier;
       const pathLineOk = pathLine === expectedPathLine;

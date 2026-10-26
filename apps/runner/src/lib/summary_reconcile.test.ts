@@ -5,7 +5,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileSummary, dropFindingsRows, computeCanonicalFolded } from "./summary_reconcile.ts";
+import {
+  reconcileSummary,
+  dropFindingsRows,
+  computeCanonicalFolded,
+  narratorTagToCanonicalId,
+} from "./summary_reconcile.ts";
 import type { ReconcileLedger } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
 
@@ -1414,6 +1419,23 @@ test("reconcileSummary: an adjacent move still lets the inline comments backfill
   assert.match(out, /- `docs\/elsewhere\.md` — The retry deadline is hardcoded at 1s\./);
   assert.equal(report.rowsSynthesized, 1);
   assert.equal(report.rowsAdjacent, 1);
+  // Ordering, not presence (BOOP-361 review, F1): the synthesized row
+  // sits inside the rebuilt table and the adjacent section follows the
+  // table — the coupled splice-offset invariant the pieces-in-isolation
+  // assertions above cannot pin. A section spliced inside the table, or
+  // synthesized rows landing after it, would invert these indexes.
+  const headerAt = out.indexOf(TABLE_HEADER[0]);
+  const synthAt = out.indexOf(
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | zero sentinel |",
+  );
+  const adjacentAt = out.indexOf("## Adjacent observations");
+  const bulletAt = out.indexOf(
+    "- `docs/elsewhere.md` — The retry deadline is hardcoded at 1s.",
+  );
+  assert.ok(headerAt > -1, "table header present");
+  assert.ok(headerAt < synthAt, "the synthesized row sits inside the rebuilt table");
+  assert.ok(synthAt < adjacentAt, "the adjacent section follows the rebuilt table");
+  assert.ok(adjacentAt < bulletAt, "the bullet follows the section heading");
 });
 
 test("reconcileSummary: a synthesized comment mapping to an out-of-scope finding becomes an adjacent bullet (BOOP-361)", () => {
@@ -1477,5 +1499,56 @@ test("reconcileSummary: the adjacent section merges into the section the narrato
   const wellAt = out.indexOf("## What this PR does well");
   assert.ok(narratorAt >= 0 && narratorAt < movedAt && movedAt < wellAt, "merged inside the section");
   assert.equal(report.rowsAdjacent, 1);
+});
+
+test("reconcileSummary: a finding whose inline anchors on a changed line keeps its tier (BOOP-361 review F2)", () => {
+  // Rename/relocation: the canonical pin names a path outside the set,
+  // but the postable inline's resolved path — the anchoring layer's
+  // rename-followed, relocation-aware membership — sits on a changed
+  // line. The row keeps its tier at the inline's anchor: demoting it
+  // would post an inline on a changed line beside a bullet calling the
+  // file unchanged.
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "renamed",
+      body: "The guard disappears on the renamed path.",
+      path: "docs/old-name.md",
+      line: 7,
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `docs/old-name.md:7` | renamed |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "docs/new-name.md", line: 5, body: "renamed", narratorId: "F1" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, findings, inlines, [
+    "docs/new-name.md",
+  ]);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \| `docs\/new-name\.md:5` \| renamed \|/);
+  assert.doesNotMatch(out, /Adjacent observations/);
+  assert.equal(report.rowsAdjacent, 0);
+  assert.deepEqual(report.adjacentRows, []);
+});
+
+test("narratorTagToCanonicalId resolves through the walk's own index (BOOP-361 review F4)", () => {
+  // The route's record filter resolves a routed comment's tag through
+  // the same severity index the walk reads, so the entry it drops is
+  // the finding the routed bullet renders — not a path guess.
+  const findings = scopedFindings();
+  assert.equal(narratorTagToCanonicalId("B1", findings), "B-1");
+  assert.equal(narratorTagToCanonicalId("b-1", findings), "B-1");
+  assert.equal(narratorTagToCanonicalId("F1", findings), "F-1");
+  // Out of range and unknown prefixes name no finding.
+  assert.equal(narratorTagToCanonicalId("F9", findings), null);
+  assert.equal(narratorTagToCanonicalId("Q1", findings), null);
+  assert.equal(narratorTagToCanonicalId(undefined, findings), null);
 });
 
