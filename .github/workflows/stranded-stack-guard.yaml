@@ -1,0 +1,48 @@
+name: stranded-stack-guard
+
+# BOOP-426: a PR merged into a topic branch is stranded if that branch
+# never reaches main. The board says done; CI says nothing; the code
+# is in a branch nobody reads.
+#
+# The guard runs after every PR close. Three cases:
+#   1. base is main               → pass
+#   2. base is a branch on main   → pass
+#   3. base is a branch not on main → fail, naming the branch and the PR
+#
+# "On main" is decided by two GraphQL signals: a merged PR from the
+# base branch into main (survives squash merges) and aheadBy == 0 when
+# the base branch is compared to main (covers merge commits and
+# fast-forwards). The script lives in `.github/scripts/` so the
+# contract test can drive it against fixtures and prove the cases are
+# pinned. The test is run by `script-check.yaml` alongside the other
+# shell-script guards.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  # The guard reads PR metadata to find the carry-forward PR; without
+  # this the GraphQL query is refused on a merged PR.
+  pull-requests: read
+
+jobs:
+  guard:
+    name: no stranded stack
+    runs-on: boop-runner-set
+    timeout-minutes: 5
+    # Only run when a PR is merged (not closed without merge).
+    if: github.event.pull_request.merged == true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check base branch reached main
+        env:
+          # gh reads GH_TOKEN; the Actions token is not in the
+          # environment unless a step puts it there.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: bash .github/scripts/ci-stranded-stack-guard.sh "${GH_REPO}" "${GH_PR_NUMBER}" "${GH_BASE_BRANCH}"

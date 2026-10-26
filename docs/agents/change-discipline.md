@@ -170,6 +170,11 @@ per-Job HMAC the runner echoes back.
 - A route under `/api/admin/*` gets `RequireSession(RequirePlatformAdmin(...))`.
   The bare-route exception is tracked in
   [BOOP-75](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/nd0ex1hclw3ic05v3nnzrnrq).
+- A PR merged into a branch that has not reached main is stranded. CI
+  must detect it and fail with the branch name and the PR that must
+  carry it
+  ([BOOP-426](https://github.com/qubitquilt/boop/issues/661);
+  [`.github/workflows/stranded-stack-guard.yaml`](../../.github/workflows/stranded-stack-guard.yaml)).
 
 ## Generated files
 
