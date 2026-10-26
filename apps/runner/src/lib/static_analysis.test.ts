@@ -97,6 +97,17 @@ describe("static_analysis", () => {
       scope: overrides.scope as { changedFiles: string[] } | undefined,
     } as never);
 
+    // A repo with no tsconfig anywhere: every probe is ENOENT, so
+    // discovery COMPLETES and reports "no config above these files".
+    // That is the one case where the bare file-args tsc form is
+    // honest, and the default stub states it explicitly instead of
+    // leaving `fs` absent (absence now means "discovery failed").
+    const noTsconfig = {
+      readFile: async () => {
+        throw Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
+      },
+    };
+
     const makeDeps = (
       execFileMock?: (cmd: string, args: string[], opts?: object) => object,
       opts: { paths?: Record<string, string>; fs?: unknown } = {},
@@ -104,7 +115,7 @@ describe("static_analysis", () => {
       execFile: execFileMock as never,
       log: (...args: unknown[]) => { /* noop in test */ },
       paths: opts.paths ?? { repoDir: "/work/repo" },
-      fs: opts.fs as never,
+      fs: (opts.fs ?? noTsconfig) as never,
     });
 
     const makeState = (seed?: unknown[]) =>
@@ -443,23 +454,74 @@ describe("static_analysis", () => {
       assert.equal(result.emitted, 1);
     });
 
-    it("a tool that crashes mid-run drops its slot without failing the pass", async () => {
+    it("a tool that crashes mid-run drops its slot and its partial output", async () => {
       // Detection probes succeed; the invocation then dies with a
       // rejection that carries no numeric exit code — a crash or a
-      // timeout kill, not a linter verdict. Its (partial) streams
-      // must be dropped, its slot reports exit 1, and the pass
-      // completes with zero findings rather than throwing.
+      // timeout kill, not a linter verdict. The rejection DOES carry
+      // parseable partial output on both streams, so this test fails
+      // if runExec ever lets a killed run's streams through: the tsc
+      // line below would parse into one blocking finding.
+      const partialTsc =
+        "src/foo.ts(9,1): error TS2322: Type 'string' is not assignable to type 'number'.";
       const execFile = async (cmd: string, args: string[]) => {
         if (args[0] === "--no-install") return { exitCode: 0 };
-        throw new Error("tool crashed");
+        throw Object.assign(new Error("killed after partial output"), {
+          code: "ETIMEDOUT",
+          stdout: partialTsc,
+          stderr: "src/bar.ts(3,1): error TS2345: partial stderr line",
+        });
       };
-      const ctx = makeCtx({ scope: { changedFiles: ["src/foo.ts"] } });
+      const ctx = makeCtx({ scope: { changedFiles: ["src/foo.ts", "src/bar.ts"] } });
       const deps = makeDeps(execFile as never);
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
       assert.equal(result.emitted, 0);
+      assert.equal(result.exits.tsc, 1);
       assert.deepEqual(state.findings, []);
+    });
+
+    it("tsconfig discovery failure skips tsc instead of using the file-args form", async () => {
+      // readFile fails with EACCES, not ENOENT: discovery cannot tell
+      // whether these files have a config. Running the bare file-args
+      // form would ignore tsconfig.json and can report false blocking
+      // errors, so tsc must not run at all — its slot is absent from
+      // the exits map and no tsc finding is emitted. eslint still runs.
+      const logs: string[] = [];
+      const fs = {
+        readFile: async () => {
+          throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        },
+      };
+      const tscCalls: string[][] = [];
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          tscCalls.push(args);
+          return {
+            exitCode: 1,
+            stdout: "src/foo.ts(1,1): error TS2307: Cannot find module '@app/core'.",
+            stderr: "",
+          };
+        }
+        return { exitCode: 127 };
+      };
+      const ctx = makeCtx({ scope: { changedFiles: ["src/foo.ts"] } });
+      const deps = {
+        ...makeDeps(execFile as never, { fs }),
+        log: (...args: unknown[]) => { logs.push(String(args[1])); },
+      };
+      const state = makeState();
+      const result = await runStaticAnalysis(ctx, deps as never, state);
+
+      assert.equal(tscCalls.length, 0, "tsc must not run on a failed discovery");
+      assert.equal(result.exits.tsc, undefined);
+      assert.equal(result.emitted, 0);
+      assert.deepEqual(state.findings, []);
+      assert.ok(
+        logs.includes("tsconfig discovery failed; skipping tsc"),
+        `expected the skip to be logged, got: ${JSON.stringify(logs)}`,
+      );
     });
 
     it("two tools with findings: both join and the cap trims round-robin", async () => {

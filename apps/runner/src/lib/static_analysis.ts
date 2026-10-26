@@ -123,8 +123,12 @@ type TsconfigGroup = { configDir: string | null; files: string[] };
  * looking for the nearest tsconfig.json and groups the files by the
  * config that would check them. Discovery is memoized per directory
  * so a 250-file change set does not re-read the same directories.
- * Any failure (an absent fs seam, an unreadable directory) degrades
- * to the null group — the bare file-args fallback — never an error.
+ * A directory without a tsconfig.json is not an error — the walk
+ * continues upward. Any OTHER read failure (EACCES, EISDIR, a broken
+ * fs seam) is thrown, because the caller must not mistake "I could
+ * not look" for "there is none": the null group routes files to the
+ * bare file-args tsc form, which ignores tsconfig.json and would
+ * report false blocking errors on a file that does have a config.
  */
 async function groupByTsconfig(
   repoDir: string,
@@ -155,7 +159,13 @@ async function groupByTsconfig(
         await fs.readFile(join(dir, "tsconfig.json"));
         found = dir;
         break;
-      } catch {
+      } catch (e) {
+        // Only "it is not there" means "keep walking". Any other
+        // error — EACCES, EISDIR, a broken fs seam — means discovery
+        // cannot be trusted for this path; it is propagated so the
+        // caller never mistakes a configured file for a config-less
+        // one and sends it to the tsconfig-ignoring tsc form.
+        if ((e as { code?: unknown } | null)?.code !== "ENOENT") throw e;
         const parent = dirname(dir);
         if (parent === dir) break;
         dir = parent;
@@ -462,14 +472,22 @@ export async function runStaticAnalysis(
     // ignore tsconfig.json entirely: path aliases turn into false
     // TS2307 blocking findings and the repo's own strict flags never
     // apply. So each changed file is mapped to its nearest
-    // tsconfig.json and one project check runs per distinct config;
-    // the bare file-args form survives only as the fallback for
-    // files no config claims.
-    let groups: TsconfigGroup[] = [{ configDir: null, files: [...tscFiles] }];
+    // tsconfig.json and one project check runs per distinct config.
+    //
+    // Discovery failure is NOT a "no configs" answer. The bare
+    // file-args form ignores tsconfig.json, so running it on files
+    // whose config could not be read would post false blocking
+    // findings — the exact failure this pass exists to avoid. When
+    // discovery fails, tsc is skipped for the run and said so; the
+    // lint tools still run.
+    let groups: TsconfigGroup[] | null = null;
     try {
       groups = await groupByTsconfig(repoDir, tscFiles, deps.fs);
-    } catch {
-      // An unusable fs seam degrades to the fallback, never an error.
+    } catch (e) {
+      deps.log?.("static-analysis", "tsconfig discovery failed; skipping tsc", {
+        files: tscFiles.length,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
     // Spend the project-run budget where the changed files
     // concentrate: the configs covering the most files get the
@@ -477,7 +495,7 @@ export async function runStaticAnalysis(
     // into the file-args form — that form ignores tsconfig.json, and
     // its false TS2307s would land on exactly the changed files the
     // changed-set filter keeps. The dropped coverage is logged.
-    const withConfig = groups
+    const withConfig = (groups ?? [])
       .filter((g) => g.configDir !== null)
       .sort((a, b) => b.files.length - a.files.length);
     const projectRuns = withConfig.slice(0, MAX_TSC_PROJECTS);
@@ -488,11 +506,12 @@ export async function runStaticAnalysis(
         files: droppedConfigs.reduce((n, g) => n + g.files.length, 0),
       });
     }
-    // Files no tsconfig claims (or a degraded fs seam) fall back to
-    // the bare file-args form — the only honest tsc available there,
-    // since a repo without a tsconfig has no path aliases to
-    // mis-resolve. Logged, so the degraded shape is visible.
-    const fallbackFiles = groups.find((g) => g.configDir === null)?.files ?? [];
+    // Files the walk found no config for fall back to the bare
+    // file-args form. That is honest here and only here: a file with
+    // no tsconfig above it has no path aliases to mis-resolve. Files
+    // whose discovery FAILED are not in this list — groups is null
+    // and nothing falls back. Logged either way.
+    const fallbackFiles = groups?.find((g) => g.configDir === null)?.files ?? [];
     if (fallbackFiles.length > 0) {
       deps.log?.("static-analysis", "no tsconfig above some changed files; using the file-args tsc form", {
         files: fallbackFiles.length,

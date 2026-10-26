@@ -1793,8 +1793,18 @@ would check them, and runs one `tsc -p` check per distinct config —
 at most three, prioritized by how many changed files each covers.
 Each run's findings are re-based to repo-relative paths and filtered
 to the changed set, so a pre-existing error on an untouched file is
-dropped, never posted. Files no config claims fall back to the bare
-file-args form.
+dropped, never posted.
+
+Only two cases reach the bare file-args form, and both are honest: a
+file with no tsconfig.json above it in the repo (nothing to ignore, no
+path aliases to mis-resolve), or a config beyond the three-project cap
+— and the cap case is dropped from tsc coverage and logged, never
+downgraded to the file-args form. A **discovery failure is different
+from absence**: only ENOENT means "no config here, keep walking"; any
+other read error aborts discovery, and tsc is then skipped for the run
+and logged (`tsconfig discovery failed; skipping tsc`). Treating "I
+could not read it" as "there is none" would send configured files to a
+tsc that ignores their config and post false blocking findings.
 
 The pass is **budget-bounded**: a 30-second timeout per lint
 invocation and a 60-second one per project tsc run, lint runs chunked
