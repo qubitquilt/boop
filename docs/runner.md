@@ -26,15 +26,15 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 26-sub-stage workflow
+The `sniff` macro-stage walks this 29-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
 risk-areas → classify → dispatch → gather → obligations → kill-filter →
 prior-findings → relevance-provenance → meta-review → adversary →
-narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
-mined-rules-miner → record-provenance → record-risk-areas.
+narrate → ste-lint-mechanical → static-analysis → ste-lint-polisher →
+reflection → mined-rules-miner → record-provenance → record-risk-areas.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
@@ -938,6 +938,7 @@ apps/runner/
 │       │   ├── auth.ts             # mintInstallationToken, makeOctokit, cleanupPriorReview
 │       │   ├── comments.ts         # postStatus, postReview, postInlineComments, renderInitialStatusBody
 │       │   └── markers.ts          # boop-state / boop-review-id / boop-head-sha / boop-checkpoint / boop-inline markers
+│       ├── static_analysis.ts      # BOOP-363 mechanical static-analysis pass (tsc/eslint/oxlint on the changed files, fail-soft)
 │       ├── ste-lint.ts             # mechanical STE linter (drift detection)
 │       ├── ste-lint-agent.ts       # dedicated polisher prompt builder
 │       ├── ste-lint-runner.ts      # adaptive loop driver for the polisher
@@ -1096,8 +1097,8 @@ feature flag, skipped with one log line when the flag is off.
     pr-narrative → walkthrough → code-graph → learnings → mined-rules →
     risk-areas → classify → dispatch → gather → kill-filter →
     prior-findings → relevance-provenance → meta-review → adversary →
-    narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
-    mined-rules-miner → record-provenance → record-risk-areas
+    narrate → ste-lint-mechanical → static-analysis → ste-lint-polisher →
+    reflection → mined-rules-miner → record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
     findings table (joined ID+tier badges), collapsed Non-Issues,
@@ -1759,6 +1760,86 @@ duplicate) an existing summary for the same run/head. Each posted
 inline embeds its tier badge image, `<!-- boop-inline: path:line:hash -->`
 (`inlineKeyForComment`) and `listExistingInlineKeys` dedups re-posts
 against it.
+
+## Static analysis (sub-workflow: `static-analysis`)
+
+The `static-analysis` sub-stage (BOOP-363, `lib/static_analysis.ts`)
+runs the reviewed repo's own toolchain — `tsc --noEmit`, `eslint
+--format compact`, `oxlint --format json` — against the changed files
+from the review scope (`ctx.scope.changedFiles`, BOOP-358) and parses
+the output into findings that join `state.findings` under the
+`static-analysis` expert id. From there they meet the same gates every
+other finding meets: the kill filter, the validator, the narrator. It
+sits between the two STE stages so a finding the toolchain already
+proved is on the record before the polisher rewrites anything.
+
+The pass is **mechanical** in the ADR-RETRO-C-02 sense: no LLM call, no
+skill catalog, no classifier. Tool detection is one
+`npx --no-install <tool> --version` probe per tool — the invocation
+shape itself, so presence here means the run will find the tool too;
+`--no-install` keeps an absent tool from triggering an npx registry
+fetch. A tool that is absent means its slot silently contributes
+nothing.
+
+The pass is **budget-bounded**: a 30-second timeout per tool
+invocation, lint runs chunked at 20 files per invocation, and a hard
+cap of 200 findings (the excess is logged and dropped, never buffered
+into the narrator's context).
+
+The pass is **fail-soft**: a missing toolchain, an empty changed-file
+set, no `repoDir`, or a tool that crashes each land as a silent no-op
+(`ran: false`, zero findings) — never a run failure. A tool whose
+output does not parse contributes zero findings rather than an error;
+the parsers handle the real formats (tsc's `path(line,col): error
+TSxxxx:` lines, eslint's compact `path: line L, col C, Severity -
+message (rule)` lines, oxlint's JSON `diagnostics` array whose spans
+carry the 1-based line/column).
+
+One execFile contract matters and is pinned by a test: the production
+seam is `promisify(child_process.execFile)`, which resolves
+`{stdout, stderr}` on exit 0 and **rejects with the streams** on any
+other exit. A linter's contract is inverted — it exits non-zero when
+it finds problems — so the pass treats a rejection carrying a numeric
+exit code as the findings payload, not a crash. Only a rejection
+without one (ENOENT, a timeout kill) drops the tool's slot.
+
+The stage's gate always passes — the no-op decision lives inside the
+run function, so a repo without a toolchain still records the stage in
+the checklist rather than skipping a row.
+
+## Static analysis (sub-workflow: `static-analysis`)
+
+The `static-analysis` sub-stage (BOOP-363) runs the **reviewed
+repository's own toolchain** — `tsc --noEmit`, `eslint --format
+compact`, `oxlint --format json` — against the changed files and
+folds the tool output into the findings list. It is not an LLM
+lens: no skill, no model call, no classifier (ADR-RETRO-C-02). Its
+surface is `lib/static_analysis.ts`.
+
+- **Scoped to the review scope.** The file list is
+  `ctx.scope.changedFiles` (BOOP-358) — the same authoritative set
+  every other consumer reads. A file the scope never resolved is
+  never linted.
+- **Budget-bounded.** `tsc` runs once over the changed TypeScript
+  files; eslint and oxlint run in 20-file chunks; each invocation
+  gets a 30 s timeout and a bounded output buffer. Findings are
+  capped at 200 — the cap is a budget, and hitting it is logged,
+  never a failure.
+- **Fail-soft everywhere.** Toolchain detection is `npx <tool>
+--version` in the repo; a tool that is not installed is a silent
+  skip, and a repo with none of the three tools is a silent no-op
+  (`ran: false`), not a stage failure. A tool that crashes mid-run
+  costs its own findings, never the review.
+- **Findings meet the same gates.** Parsed findings join
+  `state.findings` under the `static-analysis` expert id with a
+  path + line, so the kill filter, the validator, and the narrator
+  treat them exactly like expert findings. `tsc` and eslint errors
+  land as `blocking`, warnings as `optional`.
+
+The sub-stage's gate always passes — the no-op conditions live
+inside the pass — and it sits between `ste-lint-mechanical` and
+`ste-lint-polisher` so the polish loop sees a findings list that
+already includes what the tools said.
 
 ## STE polish (sub-workflow: `ste-lint-mechanical` + `ste-lint-polisher`)
 
@@ -2577,7 +2658,7 @@ Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
 `abort`, `retry`, `gate`, `walkthrough`, `pr-narrative`,
 `classify`, `dispatch`, `expert`, `gather`, `kill-filter`,
 `prior-findings`, `meta-review`, `narrate`, `narrator` (the SDK
-call), `ste-lint-mechanical`, `ste-lint-polisher`, `ste-polisher`,
+call), `ste-lint-mechanical`, `static-analysis`, `ste-lint-polisher`, `ste-polisher`,
 `learnings`, `reflection`,
 `mined-rules`, `mined-rules-miner`, `risk-areas`,
 `record-provenance`, `record-risk-areas`, `relevance-provenance`,

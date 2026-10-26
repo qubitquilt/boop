@@ -162,6 +162,7 @@ import { reviewRange, shortSha } from "./security.ts";
 import { resolveDiffScope, scopeDepsFrom, scopeForRun, scopeRange } from "./diff_scope.ts";
 import { reviewDelta } from "./git.ts";
 import { escalateFindings } from "./rule_escalate.ts";
+import { runStaticAnalysis } from "./static_analysis.ts";
 import {
   reconcileSummary,
   extractSummaryRows,
@@ -317,6 +318,7 @@ type SubStageId =
   | "adversary"
   | "narrate"
   | "ste-lint-mechanical"
+  | "static-analysis"
   | "ste-lint-polisher"
   | "reflection"
   | "mined-rules-miner"
@@ -728,6 +730,19 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     failureMode: "forward",
     gate: steLintMechanicalGate,
     run: steLintMechanicalSubStage,
+  },
+  {
+    id: "static-analysis",
+    statusStage: null,
+    description:
+      "BOOP-363: deterministic static-analysis pass using the repo's own tsc / eslint / oxlint toolchain on the changed files (ctx.scope.changedFiles). Classifier-free, budget-bounded, fail-soft. No LLM call; no skill catalog change (ADR-RETRO-C-02). Silent no-op when no toolchain is detected.",
+    input: "ctx.scope, ctx.repoDir",
+    output: "state.findings (static-analysis findings appended)",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: staticAnalysisGate,
+    run: staticAnalysisSubStage,
   },
   {
     id: "ste-lint-polisher",
@@ -1192,6 +1207,16 @@ export function checklistUpdatesForStage(
           ...(state.review
             ? { detail: `${state.review.confidence} confidence` }
             : {}),
+        },
+      };
+    case "static-analysis":
+      // Findings from static-analysis feed the verify row alongside
+      // kill-filter / meta-review / adversary. Count refresh is
+      // handled by whichever of those stages runs next.
+      return {
+        verify: {
+          state: "done",
+          detail: findingCounts(state),
         },
       };
     case "cleanup":
@@ -5264,6 +5289,33 @@ async function steLintMechanicalSubStage(
     surfaces: report.length,
     drift: flat.length,
     sample: flat.slice(0, 5),
+  });
+}
+
+// --- static-analysis sub-stage ------------------------------------------
+
+// static-analysis runs the repo's own tsc / eslint / oxlint
+// toolchain on the changed files (ctx.scope.changedFiles).
+// Classifier-free, budget-bounded (200 findings cap), fail-soft.
+// Silent no-op when no toolchain is detected.
+// No LLM call; no skill catalog change (ADR-RETRO-C-02).
+async function staticAnalysisGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  // The gate always passes. runStaticAnalysis handles the no-op when
+  // there are no changed files or no toolchain is present.
+  return { ok: true };
+}
+
+async function staticAnalysisSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  // runStaticAnalysis handles its own state.findings mutation and
+  // the silent no-op when no toolchain is present.
+  await runStaticAnalysis(ctx, deps, state);
+  deps.log("static-analysis", "pass complete", {
+    findings: state.findings?.length ?? 0,
   });
 }
 
