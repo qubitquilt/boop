@@ -763,7 +763,10 @@ function featureBlocks(ctx: Ctx): { verification: boolean; fixInstruction: boole
   };
 }
 
-function parseExpertResponse(
+// parseExpertResponse is exported as the direct test seam: the kind
+// vocabulary (BOOP-360) and the two optional blocks are wire-contract
+// decisions a test pins without driving a full dispatch.
+export function parseExpertResponse(
   text: string | null | undefined,
   name: string,
   // Which of the two optional blocks this run accepts. There is no
@@ -810,6 +813,13 @@ function parseExpertResponse(
       body: typeof f.body === "string" ? f.body : "",
       ...(typeof f.path === "string" ? { path: f.path } : {}),
       ...(Number.isInteger(f.line) ? { line: f.line as number } : {}),
+      // BOOP-360 / ADR-RETRO-C-04: a verified non-issue rides its
+      // `kind` flag through the whole pipeline — the kill filter's
+      // no-anchor exemption keys on it, so a kind the parser dropped
+      // would silently re-kill the finding this flag exists to save.
+      // Any other value than the one string is ignored: an invented
+      // kind must not change a finding's routing.
+      ...(f.kind === "non-issue" ? { kind: "non-issue" as const } : {}),
       // BOOP-320 / BOOP-321: the two optional blocks. The parser
       // picks them explicitly — an expert's extra JSON keys are
       // dropped here, so a field that is not named does not ride

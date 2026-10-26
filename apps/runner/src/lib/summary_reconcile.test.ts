@@ -1502,6 +1502,225 @@ test("reconcileSummary: the adjacent section merges into the section the narrato
   assert.equal(report.rowsAdjacent, 1);
 });
 
+// --- BOOP-360 / ADR-RETRO-C-04: verified non-issues ------------------------
+
+// The k6 observation from #25551: an expert verified something and the
+// only artifact of that work was a kill-filter rejection. The reconciler
+// owns the Non-Issues section the way it owns Adjacent observations: the
+// finding never enters the severity index (no narrator id, no table row,
+// no fold record), and the section is where the author reads it.
+
+function nonIssueFindings(): Finding[] {
+  return [
+    {
+      id: "k6-verified",
+      expert: "load-performance",
+      severity: "info",
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop, so nothing is filed here.",
+      kind: "non-issue",
+    },
+  ];
+}
+
+test("reconcileSummary: a verified non-issue renders under Non-Issues, never as a tier (BOOP-360)", () => {
+  // The narrator's I1 row was its numbering for the non-issue. The
+  // index excludes non-issues, so the row cannot resolve onto a real
+  // finding and the content renders in the section instead.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| I1 | ℹ️ Info | `apps/receiver/internal/store/installations.go:191` | load output byte-identical |",
+    "",
+  ].join("\n");
+  const findings = [...canonicalFindings(), ...nonIssueFindings()];
+  const { summary: out, report } = reconcileSummary(summary, findings);
+  // The tiered table keeps only real findings; the non-issue row is
+  // gone and no info tier is minted for the non-issue.
+  assert.match(out, /\| B1 \| 🔴 Blocking \|/);
+  assert.doesNotMatch(out, /load output byte-identical/);
+  assert.doesNotMatch(out, /ℹ️ Info/);
+  // The row the walk dropped is visible in the report — the observation
+  // survives in the section, not as a silently-kept table row.
+  assert.equal(report.rowsDropped, 1);
+  // The section carries the verification statement, tier-free.
+  assert.match(out, /## Non-Issues \(explicitly verified\)/);
+  assert.match(
+    out,
+    /- The k6 run finished byte-identical to develop, so nothing is filed here\./,
+  );
+  assert.equal(report.nonIssuesRendered, 1);
+  // Reading order: the section follows the Findings table.
+  const findingsAt = out.indexOf("## Findings");
+  const nonIssuesAt = out.indexOf("## Non-Issues");
+  assert.ok(findingsAt < nonIssuesAt, "Non-Issues follows the Findings table");
+});
+
+test("reconcileSummary: a non-issue with a verified file carries the path as its anchor (BOOP-360)", () => {
+  const findings: Finding[] = [
+    {
+      id: "k6-verified",
+      expert: "load-performance",
+      severity: "info",
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop.",
+      path: "scripts/k6.smoke.ts",
+      kind: "non-issue",
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const { summary: out } = reconcileSummary(summary, [
+    ...canonicalFindings(),
+    ...findings,
+  ]);
+  // The bullet carries the file the check verified — the anchor the
+  // kill filter's no-anchor exemption rides on — and no line: the
+  // anchor is a file, not a diff line.
+  assert.match(
+    out,
+    /- `scripts\/k6\.smoke\.ts` — The k6 run finished byte-identical to develop\./,
+  );
+});
+
+test("reconcileSummary: non-issues merge into the narrator's own Non-Issues section (BOOP-360)", () => {
+  // The prompt-compliant narrator writes Non-Issues prose. The
+  // reconciler merges into it rather than emitting a second heading —
+  // the same contract the Adjacent observations section keeps. The
+  // narrator's prose and the structured bullet can describe the same
+  // verification in different words; the reconciler does not rewrite
+  // narrator prose (module header), so both stay.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "",
+    "- Verified the guard terminates for any input.",
+    "",
+    "## What this PR does well",
+    "",
+    "The guard reads clearly.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, [
+    ...canonicalFindings(),
+    ...nonIssueFindings(),
+  ]);
+  assert.equal(out.split("## Non-Issues").length - 1, 1, "one heading");
+  assert.match(out, /- Verified the guard terminates for any input\./);
+  assert.match(
+    out,
+    /- The k6 run finished byte-identical to develop, so nothing is filed here\./,
+  );
+  // The structured bullet lands inside the narrator's section.
+  const nonIssuesAt = out.indexOf("## Non-Issues");
+  const wellAt = out.indexOf("## What this PR does well");
+  const bulletAt = out.indexOf("byte-identical");
+  assert.ok(nonIssuesAt < bulletAt && bulletAt < wellAt, "merged inside the section");
+  assert.equal(report.nonIssuesRendered, 1);
+});
+
+test("reconcileSummary: a non-issue-only run still renders the section (BOOP-360)", () => {
+  // No tiered findings at all — the severity index holds nothing. This
+  // is exactly the run shape whose verified non-issues must not vanish:
+  // the early return renders the section anyway.
+  const summary = [
+    "## TL;DR",
+    "",
+    "The review verified the load path and found nothing to flag.",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, nonIssueFindings());
+  assert.match(out, /## Non-Issues \(explicitly verified\)/);
+  assert.match(
+    out,
+    /- The k6 run finished byte-identical to develop, so nothing is filed here\./,
+  );
+  // A created section carries the one-line explainer.
+  assert.match(out, /These checks were run during this review and passed\./);
+  assert.equal(report.nonIssuesRendered, 1);
+  assert.deepEqual(report.canonicalFolded, []);
+});
+
+test("reconcileSummary: a verified non-issue is never recorded as folded (BOOP-360)", () => {
+  // The non-issue IS rendered — under Non-Issues — so a fold entry
+  // would misreport a verified observation as a narrator merge. Every
+  // tiered finding has its row, so the fold record's emptiness is
+  // meaningful: the only unrepresented finding is the non-issue, and
+  // it must not appear there.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "| F2 | 🟡 Follow-up | `apps/receiver/internal/store/rate_limit.go:98` | no-row silent noop |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, [
+    ...canonicalFindings(),
+    ...nonIssueFindings(),
+  ]);
+  assert.equal(report.nonIssuesRendered, 1);
+  assert.deepEqual(report.canonicalFolded, []);
+});
+
+test("reconcileSummary: no non-issues means no section (BOOP-360)", () => {
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings());
+  assert.doesNotMatch(out, /Non-Issues/);
+  assert.equal(report.nonIssuesRendered, 0);
+});
+
+test("reconcileSummary: a real info finding resolves on its own id beside a non-issue (BOOP-360)", () => {
+  // The narrate stage never shows non-issues to the narrator (the
+  // positional id contract), so a narrator row resolves against the
+  // tiered findings only. This pins the reconciler side: the real info
+  // finding keeps its row and anchor while the non-issue renders in
+  // the section.
+  const realInfo: Finding = {
+    id: "I-1",
+    expert: "readability",
+    severity: "info",
+    title: "comment typo",
+    body: "The comment spells the flag name wrong.",
+    path: "apps/receiver/internal/store/rate_limit.go",
+    line: 99,
+  };
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| I1 | ℹ️ Info | `apps/receiver/internal/store/rate_limit.go:99` | comment typo |",
+    "",
+  ].join("\n");
+  const { summary: out } = reconcileSummary(summary, [
+    realInfo,
+    ...nonIssueFindings(),
+  ]);
+  assert.match(
+    out,
+    /\|\s*I1\s*\| ℹ️ Info \| `apps\/receiver\/internal\/store\/rate_limit\.go:99` \|/,
+  );
+  assert.match(out, /## Non-Issues \(explicitly verified\)/);
+});
+
 test("reconcileSummary: a finding whose inline anchors on a changed line keeps its tier (BOOP-361 review F2)", () => {
   // Rename/relocation: the canonical pin names a path outside the set,
   // but the postable inline's resolved path — the anchoring layer's

@@ -77,6 +77,13 @@ export function escalateFindings(
   let escalated = 0;
   const out: Finding[] = [];
   for (const f of findings || []) {
+    // BOOP-360: a verified non-issue is not a defect claim, so no
+    // payload rule can "violate" it into a higher tier. Escalating
+    // one would mislabel a verification receipt as a Blocking finding.
+    if (f?.kind === "non-issue") {
+      out.push(f);
+      continue;
+    }
     if (!f || !f.body) {
       out.push(f);
       continue;

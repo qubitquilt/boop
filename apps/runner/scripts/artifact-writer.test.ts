@@ -1003,6 +1003,256 @@ test("writeArtifact: findings.json omits `folded` when nothing was folded", asyn
   }
 });
 
+// --- BOOP-360: the verified non-issues ------------------------------------
+
+test("writeArtifact: findings.json carries non_issues and excludes them from posted (BOOP-360)", async () => {
+  // The #25551 shape: a verified non-issue survived the kill filter
+  // and rides in the caller's posted list. The artifact must count it
+  // apart — the findings ledger stays findings-only, and the
+  // Non-Issues rows are actionable from findings.json without parsing
+  // the summary prose.
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        findingPosted: 1, // findings only — the caller splits the ledger
+        findingNonIssue: 1,
+        findingEmitted: 3,
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        { id: "kept-1", expert: "stub-expert", severity: "follow-up", title: "t", body: "b" },
+        {
+          id: "k6-verified",
+          expert: "k6",
+          severity: "info",
+          kind: "non-issue",
+          title: "Load output byte-identical to develop",
+          body: "The k6 run finished byte-identical to develop, so nothing is filed here.",
+        },
+      ],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    // posted is findings-only; the non-issue moved to its own array.
+    assert.deepEqual(
+      findings.posted.map((f: { id: string }) => f.id),
+      ["kept-1"],
+    );
+    assert.equal(findings.non_issues.length, 1);
+    assert.equal(findings.non_issues[0].id, "k6-verified");
+    assert.equal(findings.non_issues[0].kind, "non-issue");
+    const killFilter = JSON.parse(
+      await fs.readFile(path.join(outDir, "kill-filter.json"), "utf8"),
+    );
+    // emitted = kept + non_issues + rejected; kept never absorbs the
+    // non-issue.
+    assert.equal(killFilter.kept, 1);
+    assert.equal(killFilter.non_issues, 1);
+    assert.equal(killFilter.emitted, 2);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingPosted, 1);
+    assert.equal(manifest.totals.findingNonIssue, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json omits `non_issues` when there are none (BOOP-360)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal("non_issues" in findings, false);
+    const killFilter = JSON.parse(
+      await fs.readFile(path.join(outDir, "kill-filter.json"), "utf8"),
+    );
+    assert.equal(killFilter.non_issues, 0);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingNonIssue, 0);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("review.ts splits the finding ledger into findings + non-issues for both writeArtifact passes (BOOP-360)", () => {
+  // review.ts is tsc-invisible and unimportable in a test, so nothing
+  // compile-time or runtime pins its meta construction — the same
+  // rationale as the BOOP-356 guard above. If a pass stops splitting
+  // the ledger, the manifest's findingPosted would silently absorb
+  // the non-issues and the ratio panels would flatter the run.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const review = readFileSync(path.join(here, "review.ts"), "utf8");
+  const callSites = [...review.matchAll(/await writeArtifact\(/g)].map(
+    (m) => m.index ?? -1,
+  );
+  assert.equal(callSites.length, 2);
+  for (const at of callSites) {
+    const end = review.indexOf("\n    recorder,", at);
+    assert.ok(end > at, "writeArtifact call shape changed; update this guard");
+    const span = review.slice(at, end);
+    assert.match(
+      span,
+      /findingPosted: findingsPosted\.length - nonIssueCount,/,
+      "findingPosted must exclude the non-issues",
+    );
+    assert.match(
+      span,
+      /findingNonIssue: nonIssueCount,/,
+      "findingNonIssue must carry the split-out count",
+    );
+  }
+});
+
+// --- BOOP-360 / ADR-RETRO-C-04: the verified non-issues -------------------
+
+test("writeArtifact: findings.json routes non-issues into non_issues and kill-filter.json counts them apart (BOOP-360)", async () => {
+  // The #25551 shape: the k6 non-issue survived the kill filter and
+  // must never read as a kept finding. The artifact's posted array
+  // excludes it, the non_issues array carries it, and kill-filter.json
+  // reconciles: emitted == kept + non_issues + rejected.
+  const outDir = await freshOutDir();
+  try {
+    const nonIssue = {
+      id: "k6-verified",
+      expert: "load-performance",
+      severity: "info" as const,
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop, so nothing is filed here.",
+      kind: "non-issue" as const,
+    };
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        findingPosted: 1,
+        findingNonIssue: 1,
+        findingEmitted: 3,
+        findingRejected: 1,
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        nonIssue,
+        { id: "kept-1", expert: "stub-expert", severity: "follow-up", title: "t", body: "b" },
+      ],
+      [
+        {
+          id: "orphan",
+          expert: "stub-expert",
+          severity: "info",
+          title: "t",
+          body: "b",
+          rejected_reason: "no path:line",
+          reject_stage: "kill_filter.no_anchor",
+        },
+      ],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    // posted is findings-only; the non-issue lives in non_issues.
+    assert.equal(findings.posted.length, 1);
+    assert.equal(findings.posted[0].id, "kept-1");
+    assert.deepEqual(findings.non_issues, [nonIssue]);
+    const killFilter = JSON.parse(
+      await fs.readFile(path.join(outDir, "kill-filter.json"), "utf8"),
+    );
+    assert.equal(killFilter.emitted, 3);
+    assert.equal(killFilter.kept, 1);
+    assert.equal(killFilter.non_issues, 1);
+    assert.equal(killFilter.rejected, 1);
+    assert.equal(killFilter.byKeptSeverity["follow-up"], 1);
+    // The severity tally must not include the non-issue.
+    assert.equal(killFilter.byKeptSeverity["info"], undefined);
+    // The manifest totals reconcile: posted + non_issues + rejected.
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingPosted, 1);
+    assert.equal(manifest.totals.findingNonIssue, 1);
+    assert.equal(manifest.totals.findingRejected, 1);
+    assert.equal(manifest.totals.findingEmitted, 3);
+    // The prometheus snapshot carries the non-issue outcome row.
+    const prom = await fs.readFile(path.join(outDir, "prometheus-snapshot.txt"), "utf8");
+    assert.match(prom, /boop_artifact_findings_total\{outcome="non_issue"\} 1/);
+    assert.match(prom, /boop_artifact_findings_total\{outcome="posted"\} 1/);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json omits `non_issues` when there are none (BOOP-360)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, { findingPosted: 1, findingNonIssue: 0 }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        { id: "kept-1", expert: "stub-expert", severity: "follow-up", title: "t", body: "b" },
+      ],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal("non_issues" in findings, false);
+    const killFilter = JSON.parse(
+      await fs.readFile(path.join(outDir, "kill-filter.json"), "utf8"),
+    );
+    assert.equal(killFilter.non_issues, 0);
+    assert.equal(killFilter.kept, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
 // --- BOOP-356: the unanchored rows ---------------------------------------
 
 test("writeArtifact: findings.json carries the unanchored rows with the path-in-diff marker (BOOP-356)", async () => {
@@ -1233,6 +1483,9 @@ test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to
       `# HELP boop_artifact_findings_total Findings by lens and severity`,
       `# TYPE boop_artifact_findings_total gauge`,
       `boop_artifact_findings_total{outcome="posted"} 0`,
+      // BOOP-360: the non-issue outcome row renders unconditionally so
+      // the metric shape is stable run to run.
+      `boop_artifact_findings_total{outcome="non_issue"} 0`,
       `boop_artifact_findings_total{outcome="rejected"} 0`,
       `boop_artifact_findings_total{outcome="emitted"} 0`,
       `# HELP boop_artifact_inlines_posted Total inline comments recorded`,

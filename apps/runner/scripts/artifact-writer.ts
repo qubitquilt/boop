@@ -15,12 +15,16 @@
 //   summary.body.html             — full PR-comment body for diff/inspection
 //   inlines.json                  — array of inline comments (path, line, body)
 //   findings.json                 — posted + rejected (with rejected_reason)
+//                                   + non_issues (BOOP-360: verified
+//                                   non-issues that survived the
+//                                   kill filter's no-anchor rule)
 //                                   + unanchored (BOOP-356: the rows
 //                                   folded into the summary's
 //                                   "Findings without a resolved
 //                                   anchor" section, each with the
 //                                   path-in-diff marker)
-//   kill-filter.json              — emitted vs kept per tier
+//   kill-filter.json              — emitted vs kept per tier, with
+//                                   non_issues counted apart (BOOP-360)
 //   prior-findings.json           — only on re-review
 //   coverage.json                 — coverage gaps + walkthrough
 //                                   sha256 + 400-char excerpt
@@ -84,7 +88,12 @@ export type ArtifactMeta = {
   debug: boolean;
   // Totals (filled in by the caller)
   inlineCount: number;
+  // BOOP-360: the caller's posted count is findings-only — verified
+  // non-issues carry their own total below, so the manifest reconciles
+  // with findings.json's `posted` array (posted + non_issues +
+  // rejected == emitted).
   findingPosted: number;
+  findingNonIssue?: number;
   findingEmitted: number;
   findingRejected: number;
   confidence: string | null;
@@ -406,12 +415,22 @@ export async function writeArtifact(
   // the narrator merged them into another row / prose. `unanchored`
   // (BOOP-356) is the narrator inline comments the anchor resolver
   // folded into the summary's "Findings without a resolved anchor"
-  // section. posted + rejected + folded + unanchored == what the
+  // section. `non_issues` (BOOP-360 / ADR-RETRO-C-04) is verified
+  // non-issues that survived the kill filter's no-anchor rule;
+  // they render in the Non-Issues section and are counted separately
+  // so the ratio panels stay honest.
+  // posted + rejected + folded + unanchored + non_issues == what the
   // comment surfaces + what it merged or demoted to prose, with no
   // unexplained gap between ledger and comment.
+  const nonIssues = findingsPosted.filter((f) => f.kind === "non-issue");
+  // The posted ledger this artifact reports is findings-only: the
+  // non-issues ride in the caller's list but carry their own count,
+  // so kept cannot silently absorb them (BOOP-360).
+  const postedFindings = findingsPosted.length - nonIssues.length;
   await writeJson(path.join(outDir, "findings.json"), {
-    posted: findingsPosted,
+    posted: findingsPosted.filter((f) => f.kind !== "non-issue"),
     rejected: findingsRejected,
+    ...(nonIssues.length > 0 ? { non_issues: nonIssues } : {}),
     ...(Array.isArray(meta.dedupeRecord) && meta.dedupeRecord.length > 0
       ? { folded: meta.dedupeRecord }
       : {}),
@@ -421,10 +440,11 @@ export async function writeArtifact(
   });
   await writeJson(path.join(outDir, "kill-filter.json"), {
     emitted: findingsPosted.length + findingsRejected.length,
-    kept: findingsPosted.length,
+    kept: postedFindings,
+    non_issues: nonIssues.length,
     rejected: findingsRejected.length,
     byRejectedReason: countBy(findingsRejected, (f) => f.rejected_reason || "(unknown)"),
-    byKeptSeverity: countBy(findingsPosted, (f) => f.severity),
+    byKeptSeverity: countBy(findingsPosted.filter((f) => f.kind !== "non-issue"), (f) => f.severity),
     byRejectedSeverity: countBy(findingsRejected, (f) => f.severity),
   });
 
@@ -772,6 +792,9 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       inlineCount: recorder.inlines.length,
       findingEmitted: meta.findingEmitted,
       findingPosted: meta.findingPosted,
+      // BOOP-360: verified non-issues, counted apart from the posted
+      // findings so the totals reconcile with findings.json's arrays.
+      findingNonIssue: meta.findingNonIssue ?? 0,
       findingRejected: meta.findingRejected,
       // Findings the narrator folded into another row or prose
       // (the gap between the ledger and the comment's table).
@@ -1064,6 +1087,9 @@ export function renderPrometheusSnapshot(
     "Findings by lens and severity",
     [
       { name: "boop_artifact_findings_total", labels: `{outcome="posted"}`, value: meta.findingPosted },
+      // BOOP-360: verified non-issues as their own outcome, so the
+      // posted number stays findings-only on the metric panel too.
+      { name: "boop_artifact_findings_total", labels: `{outcome="non_issue"}`, value: meta.findingNonIssue ?? 0 },
       { name: "boop_artifact_findings_total", labels: `{outcome="rejected"}`, value: meta.findingRejected },
       { name: "boop_artifact_findings_total", labels: `{outcome="emitted"}`, value: meta.findingEmitted },
     ],

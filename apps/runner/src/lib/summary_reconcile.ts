@@ -49,6 +49,13 @@
 //      a finding on a file this PR does not change is not this PR's
 //      code, and no tier (Blocking / Follow-up / Optional) applies to
 //      it. The section renders only when the move collected something.
+//   8. Renders verified non-issues (BOOP-360, ADR-RETRO-C-04) under
+//      the "Non-Issues" section. A finding stamped `kind: "non-issue"`
+//      never enters the severity index — no narrator id, no table row,
+//      no fold record — so it cannot be promoted to Findings; the
+//      section merges into the narrator's own Non-Issues prose when
+//      the narrator wrote one, and is created beside the findings
+//      when it did not.
 //
 // What this does NOT do:
 //   - Add rows for canonical findings missing from the table (step 6
@@ -170,6 +177,11 @@ export type ReconcileReport = {
   // to keep the unanchored fold from rendering the same
   // finding a second time.
   adjacentRows: Array<{ narratorId: string; path: string }>;
+  // Verified non-issues (BOOP-360) the reconciler rendered under the
+  // "Non-Issues" section. 0 when the run emitted none. The count
+  // mirrors kill-filter.json's `non_issues` so the run log and the
+  // artifact cannot disagree about how many survived.
+  nonIssuesRendered: number;
   // Canonical findings (with a path:line) that no kept table row
   // represents — the narrator folded them into another finding's
   // row or into prose. One entry per folded finding; `foldedInto`
@@ -198,6 +210,13 @@ export type ReconcileResult = {
 // a path:line (the kill-filter rejects these, but a caller can pass
 // rejected findings in too) are skipped — the reconciler cannot
 // emit a path:line it doesn't know.
+//
+// Verified non-issues (BOOP-360, ADR-RETRO-C-04) are skipped too:
+// they are not findings about this PR's code, so they never earn a
+// narrator id, never resolve a table row, and never enter the fold
+// record. They render under "Non-Issues" instead — the same
+// tier-less treatment the adjacent bucket gets, in the section the
+// narrator's prompt already names.
 function indexBySeverity(
   findings: Finding[],
 ): Record<Severity, Finding[]> {
@@ -209,6 +228,7 @@ function indexBySeverity(
   };
   for (const f of findings || []) {
     if (!f) continue;
+    if (f.kind === "non-issue") continue;
     if (typeof f.path !== "string" || !Number.isInteger(f.line)) continue;
     const sev = (f.severity || "info") as Severity;
     if (!out[sev]) out[sev] = [];
@@ -569,6 +589,120 @@ export function appendAdjacentObservations(
   if (!summary || entries.length === 0) return summary || "";
   const out = summary.split("\n");
   placeAdjacentSection(out, entries, null);
+  return out.join("\n");
+}
+
+// --- the Non-Issues section (BOOP-360, ADR-RETRO-C-04) ---------------------
+
+// NonIssueEntry is one verified non-issue the reconciler renders under
+// the "Non-Issues" section. `path` is the file the entry verifies — the
+// anchor the kill filter's no-anchor exemption rides on (BOOP-360); it
+// is optional because a verified non-issue can verify a whole-file or
+// whole-run property with no single file to name.
+export type NonIssueEntry = { path?: string; title: string; body: string };
+
+// The heading the reconciler creates. The narrator's prompt names the
+// section "Non-Issues (explicitly verified)" and summary_format
+// collapses that heading into a details block, so the created heading
+// matches that exact text and the merge accepts either spelling.
+const NON_ISSUES_HEADING = "Non-Issues (explicitly verified)";
+const NON_ISSUES_HEADING_RE = /^##\s+Non-?[Ii]ssues\b/;
+
+// The one-line explainer under a created heading — same shape as the
+// adjacent section's, so the STE linter's caps treat the two alike.
+const NON_ISSUES_EXPLAINER =
+  "These checks were run during this review and passed. " +
+  "None of them needs a change.";
+
+// collectNonIssues projects the verified non-issues the summary must
+// render, in emit order. The projection is minimal on purpose: the
+// section carries the verified file and the verification statement, not
+// the tier machinery — a non-issue has no tier, which is the point of
+// the kind flag (BOOP-360).
+function collectNonIssues(findings: Finding[]): NonIssueEntry[] {
+  const out: NonIssueEntry[] = [];
+  for (const f of findings || []) {
+    if (!f || f.kind !== "non-issue") continue;
+    out.push({
+      ...(typeof f.path === "string" && f.path ? { path: f.path } : {}),
+      title: f.title || "",
+      body: f.body || "",
+    });
+  }
+  return out;
+}
+
+// nonIssueBullet renders one verified non-issue as the section's bullet:
+// the backticked verified file when the entry names one, then the first
+// line of the body (the verification statement), falling back to the
+// title and capped the way the adjacent bullet caps a body.
+function nonIssueBullet(entry: NonIssueEntry): string {
+  const body = (
+    ((entry.body || "").split("\n")[0] ?? "").trim() ||
+    (entry.title || "").trim()
+  ).slice(0, 300);
+  const loc = entry.path ? `\`${entry.path}\` — ` : "";
+  return `- ${loc}${body}`;
+}
+
+// placeNonIssuesSection renders the verified non-issues into `out`.
+// When the narrator already wrote a Non-Issues section (either spelling),
+// the bullets append at that section's end so the narrator's own bullets
+// keep their order; otherwise the section is created after the adjacent
+// bucket when one rendered, else after the last Findings table, else
+// before the first prose heading — the reading order the walk route
+// enforces. The narrator may also have described the same verification
+// in its own prose; the reconciler does not rewrite narrator prose (see
+// the module header), so the section can carry both wordings rather
+// than guess at a prose-level dedupe.
+function placeNonIssuesSection(out: string[], entries: NonIssueEntry[]): void {
+  const headingAt = out.findIndex((l) => NON_ISSUES_HEADING_RE.test(l ?? ""));
+  if (headingAt >= 0) {
+    let end = headingAt + 1;
+    while (end < out.length && !/^##\s/.test(out[end] ?? "")) end += 1;
+    out.splice(end, 0, "", ...entries.map(nonIssueBullet));
+    return;
+  }
+  const adjacentAt = out.findIndex((l) => l.trim() === `## ${ADJACENT_HEADING}`);
+  if (adjacentAt >= 0) {
+    let end = adjacentAt + 1;
+    while (end < out.length && !/^##\s/.test(out[end] ?? "")) end += 1;
+    out.splice(
+      end,
+      0,
+      "",
+      `## ${NON_ISSUES_HEADING}`,
+      "",
+      NON_ISSUES_EXPLAINER,
+      "",
+      ...entries.map(nonIssueBullet),
+    );
+    return;
+  }
+  const at =
+    afterLastFindingsTable(out) ?? fallbackInsertPoint(out) ?? out.length;
+  out.splice(
+    at,
+    0,
+    "",
+    `## ${NON_ISSUES_HEADING}`,
+    "",
+    NON_ISSUES_EXPLAINER,
+    "",
+    ...entries.map(nonIssueBullet),
+  );
+}
+
+// renderNonIssuesSection is the string-in/string-out seam the early-return
+// path shares with the walk: split, place, join — the same shape
+// appendAdjacentObservations gives the narrate stage's route.
+function renderNonIssuesSection(
+  summary: string,
+  entries: NonIssueEntry[],
+): string {
+  if (!summary) return summary || "";
+  const out = summary.split("\n");
+  placeNonIssuesSection(out, entries);
   return out.join("\n");
 }
 
@@ -1160,6 +1294,7 @@ export function reconcileSummary(
         rowsSynthesized: 0,
         rowsAdjacent: 0,
         adjacentRows: [],
+        nonIssuesRendered: 0,
         canonicalFolded: [],
       },
     };
@@ -1168,8 +1303,14 @@ export function reconcileSummary(
   const totalIndexed =
     index.blocking.length + index["follow-up"].length + index.optional.length + index.info.length;
   if (totalIndexed === 0) {
+    // No tiered findings — but the run may still have verified
+    // non-issues (BOOP-360): indexBySeverity excludes them on purpose,
+    // so an otherwise-empty run must not swallow the section. This is
+    // exactly the run shape whose verified non-issues must not vanish.
+    const nonIssues = collectNonIssues(findings);
     return {
-      summary,
+      summary:
+        nonIssues.length > 0 ? renderNonIssuesSection(summary, nonIssues) : summary,
       report: {
         rowsSeen: 0,
         rowsPatched: 0,
@@ -1180,6 +1321,7 @@ export function reconcileSummary(
         rowsSynthesized: 0,
         rowsAdjacent: 0,
         adjacentRows: [],
+        nonIssuesRendered: nonIssues.length,
         canonicalFolded: [],
       },
     };
@@ -1382,6 +1524,16 @@ export function reconcileSummary(
     placeAdjacentSection(out, adjacent, null);
   }
 
+  // Step 8: the Non-Issues section (BOOP-360, ADR-RETRO-C-04). Verified
+  // non-issues never enter the severity index, so no walk can table one
+  // and no fold can lose one; the section is where the author reads
+  // them. Rendered only when the run emitted one, merged into the
+  // narrator's own section when the narrator already wrote it.
+  const nonIssues = collectNonIssues(findings);
+  if (nonIssues.length > 0) {
+    placeNonIssuesSection(out, nonIssues);
+  }
+
   // Canonical findings the summary folded away — see computeCanonicalFolded.
   const canonicalFolded = computeCanonicalFolded(findings, ledger);
 
@@ -1397,6 +1549,7 @@ export function reconcileSummary(
       rowsSynthesized,
       rowsAdjacent: adjacent.length,
       adjacentRows,
+      nonIssuesRendered: nonIssues.length,
       canonicalFolded,
     },
   };

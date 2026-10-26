@@ -13,7 +13,10 @@
 //   1. Drop findings with no path AND no line (orphans).
 //      Cross-cutting findings (architecture, docs) are
 //      captured separately; the kill filter is for
-//      line-specific noise.
+//      line-specific noise. Exception (BOOP-360 /
+//      ADR-RETRO-C-04): a finding stamped `kind: "non-issue"`
+//      is a verified non-issue, not an orphan — it survives
+//      and renders in the summary's Non-Issues section.
 //   2. Drop findings whose body is shorter than 5 words.
 //      Almost always noise (the LLM produced a stub).
 //
@@ -39,6 +42,12 @@ export type KillFilterResult = {
   rejected: Finding[];
   rejectedCount: number;
   keptCount: number;
+  // BOOP-360: verified non-issues that survived the no-anchor
+  // exemption. Counted apart from `keptCount` so the ratio
+  // panels compute emitted/kept over findings only — a verified
+  // non-issue is not a kept finding, and counting it as one
+  // would flatter the suppression ratio.
+  nonIssueCount: number;
 };
 
 // --- BOOP-73: sibling test-gap consolidation signal ---------------------
@@ -116,13 +125,21 @@ const MIN_BODY_WORDS = 5;
 export function killFilter(findings: Finding[]): KillFilterResult {
   const accepted: Finding[] = [];
   const rejected: Finding[] = [];
+  let nonIssues = 0;
 
   for (const f of findings || []) {
     if (!f || !f.id) {
       // No id = not even worth logging; silently drop.
       continue;
     }
-    if (!f.path || !Number.isInteger(f.line)) {
+    // BOOP-360 / ADR-RETRO-C-04: the no-anchor rule gains exactly one
+    // exemption — a verified non-issue, whose anchor is the file it
+    // verifies (or nothing at all, when it verifies a whole-run
+    // property). It is never promoted to Findings, and the word-count
+    // rule below still applies to it: a stub body is noise whatever
+    // kind it claims.
+    const unanchored = !f.path || !Number.isInteger(f.line);
+    if (unanchored && f.kind !== "non-issue") {
       rejected.push(tagRejected(f, "no path:line", "kill_filter.no_anchor"));
       continue;
     }
@@ -133,13 +150,19 @@ export function killFilter(findings: Finding[]): KillFilterResult {
       );
       continue;
     }
+    if (f.kind === "non-issue") nonIssues += 1;
     accepted.push(f);
   }
 
   return {
     findings: accepted,
     rejected,
-    keptCount: accepted.length,
+    // keptCount is findings only (BOOP-360): `findings` carries the
+    // non-issues so the pipeline can route them, but the kept tally —
+    // the number the run log and the ratio panels read — excludes
+    // them. emitted == keptCount + nonIssueCount + rejectedCount.
+    keptCount: accepted.length - nonIssues,
+    nonIssueCount: nonIssues,
     rejectedCount: rejected.length,
   };
 }

@@ -16,6 +16,7 @@ import {
   buildExpertPrompt,
   makeCustomExpert,
   selectSkills,
+  parseExpertResponse,
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
@@ -1340,6 +1341,45 @@ test("runExperts parses expert output wrapped in prose + a ```json fence (boop-2
     assert.doesNotMatch(f.id, /unparsed/);
     assert.doesNotMatch(f.title, /unparsed/);
   }
+});
+
+test("runExperts carries the expert's kind flag, and only the non-issue vocabulary (BOOP-360)", () => {
+  // ADR-RETRO-C-04: a verified non-issue rides `kind: "non-issue"`
+  // through the whole pipeline — the kill filter's no-anchor exemption
+  // keys on it, so the parser dropping the field would silently re-kill
+  // the finding this flag exists to save. An expert's invented kind
+  // (anything but the one string) must not mint routing behavior.
+  const response =
+    "```json\n" +
+    "{\n" +
+    '  "findings": [\n' +
+    "    {\n" +
+    '      "id": "N-1",\n' +
+    '      "severity": "info",\n' +
+    '      "title": "Load output byte-identical to develop",\n' +
+    '      "body": "The k6 run finished byte-identical to develop, so nothing is filed here.",\n' +
+    '      "kind": "non-issue"\n' +
+    "    },\n" +
+    "    {\n" +
+    '      "id": "F-1",\n' +
+    '      "severity": "follow-up",\n' +
+    '      "title": "Invented kind does not ride along",\n' +
+    '      "body": "The expert invented a kind the runner does not know.",\n' +
+    '      "kind": "critical-issue"\n' +
+    "    }\n" +
+    "  ]\n" +
+    "}\n" +
+    "```";
+  const parsed = parseExpertResponse(
+    response,
+    "silent-fallbacks",
+    { verification: false, fixInstruction: false },
+  );
+  assert.equal(parsed.findings.length, 2);
+  assert.equal(parsed.findings[0].id, "N-1");
+  assert.equal(parsed.findings[0].kind, "non-issue");
+  assert.equal(parsed.findings[1].id, "F-1");
+  assert.equal(parsed.findings[1].kind, undefined, "an invented kind is dropped");
 });
 
 // --- buildNarratorFailureReview (boop-214-v2-6 safety net) --------------
