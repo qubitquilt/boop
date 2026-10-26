@@ -41,6 +41,20 @@ import (
 // review path falls back to the old constant.
 const boop395Namespace = "boop-target"
 
+// jobEnv returns the value of one env var on the Job's first
+// container, failing the test when the var is absent — every
+// DashboardURL consumer pins the derived value this way (F3).
+func jobEnv(t *testing.T, job *batchv1.Job, name string) string {
+	t.Helper()
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == name {
+			return env.Value
+		}
+	}
+	t.Fatalf("job %s has no %s env var", job.Name, name)
+	return ""
+}
+
 // newBOOP395Handler wires a Handler against a fresh store + fake
 // kube with the configured target namespace and the fields both
 // OnboardTenantRepo and submitJob need. Seeded objects land in
@@ -105,6 +119,11 @@ func TestOnboardTenantRepo_TargetNamespace(t *testing.T) {
 		if o.got != boop395Namespace {
 			t.Errorf("%s namespace = %q, want %q", o.kind, o.got, boop395Namespace)
 		}
+	}
+	// F1/F3: the init Job's telemetry URL is derived from the
+	// configured namespace, not a hardcoded Service DNS.
+	if got := jobEnv(t, job, "BOOP_DASHBOARD_URL"); got != "http://boop-receiver."+boop395Namespace+".svc.cluster.local:8080" {
+		t.Errorf("init job BOOP_DASHBOARD_URL = %q, want the %s Service URL", got, boop395Namespace)
 	}
 
 	// ...and nothing landed in the old hardcoded namespace.
@@ -275,14 +294,8 @@ func TestSubmitJob_CreatesReviewJobInTargetNamespace(t *testing.T) {
 
 	// F1: the runner's telemetry URL is derived from the
 	// configured namespace, not a hardcoded Service DNS.
-	var dashboardURL string
-	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == "BOOP_DASHBOARD_URL" {
-			dashboardURL = env.Value
-		}
-	}
-	if want := "http://boop-receiver." + boop395Namespace + ".svc.cluster.local:8080"; dashboardURL != want {
-		t.Errorf("BOOP_DASHBOARD_URL = %q, want %q", dashboardURL, want)
+	if got := jobEnv(t, job, "BOOP_DASHBOARD_URL"); got != "http://boop-receiver."+boop395Namespace+".svc.cluster.local:8080" {
+		t.Errorf("BOOP_DASHBOARD_URL = %q, want the %s Service URL", got, boop395Namespace)
 	}
 
 	// The Lease stays held by this Job on the success path — the
@@ -375,5 +388,83 @@ func TestReconcileJobsOnce_ReleasesOnboardingLeaseInTargetNamespace(t *testing.T
 	}
 	if got.Spec.HolderIdentity != nil {
 		t.Errorf("holder = %v, want nil (Lease released in %s)", got.Spec.HolderIdentity, boop395Namespace)
+	}
+}
+
+// F3: the rerun path hands the runner a dashboard URL derived from
+// the configured namespace, and lands the rerun Job there — the
+// fake clientset enforces the same object-stamp/request agreement
+// the API server does, so the buildJob call site's namespace
+// argument is exercised for real.
+func TestCreateRerunJob_DashboardURLInTargetNamespace(t *testing.T) {
+	ctx := context.Background()
+	// The rerun path resolves JOB_IMAGE from the boop-config
+	// ConfigMap in the target namespace (same wiring the dev-tools
+	// rerun harness seeds), so seed it at boop-target.
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-config",
+			Namespace: boop395Namespace,
+		},
+		Data: map[string]string{
+			"JOB_IMAGE": "ghcr.io/qubitquilt/boop-runner@sha256:test",
+		},
+	}
+	h, kube, _ := newBOOP395Handler(t, cm)
+	prior := seedTestRun(t, h, store.StatusFailed)
+
+	newID, err := h.CreateRerunJob(ctx, prior, "boop395 url check", RerunTarget{})
+	if err != nil {
+		t.Fatalf("CreateRerunJob: %v", err)
+	}
+	job, err := kube.BatchV1().Jobs(boop395Namespace).Get(ctx, newID, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("rerun job in %s: %v", boop395Namespace, err)
+	}
+	if job.Namespace != boop395Namespace {
+		t.Errorf("rerun job namespace = %q, want %q", job.Namespace, boop395Namespace)
+	}
+	if got := jobEnv(t, job, "BOOP_DASHBOARD_URL"); got != "http://boop-receiver."+boop395Namespace+".svc.cluster.local:8080" {
+		t.Errorf("rerun job BOOP_DASHBOARD_URL = %q, want the %s Service URL", got, boop395Namespace)
+	}
+	if _, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, newID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("rerun job in dev-tools: err = %v, want NotFound", err)
+	}
+}
+
+// F3: the retrospective path builds its vars through
+// retroTemplateVars (the receiverServiceURL consumer) and submits
+// at the configured namespace; the Job carries the derived URL.
+func TestSubmitRetrospectiveJob_DashboardURLInTargetNamespace(t *testing.T) {
+	ctx := context.Background()
+	h, kube, _ := newBOOP395Handler(t)
+
+	if err := h.submitRetrospectiveJob(ctx, h.retroTemplateVars(), boop345Candidate(), "seed-1"); err != nil {
+		t.Fatalf("submitRetrospectiveJob: %v", err)
+	}
+	retros, err := kube.BatchV1().Jobs(boop395Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "app=boop-retrospective",
+	})
+	if err != nil {
+		t.Fatalf("list retro jobs in %s: %v", boop395Namespace, err)
+	}
+	if len(retros.Items) != 1 {
+		t.Fatalf("retro jobs in %s = %d, want 1", boop395Namespace, len(retros.Items))
+	}
+	retro := retros.Items[0]
+	if retro.Namespace != boop395Namespace {
+		t.Errorf("retro job namespace = %q, want %q", retro.Namespace, boop395Namespace)
+	}
+	if got := jobEnv(t, &retro, "BOOP_DASHBOARD_URL"); got != "http://boop-receiver."+boop395Namespace+".svc.cluster.local:8080" {
+		t.Errorf("retro job BOOP_DASHBOARD_URL = %q, want the %s Service URL", got, boop395Namespace)
+	}
+	stale, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{
+		LabelSelector: "app=boop-retrospective",
+	})
+	if err != nil {
+		t.Fatalf("list retro jobs in dev-tools: %v", err)
+	}
+	if len(stale.Items) != 0 {
+		t.Errorf("retro jobs in dev-tools = %d, want 0", len(stale.Items))
 	}
 }
