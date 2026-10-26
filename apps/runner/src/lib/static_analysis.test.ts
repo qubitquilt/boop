@@ -111,15 +111,27 @@ describe("static_analysis", () => {
       ({ findings: seed ?? [] }) as never;
 
     it("returns ran=false when repoDir is empty", async () => {
-      // Changed files ARE present and BOTH repoDir sources are
-      // stripped, so the repoDir guard is the only possible exit —
-      // this test cannot stay green if the guard is deleted.
+      // Changed files ARE present, BOTH repoDir sources are stripped,
+      // and the execFile mock is a working one (detection would
+      // succeed and the tsc run would produce a finding). If the
+      // repoDir guard were deleted, the pass would run against an
+      // empty cwd and return ran:true with a finding — this test
+      // would fail. The guard is load-bearing here.
+      const tscOutput = "src/foo.ts(1,1): error TS2322: Type 'string' is not assignable to type 'number'.";
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return { exitCode: 1, stdout: tscOutput, stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
       const ctx = makeCtx({ repoDir: "", scope: { changedFiles: ["src/foo.ts"] } });
-      const deps = makeDeps(undefined, { paths: {} });
+      const deps = makeDeps(execFile, { paths: {} });
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, false);
-      assert.equal(result.findings, 0);
+      assert.equal(result.emitted, 0);
+      assert.deepEqual(state.findings, []);
     });
 
     it("returns ran=false when no changed files", async () => {
@@ -128,7 +140,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, false);
-      assert.equal(result.findings, 0);
+      assert.equal(result.emitted, 0);
     });
 
     it("returns ran=false when execFile is not a function", async () => {
@@ -137,7 +149,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, false);
-      assert.equal(result.findings, 0);
+      assert.equal(result.emitted, 0);
     });
 
     it("returns ran=false when no toolchain is detected", async () => {
@@ -177,7 +189,7 @@ describe("static_analysis", () => {
       // Append, not replace: the upstream finding must survive.
       assert.equal(state.findings.length, 2);
       assert.equal((state.findings[0] as { id: string }).id, "expert-1");
-      assert.equal(result.findings, 1);
+      assert.equal(result.emitted, 1);
       const finding = state.findings[1] as {
         id: string; expert: string; severity: string; title: string; path: string; line: number;
       };
@@ -208,7 +220,7 @@ describe("static_analysis", () => {
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
       assert.equal(result.exits.tsc, 1);
-      assert.equal(result.findings, 1);
+      assert.equal(result.emitted, 1);
       const finding = state.findings[0] as { path: string; line: number; severity: string };
       assert.equal(finding.path, "src/foo.ts");
       assert.equal(finding.line, 4);
@@ -228,7 +240,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps2, state);
       assert.equal(result.ran, false);
-      assert.equal(result.findings, 0);
+      assert.equal(result.emitted, 0);
     });
 
     it("budget cap: caps findings at MAX_FINDINGS (200)", async () => {
@@ -253,7 +265,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
-      assert.equal(result.findings, 200);
+      assert.equal(result.emitted, 200);
       assert.equal(state.findings.length, 200);
     });
 
@@ -278,7 +290,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
-      assert.equal(result.findings, 1);
+      assert.equal(result.emitted, 1);
       const finding = state.findings[0] as { path: string; line: number };
       // The compact fixture reports an absolute path; findings carry
       // the repo-relative form the diff anchors use.
@@ -312,7 +324,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
-      assert.equal(result.findings, 1);
+      assert.equal(result.emitted, 1);
       const finding = state.findings[0] as { path: string; line: number };
       assert.equal(finding.path, "src/baz.ts");
       assert.equal(finding.line, 12);
@@ -336,7 +348,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
-      assert.equal(result.findings, 1);
+      assert.equal(result.emitted, 1);
     });
 
     it("parses the current oxlint 1.89 wrapper shape (diagnostics + label spans)", async () => {
@@ -377,7 +389,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
-      assert.equal(result.findings, 1);
+      assert.equal(result.emitted, 1);
       const finding = state.findings[0] as {
         path: string; line: number; severity: string; title: string;
       };
@@ -428,7 +440,7 @@ describe("static_analysis", () => {
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
       assert.equal(sawTscWithFile, true);
-      assert.equal(result.findings, 1);
+      assert.equal(result.emitted, 1);
     });
 
     it("a tool that crashes mid-run drops its slot without failing the pass", async () => {
@@ -446,7 +458,7 @@ describe("static_analysis", () => {
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
-      assert.equal(result.findings, 0);
+      assert.equal(result.emitted, 0);
       assert.deepEqual(state.findings, []);
     });
 
@@ -479,16 +491,20 @@ describe("static_analysis", () => {
         return { exitCode: 127 };
       };
 
+      // src/e.ts leads the changed list, so the failing eslint chunk
+      // is the FIRST chunk and the later chunks are clean — under
+      // last-write-wins the exits map would report eslint as 0, and
+      // only worst-exit-wins keeps the 1 this test asserts.
       const files = [
-        ...Array.from({ length: 250 }, (_, i) => `src/t${i}.ts`),
         "src/e.ts",
+        ...Array.from({ length: 250 }, (_, i) => `src/t${i}.ts`),
       ];
       const ctx = makeCtx({ scope: { changedFiles: files } });
       const deps = makeDeps(execFile as never);
       const state = makeState();
       const result = await runStaticAnalysis(ctx, deps, state);
       assert.equal(result.ran, true);
-      assert.equal(result.findings, 200);
+      assert.equal(result.emitted, 200);
       assert.equal(result.exits.tsc, 1);
       assert.equal(result.exits.eslint, 1);
       const findings = state.findings as Array<{ path: string }>;
@@ -498,10 +514,12 @@ describe("static_analysis", () => {
     });
 
     it("project-aware tsc: one -p run per nearest tsconfig, findings scoped to the diff", async () => {
-      // packages/a has a tsconfig; packages/b has none, so its file
-      // falls back to the bare file-args form. The project run's
-      // output also carries a pre-existing error on an unchanged
-      // file, which the changed-set filter must drop.
+      // packages/a has a tsconfig and BOTH x.ts and y.ts live in its
+      // src/ — the second file must inherit the first file's walk and
+      // land in the same project run, not in a memoized null. packages/b
+      // has no tsconfig, so its file falls back to the bare file-args
+      // form. The project run's output also carries a pre-existing
+      // error on an unchanged file, which the changed-set filter drops.
       const fs = {
         readFile: async (p: string) => {
           if (p === "/work/repo/packages/a/tsconfig.json") return "{}";
@@ -510,6 +528,7 @@ describe("static_analysis", () => {
       };
       const projectOutput = [
         "src/x.ts(2,1): error TS2322: Type 'string' is not assignable to type 'number'.",
+        "src/y.ts(5,1): error TS2339: Property 'q' does not exist on type 'Registry'.",
         "src/other.ts(9,1): error TS2345: pre-existing error on an unchanged file",
       ].join("\n");
       const tscCalls: Array<{ args: string[]; cwd?: string }> = [];
@@ -524,7 +543,9 @@ describe("static_analysis", () => {
       };
 
       const ctx = makeCtx({
-        scope: { changedFiles: ["packages/a/src/x.ts", "packages/b/src/y.ts"] },
+        scope: {
+          changedFiles: ["packages/a/src/x.ts", "packages/a/src/y.ts", "packages/b/src/y.ts"],
+        },
       });
       const deps = makeDeps(execFile as never, { fs });
       const state = makeState();
@@ -541,15 +562,22 @@ describe("static_analysis", () => {
       assert.equal(projectCall.cwd, "/work/repo/packages/a");
       assert.deepEqual(projectCall.args.slice(0, 5), ["tsc", "--noEmit", "--pretty", "false", "-p"]);
       assert.equal(fallbackCall.cwd, "/work/repo");
+      // The same-directory file must be in the PROJECT run's group —
+      // if it leaks to the file-args fallback, the memo cached a raw
+      // probe result instead of the resolved nearest config.
       assert.ok(fallbackCall.args.includes("packages/b/src/y.ts"));
+      assert.ok(!fallbackCall.args.includes("packages/a/src/y.ts"));
 
-      assert.equal(result.findings, 1);
-      const finding = state.findings[0] as { path: string; line: number; severity: string };
+      assert.equal(result.emitted, 2);
+      const findings = state.findings as Array<{ path: string; line: number; severity: string }>;
       // The project run reports paths relative to its config dir;
       // findings carry the repo-relative path the diff anchors use.
-      assert.equal(finding.path, "packages/a/src/x.ts");
-      assert.equal(finding.line, 2);
-      assert.equal(finding.severity, "blocking");
+      assert.equal(findings[0].path, "packages/a/src/x.ts");
+      assert.equal(findings[0].line, 2);
+      assert.equal(findings[0].severity, "blocking");
+      assert.equal(findings[1].path, "packages/a/src/y.ts");
+      // The pre-existing error on the unchanged file was dropped.
+      assert.ok(!findings.some((f) => f.path === "packages/a/src/other.ts"));
     });
 
     it("no tsconfig anywhere: tsc keeps the bare file-args form", async () => {

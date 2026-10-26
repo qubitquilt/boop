@@ -1096,11 +1096,10 @@ feature flag, skipped with one log line when the flag is off.
                                                      ← status: clone
 4.  sniff — checkpoint → select → repo-context → ci-artifact →
     pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-    risk-areas → classify → dispatch → gather → kill-filter →
-    prior-findings → relevance-provenance → meta-review → adversary →
-    gather → obligations → static-analysis → kill-filter →
-    prior-findings → relevance-provenance → meta-review → adversary →
-    narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
+    risk-areas → classify → dispatch → gather → obligations →
+    static-analysis → kill-filter → prior-findings →
+    relevance-provenance → meta-review → adversary → narrate →
+    ste-lint-mechanical → ste-lint-polisher → reflection →
     mined-rules-miner → record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
@@ -1818,9 +1817,12 @@ seam is `promisify(child_process.execFile)`, which resolves
 `{stdout, stderr}` on exit 0 and **rejects with the streams** on any
 other exit. A linter's contract is inverted — it exits non-zero when
 it finds problems — so the pass treats a rejection carrying a numeric
-exit code as the findings payload, not a crash. Only a rejection
-without one (ENOENT, a timeout kill) drops the tool's slot, along
-with its partial output.
+exit code as the findings payload, not a crash. A rejection without a
+numeric code (ENOENT, a spawn failure, a timeout kill) records exit 1
+in the exits map but its partial output is discarded — a killed run
+can never parse into findings. When a tool exits non-zero and nothing
+parses out of its output, the pass logs that gap instead of leaving a
+silent zero.
 
 The stage's gate always passes — the no-op decision lives inside the
 run function, so a repo without a toolchain still records the stage in

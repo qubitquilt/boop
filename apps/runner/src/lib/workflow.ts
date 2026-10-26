@@ -5312,10 +5312,11 @@ async function staticAnalysisSubStage(
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  // runStaticAnalysis handles its own state.findings mutation, its
-  // own run-log lines, and the silent no-op when no toolchain is
-  // present — no second "pass complete" line here.
-  await runStaticAnalysis(ctx, deps, state);
+  // The report is the stage's completion record: logged here, once,
+  // from the value the pass returned. A ran:false report completes
+  // the stage honestly — the silent no-op is not an error.
+  const report = await runStaticAnalysis(ctx, deps, state);
+  deps.log("static-analysis", "pass complete", { ...report });
 }
 
 // --- ste-lint-polisher sub-stage ----------------------------------------

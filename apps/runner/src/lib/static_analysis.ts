@@ -22,8 +22,13 @@
 // ignore tsconfig.json entirely, which turns path aliases into
 // false TS2307 blocking findings and drops the repo's own strict
 // flags. Each changed file is mapped to its nearest tsconfig.json
-// and one project check runs per distinct config (capped), with
-// the bare file-args form as the fallback.
+// and one project check runs per distinct config — at most three,
+// prioritized by changed-file count; groups beyond the cap are
+// DROPPED from tsc coverage (logged), not folded into the
+// file-args form, whose false findings would land on exactly the
+// changed files. The file-args form survives only for files no
+// tsconfig claims (also logged): a repo without a tsconfig has no
+// path aliases to mis-resolve.
 //
 // This is a mechanical sub-stage per ADR-RETRO-C-02. It is NOT
 // an LLM lens and requires no skill_index.gen.ts or
@@ -37,7 +42,8 @@ import type { Ctx, Deps, Finding, State } from "../types.ts";
 /** Maximum lines of output per tool before truncation. */
 const OUTPUT_LINE_CAP = 500;
 
-/** Maximum time (ms) for a single lint invocation. */
+/** Maximum time (ms) for a file-args invocation — the tsc fallback
+ *  run and the lint tools' chunked invocations. */
 const TOOL_TIMEOUT_MS = 30_000;
 
 /** Maximum time (ms) for one project tsc run. A project check is
@@ -88,10 +94,17 @@ async function runExec(
     };
   } catch (e) {
     const err = e as { code?: unknown; stdout?: unknown; stderr?: unknown };
+    if (typeof err?.code !== "number") {
+      // Not an exit: ENOENT, a spawn failure, a timeout kill. The
+      // streams such an error carries are the partial output of a
+      // process that never finished — not a result. They are
+      // dropped, so a killed run can never parse into findings.
+      return { exitCode: 1, stdout: "", stderr: "" };
+    }
     return {
-      exitCode: typeof err?.code === "number" ? err.code : 1,
-      stdout: String(err?.stdout ?? ""),
-      stderr: String(err?.stderr ?? ""),
+      exitCode: err.code,
+      stdout: String(err.stdout ?? ""),
+      stderr: String(err.stderr ?? ""),
     };
   }
 }
@@ -118,29 +131,40 @@ async function groupByTsconfig(
   files: readonly string[],
   fs: Deps["fs"],
 ): Promise<TsconfigGroup[]> {
+  // The memo maps a directory to the RESOLVED nearest config at or
+  // above it — never to a raw probe result. A directory that merely
+  // lacks its own tsconfig.json must not be remembered as
+  // "config-less": its answer is whatever the walk finds above it,
+  // and a sibling file starting from that same directory has to
+  // inherit that walk, not a cached null.
   const memo = new Map<string, string | null>();
   const withinRepo = (dir: string): boolean =>
     dir === repoDir || dir.startsWith(`${repoDir}/`);
   const configFor = async (file: string): Promise<string | null> => {
-    let dir = dirname(join(repoDir, file));
+    const startDir = dirname(join(repoDir, file));
+    const cached = memo.get(startDir);
+    if (cached !== undefined) return cached;
+
+    const visited: string[] = [];
+    let found: string | null = null;
+    let dir = startDir;
     const repoParent = dirname(repoDir);
     while (withinRepo(dir) && dir !== repoParent) {
-      const cached = memo.get(dir);
-      if (cached !== undefined) return cached;
-      let found: string | null = null;
+      visited.push(dir);
       try {
         await fs.readFile(join(dir, "tsconfig.json"));
         found = dir;
+        break;
       } catch {
-        found = null;
+        const parent = dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
       }
-      memo.set(dir, found);
-      if (found) return found;
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
     }
-    return null;
+    // Every directory on the walk shares the same nearest config —
+    // the one the walk ended on — so they all memoize to it.
+    for (const d of visited) memo.set(d, found);
+    return found;
   };
 
   const groups = new Map<string | null, string[]>();
@@ -154,19 +178,6 @@ async function groupByTsconfig(
     configDir,
     files: groupFiles,
   }));
-}
-
-/**
- * repoRelative normalizes a tool-reported path to repo-relative form
- * so it can be checked against the changed set. tsc's project runs
- * report paths relative to their own config directory; the lint
- * tools report what they were handed (repo-relative). Anything the
- * tools report outside the repo cannot be a finding on the diff.
- */
-function repoRelative(baseDir: string, repoDir: string, reported: string): string {
-  const clean = reported.startsWith("./") ? reported.slice(2) : reported;
-  const abs = isAbsolute(clean) ? clean : join(baseDir, clean);
-  return relative(repoDir, abs);
 }
 
 // --- tool detection ----------------------------------------------------
@@ -220,8 +231,9 @@ export type StaticAnalysisReport = {
   ran: boolean;
   /** Per-tool exit codes. Absent means the tool did not run. */
   exits: Partial<Record<"tsc" | "eslint" | "oxlint", number>>;
-  /** Total findings emitted. */
-  findings: number;
+  /** How many findings the pass emitted into state.findings — a
+   *  count, named apart from the state's findings LIST. */
+  emitted: number;
 };
 
 type RawToolOutput = {
@@ -243,21 +255,26 @@ type RawToolOutput = {
 const TSC_LINE_RE =
   /^(.+?)\((\d+)(?:,(\d+))?\):\s+(error|warning)\s+TS(\d+):\s+(.+)$/gm;
 
-function parseTsc(stdout: string): Finding[] {
+function parseTsc(stdout: string, rebase?: (p: string) => string): Finding[] {
   const findings: Finding[] = [];
   let m: RegExpExecArray | null;
   TSC_LINE_RE.lastIndex = 0;
   while ((m = TSC_LINE_RE.exec(stdout)) !== null) {
-    const [, path, lineStr, , severity, code, body] = m;
+    const [, rawPath, lineStr, , severity, code, body] = m;
     const line = parseInt(lineStr ?? "", 10);
     // A group the match cannot have filled (noUncheckedIndexedAccess
     // types every capture as `string | undefined`) is skipped: a
     // malformed line is not a finding.
-    if (!path || !severity || !code || !body || !Number.isInteger(line) || line <= 0) {
+    if (!rawPath || !severity || !code || !body || !Number.isInteger(line) || line <= 0) {
       continue;
     }
+    // The id and the path are both built from the FINAL repo-relative
+    // location: the kill filter, the evidence pack, and the verdict
+    // map key on the id, and a config-relative path in the id would
+    // collide across two packages reporting the same src/x.ts.
+    const path = rebase ? rebase(rawPath) : rawPath;
     findings.push({
-      id: `static-tsc-${path}:${line}`,
+      id: `static-tsc-${path}:${line}:${code}`,
       expert: "static-analysis",
       severity: severity === "error" ? "blocking" : "optional",
       title: `TypeScript ${code}: ${body.trim()}`,
@@ -277,14 +294,15 @@ function parseTsc(stdout: string): Finding[] {
 const ESLINT_COMPACT_RE =
   /^(.+?): line (\d+), col (\d+), (Error|Warning) - (.+?)(?: \(([\w@/-]+)\))?$/gm;
 
-function parseEslint(stdout: string): Finding[] {
+function parseEslint(stdout: string, rebase?: (p: string) => string): Finding[] {
   const findings: Finding[] = [];
   let m: RegExpExecArray | null;
   ESLINT_COMPACT_RE.lastIndex = 0;
   while ((m = ESLINT_COMPACT_RE.exec(stdout)) !== null) {
-    const [, path, lineStr, colStr, severity, message, rule] = m;
+    const [, rawPath, lineStr, colStr, severity, message, rule] = m;
     const line = parseInt(lineStr ?? "", 10);
-    if (!path || !severity || !message || !Number.isInteger(line) || line <= 0) continue;
+    if (!rawPath || !severity || !message || !Number.isInteger(line) || line <= 0) continue;
+    const path = rebase ? rebase(rawPath) : rawPath;
     findings.push({
       id: `static-eslint-${path}:${line}:${rule ?? "unknown"}`,
       expert: "static-analysis",
@@ -336,14 +354,14 @@ function oxlintRuleName(issue: OxlintDiagnostic): string | undefined {
   return undefined;
 }
 
-function parseOxlint(stdout: string): Finding[] {
+function parseOxlint(stdout: string, rebase?: (p: string) => string): Finding[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
   } catch {
     // Not JSON — fall back to the eslint compact parser, which
     // oxlint's eslint-style text output resembles.
-    return parseEslint(stdout);
+    return parseEslint(stdout, rebase);
   }
   const diagnostics: OxlintDiagnostic[] = Array.isArray(parsed)
     ? (parsed as OxlintDiagnostic[])
@@ -365,13 +383,14 @@ function parseOxlint(stdout: string): Finding[] {
     if (typeof line !== "number" || !Number.isInteger(line) || line <= 0) continue;
     const column = typeof issue.column === "number" ? issue.column : span?.column;
     const rule = oxlintRuleName(issue);
+    const finalPath = rebase ? rebase(path) : path;
     findings.push({
-      id: `static-oxlint-${path}:${line}:${rule ?? "unknown"}`,
+      id: `static-oxlint-${finalPath}:${line}:${rule ?? "unknown"}`,
       expert: "static-analysis",
       severity: issue.severity === "error" ? "blocking" : "optional",
       title: `oxlint${rule ? ` (${rule})` : ""}: ${(issue.message ?? "").trim()}`,
-      body: `\`oxlint\` reported at \`${path}:${line}:${typeof column === "number" ? column : "?"}\`:\n${(issue.message ?? "").trim()}${rule ? `\nRule: \`${rule}\`` : ""}`,
-      path,
+      body: `\`oxlint\` reported at \`${finalPath}:${line}:${typeof column === "number" ? column : "?"}\`:\n${(issue.message ?? "").trim()}${rule ? `\nRule: \`${rule}\`` : ""}`,
+      path: finalPath,
       line,
     });
   }
@@ -397,7 +416,7 @@ export async function runStaticAnalysis(
 ): Promise<StaticAnalysisReport> {
   const repoDir = ctx.repoDir || deps.paths?.repoDir || "";
   if (!repoDir) {
-    return { ran: false, exits: {}, findings: 0 };
+    return { ran: false, exits: {}, emitted: 0 };
   }
 
   // Use the resolved scope's changed files (BOOP-358), or fall back
@@ -406,18 +425,18 @@ export async function runStaticAnalysis(
   const changedFiles: readonly string[] =
     ctx.scope?.changedFiles ?? ctx.changedPaths ?? [];
   if (changedFiles.length === 0) {
-    return { ran: false, exits: {}, findings: 0 };
+    return { ran: false, exits: {}, emitted: 0 };
   }
 
   const execFile = deps.execFile;
   if (typeof execFile !== "function") {
-    return { ran: false, exits: {}, findings: 0 };
+    return { ran: false, exits: {}, emitted: 0 };
   }
 
   const presence = await detectToolchain(repoDir, execFile);
   if (!presence.tsc && !presence.eslint && !presence.oxlint) {
     deps.log?.("static-analysis", "no toolchain detected; skipping");
-    return { ran: false, exits: {}, findings: 0 };
+    return { ran: false, exits: {}, emitted: 0 };
   }
 
   deps.log?.("static-analysis", "toolchain present", {
@@ -454,16 +473,31 @@ export async function runStaticAnalysis(
     }
     // Spend the project-run budget where the changed files
     // concentrate: the configs covering the most files get the
-    // project checks, everything else folds into one file-args run
-    // so no file silently loses its tsc coverage.
+    // project checks. Groups beyond the cap are DROPPED, not folded
+    // into the file-args form — that form ignores tsconfig.json, and
+    // its false TS2307s would land on exactly the changed files the
+    // changed-set filter keeps. The dropped coverage is logged.
     const withConfig = groups
       .filter((g) => g.configDir !== null)
       .sort((a, b) => b.files.length - a.files.length);
     const projectRuns = withConfig.slice(0, MAX_TSC_PROJECTS);
-    const fallbackFiles = [
-      ...withConfig.slice(MAX_TSC_PROJECTS),
-      ...groups.filter((g) => g.configDir === null),
-    ].flatMap((g) => g.files);
+    const droppedConfigs = withConfig.slice(MAX_TSC_PROJECTS);
+    if (droppedConfigs.length > 0) {
+      deps.log?.("static-analysis", "tsconfig project cap reached; dropping tsc coverage for some files", {
+        configs: droppedConfigs.length,
+        files: droppedConfigs.reduce((n, g) => n + g.files.length, 0),
+      });
+    }
+    // Files no tsconfig claims (or a degraded fs seam) fall back to
+    // the bare file-args form — the only honest tsc available there,
+    // since a repo without a tsconfig has no path aliases to
+    // mis-resolve. Logged, so the degraded shape is visible.
+    const fallbackFiles = groups.find((g) => g.configDir === null)?.files ?? [];
+    if (fallbackFiles.length > 0) {
+      deps.log?.("static-analysis", "no tsconfig above some changed files; using the file-args tsc form", {
+        files: fallbackFiles.length,
+      });
+    }
 
     for (const g of projectRuns) {
       const configDir = g.configDir as string;
@@ -540,28 +574,39 @@ export async function runStaticAnalysis(
     if (prev === undefined || out.exitCode > prev) {
       exits[out.tool] = out.exitCode;
     }
+    // Tool-reported paths are re-based to repo-relative here, once:
+    // a project tsc run reports relative to its own config
+    // directory, the lint tools report what they were handed, and
+    // the findings' ids and paths must both carry the repo-relative
+    // form the diff anchors use.
+    const rebase = (reported: string): string => {
+      const clean = reported.startsWith("./") ? reported.slice(2) : reported;
+      const abs = isAbsolute(clean) ? clean : join(out.baseDir ?? repoDir, clean);
+      return relative(repoDir, abs);
+    };
     const parsed =
       out.tool === "tsc"
-        ? parseTsc(out.stdout)
+        ? parseTsc(out.stdout, rebase)
         : out.tool === "eslint"
-          ? parseEslint(out.stdout)
-          : parseOxlint(out.stdout);
-    // Scope discipline + path normalization. A project tsc run
-    // reports paths relative to its own config directory; findings
-    // must carry the repo-relative path the diff anchors use. And a
-    // finding on a path outside the changed set is not a finding on
-    // this diff — a project run reports the whole project's state,
-    // and pre-existing errors elsewhere are noise the kill filter
-    // and validator should not have to chew.
+          ? parseEslint(out.stdout, rebase)
+          : parseOxlint(out.stdout, rebase);
+    // Scope discipline: a finding on a path outside the changed set
+    // is not a finding on this diff — a project tsc run reports the
+    // whole project's state, and pre-existing errors elsewhere are
+    // noise the kill filter and validator should not have to chew.
     perRun.push(
-      parsed
-        .map((f) =>
-          f.path
-            ? { ...f, path: repoRelative(out.baseDir ?? repoDir, repoDir, f.path) }
-            : f,
-        )
-        .filter((f) => f.path !== undefined && changedSet.has(f.path)),
+      parsed.filter((f) => f.path !== undefined && changedSet.has(f.path)),
     );
+    if (out.exitCode !== 0 && parsed.length === 0 && out.stdout.trim() !== "") {
+      // The tool claimed problems but nothing parsed out of its
+      // output — a format this pass does not recognize. A silent
+      // zero here would be indistinguishable from a clean run.
+      deps.log?.(
+        "static-analysis",
+        "tool exited non-zero but no findings parsed from its output",
+        { tool: out.tool, exitCode: out.exitCode, bytes: out.stdout.length },
+      );
+    }
   }
 
   // Budget cap: at most MAX_FINDINGS findings join state.findings.
@@ -579,13 +624,9 @@ export async function runStaticAnalysis(
 
   state.findings = [...(state.findings ?? []), ...capped];
 
-  deps.log?.("static-analysis", "pass complete", {
-    ran: true,
-    exits,
-    findings: capped.length,
-  });
-
-  return { ran: true, exits, findings: capped.length };
+  // The completion line is the sub-stage's to log, from the report
+  // this function returns — one record, not two.
+  return { ran: true, exits, emitted: capped.length };
 }
 
 /**
