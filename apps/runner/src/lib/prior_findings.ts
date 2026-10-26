@@ -396,11 +396,19 @@ export async function readPriorFindingsFromMetaDir(
 // corrupt newest ledger left the script on the unreadable run while
 // the reader fell back to an older one.
 //
-// Returns "" when no candidate has a readable ledger, or when prDir
-// is absent (a caller with no meta dir has no ledger to check; the
-// caller falls back to its no-index behavior). An empty but readable
-// ledger counts: the empty `posted` array is that run's real triage,
-// the same rule the reader applies.
+// Return contract (BOOP-381 review O5, PR #722):
+//   - prDir present and the fs can read: the newest candidate whose
+//     findings ledger reads, or "" when none does. An empty but
+//     readable ledger counts — the empty `posted` array is that
+//     run's real triage, the same rule the reader applies.
+//   - prDir absent, or an fs without readFile: NO ledger is
+//     consultable, so the readability filter cannot run and the
+//     NEWEST candidate's SHA is returned UNCHECKED ("" only when
+//     there are no candidates). The current caller passes rows only
+//     when it has a meta dir, so this branch carries no candidates
+//     for it today; a future caller without a meta dir gets the
+//     pre-O3 newest-row behavior and must treat the result as
+//     unverified.
 export async function pickPreviousHeadSha(
   rows: RunIndexRow[],
   prDir: string | null | undefined,
