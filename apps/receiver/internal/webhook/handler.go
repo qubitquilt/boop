@@ -2040,7 +2040,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// renders as the summary footer's PR link. Same empty
 		// semantics as RunURL.
 		PRURL:          h.publicPRURL(tenantID, args.owner, args.repo, args.number),
-		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		DashboardURL:   h.receiverServiceURL(),
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// BOOP-307: forwarded into the Job env as
 		// BOOP_CI_ARTIFACT_PATH. Empty = no CI artifact.
@@ -2123,7 +2123,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// value is either "" (no stored key; the platform
 		// key applies) or the tenant's real key.
 		TenantOpenRouterKey: byokKey,
-	})
+	}, h.cfg.TargetNamespace)
 	if err != nil {
 		// Base-ref or installation-id validation
 		// failure: caller renders 411 (the sentinel
@@ -2217,7 +2217,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// recovery from docs/operations.md.
 	leaseAcquired := false
 	if leaseName != "" {
-		held, err := AcquireLease(ctx, h.kube, jobNamespace, leaseName, jobName)
+		held, err := AcquireLease(ctx, h.kube, h.cfg.TargetNamespace, leaseName, jobName)
 		if err != nil {
 			if errors.Is(err, errLeaseNotProvisioned) {
 				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", args.delivery, "lease", leaseName, "job", jobName)
@@ -2248,7 +2248,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// the defer, and the release is best-effort.
 		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer releaseCancel()
-		if err := ReleaseLease(releaseCtx, h.kube, jobNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
+		if err := ReleaseLease(releaseCtx, h.kube, h.cfg.TargetNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
 			h.logger.Warn("submit-job lease release", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
 		}
 	}()
@@ -2982,6 +2982,17 @@ func (h *Handler) publicRunURL(tenantID, jobName string) string {
 	}
 	return strings.TrimRight(h.cfg.PublicBaseURL, "/") + "/t/" +
 		url.PathEscape(tenantID) + "/runs/" + url.PathEscape(jobName)
+}
+
+// receiverServiceURL is the in-cluster URL the runner Jobs POST
+// telemetry, status, and learnings back to: the receiver's own
+// Service, which lives in Config.TargetNamespace next to the Jobs
+// it submits. Every DashboardURL handed to a runner or init Job
+// goes through here, so the value resolves from wherever the Job
+// actually runs — a hardcoded Service DNS only worked while the
+// whole stack sat in dev-tools (BOOP-395 review, F1).
+func (h *Handler) receiverServiceURL() string {
+	return fmt.Sprintf("http://boop-receiver.%s.svc.cluster.local:8080", h.cfg.TargetNamespace)
 }
 
 // publicPRURL builds the tenant-side PR-view URL for the summary

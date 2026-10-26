@@ -28,11 +28,6 @@ var baseRefRegex = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 var hexSHAFullRegex = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 const (
-	// Namespace every review Job is created in. Centralised so the
-	// buildJob function and the kube client agree without a
-	// cross-package constant.
-	jobNamespace = "dev-tools"
-
 	// Volume and mount names. Kept short and stable so a kubectl
 	// describe on a failed Job reads naturally.
 	runnerConfigVolume  = "runner-config"
@@ -202,7 +197,14 @@ func validateHeadSHA(s string) error {
 // review). With the Job built in Go the K8s API serialises every
 // value with proper escaping; user input never re-enters the YAML
 // pipeline.
-func buildJob(v templateVars) (*batchv1.Job, error) {
+//
+// namespace is stamped on the Job's ObjectMeta and must be the
+// namespace the caller creates the Job in — the API server rejects
+// a create whose object namespace differs from the request's, so
+// the stamp and the create call have to agree (BOOP-395 review,
+// B1). Callers pass Config.TargetNamespace, the same value
+// createJob targets.
+func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 	if err := validateBaseRef(v.BaseRef); err != nil {
 		return nil, err
 	}
@@ -284,7 +286,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        jobName,
-			Namespace:   jobNamespace,
+			Namespace:   namespace,
 			Labels:      map[string]string{"app": "boop", "pr-number": v.Number, "sha": v.SHA},
 			Annotations: annotations,
 		},

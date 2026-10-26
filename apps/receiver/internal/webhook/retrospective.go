@@ -331,12 +331,12 @@ func (h *Handler) recordDispatchAudit(
 func (h *Handler) retroTemplateVars() templateVars {
 	return templateVars{
 		Image: h.cfg.JobImage,
-		// The in-cluster receiver Service URL, matching the literal the
-		// review path (handler.go) and the rerun path (rerun.go) already
-		// use. BOOP_DASHBOARD_URL is deliberately in-cluster only; the
-		// operator-facing link is BOOP_RUN_URL, which a retro Job has no
-		// use for.
-		DashboardURL:    "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		// The in-cluster receiver Service URL, derived from the
+		// configured target namespace so it resolves from wherever
+		// the retro Job runs (BOOP-395 review, F1). BOOP_DASHBOARD_
+		// URL is deliberately in-cluster only; the operator-facing
+		// link is BOOP_RUN_URL, which a retro Job has no use for.
+		DashboardURL:    h.receiverServiceURL(),
 		JobTokenSecret:  h.cfg.JobTokenSecret,
 		OpenRouterModel: h.cfg.OpenRouterModel,
 	}

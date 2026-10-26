@@ -24,7 +24,7 @@ const retroRubricKey = "skill-boop-agent-retro"
 const retroRubricPath = "skills/boop/agents/retro.md"
 
 func TestBOOP349_RubricIsMountedIntoTheReviewJobConfigMap(t *testing.T) {
-	job, err := buildJob(boop345Vars())
+	job, err := buildJob(boop345Vars(), "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestBOOP349_RubricIsNotInTheTenantSkillCatalog(t *testing.T) {
 // exactly the five hand-written entries and the generated tail is
 // unchanged.
 func TestBOOP349_ReviewJobMountListIsThePrefixPlusGenerated(t *testing.T) {
-	job, err := buildJob(boop345Vars())
+	job, err := buildJob(boop345Vars(), "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}

@@ -448,7 +448,7 @@ func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *b
 	if repoRow.LeaseName == "" {
 		return
 	}
-	if err := ReleaseLease(ctx, h.kube, jobNamespace, repoRow.LeaseName, jobName); err != nil {
+	if err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, repoRow.LeaseName, jobName); err != nil {
 		// errLeaseNotProvisioned is the "repo was
 		// offboarded between submit and reconcile"
 		// case; not a reconciler error. Every other

@@ -170,7 +170,7 @@ func TestBuildJob_EmitsPRTypeExpertsEnv(t *testing.T) {
 		InstallationID: "12345",
 	}
 	envValue := func(v templateVars, name string) (string, bool) {
-		job, err := buildJob(v)
+		job, err := buildJob(v, "dev-tools")
 		if err != nil {
 			t.Fatalf("buildJob: %v", err)
 		}

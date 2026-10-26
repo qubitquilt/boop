@@ -61,7 +61,7 @@ func byokJob(t *testing.T, withKey bool) *batchv1.Job {
 	if withKey {
 		v.TenantOpenRouterKey = boop417Key
 	}
-	job, err := buildJob(v)
+	job, err := buildJob(v, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}

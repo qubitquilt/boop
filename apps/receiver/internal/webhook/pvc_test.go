@@ -128,7 +128,7 @@ func TestBuildJob_TenantPVC(t *testing.T) {
 		JobTokenSecret: "test-secret",
 		PVCName:        "boop-acme-alpha-boop",
 		PVCSubPath:     "acme/alpha-boop",
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestBuildJob_LegacyEmptyDir(t *testing.T) {
 		BotLogin:       "booppr[bot]",
 		JobTokenSecret: "test-secret",
 		// PVCName + PVCSubPath empty.
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
