@@ -72,7 +72,7 @@ done
 
 # And it must be bound to the branch this run was given. A run with no
 # expected branch fails closed rather than comparing empty to empty.
-: "${BASE_FIXTURE:?fake gh: BASE_FIXTURE is not set}"
+: "${BASE_FIXTURE:?fake gh: BASE_FIXTURE is unset or empty}"
 if [ "${base_value}" != "${BASE_FIXTURE}" ]; then
   echo "fake gh: base variable was '${base_value}', expected '${BASE_FIXTURE}'" >&2
   exit 1
