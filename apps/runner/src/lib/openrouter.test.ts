@@ -14,6 +14,7 @@ import {
   parseEnvProvider,
   stripOpenRouterPrefix,
   isPermanent402,
+  rethrowIfPermanent402,
 } from "./openrouter.ts";
 import { loadConfig } from "./config.ts";
 import { REAL_BRIEFING } from "./codegraph.test.ts";
@@ -56,13 +57,64 @@ function makeFakeCallModel({
   toolCalls = [],
   reasoning = [],
   usage = null,
+  // BOOP-386: reject from the callModel function itself (the
+  // HTTP-attempt surface) instead of from the text accessors,
+  // and simulate the vendor SDK's retry engine: an error whose
+  // statusCode appears in options.retryCodes is "retried" — each
+  // simulated attempt appends to sent.calls — until
+  // options.retries.backoff.maxElapsedTime runs out, then thrown.
+  // Anything else surfaces after one attempt. Tests that pin
+  // retry behavior must use this mode; the default accessor
+  // mode models a mid-stream failure, which the retry engine
+  // never sees.
+  errorFromCallModel = false,
+  // BOOP-386: a script of outcomes for the retry-loop tests —
+  // each callModel attempt pops the next entry; entries after
+  // the script repeats the last one. Values: {error} rejects,
+  // {response} resolves (falls back to the default response).
+  script = null,
 } = {}) {
   let captured = null;
   const sent = { calls: [] };
-  const fn = (request, options) => {
+  // BOOP-386: fn is async so the errorFromCallModel branch can
+  // simulate the SDK's per-attempt waits. Every consumer awaits
+  // callModelFn, so the promise shape is compatible.
+  const fn = async (request, options) => {
     sent.calls.push({ request, options });
     if (abortable && options?.signal) {
       captured = options.signal;
+    }
+    // BOOP-386: scripted outcomes — the retry-loop tests need
+    // "transient 402 once, then success" and similar sequences.
+    // script[i] governs attempt i+1 (the i-th fn invocation);
+    // beyond the script the last entry repeats. An {error} entry
+    // rejects the attempt; anything else falls through to the
+    // default success path.
+    if (script) {
+      const step = script[Math.min(sent.calls.length - 1, script.length - 1)];
+      if (step?.error) throw step.error;
+    }
+    if (errorFromCallModel && error) {
+      // Simulate the vendor SDK's internal retry engine: retry
+      // only codes in options.retryCodes, bounded by
+      // options.retries.backoff.maxElapsedTime, honouring the
+      // configured backoff shape. Each simulated attempt lands
+      // in sent.calls so a test can count them. The per-attempt
+      // wait is clamped to 25ms so a wide window stays fast;
+      // the loop bound (not the wait) is what the tests pin.
+      const codes = ((options?.retryCodes ?? []) as unknown[]).map(String);
+      const retryable = codes.includes(String(error.statusCode));
+      const backoff = options?.retries?.strategy === "backoff" ? options.retries.backoff : null;
+      const maxElapsed = backoff?.maxElapsedTime ?? 0;
+      const step = Math.min(backoff?.initialInterval ?? 0, 25) || 1;
+      const start = Date.now();
+      while (retryable && Date.now() - start < maxElapsed) {
+        sent.calls.push({ request, options });
+        const until = Math.min(step, Math.max(0, maxElapsed - (Date.now() - start)));
+        if (until <= 0) break;
+        await new Promise((r) => setTimeout(r, until));
+      }
+      throw error;
     }
     const resolvedResponse =
       response ??
@@ -830,29 +882,150 @@ test("isPermanent402 returns false for non-402 errors (BOOP-386)", () => {
   assert.equal(isPermanent402(undefined), false);
 });
 
-test("callOpenRouter throws immediately on permanent 402 without retrying (BOOP-386)", async () => {
-  // A permanent 402 must fail fast — the callModel should be
-  // invoked exactly once, then the runner throws immediately
-  // without entering a retry loop.
-  let callCount = 0;
-  const { fn: callModel } = makeFakeCallModel({
-    error: Object.assign(new Error("insufficient credits"), {
-      statusCode: 402,
-      errorBody: '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
-    }),
+const PERMANENT_402_BODY = '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}';
+const TRANSIENT_402_BODY = '{"error":{"message":"in_flight_budget_exhausted"}}';
+
+// BOOP-386: the permanent 402 in the real SDK error shape — the
+// payload rides on `body` (what the vendor SDK attaches to
+// PaymentRequiredResponseError), which wrapSdkError copies onto
+// `errorBody`. A fixture that carries only `errorBody` would
+// detect at the raw catch but fail detection after the wrap —
+// the wrap-to-detect contract the walkthrough and narrate guards
+// rely on.
+function makePermanent402() {
+  return Object.assign(new Error("Payment Required"), {
+    statusCode: 402,
+    body: PERMANENT_402_BODY,
   });
-  await assert.rejects(
-    () =>
-      callOpenRouter("p", {
-        ...baseDeps(),
-        callModel: (req, opts) => {
-          callCount++;
-          return callModel(req, opts);
-        },
-      }),
-    /OpenRouter completion failed \(402\)/,
+}
+
+// BOOP-386: the transient 402 in the real SDK error shape, with
+// a Retry-After header the runner's loop can honour. The 1ms
+// hint keeps the retry-loop tests fast; the production loop
+// falls back to the 500ms curve when the SDK sends no header.
+function makeTransient402() {
+  return Object.assign(new Error("Payment Required"), {
+    statusCode: 402,
+    body: TRANSIENT_402_BODY,
+    headers: { get: (name: string) => (name === "retry-after-ms" ? "1" : null) },
+  });
+}
+
+test("callOpenRouter fails fast on a permanent 402 — one attempt, no retry loop (BOOP-386)", async () => {
+  // errorFromCallModel makes the fake reject from the HTTP
+  // attempt surface and honour retryCodes like the vendor SDK's
+  // engine: with 402 still in retryCodes (the fix reverted) the
+  // fake would retry until the window runs out and this test
+  // would fail on the attempt count — the guard cannot pass
+  // vacuously.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    error: makePermanent402(),
+    errorFromCallModel: true,
+  });
+  let caught: unknown;
+  try {
+    await callOpenRouter("p", {
+      ...baseDeps(),
+      callModel,
+      openrouterRetryWindowMs: 200,
+    });
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof Error, "permanent 402 must reject");
+  assert.match(caught.message, /OpenRouter completion failed \(402\)/);
+  // Wrap-to-detect: the wrapped error keeps the body, so the
+  // downstream guards re-detect permanence on what they receive.
+  assert.equal(
+    isPermanent402(caught),
+    true,
+    "the thrown error must still satisfy isPermanent402 (wrap-to-detect contract)",
   );
-  assert.equal(callCount, 1, "callModel must be invoked exactly once (no retry loop)");
+  assert.equal(
+    (caught as { errorBody?: string }).errorBody,
+    PERMANENT_402_BODY,
+    "wrapSdkError must copy the SDK body onto errorBody",
+  );
+  assert.equal(sent.calls.length, 1, "exactly one attempt — no retry loop for a permanent 402");
+});
+
+test("callOpenRouter retries a transient 402 and recovers (BOOP-386, boop-214 cascade)", async () => {
+  // The 2026-08-29 cascade shape: the first attempt hits
+  // in_flight_budget_exhausted, the retry after the Retry-After
+  // hint lands. 402 is out of the SDK's retryCodes, so this
+  // recovery is the runner-owned loop's job.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    script: [{ error: makeTransient402() }, {}],
+  });
+  const out = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    openrouterRetryWindowMs: 2_000,
+  });
+  assert.equal(out.text, "hello from the model", "the retry must land and return the model text");
+  assert.equal(sent.calls.length, 2, "one transient 402, then the successful retry");
+});
+
+test("callOpenRouter exhausts the retry window on a stuck transient 402 and wraps it (BOOP-386)", async () => {
+  const { fn: callModel, sent } = makeFakeCallModel({
+    script: [{ error: makeTransient402() }],
+  });
+  let caught: unknown;
+  try {
+    await callOpenRouter("p", {
+      ...baseDeps(),
+      callModel,
+      openrouterRetryWindowMs: 50,
+    });
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof Error, "an exhausted window must reject");
+  assert.match(caught.message, /OpenRouter completion failed \(402\)/);
+  assert.equal(isPermanent402(caught), false, "the exhausted error stays transient");
+  assert.ok(sent.calls.length >= 2, `the loop must retry (got ${sent.calls.length} attempts)`);
+});
+
+test("rethrowIfPermanent402 stamps nonRetryable and rethrows only permanent 402s (BOOP-386)", async () => {
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const log = (stage: string, msg: string, extra?: Record<string, unknown>) =>
+    logs.push({ stage, msg, extra });
+
+  // Permanent: logs once, stamps nonRetryable (the QUB-91 stage
+  // retry contract), and throws.
+  const permanent = Object.assign(new Error("OpenRouter completion failed (402)"), {
+    statusCode: 402,
+    errorBody: PERMANENT_402_BODY,
+  });
+  let caught: unknown;
+  try {
+    rethrowIfPermanent402(permanent, log, "walkthrough");
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof Error, "a permanent 402 must throw");
+  assert.equal(
+    (caught as { nonRetryable?: boolean }).nonRetryable,
+    true,
+    "the guard must stamp nonRetryable so the stage retry helper skips the remaining attempts",
+  );
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].stage, "walkthrough");
+  assert.match(logs[0].msg, /permanent 402/);
+
+  // Transient: returns silently — the caller keeps its
+  // degradation path (placeholder walkthrough / partial-failure
+  // synthesis).
+  const transient = Object.assign(new Error("OpenRouter completion failed (402)"), {
+    statusCode: 402,
+    errorBody: TRANSIENT_402_BODY,
+  });
+  rethrowIfPermanent402(transient, log, "walkthrough");
+  assert.equal(logs.length, 1, "a transient 402 must not trip the guard");
+
+  // Non-402: returns silently.
+  rethrowIfPermanent402(new Error("boom"), log, "walkthrough");
+  assert.equal(logs.length, 1);
 });
 
 test("callOpenRouter preserves AbortError without wrapping (BOOP-57)", async () => {

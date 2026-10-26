@@ -25,6 +25,7 @@ export {
   callOpenRouter,
   extractAssistantText,
   isPermanent402,
+  rethrowIfPermanent402,
   parseEnvProvider,
   serializeExpertFailure,
   type SerializedExpertFailure,

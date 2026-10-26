@@ -123,6 +123,9 @@ export async function callOpenRouter(
     streamSink,
     log = () => {},
     errlog = () => {},
+    // BOOP-386: the transient-402 retry loop's wait. Injectable so
+    // tests run the loop without real wall-clock delays.
+    sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   } = deps;
 
   if (!model) {
@@ -326,17 +329,23 @@ const resolvedPromptCacheKey =
   // each internal retry run for the SDK's default 1-hour
   // window, masked only by the 25-min AbortController. The
   // configuration:
-  //   - retryCodes: ["402","429","5XX"]. The SDK default is
-  //     ["5XX"] only — adding 402 (in_flight_budget_exhausted)
-  //     and 429 covers the exact codes the 2026-08-29 boop-214
-  //     cascade produced. We do NOT retry 4xx beyond those
-  //     (400/401/403 are caller errors; 404 is "model gone" —
-  //     retrying won't help).
+  //   - retryCodes: ["429","5XX"] (BOOP-386). The SDK default is
+  //     ["5XX"] only; adding 429 covers the other code the
+  //     2026-08-29 boop-214 cascade produced. 402 is NOT here:
+  //     the SDK's retry engine sees only status codes, and the
+  //     402 body separates permanent (openrouter_credits) from
+  //     transient (in_flight_budget_exhausted). Retrying every
+  //     402 at SDK level is what made a dead account stall the
+  //     full retry window per call (BOOP-386). The runner owns
+  //     the transient-402 loop instead — see the catch below.
+  //     We do NOT retry 4xx beyond that (400/401/403 are caller
+  //     errors; 404 is "model gone" — retrying won't help).
   //   - retries.backoff.maxElapsedTime: 6 min by default
   //     (DEFAULT_OPENROUTER_RETRY_WINDOW_MS) — bounded well
   //     under the 25-min call ceiling. Operators tighten via
   //     BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. Setting it
-  //     to 0 disables retries entirely (`strategy: "none"`).
+  //     to 0 disables retries entirely (`strategy: "none"`),
+  //     including the runner-owned transient-402 loop.
   //   - retries.backoff: matches the pre-BOOP-57 behavior —
   //     500ms initial, 60s max, exponent 1.5, ±1s jitter —
   //     which is identical to the SDK's defaults so a missed
@@ -369,10 +378,12 @@ const resolvedPromptCacheKey =
               maxElapsedTime: retryWindowMs,
             },
           },
-          // BOOP-386: 402 is handled specially. Permanent 402s
-          // (limit_source: openrouter_credits) must NOT retry;
-          // transient 402s (in_flight_budget_exhausted) still get
-          // a retry loop via the caller's re-invoke below.
+          // BOOP-386: 402 is out of the SDK retry matrix. The
+          // SDK's engine sees only status codes, but the 402
+          // body separates permanent (openrouter_credits — never
+          // retry) from transient (in_flight_budget_exhausted).
+          // The runner owns the transient-402 loop in the catch
+          // below; permanent 402s fail fast.
           retryCodes: ["429", "5XX"],
         }
       : { retries: { strategy: "none" as const } }),
@@ -410,29 +421,48 @@ const resolvedPromptCacheKey =
       result = await callModelFn(request, options);
     } catch (err) {
       // BOOP-386: permanent 402 (account out of credits) fails
-      // immediately — no retries, no placeholder walkthrough.
-      // The caller's re-invoke loop handles transient 402
-      // (in_flight_budget_exhausted) via Retry-After honouring
-      // the backoff loop. We throw the wrapped error as-is so
-      // the caller can distinguish permanent from transient via
-      // isPermanent402().
+      // immediately — no retries, no placeholder walkthrough. The
+      // wrapped error keeps the body, so downstream guards
+      // (walkthrough, narrate) re-detect it with isPermanent402().
       if (isPermanent402(err)) {
         throw wrapSdkError(err, startedAt);
       }
-      // Exhausted retries, non-retryable status, or AbortError.
-      // Wrap the SDK error so the caller sees the standard
-      // "OpenRouter completion failed (<status>): <msg>" shape
-      // — without this, a 402 from callModel surfaces as a raw
-      // PaymentRequiredResponseError and the orchestrator's log
-      // line loses the status-code context. Abort-class errors
-      // (AbortError, TimeoutError, RequestTimeoutError — see
-      // isAbortError) propagate unchanged so the orchestrator can
-      // recognise the timeout-kill shape and fire the
-      // `exceeded X-min timeout` branch.
-      if (isAbortError(err)) {
+      // BOOP-386: transient 402 (in_flight_budget_exhausted) keeps
+      // the boop-214 cascade resilience. 402 is out of the SDK's
+      // retryCodes — the SDK's engine sees only status codes while
+      // the permanent/transient split lives in the response body —
+      // so the runner owns this loop. Retry-After / retry-after-ms
+      // are honoured when the SDK attaches headers (same contract
+      // the SDK's own engine had), falling back to the same backoff
+      // curve, bounded by the same retry window. An exhausted
+      // window surfaces as the standard wrapped 402.
+      if (isTransient402(err) && retryWindowMs > 0) {
+        result = await retryTransient402({
+          callModelFn,
+          request,
+          options,
+          firstErr: err,
+          startedAt,
+          retryWindowMs,
+          sleep,
+          log,
+        });
+      } else if (isAbortError(err)) {
+        // Abort-class errors (AbortError, TimeoutError,
+        // RequestTimeoutError — see isAbortError) propagate
+        // unchanged so the orchestrator can recognise the
+        // timeout-kill shape and fire the `exceeded X-min
+        // timeout` branch.
         throw err;
+      } else {
+        // Exhausted retries, non-retryable status. Wrap the SDK
+        // error so the caller sees the standard "OpenRouter
+        // completion failed (<status>): <msg>" shape — without
+        // this, a 402 from callModel surfaces as a raw
+        // PaymentRequiredResponseError and the orchestrator's
+        // log line loses the status-code context.
+        throw wrapSdkError(err, startedAt);
       }
-      throw wrapSdkError(err, startedAt);
     }
 
     // BOOP-65: drain the full SDK event stream concurrently with
@@ -701,6 +731,140 @@ export function isPermanent402(err: unknown): boolean {
   if (e.statusCode !== 402) return false;
   const raw = String(e.errorBody ?? e.body ?? "");
   return raw.includes("limit_source") && raw.includes("openrouter_credits");
+}
+
+// BOOP-386: a 402 that is not permanent is transient
+// (in_flight_budget_exhausted — the in-flight budget resets as the
+// parallel experts drain). The runner's retry loop below treats
+// every non-permanent 402 as transient.
+function isTransient402(err: unknown): boolean {
+  return (
+    err != null &&
+    typeof err === "object" &&
+    (err as { statusCode?: unknown }).statusCode === 402 &&
+    !isPermanent402(err)
+  );
+}
+
+/**
+ * BOOP-386: the one fail-fast guard the degradation consumers
+ * share. The walkthrough used to turn every failure into the
+ * placeholder and the narrator into a partial-failure review; a
+ * permanent 402 must fail the run instead. The review flagged the
+ * duplicated log-and-rethrow at both sites (O1) and the missing
+ * nonRetryable stamp that let the stage retry helper burn the
+ * remaining attempts on a dead account (O2).
+ *
+ * For a permanent 402: log once, stamp `nonRetryable: true` (the
+ * QUB-91 contract the stage retry helper honours — the rethrow
+ * skips the remaining stage attempts and the backoff sleeps), and
+ * throw. The error keeps its wrapped body, so the run-level
+ * failure comment names credit exhaustion via the message.
+ * Everything else returns normally and the caller keeps its
+ * existing degradation path.
+ */
+export function rethrowIfPermanent402(
+  err: unknown,
+  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+  stage: string,
+  extra?: Record<string, unknown>,
+): void {
+  if (!isPermanent402(err)) return;
+  log(stage, "permanent 402 (credits exhausted); failing fast", {
+    err: String(err instanceof Error ? err.message : err),
+    errorName: err instanceof Error ? err.name : undefined,
+    ...extra,
+  });
+  if (err != null && typeof err === "object") {
+    (err as { nonRetryable?: boolean }).nonRetryable = true;
+  }
+  throw err;
+}
+
+// BOOP-386: the runner-owned transient-402 retry loop. 402 is out
+// of the SDK's retryCodes (see the options construction above) —
+// the SDK's engine sees only status codes while the permanent /
+// transient split lives in the response body — so this loop is the
+// only retry path a transient 402 has. It mirrors the contract the
+// SDK-level retry had for 402 before BOOP-386: Retry-After /
+// retry-after-ms headers honoured when the SDK attaches them
+// (parseRetryAfterMs below), otherwise the same backoff curve,
+// bounded by the same retry window. The loop classifies every
+// attempt itself (it is called from inside callOpenRouter's catch,
+// so a raw rethrow would bypass the wrap-and-classify path):
+// permanent 402 and other hard failures surface as the standard
+// wrapped error, abort-class errors propagate unchanged, and an
+// exhausted window rethrows the last transient 402 wrapped.
+async function retryTransient402(args: {
+  callModelFn: (req: unknown, opts: unknown) => Promise<ModelResult>;
+  request: unknown;
+  // The per-call RequestOptions shape (see the options
+  // construction above). The retries union is kept loose here so
+  // the helper reads the backoff knobs without duplicating the
+  // SDK-facing RequestOptions type.
+  options: {
+    signal?: AbortSignal;
+    retries?: { strategy?: unknown; backoff?: { initialInterval?: number; maxInterval?: number; exponent?: number } } | { strategy: "none" };
+  };
+  firstErr: unknown;
+  startedAt: number;
+  retryWindowMs: number;
+  sleep: (ms: number) => Promise<void>;
+  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+}): Promise<ModelResult> {
+  const { callModelFn, request, options, firstErr, startedAt, retryWindowMs, sleep, log } = args;
+  const r = options.retries as { strategy?: unknown; backoff?: { initialInterval?: number; maxInterval?: number; exponent?: number } } | undefined;
+  const backoff = r?.strategy === "backoff" ? r.backoff : undefined;
+  const initialInterval = backoff?.initialInterval ?? 500;
+  const maxInterval = backoff?.maxInterval ?? 60_000;
+  const exponent = backoff?.exponent ?? 1.5;
+  const deadline = Date.now() + retryWindowMs;
+  let lastErr: unknown = firstErr;
+  // attempt 1 is the first retry; the initial attempt ran in the
+  // caller before this loop was entered.
+  for (let attempt = 1; ; attempt++) {
+    // Honour Retry-After / retry-after-ms when the SDK attached
+    // headers to the thrown value; otherwise fall back to the
+    // same curve the SDK-level engine used (no jitter — the
+    // deadline, not the jitter, is the bound that matters here).
+    const headers = (lastErr as { headers?: unknown } | null)?.headers;
+    const retryAfterMs = parseRetryAfterMs(headers);
+    const curve = Math.min(initialInterval * Math.pow(exponent, attempt - 1), maxInterval);
+    const waitMs = retryAfterMs ?? curve;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      // Window exhausted. Surface the last transient 402 in the
+      // standard wrapped shape — the same shape the SDK-level
+      // retry produced when its window ran out.
+      throw wrapSdkError(lastErr, startedAt);
+    }
+    const boundedWait = Math.min(waitMs, remaining);
+    log("openrouter", "transient 402 (in-flight budget exhausted); retrying", {
+      attempt,
+      waitMs: boundedWait,
+      windowRemainingMs: Math.max(0, remaining - boundedWait),
+    });
+    await sleep(boundedWait);
+    // The per-call AbortSignal (BOOP-58) still governs the loop:
+    // if the deadline fired during the wait, the next call throws
+    // the SDK's abort-shaped error, which isAbortError classifies
+    // and the loop propagates unchanged — same shape a deadline
+    // hit mid-SDK-retry produced before BOOP-386.
+    try {
+      return await callModelFn(request, options);
+    } catch (e) {
+      if (isPermanent402(e)) {
+        throw wrapSdkError(e, startedAt);
+      }
+      if (isAbortError(e)) {
+        throw e;
+      }
+      if (!isTransient402(e)) {
+        throw wrapSdkError(e, startedAt);
+      }
+      lastErr = e;
+    }
+  }
 }
 
 export function isAbortError(err: unknown): boolean {

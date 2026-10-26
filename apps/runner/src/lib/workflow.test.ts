@@ -21,7 +21,7 @@ import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SKILL_NAMES, configureDispatchCeiling, configureResolvedSkills } from "./experts/registry.ts";
-import { parseReviewOutput } from "./openrouter.ts";
+import { parseReviewOutput, isPermanent402 } from "./openrouter.ts";
 import { renderChunkCoverage } from "./chunking.ts";
 import { pickModel } from "./agents_config.ts";
 import type { Ctx, Finding } from "../types.ts";
@@ -3170,6 +3170,79 @@ test("an error with nonRetryable: true is not retried even on a retryable stage 
     /schema mismatch/,
   );
   assert.equal(calls, 1, "nonRetryable: true short-circuits the retry");
+});
+
+test("a permanent 402 through the real narrator fails the narrate stage — no partial review (BOOP-386)", async () => {
+  // A narrator override skips the try/catch the guard lives in,
+  // so this test threads a throwing callOpenRouter through the
+  // real runNarrator (skipSkill keeps the prompt trivial). The
+  // error arrives in the wrapped SDK shape (wrapSdkError
+  // output): statusCode + the response body on errorBody.
+  //
+  // The stage must rethrow — a partial-failure review here would
+  // ship the experts' findings under a narrator that never ran —
+  // and the error must keep the credit-naming body: the run-level
+  // failure handler posts `state.failureReason || err.message`
+  // as the status comment, so this message is what the author
+  // reads.
+  const permanent402 = Object.assign(
+    new Error(
+      'OpenRouter completion failed (402): {"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
+    ),
+    {
+      statusCode: 402,
+      errorBody:
+        '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
+    },
+  );
+  const deps = recordingDeps({
+    sleep: async () => {},
+    stageMaxAttempts: 3,
+  });
+  deps.callOpenRouter = async () => {
+    throw permanent402;
+  };
+  const ctx = {
+    ...fakeCtx,
+    skipSkill: true,
+    openrouterModel: "test/model",
+    paths: { repoDir: "/work/repo" },
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    openrouterApiKey: "fake",
+    findings: [{ id: "B-1", body: "a valid finding", path: "src/foo.ts", line: 1 }],
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+  };
+  const narrateStage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate");
+  let caught: unknown;
+  try {
+    await narrateStage.run(ctx, deps, {}, state);
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof Error, "a permanent 402 must fail the narrate stage");
+  assert.equal(isPermanent402(caught), true, "the rejection must still satisfy isPermanent402");
+  assert.match(
+    (caught as Error).message,
+    /openrouter_credits/,
+    "the message the run-level status comment will carry names credit exhaustion",
+  );
+  // The guard stamps nonRetryable, so the narrate stage does not
+  // burn its remaining attempts (and the backoff sleeps) on a
+  // dead account.
+  assert.equal((caught as { nonRetryable?: boolean }).nonRetryable, true);
+  // No partial-failure synthesis: the experts' findings do not
+  // ship as a review from a narrator that never ran.
+  assert.equal(
+    (state as { review?: unknown }).review,
+    undefined,
+    "no partial-failure review may be synthesised on a permanent 402",
+  );
+  // The guard logged exactly once, through deps.errlog.
+  const guardLogs = deps.calls.errlog.filter((e) => /permanent 402/.test(e.msg));
+  assert.equal(guardLogs.length, 1);
 });
 
 test("retry uses exponential backoff capped at stageBackoffMaxMs (QUB-91)", async () => {
