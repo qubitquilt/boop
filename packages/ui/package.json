@@ -33,7 +33,7 @@
   "dependencies": {
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.0",
-    "lucide-react": "^1.59.0",
+    "lucide-react": "^1.61.0",
     "next-themes": "0.4.6",
     "radix-ui": "^1.8.1",
     "sonner": "^2.0.8",
@@ -44,7 +44,7 @@
     "@tailwindcss/postcss": "4.3.3",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
-    "postcss": "8.5.16",
+    "postcss": "8.5.31",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "4.3.3",
