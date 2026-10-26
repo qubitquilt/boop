@@ -3,10 +3,12 @@
 #
 # The guard is the only thing standing between a merged PR and a branch
 # that never reached main. Each fixture is a fake `gh` that serves a
-# canned GraphQL response in GitHub's schema shape and applies the
-# guard's own --jq program to it, so a query/extraction mismatch fails
-# here instead of shipping green. Each assertion is about the exit code
-# and what the guard says.
+# canned GraphQL response in GitHub's schema shape, validates that the
+# guard asked the right question — the base branch compared to main,
+# merged PRs from the base branch to main — and applies the guard's own
+# --jq program to it. A query/extraction mismatch fails here instead of
+# shipping green. Each assertion is about the exit code and what the
+# guard says.
 set -euo pipefail
 GUARD=".github/scripts/ci-stranded-stack-guard.sh"
 WORKFLOW=".github/workflows/stranded-stack-guard.yaml"
@@ -21,9 +23,11 @@ fail() {
 }
 
 # Build a fake `gh`. The canned answer comes from the AHEAD_BY and
-# MERGED_COUNT environment variables at call time. The fixture refuses
-# any GraphQL document that does not ask for both signals, because the
-# guard's extraction is only meaningful against that shape.
+# MERGED_COUNT environment variables at call time; the branch the guard
+# is expected to query comes from BASE_FIXTURE. The fixture refuses any
+# GraphQL document that does not ask for both signals against those
+# refs, because the guard's extraction is only meaningful against that
+# shape.
 make_fake_gh() {
   local dir="$1"
   mkdir -p "${dir}"
@@ -34,23 +38,42 @@ set -euo pipefail
 
 jq_prog=""
 query_doc=""
+base_value=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --jq) jq_prog="$2"; shift 2 ;;
     query=*) query_doc="$1"; shift ;;
+    base=*) base_value="${1#base=}"; shift ;;
     *) shift ;;
   esac
 done
 
-# Answer only the document this guard is supposed to issue: the base
-# branch compared to main, and merged PRs from the base branch to main.
-case "${query_doc}" in
-  *"compare(headRef"*"pullRequests(headRefName"*) ;;
-  *)
-    echo "fake gh: unexpected query: ${query_doc}" >&2
-    exit 1
-    ;;
-esac
+# Answer only the question this guard is supposed to ask. The field
+# names alone are not enough: a comparison against a different ref or a
+# dropped main/merged filter must fail here, or a wrong query ships
+# green. Normalising whitespace keeps the check about content, not
+# layout.
+query_flat="$(printf '%s' "${query_doc}" | tr '\n' ' ' | tr -s ' ')"
+for needle in \
+  'qualifiedName: "refs/heads/main"' \
+  'compare(headRef: $base)' \
+  'headRefName: $base' \
+  'baseRefName: "main"' \
+  'states: MERGED'; do
+  case "${query_flat}" in
+    *"${needle}"*) ;;
+    *)
+      echo "fake gh: query is missing ${needle}" >&2
+      exit 1
+      ;;
+  esac
+done
+
+# And it must be about the branch this run was given.
+if [ "${base_value}" != "${BASE_FIXTURE}" ]; then
+  echo "fake gh: base variable was '${base_value}', expected '${BASE_FIXTURE}'" >&2
+  exit 1
+fi
 
 printf '{"data":{"repository":{"ref":{"compare":{"aheadBy":%s}},"pullRequests":{"totalCount":%s}}}}' \
   "${AHEAD_BY}" "${MERGED_COUNT}" \
@@ -60,13 +83,15 @@ SCRIPT
 }
 
 # Run the guard against a fixture. Usage: run_guard <dir> <ahead> <merged> [args...]
+# The third remaining argument is the base branch under test; the
+# fixture checks that the query names exactly that branch.
 run_guard() {
   local dir="$1"
   local ahead="$2"
   local merged="$3"
   shift 3
-  AHEAD_BY="${ahead}" MERGED_COUNT="${merged}" PATH="${dir}:${PATH}" \
-    bash "${GUARD}" "$@"
+  AHEAD_BY="${ahead}" MERGED_COUNT="${merged}" BASE_FIXTURE="${3:-}" \
+    PATH="${dir}:${PATH}" bash "${GUARD}" "$@"
 }
 
 # --- 1. base is main → pass ---------------------------------------------
