@@ -168,6 +168,7 @@ import {
   extractSummaryRows,
   dropFindingsRows,
   parseNarratorTag,
+  appendAdjacentObservations,
 } from "./summary_reconcile.ts";
 import { formatReviewAndVerdict, unanchoredBullet } from "./summary_format.ts";
 import {
@@ -724,7 +725,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "narrate",
     statusStage: null,
     description:
-      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected.",
+      "Produce the cohesive summary + inline-comment set from the (possibly re-reviewed) findings. The output shape is identical to the single-LLM-call path so the downstream summary + inlines stages are unaffected. BOOP-361: the reconciliation pass receives the scope's changed-file set (ctx.scope.changedFiles) and moves any finding whose path sits outside it out of the Findings table into the tier-less Adjacent observations section, so tiering never outranks relevance.",
     input: "state.findings, ctx, /work/repo",
     output: "state.review = { summary, inlineComments, confidence, telemetry }",
     idempotent: false,
@@ -4995,7 +4996,21 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     review.summary || "",
     state.findings || [],
     review.inlineComments,
+    // BOOP-361: the scope's changed-file set is the adjacent bucket's
+    // definition — a finding outside it cannot carry a PR tier
+    // (ADR-RETRO-C-03). scopeForRun memoized the scope on ctx during the
+    // anchoring call above, so a resumed pod whose scope sub-stage a
+    // prior pod passed still reads the set here. An unresolvable scope
+    // leaves it undefined: every finding then tiers as before, because a
+    // set nobody established must not demote findings.
+    ctx.scope?.changedFiles,
   );
+  if (reconciliation.report.rowsAdjacent > 0) {
+    deps.log("narrate", "out-of-scope findings moved to Adjacent observations", {
+      count: reconciliation.report.rowsAdjacent,
+      paths: reconciliation.report.adjacentRows.slice(0, 5).map((r) => r.path),
+    });
+  }
   // BOOP-94 decision 6: the reconciler patches rows against the
   // findings ledger and so catches a row that OMITS a finding, but
   // not one that MISATTRIBUTES a finding to the wrong id. One
@@ -5033,13 +5048,49 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
         anchored: anchoredReview.review.inlineComments,
       },
     );
+    // BOOP-361: a folded comment whose path sits outside the changed-file
+    // set renders under "Adjacent observations", not under the fold
+    // section — the fold's presented table derives a tier badge from the
+    // id prefix, and no tier applies to a file this PR does not change
+    // (ADR-RETRO-C-03). Two exclusions keep the finding single-rendered:
+    // a comment whose id the reconciler already moved (its finding is an
+    // adjacent bullet carrying the canonical body — the narrator's inline
+    // text is a paraphrase of it) and a comment the route promotes to an
+    // adjacent bullet itself. The marker is only evidence when the set it
+    // was measured against is populated — an empty set says nothing about
+    // membership (the validator's rule: doubt reviews more) — and a
+    // comment folded without a resolvable scope carries no marker at all.
+    // Both keep today's fold.
+    const scopeFiles = ctx.scope?.changedFiles ?? [];
+    const scopeUsable = scopeFiles.length > 0;
+    const adjacentIds = new Set(
+      reconciliation.report.adjacentRows.map((r) => r.narratorId),
+    );
+    const alreadyAdjacent = (c: { narratorId?: string }): boolean =>
+      c.narratorId != null && adjacentIds.has(c.narratorId);
+    const adjacentRouted = scopeUsable
+      ? anchoredReview.unanchored.filter(
+          (c) => c.pathInDiff === false && !alreadyAdjacent(c),
+        )
+      : [];
+    const foldable = anchoredReview.unanchored.filter(
+      (c) => !(scopeUsable && c.pathInDiff === false) && !alreadyAdjacent(c),
+    );
+    let summary = dropped.summary;
+    if (adjacentRouted.length > 0) {
+      summary = appendAdjacentObservations(
+        summary,
+        adjacentRouted.map((c) => ({ path: c.path, body: c.body })),
+      );
+    }
     state.review = {
       ...state.review,
-      summary: foldUnanchoredIntoSummary(dropped.summary, anchoredReview.unanchored),
+      summary: foldUnanchoredIntoSummary(summary, foldable),
     };
     deps.log("narrate", "unanchored inline findings folded into the summary", {
-      count: anchoredReview.unanchored.length,
+      count: foldable.length,
       rowsDropped: dropped.rowsDropped,
+      ...(adjacentRouted.length > 0 ? { adjacentRouted: adjacentRouted.length } : {}),
     });
   }
   // Pin the folded-findings record (2026-09-16 retro, action

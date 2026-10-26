@@ -1679,11 +1679,25 @@ the diff via `lib/line_anchor.ts`:
 - A snippet that matches nothing gets the sentinel `line: 0`. The
   comment is never posted at a guessed line: `postInlineComments`
   skips `line <= 0`, and the narrate stage renders the finding under
-  **Findings without a resolved anchor**. Its Findings row is dropped
-  only when the comment carries the finding's id and no anchored inline
-  claims that id — a legacy id-less comment keeps its row, because a
-  shared path proves proximity, not ownership. The inlines checklist
-  row reports the demoted count.
+  **Findings without a resolved anchor** — unless the comment's path
+  sits outside the changed-file set, in which case BOOP-361 routes it
+  under **Adjacent observations** instead (below). Its Findings row is
+  dropped only when the comment carries the finding's id and no anchored
+  inline claims that id — a legacy id-less comment keeps its row,
+  because a shared path proves proximity, not ownership. The inlines
+  checklist row reports the demoted count.
+- **BOOP-361 (out-of-scope comments are adjacent, not folded).** A
+  folded comment whose path sits outside the scope's changed-file set
+  renders under **Adjacent observations** instead of the fold section:
+  the fold's presented table derives a tier badge from the id prefix,
+  and no tier applies to a file this PR does not change. The finding
+  renders once — through the reconciler's moved row when it had one,
+  through the comment itself when it did not. The marker is only
+  evidence when the set it was measured against is populated, and a
+  fold that ran without a resolvable scope keeps today's routing.
+  `State.unanchoredInlines` still records every folded comment with its
+  marker: the artifact documents the anchoring truth even when the
+  summary renders the finding elsewhere.
 - A comment with no snippet (legacy output) keeps its model line.
 - A multi-line snippet (`endLine > line`) posts as GitHub's
   `start_line`/`line` range; a single-line snippet keeps the one-line
@@ -1740,8 +1754,26 @@ The runner then:
   (`narratorId`, the narrator's row label) that maps to a canonical
   finding inherits that finding's tier; unknown or unmapped ids fall
   back to the Info tier.
+- **BOOP-361 (Adjacent observations).** The reconciler also receives
+  the scope's changed-file set (`ctx.scope.changedFiles`, BOOP-358). A
+  row whose canonical finding sits outside that set cannot carry a PR
+  tier — it is not this PR's code (ADR-RETRO-C-03) — so the row leaves
+  the Findings table and renders under **Adjacent observations**: a
+  bullet with the canonical path (no line — the placement check strips
+  a `path:line` no posted inline matches) and the finding's body, with
+  neither a tier cell nor the tier-prefixed id. The section appears
+  only when something landed in it, and it merges into the section
+  when the narrator already wrote one. A synthesis-routed inline whose
+  canonical finding is out of scope takes the same route, and the fold
+  computation (`state.dedupeRecord`) does not count the finding as
+  folded — it is rendered, just not as a tiered row. The narrate stage
+  reads the moved rows' narrator ids so the unanchored fold cannot
+  render the same finding a second time. Without a resolvable scope
+  (or with an empty set, which says nothing about membership) every
+  finding tiers as before.
   The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
-  `rowsDropped` / `rowsSynthesized` plus `canonicalFolded` — the
+  `rowsDropped` / `rowsSynthesized` / `rowsAdjacent` plus
+  `canonicalFolded` — the
   dedupe record for canonical findings the narrator merged into
   another row or prose (`state.dedupeRecord`, emitted as `folded` in
   the artifact's findings.json and counted as `findingFolded` in the

@@ -6868,10 +6868,13 @@ test("narrate folds snippet comments when scope resolution fails (BOOP-357)", as
   );
 });
 
-test("narrate splits a postable guess from a folded comment in one review (BOOP-357)", async () => {
-  // The realistic mixed shape: one in-scope snippet guesses a line,
-  // one out-of-scope snippet folds. Both buckets and the recorded
-  // unanchored count must stay distinct.
+test("narrate splits a postable guess from an out-of-scope finding routed to Adjacent observations (BOOP-357, BOOP-361)", async () => {
+  // The realistic mixed shape: one in-scope snippet guesses a line, one
+  // out-of-scope snippet cannot anchor at all. Both buckets and the
+  // recorded unanchored count must stay distinct — and BOOP-361 moves
+  // the out-of-scope bucket to "Adjacent observations": the fold
+  // section's presented table derives a tier badge from the id prefix,
+  // and no tier applies to a file this PR does not change.
   const block = anchorBlock(
     [
       "| B1 | 🔴 Blocking | `src/foo.ts:10` | guess row |",
@@ -6905,13 +6908,18 @@ test("narrate splits a postable guess from a folded comment in one review (BOOP-
   assert.equal(review.inlineComments.length, 1);
   assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
   assert.equal(review.inlineComments[0]!.line, 10);
-  assert.match(review.summary, /Findings without a resolved anchor/);
-  assert.match(review.summary, /fold me/);
-  assert.doesNotMatch(review.summary, /guess body/, "the postable guess is not folded");
+  // The in-scope finding tiers as today; the out-of-scope one renders
+  // once, under "Adjacent observations", carrying the canonical body and
+  // neither a tier cell nor its tier-prefixed id.
+  assert.match(review.summary, /\|\s*B1\s*\|/);
+  assert.match(review.summary, /## Adjacent observations/);
+  assert.match(review.summary, /- `src\/bar\.ts` — The out-of-scope snippet cannot be anchored\./);
+  assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
+  assert.doesNotMatch(review.summary, /Follow-up/);
   assert.equal(state.unanchoredInlineCount, 1);
-  // BOOP-356: the folded row reaches State with the resolved
-  // path-in-diff marker — the out-of-diff fold is false, and the
-  // postable guess contributes no row.
+  // BOOP-356: the folded row still reaches State with the resolved
+  // path-in-diff marker — the artifact records the anchoring truth even
+  // when the summary renders the finding in the adjacent section.
   assert.deepEqual(state.unanchoredInlines, [
     { path: "src/bar.ts", body: "fold me", narratorId: "F1", pathInDiff: false },
   ]);

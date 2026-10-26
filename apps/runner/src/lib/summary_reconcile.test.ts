@@ -989,6 +989,7 @@ test("computeCanonicalFolded: reconcilerDroppedIds attributes the gap to the rec
     keptCanonicalFindings: new Set(),
     droppedPathLines: new Set(),
     reconcilerDroppedIds: new Set(["B-1"]),
+    adjacentFindings: new Set(),
   };
   assert.deepEqual(computeCanonicalFolded([f], ledger), [
     { id: "B-1", path: "a.ts", line: 5, foldedInto: null, method: "reconciler-drop" },
@@ -1003,6 +1004,7 @@ test("computeCanonicalFolded: a kept finding object is not folded, a same-id twi
     keptCanonicalFindings: new Set([kept]),
     droppedPathLines: new Set(),
     reconcilerDroppedIds: new Set(),
+    adjacentFindings: new Set(),
   };
   const folded = computeCanonicalFolded([kept, twin], ledger);
   assert.deepEqual(folded.map((e) => e.path), ["b.ts"]);
@@ -1241,3 +1243,239 @@ test("reconcileSummary: an unresolvable or malformed tagged twin does not suppre
     }
   }
 });
+
+// --- BOOP-361: the Adjacent observations section --------------------------
+//
+// The scope's changedFiles set is the bucket's definition (BOOP-358): a
+// finding whose path sits outside it is not this PR's code and cannot
+// carry a PR tier (ADR-RETRO-C-03). The reconciler moves such a row out
+// of the Findings table and renders it under "Adjacent observations" —
+// no tier cell, no tier-prefixed id — a section that appears only when
+// something lands in it.
+
+// The scope fixture: one finding inside the changed-file set, one
+// outside it. The out-of-scope one is the retro's F1/F2 shape — a real
+// observation about a file this PR does not touch.
+function scopedFindings(): Finding[] {
+  return [
+    {
+      id: "B-1",
+      expert: "readability",
+      severity: "blocking",
+      title: "0-sentinel bug",
+      body: "The 0-sentinel read breaks the first page.",
+      path: "apps/receiver/internal/store/installations.go",
+      line: 191,
+    },
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "magic number",
+      body: "The retry deadline is hardcoded at 1s.",
+      path: "docs/elsewhere.md",
+      line: 7,
+    },
+  ];
+}
+
+test("reconcileSummary: an out-of-scope row renders under Adjacent observations, never as a tier (BOOP-361)", () => {
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | magic number |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, scopedFindings(), undefined, [
+    "apps/receiver/internal/store/installations.go",
+  ]);
+  // The in-scope finding tiers as today.
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/store\/installations\.go:191` \|/);
+  // The out-of-scope row left the table: no tier cell, no tier-prefixed id.
+  assert.doesNotMatch(out, /\|\s*F1\s*\|/);
+  assert.doesNotMatch(out, /🟡/);
+  assert.doesNotMatch(out, /Follow-up/);
+  // It renders under the section, with the canonical pin and body.
+  assert.match(out, /## Adjacent observations/);
+  assert.match(out, /- `docs\/elsewhere\.md` — The retry deadline is hardcoded at 1s\./);
+  assert.equal(report.rowsAdjacent, 1);
+  assert.deepEqual(report.adjacentRows, [{ narratorId: "F1", path: "docs/elsewhere.md" }]);
+  // The section sits beside the Findings table, after the in-scope rows.
+  const findingsAt = out.indexOf("## Findings");
+  const rowAt = out.indexOf("installations.go:191");
+  const adjacentAt = out.indexOf("## Adjacent observations");
+  assert.ok(findingsAt < rowAt && rowAt < adjacentAt, "Adjacent observations follows the Findings table");
+});
+
+test("reconcileSummary: the Adjacent observations section renders only when something moved (BOOP-361)", () => {
+  // Exit criterion 3: the section appears only when there is something
+  // to put in it.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, scopedFindings(), undefined, [
+    "apps/receiver/internal/store/installations.go",
+    "docs/elsewhere.md",
+  ]);
+  assert.match(out, /\| B1 \| 🔴 Blocking \|/);
+  assert.doesNotMatch(out, /Adjacent observations/);
+  assert.equal(report.rowsAdjacent, 0);
+  assert.deepEqual(report.adjacentRows, []);
+});
+
+test("reconcileSummary: no changedFiles set keeps today's tiering (BOOP-361)", () => {
+  // The scope is the bucket's definition. Without one — a scope the run
+  // could not establish — nothing is demoted: a set nobody established
+  // must not strip tiers.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | magic number |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, scopedFindings());
+  assert.match(out, /\| F1 \| 🟡 Follow-up \| `docs\/elsewhere\.md:7` \|/);
+  assert.doesNotMatch(out, /Adjacent observations/);
+  assert.equal(report.rowsAdjacent, 0);
+});
+
+test("reconcileSummary: an empty changedFiles set keeps today's tiering (BOOP-361)", () => {
+  // An empty set names no files, so it says nothing about membership —
+  // the same rule the validator's mechanical pass applies.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | magic number |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, scopedFindings(), undefined, []);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \|/);
+  assert.doesNotMatch(out, /Adjacent observations/);
+  assert.equal(report.rowsAdjacent, 0);
+});
+
+test("reconcileSummary: a moved adjacent finding is not recorded as folded (BOOP-361)", () => {
+  // The finding renders under the Adjacent observations section, so the
+  // dedupe record must not misreport the move as a narrator merge. The
+  // in-scope row keeps the table honest, so nothing else is folded.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | magic number |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, scopedFindings(), undefined, [
+    "apps/receiver/internal/store/installations.go",
+  ]);
+  assert.equal(report.rowsAdjacent, 1);
+  assert.deepEqual(report.canonicalFolded, []);
+});
+
+test("reconcileSummary: an adjacent move still lets the inline comments backfill an emptied table (BOOP-361)", () => {
+  // One row moves adjacent, one row is a phantom the walk drops. The
+  // table kept nothing, so the backfill must still run — the adjacent
+  // move is not a kept row and must not suppress the synthesis. The
+  // in-scope finding reaches the table only through its inline comment.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | magic number |",
+    "| X1 | ℹ️ Info | `lib/nowhere.ts:1` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "apps/receiver/internal/store/installations.go",
+      line: 191,
+      body: "zero sentinel",
+      narratorId: "B1",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(
+    summary,
+    scopedFindings(),
+    inlines,
+    ["apps/receiver/internal/store/installations.go"],
+  );
+  assert.match(out, /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/store\/installations\.go:191` \| zero sentinel \|/);
+  assert.match(out, /## Adjacent observations/);
+  assert.match(out, /- `docs\/elsewhere\.md` — The retry deadline is hardcoded at 1s\./);
+  assert.equal(report.rowsSynthesized, 1);
+  assert.equal(report.rowsAdjacent, 1);
+});
+
+test("reconcileSummary: a synthesized comment mapping to an out-of-scope finding becomes an adjacent bullet (BOOP-361)", () => {
+  // The table kept nothing, and a legacy inline maps to the canonical
+  // out-of-scope finding. The synthesis route must not mint a tiered
+  // row for it. B-1 has no row and no inline, so the fold record
+  // honestly names it as the narrator's own merge — the assertion pins
+  // that the moved finding is the one thing absent from the record.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| Q1 | ℹ️ Info | `lib/nowhere.ts:1` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "docs/elsewhere.md", line: 7, body: "The retry deadline is hardcoded at 1s.", narratorId: "F1" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, scopedFindings(), inlines, [
+    "apps/receiver/internal/store/installations.go",
+  ]);
+  assert.doesNotMatch(out, /\|\s*F1\s*\|/);
+  assert.doesNotMatch(out, /🟡/);
+  assert.match(out, /## Adjacent observations/);
+  assert.match(out, /- `docs\/elsewhere\.md` — The retry deadline is hardcoded at 1s\./);
+  assert.equal(report.rowsAdjacent, 1);
+  assert.deepEqual(
+    report.canonicalFolded.map((e) => e.id),
+    ["B-1"],
+  );
+});
+
+test("reconcileSummary: the adjacent section merges into the section the narrator already wrote (BOOP-361)", () => {
+  // The prompt asks the narrator to write out-of-scope findings under
+  // the section itself. A stray tiered row for another out-of-scope
+  // finding must join that section, not mint a second heading.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `docs/elsewhere.md:7` | magic number |",
+    "",
+    "## Adjacent observations",
+    "",
+    "- `docs/other.md` — the checklist the narrator wrote itself.",
+    "",
+    "## What this PR does well",
+    "",
+    "- The store layer reads clearly.",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, scopedFindings(), undefined, [
+    "apps/receiver/internal/store/installations.go",
+  ]);
+  assert.equal(out.split("## Adjacent observations").length - 1, 1, "one heading");
+  assert.match(out, /- `docs\/other\.md` — the checklist the narrator wrote itself\./);
+  assert.match(out, /- `docs\/elsewhere\.md` — The retry deadline is hardcoded at 1s\./);
+  // The narrator's own bullets keep their order ahead of the moved row.
+  const narratorAt = out.indexOf("docs/other.md");
+  const movedAt = out.indexOf("docs/elsewhere.md");
+  const wellAt = out.indexOf("## What this PR does well");
+  assert.ok(narratorAt >= 0 && narratorAt < movedAt && movedAt < wellAt, "merged inside the section");
+  assert.equal(report.rowsAdjacent, 1);
+});
+
