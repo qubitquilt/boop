@@ -35,10 +35,14 @@
 // (`changedFiles`) but the snippet still fails, the guess resolves
 // to the file's first new-side line (`line > 0`) with `lineGuessed:
 // true` and `anchored: false` — never to `0`. A comment without a
-// snippet keeps its model line. `resolveReviewAnchors` is the marker's
-// one consumer: it uses it to keep a guess in the postable bucket. The
-// marker is not serialized; `line === 0` identifies an out-of-diff
-// demotion.
+// snippet keeps its model line. `resolveReviewAnchors` uses the marker
+// to keep a guess in the postable bucket; the folded rows additionally
+// carry the resolved path-in-diff marker (`pathInDiff`, BOOP-356),
+// which the narrate stage threads into State for the artifact writer.
+// Neither marker is serialized onto a postable comment. `line === 0`
+// marks the demotion to summary-only and says nothing about
+// membership: a demoted row can be in the diff (`pathInDiff: true`,
+// a file with no postable line) or outside it (`false`).
 
 import path from "node:path";
 import type { ExecFileLike, FsLike, InlineComment, LogFn } from "../types.ts";
@@ -93,6 +97,20 @@ export type ResolvedAnchor = {
   // mistake its absence for "out of diff"; out-of-diff demotions are
   // `line === 0`.
   lineGuessed: boolean;
+  // BOOP-356: the resolved path-in-diff marker — the comment's filed
+  // path (rename-followed, the same membership rule the guess branch
+  // uses) is in the PR's changed-file set. Always present, like
+  // `lineGuessed`. It rides the resolution result into the narrate
+  // stage, which carries it on State's unanchored rows for the local
+  // artifact writer; it is never serialized onto a postable inline
+  // comment (BOOP-357 keeps that boundary). The returned `path` aligns
+  // with it: guess and fold rows alike carry the diff entry's new-side
+  // path — the rule the guess branch already used — so for those rows
+  // `path in changedFiles` agrees with the marker. Two documented
+  // exceptions: a relocated comment carries the destination path
+  // (`relocated` says so) while the marker describes the filed path,
+  // and a legacy (snippet-less) comment keeps its parsed path.
+  pathInDiff: boolean;
 };
 
 type IndexedLine = { lineNum: number; content: string };
@@ -338,7 +356,8 @@ async function relocateAcrossFiles(
 }
 
 // unanchorable returns the sentinel result: line 0, never a guess.
-function unanchorable(p: string): ResolvedAnchor {
+// `pathInDiff` is the membership the caller already resolved (BOOP-356).
+function unanchorable(p: string, pathInDiff: boolean): ResolvedAnchor {
   return {
     path: p,
     line: 0,
@@ -346,6 +365,7 @@ function unanchorable(p: string): ResolvedAnchor {
     anchored: false,
     relocated: false,
     lineGuessed: false,
+    pathInDiff,
   };
 }
 
@@ -370,6 +390,15 @@ export async function resolveInlineAnchor(
     changedFiles: string[];
   },
 ): Promise<ResolvedAnchor> {
+  // BOOP-356: resolve the path-in-diff marker once, up front, so every
+  // branch returns it. Membership follows the same rename convention
+  // the guess branch uses below: the scope's changed-file set is
+  // rename-aware (it names the new path), so a comment filed on the
+  // old path of a renamed file still counts.
+  const own = findDiff(opts.diffs, comment.path);
+  const effectivePath = own ? pickPath(own) : comment.path;
+  const pathInDiff = opts.changedFiles.includes(effectivePath);
+
   const existing = (comment.existingCode ?? "").trim();
   if (!existing) {
     const line =
@@ -383,12 +412,12 @@ export async function resolveInlineAnchor(
       anchored: line > 0,
       relocated: false,
       lineGuessed: false,
+      pathInDiff,
     };
   }
   const targets = splitAndNormalizeAnchor(existing);
-  if (targets.length === 0) return unanchorable(comment.path);
+  if (targets.length === 0) return unanchorable(effectivePath, pathInDiff);
 
-  const own = findDiff(opts.diffs, comment.path);
   if (own) {
     const m = await matchAgainstFileDiff(own, targets, opts.readFile);
     if (m) {
@@ -399,6 +428,7 @@ export async function resolveInlineAnchor(
         anchored: true,
         relocated: false,
         lineGuessed: false,
+        pathInDiff,
       };
     }
   }
@@ -420,6 +450,7 @@ export async function resolveInlineAnchor(
       anchored: true,
       relocated: true,
       lineGuessed: false,
+      pathInDiff,
     };
   }
 
@@ -427,15 +458,9 @@ export async function resolveInlineAnchor(
   // match its snippet must not be demoted to prose-only. It resolves to
   // the file's first new-side line, stays unanchored (the snippet did
   // not match), and carries the line-guessed marker so the resolver can
-  // keep it in the postable bucket.
-  //
-  // Membership follows the same rename convention as `findDiff`: the
-  // scope's changed-file set is rename-aware (it names the new path), so
-  // a comment filed on the old path of a renamed file still counts and
-  // is returned under the new path.
-  const changedPath = own ? pickPath(own) : comment.path;
-  const pathChanged = opts.changedFiles.includes(changedPath);
-  if (pathChanged) {
+  // keep it in the postable bucket. Membership is the `pathInDiff`
+  // resolved above.
+  if (pathInDiff) {
     // Derive the guess from the first actual new-side line across the
     // file's hunks, not the first hunk's header newStart: a
     // deletion-only hunk has no postable line, and a leading blank is
@@ -452,12 +477,13 @@ export async function resolveInlineAnchor(
     }
     if (firstNewSideLine > 0) {
       return {
-        path: changedPath,
+        path: effectivePath,
         line: firstNewSideLine,
         endLine: firstNewSideLine,
         anchored: false,
         relocated: false,
         lineGuessed: true,
+        pathInDiff,
       };
     }
     // No usable diff hunk for this in-diff path: genuinely
@@ -465,7 +491,7 @@ export async function resolveInlineAnchor(
     // post-diff line we can guess).
   }
 
-  return unanchorable(comment.path);
+  return unanchorable(effectivePath, pathInDiff);
 }
 
 // hasPostableLine is the postable policy in one place: a positive line

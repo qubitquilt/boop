@@ -15,6 +15,11 @@
 //   summary.body.html             — full PR-comment body for diff/inspection
 //   inlines.json                  — array of inline comments (path, line, body)
 //   findings.json                 — posted + rejected (with rejected_reason)
+//                                   + unanchored (BOOP-356: the rows
+//                                   folded into the summary's
+//                                   "Findings without a resolved
+//                                   anchor" section, each with the
+//                                   path-in-diff marker)
 //   kill-filter.json              — emitted vs kept per tier
 //   prior-findings.json           — only on re-review
 //   coverage.json                 — coverage gaps + walkthrough
@@ -51,7 +56,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { serializeExpertFailure } from "../src/lib/openrouter/sdk.ts";
-import type { Finding } from "../src/types.ts";
+import type { Finding, UnanchoredInline } from "../src/types.ts";
 import type {
   ArtifactRecorder,
   ArtifactSummary,
@@ -136,6 +141,14 @@ export type ArtifactMeta = {
   // ledger reconciles against the comment the author actually
   // reads (2026-09-16 retro, action item 4).
   dedupeRecord?: import("../src/types.ts").DedupeRecordEntry[];
+  // BOOP-356: the narrator inline comments the anchor resolver folded
+  // into the summary's "Findings without a resolved anchor" section
+  // (State.unanchoredInlines — the scripts read State, they never
+  // re-resolve anchors). Emitted into findings.json as `unanchored`
+  // and counted as totals.findingUnanchored, so a folded finding is
+  // actionable from the artifact without parsing summary.md prose.
+  // Conditional like `folded`: omitted when empty.
+  unanchoredInlines?: UnanchoredInline[];
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -390,14 +403,20 @@ export async function writeArtifact(
 
   // Findings + kill-filter. `folded` is the dedupe record:
   // canonical findings the summary table doesn't show because
-  // the narrator merged them into another row / prose. posted +
-  // rejected + folded == what the comment surfaces + what it
-  // merged, with no unexplained gap between ledger and comment.
+  // the narrator merged them into another row / prose. `unanchored`
+  // (BOOP-356) is the narrator inline comments the anchor resolver
+  // folded into the summary's "Findings without a resolved anchor"
+  // section. posted + rejected + folded + unanchored == what the
+  // comment surfaces + what it merged or demoted to prose, with no
+  // unexplained gap between ledger and comment.
   await writeJson(path.join(outDir, "findings.json"), {
     posted: findingsPosted,
     rejected: findingsRejected,
     ...(Array.isArray(meta.dedupeRecord) && meta.dedupeRecord.length > 0
       ? { folded: meta.dedupeRecord }
+      : {}),
+    ...(Array.isArray(meta.unanchoredInlines) && meta.unanchoredInlines.length > 0
+      ? { unanchored: meta.unanchoredInlines }
       : {}),
   });
   await writeJson(path.join(outDir, "kill-filter.json"), {
@@ -758,6 +777,12 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       // (the gap between the ledger and the comment's table).
       findingFolded: Array.isArray(meta.dedupeRecord)
         ? meta.dedupeRecord.length
+        : 0,
+      // BOOP-356: findings demoted to the summary's "Findings
+      // without a resolved anchor" section — the gap the unanchored
+      // array in findings.json details row by row.
+      findingUnanchored: Array.isArray(meta.unanchoredInlines)
+        ? meta.unanchoredInlines.length
         : 0,
       confidence: meta.confidence,
       parseFailed: meta.parseFailed,

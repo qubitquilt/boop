@@ -967,6 +967,11 @@ async function main() {
       // maintained it during dispatch; the artifact writer
       // copies it as expert-progress.json.
       dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
+      // BOOP-356: the narrator inline comments the anchor resolver
+      // folded into the summary, with the resolved path-in-diff
+      // marker (State.unanchoredInlines). The artifact writer emits
+      // them as findings.json's `unanchored` array.
+      unanchoredInlines: finalState?.unanchoredInlines,
       // BOOP-PR-META provenance: which head the narrative the
       // run was grounded against was authored/amended at.
       narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
@@ -1083,6 +1088,13 @@ async function main() {
       // dedupe record bridges the findings ledger and the
       // comment's table.
       dedupeRecord: finalState?.dedupeRecord,
+      // BOOP-356: the narrator inline comments the anchor resolver
+      // folded into the summary's "Findings without a resolved
+      // anchor" section, each with the resolved path-in-diff marker
+      // (State.unanchoredInlines). Emitted as findings.json's
+      // `unanchored` array — the row a consumer acts on without
+      // parsing the summary prose.
+      unanchoredInlines: finalState?.unanchoredInlines,
       narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
     },
     recorder,

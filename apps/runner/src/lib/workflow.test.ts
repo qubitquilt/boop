@@ -24,6 +24,9 @@ import { SKILL_NAMES, configureDispatchCeiling, configureResolvedSkills } from "
 import { parseReviewOutput, isPermanent402 } from "./openrouter.ts";
 import { renderChunkCoverage } from "./chunking.ts";
 import { pickModel } from "./agents_config.ts";
+import { parseNarratorTag } from "./summary_reconcile.ts";
+import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
+import { writeArtifact } from "../../scripts/artifact-writer.ts";
 import type { Ctx, Finding } from "../types.ts";
 
 // --- macro STAGES table -------------------------------------------------
@@ -6584,6 +6587,18 @@ const ANCHOR_DIFF = [
   " const c = 3;",
 ].join("\n");
 
+// Deletion-only file: the path is in the changed set but carries no
+// postable new-side line, so a snippet miss on it folds to the line-0
+// sentinel — the BOOP-356 exit-criterion case.
+const DELETION_ONLY_DIFF = [
+  "diff --git a/src/deleted.ts b/src/deleted.ts",
+  "--- a/src/deleted.ts",
+  "+++ b/src/deleted.ts",
+  "@@ -10,2 +10,0 @@",
+  "-const goneOne = 1;",
+  "-const goneTwo = 2;",
+].join("\n");
+
 function anchorBlock(rows: string[], inlines: string[]): string {
   return (
     "=== SUMMARY ===\n" +
@@ -6708,6 +6723,32 @@ test("narrate keeps an id-less unanchorable comment's row beside an anchored inl
   assert.match(review.summary, /cannot anchor/);
 });
 
+// assertRowsJoinFindings pins the id join the artifact's unanchored
+// rows promise (PR #719 F3): a row's id column is the narrator's label,
+// while the findings ledger carries canonical ids. Every row id must
+// resolve to a canonical finding through the shared normalizer
+// (parseNarratorTag), so a consumer joining the artifact's unanchored
+// array against the ledger finds the finding the row describes.
+// Legacy id-less rows are skipped — they carry no id to join.
+function assertRowsJoinFindings(
+  rows: Array<{ narratorId?: string }>,
+  findings: Array<{ id: string }>,
+): void {
+  const ledger = new Set(
+    findings
+      .map((f) => parseNarratorTag(f.id))
+      .filter((v): v is string => v != null),
+  );
+  for (const row of rows) {
+    if (!row.narratorId) continue;
+    const key = parseNarratorTag(row.narratorId);
+    assert.ok(
+      key != null && ledger.has(key),
+      `row id ${row.narratorId} must resolve to a canonical finding via parseNarratorTag (ledger: ${[...ledger].join(", ") || "empty"})`,
+    );
+  }
+}
+
 // runNarrateStage drives the narrate sub-stage directly, so the
 // BOOP-357 wiring and fold branches run without the upstream scope
 // sub-stage refusing a fixture whose git calls are stubbed.
@@ -6769,6 +6810,9 @@ test("narrate anchors a guessed in-diff line against the scope's changed-file se
   assert.equal(review.inlineComments[0]!.line, 10);
   assert.doesNotMatch(review.summary, /Findings without a resolved anchor/);
   assert.equal(state.unanchoredInlineCount, 0);
+  // BOOP-356: a postable guess is a posted inline, not an unanchored
+  // row — the artifact's `unanchored` array stays empty.
+  assert.deepEqual(state.unanchoredInlines, []);
 });
 
 test("narrate folds snippet comments when scope resolution fails (BOOP-357)", async () => {
@@ -6801,6 +6845,16 @@ test("narrate folds snippet comments when scope resolution fails (BOOP-357)", as
   assert.match(review.summary, /Findings without a resolved anchor/);
   assert.match(review.summary, /guess me/);
   assert.equal(state.unanchoredInlineCount, 1);
+  // BOOP-356: the folded rows land on State for the artifact writer.
+  // This fold ran without a resolvable scope, so the row carries no
+  // path-in-diff marker — unknown, not "out of diff".
+  assert.deepEqual(state.unanchoredInlines, [
+    { path: "src/foo.ts", body: "guess me", narratorId: "B1" },
+  ]);
+  assertRowsJoinFindings(
+    (state.unanchoredInlines ?? []) as Array<{ narratorId?: string }>,
+    (state.findings ?? []) as Array<{ id: string }>,
+  );
 });
 
 test("narrate splits a postable guess from a folded comment in one review (BOOP-357)", async () => {
@@ -6844,6 +6898,158 @@ test("narrate splits a postable guess from a folded comment in one review (BOOP-
   assert.match(review.summary, /fold me/);
   assert.doesNotMatch(review.summary, /guess body/, "the postable guess is not folded");
   assert.equal(state.unanchoredInlineCount, 1);
+  // BOOP-356: the folded row reaches State with the resolved
+  // path-in-diff marker — the out-of-diff fold is false, and the
+  // postable guess contributes no row.
+  assert.deepEqual(state.unanchoredInlines, [
+    { path: "src/bar.ts", body: "fold me", narratorId: "F1", pathInDiff: false },
+  ]);
+  assertRowsJoinFindings(
+    (state.unanchoredInlines ?? []) as Array<{ narratorId?: string }>,
+    (state.findings ?? []) as Array<{ id: string }>,
+  );
+});
+
+test("narrate exposes an in-diff fold as a structured row with the path-in-diff marker (BOOP-356)", async () => {
+  // The BOOP-356 exit criterion: a local run on an in-diff finding
+  // whose snippet did not match exposes it structurally, not only in
+  // prose. Post-BOOP-357 the general in-diff snippet miss stays
+  // postable at a guessed line; the case that still folds is an
+  // in-diff file with no postable new-side line (deletion-only). Its
+  // row must reach State with pathInDiff: true, so the artifact names
+  // it as a real-file finding rather than leaving it in prose.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/deleted.ts:10` | drop me |"],
+    ['{"id":"B1","path":"src/deleted.ts","existing_code":"const nothing = 0;","body":"drop me"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "drop me", body: "The snippet did not match and the file has no postable line.", path: "src/deleted.ts", line: 10 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/deleted.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: DELETION_ONLY_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 0);
+  assert.match(review.summary, /Findings without a resolved anchor/);
+  assert.match(review.summary, /drop me/);
+  assert.equal(state.unanchoredInlineCount, 1);
+  assert.deepEqual(state.unanchoredInlines, [
+    {
+      path: "src/deleted.ts",
+      narratorId: "B1",
+      body: "drop me",
+      pathInDiff: true,
+    },
+  ]);
+  assertRowsJoinFindings(
+    (state.unanchoredInlines ?? []) as Array<{ narratorId?: string }>,
+    (state.findings ?? []) as Array<{ id: string }>,
+  );
+});
+
+// --- BOOP-356 (PR #719 F2): the composition seam -------------------------
+//
+// workflow.test.ts stops at State; scripts/artifact-writer.test.ts
+// starts from a hand-built meta. This test bridges the two: the rows
+// the narrate sub-stage actually produced feed writeArtifact, and
+// findings.json carries them verbatim. review.ts's own threading of
+// finalState.unanchoredInlines is tsc-invisible (tsconfig excludes
+// scripts/**) and is pinned by the source guard beside the BOOP-429
+// guard in scripts/artifact-writer.test.ts.
+test("narrate-produced unanchored rows survive into findings.json (BOOP-356)", async () => {
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/deleted.ts:10` | drop me |"],
+    ['{"id":"B1","path":"src/deleted.ts","existing_code":"const nothing = 0;","body":"drop me"}'],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      { id: "B-1", expert: "stub-expert", severity: "blocking", title: "drop me", body: "The snippet did not match and the file has no postable line.", path: "src/deleted.ts", line: 10 },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/deleted.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: DELETION_ONLY_DIFF } : { stdout: "" },
+    },
+  );
+  const rows = (state.unanchoredInlines ?? []) as Array<{
+    path: string;
+    narratorId?: string;
+    body: string;
+    pathInDiff?: boolean;
+  }>;
+  assert.equal(rows.length, 1, "the narrate drive must produce the exit-criterion row");
+
+  const os = await import("node:os");
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-356-composition-"));
+  try {
+    await writeArtifact(
+      {
+        prOwner: fakeCtx.prOwner,
+        prRepo: fakeCtx.prRepo,
+        prNumber: 1,
+        prHeadSha: fakeCtx.prHeadSha,
+        prBaseRef: "main",
+        prUrl: "https://github.com/qubitquilt/boop/pull/1",
+        startedAt: "2026-10-26T00:00:00.000Z",
+        finishedAt: "2026-10-26T00:01:00.000Z",
+        durationMs: 60_000,
+        model: "test-model",
+        toolsEnabled: true,
+        debug: false,
+        inlineCount: 0,
+        findingPosted: 1,
+        findingEmitted: 1,
+        findingRejected: 0,
+        confidence: "low",
+        parseFailed: false,
+        outDir,
+        reviewId: "composition-review",
+        unanchoredInlines: rows,
+      },
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      (state.findings ?? []) as Finding[],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      fakeCtx.prHeadSha,
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    // The artifact's rows are the rows the run produced — through the
+    // meta passthrough verbatim, marker included.
+    assert.deepEqual(findings.unanchored, rows);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
 });
 
 test("narrate folds snippet comments when the run has no checkout (BOOP-357)", async () => {

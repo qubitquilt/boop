@@ -1698,6 +1698,26 @@ the diff via `lib/line_anchor.ts`:
   does not hide a later hunk's new-side line. If a comment is filed on
   the old path of a renamed file, membership and the returned path use
   the diff entry's new-side path.
+- **BOOP-356 (the folded rows are data).** The comments the narrate
+  stage folds land on `State.unanchoredInlines` as structured rows —
+  path, the finding id the summary bullet shows (`narratorId`), the
+  body, and the resolved path-in-diff marker — and the local review's
+  artifact writer emits them as the `unanchored` array of
+  `findings.json`, counted as `findingUnanchored` in the manifest.
+  The marker is the resolver's rename-followed membership of the
+  finding's location in the scope's changed-file set, and a
+  snippet-carrying folded row's path is the diff entry's new-side path
+  — the rule the guess branch already used — so such a row's path and
+  its marker agree (a comment filed on a renamed file's old path
+  reports the new-side path). A snippet-less (legacy) row is the one
+  exception: it keeps its parsed path while the marker still resolves
+  rename-followed, so a legacy row's path can disagree with its marker
+  on a renamed file. `true` = a real PR file that lost its anchor (for
+  example a deletion-only file), `false` = a path outside the diff,
+  absent = the fold ran without a resolvable scope (no checkout,
+  failed scope resolution). A postable guess is a posted inline, never
+  an unanchored row. The scripts read State; they never re-resolve
+  anchors.
 
 The reconcile/synthesis passes (`summary_reconcile.ts`) treat a `0` line
 as "no inline anchor": they ignore it rather than emitting a `path:0`

@@ -893,6 +893,13 @@ export type State = {
   // never posted, so the inlines checklist row needs this separate
   // count to tell the author that some findings moved to prose.
   unanchoredInlineCount?: number;
+  // BOOP-356: those same folded comments as structured rows, each with
+  // the resolved path-in-diff marker (see UnanchoredInline). Set by the
+  // narrate sub-stage next to `unanchoredInlineCount`, so the local
+  // artifact writer emits them from State rather than re-resolving
+  // anchors. Production posting reads only the count; the rows are
+  // artifact-facing.
+  unanchoredInlines?: UnanchoredInline[];
 
   // QUB-92 resume: list of macro stage ids that have already
   // passed in a prior pod.
@@ -1295,6 +1302,29 @@ export type InlineComment = {
   // cells anyway because the reconciler's expert pin disagreed with the
   // inline's path:line). Optional for back-compat with older output.
   narratorId?: string;
+};
+
+// BOOP-356: one narrator inline comment the anchor resolver folded —
+// it appears in the summary's "Findings without a resolved anchor"
+// section and is never posted. `State.unanchoredInlines` carries these
+// rows (with the resolved path-in-diff marker) so the local artifact
+// writer can emit them as structured data — findings.json's
+// `unanchored` array — instead of leaving the finding in summary prose
+// only (the #25551 retro: the consumer had to artifact-dive to act on
+// the one valuable finding).
+export type UnanchoredInline = {
+  path: string;
+  // The finding id the summary bullet shows (the narrator's row
+  // label). Absent on legacy id-less comments.
+  narratorId?: string;
+  // The finding's body — the text the summary prose carries.
+  body: string;
+  // The resolved path-in-diff marker (line_anchor.ts's membership
+  // rule, rename-followed): the finding's path is in the PR's
+  // changed-file set. Undefined when the fold happened without a
+  // resolvable scope (no checkout, failed scope resolution) — the
+  // marker is unknown there, not "out of diff".
+  pathInDiff?: boolean;
 };
 
 // Classification carries the PR type plus the ranked expert

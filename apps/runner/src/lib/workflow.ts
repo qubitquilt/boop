@@ -273,11 +273,13 @@ import type {
   Finding,
   FindingVerdict,
   GateResult,
+  InlineComment,
   LensTelemetry,
   Overrides,
   Review,
   State,
   Stage,
+  UnanchoredInline,
 } from "../types.ts";
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -4942,6 +4944,18 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const anchoredReview = await anchorReviewInlines(preAnchorReview, ctx, deps);
   state.review = anchoredReview.review;
   state.unanchoredInlineCount = anchoredReview.unanchored.length;
+  // BOOP-356: the folded rows themselves, with the resolved
+  // path-in-diff marker, for the local artifact writer
+  // (findings.json's `unanchored` array). The scripts read State —
+  // they never re-resolve anchors. The rows strip to what the
+  // artifact needs (path, id, body, marker); the line-0 sentinel and
+  // the failed snippet stay internal.
+  state.unanchoredInlines = anchoredReview.unanchored.map((c) => ({
+    path: c.path,
+    body: c.body,
+    ...(c.narratorId ? { narratorId: c.narratorId } : {}),
+    ...(typeof c.pathInDiff === "boolean" ? { pathInDiff: c.pathInDiff } : {}),
+  }));
   // BOOP-301: the anchored snippet is the finding's line-independent
   // identity. Copy it onto the canonical finding now, while the inline
   // and the finding are in the same place; the end-of-run findings POST
@@ -5083,6 +5097,13 @@ export function attachFindingSnippets(
   });
 }
 
+// FoldedInline is one comment the resolver folded to the line-0
+// sentinel, plus the resolved path-in-diff marker when the resolver
+// produced one (BOOP-356). The no-checkout / failed-scope folds happen
+// without a resolvable scope, so those rows carry no marker — unknown,
+// not "out of diff".
+type FoldedInline = InlineComment & { pathInDiff?: boolean };
+
 // foldSnippetComments folds every snippet-bearing comment to the
 // line-0 sentinel and leaves snippet-less (legacy) comments in the
 // review untouched. One owner for the fold policy: the no-checkout and
@@ -5094,8 +5115,8 @@ function foldSnippetComments(
   stage: string,
   message: string,
   deps: Deps,
-): { review: Review; unanchored: Review["inlineComments"] } {
-  const unanchored = comments
+): { review: Review; unanchored: FoldedInline[] } {
+  const unanchored: FoldedInline[] = comments
     .filter((c) => c && c.existingCode)
     .map((c) => ({ ...c, line: 0, endLine: 0 }));
   const rest = comments.filter((c) => !(c && c.existingCode));
@@ -5117,7 +5138,7 @@ async function anchorReviewInlines(
   review: Review,
   ctx: Ctx,
   deps: Deps,
-): Promise<{ review: Review; unanchored: Review["inlineComments"] }> {
+): Promise<{ review: Review; unanchored: FoldedInline[] }> {
   const comments = review.inlineComments || [];
   if (!comments.some((c) => c && c.existingCode)) {
     return { review, unanchored: [] };
@@ -5170,12 +5191,15 @@ async function anchorReviewInlines(
     ...(c.existingCode ? { existingCode: c.existingCode } : {}),
     ...(Number.isInteger(c.endLine) ? { endLine: c.endLine } : {}),
   }));
-  const foldedComments: Review["inlineComments"] = folded.map((c) => ({
+  const foldedComments: FoldedInline[] = folded.map((c) => ({
     path: c.path,
     line: 0,
     body: c.body,
     ...(c.narratorId ? { narratorId: c.narratorId } : {}),
     ...(c.existingCode ? { existingCode: c.existingCode } : {}),
+    // BOOP-356: the resolver's path-in-diff marker rides the folded
+    // row into State so the local artifact writer can expose it.
+    pathInDiff: c.pathInDiff,
   }));
   return {
     review: { ...review, inlineComments: postableComments },
