@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # BOOP-426: fail a merged PR whose base branch never reached main.
 #
-# A PR merged into a topic branch is stranded if that branch has no
-# merge commit that put it on main. The board says done; CI says
-# nothing; the code is in a branch nobody reads.
+# A PR merged into a topic branch is stranded if that branch never
+# reaches main: no merged PR carried it there and its commits are not
+# on main. The house's squash merges mean a branch's commits stay off
+# main even after it lands, so the check asks two questions and passes
+# on either:
+#   - was a PR from the base branch into main merged? (survives squash)
+#   - are the base branch's commits already on main? (aheadBy == 0;
+#     covers merge commits and fast-forwards that landed without a PR)
+# A missing ref or an empty response is not a pass: with no merged PR
+# vouching for it, the branch counts as stranded.
 #
 # This guard runs after every PR close. Three cases:
 #   1. base is main               → pass
 #   2. base is a branch on main   → pass
 #   3. base is a branch not on main → fail, naming the branch and the PR
-#
-# The check uses `gh api graphql` to ask GitHub whether the base branch
-# has any merge commit whose result is on main. That is the same
-# information GitHub uses to compute "behind main" on the PR page.
 #
 # Usage: ci-stranded-stack-guard.sh <owner/repo> <pr-number> <base-branch>
 #
@@ -40,50 +43,61 @@ announce_failure() {
   echo "::error::PR #${pr_number} was merged into branch ${base_branch}, which has not reached main. Open a PR from ${base_branch} to main to carry this work forward."
 }
 
-# Returns 0 if the base branch is connected to main, 1 if it is not,
+# Returns 0 if the base branch has reached main, 1 if it has not,
 # 2 if the check could not run.
 check_base_on_main() {
   local owner_repo="$1"
   local base_branch="$2"
   local owner="${owner_repo%/*}"
   local repo="${owner_repo#*/}"
-  local result status output query
+  local status output query ahead_by merged_count
 
   # `gh api graphql` exits non-zero on network or API errors.
-  # The query asks: how many commits is this base branch ahead of main?
-  # If the answer is 0 (or null/empty), the branch has landed on main.
+  # aheadBy counts the base branch's own commits that main lacks: the
+  # ref compared to is main, so the base branch is the head of that
+  # comparison. totalCount counts merged PRs from the base branch into
+  # main, which is the squash-proof signal.
   # A quoted heredoc keeps $owner/$repo/$base literal — they are GraphQL
   # variables, not shell expansions.
   query="$(cat <<'GRAPHQL'
 query($owner: String!, $repo: String!, $base: String!) {
   repository(owner: $owner, name: $repo) {
-    ref(qualifiedName: $base) {
-      target {
-        ... on Commit {
-          ancestors(first: 1) {
-            nodes { ancestors(first: 100) { nodes { oid } } }
-          }
-        }
-      }
+    ref(qualifiedName: "refs/heads/main") {
+      compare(headRef: $base) { aheadBy }
+    }
+    pullRequests(headRefName: $base, baseRefName: "main", states: MERGED, first: 1) {
+      totalCount
     }
   }
 }
 GRAPHQL
 )"
-  output="$(gh api graphql --jq '.data.repository.ref.target.aheadBy' \
+  output="$(gh api graphql \
+    --jq '.data.repository.ref.compare.aheadBy, .data.repository.pullRequests.totalCount' \
     -f query="${query}" \
     -f owner="${owner}" \
     -f repo="${repo}" \
-    -f base="refs/heads/${base_branch}" 2>&1)" || status=$?
+    -f base="${base_branch}" 2>&1)" || status=$?
 
   if [ "${status:-0}" -ne 0 ]; then
     echo "the main-line check failed (gh api exit ${status}): ${output}" >&2
     return 2
   fi
 
-  result="$(echo "${output}" | tr -d ' \n')"
-  if [ -z "${result}" ] || [ "${result}" -eq 0 ] 2>/dev/null; then
-    # No ahead-by commits means the base branch has landed on main.
+  ahead_by="$(echo "${output}" | sed -n '1p' | tr -d ' \n')"
+  merged_count="$(echo "${output}" | sed -n '2p' | tr -d ' \n')"
+
+  # A merged PR from the base branch into main proves it landed, even
+  # when a squash merge left its commits off main.
+  if [ -n "${merged_count}" ] && [ "${merged_count}" != "null" ] \
+    && [ "${merged_count}" -gt 0 ] 2>/dev/null; then
+    return 0
+  fi
+
+  # No merged PR to vouch for it: fall back to ancestry. Zero commits
+  # ahead of main means everything the branch carries is already there.
+  if [ -n "${ahead_by}" ] && [ "${ahead_by}" != "null" ] \
+    && [ "${ahead_by}" -eq 0 ] 2>/dev/null; then
     return 0
   fi
   return 1

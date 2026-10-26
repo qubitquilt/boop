@@ -9,13 +9,13 @@ name: stranded-stack-guard
 #   2. base is a branch on main   → pass
 #   3. base is a branch not on main → fail, naming the branch and the PR
 #
-# The check uses `gh api graphql` to ask GitHub whether the base branch
-# has any merge commit whose result is on main. That is the same
-# information GitHub uses to compute "behind main" on the PR page.
-#
-# The script lives in `.github/scripts/` so the contract test can drive
-# it against fixtures and prove the three cases are pinned. The test is
-# run by `script-check.yaml` alongside the other shell-script guards.
+# "On main" is decided by two GraphQL signals: a merged PR from the
+# base branch into main (survives squash merges) and aheadBy == 0 when
+# the base branch is compared to main (covers merge commits and
+# fast-forwards). The script lives in `.github/scripts/` so the
+# contract test can drive it against fixtures and prove the cases are
+# pinned. The test is run by `script-check.yaml` alongside the other
+# shell-script guards.
 
 on:
   pull_request:
@@ -23,6 +23,9 @@ on:
 
 permissions:
   contents: read
+  # The guard reads PR metadata to find the carry-forward PR; without
+  # this the GraphQL query is refused on a merged PR.
+  pull-requests: read
 
 jobs:
   guard:
@@ -36,8 +39,10 @@ jobs:
 
       - name: Check base branch reached main
         env:
+          # gh reads GH_TOKEN; the Actions token is not in the
+          # environment unless a step puts it there.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           GH_PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-        run: bash .github/scripts/ci-stranded-stack-guard.sh \
-          "${GH_REPO}" "${GH_PR_NUMBER}" "${GH_BASE_BRANCH}"
+        run: bash .github/scripts/ci-stranded-stack-guard.sh "${GH_REPO}" "${GH_PR_NUMBER}" "${GH_BASE_BRANCH}"

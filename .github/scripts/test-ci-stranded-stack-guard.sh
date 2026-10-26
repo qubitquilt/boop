@@ -2,11 +2,14 @@
 # Contract test for ci-stranded-stack-guard.sh.
 #
 # The guard is the only thing standing between a merged PR and a branch
-# that never reached main. Each fixture is a fake `gh` that returns a
-# given `aheadBy` value for a given base branch, and each assertion is
-# about the exit code and what the guard says.
+# that never reached main. Each fixture is a fake `gh` that serves a
+# canned GraphQL response in GitHub's schema shape and applies the
+# guard's own --jq program to it, so a query/extraction mismatch fails
+# here instead of shipping green. Each assertion is about the exit code
+# and what the guard says.
 set -euo pipefail
 GUARD=".github/scripts/ci-stranded-stack-guard.sh"
+WORKFLOW=".github/workflows/stranded-stack-guard.yaml"
 OWNER_REPO="qubitquilt/boop"
 
 work=$(mktemp -d)
@@ -17,134 +20,204 @@ fail() {
   exit 1
 }
 
-# Build a fake `gh` that responds to the GraphQL query with the
-# AHEAD_BY value from its environment. The query format is fixed, so a
-# simple grep on the query string is enough to select the response.
+# Build a fake `gh`. The canned answer comes from the AHEAD_BY and
+# MERGED_COUNT environment variables at call time. The fixture refuses
+# any GraphQL document that does not ask for both signals, because the
+# guard's extraction is only meaningful against that shape.
 make_fake_gh() {
   local dir="$1"
   mkdir -p "${dir}"
   cat > "${dir}/gh" <<"SCRIPT"
 #!/usr/bin/env bash
 # Fake `gh` for ci-stranded-stack-guard contract tests.
-# The only query this guard issues is matched here.
-case "$*" in
-  *"ancestors"*)
-    echo "${AHEAD_BY}"
-    ;;
+set -euo pipefail
+
+jq_prog=""
+query_doc=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --jq) jq_prog="$2"; shift 2 ;;
+    query=*) query_doc="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+
+# Answer only the document this guard is supposed to issue: the base
+# branch compared to main, and merged PRs from the base branch to main.
+case "${query_doc}" in
+  *"compare(headRef"*"pullRequests(headRefName"*) ;;
   *)
-    echo "unrecognised gh call: $*" >&2
+    echo "fake gh: unexpected query: ${query_doc}" >&2
     exit 1
     ;;
 esac
+
+printf '{"data":{"repository":{"ref":{"compare":{"aheadBy":%s}},"pullRequests":{"totalCount":%s}}}}' \
+  "${AHEAD_BY}" "${MERGED_COUNT}" \
+  | jq -r "${jq_prog:?guard passed no --jq program}"
 SCRIPT
   chmod +x "${dir}/gh"
 }
 
+# Run the guard against a fixture. Usage: run_guard <dir> <ahead> <merged> [args...]
+run_guard() {
+  local dir="$1"
+  local ahead="$2"
+  local merged="$3"
+  shift 3
+  AHEAD_BY="${ahead}" MERGED_COUNT="${merged}" PATH="${dir}:${PATH}" \
+    bash "${GUARD}" "$@"
+}
+
 # --- 1. base is main → pass ---------------------------------------------
 make_fake_gh "${work}/gh-main"
-AHEAD_BY="0" PATH="${work}/gh-main:${PATH}" \
-  bash "${GUARD}" "${OWNER_REPO}" 123 main 2>&1
-rc=$?
-[ "${rc}" -eq 0 ] || fail "base=main should pass, got ${rc}"
+rc=0
+out="$(run_guard "${work}/gh-main" 0 0 "${OWNER_REPO}" 123 main 2>&1)" || rc=$?
+[ "${rc}" -eq 0 ] || fail "base=main should pass, got ${rc}: ${out}"
 echo "ok: base is main → pass"
 
-# --- 2. base is a branch on main (aheadBy == 0) → pass ------------------
+# --- 2. base is a branch on main by ancestry (aheadBy == 0, no PR) → pass
 make_fake_gh "${work}/gh-on-main"
-AHEAD_BY="0" PATH="${work}/gh-on-main:${PATH}" \
-  bash "${GUARD}" "${OWNER_REPO}" 456 my-topic-branch 2>&1
-rc=$?
-[ "${rc}" -eq 0 ] || fail "base is on main should pass, got ${rc}"
+rc=0
+out="$(run_guard "${work}/gh-on-main" 0 0 "${OWNER_REPO}" 456 my-topic-branch 2>&1)" || rc=$?
+[ "${rc}" -eq 0 ] || fail "base is on main should pass, got ${rc}: ${out}"
 echo "ok: base is a branch on main → pass"
 
-# --- 3. base is a branch NOT on main (aheadBy > 0) → fail, naming branch ---
+# --- 3. base is a branch NOT on main (aheadBy > 0, no merged PR) → fail ---
 make_fake_gh "${work}/gh-off-main"
-out="$(AHEAD_BY="7" PATH="${work}/gh-off-main:${PATH}" \
-  bash "${GUARD}" "${OWNER_REPO}" 789 wave-2/coalesce 2>&1)" || rc=$?
+rc=0
+out="$(run_guard "${work}/gh-off-main" 7 0 "${OWNER_REPO}" 789 wave-2/coalesce 2>&1)" || rc=$?
 [ "${rc}" -eq 1 ] || fail "base not on main should exit 1, got ${rc}: ${out}"
 echo "${out}" | grep -q "wave-2/coalesce" \
   || fail "the branch was not named in: ${out}"
 echo "${out}" | grep -q "PR #789" \
   || fail "the PR number was not in: ${out}"
+echo "${out}" | grep -q "Open a PR from wave-2/coalesce to main" \
+  || fail "no carry-forward instruction in: ${out}"
 echo "${out}" | grep -q "::error::" \
   || fail "no GitHub annotation in: ${out}"
 echo "ok: base is a branch not on main → fail with naming message"
 
-# --- 4. GITHUB_OUTPUT is preferred over GITHUB_ENV ----------------------
-# The guard prefers GITHUB_OUTPUT when it is set (Actions convention).
-# Verify it writes there and exits 1.
+# --- 4. base landed by squash merge (aheadBy > 0, merged PR) → pass -------
+# The house squash-merges, so a landed branch keeps commits main never
+# absorbed. The merged-PR signal is what makes this case pass.
+make_fake_gh "${work}/gh-squashed"
+rc=0
+out="$(run_guard "${work}/gh-squashed" 6 1 "${OWNER_REPO}" 321 boop-394-default-branch 2>&1)" || rc=$?
+[ "${rc}" -eq 0 ] || fail "squash-landed base should pass, got ${rc}: ${out}"
+echo "ok: base landed by squash merge → pass"
+
+# --- 5. base ref gone and no merged PR (aheadBy null) → fail closed ------
+# A deleted branch with no PR to main is not provably on main; an empty
+# result is never a pass.
+make_fake_gh "${work}/gh-gone"
+rc=0
+out="$(run_guard "${work}/gh-gone" null 0 "${OWNER_REPO}" 654 deleted-branch 2>&1)" || rc=$?
+[ "${rc}" -eq 1 ] || fail "missing ref without merged PR should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "deleted-branch" \
+  || fail "the branch was not named in: ${out}"
+echo "ok: missing ref with no merged PR → fail closed"
+
+# --- 6. base ref gone but merged PR exists (aheadBy null) → pass ---------
+make_fake_gh "${work}/gh-gone-merged"
+rc=0
+out="$(run_guard "${work}/gh-gone-merged" null 1 "${OWNER_REPO}" 655 landed-deleted 2>&1)" || rc=$?
+[ "${rc}" -eq 0 ] || fail "missing ref with merged PR should pass, got ${rc}: ${out}"
+echo "ok: missing ref with merged PR → pass"
+
+# --- 7. GITHUB_OUTPUT alone receives the exact structured lines ----------
 make_fake_gh "${work}/gh-output"
 mkdir -p "${work}/output-dir"
-set +e
-AHEAD_BY="3" PATH="${work}/gh-output:${PATH}" \
-  GITHUB_OUTPUT="${work}/output-dir/output" \
-  bash "${GUARD}" "${OWNER_REPO}" 111 some-branch 2>&1
-rc=$?
-set -e
+rc=0
+GITHUB_OUTPUT="${work}/output-dir/output" \
+  run_guard "${work}/gh-output" 3 0 "${OWNER_REPO}" 111 some-branch >/dev/null 2>&1 || rc=$?
 [ "${rc}" -eq 1 ] || fail "should exit 1 with GITHUB_OUTPUT set, got ${rc}"
-[ "$(cat "${work}/output-dir/output")" ] \
-  || fail "GITHUB_OUTPUT was not written"
-echo "ok: GITHUB_OUTPUT is preferred"
+grep -qx 'base_branch=some-branch' "${work}/output-dir/output" \
+  || fail "base_branch line missing from GITHUB_OUTPUT"
+grep -qx 'pr_number=111' "${work}/output-dir/output" \
+  || fail "pr_number line missing from GITHUB_OUTPUT"
+echo "ok: GITHUB_OUTPUT receives the exact keys"
 
-# --- 5. Missing args exits 2 --------------------------------------------
+# --- 8. GITHUB_ENV alone receives the same lines when OUTPUT is unset ----
+make_fake_gh "${work}/gh-env"
+rc=0
+GITHUB_ENV="${work}/env-file" \
+  run_guard "${work}/gh-env" 3 0 "${OWNER_REPO}" 222 env-branch >/dev/null 2>&1 || rc=$?
+[ "${rc}" -eq 1 ] || fail "should exit 1 with GITHUB_ENV set, got ${rc}"
+grep -qx 'base_branch=env-branch' "${work}/env-file" \
+  || fail "base_branch line missing from GITHUB_ENV fallback"
+grep -qx 'pr_number=222' "${work}/env-file" \
+  || fail "pr_number line missing from GITHUB_ENV fallback"
+echo "ok: GITHUB_ENV fallback receives the exact keys"
+
+# --- 9. With both set, GITHUB_OUTPUT wins and GITHUB_ENV stays empty -----
+make_fake_gh "${work}/gh-both"
+rc=0
+GITHUB_OUTPUT="${work}/both-output" GITHUB_ENV="${work}/both-env" \
+  run_guard "${work}/gh-both" 3 0 "${OWNER_REPO}" 333 both-branch >/dev/null 2>&1 || rc=$?
+[ "${rc}" -eq 1 ] || fail "should exit 1 with both set, got ${rc}"
+grep -qx 'base_branch=both-branch' "${work}/both-output" \
+  || fail "GITHUB_OUTPUT was not preferred"
+[ ! -s "${work}/both-env" ] || fail "GITHUB_ENV was written despite GITHUB_OUTPUT"
+echo "ok: GITHUB_OUTPUT is preferred over GITHUB_ENV"
+
+# --- 10. Missing args exits 2 --------------------------------------------
 make_fake_gh "${work}/gh-any"
 # Disable `set -e` for these assertions: the guard exits 2, which
 # would terminate the harness before `rc=$?` is evaluated.
 set +e
-AHEAD_BY="0" PATH="${work}/gh-any:${PATH}" \
-  bash "${GUARD}" 2>&1
+run_guard "${work}/gh-any" 0 0 >/dev/null 2>&1
 rc=$?
 set -e
 [ "${rc}" -eq 2 ] || fail "no args should exit 2, got ${rc}"
 
 set +e
-AHEAD_BY="0" PATH="${work}/gh-any:${PATH}" \
-  bash "${GUARD}" "${OWNER_REPO}" 123 2>&1
+run_guard "${work}/gh-any" 0 0 "${OWNER_REPO}" 123 >/dev/null 2>&1
 rc=$?
 set -e
 [ "${rc}" -eq 2 ] || fail "only two args should exit 2, got ${rc}"
 
 set +e
-AHEAD_BY="0" PATH="${work}/gh-any:${PATH}" \
-  bash "${GUARD}" "${OWNER_REPO}" 2>&1
+run_guard "${work}/gh-any" 0 0 "${OWNER_REPO}" >/dev/null 2>&1
 rc=$?
 set -e
 [ "${rc}" -eq 2 ] || fail "only one arg should exit 2, got ${rc}"
 echo "ok: missing args exits 2"
 
-# --- 6. A broken gh exits 2 --------------------------------------------
+# --- 11. A broken gh exits 2 --------------------------------------------
 # Write the broken fake gh directly (the make_fake_gh helper writes a
-# working one; we need one that exits non-zero for the ancestors query).
+# working one; we need one that fails the GraphQL call).
 mkdir -p "${work}/gh-broken"
 cat > "${work}/gh-broken/gh" <<'SCRIPT'
 #!/usr/bin/env bash
-case "$*" in
-  *"ancestors"*)
-    echo "broken" >&2
-    exit 1
-    ;;
-  *)
-    echo "unrecognised gh call: $*" >&2
-    exit 1
-    ;;
-esac
+echo "broken" >&2
+exit 1
 SCRIPT
 chmod +x "${work}/gh-broken/gh"
 set +e
-AHEAD_BY="0" PATH="${work}/gh-broken:${PATH}" \
+AHEAD_BY="0" MERGED_COUNT="0" PATH="${work}/gh-broken:${PATH}" \
   bash "${GUARD}" "${OWNER_REPO}" 999 some-branch 2>&1
 rc=$?
 set -e
 [ "${rc}" -eq 2 ] || fail "broken gh should exit 2, got ${rc}"
 echo "ok: a broken gh exits 2"
 
-# --- 7. An empty ahead-by response is treated as 0 ----------------------
-# If the branch has no commits or has landed, GitHub may return
-# null/empty. The guard must treat that as "on main".
-make_fake_gh "${work}/gh-empty"
-AHEAD_BY="" PATH="${work}/gh-empty:${PATH}" \
-  bash "${GUARD}" "${OWNER_REPO}" 321 empty-branch 2>&1
-rc=$?
-[ "${rc}" -eq 0 ] || fail "empty ahead-by should pass (treated as 0), got ${rc}"
-echo "ok: an empty ahead-by response is treated as 0"
+# --- 12. Workflow wiring matches the script's contract -------------------
+# Nothing else pins the hand-wired env block and positional order, so a
+# rename or a reorder would pass script-check and query the wrong ref in
+# production.
+for key in GH_TOKEN GH_REPO GH_PR_NUMBER GH_BASE_BRANCH; do
+  grep -q "^          ${key}:" "${WORKFLOW}" \
+    || fail "workflow does not set ${key} for the guard step"
+done
+grep -q '^  pull-requests: read$' "${WORKFLOW}" \
+  || fail "workflow does not grant pull-requests: read"
+expected="bash .github/scripts/ci-stranded-stack-guard.sh"
+for key in GH_REPO GH_PR_NUMBER GH_BASE_BRANCH; do
+  expected="${expected} \"\${${key}}\""
+done
+grep -Fq "${expected}" "${WORKFLOW}" \
+  || fail "workflow does not pass repo, PR, and base to the guard in order"
+echo "ok: workflow wiring matches the script contract"
 
 echo "all ci-stranded-stack-guard tests passed"
