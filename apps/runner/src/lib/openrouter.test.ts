@@ -900,14 +900,18 @@ function makePermanent402() {
 }
 
 // BOOP-386: the transient 402 in the real SDK error shape, with
-// a Retry-After header the runner's loop can honour. The 1ms
-// hint keeps the retry-loop tests fast; the production loop
-// falls back to the 500ms curve when the SDK sends no header.
-function makeTransient402() {
+// a Retry-After header the runner's loop can honour. The hint
+// value is parameterized so the delay contract is pinnable — the
+// tests assert the recorded wait equals the hint, which the 500ms
+// fallback curve would also fit inside the window. `null` drops
+// the headers field entirely for the fallback-curve test.
+function makeTransient402(retryAfterMs: string | null = "1") {
   return Object.assign(new Error("Payment Required"), {
     statusCode: 402,
     body: TRANSIENT_402_BODY,
-    headers: { get: (name: string) => (name === "retry-after-ms" ? "1" : null) },
+    ...(retryAfterMs === null
+      ? {}
+      : { headers: { get: (name: string) => (name === "retry-after-ms" ? retryAfterMs : null) } }),
   });
 }
 
@@ -949,21 +953,90 @@ test("callOpenRouter fails fast on a permanent 402 — one attempt, no retry loo
   assert.equal(sent.calls.length, 1, "exactly one attempt — no retry loop for a permanent 402");
 });
 
-test("callOpenRouter retries a transient 402 and recovers (BOOP-386, boop-214 cascade)", async () => {
+test("callOpenRouter retries a transient 402, waiting exactly the Retry-After header (BOOP-386, boop-214 cascade)", async () => {
   // The 2026-08-29 cascade shape: the first attempt hits
   // in_flight_budget_exhausted, the retry after the Retry-After
   // hint lands. 402 is out of the SDK's retryCodes, so this
-  // recovery is the runner-owned loop's job.
+  // recovery is the runner-owned loop's job. The recording sleep
+  // pins the delay contract: a 37ms hint is waited exactly — the
+  // 500ms fallback curve would also fit inside the window, so
+  // only the recorded value tells header-honouring from fallback.
   const { fn: callModel, sent } = makeFakeCallModel({
-    script: [{ error: makeTransient402() }, {}],
+    script: [{ error: makeTransient402("37") }, {}],
   });
+  const sleepCalls: number[] = [];
+  const sleep = async (ms: number) => {
+    sleepCalls.push(ms);
+  };
   const out = await callOpenRouter("p", {
     ...baseDeps(),
     callModel,
     openrouterRetryWindowMs: 2_000,
+    sleep,
   });
   assert.equal(out.text, "hello from the model", "the retry must land and return the model text");
   assert.equal(sent.calls.length, 2, "one transient 402, then the successful retry");
+  assert.deepEqual(
+    sleepCalls,
+    [37],
+    "the loop must wait exactly the header's retry-after-ms, not the fallback curve",
+  );
+});
+
+test("callOpenRouter falls back to the SDK backoff curve when the 402 carries no header (BOOP-386)", async () => {
+  // No headers on the thrown value → the loop uses the same curve
+  // the SDK-level engine used: initialInterval 500, exponent 1.5.
+  // Two transient failures pin the growth (500, then 750); the
+  // third attempt lands.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    script: [{ error: makeTransient402(null) }, { error: makeTransient402(null) }, {}],
+  });
+  const sleepCalls: number[] = [];
+  const sleep = async (ms: number) => {
+    sleepCalls.push(ms);
+  };
+  const out = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    openrouterRetryWindowMs: 10_000,
+    sleep,
+  });
+  assert.equal(out.text, "hello from the model", "the second retry must land");
+  assert.equal(sent.calls.length, 3, "two transient 402s, then the successful retry");
+  assert.deepEqual(
+    sleepCalls,
+    [500, 750],
+    "the no-header fallback is the SDK curve: 500ms, then 500 * 1.5",
+  );
+});
+
+test("callOpenRouter with openrouterRetryWindowMs=0 does not retry a transient 402 (BOOP-386)", async () => {
+  // The operator opt-out (BOOP-57: `0` disables retries) must also
+  // disable the runner-owned 402 loop: one attempt, the wrapped
+  // 402 thrown, no waits recorded.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    script: [{ error: makeTransient402() }],
+  });
+  const sleepCalls: number[] = [];
+  const sleep = async (ms: number) => {
+    sleepCalls.push(ms);
+  };
+  let caught: unknown;
+  try {
+    await callOpenRouter("p", {
+      ...baseDeps(),
+      callModel,
+      openrouterRetryWindowMs: 0,
+      sleep,
+    });
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof Error, "a disabled loop must still reject");
+  assert.match(caught.message, /OpenRouter completion failed \(402\)/);
+  assert.equal(isPermanent402(caught), false, "the wrapped error stays transient");
+  assert.equal(sent.calls.length, 1, "exactly one attempt when the retry window is 0");
+  assert.deepEqual(sleepCalls, [], "the disabled loop must not wait");
 });
 
 test("callOpenRouter exhausts the retry window on a stuck transient 402 and wraps it (BOOP-386)", async () => {

@@ -813,8 +813,8 @@ async function retryTransient402(args: {
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 }): Promise<ModelResult> {
   const { callModelFn, request, options, firstErr, startedAt, retryWindowMs, sleep, log } = args;
-  const r = options.retries as { strategy?: unknown; backoff?: { initialInterval?: number; maxInterval?: number; exponent?: number } } | undefined;
-  const backoff = r?.strategy === "backoff" ? r.backoff : undefined;
+  const retryOptions = options.retries as { strategy?: unknown; backoff?: { initialInterval?: number; maxInterval?: number; exponent?: number } } | undefined;
+  const backoff = retryOptions?.strategy === "backoff" ? retryOptions.backoff : undefined;
   const initialInterval = backoff?.initialInterval ?? 500;
   const maxInterval = backoff?.maxInterval ?? 60_000;
   const exponent = backoff?.exponent ?? 1.5;
