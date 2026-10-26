@@ -494,6 +494,7 @@ describe("static_analysis", () => {
         },
       };
       const tscCalls: string[][] = [];
+      const eslintCalls: string[][] = [];
       const execFile = async (cmd: string, args: string[]) => {
         if (args[0] === "--no-install") return { exitCode: 0 };
         if (cmd === "npx" && args[0] === "tsc") {
@@ -501,6 +502,14 @@ describe("static_analysis", () => {
           return {
             exitCode: 1,
             stdout: "src/foo.ts(1,1): error TS2307: Cannot find module '@app/core'.",
+            stderr: "",
+          };
+        }
+        if (cmd === "npx" && args[0] === "eslint") {
+          eslintCalls.push(args);
+          return {
+            exitCode: 1,
+            stdout: "src/foo.ts: line 2, col 3, Error - Unexpected var, use let or const instead (no-var)",
             stderr: "",
           };
         }
@@ -516,8 +525,17 @@ describe("static_analysis", () => {
 
       assert.equal(tscCalls.length, 0, "tsc must not run on a failed discovery");
       assert.equal(result.exits.tsc, undefined);
-      assert.equal(result.emitted, 0);
-      assert.deepEqual(state.findings, []);
+      // Only the UNVERIFIABLE tool is withheld: lint must still run,
+      // and its finding must still reach the review. Without this a
+      // regression that skipped everything after a discovery failure
+      // would keep the tsc assertions above green.
+      assert.equal(eslintCalls.length, 1, "eslint must still run");
+      assert.equal(result.exits.eslint, 1);
+      assert.equal(result.emitted, 1);
+      const finding = state.findings[0] as { expert: string; path: string; line: number };
+      assert.equal(finding.expert, "static-analysis");
+      assert.equal(finding.path, "src/foo.ts");
+      assert.equal(finding.line, 2);
       assert.ok(
         logs.includes("tsconfig discovery failed; skipping tsc"),
         `expected the skip to be logged, got: ${JSON.stringify(logs)}`,
