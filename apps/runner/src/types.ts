@@ -1542,6 +1542,11 @@ export type CallDeps = {
   artifacts?: import("./lib/artifacts.ts").ArtifactsRuntime;
   client?: unknown;
   callModel?: (req: unknown, opts: unknown) => Promise<ModelResult>;
+  // BOOP-386: injectable sleep for the runner-owned transient-402
+  // retry loop inside callOpenRouter. Production uses the default
+  // (real setTimeout); tests inject an immediate resolve (or a
+  // recorder) to keep the loop fast and observable.
+  sleep?: (ms: number) => Promise<void>;
   tools?: unknown[];
   system?: string;
   stepCap?: number;

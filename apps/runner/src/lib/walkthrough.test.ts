@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { isPermanent402 } from "./openrouter.ts";
 import {
   buildWalkthroughPrompt,
   generateWalkthrough,
@@ -225,6 +226,40 @@ test("generateWalkthrough falls back to a placeholder on empty response", async 
   assert.match(out.walkthrough, /walkthrough unavailable/);
   // Empty response has no error stamp.
   assert.equal(out.telemetry.error, undefined);
+});
+
+test("generateWalkthrough fails fast on a permanent 402 — no placeholder (BOOP-386)", async () => {
+  // A permanent 402 (limit_source: openrouter_credits) must NOT
+  // degrade to the placeholder walkthrough: the run fails visibly
+  // with the credit-naming message instead. A regression that
+  // routes permanent 402s back into the placeholder would keep
+  // the suite green without this test. The error arrives in the
+  // wrapped SDK shape (wrapSdkError output): statusCode + the
+  // body on errorBody, which is what isPermanent402 reads at
+  // this boundary.
+  const permanent402 = Object.assign(new Error('OpenRouter completion failed (402): {"error":{"limit_source":"openrouter_credits"}}'), {
+    statusCode: 402,
+    errorBody: '{"error":{"message":"insufficient credits","limit_source":"openrouter_credits"}}',
+  });
+  const { fn } = recordingCallOpenRouter([{ throw: permanent402 }]);
+  const deps = makeDeps(fn);
+  let caught: unknown;
+  try {
+    await generateWalkthrough(baseCtx, deps);
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof Error, "a permanent 402 must reject, not return a placeholder");
+  assert.equal(
+    isPermanent402(caught),
+    true,
+    "the rejection must still satisfy isPermanent402",
+  );
+  assert.match(String(caught), /openrouter_credits/, "the message the status comment will carry names credit exhaustion");
+  // The guard stamps nonRetryable (the QUB-91 stage retry
+  // contract) so the walkthrough sub-stage does not burn its
+  // remaining attempts on a dead account.
+  assert.equal((caught as { nonRetryable?: boolean }).nonRetryable, true);
 });
 
 test("generateWalkthrough truncates responses longer than MAX_WALKTHROUGH_CHARS", async () => {

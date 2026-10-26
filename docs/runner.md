@@ -1397,9 +1397,26 @@ END ===` block or the step budget runs out.
 
 ### OpenRouter hardening (BOOP-56→BOOP-66)
 
-- **BOOP-57 SDK-native retries.** `retryCodes: ["413","429","5XX"]`,
+- **BOOP-57 SDK-native retries.** `retryCodes: ["429","5XX"]`,
   Retry-After honoured, backoff 500ms→60s (exp 1.5, jitter), bounded
-  by a 6-min window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`; `0` disables).
+  by a 6-min window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`; `0` disables
+  every retry path, including the 402 loop below). 402 is out of the
+  SDK matrix: the SDK's engine sees only status codes, while the
+  permanent/transient split lives in the 402 response body (BOOP-386):
+  - **Permanent 402** (`limit_source: openrouter_credits`) fails
+    immediately — one attempt, the wrapped error keeps the body, and
+    the degradation consumers (walkthrough placeholder, narrator
+    partial-failure synthesis) re-detect it via `isPermanent402()` /
+    `rethrowIfPermanent402()` and fail the run instead. The guard
+    stamps `nonRetryable` so the stage retry helper skips the
+    remaining attempts (QUB-91), and the run-level status comment
+    names credit exhaustion via the error message.
+  - **Transient 402** (`in_flight_budget_exhausted`) keeps the
+    boop-214 cascade resilience through a runner-owned retry loop in
+    the SDK wrapper (`retryTransient402`): Retry-After /
+    `retry-after-ms` honoured when the SDK attaches headers,
+    otherwise the same backoff curve, bounded by the same retry
+    window.
 - **BOOP-58 abort semantics.** `AbortSignal.timeout` + `strictFinalResponse: true`;
   `AbortError`/`TimeoutError`/`RequestTimeoutError` route to the
   timeout-kill branch.

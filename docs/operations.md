@@ -266,22 +266,35 @@ operator run passes.
 
 **Background.** OpenRouter bills in arrears and can reach a zero or
 near-zero balance between billing cycles. The runner hits the 402
-first — the OpenRouter SDK retries with `Retry-After` honored
-within a 6-minute window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`); when
-the window is exhausted the stage times out and the Job eventually
-hits its 30-minute `activeDeadlineSeconds`, which kills it.
+first. Since BOOP-386 the two 402 shapes behave differently:
+
+- **Permanent 402** (`limit_source: openrouter_credits` in the body —
+  the account itself is out of credits) fails on the first attempt.
+  No SDK retries, no stage retries: the walkthrough and narrator
+  guards re-detect the wrapped error and fail the run, and the stage
+  retry helper skips the remaining attempts. The status comment
+  carries the credit-naming message within minutes — the 30-minute
+  `activeDeadlineSeconds` stall is gone.
+- **Transient 402** (`in_flight_budget_exhausted` — the in-flight
+  budget resets as parallel experts drain) retries in the runner's
+  SDK wrapper: Retry-After honoured when the SDK attaches headers,
+  otherwise the same backoff curve, bounded by the
+  `BOOP_OPENROUTER_RETRY_WINDOW_MS` window.
 
 **Symptoms.**
 
-- The PR status comment is stuck at `Reviewing <sha>`.
-- The Job is terminated with `DeadlineExceeded`.
+- For a permanent 402: the status comment flips to `failed` within
+  minutes with a message naming the 402 and the response body
+  (`OpenRouter completion failed (402): <body>`). A stuck
+  `Reviewing <sha>` comment plus a `DeadlineExceeded` Job now
+  indicates something else (a hang or a retry storm), not a dead
+  account.
 - The runner log contains the wrapped OpenRouter error:
   `OpenRouter completion failed (402): <body>`. The body
   fields (`limit_source: openrouter_credits`, the model, and
   the full upstream response) are preserved in the
   `boop-expert-failure` artifact — `error.body` is capped at 2,000
-  chars and `error.raw` at 4,000 chars. A job killed by `activeDeadlineSeconds` may never push
-  its artifacts to storage if it dies before the push.
+  chars and `error.raw` at 4,000 chars.
 
 **How to read the balance.** The `OPENROUTER_API_KEY` lives in
 `boop-secrets`. Two reads:
@@ -306,9 +319,11 @@ killed by `activeDeadlineSeconds` may never flush its artifacts
 to storage; the dispatch snapshot is written to the Job's work
 volume and is not available via the artifact API.
 
-**Recovery.** Recharge the account at openrouter.ai. The 30-minute
-Job deadline clears the stuck Jobs on its own; cancelling them is
-optional rather than required.
+**Recovery.** Recharge the account at openrouter.ai. A permanent-402
+run has already reached `failed` by the time you read the comment —
+no stuck Jobs to clear. Cancelling a still-running Job is only
+relevant for the transient shape when its retry window is unusually
+long.
 
 **What to do with runs that died.** The receiver deduplicates by SHA
 — a re-push of the same commit does **not** re-trigger a review.

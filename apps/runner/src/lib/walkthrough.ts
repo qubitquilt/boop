@@ -52,7 +52,7 @@
 // through an apology would propagate the same failure
 // downstream that the no-tools path used to produce.
 
-import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
+import { buildTelemetry, rethrowIfPermanent402, stripOpenRouterPrefix } from "./openrouter.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
 import { RANGE_UNAVAILABLE, establishedScopeRange } from "./diff_scope.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
@@ -215,6 +215,16 @@ export async function generateWalkthrough(
       ...(typeof walkthroughTemperature === "number" ? { temperature: walkthroughTemperature } : {}),
     });
   } catch (err) {
+    // BOOP-386: permanent 402 (account out of credits) fails
+    // immediately — no placeholder, no stage retries. The shared
+    // guard logs, stamps nonRetryable (the stage retry helper
+    // honours the flag and skips the remaining attempts), and
+    // rethrows so the run fails visibly with a status comment
+    // that names credit exhaustion. Every other error keeps the
+    // placeholder fallback below.
+    rethrowIfPermanent402(err, (stage, msg, extra) => deps.log?.(stage, msg, extra), "walkthrough");
+    // Transient failure or non-402 permanent error: fall back to
+    // the placeholder so experts read the diff directly.
     deps.log?.("walkthrough", "llm call failed; using placeholder", {
       err: String(err instanceof Error ? err.message : err),
     });
