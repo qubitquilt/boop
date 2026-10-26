@@ -55,6 +55,7 @@ done
 # layout.
 query_flat="$(printf '%s' "${query_doc}" | tr '\n' ' ' | tr -s ' ')"
 for needle in \
+  'repository(owner: $owner, name: $repo)' \
   'qualifiedName: "refs/heads/main"' \
   'compare(headRef: $base)' \
   'headRefName: $base' \
@@ -69,7 +70,9 @@ for needle in \
   esac
 done
 
-# And it must be about the branch this run was given.
+# And it must be bound to the branch this run was given. A run with no
+# expected branch fails closed rather than comparing empty to empty.
+: "${BASE_FIXTURE:?fake gh: BASE_FIXTURE is not set}"
 if [ "${base_value}" != "${BASE_FIXTURE}" ]; then
   echo "fake gh: base variable was '${base_value}', expected '${BASE_FIXTURE}'" >&2
   exit 1
@@ -82,19 +85,21 @@ SCRIPT
   chmod +x "${dir}/gh"
 }
 
-# Run the guard against a fixture. Usage: run_guard <dir> <ahead> <merged> [args...]
-# The third remaining argument is the base branch under test; the
-# fixture checks that the query names exactly that branch. GITHUB_OUTPUT
-# and GITHUB_ENV are blanked because Actions exports both for every
-# step; a case that means to exercise one of them sets it explicitly.
+# Run the guard against a fixture. The forwarded positionals are spelled
+# out so the fixture's expected base is traceable to the case's own
+# arguments; GITHUB_OUTPUT and GITHUB_ENV are blanked because Actions
+# exports both for every step, and a case exercising one sets it
+# explicitly.
 run_guard() {
   local dir="$1"
   local ahead="$2"
   local merged="$3"
-  shift 3
-  AHEAD_BY="${ahead}" MERGED_COUNT="${merged}" BASE_FIXTURE="${3:-}" \
+  local repo="${4:-}"
+  local pr_number="${5:-}"
+  local base_branch="${6:-}"
+  AHEAD_BY="${ahead}" MERGED_COUNT="${merged}" BASE_FIXTURE="${base_branch}" \
     GITHUB_OUTPUT='' GITHUB_ENV='' \
-    PATH="${dir}:${PATH}" bash "${GUARD}" "$@"
+    PATH="${dir}:${PATH}" bash "${GUARD}" "${repo}" "${pr_number}" "${base_branch}"
 }
 
 # --- 1. base is main → pass ---------------------------------------------
@@ -253,5 +258,43 @@ done
 grep -Fq "${expected}" "${WORKFLOW}" \
   || fail "workflow does not pass repo, PR, and base to the guard in order"
 echo "ok: workflow wiring matches the script contract"
+
+# --- 13. The fixture fails closed on its own contract -------------------
+# Every case above satisfies the fixture, so its rejection paths need
+# their own pin: a loosened needle or a dropped binding check would
+# otherwise leave the suite green, which is how the old two-substring
+# check survived.
+make_fake_gh "${work}/gh-selftest"
+read -r -d '' good_query <<'QUERY' || true
+query { repository(owner: $owner, name: $repo) { ref(qualifiedName: "refs/heads/main") { compare(headRef: $base) { aheadBy } } pullRequests(headRefName: $base, baseRefName: "main", states: MERGED, first: 1) { totalCount } } }
+QUERY
+read -r -d '' wrong_repo_query <<'QUERY' || true
+query { repository(owner: $owner, name: "other-repo") { ref(qualifiedName: "refs/heads/main") { compare(headRef: $base) { aheadBy } } pullRequests(headRefName: $base, baseRefName: "main", states: MERGED, first: 1) { totalCount } } }
+QUERY
+
+rc=0
+err="$(AHEAD_BY=0 MERGED_COUNT=0 BASE_FIXTURE=main \
+  "${work}/gh-selftest/gh" --jq '.data' \
+  -f "query=${wrong_repo_query}" -f base=main 2>&1 >/dev/null)" || rc=$?
+[ "${rc}" -eq 1 ] || fail "fixture accepted a query against another repository (exit ${rc})"
+echo "${err}" | grep -q "repository(owner" \
+  || fail "wrong-repository refusal did not name the fragment: ${err}"
+
+rc=0
+err="$(AHEAD_BY=0 MERGED_COUNT=0 BASE_FIXTURE=main \
+  "${work}/gh-selftest/gh" --jq '.data' \
+  -f "query=${good_query}" -f base=other-branch 2>&1 >/dev/null)" || rc=$?
+[ "${rc}" -eq 1 ] || fail "fixture accepted a mismatched base binding (exit ${rc})"
+echo "${err}" | grep -q "expected 'main'" \
+  || fail "binding refusal did not name the expected branch: ${err}"
+
+rc=0
+err="$(env -u BASE_FIXTURE AHEAD_BY=0 MERGED_COUNT=0 \
+  "${work}/gh-selftest/gh" --jq '.data' \
+  -f "query=${good_query}" -f base=main 2>&1 >/dev/null)" || rc=$?
+[ "${rc}" -eq 1 ] || fail "fixture accepted a run with no expected base (exit ${rc})"
+echo "${err}" | grep -q "BASE_FIXTURE" \
+  || fail "unset-base refusal was not named: ${err}"
+echo "ok: the fixture rejects another repository, a wrong base, and an unset expectation"
 
 echo "all ci-stranded-stack-guard tests passed"
