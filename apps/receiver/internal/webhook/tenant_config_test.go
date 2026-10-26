@@ -574,7 +574,7 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 		CustomSkills:    inline.CustomSkills,
 		RunnerImage:     inline.RunnerImage,
 		RunnerResources: inline.RunnerResources,
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}

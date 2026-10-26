@@ -8,7 +8,7 @@ import "testing"
 // scans skills/boop/review/ only and would never recreate it — so
 // this test is the drift guard the generator cannot provide.
 func TestBOOP411_AutoFixerAgentIsMountedIntoTheReviewJobConfigMap(t *testing.T) {
-	job, err := buildJob(boop345Vars())
+	job, err := buildJob(boop345Vars(), "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}

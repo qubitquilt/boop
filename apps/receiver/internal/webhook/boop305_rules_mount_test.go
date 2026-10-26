@@ -46,7 +46,7 @@ var ruleMountEntries = []struct {
 }
 
 func TestBOOP305_RulesAreMountedIntoTheReviewJobConfigMap(t *testing.T) {
-	job, err := buildJob(boop345Vars())
+	job, err := buildJob(boop345Vars(), "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}

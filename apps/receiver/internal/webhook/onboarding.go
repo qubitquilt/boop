@@ -524,6 +524,14 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	if h.kube == nil {
 		return store.TenantRepo{}, errors.New("onboarding: kube client not configured")
 	}
+	if h.cfg.TargetNamespace == "" {
+		// Fail closed with the cause named, the same contract
+		// FetchPodLogs and the router controller apply: an empty
+		// target namespace would otherwise surface as a confusing
+		// API error from the first create instead (BOOP-395
+		// review, F2).
+		return store.TenantRepo{}, errors.New("onboarding: target namespace unset")
+	}
 	tenant, err := h.store.GetTenant(ctx, tenantID)
 	if err != nil {
 		return store.TenantRepo{}, fmt.Errorf("onboarding: load tenant: %w", err)
@@ -563,7 +571,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 		return store.TenantRepo{}, fmt.Errorf("onboarding: mint init job token: %w", err)
 	}
 	dashboard := initJobDashboard{
-		URL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		URL:   h.receiverServiceURL(),
 		Token: initToken,
 	}
 

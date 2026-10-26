@@ -578,7 +578,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// shape as the original Job so the rerun's
 		// telemetry lands in the same data layer. The
 		// per-Job token is minted fresh for this Job.
-		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		DashboardURL:   h.receiverServiceURL(),
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// BOOP-307: a rerun keeps the same CI-artifact source as
 		// the original review.
@@ -606,7 +606,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		RunnerImage:         inlineRunnerImage(inline),
 		RunnerResources:     inlineRunnerResources(inline),
 		TenantOpenRouterKey: byokKey,
-	})
+	}, h.cfg.TargetNamespace)
 	if err != nil {
 		return newName, fmt.Errorf("build rerun job: %w", err)
 	}

@@ -254,7 +254,7 @@ func TestBOOP345_SharedSecurityContextsUnchanged(t *testing.T) {
 	}
 
 	// The review Job must still get the same contexts after the extraction.
-	review, err := buildJob(boop345Vars())
+	review, err := buildJob(boop345Vars(), "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestBOOP345_SharedSecurityContextsUnchanged(t *testing.T) {
 // A review Job still matches the selector the reconciler now uses, so
 // narrowing the walk did not exclude real reviews.
 func TestBOOP345_ReviewJobStillMatchesSelector(t *testing.T) {
-	review, err := buildJob(boop345Vars())
+	review, err := buildJob(boop345Vars(), "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestBOOP345_ReconcilerIgnoresNonReviewJobs(t *testing.T) {
 	h := newBOOP344Handler(t)
 	sel := labels.SelectorFromSet(labels.Set{"app": "boop"})
 
-	review, err := buildJob(boop345Vars())
+	review, err := buildJob(boop345Vars(), "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}

@@ -557,7 +557,7 @@ func TestFeatureFlag_NextJobCarriesResolvedSet(t *testing.T) {
 		DashboardURL: "http://x", JobTokenSecret: "test-job-token-secret",
 		InstallationID: "1",
 		FeatureFlags:   string(raw),
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -590,7 +590,7 @@ func TestFeatureFlag_NextJobCarriesResolvedSet(t *testing.T) {
 		ReviewNumber: "1", JobName: "boop-acme-boop-1-aaaaaaa",
 		DashboardURL: "http://x", JobTokenSecret: "test-job-token-secret",
 		InstallationID: "1",
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob 2: %v", err)
 	}

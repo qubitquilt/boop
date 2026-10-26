@@ -207,6 +207,95 @@ func TestSubmitJob_AcquiresOnboardingLeaseInTargetNamespace(t *testing.T) {
 	}
 }
 
+// The success path the B1 finding left untested: with the review
+// Job's spec stamp agreeing with the request namespace, createJob
+// lands the Job in Config.TargetNamespace — the fake clientset
+// enforces the same object-stamp/request agreement the API server
+// does, so a spec still stamped with the old hardcoded namespace
+// fails this create with a BadRequest. The Lease stays held by the
+// Job on the success path (the reconciler owns the release), and
+// the Job env carries the dashboard URL derived from the
+// configured namespace (F1).
+func TestSubmitJob_CreatesReviewJobInTargetNamespace(t *testing.T) {
+	const (
+		owner    = "alpha"
+		repo     = "boop"
+		number   = 42
+		headSHA  = "abcdef0123456789abcdef0123456789abcdef01"
+		tenantID = "acme"
+		// Matches seedTenant's installation id.
+		installID = int64(67890)
+		delivery  = "boop395-review-job-create"
+	)
+	ctx := context.Background()
+	h, kube, _ := newBOOP395Handler(t)
+	seedTenant(t, h.store, tenantID)
+
+	out, err := h.OnboardTenantRepo(ctx, tenantID, owner, repo, "main")
+	if err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	if err := h.store.MarkOnboardingState(ctx, tenantID, owner, repo, store.OnboardingReady); err != nil {
+		t.Fatalf("mark ready: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	ok, err := h.submitJob(ctx, w, submitJobArgs{
+		delivery:         delivery,
+		owner:            owner,
+		repo:             repo,
+		number:           number,
+		headSHA:          headSHA,
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   installID,
+		reviewNumber:     1,
+		verifiedTenantID: tenantID,
+	})
+	if err != nil {
+		t.Fatalf("submitJob: %v", err)
+	}
+	if !ok {
+		t.Fatalf("submitJob returned ok=false; want the create to land (status=%d body=%s)", w.Code, w.Body.String())
+	}
+
+	// The review Job exists in the configured namespace, stamped
+	// with the same namespace.
+	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	job, err := kube.BatchV1().Jobs(boop395Namespace).Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("review job in %s: %v", boop395Namespace, err)
+	}
+	if job.Namespace != boop395Namespace {
+		t.Errorf("review job namespace = %q, want %q", job.Namespace, boop395Namespace)
+	}
+	if _, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("review job in dev-tools: err = %v, want NotFound", err)
+	}
+
+	// F1: the runner's telemetry URL is derived from the
+	// configured namespace, not a hardcoded Service DNS.
+	var dashboardURL string
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "BOOP_DASHBOARD_URL" {
+			dashboardURL = env.Value
+		}
+	}
+	if want := "http://boop-receiver." + boop395Namespace + ".svc.cluster.local:8080"; dashboardURL != want {
+		t.Errorf("BOOP_DASHBOARD_URL = %q, want %q", dashboardURL, want)
+	}
+
+	// The Lease stays held by this Job on the success path — the
+	// reconciler releases it when the Job terminates.
+	lease, err := kube.CoordinationV1().Leases(boop395Namespace).Get(ctx, out.LeaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != jobName {
+		t.Errorf("Lease holder = %v, want %q (held while the review runs)", lease.Spec.HolderIdentity, jobName)
+	}
+}
+
 // The reconciler releases the Lease in Config.TargetNamespace —
 // the same object onboarding created and the review path held.
 func TestReconcileJobsOnce_ReleasesOnboardingLeaseInTargetNamespace(t *testing.T) {

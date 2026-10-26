@@ -205,7 +205,7 @@ func TestBuildJobForwardsOpenRouterSDKEnabled(t *testing.T) {
 		InstallationID:       "1",
 		OpenRouterSDKEnabled: "1",
 		JobTokenSecret:       "test-job-token-secret",
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestBuildJobForwardsOpenRouterModel(t *testing.T) {
 				InstallationID:  "1",
 				OpenRouterModel: c.model,
 				JobTokenSecret:  "test-job-token-secret",
-			})
+			}, "dev-tools")
 			if err != nil {
 				t.Fatalf("buildJob: %v", err)
 			}
@@ -296,7 +296,7 @@ func TestBuildJobForwardsTenantURLs(t *testing.T) {
 		RunURL:         runURL,
 		PRURL:          prURL,
 		JobTokenSecret: "test-job-token-secret",
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -788,15 +788,19 @@ func TestBuildJob(t *testing.T) {
 		InstallationID:  "987654",
 		BotLogin:        "booppr[bot]",
 		JobTokenSecret:  "test-job-token-secret",
-	})
+	}, "boop-target")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
 	if job.Name != "boop-michaelruelas-homelab-infra-42-abc1234" {
 		t.Errorf("job.Name = %q", job.Name)
 	}
-	if got := job.Namespace; got != "dev-tools" {
-		t.Errorf("job.Namespace = %q, want dev-tools", got)
+	// The stamp is exactly the namespace the caller passes — the
+	// value createJob targets. A hardcoded constant here would
+	// mismatch the request namespace on any other cluster and the
+	// API server would reject the create (BOOP-395 review, B1).
+	if got := job.Namespace; got != "boop-target" {
+		t.Errorf("job.Namespace = %q, want boop-target (the caller's namespace)", got)
 	}
 	cont := job.Spec.Template.Spec.Containers[0]
 	if cont.Image != "ghcr.io/michaelruelas/boop-runner:dev" {
@@ -964,7 +968,7 @@ func TestBuildJob_RejectsUnsafeBaseRef(t *testing.T) {
 				ReviewNumber:   "1",
 				InstallationID: "1234",
 				BotLogin:       "booppr[bot]",
-			})
+			}, "dev-tools")
 			if err == nil {
 				t.Errorf("buildJob accepted unsafe base ref %q", c.ref)
 			}
@@ -1000,7 +1004,7 @@ func TestBuildJob_RejectsBadInstallationID(t *testing.T) {
 				ReviewNumber:   "1",
 				InstallationID: c.id,
 				BotLogin:       "booppr[bot]",
-			})
+			}, "dev-tools")
 			if err == nil {
 				t.Errorf("buildJob accepted installation id %q", c.id)
 			}
@@ -1029,7 +1033,7 @@ func TestBuildJob_RejectsBadPreviousHeadSHA(t *testing.T) {
 				ReviewNumber:    "1",
 				InstallationID:  "1234",
 				BotLogin:        "booppr[bot]",
-			})
+			}, "dev-tools")
 			if err == nil {
 				t.Errorf("buildJob accepted previous head SHA %q", ref)
 			}
@@ -2378,7 +2382,7 @@ func TestBuildJobForwardsCIArtifactPath(t *testing.T) {
 		InstallationID: "1",
 		CIArtifactPath: artifactPath,
 		JobTokenSecret: "test-job-token-secret",
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
@@ -2415,7 +2419,7 @@ func TestBuildJobForwardsModelRoutingJSON(t *testing.T) {
 		InstallationID:   "1",
 		ModelRoutingJSON: table,
 		JobTokenSecret:   "test-job-token-secret",
-	})
+	}, "dev-tools")
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
 	}
