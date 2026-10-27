@@ -28,7 +28,7 @@ import {
   type PriorFindingInput,
   type RunIndexRow,
 } from "./prior_findings.ts";
-import type { PriorAdjudication } from "../types.ts";
+import type { PriorAdjudication, PriorFindingStatus } from "../types.ts";
 
 const CURRENT_REVIEW_ID = "current-run-uuid";
 const CURRENT_HEAD_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -1287,11 +1287,28 @@ test("buildPriorAdjudications joins the original verdict text with the classifie
       lens: "api-surface",
     },
   ];
-  // The builder reads only id + status from the classifier's output —
-  // the narrowed parameter shape the production call sites satisfy.
-  const classified: Parameters<typeof buildPriorAdjudications>[1] = [
-    { id: "F2", status: "still-open" },
-    { id: "B1", status: "fixed" },
+  // Runtime classifier rows carry a mechanical rationale; the builder
+  // reads only id + status from them (the narrowed parameter shape the
+  // production call sites satisfy). The rationale here is DISTINCT
+  // from the ledger row's verdict text, so the assertions below prove
+  // the ledger body wins — a builder that preferred the classifier's
+  // rationale would fail them.
+  const classified: Array<{
+    id: string;
+    status: PriorFindingStatus;
+    rationale: string;
+  }> = [
+    {
+      id: "F2",
+      status: "still-open",
+      rationale:
+        "line 91 is unchanged in the new diff; the original concern still applies",
+    },
+    {
+      id: "B1",
+      status: "fixed",
+      rationale: "the file is no longer present at HEAD (deleted)",
+    },
   ];
   const nonIssues: PriorFindingInput[] = [
     {
@@ -1317,7 +1334,17 @@ test("buildPriorAdjudications joins the original verdict text with the classifie
     rows[1].body,
     "the deadline only holds while ceilings stay low",
   );
-  assert.doesNotMatch(rows[1].body, /unchanged in the new diff/);
+  assert.equal(rows[2].body, "the guard is absent");
+  // The ledger body wins over the classifier row's mechanical
+  // rationale, in the rows and in the rendered block.
+  for (const r of rows) {
+    assert.doesNotMatch(r.body, /unchanged in the new diff/);
+    assert.doesNotMatch(r.body, /no longer present at HEAD/);
+  }
+  assert.doesNotMatch(
+    renderPriorAdjudicationsBlock(rows),
+    /unchanged in the new diff/,
+  );
   assert.equal(rows[0].status, "verified-non-issue");
 });
 
@@ -1337,6 +1364,22 @@ test("renderPriorAdjudicationsBlock is empty when nothing is seeded", () => {
 });
 
 test("renderPriorAdjudicationsBlock renders one line per adjudication with statuses", () => {
+  // Runtime-shaped classifier row: the mechanical rationale rides
+  // along, which is what makes the doesNotMatch below load-bearing —
+  // the block must carry the ledger's verdict text, never the
+  // classifier's.
+  const classified: Array<{
+    id: string;
+    status: PriorFindingStatus;
+    rationale: string;
+  }> = [
+    {
+      id: "F2",
+      status: "still-open",
+      rationale:
+        "line 91 is unchanged in the new diff; the original concern still applies",
+    },
+  ];
   const rows = buildPriorAdjudications(
     [
       {
@@ -1349,7 +1392,7 @@ test("renderPriorAdjudicationsBlock renders one line per adjudication with statu
         lens: "cross-module-coupling",
       },
     ],
-    [{ id: "F2", status: "still-open" }],
+    classified,
     [
       {
         id: "cmc-nonissue-fieldname-pairing",
