@@ -5366,15 +5366,18 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // (2026-09-16 retro, action item 4 + BOOP-82's partition): posted
   // canonical findings the summary shows neither as a Findings-table
   // row nor in the Also-flagged section. Three kinds land here:
-  // narrator folds and reconciler drops that stayed invisible
-  // (canonicalFolded minus the overflow-rendered and already-visible
-  // exclusions), findings the unanchored fold rendered as prose
-  // (foldRenderedEntries — "folded into prose", the record's existing
-  // semantic), and findings beyond the overflow cap. The artifact's
-  // findings ledger lists every posted finding; this record plus the
-  // overflow rows is the bridge to the comment the author reads, and
-  // the run log line makes the merge visible without opening the
-  // artifact. posted − unanchored == comment rows + folded + overflow.
+  // no-row entries the section does not render — narrator folds and
+  // reconciler drops minus the overflow-rendered, adjacent-routed, and
+  // fold-rendered ones (a no-row finding whose inline posts keeps its
+  // entry: the record is the no-row accounting the invariant reads, so
+  // the terms stay disjoint) —, findings the unanchored fold rendered
+  // as prose (foldRenderedEntries — "folded into prose", the record's
+  // existing semantic), and findings beyond the overflow cap. The
+  // artifact's findings ledger lists every posted finding; this record
+  // plus the overflow rows is the bridge to the comment the author
+  // reads, and the run log line makes the merge visible without
+  // opening the artifact. posted − unanchored == comment rows + folded
+  // + overflow.
   state.dedupeRecord = [
     ...reconciliation.report.canonicalFolded.filter(
       (e) =>

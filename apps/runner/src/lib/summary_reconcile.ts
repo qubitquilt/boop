@@ -201,13 +201,16 @@ export type ReconcileReport = {
   // comment (2 rows) with no bridge. This field is the bridge.
   //
   // BOOP-82: this list is also the invisible set's candidate source.
-  // The narrate stage partitions it into the "Also flagged (not
-  // inlined)" section's rows (rendered, ≤ OVERFLOW_MAX_ROWS) and the
-  // folded record that remains (hidden, bundle only), after excluding
-  // findings that are already visible some other way (a posted inline,
-  // the Adjacent section, the unanchored fold). The posted-vs-comment
-  // invariant reads the two halves: posted − unanchored == table rows
-  // + overflow rows + folded.
+  // The narrate stage splits it in two. The overflow candidates are the
+  // entries nothing else already renders — not a posted inline
+  // (inlineRenderedCanonicalIds), not an Adjacent bullet (BOOP-361's
+  // route), not an unanchored-fold bullet (BOOP-438) — and the first
+  // OVERFLOW_MAX_ROWS render under "Also flagged (not inlined)". The
+  // folded record keeps every remaining no-row entry, INCLUDING the
+  // inline-rendered ones: a finding whose inline posts is visible but
+  // has no table row, and the record is the no-row accounting the
+  // invariant reads. posted − unanchored == table rows + overflow rows
+  // + folded.
   canonicalFolded: DedupeRecordEntry[];
 };
 

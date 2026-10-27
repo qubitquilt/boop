@@ -420,6 +420,8 @@ test("formatReviewComment: the Also-flagged section becomes the presented table 
     "| B7 | Blocking | `src/overflow.ts:9` | The 1s deadline hides a cross-layer contract |",
     "| api-1s-deadline | Follow-up | `no anchor` | use `a \\| b` marker here |",
     "",
+    "…and 2 more in the artifact bundle's findings ledger (findings.json).",
+    "",
   ].join("\n");
   const out = formatReviewComment(raw, []);
   // A narrator-shaped id gets the joined badge; a canonical
@@ -436,6 +438,13 @@ test("formatReviewComment: the Also-flagged section becomes the presented table 
   // The heading and explainer survive the rewrite.
   assert.match(out, /## Also flagged \(not inlined\)/);
   assert.match(out, /nothing the review posted goes unread/);
+  // The bundle pointer stays BELOW the rows it describes — the after
+  // the presented table, not riding up with the explainer (PR #744
+  // review, O1).
+  const pointerAt = out.indexOf("…and 2 more");
+  const lastRowAt = out.lastIndexOf("<sub>`no anchor`</sub>");
+  assert.ok(pointerAt > -1 && lastRowAt > -1 && pointerAt > lastRowAt,
+    "the pointer must follow the presented rows");
 });
 
 test("formatReviewComment: a non-conforming Also-flagged row bails the rewrite (BOOP-82)", () => {

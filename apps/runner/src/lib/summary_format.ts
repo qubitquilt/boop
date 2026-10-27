@@ -29,6 +29,7 @@ import {
   tierGroupBadge,
   type ReviewVerdict,
 } from "./badges.ts";
+import { ALSO_FLAGGED_HEADING } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -463,10 +464,15 @@ function rewriteUnanchoredSection(body: string): string {
 
 // --- Also flagged (not inlined) → the same table shape (BOOP-82) ---------
 
-// The section heading the narrate stage writes (summary_reconcile.ts
-// owns the spelling; this module's rewrite and the placement check's
-// exemption both match it).
-const ALSO_FLAGGED_HEADING_RE = /^Also flagged \(not inlined\)$/i;
+// The section heading the narrate stage writes. The regex derives from
+// the shared constant (summary_reconcile.ts owns the spelling; the
+// placement check's exemption reads the same import), so the writer,
+// the exemption, and this rewrite cannot drift on the string — the
+// cross-reader drift the PR #744 review flagged (F3).
+const ALSO_FLAGGED_HEADING_RE = new RegExp(
+  `^${ALSO_FLAGGED_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+  "i",
+);
 
 // The section's raw row grammar. The id cell is permissive — a
 // canonical Finding.id is expert-minted ("api-1s-deadline"), not the
@@ -492,12 +498,26 @@ function rewriteAlsoFlaggedSection(body: string): string {
   const section = idx >= 0 ? sections[idx] : undefined;
   if (!section) return body;
 
+  // Split the section into prose before the table, the table's own
+  // lines, and prose after it. The bundle pointer must stay BELOW the
+  // rows it describes, so the after-prose re-appends in place instead
+  // of riding up with the heading prose when the table is rewritten
+  // (PR #744 review, O1).
+  let firstTableAt = -1;
+  let lastTableAt = -1;
+  for (let i = 0; i < section.lines.length; i += 1) {
+    if (/^\|/.test(section.lines[i] ?? "")) {
+      if (firstTableAt < 0) firstTableAt = i;
+      lastTableAt = i;
+    }
+  }
+  if (firstTableAt < 0) return body;
+  const before = section.lines.slice(0, firstTableAt);
+  const after = section.lines.slice(lastTableAt + 1);
+
   const rendered: string[] = [];
   let rowsSeen = 0;
-  for (const line of section.lines) {
-    // Prose (heading, explainer, bundle pointer) rides along untouched;
-    // only the table's own lines participate in the rewrite.
-    if (!/^\|/.test(line)) continue;
+  for (const line of section.lines.slice(firstTableAt, lastTableAt + 1)) {
     if (/^\|\s*ID\s*\|/i.test(line)) continue;
     if (/^\|[\s-:|]+\|\s*$/.test(line)) continue;
     const m = ALSO_FLAGGED_ROW_RE.exec(line);
@@ -522,15 +542,8 @@ function rewriteAlsoFlaggedSection(body: string): string {
   }
   if (rowsSeen === 0 || rendered.length === 0) return body;
 
-  // Keep the heading and the prose under it; replace the table.
-  const heading = section.lines[0] ?? "## Also flagged (not inlined)";
-  const out: string[] = [];
-  for (const line of section.lines) {
-    if (/^\|/.test(line)) continue;
-    out.push(line);
-  }
-  while (out.length > 0 && !out[out.length - 1]!.trim()) out.pop();
-  section.lines = [...out, "", ...PRESENTED_HEADER, ...rendered];
+  while (before.length > 0 && !before[before.length - 1]!.trim()) before.pop();
+  section.lines = [...before, "", ...PRESENTED_HEADER, ...rendered, ...after];
   return joinSections(preamble, sections);
 }
 

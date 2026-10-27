@@ -1907,7 +1907,10 @@ The runner then:
   positional), one the adjacent route promoted (BOOP-361), and one the
   unanchored fold renders as prose (BOOP-438; that finding counts in
   the folded record as `anchorless-fold` instead of rendering twice).
-  The cap is 12 rows; beyond it the section ends with a pointer to the
+  The folded record keeps the no-row entries the section does not
+  render — including inline-only-visible ones — so the invariant's
+  terms stay disjoint. The cap is 12 rows; beyond it the section ends
+  with a pointer to the
   artifact bundle's findings ledger and the remainder count as folded.
   With the overflow term, BOOP-69's posted-vs-comment invariant reads
   **posted − unanchored == Findings-table rows + folded + overflow

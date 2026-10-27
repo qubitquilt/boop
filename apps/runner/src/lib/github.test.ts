@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { CHECKLIST_ROWS } from "./checklist.ts";
 import { formatReviewComment, unanchoredBullet } from "./summary_format.ts";
+import { appendAlsoFlaggedSection } from "./summary_reconcile.ts";
 import {
   postStatus,
   postReview,
@@ -2400,4 +2401,67 @@ test("dropUnreferencedPathLineRefs: the presented overflow table keeps its ancho
   );
   const out = dropUnreferencedPathLineRefs(presented, new Set());
   assert.match(out, /<sub>`src\/overflow\.ts:95`<\/sub>/, "the presented sub-line anchor survives");
+});
+
+test("dropUnreferencedPathLineRefs: an end-of-body Also-flagged section keeps its anchors (BOOP-82)", () => {
+  // The third placement fallback puts the section last, where no `##`
+  // heading ever closes the exemption. The close-at-body-end branch is
+  // load-bearing there: a regression would strip the section's anchors
+  // silently (PR #744 review, O2).
+  const body = [
+    "## TL;DR",
+    "",
+    "A stray `src/prose.ts:7` outside the section.",
+    "",
+    "## Also flagged (not inlined)",
+    "",
+    "These findings carry neither an inline comment nor a Findings-table row. " +
+      "They are listed here so nothing the review posted goes unread.",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| api-1s-deadline | Follow-up | `src/overflow.ts:95` | contract |",
+    "",
+    "…and 2 more in the artifact bundle's findings ledger (findings.json).",
+  ].join("\n");
+  const out = dropUnreferencedPathLineRefs(body, new Set());
+  assert.match(out, /`src\/overflow\.ts:95`/, "the last section's anchors survive to the body's end");
+  assert.match(out, /findings\.json/, "the pointer survives");
+  assert.doesNotMatch(out, /src\/prose\.ts:7/, "prose outside the section is still stripped");
+});
+
+test("the overflow section survives the full post pipeline: build, format, strip (BOOP-82)", () => {
+  // The composition the three readers share: the narrate stage builds
+  // the section from the shared heading constant, the summary stage
+  // rewrites it into the presented table, and postReview's placement
+  // check strips unreferenced path:line — except inside this section.
+  // Each reader's unit tests use hand-built strings; this flows ONE
+  // builder output through all three, so a heading one matcher accepts
+  // and another misses fails here instead of stripping anchors at post
+  // time (PR #744 review, F3).
+  const raw = appendAlsoFlaggedSection(
+    ["## TL;DR", "", "Body prose with `src/prose.ts:7` outside the section.", ""].join("\n"),
+    [
+      {
+        id: "api-1s-deadline",
+        severity: "follow-up",
+        path: "src/overflow.ts",
+        line: 95,
+        title: "contract",
+      },
+      { id: "b-anchorless", severity: "blocking", path: "", line: 0, title: "no anchor finding" },
+    ],
+    2,
+  );
+  const formatted = formatReviewComment(raw, []);
+  const shipped = dropUnreferencedPathLineRefs(formatted, new Set());
+  // The presented table ships with its anchors, the no-anchor cell
+  // survives, the pointer follows the rows, and prose outside the
+  // section is stripped.
+  assert.match(shipped, /<sub>`src\/overflow\.ts:95`<\/sub>/, "the presented anchor survives the strip");
+  assert.match(shipped, /<sub>`no anchor`<\/sub>/);
+  const pointerAt = shipped.indexOf("…and 2 more");
+  const lastRowAt = shipped.lastIndexOf("<sub>`no anchor`</sub>");
+  assert.ok(pointerAt > lastRowAt, "the pointer stays below the rows");
+  assert.doesNotMatch(shipped, /src\/prose\.ts:7/, "prose outside the section is still stripped");
 });

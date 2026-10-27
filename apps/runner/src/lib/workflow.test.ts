@@ -10784,3 +10784,63 @@ test("zero invisible findings render no Also-flagged section (BOOP-82)", async (
   assert.deepEqual(state.overflowRows, []);
   assert.deepEqual(state.dedupeRecord, []);
 });
+
+test("a routed-to-Adjacent finding never leaks into the overflow section (BOOP-82)", async () => {
+  // The route (BOOP-361) promotes the out-of-scope comment to an
+  // Adjacent bullet and drops its finding from the fold record. The
+  // same exclusion must keep it out of the overflow candidates: a leak
+  // would migrate the finding from the folded term to the overflow
+  // term, the invariant would still balance, and the author would read
+  // the same finding twice (PR #744 review, F4).
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | guess row |"],
+    [
+      '{"id":"B1","path":"src/foo.ts","existing_code":"const c = 3;","body":"in-scope detail"}',
+      '{"id":"F1","path":"src/bar.ts","existing_code":"const alsoAbsent = 0;","body":"the caller side also needs the guard"}',
+    ],
+  );
+  const state = await runNarrateStage(
+    block,
+    [
+      {
+        id: "B-1",
+        expert: "stub-expert",
+        severity: "blocking",
+        title: "guess row",
+        body: "The in-scope snippet anchors on the reviewed line.",
+        path: "src/foo.ts",
+        line: 10,
+      },
+      {
+        id: "F-1",
+        expert: "stub-expert",
+        severity: "follow-up",
+        title: "fold me",
+        body: "The out-of-scope snippet cannot be anchored.",
+        path: "src/bar.ts",
+        line: 1,
+      },
+    ],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.match(review.summary, /## Adjacent observations/, "the route renders the finding");
+  assert.doesNotMatch(review.summary, /## Also flagged/, "the routed finding never renders in overflow");
+  assert.deepEqual(state.overflowRows, []);
+  assert.deepEqual(
+    state.dedupeRecord,
+    [],
+    "rendered-adjacent: in no invariant term, the pre-existing adjacent hole",
+  );
+});
