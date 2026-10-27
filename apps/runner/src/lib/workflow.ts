@@ -182,11 +182,14 @@ import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
 import {
   applyIgnoredSignal,
+  buildPriorAdjudications,
   classifyPriorFindings,
   fetchAddressedSignal,
   fetchPriorFindings,
   readPriorFindingsFromMetaDir,
+  renderPriorAdjudicationsBlock,
   renderPriorFindingsBlock,
+  type PriorFindingInput,
 } from "./prior_findings.ts";
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
@@ -611,10 +614,11 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "prior-adjudications",
     statusStage: null,
     description:
-      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
+      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. The expert-facing rows (priorAdjudications / priorAdjudicationsBlock) carry the prior run's original verdict text plus the ledger's verified non-issue rows (kind: \"non-issue\") as \"already verified\"; the defect rows keep the narrator's triage and the receiver POST unchanged. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
     input:
       "ctx (reviewNumber, reviewId, prMetaDir, prHeadSha, dashboard URL/token)",
-    output: "state.priorFindings, state.priorFindingsSummary",
+    output:
+      "state.priorFindings, state.priorFindingsSummary, state.priorAdjudications, state.priorAdjudicationsBlock",
     idempotent: true,
     retryable: true,
     failureMode: "forward",
@@ -625,7 +629,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "dispatch",
     statusStage: null,
     description:
-      "Pick the experts for this PR type and run them in parallel. Each expert is an independent OpenRouter SDK call with the lens file as system prompt and the walkthrough + diff as user message. A single expert failure rejects the whole dispatch; the workflow retry machinery re-attempts.",
+      "Pick the experts for this PR type and run them in parallel. Each expert is an independent OpenRouter SDK call with the lens file as system prompt and the walkthrough + diff as user message. The expert prompt reads the prior adjudications (ctx.priorAdjudicationsBlock, classified by the prior-adjudications stage) so a re-review cites settled ground instead of re-deriving it. A single expert failure rejects the whole dispatch; the workflow retry machinery re-attempts.",
     input: "state.walkthrough, state.classification",
     output: "state.findings = [Finding, ...]",
     idempotent: false,
@@ -3801,7 +3805,7 @@ deps.log("dispatch", "picked experts", { names });
     ? planChunks(chunkableFromSelection(state.selection), chunkOptions)
     : null;
   if (chunkPlan && chunkPlan.chunks.length > 1) {
-    await dispatchChunked(names, ctx, deps, run, shared, chunkPlan, state);
+    await dispatchChunked(names, ctxWithAdjudications(ctx, state), deps, run, shared, chunkPlan, state);
     return;
   }
   if (chunking && state.selectionDegradedReason) {
@@ -3831,7 +3835,7 @@ deps.log("dispatch", "picked experts", { names });
   // the workflow continues with a (smaller) expert pool. The
   // narrator sees zero findings when every expert failed, which
   // its placeholder path handles cleanly.
-  const result = await run(names, ctx, deps, shared);
+  const result = await run(names, ctxWithAdjudications(ctx, state), deps, shared);
   const { findings, lensTelemetry, failed: expertFailed } = normalizeDispatchResult(result);
   state.findings = findings;
   state.lensTelemetry = lensTelemetry;
@@ -3842,6 +3846,18 @@ deps.log("dispatch", "picked experts", { names });
     lensRows: lensTelemetry.length,
     failed_experts: expertFailed.length,
   });
+}
+
+// ctxWithAdjudications returns the ctx copy the expert prompt builder
+// reads the prior adjudications from (BOOP-68). Ctx is shared across
+// stages, so this is a copy, not a mutation — the same contract the
+// narrate stage's ctx copy states. An empty block returns the shared
+// ctx untouched: a run with no seeded prior findings renders the
+// expert prompt byte-identical to the pre-BOOP-68 shape.
+function ctxWithAdjudications(ctx: Ctx, state: State): Ctx {
+  const block = state.priorAdjudicationsBlock || "";
+  if (!block) return ctx;
+  return { ...ctx, priorAdjudicationsBlock: block };
 }
 
 /**
@@ -4190,6 +4206,12 @@ async function priorAdjudicationsGate(_state: State, _ctx: Ctx, _deps: Deps): Pr
 // reads the same state fields — so the classification runs exactly
 // once per run, here. Fail-open: a failed lookup leaves the state
 // fields unset, which every consumer reads as "no prior context".
+//
+// The expert-facing rows (state.priorAdjudications +
+// state.priorAdjudicationsBlock) carry the prior run's ORIGINAL
+// verdict text and the verified non-issues; the defect rows
+// (state.priorFindings + state.priorFindingsSummary) keep the
+// narrator's triage contract and the receiver POST unchanged.
 export async function priorAdjudicationsSubStage(
   ctx: Ctx,
   deps: Deps,
@@ -4213,19 +4235,15 @@ export async function priorAdjudicationsSubStage(
         deps.fs,
         deps.log,
       );
-      if (seeded.length > 0) {
-        const classified = await classifyPriorFindings(seeded, ctx, deps);
-        state.priorFindings = classified.findings;
-        state.priorFindingsSummary = {
-          ...classified.summary,
-          block: renderPriorFindingsBlock(classified.summary),
-        };
+      if (seeded.findings.length > 0 || seeded.nonIssues.length > 0) {
+        await storePriorAdjudications(seeded.findings, seeded.nonIssues, ctx, deps, state);
         deps.log("prior-adjudications", "seeded from local run index", {
           source: "runs.jsonl",
-          total: classified.summary.total,
-          fixed: classified.summary.fixed,
-          stillOpen: classified.summary.stillOpen,
-          notVerifiable: classified.summary.notVerifiable,
+          total: state.priorFindingsSummary?.total ?? 0,
+          fixed: state.priorFindingsSummary?.fixed ?? 0,
+          stillOpen: state.priorFindingsSummary?.stillOpen ?? 0,
+          notVerifiable: state.priorFindingsSummary?.notVerifiable ?? 0,
+          verifiedNonIssues: seeded.nonIssues.length,
         });
         return;
       }
@@ -4256,18 +4274,40 @@ export async function priorAdjudicationsSubStage(
     deps.log("prior-adjudications", "no prior findings to classify");
     return;
   }
-  const classified = await classifyPriorFindings(prior, ctx, deps);
+  await storePriorAdjudications(prior, [], ctx, deps, state);
+  deps.log("prior-adjudications", "classified prior findings", {
+    total: state.priorFindingsSummary?.total ?? 0,
+    fixed: state.priorFindingsSummary?.fixed ?? 0,
+    stillOpen: state.priorFindingsSummary?.stillOpen ?? 0,
+    notVerifiable: state.priorFindingsSummary?.notVerifiable ?? 0,
+  });
+}
+
+// storePriorAdjudications classifies the defect rows and builds the
+// expert-facing rows + block in one place, so the seeded local path
+// and the receiver-fed re-review path cannot drift on what lands in
+// state.
+async function storePriorAdjudications(
+  defects: PriorFindingInput[],
+  nonIssues: PriorFindingInput[],
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<void> {
+  const classified = await classifyPriorFindings(defects, ctx, deps);
   state.priorFindings = classified.findings;
   state.priorFindingsSummary = {
     ...classified.summary,
     block: renderPriorFindingsBlock(classified.summary),
   };
-  deps.log("prior-adjudications", "classified prior findings", {
-    total: classified.summary.total,
-    fixed: classified.summary.fixed,
-    stillOpen: classified.summary.stillOpen,
-    notVerifiable: classified.summary.notVerifiable,
-  });
+  state.priorAdjudications = buildPriorAdjudications(
+    defects,
+    classified.findings,
+    nonIssues,
+  );
+  state.priorAdjudicationsBlock = renderPriorAdjudicationsBlock(
+    state.priorAdjudications,
+  );
 }
 
 export async function priorFindingsSubStage(
@@ -4571,7 +4611,7 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
         ),
       ].filter((name) => Object.prototype.hasOwnProperty.call(EXPERT_POOL, name));
       if (affected.length === 0) break;
-      const reRun = (await (overrides.runExperts || runExperts)(affected, ctx, deps, {
+      const reRun = (await (overrides.runExperts || runExperts)(affected, ctxWithAdjudications(ctx, state), deps, {
         classification: state.classification,
         ranked: state.classification?.ranked,
       })) as RePassResult;
@@ -4598,7 +4638,7 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
       }
       deps.log("meta-review", "re-dispatching experts", { reDispatch });
       const run = overrides.runExperts || runExperts;
-      const reRun = (await run(reDispatch, ctx, deps, {
+      const reRun = (await run(reDispatch, ctxWithAdjudications(ctx, state), deps, {
         classification: state.classification,
         ranked: state.classification?.ranked,
       })) as RePassResult;

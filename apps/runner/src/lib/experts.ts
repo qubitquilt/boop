@@ -430,6 +430,13 @@ export function buildExpertPrompt(
     // saying the patch is unchanged, so the expert does not re-flag
     // findings the author already saw.
     ...(deltaBlock ? [deltaBlock, ""] : []),
+    // BOOP-68: what prior reviews of this PR already adjudicated — one
+    // line per prior finding plus the cite-or-spot-check rule. Empty
+    // on a first review (and whenever nothing seeded), which renders
+    // the prompt byte-identical to the pre-BOOP-68 shape. Context, not
+    // a denylist: the block's own instruction says so, so a NEW finding
+    // at a previously flagged location is never suppressed.
+    ...(ctx.priorAdjudicationsBlock ? [ctx.priorAdjudicationsBlock, ""] : []),
     // BOOP-300: the chunk this expert pass covers. A chunked
     // review must not read like a whole-PR review: the model is
     // told which files are its scope, because the diff tool is

@@ -5376,13 +5376,21 @@ test("prior-adjudications sub-stage seeds from the local run index on a local fi
     false,
   );
   // BOOP-68: the classification runs BEFORE dispatch — the seeded
-  // summary must already be on state when the experts are invoked.
+  // summary must already be on state when the experts are invoked, and
+  // the expert prompt builder reads the adjudications block from the
+  // ctx dispatch hands it.
   assert.ok(dispatchCtx, "the experts must have been invoked");
   const summaryAtDispatch = state.priorFindingsSummary as
     | { total: number }
     | undefined;
   assert.ok(summaryAtDispatch, "the seeded summary must precede dispatch");
   assert.equal(summaryAtDispatch.total, 1);
+  const captured = dispatchCtx as { priorAdjudicationsBlock?: string };
+  assert.match(
+    String(captured.priorAdjudicationsBlock || ""),
+    /coupling-1s-deadline/,
+    "dispatch must hand the experts a ctx carrying the prior adjudications block",
+  );
 });
 
 test("dispatch applies the tenant default skill set + custom skills", async () => {

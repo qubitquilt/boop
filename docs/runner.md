@@ -256,6 +256,30 @@ Three pieces shape the multi-expert dispatch:
   crashed run leaves exactly one dangling row as evidence
   instead of a silent gap.
 
+- **Prior adjudications for the expert panel (BOOP-68)** — the
+  `prior-adjudications` stage also renders the compact block the
+  expert prompts inline (`ctx.priorAdjudicationsBlock`): one line per
+  prior adjudication — `id · status · verdict` — capped at 20 rows
+  with the verdict text truncated, followed by the instruction to
+  cite or spot-check instead of re-deriving, to spend no tool budget
+  re-verifying prior-verified ground (the citation path is
+  preferred), and to keep flagging freely — the block is context,
+  not a denylist, so a NEW finding at a previously flagged location
+  is never suppressed. The rows carry the prior run's ORIGINAL
+  verdict text (headline + body), not the mechanical classification
+  rationale, and the ledger's verified non-issues (`kind:
+"non-issue"` rows, BOOP-360) surface as "already verified" without
+  entering the defect triage, the narrator's block, or the receiver
+  POST. Verified non-issue rows are read from the ledger's
+  `non_issues` array (and from posted rows carrying the stamp, an
+  older writer shape); the receiver-fed path gets the same block
+  from the same state field — receiver rows are open defects, so
+  they carry no non-issue entries. An empty prior state renders no
+  block: the expert prompt is byte-identical to the pre-BOOP-68
+  shape. The meta-review re-pass reads the same block, so a re-passed
+  expert does not re-derive settled ground either. The narrator's
+  behavior is unchanged.
+
 - **Addressed detection (BOOP-318)** — the `prior-findings` stage
   reads
   `GET /api/runs/{job}/addressed-signal`. The receiver aggregates
