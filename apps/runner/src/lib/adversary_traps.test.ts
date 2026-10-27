@@ -145,6 +145,10 @@ test("an unusable trap is dropped, never coerced", async () => {
       { line: 10, severity: "info", title: "no path", body: "The path is missing here." },
       { path: "src/a.ts", line: 10, severity: "info", title: "", body: "The title is missing here." },
       { path: "src/a.ts", line: 10, severity: "info", title: "no body", body: "" },
+      // PR #738 review F1: the raw body must clear the kill filter's own
+      // underweight threshold — the appended source note is provenance,
+      // not content, and cannot buy a stub past the gate.
+      { path: "src/a.ts", line: 10, severity: "info", title: "stub body", body: "typo." },
     ],
   });
   const { deps } = makeDeps({ reply });
@@ -222,6 +226,37 @@ test("the title leg: equal normalized title at the same path suppresses", async 
   const res = await runTrapsPass([existing], CTX, deps);
   assert.deepEqual(res.traps, []);
   assert.equal(res.suppressed, 1);
+});
+
+test("the production shape: a finding without a snippet never fabricates overlap (PR #738 F1)", async () => {
+  // At this stage of the pipeline a kept finding carries NO snippet —
+  // the narrator stamps those after narrate. A regression that treated
+  // a missing snippet as overlapping (an empty normalized line both
+  // sides share, say) would suppress every same-path trap and ship
+  // green under fixtures that hand both sides snippets. The existing
+  // side here has no snippet; the trap does; the titles differ, so the
+  // only way this trap survives is the snippet leg correctly finding
+  // nothing to overlap.
+  const existing = existingFinding({
+    title: "Something else entirely",
+    snippet: undefined,
+  });
+  const reply = JSON.stringify({
+    traps: [
+      {
+        path: "src/a.ts",
+        line: 30,
+        snippet: "defer file.Close()",
+        severity: "follow-up",
+        title: "File handle leaks on the early-return path",
+        body: "The file opened here is never closed when the guard returns.",
+      },
+    ],
+  });
+  const { deps } = makeDeps({ reply });
+  const res = await runTrapsPass([existing], CTX, deps);
+  assert.equal(res.traps.length, 1, "no snippet on the existing side means no overlap");
+  assert.equal(res.suppressed, 0);
 });
 
 test("a trap at a different path survives", async () => {

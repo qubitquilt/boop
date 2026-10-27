@@ -15,7 +15,10 @@
 //
 // Bounded: one model call, a hard cap on the emitted traps
 // (TRAPS_MAX_FINDINGS), a parse backstop against a runaway response,
-// and a per-call timeout.
+// and a per-call timeout. Validation is mechanical: the body must clear
+// the kill filter's own underweight threshold as the model wrote it —
+// the provenance note is not content and cannot buy a stub past the
+// gate.
 //
 // Fail-open: a disabled switch, a failed call, an unusable answer, and
 // an empty report all yield nothing. A failed, disabled, or empty pass
@@ -60,6 +63,7 @@ import { safeJsonParse } from "./json_shape.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
 import { normalizeProvenancePath, normalizeProvenanceTitle } from "./relevance_provenance.ts";
 import { untrustedDelimiters, wrapUntrusted } from "./prompt_parts.ts";
+import { isUnderweightBody } from "./kill_filter.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 
 /** The most traps one pass will emit. The ticket's bound, picked small: */
@@ -211,10 +215,13 @@ export function parseTraps(text: string | null | undefined): ParsedTrap[] {
  * trapFromRaw validates one reported trap and mints the Finding.
  *
  * Mechanical, no model calls: a trap needs a path, an integer line the
- * kill filter can anchor, a severity from the canonical ladder, and
- * non-empty title and body. Anything else is an unusable answer —
- * dropped with the count logged, never coerced into a finding the
- * pipeline would have to un-make downstream.
+ * kill filter can anchor, a severity from the canonical ladder, and a
+ * title and body that are usable — the body must clear the kill
+ * filter's own underweight threshold AS THE MODEL WROTE IT, because
+ * the provenance note appended below is not content and must not buy a
+ * stub past the gate (PR #738 review F1). Anything else is an unusable
+ * answer — dropped with the count logged, never coerced into a finding
+ * the pipeline would have to un-make downstream.
  */
 function trapFromRaw(raw: ParsedTrap, index: number): Finding | null {
   const path = typeof raw.path === "string" ? raw.path.trim() : "";
@@ -227,7 +234,7 @@ function trapFromRaw(raw: ParsedTrap, index: number): Finding | null {
   const title = typeof raw.title === "string" ? raw.title.trim() : "";
   const body = typeof raw.body === "string" ? raw.body.trim() : "";
   const snippet = typeof raw.snippet === "string" ? raw.snippet.trim() : "";
-  if (!path || line < 1 || !title || !body) return null;
+  if (!path || line < 1 || !title || !body || isUnderweightBody(body)) return null;
   if (!(SEVERITY_ORDER as readonly string[]).includes(severity)) return null;
   return {
     id: `TRAP-${index + 1}`,
@@ -418,7 +425,12 @@ export async function runTrapsPass(
   deps.log?.("adversary-traps", "pass complete", {
     existing: existing.length,
     parsed: parsed.length,
-    generated: kept.length,
+    // Post-dedupe candidates handed to the re-gate. Deliberately not
+    // `generated`: the sub-stage records `generated` as the post-kill-
+    // filter count in its log and summary, and the two stages lining up
+    // under one name disagreed by the re-gate deaths (PR #738 review
+    // O2). The candidate count here, the emitted count there.
+    candidates: kept.length,
     suppressed,
   });
   return { traps: kept, suppressed, ran: true };

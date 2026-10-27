@@ -122,6 +122,16 @@ export function detectTestGapClusters(findings: Finding[]): TestGapCluster[] {
 
 const MIN_BODY_WORDS = 5;
 
+// isUnderweightBody is the underweight-body rule as one owner: the kill
+// filter applies it here, and the trap pass's validation (BOOP-380, PR
+// #738 review F1) applies it to the model's RAW body before the
+// finding's provenance note is appended — the note is provenance, not
+// content, and must not buy a stub past the gate. A second spelling of
+// "< 5 words" outside this module would drift from the gate.
+export function isUnderweightBody(body: string | undefined): boolean {
+  return countWords(body || "") < MIN_BODY_WORDS;
+}
+
 export function killFilter(findings: Finding[]): KillFilterResult {
   const accepted: Finding[] = [];
   const rejected: Finding[] = [];
@@ -143,8 +153,7 @@ export function killFilter(findings: Finding[]): KillFilterResult {
       rejected.push(tagRejected(f, "no path:line", "kill_filter.no_anchor"));
       continue;
     }
-    const words = countWords(f.body || "");
-    if (words < MIN_BODY_WORDS) {
+    if (isUnderweightBody(f.body)) {
       rejected.push(
         tagRejected(f, `body under ${MIN_BODY_WORDS} words`, "kill_filter.too_short"),
       );

@@ -4719,6 +4719,21 @@ export async function adversaryTrapsSubStage(
   const rejectedIds = new Set(
     (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
   );
+  // PR #738 review O1: the TRAP-N ids are minted per parse, so a
+  // restored-state rerun of this stage can re-mint an id the ledger
+  // already holds. The filter below is what keeps a re-gated death
+  // dead, but the drop was silent — a fresh trap vanished with no log
+  // and no count. The collision is logged so the counts stay honest.
+  const collided = (result.traps || []).filter(
+    (f) => f && f.id && rejectedIds.has(f.id),
+  );
+  if (collided.length > 0) {
+    deps.log(
+      "adversary-traps",
+      "trap ids already in the rejected ledger; dropped without re-entering",
+      { ids: collided.map((f) => f.id) },
+    );
+  }
   const candidates = (result.traps || []).filter(
     (f) => f && f.id && !rejectedIds.has(f.id),
   );

@@ -834,9 +834,12 @@ untrusted context, and answers with a JSON `traps` array.
 
 Every reported trap is validated mechanically before it becomes a
 finding: a path, an integer line, a severity on the canonical ladder,
-and non-empty title and body. An unusable trap is dropped with a count
-in the log — never coerced into a shape the pipeline would have to
-un-make downstream.
+and a title and body that clear the kill filter's own underweight
+threshold — judged on the body as the model wrote it, because the
+appended source note is provenance, not content, and cannot buy a stub
+past the gate (PR #738 review F1). An unusable trap is dropped with a
+count in the log — never coerced into a shape the pipeline would have
+to un-make downstream.
 
 Survivors are **deduped** against the findings the pipeline kept (plus
 the traps accepted earlier in the same batch), with no model calls and

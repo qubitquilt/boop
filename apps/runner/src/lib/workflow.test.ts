@@ -2435,6 +2435,22 @@ function recordingDeps(overrides = {}) {
       answers: {},
       usage: { input_tokens: 0, output_tokens: 0 },
     }),
+    // BOOP-380 (PR #738 review F2): the trap pass is the one LLM stage
+    // whose transport is deps.callOpenRouter, so it gets the same
+    // deps-level stub `decide` has. Left real, the orchestration tests
+    // stay deterministic only because the fixture has no model to
+    // call — the pass would throw and fail open by accident. The stub
+    // answers "no trap", so the real pass runs and spends nothing.
+    // A stage this fixture does not know stays loud.
+    callOpenRouter: async (
+      _prompt: string,
+      callOpts: { stage?: string },
+    ) => {
+      if (callOpts?.stage === "adversary-traps") {
+        return { text: JSON.stringify({ traps: [] }), model: "test-model" };
+      }
+      throw new Error(`callOpenRouter: no fixture for stage ${callOpts?.stage}`);
+    },
     // RF-004: handshakeStage mutates deps.env.OPENROUTER_API_KEY
     // after reading the secret file. The test fixture mimics
     // the production makeDeps shape so the handshake code path
@@ -7200,11 +7216,286 @@ test("a throwing trap pass is fail-open (BOOP-380)", async () => {
   });
 });
 
-test("the trap sub-stage shares the adversary switches (BOOP-380)", async () => {
+test("the sub-stage drives the real pass when no override is given (BOOP-380, PR #738 F1)", async () => {
+  // F1: every other trap test injects the pass through the override
+  // seam, so the enabled no-override branch — the production wiring —
+  // never ran. This test stubs only the transport and lets the real
+  // runTrapsPass execute: the minted id, the lens, the stamp, the body
+  // note, and the summary counts are the real module's output.
+  const calls: Array<{ stage?: string }> = [];
   const deps = {
     log: () => {},
     errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "1" },
+    callOpenRouter: async (_prompt: string, callOpts: { stage?: string }) => {
+      calls.push(callOpts?.stage);
+      return {
+        text: JSON.stringify({
+          traps: [
+            {
+              path: "src/a.ts",
+              line: 10,
+              snippet: "const handler = () => 1;",
+              severity: "follow-up",
+              title: "Hidden trap",
+              body: "The handler swallows the cancellation error and returns success.",
+            },
+          ],
+        }),
+        model: "m",
+      };
+    },
+  } as unknown as Deps;
+  const state: Record<string, unknown> = { findings: [], rejectedFindings: [] };
+  await adversaryTrapsSubStage({ ...fakeCtx } as Ctx, deps, {}, state as never);
+  const findings = state.findings as Finding[];
+  assert.equal(findings.length, 1);
+  const trap = findings[0]!;
+  assert.equal(trap.id, "TRAP-1", "the real module minted the id");
+  assert.equal(trap.expert, "adversary-trap");
+  assert.equal(trap.adversaryGenerated, true);
+  assert.match(trap.body, /source: adversary trap pass/);
+  assert.deepEqual(calls, ["adversary-traps"]);
+  assert.deepEqual(state.adversaryTrapSummary, {
+    ran: true,
+    generated: 1,
+    suppressed: 0,
+    rejected: 0,
+  });
+});
+
+test("the real pass drops a stub body at validation — the source note cannot buy it past the gate (BOOP-380, PR #738 F1)", async () => {
+  // The note the pass appends is provenance, not content. Judged after
+  // the append it inflates every trap past the kill filter's underweight
+  // threshold, so validation judges the RAW body against the same
+  // exported threshold. A stub-bodied trap dies before the re-gate: no
+  // finding, no ledger row, and the dropped count is the only record.
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "1" },
+    callOpenRouter: async () => ({
+      text: JSON.stringify({
+        traps: [
+          {
+            path: "src/a.ts",
+            line: 10,
+            severity: "follow-up",
+            title: "Healthy trap",
+            body: "The handler swallows the cancellation error and returns success.",
+          },
+          {
+            path: "src/b.ts",
+            line: 20,
+            severity: "info",
+            title: "Stub trap",
+            body: "typo.",
+          },
+        ],
+      }),
+      model: "m",
+    }),
+  } as unknown as Deps;
+  const state: Record<string, unknown> = { findings: [], rejectedFindings: [] };
+  await adversaryTrapsSubStage({ ...fakeCtx } as Ctx, deps, {}, state as never);
+  const findings = state.findings as Finding[];
+  assert.deepEqual(findings.map((f) => f.title), ["Healthy trap"]);
+  assert.equal((state.rejectedFindings as unknown[]).length, 0);
+  // The surviving trap's raw content cleared the threshold on its own;
+  // the note rides on top as provenance.
+  assert.match(findings[0]!.body, /source: adversary trap pass/);
+});
+
+test("the dedupe pool excludes the rejected ledger (BOOP-380, PR #738 O4)", async () => {
+  // The settled rule dedupes against the findings the pipeline KEPT.
+  // A trap restating a finding the adversary DROPPED survives: the
+  // drop was a judgment about that finding's evidence, not a dedupe
+  // concern, and a rejected finding never posts so nothing can
+  // double-post. Folding the ledger into the pool would suppress this
+  // trap, which is the regression this test exists to catch.
+  const dropped: Finding = {
+    id: "B-9",
+    expert: "stub-expert",
+    severity: "info",
+    title: "Dropped shape",
+    body: "The adversary dropped this finding earlier in the run.",
+    path: "src/a.ts",
+    line: 3,
+    snippet: "const dropped = 1;",
+  };
+  const kept: Finding = {
+    id: "B-1",
+    expert: "stub-expert",
+    severity: "blocking",
+    title: "Unrelated kept finding",
+    body: "The kept finding shares nothing with the incoming trap.",
+    path: "src/b.ts",
+    line: 7,
+  };
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "1" },
+    callOpenRouter: async () => ({
+      text: JSON.stringify({
+        traps: [
+          {
+            path: "src/a.ts",
+            line: 30,
+            snippet: "const dropped = 1;",
+            severity: "info",
+            title: "Dropped shape",
+            body: "The trap restates the dropped finding's title and its code.",
+          },
+        ],
+      }),
+      model: "m",
+    }),
+  } as unknown as Deps;
+  const state: Record<string, unknown> = {
+    findings: [kept],
+    rejectedFindings: [dropped],
+  };
+  await adversaryTrapsSubStage({ ...fakeCtx } as Ctx, deps, {}, state as never);
+  const findings = state.findings as Finding[];
+  assert.deepEqual(
+    findings.map((f) => f.id),
+    ["B-1", "TRAP-1"],
+    "the trap survives: the ledger is not in the dedupe pool",
+  );
+  assert.equal((state.rejectedFindings as unknown[]).length, 1, "the ledger is untouched");
+});
+
+test("a trap id the rejected ledger already holds is dropped and logged (BOOP-380, PR #738 O1/O4)", async () => {
+  // A restored-state rerun of this stage re-mints TRAP-N ids, and an id
+  // the ledger holds may never come back (the BOOP-69 rule). The drop
+  // used to be silent — the fresh trap vanished with no log and no
+  // count. The collision line is the fix's observable.
+  const priorRejected: Finding = {
+    id: "TRAP-1",
+    expert: "adversary-trap",
+    severity: "info",
+    title: "prior attempt",
+    body: "A previous attempt of this stage died in the re-gate.",
+    path: "src/a.ts",
+    line: 11,
+    rejected_reason: "adversary-trap re-gate: body under 5 words",
+    reject_stage: "kill_filter.too_short",
+  };
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const deps = {
+    log: (stage: string, msg: string, extra?: Record<string, unknown>) =>
+      logs.push({ stage, msg, extra }),
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "1" },
+  } as unknown as Deps;
+  const fresh: Finding = {
+    id: "TRAP-1",
+    expert: "adversary-trap",
+    severity: "follow-up",
+    title: "Hidden trap",
+    body: "The handler swallows the cancellation error and returns success.",
+    path: "src/a.ts",
+    line: 10,
+    adversaryGenerated: true,
+  };
+  const state: Record<string, unknown> = {
+    findings: [],
+    rejectedFindings: [priorRejected],
+  };
+  await adversaryTrapsSubStage(
+    { ...fakeCtx } as Ctx,
+    deps,
+    { adversaryTrapPass: async () => ({ traps: [fresh], suppressed: 0, ran: true }) },
+    state as never,
+  );
+  assert.deepEqual((state.findings as unknown[]).length, 0, "the collision never re-enters");
+  assert.equal((state.rejectedFindings as unknown[]).length, 1, "the ledger is untouched");
+  assert.deepEqual(state.adversaryTrapSummary, {
+    ran: true,
+    generated: 0,
+    suppressed: 0,
+    rejected: 0,
+  });
+  assert.ok(
+    logs.some(
+      (l) =>
+        l.stage === "adversary-traps" &&
+        l.msg === "trap ids already in the rejected ledger; dropped without re-entering" &&
+        Array.isArray(l.extra?.ids) &&
+        (l.extra!.ids as string[]).includes("TRAP-1"),
+    ),
+    "the collision drop is logged with the id",
+  );
+});
+
+test("a generated trap posts through the normal narrate path (BOOP-380, PR #738 O3)", async () => {
+  // The module header promises the trap re-enters the normal pipeline:
+  // the narrator consumes it like any finding, the reconciler maps its
+  // row, and the inline anchors and posts. The mint-side tests cannot
+  // see the far end of that contract; the real narrate stage can.
+  const block = anchorBlock(
+    ["| F1 | 🟡 Follow-up | `src/foo.ts:10` | Hidden trap |"],
+    ['{"id":"F1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"The handler swallows the cancellation error."}'],
+  );
+  const trap: Finding = {
+    id: "TRAP-1",
+    expert: "adversary-trap",
+    severity: "follow-up",
+    title: "Hidden trap",
+    body: "The handler swallows the cancellation error and returns success.\n\n(source: adversary trap pass — a finding the first review pass did not surface)",
+    path: "src/foo.ts",
+    line: 10,
+    adversaryGenerated: true,
+  };
+  const state = await runNarrateStage(
+    block,
+    [trap],
+    {
+      ...fakeCtx,
+      scope: {
+        range: `main...${fakeCtx.prHeadSha}`,
+        changedFiles: ["src/foo.ts"],
+        crossChecked: false,
+      },
+    },
+    {
+      execFile: async (cmd: string, args: string[]) =>
+        cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    },
+  );
+  const review = reviewAfterNarrate(state);
+  assert.equal(review.inlineComments.length, 1, "the trap's inline posts");
+  assert.equal(review.inlineComments[0]!.path, "src/foo.ts");
+  assert.equal(review.inlineComments[0]!.line, 10);
+  assert.match(review.summary, /Hidden trap/, "the trap's table row renders");
+  assert.doesNotMatch(review.summary, /Adjacent observations/);
+});
+
+test("the trap sub-stage shares the adversary switches and a disabled switch spends nothing (BOOP-380, PR #738 F3)", async () => {
+  // F3: the zero-spend claim has to be OBSERVED, not implied. Three
+  // assertions, each load-bearing:
+  //   - the generation transport is never called — the zero-spend claim
+  //     itself, which the old assertions never checked;
+  //   - the sub-stage's own disabled line is present, and the
+  //     post-run "unavailable" line is absent — which is what
+  //     discriminates the sub-stage's guard from the pass's identical
+  //     one. The double guard is deliberate (it mirrors
+  //     adversarySubStage + defaultAdversaryPass), so deleting one
+  //     alone is masked by the other; deleting the sub-stage's shows up
+  //     here as the unavailable line, deleting the pass's shows up in
+  //     the module's own counting test, and deleting the switch wiring
+  //     or both guards shows up as a call.
+  const calls: Array<string | undefined> = [];
+  const logs: Array<{ stage: string; msg: string }> = [];
+  const deps = {
+    log: (stage: string, msg: string) => logs.push({ stage, msg }),
+    errlog: () => {},
     env: { BOOP_ADVERSARY_ENABLED: "0" },
+    callOpenRouter: async (_prompt: string, callOpts: { stage?: string }) => {
+      calls.push(callOpts?.stage);
+      return { text: JSON.stringify({ traps: [] }), model: "m" };
+    },
   } as unknown as Deps;
   const state: Record<string, unknown> = { findings: [], rejectedFindings: [] };
   await adversaryTrapsSubStage({ ...fakeCtx } as Ctx, deps, {}, state as never);
@@ -7215,6 +7506,15 @@ test("the trap sub-stage shares the adversary switches (BOOP-380)", async () => 
     suppressed: 0,
     rejected: 0,
   });
+  assert.deepEqual(calls, [], "a disabled switch spends no generation call");
+  assert.ok(
+    logs.some((l) => l.stage === "adversary-traps" && l.msg === "disabled; nothing generated"),
+    "the sub-stage's own guard short-circuits before the pass runs",
+  );
+  assert.ok(
+    !logs.some((l) => l.msg === "trap pass unavailable; nothing generated"),
+    "the pass itself never ran, so its unavailable line is absent",
+  );
 });
 
 test("narrate folds snippet comments when scope resolution fails (BOOP-357)", async () => {
