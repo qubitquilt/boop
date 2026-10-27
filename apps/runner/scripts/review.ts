@@ -1085,6 +1085,10 @@ async function main() {
       // dedupe record bridges the findings ledger and the
       // comment's table.
       dedupeRecord: finalState?.dedupeRecord,
+      // BOOP-82: the findings the summary renders in the "Also flagged
+      // (not inlined)" section — the invariant's visible term, next to
+      // the folded record's hidden one.
+      overflowRows: finalState?.overflowRows,
       // BOOP-356: the narrator inline comments the anchor resolver
       // folded into the summary's "Findings without a resolved
       // anchor" section, each with the resolved path-in-diff marker

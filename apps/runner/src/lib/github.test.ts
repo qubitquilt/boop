@@ -2348,3 +2348,56 @@ test("postStatus and ensureStatusComment skip in local review mode", async () =>
   assert.equal(reads, 0);
   assert.ok(log.out.some((l) => /local review/.test(l.msg)));
 });
+
+// --- the Also-flagged placement-check exemption (BOOP-82) ----------------
+
+const overflowSectionBody = (): string =>
+  [
+    "## TL;DR",
+    "",
+    "The overflow section is runner-owned; this prose is not.",
+    "",
+    "A stray reference to `src/prose.ts:7` sits outside the section.",
+    "",
+    "## Also flagged (not inlined)",
+    "",
+    "These findings carry neither an inline comment nor a Findings-table row. " +
+      "They are listed here so nothing the review posted goes unread.",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| api-1s-deadline | Follow-up | `src/overflow.ts:95` | contract |",
+    "",
+    "…and 2 more in the artifact bundle's findings ledger (findings.json).",
+    "",
+    "## Non-Issues",
+    "",
+    "Verified `src/after.ts:3` after the section ends.",
+  ].join("\n");
+
+test("dropUnreferencedPathLineRefs: the Also-flagged section's anchors survive the empty-keys path (BOOP-82)", () => {
+  const out = dropUnreferencedPathLineRefs(overflowSectionBody(), new Set());
+  assert.match(out, /`src\/overflow\.ts:95`/, "the runner-owned row keeps its anchor");
+  assert.match(out, /findings\.json/, "the pointer line survives");
+  assert.doesNotMatch(out, /src\/prose\.ts:7/, "prose outside the section is still stripped");
+  assert.doesNotMatch(out, /src\/after\.ts:3/, "the exemption ends at the next heading");
+});
+
+test("dropUnreferencedPathLineRefs: the exemption holds on the keyed path too (BOOP-82)", () => {
+  const keys = new Set(["src/overflow.ts:95"]);
+  const out = dropUnreferencedPathLineRefs(overflowSectionBody(), keys);
+  assert.match(out, /`src\/overflow\.ts:95`/);
+  assert.doesNotMatch(out, /src\/prose\.ts:7/);
+  assert.doesNotMatch(out, /src\/after\.ts:3/);
+});
+
+test("dropUnreferencedPathLineRefs: the presented overflow table keeps its anchor (BOOP-82)", () => {
+  // The presented form replaces the raw table; the heading survives the
+  // rewrite, so the section-scoped exemption covers both shapes.
+  const presented = overflowSectionBody().replace(
+    "| ID | Tier | Location | Summary |\n|----|------|----------|---------|\n| api-1s-deadline | Follow-up | `src/overflow.ts:95` | contract |",
+    "| ID | Finding |\n| -- | ------- |\n| ![api-1s-deadline: Follow-up](https://shieldcn.dev/badge/x.svg?size=xs) | **contract**<br><sub>`src/overflow.ts:95`</sub> |",
+  );
+  const out = dropUnreferencedPathLineRefs(presented, new Set());
+  assert.match(out, /<sub>`src\/overflow\.ts:95`<\/sub>/, "the presented sub-line anchor survives");
+});

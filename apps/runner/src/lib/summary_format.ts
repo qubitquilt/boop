@@ -297,6 +297,11 @@ export function formatReviewComment(
   //    empty stays as-is rather than being silently deleted.
   body = rewriteFindingsSection(body, findings);
 
+  // 2b. The "Also flagged (not inlined)" overflow section (BOOP-82)
+  //     gets the same presented table shape: badge identity, bold
+  //     finding, location sub line.
+  body = rewriteAlsoFlaggedSection(body);
+
   // 3. The findings that could not be anchored get the same table
   //    shape (the narrate stage appended them as bullets).
   body = rewriteUnanchoredSection(body);
@@ -451,6 +456,79 @@ function rewriteUnanchoredSection(body: string): string {
   // Drop the trailing blank lines the bullet list left behind, then
   // open one blank line before the table — GFM only starts a table
   // when its header row begins a new block.
+  while (out.length > 0 && !out[out.length - 1]!.trim()) out.pop();
+  section.lines = [...out, "", ...PRESENTED_HEADER, ...rendered];
+  return joinSections(preamble, sections);
+}
+
+// --- Also flagged (not inlined) → the same table shape (BOOP-82) ---------
+
+// The section heading the narrate stage writes (summary_reconcile.ts
+// owns the spelling; this module's rewrite and the placement check's
+// exemption both match it).
+const ALSO_FLAGGED_HEADING_RE = /^Also flagged \(not inlined\)$/i;
+
+// The section's raw row grammar. The id cell is permissive — a
+// canonical Finding.id is expert-minted ("api-1s-deadline"), not the
+// narrator's `F2` shape — and the tier cell is the plain word (the
+// runner wrote it; postReview strips emoji anyway). The location cell
+// is the backticked path:line, or the `no anchor` token when the
+// finding has none.
+const ALSO_FLAGGED_ROW_RE =
+  /^\|\s*([^|]+?)\s*\|\s*(Blocking|Follow-up|Optional|Info)\s*\|\s*`?([^`|]*?)`?\s*\|\s*(.+?)\s*\|\s*$/;
+
+// rewriteAlsoFlaggedSection renders the overflow rows in the same
+// presented shape as the Findings and unanchored tables (two columns:
+// joined badge, finding with the location sub line). The identity cell
+// badges only when the id fits the narrator shape — a canonical id
+// renders as plain text, the fold table's rule. The runner owns every
+// row and the section exists to make invisible findings visible, so an
+// empty title renders as an em dash rather than dropping the row, and
+// a row that fails to parse bails the whole rewrite: a half-rendered
+// table is worse than the raw one.
+function rewriteAlsoFlaggedSection(body: string): string {
+  const { preamble, sections } = splitSections(body);
+  const idx = sections.findIndex((s) => ALSO_FLAGGED_HEADING_RE.test(s.heading));
+  const section = idx >= 0 ? sections[idx] : undefined;
+  if (!section) return body;
+
+  const rendered: string[] = [];
+  let rowsSeen = 0;
+  for (const line of section.lines) {
+    // Prose (heading, explainer, bundle pointer) rides along untouched;
+    // only the table's own lines participate in the rewrite.
+    if (!/^\|/.test(line)) continue;
+    if (/^\|\s*ID\s*\|/i.test(line)) continue;
+    if (/^\|[\s-:|]+\|\s*$/.test(line)) continue;
+    const m = ALSO_FLAGGED_ROW_RE.exec(line);
+    // The runner owns every row and the section exists to make
+    // invisible findings visible: a row the grammar cannot read means
+    // a builder/grammar drift, and skipping it would silently drop a
+    // finding from the presented table. Bail the whole rewrite and
+    // ship the raw section instead.
+    if (!m) return body;
+    rowsSeen++;
+    const id = (m[1] || "").trim();
+    const tier = (m[2] || "").toLowerCase();
+    const loc = (m[3] || "").trim();
+    // The raw builder escaped pipes for the table; unescape before the
+    // presented row re-escapes, so a title carrying `a | b` does not
+    // ship a doubled backslash.
+    const title = (m[4] || "").trim().replace(/\\\|/g, "|");
+    const badge = inlineTierBadge(id);
+    const identity = badge || (id ? escapeCell(id) : "(no id)");
+    const row = renderPresentedRow(identity, title, loc, "placeholder");
+    if (row) rendered.push(row);
+  }
+  if (rowsSeen === 0 || rendered.length === 0) return body;
+
+  // Keep the heading and the prose under it; replace the table.
+  const heading = section.lines[0] ?? "## Also flagged (not inlined)";
+  const out: string[] = [];
+  for (const line of section.lines) {
+    if (/^\|/.test(line)) continue;
+    out.push(line);
+  }
   while (out.length > 0 && !out[out.length - 1]!.trim()) out.pop();
   section.lines = [...out, "", ...PRESENTED_HEADER, ...rendered];
   return joinSections(preamble, sections);
