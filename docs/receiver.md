@@ -468,9 +468,10 @@ carries:
   the runner reads them via the `BOOP_*_PATH` env vars. A
   prompt-injected LLM reading `/proc/self/environ` cannot exfiltrate
   them.
-- **The tenant's own BYOK key (BOOP-293)** is no different. When
-  `tenant_secrets` holds an `openrouter` row the submit and rerun paths write a
-  per-Job Secret `<job-name>-byok` and the Job mounts it at
+- **The tenant's own BYOK key (BOOP-293, BOOP-440)** is no different. When
+  `tenant_secrets` holds an `openrouter` row, the submit, rerun, and
+  retrospective paths resolve the current key and write a per-Job
+  Secret `<job-name>-byok`. The Job mounts it at
   `/secrets/tenant-openrouter-api-key`, `defaultMode 0400`;
   `BOOP_OPENROUTER_API_KEY_PATH` is repointed at that mount, so the
   env block stays a pointer and no API key value appears anywhere in
@@ -478,7 +479,8 @@ carries:
   `TTLSecondsAfterFinished` reaps it with the Job. A failed Secret
   create deletes the Job and fails the submission. No stored key means
   no Secret, no extra volume, and the pointer keeps naming the
-  platform mount.
+  platform mount. A stored key that cannot be decrypted fails the Job
+  submission rather than silently using the platform key.
 - **Per-Job token:** `BOOP_DASHBOARD_TOKEN` is an HMAC minted from
   `BOOP_JOB_TOKEN_SECRET`, scoped to `BOOP_JOB_NAME`, expiring at
   `activeDeadline + grace` (jobbuilder.go:899-903,

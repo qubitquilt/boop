@@ -388,19 +388,21 @@ fingerprints + stamps only — the bytes never leave the store on a read
 path. The tenant settings UI generates rotation suggestions locally and
 replaces via `PUT /api/tenants/{id}/secrets/openrouter`; every write
 audits `secret.update` (visible on the secrets screen and the audit
-log). At submit or rerun time the receiver decrypts the tenant's current key into a per-Job
-Secret named `<job-name>-byok` (`createTenantKeySecret`), and the
-review Job mounts it as a 0400 file at
+log). At submit, rerun, or retrospective time (BOOP-440), the receiver
+decrypts the tenant's current key into a per-Job Secret named
+`<job-name>-byok` (`createTenantKeySecret`), and the Job mounts it as a
+0400 file at
 `/secrets/tenant-openrouter-api-key`. The runner reaches it through
 `BOOP_OPENROUTER_API_KEY_PATH`, which the receiver repoints at that
 mount — the env var is always a pointer, never a value. Before
 BOOP-293 the key rode the Job as a plaintext `BOOP_OPENROUTER_API_KEY`
 env Value, which is stored unencrypted in etcd and readable by anyone
 who can `kubectl get job -o yaml`; the tenant key now has the same
-posture as the platform key. A KMS decrypt failure at submit time
-**refuses the submission** (a 5xx — GitHub redelivers and the
-on-demand POST answers 500) rather than silently downgrading the run
-to the platform key while the tenant believes BYOK is active.
+posture as the platform key. A KMS decrypt failure at submit, rerun,
+or retrospective time **refuses the submission** rather than silently
+downgrading the run to the platform key while the tenant believes BYOK
+is active. A webhook can be redelivered, and the on-demand POST answers
+500; a retrospective records the submission failure on its row.
 
 The Secret is created _after_ the Job so it can carry an
 `ownerReference`; the Job's `TTLSecondsAfterFinished` (3600s) means

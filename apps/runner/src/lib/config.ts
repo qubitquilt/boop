@@ -379,7 +379,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
 } {
   const required = env.BOOP_INIT_MODE === "1"
     ? ["PR_OWNER", "PR_REPO", "PR_BASE_REF"]
-    : ["PR_OWNER", "PR_REPO", "PR_NUMBER", "PR_HEAD_SHA", "PR_BASE_REF"];
+    : env.BOOP_RETRO_MODE === "1"
+      ? []
+      : ["PR_OWNER", "PR_REPO", "PR_NUMBER", "PR_HEAD_SHA", "PR_BASE_REF"];
   for (const name of required) {
     if (!env[name]) {
       throw new Error(`missing required env var: ${name}`);

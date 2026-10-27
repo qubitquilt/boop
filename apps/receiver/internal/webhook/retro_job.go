@@ -161,7 +161,7 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 									corev1.ResourceMemory: resource.MustParse(jobMemLimit),
 								},
 							},
-							VolumeMounts: []corev1.VolumeMount{
+							VolumeMounts: append([]corev1.VolumeMount{
 								{
 									Name:      runnerConfigVolume,
 									ReadOnly:  true,
@@ -177,10 +177,10 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 								// without this the runner cannot write
 								// anything at all.
 								{Name: tmpVolume, MountPath: tmpMountPath},
-							},
+							}, tenantKeyMount(v.TenantOpenRouterKey != "")...),
 						},
 					},
-					Volumes: []corev1.Volume{
+					Volumes: append([]corev1.Volume{
 						{
 							Name: runnerConfigVolume,
 							VolumeSource: corev1.VolumeSource{
@@ -216,7 +216,7 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 							Name:         tmpVolume,
 							VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 						},
-					},
+					}, tenantKeyVolumeFor(v.TenantOpenRouterKey != "", jobName)...),
 				},
 			},
 		},
@@ -224,11 +224,14 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 	return job, nil
 }
 
-// retroJobEnv is the retro Job's entire environment: seven variables
-// against a review Job's ~35. The smallness IS the design — there is no
-// BOOP_PR_*, no App identity, no repo tokens, because a retrospective does
-// not need any of them to read evidence the platform already recorded.
+// retroJobEnv is the retro Job's entire environment. The smallness IS the
+// design — there is no BOOP_PR_*, App identity, or repo token, because a
+// retrospective does not need them to read already-recorded evidence.
 func retroJobEnv(v templateVars, c store.RetroCandidate, jobName, jobToken, seed string) []corev1.EnvVar {
+	keyPath := openrouterKeyMountPath
+	if v.TenantOpenRouterKey != "" {
+		keyPath = tenantKeyMountPath
+	}
 	return []corev1.EnvVar{
 		{Name: "BOOP_RETRO_MODE", Value: "1"},
 		{Name: "BOOP_RETRO_RUN_ID", Value: c.RunID},
@@ -247,6 +250,7 @@ func retroJobEnv(v templateVars, c store.RetroCandidate, jobName, jobToken, seed
 		{Name: "BOOP_DASHBOARD_TOKEN", Value: jobToken},
 		{Name: "BOOP_JOB_NAME", Value: jobName},
 		{Name: "OPENROUTER_MODEL", Value: v.OpenRouterModel},
+		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: keyPath},
 	}
 }
 
@@ -279,12 +283,21 @@ func (h *Handler) submitRetrospectiveJob(ctx context.Context, v templateVars, c 
 	if h.kube == nil {
 		return fmt.Errorf("retro job: no kube client")
 	}
+	key, err := h.TenantOpenRouterKey(ctx, c.TenantID)
+	if err != nil {
+		return fmt.Errorf("tenant BYOK key for retro: %w", err)
+	}
+	v.TenantOpenRouterKey = key
 	job, err := buildRetrospectiveJob(v, h.cfg.TargetNamespace, c, seed)
 	if err != nil {
 		return err
 	}
-	// The response is discarded: a retro Job carries no tenant key
-	// Secret, so nothing needs the server-assigned UID.
-	_, err = h.createJob(ctx, job)
-	return err
+	created, err := h.createJob(ctx, job)
+	if err != nil {
+		return err
+	}
+	if key != "" {
+		return h.writeTenantKeySecretOrRollback(ctx, created, key)
+	}
+	return nil
 }

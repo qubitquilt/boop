@@ -28,6 +28,7 @@ import { readWithRetry } from "../openrouter/read.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
 import { callOpenRouter } from "../openrouter/sdk.ts";
 import { RETRO_RUBRIC_FILE } from "../config.ts";
+import { readSecretFile } from "../security.ts";
 import type { Ctx, FetchLike } from "../../types.ts";
 
 export type RetroRunDeps = {
@@ -112,12 +113,15 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
   if (!model) {
     throw new Error("retro mode needs OPENROUTER_MODEL");
   }
+  const key = await readSecretFile("OPENROUTER_API_KEY", ctx.openrouterKeyPath, {
+    readFile: deps.readFileImpl ?? fsReadFile,
+  });
 
   const analysis: RetroAnalysis = await analyzeRun(evidence, {
     callOpenRouter: (prompt, d) =>
       (deps.callOpenRouter ?? callOpenRouter)(prompt, d as never),
     model,
-    env: deps.env as { OPENROUTER_API_KEY: string } & Record<string, string>,
+    env: { ...deps.env, OPENROUTER_API_KEY: key } as { OPENROUTER_API_KEY: string } & Record<string, string>,
     rubric,
     log,
   });
