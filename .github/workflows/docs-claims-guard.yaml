@@ -1,0 +1,36 @@
+name: docs-claims-guard
+
+# BOOP-432 / #727: verify machine-checkable claims in docs (route paths,
+# env var names, artifact field names) match the receiver code and openapi.yaml.
+#
+# The scans live in `.github/scripts/ci-docs-claims-guard.sh` rather than
+# inline here, so the contract test can exercise each scan in isolation.
+#
+# Rule: docs/agents/change-discipline.md states this guard; the linked
+# ticket is the source of truth for the enforced claim types.
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'apps/receiver/cmd/receiver/main.go'
+      - 'apps/receiver/internal/**/*.go'
+      - 'apps/api/openapi.yaml'
+      - '.github/scripts/ci-docs-claims-guard.sh'
+      - '.github/workflows/docs-claims-guard.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'apps/receiver/cmd/receiver/main.go'
+      - 'apps/receiver/internal/**/*.go'
+      - 'apps/api/openapi.yaml'
+      - '.github/scripts/ci-docs-claims-guard.sh'
+      - '.github/workflows/docs-claims-guard.yaml'
+
+jobs:
+  guard:
+    runs-on: boop-runner-set
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: docs claims guard
+        run: bash .github/scripts/ci-docs-claims-guard.sh
