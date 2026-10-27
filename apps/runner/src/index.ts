@@ -739,6 +739,13 @@ export async function run(
     await postDashboardStatus("done", ctx, { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl }, undefined, latestHead ?? undefined);
   } catch (err) {
     log.errlog("review", "staged workflow failed", { error: String(err instanceof Error ? err.message : err) });
+    // BOOP-433: upload the expert-failure bundle at failure time
+    // (before the end-of-run flush), so a deadline-killed Job still
+    // publishes it. The payload matches expert-failures-detail.json
+    // so an operator reads the same shape they'd get from the artifact.
+    if (deps.artifacts && state.failedExperts?.length) {
+      deps.artifacts.recordExpertFailure(state.failedExperts);
+    }
     await postRunnerTelemetryIfAny(state, ctx, deps);
     const reason = state.failureReason || String(err instanceof Error ? err.message : err);
     const latestHead = await fetchCurrentPRHead(ctx, deps);

@@ -350,6 +350,27 @@ guaranteed within ~30 s of the Job's `activeDeadlineSeconds` firing:
 the reconciler syncs every 30 s and flips deadline-killed rows to
 `failed` on the tick after the Job exits.
 
+**Read path.** To read the bundle for a deadline-killed Job, list the
+run's artifacts as a platform admin:
+
+```
+GET /api/admin/runs/{runId}/artifacts
+```
+
+Filter for `kind === "expert-failure"` — the bundle is the
+`expert-failures-detail.json` bytes (an array of
+`SerializedExpertFailure` objects: `name`, `error.message`,
+`error.statusCode`, `error.body` ≤ 2 KB, `error.raw` ≤ 4 KB,
+`error.retryAfterMs`, `error.durationMs`). To download the raw bytes:
+
+```
+GET /api/admin/runs/{runId}/artifacts/{artifactId}/raw
+```
+
+Auth: platform admin session cookie (GitHub org ownership, same as
+admin sign-in). The `{artifactId}` is the integer `id` field from the
+artifact list response.
+
 **Related tickets.** BOOP-387, BOOP-386 (faster 402 failure, separate
 decision-gated change).
 

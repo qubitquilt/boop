@@ -187,7 +187,12 @@ export type ArtifactKind =
   // BOOP-136: the persisted run.jsonl log the runner
   // uploads at end-of-run (tail-truncated), read back by
   // the admin log viewer.
-  | "logs";
+  | "logs"
+  // BOOP-433: the expert-failure bundle — written at failure time
+  // (not end-of-run) so a deadline-killed Job still uploads it.
+  // Materialized as expert-failures.json + expert-failures-detail.json
+  // by the artifact writer; this kind carries the index entry.
+  | "expert-failure";
 
 export interface ArtifactEnvelope {
   kind: ArtifactKind;
@@ -637,6 +642,15 @@ export interface ArtifactsRuntime {
    * every upload. A no-op when the run has no log lines.
    */
   uploadRunLog(runLog: string[] | null | undefined, log?: LogFn): Promise<void>;
+  /**
+   * BOOP-433: upload the expert-failure bundle at failure time,
+   * before the end-of-run flush. This ensures the bundle survives
+   * a deadline kill — the catch block calls this before the
+   * finally block (which calls postRunnerTelemetryIfAny → flush).
+   * The payload is the JSON-serialised expert-failures-detail.json
+   * shape (an array of SerializedExpertFailure from sdk.ts).
+   */
+  recordExpertFailure(payload: unknown): void;
 }
 
 /**
@@ -814,6 +828,11 @@ export function createArtifactsRuntime(
       const envelope = buildRunLogEnvelope(runLog, log);
       if (!envelope) return;
       await uploadArtifact(envelope, ctx, deps, state);
+    },
+    recordExpertFailure(payload) {
+      if (payload === undefined || payload === null) return;
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      void recordArtifact("expert-failure", "expert-failures-detail.json", bytes);
     },
   };
 }
