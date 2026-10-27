@@ -144,15 +144,16 @@ test("round trip: a posted finding's snippet survives the artifact and re-anchor
       fs,
       noopLog,
     );
-    assert.equal(seeded.length, 1);
-    assert.equal(seeded[0].snippet, "const deadline = 1000; // used");
+    assert.equal(seeded.findings.length, 1);
+    assert.equal(seeded.findings[0].snippet, "const deadline = 1000; // used");
+    assert.equal(seeded.nonIssues.length, 0);
 
     // Classifier: the snippet locates the finding at its new
     // position — the moved-but-unchanged shape classifies
     // still-open, which the line-only path would have misread as a
     // fix at the stale line.
     const classified = await classifyPriorFindings(
-      seeded,
+      seeded.findings,
       { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
       gitDeps({
         "src/lib/thing.ts": {

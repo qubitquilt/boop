@@ -20,6 +20,10 @@ import {
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
 import {
+  buildPriorAdjudications,
+  renderPriorAdjudicationsBlock,
+} from "./prior_findings.ts";
+import {
   SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
   configureResolvedSkills,
@@ -1942,6 +1946,99 @@ test("buildExpertPrompt tells an expert not to re-flag when the delta is empty",
   );
   assert.match(prompt, /Review delta — no new changes/);
   assert.match(prompt, /Emit no new inline comments/);
+});
+
+// --- BOOP-68: prior adjudications in the expert prompt -------------------
+
+// The ctx block is COMPOSED from the real builder pair — not
+// hand-copied — so a change to the render is joined to these prompt
+// tests: a render regression cannot leave them green.
+const adjudicationCtx = () => ({
+  prOwner: "qubitquilt",
+  prRepo: "boop",
+  prNumber: 233,
+  prHeadSha: "bbbbbbb",
+  prBaseRef: "main",
+  priorAdjudicationsBlock: renderPriorAdjudicationsBlock(
+    buildPriorAdjudications(
+      [
+        {
+          id: "F2",
+          path: "src/lib/x.ts",
+          line: 91,
+          headline: "1s deadline is an implicit contract",
+          rationale: "the deadline only holds while ceilings stay low",
+          severity: "follow-up",
+          lens: "cross-module-coupling",
+        },
+      ],
+      [{ id: "F2", status: "still-open" }],
+      [
+        {
+          id: "cmc-nonissue-fieldname-pairing",
+          path: "src/pins.ts",
+          line: 12,
+          headline: "field-name sync pin holds",
+          rationale: "the pairing is pinned on both sides; verified",
+          severity: "info",
+          lens: "cross-module-coupling",
+          kind: "non-issue" as const,
+        },
+      ],
+    ),
+  ),
+});
+
+test("buildExpertPrompt renders the prior-adjudications block with statuses (BOOP-68)", () => {
+  const prompt = buildExpertPrompt(
+    "naming-clarity",
+    adjudicationCtx() as never,
+    {} as never,
+    "brief",
+  );
+  assert.match(prompt, /## Prior adjudications \(from earlier Boop reviews of this PR\)/);
+  assert.match(prompt, /- cmc-nonissue-fieldname-pairing · already verified · field-name sync pin holds/);
+  assert.match(prompt, /- F2 · still open · 1s deadline is an implicit contract/);
+  // Budget honesty: the citation path is preferred, no tool budget
+  // for re-verification of prior-verified ground.
+  assert.match(prompt, /do not spend tool budget/);
+  assert.match(prompt, /the citation path is preferred/);
+  // Context, not a denylist: a new finding at a previously flagged
+  // location is never suppressed.
+  assert.match(prompt, /context, not a denylist/);
+  assert.match(prompt, /report it as a finding like any other/);
+});
+
+test("buildExpertPrompt renders a verified non-issue with its already-verified marker (BOOP-68)", () => {
+  // The marker comes from the ledger's verified-non-issue vocabulary
+  // (kind: "non-issue"), rendered by the block builder — the prompt
+  // carries it verbatim.
+  const prompt = buildExpertPrompt(
+    "cross-module-coupling",
+    adjudicationCtx() as never,
+    {} as never,
+    "brief",
+  );
+  assert.match(prompt, /cmc-nonissue-fieldname-pairing · already verified ·/);
+});
+
+test("buildExpertPrompt renders nothing when prior state is empty — byte-identical to pre-BOOP-68", () => {
+  const baseCtx = {
+    prOwner: "qubitquilt",
+    prRepo: "boop",
+    prNumber: 233,
+    prHeadSha: "bbbbbbb",
+    prBaseRef: "main",
+  };
+  const without = buildExpertPrompt("naming-clarity", baseCtx as never, {} as never, "brief");
+  const emptyField = buildExpertPrompt(
+    "naming-clarity",
+    { ...baseCtx, priorAdjudicationsBlock: "" } as never,
+    {} as never,
+    "brief",
+  );
+  assert.equal(without, emptyField, "an empty prior state must render the exact pre-BOOP-68 prompt");
+  assert.doesNotMatch(without, /Prior adjudications/);
 });
 
 test("buildExpertPrompt injects the repository context as DATA (BOOP-306)", () => {

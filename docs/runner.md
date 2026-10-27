@@ -26,13 +26,13 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 29-sub-stage workflow
+The `sniff` macro-stage walks this 31-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-risk-areas → classify → dispatch → gather → obligations →
-static-analysis → kill-filter → prior-findings →
+risk-areas → classify → prior-adjudications → dispatch → gather →
+obligations → static-analysis → kill-filter → prior-findings →
 relevance-provenance → meta-review → adversary → adversary-traps →
 narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
 mined-rules-miner → record-provenance → record-risk-areas.
@@ -197,10 +197,15 @@ Three pieces shape the multi-expert dispatch:
   (`apps/runner/src/lib/adversary_traps.ts`, below) can generate a
   finding the first pass missed.
 
-- **Prior-findings deltas, local mode** — on a re-review the
-  `prior-findings` stage classifies each prior finding as
-  `fixed | still-open | not-verifiable` against the new HEAD and
-  the narrator opens with the triage. A row that carries the prior
+- **Prior-findings deltas, local mode** — the `prior-adjudications`
+  stage (BOOP-68) classifies each prior finding as
+  `fixed | still-open | not-verifiable` against the new HEAD, and it
+  runs BEFORE the experts so the panel can cite the prior
+  adjudications instead of re-deriving them (see the next bullet); the
+  narrator opens with the triage. The `prior-findings` stage keeps the
+  BOOP-318 addressed-signal half (below) at its post-kill-filter
+  position, because the signal caps the kept findings. A row that
+  carries the prior
   review's verbatim anchored snippet (BOOP-301; the local ledger
   rows carry it — the receiver's prior-findings wire serves only the
   one-way `k2:` key derived from it) is located at its new position
@@ -251,8 +256,32 @@ Three pieces shape the multi-expert dispatch:
   crashed run leaves exactly one dangling row as evidence
   instead of a silent gap.
 
-- **Addressed detection (BOOP-318)** — before classifying, the
-  `prior-findings` stage reads
+- **Prior adjudications for the expert panel (BOOP-68)** — the
+  `prior-adjudications` stage also renders the compact block the
+  expert prompts inline (`ctx.priorAdjudicationsBlock`): one line per
+  prior adjudication — `id · status · verdict` — capped at 20 rows
+  with the verdict text truncated, followed by the instruction to
+  cite or spot-check instead of re-deriving, to spend no tool budget
+  re-verifying prior-verified ground (the citation path is
+  preferred), and to keep flagging freely — the block is context,
+  not a denylist, so a NEW finding at a previously flagged location
+  is never suppressed. The rows carry the prior run's ORIGINAL
+  verdict text (headline + body), not the mechanical classification
+  rationale, and the ledger's verified non-issues (`kind:
+"non-issue"` rows, BOOP-360) surface as "already verified" without
+  entering the defect triage, the narrator's block, or the receiver
+  POST. Verified non-issue rows are read from the ledger's
+  `non_issues` array (and from posted rows carrying the stamp, an
+  older writer shape); the receiver-fed path gets the same block
+  from the same state field — receiver rows are open defects, so
+  they carry no non-issue entries. An empty prior state renders no
+  block: the expert prompt is byte-identical to the pre-BOOP-68
+  shape. The meta-review re-pass reads the same block, so a re-passed
+  expert does not re-derive settled ground either. The narrator's
+  behavior is unchanged.
+
+- **Addressed detection (BOOP-318)** — the `prior-findings` stage
+  reads
   `GET /api/runs/{job}/addressed-signal`. The receiver aggregates
   each `pr_findings` row's `addressed_count` / `ignored_count`
   per `(tenant, lens)`: a lens with at least three ignored
@@ -1160,7 +1189,7 @@ It never reads the runner-config ConfigMap or skill registry.
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
-`sniff` stage walks the 19-sub-stage review sub-workflow listed
+`sniff` stage walks the 31-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
 stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
@@ -1177,13 +1206,14 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — checkpoint → select → repo-context → ci-artifact →
-    pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-    risk-areas → classify → dispatch → gather → obligations →
-    static-analysis → kill-filter → prior-findings →
-    relevance-provenance → meta-review → adversary → adversary-traps →
-    narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
-    mined-rules-miner → record-provenance → record-risk-areas
+4.  sniff — checkpoint → scope → select → repo-context → ci-artifact →
+    rules → pr-narrative → walkthrough → code-graph → learnings →
+    mined-rules → risk-areas → classify → prior-adjudications →
+    dispatch → gather → obligations → static-analysis → kill-filter →
+    prior-findings → relevance-provenance → meta-review → adversary →
+    adversary-traps → narrate → ste-lint-mechanical →
+    ste-lint-polisher → reflection → mined-rules-miner →
+    record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
     findings table (joined ID+tier badges), collapsed Non-Issues,
@@ -1620,7 +1650,7 @@ receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 
 ## Prompt construction (`buildBoopPrompt`)
 
-The runner uses the 19-sub-stage pipeline listed under
+The runner uses the 31-sub-stage pipeline listed under
 [Review pipeline](#review-pipeline-sub-workflow). Seven LLM prompt
 templates are in play (an eighth one-shot meta-review fallback runs
 only when `BOOP_VALIDATE_ENABLED=0`):

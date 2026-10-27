@@ -205,6 +205,14 @@ export type Ctx = {
   // to the narrator's data section so the narrator sees
   // the prior-finding classification as source material.
   priorFindingsBlock?: string;
+  // BOOP-68: pre-rendered prior-adjudications block for the expert
+  // prompts. Set by the prior-adjudications sub-stage (which runs
+  // before dispatch) from the seeded or receiver-fed prior findings;
+  // empty on a first review, so the expert prompt renders
+  // byte-identical to the pre-BOOP-68 shape. Read by
+  // buildExpertPrompt only — the narrator keeps its own
+  // priorFindingsBlock triage block.
+  priorAdjudicationsBlock?: string;
   // Pre-rendered "PR narrative (established analysis)" block.
   // Set by the pr-narrative sub-stage when a grounding
   // narrative exists (authored fresh or reused from the PR's
@@ -723,6 +731,11 @@ export type State = {
   // not verifiable" at the top of the new review.
   priorFindings?: Array<Finding & { status: PriorFindingStatus; rationale: string }>;
   priorFindingsSummary?: PriorFindingSummary;
+  // BOOP-68: the pre-rendered prior-adjudications block the expert
+  // prompts inline. Set by the prior-adjudications sub-stage (before
+  // dispatch) alongside priorFindings above; the rows it was built
+  // from are an intermediate and do not live on state.
+  priorAdjudicationsBlock?: string;
   // BOOP-318: the tenant's repeatedly-ignored lenses, fetched once by
   // the prior-findings stage. The narrate stage re-applies the cap
   // after meta-review and the adversary pass, which can merge or
@@ -1461,6 +1474,26 @@ export type LensTelemetry = {
 // classifyPriorFindings() assigns one of these per
 // prior finding on a re-review.
 export type PriorFindingStatus = "fixed" | "still-open" | "not-verifiable";
+
+// PriorAdjudication is one row of the prior adjudications the expert
+// panel reads (BOOP-68). It carries the prior finding's ORIGINAL
+// verdict text (the headline + body the ledger row recorded), not the
+// mechanical classification rationale — the expert wants to know what
+// a prior review concluded, not how git classified the anchor.
+//
+// `verified-non-issue` is the status of a ledger row stamped
+// `kind: "non-issue"` (BOOP-360's verified non-issues): a check that
+// ran and passed. Those rows never enter the defect triage, the
+// narrator's block, or the receiver POST — they exist for the expert
+// block only.
+export type PriorAdjudication = {
+  id: string;
+  title: string;
+  body: string;
+  path: string;
+  line: number;
+  status: PriorFindingStatus | "verified-non-issue";
+};
 
 export type PriorFindingSummary = {
   total: number;
