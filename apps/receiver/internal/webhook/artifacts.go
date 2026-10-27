@@ -23,8 +23,9 @@
 // artifacts by tenant and a tenant's slug is stable
 // across installs. artifactKind is one of: prompt,
 // response, diff, tool_invocation, telemetry, index, logs,
-// summary (BOOP-124, whose parsed payload upserts
-// pr_summaries).
+// summary, expert_failure (BOOP-124's parsed payload upserts
+// pr_summaries; BOOP-433's expert_failure is the failure-time
+// expert-failure bundle).
 
 package webhook
 
@@ -45,7 +46,10 @@ import (
 // artifact-index bundle the runner flushes; BOOP-124 added
 // `summary` for the end-of-run structured summary whose
 // parsed payload upserts pr_summaries; BOOP-136 added `logs`
-// for the persisted run.jsonl). Anything else is rejected at
+// for the persisted run.jsonl; BOOP-433 added
+// `expert_failure` for the failure-time expert-failure
+// bundle the runner uploads from its failure paths and its
+// SIGTERM handler). Anything else is rejected at
 // handler time so a future BOOP-X adding another kind is a
 // one-line edit here and a one-line edit in the runner.
 var artifactKinds = map[string]bool{
@@ -57,6 +61,7 @@ var artifactKinds = map[string]bool{
 	"index":           true,
 	"logs":            true,
 	"summary":         true,
+	"expert_failure":  true,
 }
 
 // objectKeyRe enforces a safe object key. The receiver

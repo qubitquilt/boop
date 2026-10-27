@@ -298,6 +298,64 @@ test("runtime recordSummary ignores a non-object payload", () => {
   assert.equal(rt.indexEntries().length, 0);
 });
 
+// --- BOOP-433: the failure-time expert-failure bundle --------------------
+
+test("runtime recordExpertFailure serializes a raw Error through serializeExpertFailure (BOOP-433)", async () => {
+  // The bundle must carry the error fields the runbook's read
+  // path documents — a raw {name, err} pair JSON.stringifies a
+  // plain Error to {}, so the runtime serializes each entry the
+  // same way the artifact writer's expert-failures-detail.json
+  // does (review #1 B1).
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  const err = new Error("OpenRouter completion failed (402): upstream body");
+  (err as any).statusCode = 402;
+  rt.recordExpertFailure([{ name: "naming-clarity", err }]);
+  assert.equal(rt.indexEntries().length, 1);
+  const entry = rt.indexEntries()[0];
+  assert.equal(entry.kind, "expert_failure");
+  assert.equal(entry.filename, "expert-failures-detail.json");
+  await rt.flush();
+  const upload = calls.slice(0, 3);
+  assert.equal(JSON.parse(upload[0].body || "{}").kind, "expert_failure");
+  const bytes = upload[1].body || "[]";
+  const payload = JSON.parse(bytes);
+  assert.equal(Array.isArray(payload), true);
+  assert.equal(payload.length, 1);
+  assert.equal(payload[0].name, "naming-clarity");
+  assert.equal(payload[0].error.message, "OpenRouter completion failed (402): upstream body");
+  assert.equal(payload[0].error.statusCode, 402);
+});
+
+test("runtime recordExpertFailure dedupes repeats and skips empty input (BOOP-433)", async () => {
+  // The run()'s failure paths and the SIGTERM handler can both
+  // call this; only the first call may enqueue.
+  const { deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordExpertFailure([]);
+  rt.recordExpertFailure(null);
+  rt.recordExpertFailure(undefined);
+  assert.equal(rt.indexEntries().length, 0);
+  rt.recordExpertFailure([{ name: "a", err: new Error("boom") }]);
+  rt.recordExpertFailure([{ name: "a", err: new Error("boom") }]);
+  assert.equal(rt.indexEntries().length, 1);
+  await rt.flush();
+});
+
+test("runtime recordExpertFailure tolerates non-Error throws (BOOP-433)", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordExpertFailure([
+    { name: "string-thrower", err: "just a string" },
+    { name: "null-thrower", err: null },
+  ]);
+  await rt.flush();
+  const put = calls[1].body || "[]";
+  const payload = JSON.parse(put);
+  assert.equal(payload[0].error.message, "just a string");
+  assert.ok(payload[1].error.name, "serializeExpertFailure must fill error.name");
+});
+
 // --- BOOP-372: the stage an artifact belongs to --------------------------
 
 test("an artifact carries the stage that produced it (BOOP-372)", async () => {

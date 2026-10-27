@@ -325,6 +325,14 @@ no stuck Jobs to clear. Cancelling a still-running Job is only
 relevant for the transient shape when its retry window is unusually
 long.
 
+**Where the bundle lives.** The runner uploads the bundle as an
+`expert_failure` artifact at failure time — from the run's failure
+paths and from its SIGTERM handler, so a deadline-killed Job publishes
+it during the pod's grace window rather than losing it to the
+end-of-run flush that never runs. A SIGKILL that arrives before the
+SIGTERM window (grace already exhausted) still loses the bundle; the
+diagnostic then survives only in the runner log line below.
+
 **What to do with runs that died.** The receiver deduplicates by SHA
 — a re-push of the same commit does **not** re-trigger a review.
 To re-trigger a specific run, first confirm the prior run reached
@@ -350,15 +358,16 @@ guaranteed within ~30 s of the Job's `activeDeadlineSeconds` firing:
 the reconciler syncs every 30 s and flips deadline-killed rows to
 `failed` on the tick after the Job exits.
 
-**Read path.** To read the bundle for a deadline-killed Job, list the
-run's artifacts as a platform admin:
+**Read path.** To read the bundle for a deadline-killed Job, fetch the
+run's diagnostics as a platform admin — the detail response carries the
+run's artifact rows:
 
 ```
-GET /api/admin/runs/{runId}/artifacts
+GET /api/admin/runs/{runId}
 ```
 
-Filter for `kind === "expert-failure"` — the bundle is the
-`expert-failures-detail.json` bytes (an array of
+Filter the `artifacts` array for `kind === "expert_failure"` — the
+bundle is the `expert-failures-detail.json` bytes (an array of
 `SerializedExpertFailure` objects: `name`, `error.message`,
 `error.statusCode`, `error.body` ≤ 2 KB, `error.raw` ≤ 4 KB,
 `error.retryAfterMs`, `error.durationMs`). To download the raw bytes:
@@ -367,9 +376,10 @@ Filter for `kind === "expert-failure"` — the bundle is the
 GET /api/admin/runs/{runId}/artifacts/{artifactId}/raw
 ```
 
-Auth: platform admin session cookie (GitHub org ownership, same as
-admin sign-in). The `{artifactId}` is the integer `id` field from the
-artifact list response.
+Auth: both routes are platform-admin gated (`RequireSession` +
+`RequirePlatformAdmin` — GitHub org ownership, same as admin sign-in).
+The `{artifactId}` is the integer `id` field from the artifact row in
+the diagnostics response.
 
 **Related tickets.** BOOP-387, BOOP-386 (faster 402 failure, separate
 decision-gated change).

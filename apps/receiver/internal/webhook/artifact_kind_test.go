@@ -23,6 +23,9 @@ func TestArtifactKind_IndexAccepted(t *testing.T) {
 	if err := validateArtifactKind("logs"); err != nil {
 		t.Fatalf("kind \"logs\" (BOOP-136): %v", err)
 	}
+	if err := validateArtifactKind("expert_failure"); err != nil {
+		t.Fatalf("kind \"expert_failure\" (BOOP-433): %v", err)
+	}
 	for _, k := range []string{"prompt", "response", "diff", "tool_invocation", "telemetry"} {
 		if err := validateArtifactKind(k); err != nil {
 			t.Errorf("kind %q: %v", k, err)
