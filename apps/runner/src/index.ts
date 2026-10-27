@@ -553,6 +553,29 @@ export async function run(
 
   const state: State = { passed: [], sub: {} };
 
+  // BOOP-433: a deadline kill (Job activeDeadlineSeconds) deletes the
+  // pod — kubelet SIGTERMs the process, waits out the grace period,
+  // then SIGKILLs. The end-of-run flush never runs in that path, so
+  // the expert-failure bundle — the diagnostic that exists only when
+  // a run dies mid-flight — uploads here. flush() settles the
+  // enqueued upload (and any other pending captures) before the
+  // process exits 143 so the killed run does not resume past its
+  // deadline. Best-effort: if RustFS is slow, SIGKILL lands first and
+  // the bundle is lost the way it always was. A SIGKILL without the
+  // SIGTERM window (grace already exhausted) is unhandleable.
+  const onSigterm = (): void => {
+    void (async () => {
+      try {
+        deps.artifacts?.recordExpertFailure(state.failedExperts);
+        await deps.artifacts?.flush();
+      } catch {
+        // Nothing left to fail into — the process is dying.
+      }
+      process.exit(143);
+    })();
+  };
+  process.on("SIGTERM", onSigterm);
+
   // BOOP-370: the durable store is the source of truth for the
   // passed-stage list. The GitHub status comment carries the same
   // state in a hidden marker, but a status-comment PATCH is
@@ -753,6 +776,7 @@ export async function run(
     throw err;
   } finally {
     stopHeartbeat();
+    process.removeListener("SIGTERM", onSigterm);
     await cleanup.runAll();
   }
   return state;
@@ -771,6 +795,12 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
   // run of this PR to read back. Every step is best-effort;
   // a failure here degrades to a log line.
   if (deps.artifacts) {
+    // BOOP-433: the expert-failure bundle rides every run exit —
+    // the catch block, the parseFailed early return, and the
+    // success-with-failed-experts (partial dispatch) path, which
+    // production previously served from no upload at all. Serialized
+    // inside recordExpertFailure; the runtime dedupes repeats.
+    deps.artifacts.recordExpertFailure(state.failedExperts);
     try {
       const summary = await buildSummaryArtifact(state, ctx, deps);
       deps.artifacts.recordSummary(summary as unknown as Record<string, unknown>);

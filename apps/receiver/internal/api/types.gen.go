@@ -47,6 +47,7 @@ const (
 // Defines values for ArtifactKind.
 const (
 	Diff           ArtifactKind = "diff"
+	ExpertFailure  ArtifactKind = "expert_failure"
 	Index          ArtifactKind = "index"
 	Logs           ArtifactKind = "logs"
 	Prompt         ArtifactKind = "prompt"

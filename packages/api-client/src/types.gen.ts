@@ -2012,7 +2012,7 @@ export interface components {
             scope?: string;
         };
         /** @enum {string} */
-        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary";
+        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary" | "expert_failure";
         TenantArtifactsResponse: {
             run_id: string;
             artifacts: components["schemas"]["ArtifactMeta"][];

@@ -2879,7 +2879,7 @@ components:
             and for a run-level artifact.
     ArtifactKind:
       type: string
-      enum: [prompt, response, diff, tool_invocation, telemetry, index, logs, summary]
+      enum: [prompt, response, diff, tool_invocation, telemetry, index, logs, summary, expert_failure]
     TenantArtifactsResponse:
       type: object
       required: [run_id, artifacts]

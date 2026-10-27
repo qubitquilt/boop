@@ -26,6 +26,7 @@
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
+import { serializeExpertFailure } from "./openrouter/sdk.ts";
 import type { Deps, FetchLike, LogFn } from "../types.ts";
 
 const ARTIFACT_TIMEOUT_MS = 5000;
@@ -187,7 +188,13 @@ export type ArtifactKind =
   // BOOP-136: the persisted run.jsonl log the runner
   // uploads at end-of-run (tail-truncated), read back by
   // the admin log viewer.
-  | "logs";
+  | "logs"
+  // BOOP-433: the expert-failure bundle — the serialized
+  // expert-failures-detail.json payload, uploaded at failure
+  // time (the run()'s failure paths + the SIGTERM handler) so a
+  // deadline-killed Job still publishes it. snake_case matches
+  // tool_invocation, the other multi-word kind.
+  | "expert_failure";
 
 export interface ArtifactEnvelope {
   kind: ArtifactKind;
@@ -637,6 +644,19 @@ export interface ArtifactsRuntime {
    * every upload. A no-op when the run has no log lines.
    */
   uploadRunLog(runLog: string[] | null | undefined, log?: LogFn): Promise<void>;
+  /**
+   * BOOP-433: upload the expert-failure bundle at failure time.
+   * The runtime serializes each entry through
+   * serializeExpertFailure (the same helper the artifact
+   * writer's expert-failures-detail.json uses), so a raw
+   * `{name, err}` pair can never reach the wire with its Error
+   * fields dropped by JSON.stringify. Idempotent per runtime:
+   * the failure paths and the SIGTERM handler may both call it;
+   * only the first call uploads.
+   */
+  recordExpertFailure(
+    experts: ReadonlyArray<{ name?: string; err: unknown }> | null | undefined,
+  ): void;
 }
 
 /**
@@ -655,6 +675,10 @@ export function createArtifactsRuntime(
   const index: ArtifactIndexEntry[] = [];
   const pending: Promise<void>[] = [];
   let diffCaptured = false;
+  // BOOP-433: the expert-failure bundle uploads at most once per
+  // runtime. The run()'s failure paths and the SIGTERM handler can
+  // both call recordExpertFailure; only the first call enqueues.
+  let expertFailureSent = false;
 
   const enqueue = (op: Promise<void>): void => {
     pending.push(op);
@@ -814,6 +838,30 @@ export function createArtifactsRuntime(
       const envelope = buildRunLogEnvelope(runLog, log);
       if (!envelope) return;
       await uploadArtifact(envelope, ctx, deps, state);
+    },
+    recordExpertFailure(experts) {
+      if (!Array.isArray(experts) || experts.length === 0) return;
+      if (expertFailureSent) return;
+      expertFailureSent = true;
+      try {
+        // Same shape the artifact writer materializes to
+        // expert-failures-detail.json (BOOP-63), so an operator
+        // reading the uploaded bundle sees what a completed run's
+        // on-disk bundle would have shown.
+        const payload = experts.map((f) =>
+          serializeExpertFailure(f?.name || "(unnamed)", f?.err),
+        );
+        const bytes = new TextEncoder().encode(JSON.stringify(payload));
+        void recordArtifact("expert_failure", "expert-failures-detail.json", bytes);
+      } catch (err) {
+        // Failure-path discipline (BOOP-433 review F1): an encode
+        // error here must never abort run()'s remaining failure
+        // handling — degrade to a log line.
+        const emit = deps.errlog || deps.log;
+        emit("artifacts", "expert-failure bundle encode failed", {
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
     },
   };
 }
