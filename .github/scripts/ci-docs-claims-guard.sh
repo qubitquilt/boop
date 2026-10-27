@@ -393,19 +393,37 @@ scan_env_vars() {
   while IFS= read -r var; do
     [ -z "${var}" ] && continue
     # Exact-entry comparisons: a substring test would exempt a claim like
-    # BOOP_ADMIN_OIDC because a longer retired name contains it.
-    if printf '%s\n' "${RETIRED_VARS}${REINJECT_VARS}" | grep -qxF "${var}"; then
-      continue
-    fi
-    if ! printf '%s\n' "${code_vars}" | grep -qxF "${var}"; then
-      site="$(printf '%s\n' "${index}" | awk -F'\t' -v v="${var}" '$1 == v {print $2 "\t" $3; exit}')"
-      if [ -n "${site}" ]; then
-        annotate "${site%%$'\t'*}" "${site##*$'\t'}" "${var}"
-      else
-        annotate "docs" "1" "${var}"
-      fi
-      ok=1
-    fi
+    # BOOP_ADMIN_OIDC because a longer retired name contains it. Both
+    # membership tests below are `case` over newline-wrapped lists rather
+    # than a pipe into `grep -q`: grep exits on its first match, and a
+    # match early in a list that printf emits in stdio-sized chunks kills
+    # the writer with SIGPIPE — under pipefail the pipeline then reads as
+    # failed, and a var the code HAS was reported as missing (the PR #738
+    # guard run: BOOP_CHUNK_MAX_FILES). A case has no pipe to break, and
+    # the newline boundaries keep the exact-entry semantics.
+    case "
+${RETIRED_VARS}${REINJECT_VARS}
+" in
+      *"
+${var}
+"*) continue ;;
+    esac
+    case "
+${code_vars}
+" in
+      *"
+${var}
+"*) ;;
+      *)
+        site="$(printf '%s\n' "${index}" | awk -F'\t' -v v="${var}" '$1 == v {print $2 "\t" $3; exit}')"
+        if [ -n "${site}" ]; then
+          annotate "${site%%$'\t'*}" "${site##*$'\t'}" "${var}"
+        else
+          annotate "docs" "1" "${var}"
+        fi
+        ok=1
+        ;;
+    esac
   done <<< "${claimed_vars}"
 
   return "${ok}"
@@ -488,15 +506,25 @@ scan_artifact_fields() {
   local ok=0 field site
   while IFS= read -r field; do
     [ -z "${field}" ] && continue
-    if ! printf '%s\n' "${schema_fields}" | grep -qxF "${field}"; then
-      site="$(printf '%s\n' "${index}" | awk -F'\t' -v f="${field}" '$1 == f {print $2 "\t" $3; exit}')"
-      if [ -n "${site}" ]; then
-        annotate "${site%%$'\t'*}" "${site##*$'\t'}" "${field}"
-      else
-        annotate "docs/artifacts.md" "1" "${field}"
-      fi
-      ok=1
-    fi
+    # Same membership idiom as the env-var scan: a `case` over the
+    # newline-wrapped list, not a pipe into `grep -q` (see the note
+    # above — SIGPIPE under pipefail misread a match as a miss).
+    case "
+${schema_fields}
+" in
+      *"
+${field}
+"*) ;;
+      *)
+        site="$(printf '%s\n' "${index}" | awk -F'\t' -v f="${field}" '$1 == f {print $2 "\t" $3; exit}')"
+        if [ -n "${site}" ]; then
+          annotate "${site%%$'\t'*}" "${site##*$'\t'}" "${field}"
+        else
+          annotate "docs/artifacts.md" "1" "${field}"
+        fi
+        ok=1
+        ;;
+    esac
   done <<< "${claimed_fields}"
 
   return "${ok}"

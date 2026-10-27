@@ -2569,9 +2569,11 @@ test("run: a durable write that lands after a failure makes the store the source
   // A small bounded number: the fallback read after the first write
   // failed, plus the checklist/state skips that read without writing.
   // Without the recovery the comment would be read on every stage
-  // (the run has ~30 stage passes).
+  // (the run has ~31 stage passes — the bound moves with the stage
+  // list; BOOP-380 added the adversary-traps sub-stage, taking the
+  // degraded-window reads from 8 to 9).
   assert.ok(
-    fallbackReads >= 1 && fallbackReads <= 8,
+    fallbackReads >= 1 && fallbackReads <= 9,
     `the comment was read ${fallbackReads} times; the next write landed, so the store is the source again`,
   );
   // The run carried on: the fallback read found no prior state, and
