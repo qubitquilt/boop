@@ -849,6 +849,253 @@ test("run: parse failure on first review also skips the post (no cleanup either 
   assert.ok(statuses.some((s) => /summary parse failed: no structured block/.test(s)));
 });
 
+// --- BOOP-433: the failure-time expert-failure bundle -------------------
+//
+// The runtime-level tests in lib/artifacts.test.ts pin
+// recordExpertFailure's serialization and dedupe. These tests pin the
+// ORCHESTRATION: run() must wire the bundle upload into every exit
+// path, and the SIGTERM handler must flush before it exits. Without
+// them a refactor that drops the call site would pass the runtime
+// suite while the bundle silently stops uploading.
+
+// Artifact-aware fetch: working presign → PUT → index responses, a
+// numeric status on every response (the dashboard post helper treats
+// a missing status as a failure, which would break the durable
+// stage-state write and cascade into resume logic), and a record of
+// every call so the tests can assert on the wire bodies.
+function artifactAwareFetch(
+  record: Array<{ url: string; method: string; body?: string }>,
+  events: string[] = [],
+) {
+  return async (url: any, init?: any) => {
+    record.push({
+      url: String(url),
+      method: init?.method ?? "GET",
+      body: init?.body
+        ? typeof init.body === "string"
+          ? init.body
+          : new TextDecoder().decode(new Uint8Array(init.body))
+        : undefined,
+    });
+    if (String(url).includes("/access_tokens")) {
+      return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }) };
+    }
+    if (String(url).includes("/artifacts/presign")) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            url: "https://rustfs.example/put",
+            key: `k-${record.length}`,
+            retention_days: 90,
+            expires_at: new Date().toISOString(),
+          }),
+      };
+    }
+    if (init?.method === "PUT") {
+      return { status: 200, text: async () => "" };
+    }
+    if (String(url).includes("/artifacts/index")) {
+      events.push(`index:${record[record.length - 1].body && JSON.parse(record[record.length - 1].body || "{}").kind}`);
+      return { status: 204, text: async () => "" };
+    }
+    // A stage-state GET answers with a valid empty state so the run
+    // starts fresh without the read-retry noise.
+    if (String(url).includes("/stage-state") && init?.method === "GET") {
+      return { status: 200, text: async () => JSON.stringify({ state: [] }) };
+    }
+    return { status: 204, text: async () => "" };
+  };
+}
+
+// The dashboard env that makes run() build the artifacts runtime
+// (index.ts gates it on dashboardUrl + dashboardToken + jobName).
+const artifactEnv = {
+  ...env,
+  BOOP_JOB_NAME: "boop-qubitquilt-boop-433-0",
+  BOOP_DASHBOARD_URL: "http://boop-receiver:8080",
+  BOOP_DASHBOARD_TOKEN: "job-token",
+};
+
+// A dispatch stage where regression-hunter fails and the rest pass —
+// the partial-dispatch shape whose bundle production never uploaded
+// before BOOP-433.
+function expertOverridesWithOneFailure() {
+  return {
+    ...standardOverrides().expertOverrides,
+    "regression-hunter": async () => {
+      throw new Error("expert 402: out of credits");
+    },
+  };
+}
+
+async function expertFailurePresigns(record: Array<{ url: string; method: string; body?: string }>) {
+  return record.filter(
+    (c) => c.url.includes("/artifacts/presign") && c.body && JSON.parse(c.body).kind === "expert_failure",
+  );
+}
+
+test("run: partial dispatch (success with failed experts) uploads the expert-failure bundle (BOOP-433)", async () => {
+  const record: Array<{ url: string; method: string; body?: string }> = [];
+  const octokit = fakeOctokit();
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: artifactAwareFetch(record),
+    expertOverrides: expertOverridesWithOneFailure(),
+  });
+  await run(artifactEnv, overrides);
+  const presigns = await expertFailurePresigns(record);
+  assert.equal(presigns.length, 1, "expected exactly one expert_failure upload");
+  // The bundle index POST carries the same kind and lands after the PUT.
+  const indexCalls = record.filter(
+    (c) => c.url.includes("/artifacts/index") && c.body && JSON.parse(c.body).kind === "expert_failure",
+  );
+  assert.equal(indexCalls.length, 1, "the bundle must be indexed");
+  const putIndex = record.findIndex((c) => c.method === "PUT");
+  const indexAt = record.findIndex(
+    (c) => c.url.includes("/artifacts/index") && c.body && JSON.parse(c.body).kind === "expert_failure",
+  );
+  assert.ok(putIndex >= 0 && indexAt > putIndex, "presign → PUT → index order");
+  // The run itself stays green — partial dispatch degrades, not fails.
+  const bodies = octokit.calls.updateComment.map((c) => c.body);
+  assert.ok(
+    !bodies.some((b) => /Review failed/.test(b)),
+    "a failed expert must not fail the run",
+  );
+});
+
+test("run: parse-failure exit uploads the expert-failure bundle (BOOP-433)", async () => {
+  // The parseFailed early return bypasses the normal end-of-run
+  // flush path's summary but must still carry the bundle.
+  const record: Array<{ url: string; method: string; body?: string }> = [];
+  const octokit = fakeOctokit();
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: artifactAwareFetch(record),
+    expertOverrides: expertOverridesWithOneFailure(),
+    runNarrator: async () => ({
+      summary: "",
+      inlineComments: [],
+      confidence: "low",
+      parseError: "no structured block",
+    }),
+  });
+  await run(artifactEnv, overrides);
+  const presigns = await expertFailurePresigns(record);
+  assert.equal(presigns.length, 1, "expected the bundle uploaded on the parse-failed path");
+  assert.equal(octokit.calls.createComment.length, 0);
+});
+
+test("run: catch-path failure uploads the expert-failure bundle before the failed status (BOOP-433)", async () => {
+  // A narrate-stage throw after the experts ran is the mid-flight
+  // failure shape: the catch block runs postRunnerTelemetryIfAny,
+  // which must upload the bundle.
+  const record: Array<{ url: string; method: string; body?: string }> = [];
+  const octokit = fakeOctokit();
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: artifactAwareFetch(record),
+    expertOverrides: expertOverridesWithOneFailure(),
+    runNarrator: async () => {
+      throw new Error("narrate exploded after dispatch");
+    },
+  });
+  await assert.rejects(() => run(artifactEnv, overrides), /narrate exploded/);
+  const presigns = await expertFailurePresigns(record);
+  assert.equal(presigns.length, 1, "expected the bundle uploaded on the catch path");
+  const failedBody = octokit.calls.updateComment.map((c) => c.body)
+    .find((b) => /Review failed/.test(b));
+  assert.ok(failedBody, "expected a failure block on the status comment");
+});
+
+test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 143 (BOOP-433)", async () => {
+  // The deadline-kill shape: kubelet SIGTERMs the pod, the
+  // end-of-run flush never runs, and the handler must settle the
+  // bundle upload before the process exits. Parked mid-narrate with
+  // a failed expert already recorded, exactly as a killed run would
+  // be mid-dispatch.
+  const record: Array<{ url: string; method: string; body?: string }> = [];
+  const events: string[] = [];
+  const octokit = fakeOctokit();
+  const baselineSigterm = process.listenerCount("SIGTERM");
+  let narrateEntered = false;
+  let releaseNarrate: (() => void) | null = null;
+  const narrateGate = new Promise<void>((resolve) => { releaseNarrate = resolve; });
+  const overrides = standardOverrides({
+    makeOctokit: () => octokit,
+    fetchImpl: artifactAwareFetch(record, events),
+    // The dispatch pool picks experts from the PR-type catalog; the
+    // ones it picks here are not among the stubbed names, so they
+    // fail naturally (no model wired for the real callOpenRouter) —
+    // the partial-dispatch shape. Narrate runs after dispatch, so
+    // entering it means state.failedExperts is final: that is the
+    // moment to park the run and fire the signal.
+    runNarrator: async () => {
+      narrateEntered = true;
+      await narrateGate;
+      return fakeReview();
+    },
+  });
+  const realExit = process.exit;
+  const exitCalls: Array<number | undefined> = [];
+  (process as any).exit = (code?: number) => {
+    events.push("exit");
+    exitCalls.push(code);
+    return undefined as never;
+  };
+  const runPromise = run(artifactEnv, overrides).then(
+    () => null,
+    (e) => e,
+  );
+  try {
+    // Wait for the handler to be registered (run() installs it right
+    // after state creation) and for narrate to park — dispatch is
+    // complete by then, so state.failedExperts is final.
+    const deadline = Date.now() + 5000;
+    while (
+      (process.listenerCount("SIGTERM") <= baselineSigterm || !narrateEntered) &&
+      Date.now() < deadline
+    ) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(narrateEntered, "the run must reach the narrate stage within 5s");
+    assert.ok(
+      process.listenerCount("SIGTERM") > baselineSigterm,
+      "run() must register the SIGTERM handler",
+    );
+    process.emit("SIGTERM");
+    // The handler is async (record → flush → exit); wait for exit.
+    const exitDeadline = Date.now() + 5000;
+    while (exitCalls.length === 0 && Date.now() < exitDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.deepEqual(exitCalls, [143], "the handler must exit 143");
+    const presigns = await expertFailurePresigns(record);
+    assert.equal(presigns.length, 1, "the bundle must upload on SIGTERM");
+    const bundleIndexedAt = events.indexOf("index:expert_failure");
+    assert.ok(bundleIndexedAt >= 0, "the bundle must be indexed");
+    assert.ok(
+      events.indexOf("exit") > bundleIndexedAt,
+      "flush (the bundle index POST) must settle before exit",
+    );
+    // The dedupe flag holds: the run's own end-of-run path must not
+    // upload a second bundle.
+    releaseNarrate?.();
+    const err = await runPromise;
+    assert.equal(err, null, "the run must still complete cleanly after the signal");
+    const presignsAfter = await expertFailurePresigns(record);
+    assert.equal(presignsAfter.length, 1, "recordExpertFailure must dedupe across exit paths");
+    assert.equal(
+      process.listenerCount("SIGTERM"),
+      baselineSigterm,
+      "run() must remove the handler in finally",
+    );
+  } finally {
+    (process as any).exit = realExit;
+    releaseNarrate?.();
+  }
+});
+
 // --- duplicate-pod guard (QUB-102) -------------------------------------
 //
 // QUB-102 headline scenario: a flaky runner pod (e.g. transient
