@@ -261,26 +261,42 @@ func TestBOOP294RerunDecryptFailureDoesNotPersist(t *testing.T) {
 	}
 }
 
-// seedBOOP294Unattributed seeds the acme tenant with (or without) a
-// stored BYOK key, stamps the tenant's github_app_id, and lands an
+// boop294UnattributedSeed names the fixture axes for the advisory's
+// row shape (review O2, round 4): whether the tenant has a stored BYOK
+// key, and whether the tenant's github_app_id is stamped — an unstamped
+// tenant is the legacy-row shape the advisory's sentinel arm must stay
+// silent for.
+type boop294UnattributedSeed struct {
+	hasStoredKey bool
+	stampAppID   bool
+}
+
+// seedBOOP294Unattributed seeds the acme tenant and lands an
 // unattributed terminal prior owned by that installation — the row
 // shape the advisory branch handles. The row cannot tell a legacy row
 // from the verified-tenant lookup's fail-open; neither can the test,
 // which is why the advisory fires on the row shape it observes.
-func seedBOOP294Unattributed(t *testing.T, h *Handler, hasStoredKey bool) store.Run {
+//
+// The handler's KMS provider is the noop provider here — the advisory's
+// key check and the stored-key decrypt resolve through it (round 4 O1:
+// the wiring is named so the fixture is not mistaken for data-only);
+// sibling seedBOOP294Run wires the same line.
+func seedBOOP294Unattributed(t *testing.T, h *Handler, seed boop294UnattributedSeed) store.Run {
 	t.Helper()
 	ctx := context.Background()
-	if hasStoredKey {
+	if seed.hasStoredKey {
 		seedTenantWithByokKey(t, h.store, "acme", boop417Key)
 	} else {
 		seedTenantWithNoKey(t, h.store, "acme")
 	}
 	h.kmsProvider = kms.NewNoop()
-	instID := int64(12345)
-	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5, GitHubAppID: &instID,
-	}); err != nil {
-		t.Fatalf("stamp github app id: %v", err)
+	if seed.stampAppID {
+		instID := int64(12345)
+		if _, err := h.store.UpsertTenant(ctx, store.Tenant{
+			ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5, GitHubAppID: &instID,
+		}); err != nil {
+			t.Fatalf("stamp github app id: %v", err)
+		}
 	}
 	prior := store.Run{
 		ID: "boop-acme-repo-42-abcdef1", Owner: "acme", Repo: "repo", PRNumber: 42,
@@ -294,26 +310,31 @@ func seedBOOP294Unattributed(t *testing.T, h *Handler, hasStoredKey bool) store.
 }
 
 // TestBOOP294RerunUnattributedPrior (review O1, round 2; control cell
-// added in re-review 3 F3): an unattributed prior — a legacy row or the
-// verified-tenant lookup's fail-open, which the row shape cannot tell
-// apart — reruns on the platform key. When the owning tenant stores a
-// BYOK key, that downgrade is surfaced with a Warn; the control cell
-// pins that no stored key means no Warn, which is what the advisory's
-// key guard exists for.
+// added in re-review 3 F3; sentinel-arm cell added in re-review 4): an
+// unattributed prior — a legacy row or the verified-tenant lookup's
+// fail-open, which the row shape cannot tell apart — reruns on the
+// platform key. Three outcomes are pinned:
+//
+//   - stored key → the downgrade Warn fires;
+//   - no stored key → it does not (the key guard's control);
+//   - the installation maps to no tenant → NEITHER Warn fires (the
+//     sentinel arm; removing the errors.Is exemption flips this cell).
 func TestBOOP294RerunUnattributedPrior(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		hasStoredKey bool
+		name              string
+		seed              boop294UnattributedSeed
+		wantDowngradeWarn bool
 	}{
-		{"stored key warns the downgrade", true},
-		{"no stored key is the control", false},
+		{"stored key warns the downgrade", boop294UnattributedSeed{hasStoredKey: true, stampAppID: true}, true},
+		{"no stored key is the control", boop294UnattributedSeed{stampAppID: true}, false},
+		{"legacy row maps to no tenant stays silent", boop294UnattributedSeed{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			h := newTestHandlerWithStoreAndKube(t)
 			var logs bytes.Buffer
 			h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
-			prior := seedBOOP294Unattributed(t, h, tc.hasStoredKey)
+			prior := seedBOOP294Unattributed(t, h, tc.seed)
 
 			id, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{})
 			if err != nil {
@@ -328,11 +349,17 @@ func TestBOOP294RerunUnattributedPrior(t *testing.T) {
 			if findMount(cont, "/secrets/tenant-openrouter-api-key") != nil || findVolume(job, "tenant-openrouter-key") != nil {
 				t.Error("unattributed rerun got the tenant key mount or volume")
 			}
-			if tc.hasStoredKey && !strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
+			if tc.wantDowngradeWarn && !strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
 				t.Errorf("the downgrade Warn is missing from the logs: %s", logs.String())
 			}
-			if !tc.hasStoredKey && strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
-				t.Errorf("the downgrade Warn fired with no stored key: %s", logs.String())
+			if !tc.wantDowngradeWarn && strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
+				t.Errorf("the downgrade Warn fired unexpectedly: %s", logs.String())
+			}
+			// The advisory-lookup-failure Warn belongs to the store-failure
+			// test alone; no cell here may emit it — including the sentinel
+			// cell, whose ErrUnknownTenant must stay exempt.
+			if strings.Contains(logs.String(), "rerun advisory tenant lookup failed") {
+				t.Errorf("the advisory lookup failure fired on a healthy store: %s", logs.String())
 			}
 		})
 	}
@@ -349,7 +376,9 @@ func TestBOOP294RerunUnattributedPriorStoreFailure(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	var logs bytes.Buffer
 	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
-	prior := seedBOOP294Unattributed(t, h, true)
+	// hasStoredKey does no work here: the closed pool fails the
+	// advisory's lookup before any key check runs (round 4 O2).
+	prior := seedBOOP294Unattributed(t, h, boop294UnattributedSeed{stampAppID: true})
 	h.store.Close()
 
 	_, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{})
