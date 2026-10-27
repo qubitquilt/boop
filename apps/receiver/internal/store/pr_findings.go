@@ -246,10 +246,18 @@ func PRFindingKey(lens, path, snippet string) string {
 // The finding facts and last_seen anchors are overwritten (the newest
 // report wins); first_seen, state, and the resolution/thread
 // bookkeeping are deliberately NOT touched — a re-seen finding must
-// not reopen itself or lose its resolution. A nonempty snippet replaces
-// the prior snippet; an absent one leaves it intact. A conflict on the v1
-// fingerprint backfills finding_key when the landed row has none,
-// which is the lazy half of the additive migration.
+// not reopen itself or lose its resolution.
+//
+// The snippet follows the row's identity instead of the newest report:
+// on the keyed fast path the incoming key IS the row's key, so a fresh
+// anchor refreshes in place and an absent one preserves what is stored;
+// on a v1-fingerprint conflict a stored key keeps its own snippet (a
+// reworded re-report is a different k2 identity colliding on the same
+// line + headline) while a keyless row adopts the incoming key and
+// snippet together — the lazy backfill half of the additive migration.
+// A snippet that normalizes to empty is absent, the same rule
+// PRFindingKey applies, so a whitespace-only report can neither create
+// nor erase an anchor.
 //
 // An empty State inserts as `open` (the schema default's shape); an
 // empty FirstSeenAt/LastSeenAt stamps now. The backfill
@@ -271,6 +279,12 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 	if !validPRFindingState(f.State) {
 		return PRFinding{}, fmt.Errorf("store: UpsertPRFinding: invalid state %q", f.State)
 	}
+	// BOOP-431 (review F3): a snippet that normalizes to empty is absent —
+	// the same rule PRFindingKey applies when deriving the key. Storing a
+	// whitespace-only anchor would let a filler report erase a real one.
+	if f.Snippet != "" && NormalizeFindingSnippet(f.Snippet) == "" {
+		f.Snippet = ""
+	}
 	now := time.Now().UTC()
 	firstSeen := f.FirstSeenAt
 	if firstSeen.IsZero() {
@@ -284,7 +298,9 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 
 	// BOOP-301 fast path: match the line-independent key before the v1
 	// fingerprint. A keyed row keeps its original fingerprint (the PK)
-	// and takes the newest facts + anchor.
+	// and takes the newest facts; the snippet refreshes only when the
+	// report carries one (a key match is the same identity, so its
+	// anchor is the row's own).
 	if f.FindingKey != "" {
 		res, err := s.db.ExecContext(ctx, `
 			UPDATE pr_findings SET
@@ -324,7 +340,18 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		ON CONFLICT (tenant_id, owner, repo, pr_number, fingerprint) DO UPDATE SET
 			finding_key      = COALESCE(pr_findings.finding_key, excluded.finding_key),
-			snippet          = COALESCE(excluded.snippet, pr_findings.snippet),
+			-- The anchor follows the row's identity (BOOP-431 review F1):
+			-- a stored key keeps its own snippet even when a reworded
+			-- re-report — a different k2 identity — collides on the v1
+			-- fingerprint, so the stored (key, snippet) pair stays
+			-- self-consistent. A keyless row adopts the incoming pair
+			-- together, which is the lazy-backfill half of BOOP-301, and
+			-- a snippet-less report preserves whatever is stored.
+			snippet          = CASE
+				WHEN pr_findings.finding_key IS NULL
+					THEN COALESCE(excluded.snippet, pr_findings.snippet)
+				ELSE pr_findings.snippet
+			END,
 			lens             = excluded.lens,
 			severity         = excluded.severity,
 			path             = excluded.path,
@@ -348,8 +375,18 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 	if err != nil {
 		return PRFinding{}, fmt.Errorf("store: upsert pr_finding: %w", err)
 	}
-	return s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber,
-		PRFindingIdentity(f.Fingerprint, f.FindingKey))
+	// The conflict clause above preserves a stored finding_key over an
+	// incoming one (a reworded re-report is a different k2 identity
+	// colliding on the v1 fingerprint), so the effective identity of the
+	// just-written row can be the stored key rather than the caller's.
+	// The fingerprint always names the row in that case; fall back to it
+	// before reporting the row unknown.
+	identity := PRFindingIdentity(f.Fingerprint, f.FindingKey)
+	row, err := s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber, identity)
+	if errors.Is(err, ErrUnknownPRFinding) && identity != f.Fingerprint {
+		return s.GetPRFinding(ctx, f.TenantID, f.Owner, f.Repo, f.PRNumber, f.Fingerprint)
+	}
+	return row, err
 }
 
 // SeedPRFindingsForRun writes the live half of BOOP-301: every posted
