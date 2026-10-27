@@ -334,13 +334,22 @@ func TestBOOP437_ResolveSpendsCachedNodeID(t *testing.T) {
 		TenantID: "acme", Owner: "a", Repo: "b", PRNumber: 7,
 		Fingerprint: fp, Lens: "behavior", Severity: "blocking",
 		Path: path, Line: 10, Headline: "nil deref",
-		State:          store.PRFindingResolved,
+		State:          store.PRFindingOpen,
 		FirstSeenRunID: runID, FirstSeenAt: now,
 		LastSeenRunID: runID, LastSeenAt: now,
-		ResolvedRunID:      runID,
-		GitHubThreadNodeID: "THR_open",
 	}); err != nil {
 		t.Fatalf("seed pr_finding: %v", err)
+	}
+	// Seed the two fields the resolve path reads exactly as production
+	// does: the mapping caches the node id, and this run's transition
+	// marks the row resolved. UpsertPRFinding deliberately does not
+	// write either — a direct struct seed would leave the row looking
+	// unmapped and never exercise the mutation.
+	if err := st.SetPRFindingThreadNode(ctx, "acme", "a", "b", 7, fp, "THR_open", 111); err != nil {
+		t.Fatalf("seed thread node: %v", err)
+	}
+	if err := st.MarkPRFindingResolved(ctx, "acme", "a", "b", 7, fp, runID); err != nil {
+		t.Fatalf("mark resolved: %v", err)
 	}
 
 	client, calls := newThreadStub(t, func(body string, w http.ResponseWriter) {
@@ -397,12 +406,18 @@ func TestBOOP437_ResolveWithoutNodeIDSkipsGitHub(t *testing.T) {
 		TenantID: "acme", Owner: "a", Repo: "b", PRNumber: 7,
 		Fingerprint: fp, Lens: "behavior", Severity: "blocking",
 		Path: path, Line: 10, Headline: "nil deref",
-		State:          store.PRFindingResolved,
+		State:          store.PRFindingOpen,
 		FirstSeenRunID: runID, FirstSeenAt: now,
 		LastSeenRunID: runID, LastSeenAt: now,
-		ResolvedRunID: runID, // no GitHubThreadNodeID — the pre-fix shape
 	}); err != nil {
 		t.Fatalf("seed pr_finding: %v", err)
+	}
+	// Resolved by this run but never mapped — the pre-fix shape the WARN
+	// names. The transition must land through the store method so the
+	// resolve path reaches the node-id check rather than stopping at the
+	// "another run resolved it" guard.
+	if err := st.MarkPRFindingResolved(ctx, "acme", "a", "b", 7, fp, runID); err != nil {
+		t.Fatalf("mark resolved: %v", err)
 	}
 
 	client, calls := newThreadStub(t, func(body string, w http.ResponseWriter) {
