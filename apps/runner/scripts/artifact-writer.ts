@@ -83,7 +83,12 @@ export type FindingTotals = {
   emitted: number;
 };
 
-const ZERO_FINDING_TOTALS: FindingTotals = {
+/**
+ * An explicit empty ledger. Exported so a direct `renderPrometheusSnapshot`
+ * caller (a test) states its zero totals instead of an omitted argument
+ * silently publishing zeros (PR #729 F10).
+ */
+export const ZERO_FINDING_TOTALS: FindingTotals = {
   posted: 0,
   nonIssue: 0,
   rejected: 0,
@@ -446,11 +451,11 @@ export async function writeArtifact(
   // The posted ledger this artifact reports is findings-only: the
   // non-issues ride in the caller's list but carry their own count,
   // so kept cannot silently absorb them (BOOP-360).
-  const postedFindings = findingsPosted.length - nonIssues.length;
+  const postedFindingCount = findingsPosted.length - nonIssues.length;
   // PR #729 F7: the totals derive from the arrays, not from a caller
   // copy — a manifest that contradicts findings.json cannot be built.
   const findingTotals: FindingTotals = {
-    posted: postedFindings,
+    posted: postedFindingCount,
     nonIssue: nonIssues.length,
     rejected: findingsRejected.length,
     emitted: findingsPosted.length + findingsRejected.length,
@@ -468,7 +473,7 @@ export async function writeArtifact(
   });
   await writeJson(path.join(outDir, "kill-filter.json"), {
     emitted: findingsPosted.length + findingsRejected.length,
-    kept: postedFindings,
+    kept: postedFindingCount,
     non_issues: nonIssues.length,
     rejected: findingsRejected.length,
     byRejectedReason: countBy(findingsRejected, (f) => f.rejected_reason || "(unknown)"),
@@ -1078,10 +1083,13 @@ export function renderPrometheusSnapshot(
     costUsd: number;
     stepCount: number;
   }>,
-  // PR #729 F7: the finding ledger totals arrive derived from the
-  // arrays writeArtifact writes, never from meta. The default keeps
-  // the direct-render callers (tests) at a zero ledger.
-  findingTotals: FindingTotals = ZERO_FINDING_TOTALS,
+  // PR #729 F7 / F10: the finding ledger totals are REQUIRED and
+  // arrive derived from the arrays writeArtifact writes, never from
+  // meta. There is no default: a caller that cannot say what its
+  // ledger held must not publish a valid-looking zero row. Direct
+  // render callers (tests) pass the exported ZERO_FINDING_TOTALS to
+  // make the empty ledger explicit.
+  findingTotals: FindingTotals,
 ): string {
   const lines: string[] = [];
   let collapsedTotal = 0;

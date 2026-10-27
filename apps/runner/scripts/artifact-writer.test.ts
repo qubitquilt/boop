@@ -12,6 +12,7 @@ import {
   renderPrometheusSnapshot,
   isSnippetScoped,
   SNIPPET_CAP,
+  ZERO_FINDING_TOTALS,
   type ArtifactMeta,
 } from "./artifact-writer.ts";
 import { createHash } from "node:crypto";
@@ -1005,10 +1006,22 @@ test("review.ts hands the writer the full, unfiltered finding ledger (BOOP-360)"
   // finding totals from the arrays it is handed (PR #729 F7), so a
   // pass that pre-filters the non-issues out of the ledger would make
   // the artifact report zero non-issues while the posted summary
-  // renders them. Both passes must hand over finalState's list
-  // verbatim; the split is the writer's job.
+  // renders them. The binding is pinned at initialization (a filter
+  // there drains the ledger before any call site sees it) and both
+  // passes must hand over finalState's list verbatim; the split is the
+  // writer's job.
   const here = path.dirname(fileURLToPath(import.meta.url));
   const review = readFileSync(path.join(here, "review.ts"), "utf8");
+  assert.match(
+    review,
+    /const findingsPosted = finalState\?\.findings \?\? \[\];/,
+    "the ledger binding must be finalState?.findings verbatim — a filter at initialization drains the non-issues before any call",
+  );
+  assert.doesNotMatch(
+    review,
+    /findingsPosted[^;\n]*\.filter\(/,
+    "the ledger binding must never be re-filtered anywhere in review.ts",
+  );
   const callSites = [...review.matchAll(/await writeArtifact\(/g)].map(
     (m) => m.index ?? -1,
   );
@@ -1344,6 +1357,9 @@ test("renderPrometheusSnapshot sums duplicated lens rows into one series (canon#
       perLensCostRow("scenario-walk", 0.012115),
       perLensCostRow("cross-module-coupling", 0.009),
     ],
+    // The totals argument is required (PR #729 F10): this render never
+    // publishes a finding ledger, so the empty ledger is explicit.
+    ZERO_FINDING_TOTALS,
   );
   // One series per lens, value = sum, six-decimal formatting.
   assert.equal(
@@ -1369,6 +1385,9 @@ test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to
     makeArtifactRecorder(),
     perLensCostRow("orchestrator", 0.001),
     [perLensCostRow("scenario-walk", 0.012115)],
+    // The totals argument is required (PR #729 F10): this render never
+    // publishes a finding ledger, so the empty ledger is explicit.
+    ZERO_FINDING_TOTALS,
   );
   assert.equal(
     snapshot,
