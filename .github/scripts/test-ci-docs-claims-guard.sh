@@ -284,6 +284,23 @@ rc=0; out="$(run_guard "${work}/routes-table")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "routes-table should pass, got ${rc}: ${out}"
 echo "ok: a table-cell route claim verifies"
 
+# ... and a table-cell claim with no registered route is caught.
+mkdir -p "${work}/routes-table-missing/docs" "${work}/routes-table-missing/apps/receiver/cmd/receiver"
+cat > "${work}/routes-table-missing/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+func main() {
+  mux.HandleFunc("GET /api/tenants/{id}/prs", h)
+}
+GO
+cat > "${work}/routes-table-missing/docs/api.md" <<'MD'
+| Runs | GET/POST | `/api/tenants/{id}/runs` | listed in a table |
+MD
+rc=0; out="$(run_guard "${work}/routes-table-missing")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "routes-table-missing should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "/api/tenants/<P>/runs" \
+  || fail "the missing table claim was not named: ${out}"
+echo "ok: a table-cell claim with no route is caught"
+
 # A concrete instance of a parameterized route is a claim about the route.
 mkdir -p "${work}/routes-instance/docs" "${work}/routes-instance/apps/receiver/cmd/receiver"
 cat > "${work}/routes-instance/apps/receiver/cmd/receiver/main.go" <<'GO'
@@ -298,6 +315,21 @@ MD
 rc=0; out="$(run_guard "${work}/routes-instance")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "routes-instance should pass, got ${rc}: ${out}"
 echo "ok: a concrete instance of a parameterized route verifies"
+
+# ... and an instance whose parameterized route is gone is caught.
+mkdir -p "${work}/routes-instance-missing/docs" "${work}/routes-instance-missing/apps/receiver/cmd/receiver"
+cat > "${work}/routes-instance-missing/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+func main() {}
+GO
+cat > "${work}/routes-instance-missing/docs/secrets.md" <<'MD'
+Store it with PUT /api/tenants/{id}/secrets/openrouter.
+MD
+rc=0; out="$(run_guard "${work}/routes-instance-missing")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "routes-instance-missing should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "/api/tenants/<P>/secrets/openrouter" \
+  || fail "the missing instance claim was not named: ${out}"
+echo "ok: an instance of a removed parameterized route is caught"
 
 # Optional-bracket notation claims both variants.
 mkdir -p "${work}/routes-optional/docs" "${work}/routes-optional/apps/receiver/cmd/receiver"
@@ -315,6 +347,24 @@ rc=0; out="$(run_guard "${work}/routes-optional")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "routes-optional should pass, got ${rc}: ${out}"
 echo "ok: an optional-bracket route claim verifies"
 
+# ... and omitting one registered variant is caught: the doc claims both
+# variants, the code keeps only one.
+mkdir -p "${work}/routes-optional-missing/docs" "${work}/routes-optional-missing/apps/receiver/cmd/receiver"
+cat > "${work}/routes-optional-missing/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+func main() {
+  mux.HandleFunc("GET /api/skills", h)
+}
+GO
+cat > "${work}/routes-optional-missing/docs/skills.md" <<'MD'
+Skills live at GET /api/skills[/{name}].
+MD
+rc=0; out="$(run_guard "${work}/routes-optional-missing")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "routes-optional-missing should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "/api/skills/<P>" \
+  || fail "the missing optional variant was not named: ${out}"
+echo "ok: an optional variant removed from the code is caught"
+
 # A prefix-family claim (`/auth/*`) verifies against any route under it.
 mkdir -p "${work}/routes-prefix/docs" "${work}/routes-prefix/apps/receiver/cmd/receiver"
 cat > "${work}/routes-prefix/apps/receiver/cmd/receiver/main.go" <<'GO'
@@ -324,11 +374,26 @@ func main() {
 }
 GO
 cat > "${work}/routes-prefix/docs/auth.md" <<'MD'
-The /auth/* routes handle sessions.
+The GET /auth/* routes handle sessions.
 MD
 rc=0; out="$(run_guard "${work}/routes-prefix")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "routes-prefix should pass, got ${rc}: ${out}"
 echo "ok: a prefix-family route claim verifies"
+
+# ... and a prefix family with no routes under it is caught.
+mkdir -p "${work}/routes-prefix-missing/docs" "${work}/routes-prefix-missing/apps/receiver/cmd/receiver"
+cat > "${work}/routes-prefix-missing/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+func main() {}
+GO
+cat > "${work}/routes-prefix-missing/docs/auth.md" <<'MD'
+The GET /auth/* routes handle sessions.
+MD
+rc=0; out="$(run_guard "${work}/routes-prefix-missing")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "routes-prefix-missing should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "/auth/\*" \
+  || fail "the empty prefix family was not named: ${out}"
+echo "ok: a prefix family with no routes is caught"
 
 # GitHub REST URLs are not receiver claims.
 mkdir -p "${work}/routes-github/docs"
@@ -369,6 +434,23 @@ rc=0; out="$(run_guard "${work}/routes-constant")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "routes-constant should pass, got ${rc}: ${out}"
 echo "ok: a constant-registered route verifies"
 
+# ... and a constant the receiver never defines is caught.
+mkdir -p "${work}/routes-constant-missing/docs" "${work}/routes-constant-missing/apps/receiver/cmd/receiver"
+cat > "${work}/routes-constant-missing/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+func main() {
+  mux.HandleFunc("GET "+auth.AdminLoginPath, h)
+}
+GO
+cat > "${work}/routes-constant-missing/docs/auth.md" <<'MD'
+Start at GET /auth/admin/login.
+MD
+rc=0; out="$(run_guard "${work}/routes-constant-missing")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "routes-constant-missing should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "/auth/admin/login" \
+  || fail "the unresolved constant claim was not named: ${out}"
+echo "ok: a route whose constant is undefined is caught"
+
 # A runner-read env var verifies.
 mkdir -p "${work}/env-runner/docs" "${work}/env-runner/apps/runner/src" "${work}/env-runner/apps/receiver"
 cat > "${work}/env-runner/apps/runner/src/lib.ts" <<'TS'
@@ -380,6 +462,52 @@ MD
 rc=0; out="$(run_guard "${work}/env-runner")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "env-runner should pass, got ${rc}: ${out}"
 echo "ok: a runner-read env var verifies"
+
+# ... and a runner env var nothing reads is caught.
+mkdir -p "${work}/env-runner-missing/docs" "${work}/env-runner-missing/apps/runner/src" "${work}/env-runner-missing/apps/receiver"
+cat > "${work}/env-runner-missing/apps/runner/src/lib.ts" <<'TS'
+export const x = process.env.BOOP_OTHER_FLAG;
+TS
+cat > "${work}/env-runner-missing/docs/config.md" <<'MD'
+Set BOOP_RUNNER_FLAG to route the runner.
+MD
+rc=0; out="$(run_guard "${work}/env-runner-missing")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "env-runner-missing should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q "BOOP_RUNNER_FLAG" \
+  || fail "the unread runner var was not named: ${out}"
+echo "ok: a runner env var nothing reads is caught"
+
+# A claim that is a prefix of a listed exemption is not exempted: the
+# retired list contains BOOP_ADMIN_OIDC_ISSUER, not BOOP_ADMIN_OIDC.
+mkdir -p "${work}/env-prefix-claim/docs" "${work}/env-prefix-claim/apps/receiver"
+cat > "${work}/env-prefix-claim/apps/receiver/main.go" <<'GO'
+package main
+func main() {}
+GO
+cat > "${work}/env-prefix-claim/docs/oidc.md" <<'MD'
+Legacy installs still set BOOP_ADMIN_OIDC.
+MD
+rc=0; out="$(run_guard "${work}/env-prefix-claim")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "env-prefix-claim should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q '"BOOP_ADMIN_OIDC"' \
+  || fail "the BOOP_ADMIN_OIDC claim was not named: ${out}"
+echo "ok: a prefix of a retired var is not exempted"
+
+# Same rule for the reinjected list: BOOP_RUSTFS_PUBLIC is a substring of
+# the excluded BOOP_RUSTFS_PUBLIC_ENDPOINT but is its own claim.
+mkdir -p "${work}/env-prefix-inject/docs" "${work}/env-prefix-inject/apps/receiver"
+cat > "${work}/env-prefix-inject/apps/receiver/main.go" <<'GO'
+package main
+func main() {}
+GO
+cat > "${work}/env-prefix-inject/docs/rustfs.md" <<'MD'
+Point uploads at BOOP_RUSTFS_PUBLIC.
+MD
+rc=0; out="$(run_guard "${work}/env-prefix-inject")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "env-prefix-inject should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q '"BOOP_RUSTFS_PUBLIC"' \
+  || fail "the BOOP_RUSTFS_PUBLIC claim was not named: ${out}"
+echo "ok: a prefix of a reinjected var is not exempted"
 
 # Prefix-shaped mentions are not names.
 mkdir -p "${work}/env-glob/docs" "${work}/env-glob/apps/receiver"
@@ -444,5 +572,15 @@ MD
 rc=0; out="$(run_guard "${work}/field-inline")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "field-inline should pass, got ${rc}: ${out}"
 echo "ok: an inline-style openapi property verifies"
+
+# Sourcing the guard must not adopt the caller's first argument as the
+# repo root: with $1 set before the source, the script-relative default
+# must still win.
+expected_root="$(cd "$(dirname "${GUARD}")/../.." && pwd)"
+got_root="$(bash -c "set -- /not-a-root; source '${GUARD}'; printf '%s' \"\${REPO_ROOT}\"")" \
+  || fail "sourcing the guard failed"
+[ "${got_root}" = "${expected_root}" ] \
+  || fail "sourcing adopted the caller's \$1 as the root: got ${got_root}, want ${expected_root}"
+echo "ok: sourcing ignores the caller's first argument"
 
 echo "all ci-docs-claims-guard tests passed"

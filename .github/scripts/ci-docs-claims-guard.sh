@@ -51,8 +51,12 @@
 # inherited pipefail.
 
 # repo_root defaults to the repository root, two levels above this script
-# (.github/scripts/..).  The contract test pins this no-argument default.
-REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# (.github/scripts/..).  The default is resolved without reference to any
+# positional argument: when this file is sourced, $1 belongs to the caller.
+# An explicit root from the command line is applied in the execute block
+# below.  The contract test pins both this no-argument default and the
+# CLI override.
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -370,7 +374,10 @@ scan_env_vars() {
     key_vars="$(printf '%s\n' "${claimed_vars}" \
       | sed -E 's/^BOOP_(.*)$/\1/' | tr 'A-Z_' 'a-z_' | sort -u \
       | while IFS= read -r key; do
-          if grep -qE "\"${key}\"" "${flags_ts}" 2>/dev/null; then
+          # Fixed string, quote-delimited: a regex here would let a key
+          # match a longer entry that contains it, and the entry line is not
+          # a bare token, so a whole-line match would never hit.
+          if grep -qF "\"${key}\"" "${flags_ts}" 2>/dev/null; then
             printf 'BOOP_%s\n' "$(printf '%s' "${key}" | tr 'a-z_' 'A-Z_')"
           fi
         done)" || status=$?
@@ -384,12 +391,11 @@ scan_env_vars() {
   local ok=0 var site
   while IFS= read -r var; do
     [ -z "${var}" ] && continue
-    case "${RETIRED_VARS}" in
-      *"${var}"*) continue ;;
-    esac
-    case "${REINJECT_VARS}" in
-      *"${var}"*) continue ;;
-    esac
+    # Exact-entry comparisons: a substring test would exempt a claim like
+    # BOOP_ADMIN_OIDC because a longer retired name contains it.
+    if printf '%s\n' "${RETIRED_VARS}${REINJECT_VARS}" | grep -qxF "${var}"; then
+      continue
+    fi
     if ! printf '%s\n' "${code_vars}" | grep -qxF "${var}"; then
       site="$(printf '%s\n' "${index}" | awk -F'\t' -v v="${var}" '$1 == v {print $2 "\t" $3; exit}')"
       if [ -n "${site}" ]; then
@@ -529,9 +535,14 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
   # The scans are sourceable; the errexit/nounset/pipefail set belongs to the
   # executed run only, so a consumer that sources this file inherits nothing.
   set -euo pipefail
-  if [ "$#" -gt 0 ] && [ -z "$1" ]; then
-    echo "usage: ci-docs-claims-guard.sh [repo-root] (an empty repo-root argument is an error)" >&2
-    exit 2
+  # An explicit root is a CLI concern only: the file-scope default ignores
+  # positional arguments so a sourced consumer's $1 can never become the root.
+  if [ "$#" -gt 0 ]; then
+    if [ -z "$1" ]; then
+      echo "usage: ci-docs-claims-guard.sh [repo-root] (an empty repo-root argument is an error)" >&2
+      exit 2
+    fi
+    REPO_ROOT="$1"
   fi
-  main "$@"
+  main
 fi
