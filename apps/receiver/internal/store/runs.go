@@ -407,11 +407,7 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 	next.UpdatedAt = now
 
 	// BOOP-121: the rerun and its PR row commit together, same
-	// as UpsertRun. Reruns built by the webhook's CreateRerunJob
-	// carry no TenantID today (they land FK-exempt via MATCH
-	// SIMPLE), so this is belt-and-braces for a caller that
-	// does set one — the guard makes the ensure a no-op instead
-	// of a hard failure for the NULL-tenant shape.
+	// as UpsertRun. Legacy runs with no tenant remain FK-exempt.
 	if next.TenantID != "" {
 		if err := ensurePR(ctx, tx, next.TenantID, next.Owner, next.Repo, next.PRNumber); err != nil {
 			return Run{}, err

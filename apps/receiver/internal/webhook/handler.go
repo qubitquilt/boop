@@ -2253,7 +2253,8 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		}
 	}()
 
-	if err := h.createJob(ctx, job); err != nil {
+	created, err := h.createJob(ctx, job)
+	if err != nil {
 		if isAlreadyExists(err) {
 			// Lost a race with another delivery for the same
 			// head SHA (between claimJobSlot and createJob).
@@ -2268,33 +2269,16 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		return res, fmt.Errorf("create job: %w", err)
 	}
 
-	// BOOP-293: write the tenant's BYOK key into a per-Job
-	// Secret so the Job mounts it as a file instead of carrying
-	// it as a plaintext env Value in etcd. Only when the tenant
-	// stored a key; the platform-key mount stays the fallback
-	// otherwise, and BOOP_OPENROUTER_API_KEY_PATH in the spec
-	// already points at whichever file applies.
-	//
-	// A failure here is fatal to the submission, not a silent
-	// downgrade: the pod would otherwise sit in
-	// ContainerCreating on a volume that never appears until
-	// activeDeadlineSeconds expires. Deleting the Job rolls the
-	// submit back so GitHub's redelivery starts clean, and the
-	// lease defer above still releases.
+	// BOOP-293: the tenant's BYOK key rides a per-Job Secret the Job
+	// mounts, not a plaintext env Value in the spec. Only when the
+	// tenant stored a key; the platform-key mount stays the fallback
+	// otherwise, and BOOP_OPENROUTER_API_KEY_PATH in the spec already
+	// points at whichever file applies. The write-and-rollback contract
+	// is shared with the rerun path (BOOP-294) — writeTenantKeySecretOrRollback.
 	if byokKey != "" {
-		if err := h.createTenantKeySecret(ctx, job, byokKey); err != nil {
+		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret", "delivery", args.delivery, "job", jobName, "err", err)
-			// A new ctx for the rollback, same reasoning as the
-			// lease release below: the webhook's 8s budget has
-			// likely elapsed, and a cleanup that inherits a dead
-			// ctx silently does nothing.
-			rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if delErr := h.deleteJob(rollbackCtx, jobName); delErr != nil && !isNotFound(delErr) {
-				h.logger.Warn("rollback job delete after tenant key secret failure",
-					"delivery", args.delivery, "job", jobName, "err", delErr)
-			}
-			return res, fmt.Errorf("create tenant key secret: %w", err)
+			return res, err
 		}
 	}
 

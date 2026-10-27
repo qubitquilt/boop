@@ -300,13 +300,16 @@ func TestSubmitJobCoreRollsBackOnSecretFailure(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	h := newSubmitCoreTestHandler(st, kube)
 	h.kmsProvider = kms.NewNoop()
-
 	// Break only the Secret create; the Job create still works,
 	// so the rollback is what stands between the operator and a
 	// 30-minute ContainerCreating pod.
 	kube.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInternalError(errors.New("etcd unavailable"))
 	})
+	// BOOP-294 review F2: record whether the run row existed when the
+	// Job was created — the direct pin on the QUB-101 ordering.
+	rowExistedAtJobCreate := false
+	kube.PrependReactor("create", "jobs", rowSeenBeforeJobReactor(h, ctx, &rowExistedAtJobCreate))
 
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery:       "delivery-417-rollback",
@@ -334,6 +337,22 @@ func TestSubmitJobCoreRollsBackOnSecretFailure(t *testing.T) {
 	if _, gerr := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{}); !apierrors.IsNotFound(gerr) {
 		t.Errorf("Job %s survived the rollback; get err = %v", jobName, gerr)
 	}
+	// BOOP-294 review F2: the rollback leaves the running row the
+	// runner's first POST looks for. The post-rollback shape alone
+	// cannot prove the QUB-101 ordering — a refactor that moved the row
+	// write between createJob and the Secret write keeps it — so
+	// rowExistedAtJobCreate (the reactor above) pins row-before-Job
+	// directly.
+	if !rowExistedAtJobCreate {
+		t.Error("the run row was not yet persisted when the Job was created (QUB-101: row before Job)")
+	}
+	row, rerr := st.GetRun(ctx, jobName)
+	if rerr != nil {
+		t.Fatalf("get run row after rollback: %v", rerr)
+	}
+	if row.Status != store.StatusRunning {
+		t.Errorf("run row status = %q, want running", row.Status)
+	}
 }
 
 // TestSubmitJobCoreWritesTheKeySecret is the assembled contract:
@@ -347,6 +366,14 @@ func TestSubmitJobCoreWritesTheKeySecret(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	h := newSubmitCoreTestHandler(st, kube)
 	h.kmsProvider = kms.NewNoop()
+	// Model the API server (BOOP-294 review F1): the Job create response
+	// carries a server-assigned UID, and Secret create rejects an
+	// ownerReference with an empty uid. The fake does neither, so
+	// without these reactors the input-object code this replaced — which
+	// built the ownerReference from a UID-less Job — stayed green here
+	// while failing in the cluster.
+	kube.PrependReactor("create", "jobs", uidAssigningJobReactor(kube))
+	kube.PrependReactor("create", "secrets", ownerRefUIDRequiredReactor)
 
 	if _, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery:         "delivery-417",
@@ -410,6 +437,18 @@ func TestSubmitJobCoreWritesTheKeySecret(t *testing.T) {
 	}
 	if len(secret.OwnerReferences) != 1 || secret.OwnerReferences[0].Name != jobName {
 		t.Errorf("secret owner = %+v, want the Job %s", secret.OwnerReferences, jobName)
+	}
+	// BOOP-294 review F1: the ownerReference must carry the Job's
+	// server-assigned UID. job comes from the tracker, which the
+	// UID-assigning reactor populated with the same object the response
+	// carried — an ownerReference built from the input object (UID
+	// empty) is exactly what the validator reactor rejects above.
+	if job.UID == "" {
+		t.Fatal("the created Job carries no UID; the UID-assigning reactor must model the API server")
+	}
+	if secret.OwnerReferences[0].UID != job.UID {
+		t.Errorf("secret owner UID = %q, want the Job's server-assigned UID %q",
+			secret.OwnerReferences[0].UID, job.UID)
 	}
 }
 
