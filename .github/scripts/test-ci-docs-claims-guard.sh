@@ -6,6 +6,14 @@
 #   2. claim present in docs → fails with claim name when code is missing it
 #   3. claim absent from docs → scan skips (clean)
 #
+# Plus regression cases (PR #738, review B1) for the membership path on
+# lists larger than the pipe buffer: a claimed var/field that sorts early
+# in a big code list must verify, not be reported missing. With the old
+# piped `grep -q` check this shape was a SIGPIPE race under pipefail (a
+# match killed the writer mid-list, reading as a miss); the case idiom
+# cannot fail this way, and the fixture size makes the old failure
+# deterministic rather than probabilistic.
+#
 # Each scan's fail-closed path (exit 2) is exercised individually by
 # sourcing the script and calling each scan function directly.
 set -euo pipefail
@@ -165,6 +173,31 @@ rc=0; out="$(run_guard "${work}/env-empty")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "env-empty should pass (skip), got ${rc}: ${out}"
 echo "ok: env-empty skips cleanly"
 
+# 2d. Regression (PR #738, review B1): the claimed var matches EARLY in a
+# code-var list far larger than TWO pipe buffers. The old piped `grep -q`
+# membership was a SIGPIPE race under pipefail: grep exits on its match,
+# and if the writer still has more than one buffer's worth left to write,
+# it cannot finish before the reader closes — the write fails, and a
+# matched var read as missing. Sizing the list past 2× the 64 KB pipe
+# buffer makes that failure DETERMINISTIC, so this test pins the fix
+# rather than winning a race. The claim sorts before every generated
+# name, so grep matches on its first read.
+mkdir -p "${work}/env-big-list/docs" "${work}/env-big-list/apps/runner/src/lib"
+make_receiver "${work}/env-big-list"
+{
+  printf 'export const BOOP_TEST_AAAA = 1;\n'
+  for i in $(seq 1 13000); do printf 'export const BOOP_TEST_B%05d = 1;\n' "${i}"; done
+} > "${work}/env-big-list/apps/runner/src/lib/big.ts"
+cat > "${work}/env-big-list/docs/config.md" <<'MD'
+Set BOOP_TEST_AAAA to enable the feature.
+MD
+rc=0; out="$(run_guard "${work}/env-big-list")" || rc=$?
+[ "${rc}" -eq 0 ] || fail "env-big-list should pass, got ${rc}: ${out}"
+if echo "${out}" | grep -q "BOOP_TEST_AAAA"; then
+  fail "a matched env var early in a large list was reported missing: ${out}"
+fi
+echo "ok: a matched env var early in a large list is not reported missing"
+
 # ---------------------------------------------------------------------------
 # Scan 3 — Artifact fields
 # ---------------------------------------------------------------------------
@@ -202,6 +235,40 @@ MD
 rc=0; out="$(run_guard "${work}/field-empty")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "field-empty should pass (skip), got ${rc}: ${out}"
 echo "ok: field-empty skips cleanly"
+
+# 3d. Regression (PR #738, review B1): the same large-list shape for the
+# artifact-field scan — the claimed field sorts before ~20000 generated
+# properties, a list past TWO pipe buffers, so with the old piped
+# `grep -q` membership the writer was guaranteed to block again after
+# grep's one read and die on the closed pipe. The scan must verify the
+# field, not report it missing.
+mkdir -p "${work}/field-big-list/apps/api" "${work}/field-big-list/docs"
+{
+  cat <<'YAML'
+openapi: "3.1.0"
+info:
+  title: test
+  version: "1.0.0"
+paths: {}
+components:
+  schemas:
+    Run:
+      type: object
+      properties:
+        field_aaaa:
+          type: string
+YAML
+  for i in $(seq 1 20000); do printf '        field_b%05d:\n          type: string\n' "${i}"; done
+} > "${work}/field-big-list/apps/api/openapi.yaml"
+cat > "${work}/field-big-list/docs/artifacts.md" <<'MD'
+The artifact has a "field_aaaa" field.
+MD
+rc=0; out="$(run_guard "${work}/field-big-list")" || rc=$?
+[ "${rc}" -eq 0 ] || fail "field-big-list should pass, got ${rc}: ${out}"
+if echo "${out}" | grep -q "field_aaaa"; then
+  fail "a matched field early in a large list was reported missing: ${out}"
+fi
+echo "ok: a matched field early in a large list is not reported missing"
 
 # ---------------------------------------------------------------------------
 # Fail-closed: scan that cannot run
