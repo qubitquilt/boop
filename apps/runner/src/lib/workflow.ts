@@ -314,6 +314,7 @@ type SubStageId =
   | "mined-rules"
   | "risk-areas"
   | "classify"
+  | "prior-adjudications"
   | "dispatch"
   | "gather"
   | "obligations"
@@ -607,6 +608,20 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: classifySubStage,
   },
   {
+    id: "prior-adjudications",
+    statusStage: null,
+    description:
+      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
+    input:
+      "ctx (reviewNumber, reviewId, prMetaDir, prHeadSha, dashboard URL/token)",
+    output: "state.priorFindings, state.priorFindingsSummary",
+    idempotent: true,
+    retryable: true,
+    failureMode: "forward",
+    gate: priorAdjudicationsGate,
+    run: priorAdjudicationsSubStage,
+  },
+  {
     id: "dispatch",
     statusStage: null,
     description:
@@ -675,11 +690,10 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "prior-findings",
     statusStage: null,
     description:
-      "On a re-review (reviewNumber > 1), fetch the prior run's findings from the receiver and classify each as fixed / still-open / not-verifiable by comparing path:line against the new HEAD. The narrator prepends the result to the summary so the author sees whether their fix was acknowledged.",
+      "BOOP-318: read the tenant's repeatedly-ignored lenses (addressed-signal) and cap non-hard findings from them at optional. Runs after the kill filter because the signal caps the kept findings; the narrate stage re-applies it to anything meta-review or the adversary pass merged later. The classification half of this stage moved to the prior-adjudications stage (BOOP-68), which runs before dispatch so the expert panel can read the prior adjudications.",
     input:
-      "ctx (reviewNumber, previousHeadSha, dashboard URL/token), state.findings, GET /api/runs/{id}/addressed-signal",
-    output:
-      "state.priorFindings, state.priorFindingsSummary, state.addressedSignal (re-applied at narrate)",
+      "ctx (dashboard URL/token), state.findings, GET /api/runs/{id}/addressed-signal",
+    output: "state.addressedSignal (re-applied at narrate)",
     idempotent: true,
     retryable: true,
     failureMode: "forward",
@@ -4165,25 +4179,23 @@ async function priorFindingsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise
   return { ok: true };
 }
 
-export async function priorFindingsSubStage(
+async function priorAdjudicationsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+// priorAdjudicationsSubStage is the classification half of the old
+// prior-findings stage, moved ahead of dispatch (BOOP-68): the expert
+// panel reads the prior adjudications so a re-review cites settled
+// ground instead of re-deriving it, and the narrate stage's triage
+// reads the same state fields — so the classification runs exactly
+// once per run, here. Fail-open: a failed lookup leaves the state
+// fields unset, which every consumer reads as "no prior context".
+export async function priorAdjudicationsSubStage(
   ctx: Ctx,
   deps: Deps,
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
-  // BOOP-318: deprioritize finding types this tenant has repeatedly
-  // left unaddressed. The signal is per tenant and fail-soft; a hard
-  // category stays at full severity regardless. Runs on every review,
-  // including the first, because the habit spans PRs.
-  const addressedSignal = await fetchAddressedSignal(ctx, deps);
-  if (addressedSignal.length > 0) {
-    state.addressedSignal = addressedSignal;
-    const changed = applyIgnoredSignal(state.findings ?? [], addressedSignal);
-    deps.log("prior-findings", "applied addressed-detection signal", {
-      suppressedLenses: addressedSignal.map((s) => s.lens),
-      deprioritized: changed,
-    });
-  }
   if (ctx.reviewNumber <= 1) {
     // Local-review seeding (2026-09-16 retro, action item 1).
     // Local runs always carry reviewNumber=1 and no dashboard,
@@ -4208,7 +4220,7 @@ export async function priorFindingsSubStage(
           ...classified.summary,
           block: renderPriorFindingsBlock(classified.summary),
         };
-        deps.log("prior-findings", "seeded from local run index", {
+        deps.log("prior-adjudications", "seeded from local run index", {
           source: "runs.jsonl",
           total: classified.summary.total,
           fixed: classified.summary.fixed,
@@ -4217,7 +4229,7 @@ export async function priorFindingsSubStage(
         });
         return;
       }
-      deps.log("prior-findings", "skipped (first review; no local prior runs found)");
+      deps.log("prior-adjudications", "skipped (first review; no local prior runs found)");
       return;
     }
     state.priorFindings = [];
@@ -4228,7 +4240,7 @@ export async function priorFindingsSubStage(
       notVerifiable: 0,
       block: "",
     };
-    deps.log("prior-findings", "skipped (first review)");
+    deps.log("prior-adjudications", "skipped (first review)");
     return;
   }
   const prior = await fetchPriorFindings(ctx, deps);
@@ -4241,7 +4253,7 @@ export async function priorFindingsSubStage(
       notVerifiable: 0,
       block: "",
     };
-    deps.log("prior-findings", "no prior findings to classify");
+    deps.log("prior-adjudications", "no prior findings to classify");
     return;
   }
   const classified = await classifyPriorFindings(prior, ctx, deps);
@@ -4250,12 +4262,39 @@ export async function priorFindingsSubStage(
     ...classified.summary,
     block: renderPriorFindingsBlock(classified.summary),
   };
-  deps.log("prior-findings", "classified prior findings", {
+  deps.log("prior-adjudications", "classified prior findings", {
     total: classified.summary.total,
     fixed: classified.summary.fixed,
     stillOpen: classified.summary.stillOpen,
     notVerifiable: classified.summary.notVerifiable,
   });
+}
+
+export async function priorFindingsSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  // BOOP-318: deprioritize finding types this tenant has repeatedly
+  // left unaddressed. The signal is per tenant and fail-soft; a hard
+  // category stays at full severity regardless. Runs on every review,
+  // including the first, because the habit spans PRs.
+  //
+  // The classification half of this stage moved to the
+  // prior-adjudications sub-stage (BOOP-68), which runs before
+  // dispatch so the experts read the prior adjudications. This stage
+  // stays after the kill filter because the signal caps the kept
+  // findings.
+  const addressedSignal = await fetchAddressedSignal(ctx, deps);
+  if (addressedSignal.length > 0) {
+    state.addressedSignal = addressedSignal;
+    const changed = applyIgnoredSignal(state.findings ?? [], addressedSignal);
+    deps.log("prior-findings", "applied addressed-detection signal", {
+      suppressedLenses: addressedSignal.map((s) => s.lens),
+      deprioritized: changed,
+    });
+  }
 }
 
 async function metaReviewGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {

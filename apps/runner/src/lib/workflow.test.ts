@@ -89,10 +89,10 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 
 // --- sub-workflow --------------------------------------------------------
 
-test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, obligations, static-analysis, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
+test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior-adjudications, dispatch, gather, obligations, static-analysis, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
   // Pinned by QUB-96 + multi-expert + STE polish. The
   // sub-workflow is structurally present. Today the list has
-  // seventeen sub-stages:
+  // eighteen sub-stages named here (thirty-one total):
   //   - checkpoint (BOOP-301): fail-closed re-review scope gate.
   //   - select (BOOP-297): deterministic file selection before any
   //     LLM call; records per-file decisions and renders the scope
@@ -110,14 +110,18 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //     with no index logs its skip and continues without
   //     structural context.
   //   - classify (QUB-94): identify the PR type
+  //   - prior-adjudications (BOOP-68): classify the prior run's
+  //     findings BEFORE the experts run so the panel cites
+  //     settled ground instead of re-deriving it; the narrator's
+  //     triage reads the same state.
   //   - dispatch (QUB-95): pick + run experts in parallel
   //   - gather (QUB-95): de-dupe the findings
   //   - kill-filter (QUB-146): mechanical pre-narrate gate
   //     that drops orphan / underweight / duplicate findings
-  //   - prior-findings: re-review deltas — classify each
-  //     prior finding as fixed / still-open / not-verifiable
-  //     against the new HEAD; the narrator consumes the
-  //     block to lead the summary with the author's fix status.
+  //   - prior-findings: the BOOP-318 addressed-signal half —
+  //     deprioritize findings from lenses the tenant repeatedly
+  //     left unaddressed (classification moved to
+  //     prior-adjudications, which runs before dispatch).
   //   - meta-review (QUB-96): bounded re-pass of stuck-out
   //     expert findings
   //   - adversary (BOOP-317): independent skeptical pass after
@@ -159,6 +163,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "mined-rules",
       "risk-areas",
       "classify",
+      "prior-adjudications",
       "dispatch",
       "gather",
       "obligations",
@@ -4022,16 +4027,17 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + BOOP-305 +
-  // BOOP-319 + BOOP-358 + BOOP-363 + BOOP-380 + the Wave 4 memory wave
-  // (BOOP-324/325/326): the sub-workflow now has thirty sub-stages
-  // (checkpoint, scope, select, repo-context, ci-artifact, rules,
-  // pr-narrative, walkthrough, code-graph, learnings, mined-rules,
-  // risk-areas, classify, dispatch, gather, obligations,
+  // BOOP-319 + BOOP-358 + BOOP-363 + BOOP-380 + BOOP-68 + the Wave 4
+  // memory wave (BOOP-324/325/326): the sub-workflow now has
+  // thirty-one sub-stages (checkpoint, scope, select, repo-context,
+  // ci-artifact, rules, pr-narrative, walkthrough, code-graph,
+  // learnings, mined-rules, risk-areas, classify,
+  // prior-adjudications, dispatch, gather, obligations,
   // static-analysis, kill-filter, prior-findings, relevance-provenance,
   // meta-review, adversary, adversary-traps, narrate,
   // ste-lint-mechanical, ste-lint-polisher, reflection,
   // mined-rules-miner, record-provenance, record-risk-areas). All
-  // thirty are recorded in state.sub.sniff on a clean run —
+  // thirty-one are recorded in state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
@@ -4049,6 +4055,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "mined-rules",
       "risk-areas",
       "classify",
+      "prior-adjudications",
       "dispatch",
       "gather",
       "obligations",
@@ -5254,8 +5261,12 @@ test("a healthy classification does not cap confidence", async () => {
 });
 
 // --- prior-findings local seeding (2026-09-16 retro, action item 1) -----
+// BOOP-68 moved the classification into the prior-adjudications
+// stage (before dispatch); these tests drive it through the full
+// sub-workflow, so the stage tag in the log assertions is
+// "prior-adjudications".
 
-test("prior-findings sub-stage seeds from the local run index on a local first review", async () => {
+test("prior-adjudications sub-stage seeds from the local run index on a local first review", async () => {
   // A local review runs with reviewNumber=1 (the pre-fix skip
   // condition) but HAS a per-PR meta dir. The sub-stage must
   // seed from the previous run's findings ledger instead of
@@ -5303,7 +5314,8 @@ test("prior-findings sub-stage seeds from the local run index on a local first r
     prMetaDir: metaDir,
   };
   const deps = recordingDeps({ fs });
-  // No-op the LLM stages around prior-findings (same shape as
+  let dispatchCtx: Record<string, unknown> | null = null;
+  // No-op the LLM stages around prior-adjudications (same shape as
   // the existing full-pipeline test) so only the seeding
   // behavior is under test. runSteLint is overridden at the
   // overrides seam because deps.fs here is the real fs (needed
@@ -5313,7 +5325,17 @@ test("prior-findings sub-stage seeds from the local run index on a local first r
   const overrides = {
     classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
-    runExperts: async () => [],
+    // Capture the ctx the experts receive: BOOP-68 classifies the
+    // prior findings BEFORE dispatch, so the seeded summary must
+    // already be on state by the time dispatch runs (the expert
+    // block itself is built from it).
+    runExperts: async (
+      _names: readonly string[],
+      ctx: Record<string, unknown>,
+    ) => {
+      dispatchCtx = ctx;
+      return [];
+    },
     gather: (findings) => findings,
     metaReview: async () => ({ reDispatch: [] }),
     narrate: async () => fakeReview(),
@@ -5339,17 +5361,28 @@ test("prior-findings sub-stage seeds from the local run index on a local first r
   assert.match(summary.block, /1 fixed/);
   const seededLog = deps.calls.log.find(
     (l: { stage: string; msg: string }) =>
-      l.stage === "prior-findings" && l.msg === "seeded from local run index",
+      l.stage === "prior-adjudications" && l.msg === "seeded from local run index",
   );
   assert.ok(seededLog, "the seeding must be visible in the run log");
-  // And the skip line must NOT appear — the pre-fix behavior.
+  // And the skip line must NOT appear — the pre-fix behavior. The
+  // seeding runs in the prior-adjudications stage (BOOP-68 moved the
+  // classification ahead of dispatch), so the skip line would carry
+  // that stage tag.
   assert.equal(
     deps.calls.log.some(
       (l: { stage: string; msg: string }) =>
-        l.stage === "prior-findings" && l.msg === "skipped (first review)",
+        l.stage === "prior-adjudications" && l.msg === "skipped (first review)",
     ),
     false,
   );
+  // BOOP-68: the classification runs BEFORE dispatch — the seeded
+  // summary must already be on state when the experts are invoked.
+  assert.ok(dispatchCtx, "the experts must have been invoked");
+  const summaryAtDispatch = state.priorFindingsSummary as
+    | { total: number }
+    | undefined;
+  assert.ok(summaryAtDispatch, "the seeded summary must precede dispatch");
+  assert.equal(summaryAtDispatch.total, 1);
 });
 
 test("dispatch applies the tenant default skill set + custom skills", async () => {
@@ -5545,7 +5578,7 @@ test("dispatchSubStage drops unknown tenant skills with an errlog", async () => 
   );
 });
 
-test("prior-findings sub-stage still skips cleanly without a meta dir (production shape)", async () => {
+test("prior-adjudications sub-stage still skips cleanly without a meta dir (production shape)", async () => {
   const deps = recordingDeps();
   const overrides = {
     classify: async () => ({ type: "feature", confidence: "high" }),
@@ -5560,7 +5593,7 @@ test("prior-findings sub-stage still skips cleanly without a meta dir (productio
   assert.equal(
     deps.calls.log.some(
       (l: { stage: string; msg: string }) =>
-        l.stage === "prior-findings" && l.msg === "skipped (first review)",
+        l.stage === "prior-adjudications" && l.msg === "skipped (first review)",
     ),
     true,
     "no prMetaDir → the original skip path must be intact",

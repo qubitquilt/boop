@@ -65,7 +65,7 @@ prose:
 
 | Precondition     | The gate requires                                  | Stages                                                                                                                                                                                                                                                                                                                     |
 | ---------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, scope, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, dispatch, gather, obligations, kill-filter, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
+| `always`         | nothing — the gate is open for any state           | handshake, sniff, fix, checkpoint, scope, select, repo-context, ci-artifact, rules, code-graph, learnings, mined-rules, risk-areas, dispatch, prior-adjudications, gather, obligations, kill-filter, prior-findings, relevance-provenance, meta-review, adversary, narrate, reflection, mined-rules-miner, record-provenance, record-risk-areas |
 | `openrouter-key` | `state.openrouterApiKey`                           | pr-narrative, walkthrough, classify                                                                                                                                                                                                                                                                                        |
 | `octokit`        | `state.octokit`                                    | fetch                                                                                                                                                                                                                                                                                                                      |
 | `review`         | `state.review`                                     | ste-lint-mechanical                                                                                                                                                                                                                                                                                                        |
@@ -434,6 +434,12 @@ apart. Edit both in the same commit.
       "id": "classify",
       "precondition": "openrouter-key",
       "criterion": "state.openrouterApiKey is set.",
+      "failureMode": "forward"
+    },
+    {
+      "id": "prior-adjudications",
+      "precondition": "always",
+      "criterion": "No pre-condition. The stage is a no-op on a first review without a local run index; a failed lookup degrades to no prior context.",
       "failureMode": "forward"
     },
     {

@@ -26,13 +26,13 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 29-sub-stage workflow
+The `sniff` macro-stage walks this 30-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-risk-areas → classify → dispatch → gather → obligations →
-static-analysis → kill-filter → prior-findings →
+risk-areas → classify → prior-adjudications → dispatch → gather →
+obligations → static-analysis → kill-filter → prior-findings →
 relevance-provenance → meta-review → adversary → adversary-traps →
 narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
 mined-rules-miner → record-provenance → record-risk-areas.
@@ -197,10 +197,15 @@ Three pieces shape the multi-expert dispatch:
   (`apps/runner/src/lib/adversary_traps.ts`, below) can generate a
   finding the first pass missed.
 
-- **Prior-findings deltas, local mode** — on a re-review the
-  `prior-findings` stage classifies each prior finding as
-  `fixed | still-open | not-verifiable` against the new HEAD and
-  the narrator opens with the triage. A row that carries the prior
+- **Prior-findings deltas, local mode** — the `prior-adjudications`
+  stage (BOOP-68) classifies each prior finding as
+  `fixed | still-open | not-verifiable` against the new HEAD, and it
+  runs BEFORE the experts so the panel can cite the prior
+  adjudications instead of re-deriving them (see the next bullet); the
+  narrator opens with the triage. The `prior-findings` stage keeps the
+  BOOP-318 addressed-signal half (below) at its post-kill-filter
+  position, because the signal caps the kept findings. A row that
+  carries the prior
   review's verbatim anchored snippet (BOOP-301; the local ledger
   rows carry it — the receiver's prior-findings wire serves only the
   one-way `k2:` key derived from it) is located at its new position
@@ -251,8 +256,8 @@ Three pieces shape the multi-expert dispatch:
   crashed run leaves exactly one dangling row as evidence
   instead of a silent gap.
 
-- **Addressed detection (BOOP-318)** — before classifying, the
-  `prior-findings` stage reads
+- **Addressed detection (BOOP-318)** — the `prior-findings` stage
+  reads
   `GET /api/runs/{job}/addressed-signal`. The receiver aggregates
   each `pr_findings` row's `addressed_count` / `ignored_count`
   per `(tenant, lens)`: a lens with at least three ignored
@@ -1179,8 +1184,8 @@ feature flag, skipped with one log line when the flag is off.
                                                      ← status: clone
 4.  sniff — checkpoint → select → repo-context → ci-artifact →
     pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-    risk-areas → classify → dispatch → gather → obligations →
-    static-analysis → kill-filter → prior-findings →
+    risk-areas → classify → prior-adjudications → dispatch → gather →
+    obligations → static-analysis → kill-filter → prior-findings →
     relevance-provenance → meta-review → adversary → adversary-traps →
     narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
     mined-rules-miner → record-provenance → record-risk-areas
