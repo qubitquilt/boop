@@ -662,7 +662,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "kill-filter",
     statusStage: null,
     description:
-      "Mechanical pre-narrate gate. Drops orphan findings (no path:line), underweight bodies (< 5 words), and duplicate (path,line,lens) candidates (keeping the longer body). Survivors carry posted=true; rejections carry posted=false + rejected_reason. The runner POSTs both groups to the receiver so the dashboard's kill-filter ratio panel can compute emitted/kept per lens.",
+      "Mechanical pre-narrate gate. Drops orphan findings (no path:line) and underweight bodies (< 5 words). Survivors carry posted=true; rejections carry posted=false + rejected_reason. The runner POSTs both groups to the receiver so the dashboard's kill-filter ratio panel can compute emitted/kept per lens.",
     input: "state.findings (post-gather)",
     output: "state.findings (kill-filtered), state.rejectedFindings",
     idempotent: true,
