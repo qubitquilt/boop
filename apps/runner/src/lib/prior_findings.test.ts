@@ -25,8 +25,10 @@ import {
   PRIOR_ADJUDICATIONS_MAX_ROWS,
   readPriorFindingsFromMetaDir,
   renderPriorAdjudicationsBlock,
+  type PriorFindingInput,
   type RunIndexRow,
 } from "./prior_findings.ts";
+import type { PriorAdjudication } from "../types.ts";
 
 const CURRENT_REVIEW_ID = "current-run-uuid";
 const CURRENT_HEAD_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -1265,7 +1267,7 @@ test("buildPriorAdjudications joins the original verdict text with the classifie
   // The expert wants to know what the prior review concluded, so the
   // row carries the ledger's headline + body — never the mechanical
   // classification rationale the narrator's PriorFinding rows hold.
-  const defects = [
+  const defects: PriorFindingInput[] = [
     {
       id: "F2",
       path: "a.ts",
@@ -1285,19 +1287,13 @@ test("buildPriorAdjudications joins the original verdict text with the classifie
       lens: "api-surface",
     },
   ];
-  const classified = [
-    {
-      id: "F2",
-      status: "still-open" as const,
-      rationale: "line 91 is unchanged in the new diff; the original concern still applies",
-    },
-    {
-      id: "B1",
-      status: "fixed" as const,
-      rationale: "the file is no longer present at HEAD (deleted)",
-    },
-  ] as never;
-  const nonIssues = [
+  // The builder reads only id + status from the classifier's output —
+  // the narrowed parameter shape the production call sites satisfy.
+  const classified: Parameters<typeof buildPriorAdjudications>[1] = [
+    { id: "F2", status: "still-open" },
+    { id: "B1", status: "fixed" },
+  ];
+  const nonIssues: PriorFindingInput[] = [
     {
       id: "cmc-nonissue-1",
       path: "c.ts",
@@ -1306,14 +1302,10 @@ test("buildPriorAdjudications joins the original verdict text with the classifie
       rationale: "verified on both sides",
       severity: "info",
       lens: "cross-module-coupling",
-      kind: "non-issue" as const,
+      kind: "non-issue",
     },
   ];
-  const rows = buildPriorAdjudications(
-    defects as never,
-    classified,
-    nonIssues as never,
-  );
+  const rows = buildPriorAdjudications(defects, classified, nonIssues);
   // Verified non-issues lead; defect rows follow in ledger order with
   // their classified status.
   assert.deepEqual(
@@ -1331,7 +1323,7 @@ test("buildPriorAdjudications joins the original verdict text with the classifie
 
 test("buildPriorAdjudications: a defect row the classifier missed reads not-verifiable", async () => {
   const rows = buildPriorAdjudications(
-    [{ id: "X1", path: "x.ts", line: 1, headline: "h", rationale: "b", severity: "info", lens: "economy" }] as never,
+    [{ id: "X1", path: "x.ts", line: 1, headline: "h", rationale: "b", severity: "info", lens: "economy" }],
     [],
     [],
   );
@@ -1356,8 +1348,8 @@ test("renderPriorAdjudicationsBlock renders one line per adjudication with statu
         severity: "follow-up",
         lens: "cross-module-coupling",
       },
-    ] as never,
-    [{ id: "F2", status: "still-open", rationale: "mechanical" }] as never,
+    ],
+    [{ id: "F2", status: "still-open" }],
     [
       {
         id: "cmc-nonissue-fieldname-pairing",
@@ -1369,7 +1361,7 @@ test("renderPriorAdjudicationsBlock renders one line per adjudication with statu
         lens: "cross-module-coupling",
         kind: "non-issue",
       },
-    ] as never,
+    ],
   );
   const block = renderPriorAdjudicationsBlock(rows);
   assert.match(block, /## Prior adjudications \(from earlier Boop reviews of this PR\)/);
@@ -1393,25 +1385,24 @@ test("renderPriorAdjudicationsBlock renders one line per adjudication with statu
 });
 
 test("renderPriorAdjudicationsBlock caps the rows and truncates the longest verdicts", () => {
-  const many: Array<Record<string, unknown>> = [];
+  const many: PriorAdjudication[] = [];
   for (let i = 0; i < PRIOR_ADJUDICATIONS_MAX_ROWS + 7; i++) {
     many.push({
       id: `F${i}`,
+      title: `finding number ${i}`,
+      body: "b",
       path: `f${i}.ts`,
       line: i + 1,
-      headline: `finding number ${i}`,
-      rationale: "b",
-      severity: "info",
-      lens: "economy",
+      status: "still-open",
     });
   }
-  const block = renderPriorAdjudicationsBlock(many as never);
+  const block = renderPriorAdjudicationsBlock(many);
   const rendered = block.split("\n").filter((l) => l.startsWith("- F"));
   assert.equal(rendered.length, PRIOR_ADJUDICATIONS_MAX_ROWS);
   assert.match(block, /\(\+ 7 earlier entries not shown\)/);
 
   const longBody = "x".repeat(400);
-  const longRow = [
+  const longRow: PriorAdjudication[] = [
     {
       id: "LONG",
       path: "long.ts",
@@ -1420,7 +1411,7 @@ test("renderPriorAdjudicationsBlock caps the rows and truncates the longest verd
       body: longBody,
       status: "still-open",
     },
-  ] as never;
+  ];
   const longBlock = renderPriorAdjudicationsBlock(longRow);
   const line = longBlock.split("\n").find((l) => l.startsWith("- LONG"))!;
   // The whole line stays bounded: the verdict is truncated, the

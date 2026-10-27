@@ -920,7 +920,7 @@ const PRIOR_ADJUDICATIONS_VERDICT_CAP = 160;
 // targets.
 export function buildPriorAdjudications(
   defects: PriorFindingInput[],
-  classified: Array<Finding & { status: PriorFindingStatus; rationale: string }>,
+  classified: Array<Pick<Finding, "id"> & { status: PriorFindingStatus }>,
   nonIssues: PriorFindingInput[],
 ): PriorAdjudication[] {
   const statusById = new Map(

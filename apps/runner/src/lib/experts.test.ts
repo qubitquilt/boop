@@ -1972,7 +1972,7 @@ const adjudicationCtx = () => ({
           lens: "cross-module-coupling",
         },
       ],
-      [{ id: "F2", status: "still-open", rationale: "mechanical" }] as never,
+      [{ id: "F2", status: "still-open" }],
       [
         {
           id: "cmc-nonissue-fieldname-pairing",
