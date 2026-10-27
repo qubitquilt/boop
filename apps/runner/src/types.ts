@@ -1459,7 +1459,6 @@ export type PriorFindingStatus = "fixed" | "still-open" | "not-verifiable";
 // block only.
 export type PriorAdjudication = {
   id: string;
-  expert: string;
   title: string;
   body: string;
   path: string;

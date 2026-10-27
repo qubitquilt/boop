@@ -936,7 +936,6 @@ export function buildPriorAdjudications(
     seen.add(p.id);
     rows.push({
       id: p.id,
-      expert: p.lens || "prior-review",
       title: p.headline,
       body: p.rationale,
       path: p.path,
