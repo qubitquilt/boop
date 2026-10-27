@@ -6919,6 +6919,180 @@ test("narrate routes an out-of-scope comment with no moved row to Adjacent obser
   assert.deepEqual(state.dedupeRecord, []);
 });
 
+test("narrate hides verified non-issues from the narrator and renders them under Non-Issues (BOOP-360)", async () => {
+  // ADR-RETRO-C-04: a non-issue survives the kill filter but must
+  // never enter the narrator's source list. The reconciler numbers
+  // table rows by position within each tier, so a non-issue in the
+  // narrator's view would shift its tier's numbering and could pin one
+  // finding's prose onto another (the boop-210 misattribution class).
+  // The section rendering reads state.findings after the narrator has
+  // run, so the non-issue still reaches the posted summary — through
+  // the Non-Issues section, never the table.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | guess me |"],
+    ['{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"guess body"}'],
+  );
+  const findings = [
+    {
+      id: "B-1",
+      expert: "stub-expert",
+      severity: "blocking",
+      title: "guess me",
+      body: "The snippet did not match, but the file is in the reviewed scope.",
+      path: "src/foo.ts",
+      line: 10,
+    },
+    {
+      id: "k6-verified",
+      expert: "load-performance",
+      severity: "info",
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop, so nothing is filed here.",
+      kind: "non-issue" as const,
+    },
+  ];
+  let narratorSaw: Array<{ id?: string; kind?: string }> | undefined;
+  const deps = recordingDeps({
+    execFile: async (cmd, args) =>
+      cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
+  });
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => findings,
+    gather: (f: unknown[]) => f,
+    metaReview: async () => ({ reDispatch: [] }),
+    runNarrator: async (
+      _key: string,
+      narrateCtx: { findings?: Array<{ id?: string; kind?: string }> },
+    ) => {
+      narratorSaw = narrateCtx.findings;
+      return parseReviewOutput(block);
+    },
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
+  // The narrator's source list is findings-only: the non-issue is not
+  // in it, and it was not silently renumbered around either.
+  assert.ok(narratorSaw, "the narrator override ran");
+  assert.deepEqual(
+    (narratorSaw as Array<{ id?: string }>).map((f) => f.id),
+    ["B-1"],
+  );
+  // The finding ledger still carries the non-issue — it survived the
+  // kill filter and it is what the artifact's non_issues array reads.
+  assert.equal(((state.findings ?? []) as Array<{ id?: string }>).length, 2);
+  // The summary renders the non-issue under its section, not the table.
+  const review = reviewAfterNarrate(state);
+  assert.match(review.summary, /## Non-Issues \(explicitly verified\)/);
+  assert.match(
+    review.summary,
+    /- The k6 run finished byte-identical to develop, so nothing is filed here\./,
+  );
+  const findingsAt = review.summary.indexOf("## Findings");
+  const nonIssuesAt = review.summary.indexOf("## Non-Issues");
+  assert.ok(findingsAt >= 0 && findingsAt < nonIssuesAt, "Non-Issues follows the Findings table");
+});
+
+test("the challenge and adversary passes cannot erase a verified non-issue (BOOP-360)", async () => {
+  // The kill filter is not the last gate: meta-review (the validator's
+  // challenge pass) and the adversary pass sit between it and narrate,
+  // and both judge defect claims. Neither ever sees the non-issue — a
+  // validator that rejects every claim it is shown and an adversary
+  // that drops everything it is shown still cannot touch the
+  // verification receipt. The non-issue reaches the Non-Issues section
+  // by construction, not by the gates' mercy.
+  const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/foo.ts:10` | guess me |"],
+    ['{"id":"B1","path":"src/foo.ts","existing_code":"const absent = 0;","body":"guess body"}'],
+  );
+  const findings = [
+    {
+      id: "B-1",
+      expert: "stub-expert",
+      severity: "blocking",
+      title: "guess me",
+      body: "The snippet did not match, but the file is in the reviewed scope.",
+      path: "src/foo.ts",
+      line: 10,
+    },
+    {
+      id: "k6-verified",
+      expert: "load-performance",
+      severity: "info",
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop, so nothing is filed here.",
+      kind: "non-issue" as const,
+    },
+  ];
+  let validatorSaw: Array<{ id?: string; kind?: string }> | undefined;
+  let adversarySaw: Array<{ id?: string; kind?: string }> | undefined;
+  const deps = recordingDeps({
+    execFile: async (cmd, args) =>
+      cmd === "git" && args[0] === "diff" ? { stdout: ANCHOR_DIFF } : { stdout: "" },
+    fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
+  });
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => findings,
+    gather: (f: unknown[]) => f,
+    // The validator confirms the tiered finding — and is never shown
+    // the non-issue to reject.
+    validateFindings: async (input: Array<{ id?: string; kind?: string }>) => {
+      validatorSaw = input;
+      return input
+        .filter((f) => f.id === "B-1")
+        .map((f) => ({ id: f.id ?? "", verdict: "confirmed" as const, reason: "stands" }));
+    },
+    // The adversary drops the tiered finding outright.
+    adversaryPass: async (input: Array<{ id?: string; kind?: string }>) => {
+      adversarySaw = input;
+      return {
+        verdicts: input
+          .filter((f) => f.id === "B-1")
+          .map((f) => ({ id: f.id ?? "", action: "drop" as const, reason: "adversary disagrees" })),
+        aiGenerated: false,
+        dropThreshold: 0.5,
+        ran: true,
+      };
+    },
+    runNarrator: async () => parseReviewOutput(block),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides, state);
+  // Neither gate was shown the non-issue.
+  assert.deepEqual(
+    (validatorSaw ?? []).map((f) => f.id),
+    ["B-1"],
+    "the challenge pass judges defect claims only",
+  );
+  assert.deepEqual(
+    (adversarySaw ?? []).map((f) => f.id),
+    ["B-1"],
+    "the adversary pass judges defect claims only",
+  );
+  // The tiered finding did not survive the gates — the non-issue did.
+  assert.deepEqual(
+    ((state.findings ?? []) as Array<{ id?: string }>).map((f) => f.id),
+    ["k6-verified"],
+  );
+  assert.deepEqual(
+    ((state.rejectedFindings ?? []) as Array<{ id?: string; reject_stage?: string }>).map(
+      (f) => [f.id, f.reject_stage],
+    ),
+    [["B-1", "adversary.rejected"]],
+  );
+  // And the summary still renders the verification receipt.
+  const review = reviewAfterNarrate(state);
+  assert.match(review.summary, /## Non-Issues \(explicitly verified\)/);
+  assert.match(
+    review.summary,
+    /- The k6 run finished byte-identical to develop, so nothing is filed here\./,
+  );
+});
+
 test("narrate folds snippet comments when scope resolution fails (BOOP-357)", async () => {
   // A failed scope is not a licence to guess: every snippet comment is
   // folded to the line-0 sentinel and the finding stays visible in the
@@ -7207,9 +7381,6 @@ test("narrate-produced unanchored rows survive into findings.json (BOOP-356)", a
         toolsEnabled: true,
         debug: false,
         inlineCount: 0,
-        findingPosted: 1,
-        findingEmitted: 1,
-        findingRejected: 0,
         confidence: "low",
         parseFailed: false,
         outDir,

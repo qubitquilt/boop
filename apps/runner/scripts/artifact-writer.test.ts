@@ -12,6 +12,7 @@ import {
   renderPrometheusSnapshot,
   isSnippetScoped,
   SNIPPET_CAP,
+  ZERO_FINDING_TOTALS,
   type ArtifactMeta,
 } from "./artifact-writer.ts";
 import { createHash } from "node:crypto";
@@ -34,9 +35,6 @@ const fixtureMeta = (
   toolsEnabled: true,
   debug: false,
   inlineCount: 0,
-  findingPosted: 0,
-  findingEmitted: 0,
-  findingRejected: 0,
   confidence: "low",
   parseFailed: false,
   outDir,
@@ -926,8 +924,6 @@ test("writeArtifact: findings.json carries the folded record + manifest counts i
   try {
     await writeArtifact(
       fixtureMeta(outDir, {
-        findingPosted: 2,
-        findingEmitted: 3,
         dedupeRecord: [
           {
             id: "api-1s-deadline",
@@ -1003,6 +999,175 @@ test("writeArtifact: findings.json omits `folded` when nothing was folded", asyn
   }
 });
 
+test("review.ts hands the writer the full, unfiltered finding ledger (BOOP-360)", () => {
+  // review.ts is tsc-invisible and unimportable in a test, so nothing
+  // compile-time or runtime pins its writeArtifact arguments — the
+  // same rationale as the BOOP-356 guard above. The writer derives the
+  // finding totals from the arrays it is handed (PR #729 F7), so a
+  // pass that pre-filters the non-issues out of the ledger would make
+  // the artifact report zero non-issues while the posted summary
+  // renders them. The binding is pinned at initialization (a filter
+  // there drains the ledger before any call site sees it) and both
+  // passes must hand over finalState's list verbatim; the split is the
+  // writer's job.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const review = readFileSync(path.join(here, "review.ts"), "utf8");
+  assert.match(
+    review,
+    /const findingsPosted = finalState\?\.findings \?\? \[\];/,
+    "the ledger binding must be finalState?.findings verbatim — a filter at initialization drains the non-issues before any call",
+  );
+  assert.doesNotMatch(
+    review,
+    /findingsPosted[^;\n]*\.filter\(/,
+    "the ledger binding must never be re-filtered anywhere in review.ts",
+  );
+  const callSites = [...review.matchAll(/await writeArtifact\(/g)].map(
+    (m) => m.index ?? -1,
+  );
+  assert.equal(callSites.length, 2);
+  for (const at of callSites) {
+    const recorderAt = review.indexOf("\n    recorder,", at);
+    assert.ok(recorderAt > at, "writeArtifact call shape changed; update this guard");
+    // The finding ledger rides as a positional argument after the
+    // recorder; the inspected span must reach it.
+    const ledgerAt = review.indexOf("\n    findingsPosted,", recorderAt);
+    assert.ok(
+      ledgerAt > recorderAt,
+      "the findings ledger must still ride as the writeArtifact argument",
+    );
+    const span = review.slice(at, ledgerAt + "\n    findingsPosted,".length);
+    assert.doesNotMatch(
+      span,
+      /findingsPosted[^,]*\.filter\(/,
+      "the writer owns the non-issue split; review.ts must not pre-filter the ledger",
+    );
+  }
+});
+
+// --- BOOP-360 / ADR-RETRO-C-04: the verified non-issues -------------------
+
+test("writeArtifact: findings.json routes non-issues into non_issues and kill-filter.json counts them apart (BOOP-360)", async () => {
+  // The #25551 shape: the k6 non-issue survived the kill filter and
+  // must never read as a kept finding. The artifact's posted array
+  // excludes it, the non_issues array carries it, and kill-filter.json
+  // reconciles: emitted == kept + non_issues + rejected.
+  const outDir = await freshOutDir();
+  try {
+    const nonIssue = {
+      id: "k6-verified",
+      expert: "load-performance",
+      severity: "info" as const,
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop, so nothing is filed here.",
+      kind: "non-issue" as const,
+    };
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        nonIssue,
+        { id: "kept-1", expert: "stub-expert", severity: "follow-up", title: "t", body: "b" },
+      ],
+      [
+        {
+          id: "orphan",
+          expert: "stub-expert",
+          severity: "info",
+          title: "t",
+          body: "b",
+          rejected_reason: "no path:line",
+          reject_stage: "kill_filter.no_anchor",
+        },
+      ],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    // posted is findings-only; the non-issue lives in non_issues.
+    assert.equal(findings.posted.length, 1);
+    assert.equal(findings.posted[0].id, "kept-1");
+    assert.deepEqual(findings.non_issues, [nonIssue]);
+    const killFilter = JSON.parse(
+      await fs.readFile(path.join(outDir, "kill-filter.json"), "utf8"),
+    );
+    assert.equal(killFilter.emitted, 3);
+    assert.equal(killFilter.kept, 1);
+    assert.equal(killFilter.non_issues, 1);
+    assert.equal(killFilter.rejected, 1);
+    assert.equal(killFilter.byKeptSeverity["follow-up"], 1);
+    // The severity tally must not include the non-issue.
+    assert.equal(killFilter.byKeptSeverity["info"], undefined);
+    // The manifest totals reconcile: posted + non_issues + rejected.
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingPosted, 1);
+    assert.equal(manifest.totals.findingNonIssue, 1);
+    assert.equal(manifest.totals.findingRejected, 1);
+    assert.equal(manifest.totals.findingEmitted, 3);
+    // The prometheus snapshot carries the non-issue outcome row.
+    const prom = await fs.readFile(path.join(outDir, "prometheus-snapshot.txt"), "utf8");
+    assert.match(prom, /boop_artifact_findings_total\{outcome="non_issue"\} 1/);
+    assert.match(prom, /boop_artifact_findings_total\{outcome="posted"\} 1/);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: a non-issue-free ledger omits `non_issues` and zeroes the derived totals (BOOP-360)", async () => {
+  // The ledger reconciliation's zero case: the writer derives every
+  // finding total from the arrays, so posted + non_issues + rejected
+  // == emitted must hold with the non-issue count at zero too.
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        { id: "kept-1", expert: "stub-expert", severity: "follow-up", title: "t", body: "b" },
+      ],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal("non_issues" in findings, false);
+    const killFilter = JSON.parse(
+      await fs.readFile(path.join(outDir, "kill-filter.json"), "utf8"),
+    );
+    assert.equal(killFilter.non_issues, 0);
+    assert.equal(killFilter.kept, 1);
+    assert.equal(killFilter.emitted, 1);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingNonIssue, 0);
+    assert.equal(manifest.totals.findingPosted, 1);
+    assert.equal(manifest.totals.findingEmitted, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
 // --- BOOP-356: the unanchored rows ---------------------------------------
 
 test("writeArtifact: findings.json carries the unanchored rows with the path-in-diff marker (BOOP-356)", async () => {
@@ -1016,8 +1181,6 @@ test("writeArtifact: findings.json carries the unanchored rows with the path-in-
   try {
     await writeArtifact(
       fixtureMeta(outDir, {
-        findingPosted: 1,
-        findingEmitted: 1,
         unanchoredInlines: [
           {
             path: "src/deleted.ts",
@@ -1194,6 +1357,9 @@ test("renderPrometheusSnapshot sums duplicated lens rows into one series (canon#
       perLensCostRow("scenario-walk", 0.012115),
       perLensCostRow("cross-module-coupling", 0.009),
     ],
+    // The totals argument is required (PR #729 F10): this render never
+    // publishes a finding ledger, so the empty ledger is explicit.
+    ZERO_FINDING_TOTALS,
   );
   // One series per lens, value = sum, six-decimal formatting.
   assert.equal(
@@ -1219,6 +1385,9 @@ test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to
     makeArtifactRecorder(),
     perLensCostRow("orchestrator", 0.001),
     [perLensCostRow("scenario-walk", 0.012115)],
+    // The totals argument is required (PR #729 F10): this render never
+    // publishes a finding ledger, so the empty ledger is explicit.
+    ZERO_FINDING_TOTALS,
   );
   assert.equal(
     snapshot,
@@ -1233,6 +1402,9 @@ test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to
       `# HELP boop_artifact_findings_total Findings by lens and severity`,
       `# TYPE boop_artifact_findings_total gauge`,
       `boop_artifact_findings_total{outcome="posted"} 0`,
+      // BOOP-360: the non-issue outcome row renders unconditionally so
+      // the metric shape is stable run to run.
+      `boop_artifact_findings_total{outcome="non_issue"} 0`,
       `boop_artifact_findings_total{outcome="rejected"} 0`,
       `boop_artifact_findings_total{outcome="emitted"} 0`,
       `# HELP boop_artifact_inlines_posted Total inline comments recorded`,
@@ -1241,6 +1413,25 @@ test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to
       "",
     ].join("\n"),
     "a clean export must be byte-identical to the pre-BOOP-71 file",
+  );
+});
+
+test("renderPrometheusSnapshot refuses to render without the finding totals (PR #729 F10)", () => {
+  // scripts/ sits outside tsc, so the totals parameter's requiredness
+  // has no compile-time guard here — the runtime throw is the only
+  // enforcement. Omitting the argument must fail loudly, never publish
+  // a valid-looking zero ledger; the cast is how the omission is
+  // expressed (the types are stripped, the arity is real).
+  assert.throws(
+    () =>
+      (renderPrometheusSnapshot as unknown as (...args: unknown[]) => string)(
+        fixtureMeta("/tmp/unused"),
+        makeArtifactRecorder(),
+        null,
+        [],
+      ),
+    TypeError,
+    "omitting the finding totals must throw, not render a zero ledger",
   );
 });
 

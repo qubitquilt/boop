@@ -15,12 +15,16 @@
 //   summary.body.html             — full PR-comment body for diff/inspection
 //   inlines.json                  — array of inline comments (path, line, body)
 //   findings.json                 — posted + rejected (with rejected_reason)
+//                                   + non_issues (BOOP-360: verified
+//                                   non-issues that survived the
+//                                   kill filter's no-anchor rule)
 //                                   + unanchored (BOOP-356: the rows
 //                                   folded into the summary's
 //                                   "Findings without a resolved
 //                                   anchor" section, each with the
 //                                   path-in-diff marker)
-//   kill-filter.json              — emitted vs kept per tier
+//   kill-filter.json              — emitted vs kept per tier, with
+//                                   non_issues counted apart (BOOP-360)
 //   prior-findings.json           — only on re-review
 //   coverage.json                 — coverage gaps + walkthrough
 //                                   sha256 + 400-char excerpt
@@ -63,6 +67,34 @@ import type {
   ArtifactInline,
 } from "./artifact-octokit.ts";
 
+/**
+ * The finding ledger's totals, derived inside writeArtifact from the
+ * same arrays the files carry (BOOP-360, PR #729 F7):
+ *
+ *   emitted == posted + nonIssue + rejected
+ *
+ * A caller-supplied count cannot drift these — the manifest and the
+ * prometheus snapshot read the derivation, never a second copy.
+ */
+export type FindingTotals = {
+  posted: number;
+  nonIssue: number;
+  rejected: number;
+  emitted: number;
+};
+
+/**
+ * An explicit empty ledger. Exported so a direct `renderPrometheusSnapshot`
+ * caller (a test) states its zero totals instead of an omitted argument
+ * silently publishing zeros (PR #729 F10).
+ */
+export const ZERO_FINDING_TOTALS: Readonly<FindingTotals> = Object.freeze({
+  posted: 0,
+  nonIssue: 0,
+  rejected: 0,
+  emitted: 0,
+});
+
 export type ArtifactMeta = {
   // Inputs
   prOwner: string;
@@ -84,9 +116,11 @@ export type ArtifactMeta = {
   debug: boolean;
   // Totals (filled in by the caller)
   inlineCount: number;
-  findingPosted: number;
-  findingEmitted: number;
-  findingRejected: number;
+  // BOOP-360 (PR #729 F7): the finding ledger's totals are NOT caller
+  // fields. The writer derives them from the same arrays it writes to
+  // findings.json — the BOOP-69 rule (the copies can't disagree) — so
+  // the manifest and the metric snapshot cannot contradict the files
+  // beside them. See FindingTotals.
   confidence: string | null;
   parseFailed: boolean;
   // Reasoning content emitted by the narrator. Empty when
@@ -406,12 +440,30 @@ export async function writeArtifact(
   // the narrator merged them into another row / prose. `unanchored`
   // (BOOP-356) is the narrator inline comments the anchor resolver
   // folded into the summary's "Findings without a resolved anchor"
-  // section. posted + rejected + folded + unanchored == what the
+  // section. `non_issues` (BOOP-360 / ADR-RETRO-C-04) is verified
+  // non-issues that survived the kill filter's no-anchor rule;
+  // they render in the Non-Issues section and are counted separately
+  // so the ratio panels stay honest.
+  // posted + rejected + folded + unanchored + non_issues == what the
   // comment surfaces + what it merged or demoted to prose, with no
   // unexplained gap between ledger and comment.
+  const nonIssues = findingsPosted.filter((f) => f.kind === "non-issue");
+  // The posted ledger this artifact reports is findings-only: the
+  // non-issues ride in the caller's list but carry their own count,
+  // so kept cannot silently absorb them (BOOP-360).
+  const postedFindingCount = findingsPosted.length - nonIssues.length;
+  // PR #729 F7: the totals derive from the arrays, not from a caller
+  // copy — a manifest that contradicts findings.json cannot be built.
+  const findingTotals: FindingTotals = {
+    posted: postedFindingCount,
+    nonIssue: nonIssues.length,
+    rejected: findingsRejected.length,
+    emitted: findingsPosted.length + findingsRejected.length,
+  };
   await writeJson(path.join(outDir, "findings.json"), {
-    posted: findingsPosted,
+    posted: findingsPosted.filter((f) => f.kind !== "non-issue"),
     rejected: findingsRejected,
+    ...(nonIssues.length > 0 ? { non_issues: nonIssues } : {}),
     ...(Array.isArray(meta.dedupeRecord) && meta.dedupeRecord.length > 0
       ? { folded: meta.dedupeRecord }
       : {}),
@@ -421,10 +473,11 @@ export async function writeArtifact(
   });
   await writeJson(path.join(outDir, "kill-filter.json"), {
     emitted: findingsPosted.length + findingsRejected.length,
-    kept: findingsPosted.length,
+    kept: postedFindingCount,
+    non_issues: nonIssues.length,
     rejected: findingsRejected.length,
     byRejectedReason: countBy(findingsRejected, (f) => f.rejected_reason || "(unknown)"),
-    byKeptSeverity: countBy(findingsPosted, (f) => f.severity),
+    byKeptSeverity: countBy(findingsPosted.filter((f) => f.kind !== "non-issue"), (f) => f.severity),
     byRejectedSeverity: countBy(findingsRejected, (f) => f.severity),
   });
 
@@ -592,7 +645,7 @@ export async function writeArtifact(
   // text-based monitoring tools or share on Slack).
   await writeText(
     path.join(outDir, "prometheus-snapshot.txt"),
-    renderPrometheusSnapshot(meta, recorder, orchestratorTelemetry, perLensCost),
+    renderPrometheusSnapshot(meta, recorder, orchestratorTelemetry, perLensCost, findingTotals),
   );
 
   // artifact.manifest.json — THE single manifest (BOOP-74):
@@ -608,7 +661,7 @@ export async function writeArtifact(
   const streams = await buildStreamsManifest(outDir);
   await writeJson(path.join(outDir, "artifact.manifest.json"), {
     schema: "boop-artifact/v2",
-    ...buildManifest(meta, recorder),
+    ...buildManifest(meta, recorder, findingTotals),
     generatedAt: new Date().toISOString(),
     rootPath: path.relative(process.cwd(), outDir) || ".",
     fileCount: files.length,
@@ -735,8 +788,14 @@ export async function buildStreamsManifest(
 // buildManifest renders the run/pr/totals blocks. Since
 // BOOP-74 it feeds artifact.manifest.json (schema
 // boop-artifact/v2) — the schema key itself is owned by the
-// caller.
-function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown {
+// caller. The finding totals arrive derived from the arrays
+// (PR #729 F7), never read off meta, so the manifest cannot
+// contradict findings.json or kill-filter.json.
+function buildManifest(
+  meta: ArtifactMeta,
+  recorder: ArtifactRecorder,
+  findingTotals: Readonly<FindingTotals>,
+): unknown {
   return {
     run: {
       startedAt: meta.startedAt,
@@ -770,9 +829,15 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       // artifact only".
       deliveredToGithub: !meta.localMode,
       inlineCount: recorder.inlines.length,
-      findingEmitted: meta.findingEmitted,
-      findingPosted: meta.findingPosted,
-      findingRejected: meta.findingRejected,
+      // PR #729 F7: the finding ledger reads the derived totals, never
+      // a caller copy — posted + nonIssues + rejected == emitted, and
+      // the numbers cannot disagree with the files beside them.
+      findingEmitted: findingTotals.emitted,
+      findingPosted: findingTotals.posted,
+      // BOOP-360: verified non-issues, counted apart from the posted
+      // findings so the totals reconcile with findings.json's arrays.
+      findingNonIssue: findingTotals.nonIssue,
+      findingRejected: findingTotals.rejected,
       // Findings the narrator folded into another row or prose
       // (the gap between the ledger and the comment's table).
       findingFolded: Array.isArray(meta.dedupeRecord)
@@ -1018,6 +1083,13 @@ export function renderPrometheusSnapshot(
     costUsd: number;
     stepCount: number;
   }>,
+  // PR #729 F7 / F10: the finding ledger totals are REQUIRED and
+  // arrive derived from the arrays writeArtifact writes, never from
+  // meta. There is no default: a caller that cannot say what its
+  // ledger held must not publish a valid-looking zero row. Direct
+  // render callers (tests) pass the exported, frozen
+  // ZERO_FINDING_TOTALS to make the empty ledger explicit.
+  findingTotals: Readonly<FindingTotals>,
 ): string {
   const lines: string[] = [];
   let collapsedTotal = 0;
@@ -1063,9 +1135,12 @@ export function renderPrometheusSnapshot(
     "gauge",
     "Findings by lens and severity",
     [
-      { name: "boop_artifact_findings_total", labels: `{outcome="posted"}`, value: meta.findingPosted },
-      { name: "boop_artifact_findings_total", labels: `{outcome="rejected"}`, value: meta.findingRejected },
-      { name: "boop_artifact_findings_total", labels: `{outcome="emitted"}`, value: meta.findingEmitted },
+      { name: "boop_artifact_findings_total", labels: `{outcome="posted"}`, value: findingTotals.posted },
+      // BOOP-360: verified non-issues as their own outcome, so the
+      // posted number stays findings-only on the metric panel too.
+      { name: "boop_artifact_findings_total", labels: `{outcome="non_issue"}`, value: findingTotals.nonIssue },
+      { name: "boop_artifact_findings_total", labels: `{outcome="rejected"}`, value: findingTotals.rejected },
+      { name: "boop_artifact_findings_total", labels: `{outcome="emitted"}`, value: findingTotals.emitted },
     ],
     plain,
     lines,

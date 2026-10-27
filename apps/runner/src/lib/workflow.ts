@@ -4118,6 +4118,9 @@ async function killFilterSubStage(
   deps.log("kill-filter", "applied mechanical gate", {
     emitted: (state.findings || []).length + result.rejectedCount,
     kept: result.keptCount,
+    // BOOP-360: verified non-issues, counted apart from the kept
+    // findings so the ratio panel's kept number stays honest.
+    non_issues: result.nonIssueCount,
     rejected: result.rejectedCount,
     rule_escalations: escalated.report,
   });
@@ -4430,11 +4433,21 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
     // QUB-96 override hooks stay honoured.
     if (validateOn && findings.length === 0) break;
     if (validateOn) {
+      // BOOP-360 (ADR-RETRO-C-04): verified non-issues are not defect
+      // claims, so the challenge pass — which judges whether a
+      // finding's claim holds — has nothing to judge on them. The
+      // validator never sees them: they bypass the verdict loop and
+      // rejoin the kept set in front, so a validator rejection or
+      // revision can never erase a verification receipt. The tiered
+      // findings' relative order is untouched, which is the only order
+      // the reconciler's positional id contract reads.
+      const nonIssues = findings.filter((f) => f?.kind === "non-issue");
+      const challengable = findings.filter((f) => f?.kind !== "non-issue");
       // BOOP-65: the validator's SDK call streams to
       // streams/<runId>/validator/.
-      const verdicts = await validateFn(findings, ctx, withStreamSink(deps, "validator"));
-      const result = applyVerdicts(findings, verdicts);
-      state.findings = result.kept;
+      const verdicts = await validateFn(challengable, ctx, withStreamSink(deps, "validator"));
+      const result = applyVerdicts(challengable, verdicts);
+      state.findings = [...nonIssues, ...result.kept];
       if (result.rejected.length > 0) {
         // De-dupe by id: a refine re-pass can re-produce a
         // finding id the earlier pass already rejected; the
@@ -4457,6 +4470,9 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
         confirmed: result.kept.length,
         rejected: result.rejected.length,
         revised: result.revised,
+        // Rode through unjudged (BOOP-360): not defect claims, so the
+        // challenge pass has nothing to say about them.
+        non_issues: nonIssues.length,
       });
       if (result.rejected.length === 0 && result.revised === 0) {
         // Nothing changed — the findings stood up to the
@@ -4471,7 +4487,7 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
       // the same finding revised the same way every pass) — the
       // annotations are replaced, not appended, so nothing in
       // state moved and another pass would only burn a call.
-      const signature = verdictSignature(findings, verdicts);
+      const signature = verdictSignature(challengable, verdicts);
       if (prevSignature !== null && signature === prevSignature) {
         deps.log("meta-review", "challenge pass repeated (no progress); stopping loop", {
           pass,
@@ -4588,9 +4604,20 @@ export async function adversarySubStage(
     };
     return;
   }
-  const result = await runAdversary(findings, ctx, deps);
-  const applied = applyAdversary(findings, result);
-  state.findings = applied.kept;
+  // BOOP-360 (ADR-RETRO-C-04): verified non-issues are not defect
+  // claims, so the second opinion — which drops or downgrades findings
+  // it judges weak — never judges one. The pass runs on the tiered
+  // findings only; the non-issues rejoin the kept set below.
+  const nonIssues = findings.filter((f) => f?.kind === "non-issue");
+  const challengable = findings.filter((f) => f?.kind !== "non-issue");
+  const result = await runAdversary(challengable, ctx, deps);
+  const applied = applyAdversary(challengable, result);
+  // BOOP-360 (ADR-RETRO-C-04): verified non-issues bypass the pass —
+  // a second opinion on defect claims has nothing to challenge in a
+  // verification receipt, so a drop or downgrade can never erase one.
+  // They rejoin the kept set in front; the tiered findings' relative
+  // order is untouched.
+  state.findings = [...nonIssues, ...applied.kept];
   let added = 0;
   if (applied.rejected.length > 0) {
     const priorIds = new Set(
@@ -4684,7 +4711,16 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       deprioritized: reapplied,
     });
   }
-  const findings = state.findings || [];
+  // BOOP-360 (ADR-RETRO-C-04): verified non-issues never enter the
+  // narrator's source list. The reconciler numbers table rows by
+  // position within each severity tier, so the narrator's view and the
+  // reconciler's index must hold the same findings in the same order —
+  // a non-issue in the list would shift every later row in its tier
+  // and can pin one finding's prose onto another (the boop-210
+  // misattribution class). A non-issue is not source material to flag
+  // anyway; it renders under "Non-Issues" from state.findings, which
+  // the reconciler reads after the narrator has run.
+  const findings = (state.findings || []).filter((f) => f?.kind !== "non-issue");
   const walkthrough = state.walkthrough || "";
   const walkthroughIsPlaceholder = walkthrough.startsWith(
     "(walkthrough unavailable",
@@ -4799,7 +4835,10 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const narrateCtx: Ctx = {
     ...ctx,
     walkthrough: state.walkthrough || "",
-    findings: state.findings || [],
+    // The filtered list — the same one the failure paths below read —
+    // not state.findings: verified non-issues (BOOP-360) must not
+    // reach the narrator's source material.
+    findings,
     dispatchedSkills,
     priorFindingsBlock: priorBlock,
     coverageGaps,
@@ -5010,6 +5049,14 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     deps.log("narrate", "out-of-scope findings moved to Adjacent observations", {
       count: reconciliation.report.rowsAdjacent,
       paths: reconciliation.report.adjacentRows.slice(0, 5).map((r) => r.path),
+    });
+  }
+  if (reconciliation.report.nonIssuesRendered > 0) {
+    // BOOP-360: the verified non-issues reached the posted summary —
+    // the run log names the count so a missing section is a visible
+    // failure, not a silent one.
+    deps.log("narrate", "verified non-issues rendered under Non-Issues", {
+      count: reconciliation.report.nonIssuesRendered,
     });
   }
   // BOOP-94 decision 6: the reconciler patches rows against the

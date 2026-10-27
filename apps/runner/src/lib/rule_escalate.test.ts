@@ -119,3 +119,30 @@ test("escalateFindings: missing fields are passed through", () => {
   const { findings: out } = escalateFindings(findings);
   assert.equal(out[0]?.severity, "follow-up");
 });
+
+test("escalateFindings: a verified non-issue is never escalated (BOOP-360)", () => {
+  // The body below hits every trigger the escalator reads — an emoji,
+  // an apps/ path, a line, and the string-literal hint — but the
+  // finding is a verification receipt, not a defect claim. The
+  // short-circuit must fire: escalating one would relabel a passing
+  // check as a Blocking finding, and nothing in the summary would
+  // show the change (the tier never renders for a non-issue).
+  const findings: Finding[] = [
+    {
+      id: "N-1",
+      expert: "load-performance",
+      severity: "info",
+      title: "Load output byte-identical to develop",
+      body: "The 🐾 marker in the k6 summary is unchanged; the run " +
+        "finished byte-identical to develop via fmt.Sprintf output.",
+      path: "apps/runner/scripts/k6.smoke.ts",
+      line: 10,
+      kind: "non-issue",
+    },
+  ];
+  const { findings: out, report } = escalateFindings(findings);
+  assert.equal(out.length, 1);
+  assert.equal(out[0]?.severity, "info", "the receipt keeps its severity");
+  assert.equal(out[0]?.body, findings[0].body, "the body is not annotated");
+  assert.equal(report.escalated, 0);
+});

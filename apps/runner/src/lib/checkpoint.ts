@@ -41,8 +41,14 @@ import { dispatchCeiling, SKILL_NAMES } from "./experts/registry.ts";
  * Bump when the expert/narrator prompt contract changes in a way that
  * makes a previous review's findings incomparable with this run's.
  * Review-scope narrowing is only safe across an identical contract.
+ *
+ * v2 (BOOP-360, ADR-RETRO-C-04): the expert output spec gained the
+ * `kind: "non-issue"` vocabulary — a panel that never emitted verified
+ * non-issues is not the panel this prompt now produces, so a delta
+ * review narrowed across that boundary would compare different
+ * alphabets.
  */
-export const CHECKPOINT_PROMPT_VERSION = 1;
+export const CHECKPOINT_PROMPT_VERSION = 2;
 
 export type CheckpointMarker = {
   v: number;

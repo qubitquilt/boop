@@ -1806,6 +1806,19 @@ The runner then:
   the artifact's findings.json and counted as `findingFolded` in the
   manifest). The 2026-09-16 retro: two experts posted the same
   finding, the table showed one row, and nothing said so.
+- **BOOP-360 (Non-Issues).** The reconciler also renders verified
+  non-issues: findings stamped `kind: "non-issue"` never enter the
+  severity index — no narrator id, no table row, no fold record — and
+  each renders as a bullet under **Non-Issues (explicitly verified)**:
+  the verified file (when the expert pinned one) followed by the
+  verification statement. The section merges into the narrator's own
+  Non-Issues prose when the narrator wrote one, and is created after
+  the Findings table (after Adjacent observations when that section
+  rendered) when it did not. The narrate stage filters non-issues out
+  of the narrator's source list so the table's positional id contract
+  holds, the challenge and adversary passes never see them either, and
+  the artifact counts them apart (`non_issues` in findings.json and
+  kill-filter.json, `findingNonIssue` in the manifest).
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## Boop review` (or `re-review #N`) header, the body,
   the `### Artifacts` block, and the standard footer. The artifacts
@@ -2398,9 +2411,9 @@ for shipping. Telemetry rides the existing lens POST as
 `lens: "autofix"` (tokens, cost, steps) so the dogfood can price
 the feature per PR.
 
-### The finding shape (BOOP-320, BOOP-321)
+### The finding shape (BOOP-320, BOOP-321, BOOP-360)
 
-A finding carries two optional fields, and both land in the same
+A finding carries three optional fields, and all land in the same
 shape:
 
 ```json
@@ -2417,7 +2430,8 @@ shape:
     "kind": "replace",
     "steps": ["replace the catch with a rethrow"],
     "hints": ["src/util.ts"]
-  }
+  },
+  "kind": "non-issue"
 }
 ```
 
@@ -2445,6 +2459,37 @@ The script never rides on the finding. The receipt is what survives:
 what the script checked, whether it passed, and a capped excerpt of
 what it printed. The excerpt never reaches a prompt — it lives in
 `findings.json`.
+
+**The non-issue kind (BOOP-360, ADR-RETRO-C-04).** An expert may stamp
+a finding `kind: "non-issue"` when the thing it verified is that
+nothing is wrong — a load run whose output is byte-identical to the
+base, a guard that holds. The flag changes the finding's routing, not
+its content:
+
+- **The kill filter exempts it from the no-anchor rule only.** Its
+  anchor is the file it verifies (`path`), or nothing at all when it
+  verifies a whole-run property. The word-count floor still applies.
+- **Every defect-claim gate skips it.** The gates that judge whether a
+  finding's claim holds — the narrator, the challenge pass, the
+  adversary pass, the rule escalator — never see a non-issue: there is
+  no claim to judge. A validator that rejects everything it is shown
+  and an adversary that drops everything still cannot erase a
+  verification receipt.
+- **The narrator never sees it.** The summary reconciler numbers table
+  rows by position within each severity tier, so a non-issue in the
+  narrator's source list would shift its tier's numbering and could
+  pin one finding's prose onto another. The narrate stage filters it
+  out before building the prompt.
+- **It renders under "Non-Issues".** The summary reconciler appends a
+  bullet per non-issue — the verified file (when there is one), then
+  the verification statement — merging into the narrator's own
+  Non-Issues section when it wrote one. It never appears in the
+  Findings table and never enters the fold record.
+- **The artifact counts it apart.** `findings.json` carries
+  non-issues in a `non_issues` array (absent when empty), and
+  `kill-filter.json` reports `kept`, `non_issues`, and `rejected`
+  separately, so the emitted/kept ratio never absorbs a verified
+  non-issue as a kept finding.
 
 **The fix instruction (BOOP-321).** The structured remediation block
 is the auto-fixer's task: it reads the summary, the class, the steps

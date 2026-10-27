@@ -66,6 +66,66 @@ test("killFilter: tallies emitted = kept + rejected", () => {
   assert.equal(out.rejectedCount, 2);
 });
 
+// --- BOOP-360 / ADR-RETRO-C-04: verified non-issues survive --------------
+
+test("killFilter: a verified non-issue with no anchor survives the no-anchor rule (BOOP-360)", () => {
+  // The #25551 shape: the k6 observation had no path:line — the
+  // verification IS the finding — and the kill filter's no-anchor
+  // drop erased it from the run.
+  const out = killFilter([
+    finding({
+      id: "k6-verified",
+      kind: "non-issue",
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop, so nothing is filed here.",
+      // no path, no line
+    }),
+    finding({ id: "orphan", title: "some orphan" }),
+  ]);
+  assert.equal(out.findings.length, 1);
+  assert.equal(out.findings[0].id, "k6-verified");
+  assert.equal(out.rejected.length, 1);
+  assert.equal(out.rejected[0].reject_stage, "kill_filter.no_anchor");
+  // The counts keep the non-issue apart from the kept findings.
+  assert.equal(out.nonIssueCount, 1);
+  assert.equal(out.keptCount, 0);
+  assert.equal(out.rejectedCount, 1);
+  // The tally: emitted == kept + non_issues + rejected.
+  assert.equal(
+    out.keptCount + out.nonIssueCount + out.rejectedCount,
+    2,
+  );
+});
+
+test("killFilter: a non-issue is still subject to the too-short rule", () => {
+  // Only the no-anchor rule gains an exemption (ADR-RETRO-C-04);
+  // a stub body is noise whatever kind it claims.
+  const out = killFilter([
+    finding({ id: "stub", kind: "non-issue", body: "tiny" }),
+  ]);
+  assert.equal(out.findings.length, 0);
+  assert.equal(out.nonIssueCount, 0);
+  assert.match(out.rejected[0].rejected_reason || "", /body under 5 words/);
+});
+
+test("killFilter: a non-issue with a full anchor survives and counts by kind (BOOP-360)", () => {
+  // A non-issue whose anchor happens to be a full path:line clears
+  // every rule and survives — but it is still a non-issue, so the
+  // kind-based count includes it and the kept tally does not.
+  const out = killFilter([
+    finding({
+      id: "anchored",
+      kind: "non-issue",
+      path: "scripts/k6.smoke.ts",
+      line: 10,
+      body: "the k6 run finished byte-identical to develop",
+    }),
+  ]);
+  assert.equal(out.findings.length, 1);
+  assert.equal(out.nonIssueCount, 1);
+  assert.equal(out.keptCount, 0);
+});
+
 // --- BOOP-73: sibling test-gap consolidation signal ---------------------
 
 test("isTestGapTitle: gap-class titles match, topic-only titles do not", () => {

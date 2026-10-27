@@ -1230,6 +1230,11 @@ export type Finding = {
   // annotation.
   adversaryVerdict?: "drop" | "downgrade";
   adversaryReason?: string;
+  // BOOP-360 / ADR-RETRO-C-04: a verified non-issue survives the kill
+  // filter's no-anchor rule. The path is the file it verifies (the
+  // anchor); the finding never appears in Findings, only in the
+  // Non-Issues section, and is counted separately in kill-filter.json.
+  kind?: "non-issue";
 };
 
 export type RetroValidatorVerdict =
