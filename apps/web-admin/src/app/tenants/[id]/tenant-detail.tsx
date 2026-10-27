@@ -88,7 +88,9 @@ export function TenantDetail({
           {/* A tenant is active or paused — not a run status. Until
               the summary arrives the badge says so instead of
               guessing "Active". */}
-          <TenantStatusBadge paused={summary ? summary.paused : null} />
+          <TenantStatusBadge
+            status={summary ? (summary.paused ? "paused" : "active") : "unknown"}
+          />
         </div>
         {error ? (
           <p

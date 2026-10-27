@@ -11,6 +11,10 @@ import type { ReactNode } from "react";
 
 const pageMeta: Record<string, { eyebrow: string; title: string }> = {
   "/": { eyebrow: "Platform", title: "Welcome" },
+  // The shell wraps /login too, so this page's topbar IS its heading.
+  // Without this entry the topbar fell back to "Boop admin", which made
+  // that the sign-in page's only (and badly named) h1.
+  "/login": { eyebrow: "Platform", title: "Sign in" },
   "/tenants": { eyebrow: "Platform", title: "Tenants" },
   "/tenants/[id]": { eyebrow: "Tenants", title: "Tenant detail" },
   // BOOP-133: the global runs surface.

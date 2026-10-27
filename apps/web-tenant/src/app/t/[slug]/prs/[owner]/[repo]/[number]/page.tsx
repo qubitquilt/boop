@@ -3,7 +3,7 @@ import { PageContainer, PrStatusBadge } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
 import { PRDetailTables } from "./_pr-tables";
-import { safeDecode } from "@/lib/url-label";
+import { decodeUrlSegment } from "@/lib/url-label";
 
 // The tab title names the PR the reader is on; the params carry
 // the key, so this needs no extra fetch.
@@ -12,7 +12,7 @@ export async function generateMetadata(props: {
 }) {
   const { owner, repo, number } = await props.params;
   return {
-    title: `${safeDecode(owner)}/${safeDecode(repo)}#${number}`,
+    title: `${decodeUrlSegment(owner)}/${decodeUrlSegment(repo)}#${number}`,
   };
 }
 
@@ -29,9 +29,9 @@ export default async function PRDetailPage(props: {
   params: Promise<{ slug: string; owner: string; repo: string; number: string }>;
 }) {
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
-  const owner = decodeURIComponent(params.owner);
-  const repo = decodeURIComponent(params.repo);
+  const slug = decodeUrlSegment(params.slug);
+  const owner = decodeUrlSegment(params.owner);
+  const repo = decodeUrlSegment(params.repo);
   const number = Number.parseInt(params.number, 10);
   if (!Number.isInteger(number) || number <= 0) notFound();
 

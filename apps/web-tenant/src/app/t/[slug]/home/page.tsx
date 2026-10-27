@@ -55,10 +55,23 @@ export default async function TenantHome(props: {
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)
       ? String((config.persona as Record<string, unknown>)["name"] ?? "")
       : "";
-  const budgetPct =
+  // The displayed percentage rounds, but it is capped at 99 until the
+// ratio actually reaches the cap: 99.6% spend must not read "100% of
+// budget" while the cap is intact. The over-budget tone is decided from
+// the unrounded ratio with the same strict boundary the platform
+// overview uses, so the two cannot disagree at the last tenth of a
+// percent.
+const budgetRatio =
     kpis.monthly_budget_usd > 0
-      ? Math.round((kpis.cost_this_month / kpis.monthly_budget_usd) * 100)
+      ? kpis.cost_this_month / kpis.monthly_budget_usd
       : null;
+  const budgetPct =
+    budgetRatio == null
+      ? null
+      : budgetRatio >= 1
+        ? Math.round(budgetRatio * 100)
+        : Math.min(99, Math.round(budgetRatio * 100));
+  const overBudget = budgetRatio != null && budgetRatio > 1;
 
   return (
     <PageContainer gap="gap-6">
@@ -117,7 +130,7 @@ export default async function TenantHome(props: {
                 }
               : undefined
           }
-          accent={budgetPct != null && budgetPct >= 100 ? "bad" : "default"}
+          accent={overBudget ? "bad" : "default"}
         />
         <KpiCard
           label="Active members"

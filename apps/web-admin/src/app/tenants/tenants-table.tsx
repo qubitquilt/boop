@@ -50,7 +50,7 @@ export function TenantsTable({ tenants }: { tenants: AdminTenantEntry[] }) {
         {
           key: "paused",
           header: "Status",
-          render: (t) => <TenantStatusBadge paused={t.paused} />,
+          render: (t) => <TenantStatusBadge status={t.paused ? "paused" : "active"} />,
         },
         { key: "repo_count", header: "Repos", align: "right" },
         {

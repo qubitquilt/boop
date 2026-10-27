@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { Topbar } from "@boop/ui";
 import type { ReactNode } from "react";
-import { safeDecode } from "@/lib/url-label";
+import { decodeUrlSegment } from "@/lib/url-label";
 
 // The tenant topbar — derives breadcrumbs from the current
 // path. Lives at the top of the AppShell's main pane. Pages
@@ -16,7 +16,7 @@ const pageMeta: Record<string, { eyebrow: string; title: string }> = {
   "/prs": { eyebrow: "Workspace", title: "Pull requests" },
   "/reports": { eyebrow: "Workspace", title: "Reports" },
   "/billing": { eyebrow: "Workspace", title: "Billing" },
-  "/audit": { eyebrow: "Workspace", title: "Audit" },
+  "/audit": { eyebrow: "Workspace", title: "Audit log" },
   "/settings": { eyebrow: "Settings", title: "Settings" },
   "/settings/persona": { eyebrow: "Settings", title: "Persona" },
   "/settings/models": { eyebrow: "Settings", title: "Models" },
@@ -44,7 +44,7 @@ function metaFor(path: string): { eyebrow: string; title: string } {
     const [, , owner, repo, number] = seg.split("/");
     return {
       eyebrow: "Pull requests",
-      title: `${safeDecode(owner)}/${safeDecode(repo)}#${number}`,
+      title: `${decodeUrlSegment(owner)}/${decodeUrlSegment(repo)}#${number}`,
     };
   }
   if (seg.startsWith("/settings/")) {

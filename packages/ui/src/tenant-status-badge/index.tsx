@@ -5,15 +5,16 @@ import { Badge } from "../components/ui/badge";
  * Tenant status. A tenant is active or paused — it is not a run, so the
  * run-status vocabulary ("Completed") was wrong on a tenant row.
  *
- * `paused: null` is the state before the summary has loaded: the badge
- * says so instead of guessing "Active", which is what the two admin
- * copies drifted into doing.
+ * A status union rather than a nullable boolean, to match
+ * RunStatusBadge and PrStatusBadge. `unknown` is the state before the
+ * summary has loaded: the badge says so instead of guessing "Active".
  */
-export type TenantStatusBadgeProps = {
-  paused: boolean | null;
-};
+export type TenantStatus = "active" | "paused" | "unknown";
 
-const states = {
+const states: Record<
+  TenantStatus,
+  { glyph: string; label: string; fg: string; testid: string }
+> = {
   active: {
     glyph: "●",
     label: "Active",
@@ -32,21 +33,21 @@ const states = {
     fg: "text-text-faint",
     testid: "tenant-status-unknown",
   },
-} as const;
+};
 
-export function TenantStatusBadge({ paused }: TenantStatusBadgeProps) {
-  const s = paused == null ? states.unknown : paused ? states.paused : states.active;
+export function TenantStatusBadge({ status }: { status: TenantStatus }) {
+  const state = states[status];
   return (
     <Badge
       variant="outline"
-      data-testid={s.testid}
+      data-testid={state.testid}
       className={cn(
         "gap-1.5 rounded-sm border-border bg-transparent px-1.5 py-0 font-medium",
-        s.fg,
+        state.fg,
       )}
     >
-      <span aria-hidden>{s.glyph}</span>
-      {s.label}
+      <span aria-hidden>{state.glyph}</span>
+      {state.label}
     </Badge>
   );
 }
