@@ -208,6 +208,16 @@ func (h *Handler) reconcileRunLifecycleOnce(ctx context.Context) {
 // failure_class. Exposed (lowercase, package-internal) so
 // the integration tests can drive a single pass without
 // spawning a goroutine.
+//
+// BOOP-438: a terminal Job whose concerns are all closed
+// (failure class classified with nothing left to write, run
+// status terminal, Lease released or definitively
+// unreleasable) leaves the walk for the rest of its TTL —
+// only the BOOP-303 pending-head dispatch keeps firing for
+// it. The settled set (h.settledJobs) is in-memory and
+// pruned against each List, so a receiver restart costs one
+// re-reconciliation per still-listed terminal Job and
+// nothing more.
 func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// BOOP-100: scope the walk to review Jobs. Every review Job already
 	// carries `app: boop` (jobbuilder.go), so this excludes the retrospective
@@ -240,8 +250,12 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// owner/repo annotations cannot name their PR and stay out of the
 	// set; the in-dispatch job-slot check still covers those.
 	activePRs := make(map[string]bool, len(jobs.Items))
+	// BOOP-438: every Job the List returned, kept so the settled
+	// set can drop entries for Jobs the namespace no longer has.
+	listed := make(map[string]bool, len(jobs.Items))
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
+		listed[j.Name] = true
 		if jobIsTerminal(j) {
 			continue
 		}
@@ -255,10 +269,18 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			continue
 		}
 		name := job.Name
-		// exitClassified, not "every write landed": a failed
-		// failure-class write (the pruned-run race) still proceeds.
-		exitClassified := h.reconcileJobFailureClass(ctx, name)
-		if !exitClassified {
+		// BOOP-438: a settled Job's concerns are all closed; only
+		// the BOOP-303 pending-head dispatch keeps firing for it.
+		if _, settled := h.settledJobs[name]; settled {
+			h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
+			continue
+		}
+		// classified, not "every write landed": a failed
+		// failure-class write (a transient store error) still
+		// proceeds; done=false keeps the Job unsettled so a later
+		// tick retries the write.
+		classified, failureClassDone := h.reconcileJobFailureClass(ctx, name)
+		if !classified {
 			continue
 		}
 		if !h.reconcileJobRunStatus(ctx, job, name) {
@@ -289,34 +311,61 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		// skipped, which is the right behaviour for a
 		// 365-day-old run whose Lease should already
 		// have been released.
+		leaseSettled := true
 		if h.store != nil && h.kube != nil {
-			h.releaseLeaseForJob(ctx, name, job)
+			leaseSettled = h.releaseLeaseForJob(ctx, name, job)
+		}
+		if failureClassDone && leaseSettled {
+			if h.settledJobs == nil {
+				h.settledJobs = make(map[string]struct{})
+			}
+			h.settledJobs[name] = struct{}{}
+		}
+	}
+	// BOOP-438: drop entries for Jobs the namespace no longer
+	// lists (the K8s TTL reaped them). A Job that somehow
+	// re-appears simply re-reconciles once.
+	for name := range h.settledJobs {
+		if !listed[name] {
+			delete(h.settledJobs, name)
 		}
 	}
 }
 
 // reconcileJobFailureClass writes the pod's K8s exit reason into the
 // run row (QUB-108). A pruned run row (retention race) is the normal
-// answer for old Jobs and logs at Debug, not Warn. The bool answers
-// "was the exit classified", NOT "did every write land": a failed
-// SetRunFailureClass still returns true and the Job's remaining
-// concerns run. Only a classify failure returns false and skips them
-// — the opposite of reconcileJobRunStatus, whose bool does cover its
-// write.
-func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) bool {
+// answer for old Jobs and logs at Debug, not Warn.
+//
+// The first bool answers "was the exit classified", NOT "did every
+// write land": a failed SetRunFailureClass still proceeds to the
+// Job's remaining concerns. The second bool (BOOP-438) answers "is
+// this concern closed for good": a transient write failure keeps it
+// open so a later tick retries, while ErrUnknownRun (the row was
+// pruned) closes it — there is no row left to write to. Only a
+// classify failure returns proceed=false and skips the Job's
+// remaining concerns — the opposite of reconcileJobRunStatus, whose
+// bool does cover its write.
+func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) (proceed bool, done bool) {
 	fc, err := h.classifyJobExit(ctx, name)
 	if err != nil {
 		h.logger.Warn("reconcile classify", "job", name, "err", err)
-		return false
+		return false, false
 	}
 	if err := h.store.SetRunFailureClass(ctx, name, fc); err != nil {
-		// sql.ErrNoRows = the run was pruned (retention
+		// ErrUnknownRun = the run was pruned (retention
 		// race). Not a reconciler error, just nothing
-		// to do. We log at Debug so the noise floor
-		// stays low.
+		// left to write to — the concern is closed. Any
+		// other error is transient: log at Debug so the
+		// noise floor stays low and let a later tick
+		// retry the write.
+		if errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Debug("reconcile set failure class: run pruned", "job", name)
+			return true, true
+		}
 		h.logger.Debug("reconcile set failure class", "job", name, "err", err)
+		return true, false
 	}
-	return true
+	return true, true
 }
 
 // reconcileJobRunStatus backfills the run's terminal status
@@ -399,14 +448,23 @@ func (h *Handler) dispatchPendingHeadIfIdle(ctx context.Context, job *batchv1.Jo
 // newer Job since this one terminated) is a no-op rather
 // than a corrupt clear.
 //
-// The function is best-effort: every failure path
-// logs at Warn and returns. The Lease's leaseDuration
-// expiry (K8s default ~15 s) is the safety net — if the
-// reconciler never releases, a future acquire still
-// succeeds once the renewTime has aged out.
-func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *batchv1.Job) {
+// The function is best-effort. BOOP-438: the returned bool
+// answers "is the release concern closed for good", which
+// the walk uses to stop re-processing the Job. It closes
+// on: a release that cleared the holder (logged once, at
+// Info), a Lease that was already free (no log — nothing
+// changed), no owner/repo annotations, a pruned run row,
+// an unknown tenant or tenant_repo, an empty Lease name,
+// and errLeaseNotProvisioned. A stale release also closes
+// it: the CAS preserved the live holder (BOOP-16), the
+// current holder's own terminal pass owns the release,
+// and retrying cannot change the answer — surfaced once at
+// Warn instead of on every tick. A transient lookup or
+// K8s error reports the concern still open so a later
+// tick retries.
+func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *batchv1.Job) bool {
 	if job == nil {
-		return
+		return true
 	}
 	owner := job.Annotations["boop/owner"]
 	repo := job.Annotations["boop/repo"]
@@ -416,50 +474,70 @@ func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *b
 		// onboarding helper created). The init Job
 		// does not hold a Lease, so there is nothing
 		// to release.
-		return
+		return true
 	}
 	run, err := h.store.GetRun(ctx, jobName)
 	if err != nil {
-		// sql.ErrNoRows = pruned run. We can still
-		// release the Lease if the Job annotations
-		// are present, but without the
-		// InstallationID we cannot resolve the
-		// tenant. A pruned run is also a long-dead
-		// run; its Lease should already have been
-		// released by an earlier reconciler pass.
-		// Log at Debug and move on.
+		// ErrUnknownRun = pruned run. There is no row to
+		// resolve the tenant through, and a pruned run is
+		// a long-dead run whose Lease should already have
+		// been released by an earlier reconciler pass —
+		// the concern is closed. Anything else is
+		// transient: log at Debug and retry next tick.
+		if errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Debug("reconcile release lease: run pruned", "job", jobName)
+			return true
+		}
 		h.logger.Debug("reconcile release lease: run not found", "job", jobName, "err", err)
-		return
+		return false
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, run.InstallationID)
 	if err != nil {
 		if !errors.Is(err, store.ErrUnknownTenant) {
 			h.logger.Warn("reconcile release lease: tenant lookup", "job", jobName, "installation", run.InstallationID, "err", err)
+			return false
 		}
-		return
+		return true
 	}
 	repoRow, err := h.store.GetTenantRepo(ctx, tenant.ID, owner, repo)
 	if err != nil {
 		if !errors.Is(err, store.ErrUnknownTenantRepo) {
 			h.logger.Warn("reconcile release lease: tenant_repo lookup", "job", jobName, "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
+			return false
 		}
-		return
+		return true
 	}
 	if repoRow.LeaseName == "" {
-		return
+		return true
 	}
-	if err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, repoRow.LeaseName, jobName); err != nil {
+	released, err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, repoRow.LeaseName, jobName)
+	if err != nil {
 		// errLeaseNotProvisioned is the "repo was
 		// offboarded between submit and reconcile"
-		// case; not a reconciler error. Every other
-		// error (stale release, conflict) is logged
-		// at Warn so the dashboard surfaces it.
-		if !errors.Is(err, errLeaseNotProvisioned) {
+		// case; not a reconciler error. A stale
+		// release is definitive too: the CAS preserved
+		// the live holder (BOOP-16) and the current
+		// holder's own terminal pass owns the release.
+		// Both are logged so the dashboard surfaces
+		// them, then closed — retrying cannot change
+		// the answer. Every other error (conflict,
+		// transient K8s failure) keeps the concern open
+		// and is logged at Warn so a later tick
+		// retries.
+		if !errors.Is(err, errLeaseNotProvisioned) && !errors.Is(err, errLeaseStaleRelease) {
 			h.logger.Warn("reconcile release lease", "job", jobName, "lease", repoRow.LeaseName, "err", err)
+			return false
 		}
-		return
+		h.logger.Warn("reconcile release lease", "job", jobName, "lease", repoRow.LeaseName, "err", err)
+		return true
 	}
-	h.logger.Info("released lease", "job", jobName, "lease", repoRow.LeaseName)
+	// BOOP-438: the Info line fires only when the release
+	// actually cleared a holder, and at most once per Job —
+	// a settled Job never re-enters this path.
+	if released {
+		h.logger.Info("released lease", "job", jobName, "lease", repoRow.LeaseName)
+	}
+	return true
 }
 
 // deriveTerminalState maps a terminal K8s Job to the

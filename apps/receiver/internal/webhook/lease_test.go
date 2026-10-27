@@ -216,8 +216,12 @@ func TestReleaseLease_MatchingHolder(t *testing.T) {
 		},
 	})
 
-	if err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", holder); err != nil {
+	released, err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", holder)
+	if err != nil {
 		t.Fatalf("release: %v", err)
+	}
+	if !released {
+		t.Error("released = false, want true (the CAS cleared the holder)")
 	}
 	got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), "boop-acme-alpha-boop-lock", metav1.GetOptions{})
 	if err != nil {
@@ -245,12 +249,18 @@ func TestReleaseLease_StaleRelease(t *testing.T) {
 		},
 	})
 
-	err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-stale")
+	released, err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-stale")
 	if err == nil {
 		t.Fatal("release: expected error, got nil")
 	}
+	if released {
+		t.Error("released = true, want false (the CAS must not mutate the Lease)")
+	}
 	if !strings.Contains(err.Error(), "stale release") {
 		t.Errorf("err = %q, want substring 'stale release'", err.Error())
+	}
+	if !errors.Is(err, errLeaseStaleRelease) {
+		t.Errorf("err = %v, want errLeaseStaleRelease via errors.Is", err)
 	}
 	got, err := kube.CoordinationV1().Leases("dev-tools").Get(context.Background(), "boop-acme-alpha-boop-lock", metav1.GetOptions{})
 	if err != nil {
@@ -266,8 +276,12 @@ func TestReleaseLease_StaleRelease(t *testing.T) {
 // terminal Job; the contract is "release is idempotent").
 func TestReleaseLease_AlreadyFree(t *testing.T) {
 	kube := fake.NewSimpleClientset(emptyLeaseIn("boop-acme-alpha-boop-lock"))
-	if err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-abc1234"); err != nil {
+	released, err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-abc1234")
+	if err != nil {
 		t.Errorf("release: %v, want nil", err)
+	}
+	if released {
+		t.Error("released = true, want false (a free Lease clears nothing; BOOP-438: the caller must stay quiet)")
 	}
 }
 
@@ -277,7 +291,7 @@ func TestReleaseLease_AlreadyFree(t *testing.T) {
 // another runner".
 func TestReleaseLease_NotProvisioned(t *testing.T) {
 	kube := fake.NewSimpleClientset()
-	err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-abc1234")
+	_, err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-abc1234")
 	if !errors.Is(err, errLeaseNotProvisioned) {
 		t.Errorf("err = %v, want errLeaseNotProvisioned", err)
 	}
@@ -300,7 +314,7 @@ func TestAcquireReleaseLease_RejectsEmpty(t *testing.T) {
 			if _, err := AcquireLease(context.Background(), kube, "dev-tools", c.lease, c.holder); err == nil {
 				t.Errorf("acquire accepted empty input")
 			}
-			if err := ReleaseLease(context.Background(), kube, "dev-tools", c.lease, c.holder); err == nil {
+			if _, err := ReleaseLease(context.Background(), kube, "dev-tools", c.lease, c.holder); err == nil {
 				t.Errorf("release accepted empty input")
 			}
 		})
@@ -329,8 +343,13 @@ func TestAcquireReleaseRoundTrip(t *testing.T) {
 
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		if err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", holderA); err != nil {
+		released, err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", holderA)
+		if err != nil {
 			t.Errorf("release A: %v", err)
+			return
+		}
+		if !released {
+			t.Error("release A: released = false, want true")
 			return
 		}
 		out, err := AcquireLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", holderB)
@@ -343,7 +362,7 @@ func TestAcquireReleaseRoundTrip(t *testing.T) {
 		} else {
 			got <- *out.Spec.HolderIdentity
 		}
-		if err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", holderB); err != nil {
+		if _, err := ReleaseLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", holderB); err != nil {
 			t.Errorf("release B: %v", err)
 		}
 	}()

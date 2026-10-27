@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -675,6 +676,26 @@ func TestBOOP303_ReconcilerDefersPendingDispatchWhileAReviewIsInFlight(t *testin
 	if pending.HeadSHA != coalesceNewSHA {
 		t.Errorf("pending head = %q, want %q", pending.HeadSHA, coalesceNewSHA)
 	}
+
+	// BOOP-438: the terminal Job settled after the first tick; the
+	// settled Job's tick must still defer while the newer review is
+	// in flight — the skip never bypasses the deferral guard.
+	h.reconcileJobsOnce(ctx)
+
+	jobs2, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs2.Items) != 2 {
+		t.Fatalf("jobs = %d, want still 2 after the settled Job's tick", len(jobs2.Items))
+	}
+	pending2, err := h.store.GetPendingReview(ctx, "acme", "boop", 7)
+	if err != nil {
+		t.Fatalf("the settled Job's tick must not dispatch the pending head while a newer review is in flight: %v", err)
+	}
+	if pending2.HeadSHA != coalesceNewSHA {
+		t.Errorf("pending head = %q, want %q", pending2.HeadSHA, coalesceNewSHA)
+	}
 }
 
 func TestBOOP303_ReconcilerDispatchesWhenNoReviewIsInFlight(t *testing.T) {
@@ -703,6 +724,286 @@ func TestBOOP303_ReconcilerDispatchesWhenNoReviewIsInFlight(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no follow-up Job for %q among %+v", want, jobs.Items)
+	}
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Errorf("the dispatched head must clear the row")
+	}
+}
+
+// BOOP-438: a terminal Job whose concerns are all closed
+// (failure class classified, run status terminal, Lease
+// released) settles: the release happens exactly once for
+// the Job's lifetime, and the following ticks — the Job
+// stays listed until its TTL — neither re-release the
+// Lease nor repeat the line.
+func TestBOOP438_SettledJobReleasesLeaseExactlyOnce(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "Acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:  "acme",
+		Owner:     "alpha",
+		Name:      "boop",
+		PVCName:   "boop-acme-alpha-boop",
+		LeaseName: "boop-acme-alpha-boop-lock",
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	runID := "boop-alpha-boop-1-aaaaaaa"
+	holder := runID
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             runID,
+		Owner:          "alpha",
+		Repo:           "boop",
+		PRNumber:       1,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: appID,
+		Status:         store.StatusRunning,
+		StartedAt:      now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "alpha", "boop", 1, "aaaaaaa", time.Hour)
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	leaseObj := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-acme-alpha-boop-lock",
+			Namespace: "dev-tools",
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &holder,
+		},
+	}
+
+	var logs bytes.Buffer
+	kube := fake.NewSimpleClientset(leaseObj, job)
+	h := &Handler{
+		cfg:    Config{TargetNamespace: "dev-tools"},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+	}
+	leaseUpdates := func() int {
+		n := 0
+		for _, a := range kube.Actions() {
+			if a.GetResource().Resource == "leases" && a.GetVerb() == "update" {
+				n++
+			}
+		}
+		return n
+	}
+	releasedLines := func() int {
+		return strings.Count(logs.String(), `"msg":"released lease"`)
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	got, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if got.Spec.HolderIdentity != nil {
+		t.Errorf("holder = %v, want nil after the first tick", got.Spec.HolderIdentity)
+	}
+	if n := leaseUpdates(); n != 1 {
+		t.Errorf("lease updates after tick 1 = %d, want 1", n)
+	}
+	if n := releasedLines(); n != 1 {
+		t.Errorf("released-lease lines after tick 1 = %d, want 1", n)
+	}
+
+	// The Job stays listed for its TTL (jobTTLSeconds = 3600),
+	// so every tick re-walks it until the settle set stops the
+	// re-processing. The release must not happen twice and the
+	// line must not repeat.
+	h.reconcileJobsOnce(ctx)
+	h.reconcileJobsOnce(ctx)
+
+	if n := leaseUpdates(); n != 1 {
+		t.Errorf("lease updates after ticks 2-3 = %d, want still 1", n)
+	}
+	if n := releasedLines(); n != 1 {
+		t.Errorf("released-lease lines after ticks 2-3 = %d, want still 1", n)
+	}
+}
+
+// BOOP-438: a no-op release (the Lease is already free —
+// e.g. the holder was cleared before a receiver restart)
+// must log nothing. "released lease" means a holder was
+// actually cleared.
+func TestBOOP438_NoOpReleaseLogsNothing(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "Acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:  "acme",
+		Owner:     "alpha",
+		Name:      "boop",
+		PVCName:   "boop-acme-alpha-boop",
+		LeaseName: "boop-acme-alpha-boop-lock",
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	runID := "boop-alpha-boop-1-restarted"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             runID,
+		Owner:          "alpha",
+		Repo:           "boop",
+		PRNumber:       1,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: appID,
+		Status:         store.StatusRunning,
+		StartedAt:      now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "alpha", "boop", 1, "aaaaaaa", time.Hour)
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	// The Lease exists but is free — the exact state the
+	// reconciler sees on a re-processed terminal Job.
+	leaseObj := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-acme-alpha-boop-lock",
+			Namespace: "dev-tools",
+		},
+		Spec: coordinationv1.LeaseSpec{},
+	}
+
+	var logs bytes.Buffer
+	kube := fake.NewSimpleClientset(leaseObj, job)
+	h := &Handler{
+		cfg:    Config{TargetNamespace: "dev-tools"},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+	}
+
+	h.reconcileJobsOnce(ctx)
+	h.reconcileJobsOnce(ctx)
+
+	if strings.Contains(logs.String(), "released lease") {
+		t.Errorf("a no-op release must not log 'released lease'; logs:\n%s", logs.String())
+	}
+	got, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if got.Spec.HolderIdentity != nil {
+		t.Errorf("holder = %v, want nil (unchanged)", got.Spec.HolderIdentity)
+	}
+	for _, a := range kube.Actions() {
+		if a.GetResource().Resource == "leases" && a.GetVerb() == "update" {
+			t.Errorf("a no-op release must not update the Lease: %v", a)
+		}
+	}
+}
+
+// BOOP-438: the settle skip must not eat the BOOP-303
+// dispatch. A pending head that exists when the settled
+// Job's tick runs — here recorded after the Job settled,
+// the shape of a push that landed during a newer review's
+// in-flight window — is still consumed by that tick.
+func TestBOOP438_SettledJobStillDispatchesPendingHead(t *testing.T) {
+	h := coalesceHandler(t, succeededReviewJob("acme", "boop", 7, coalesceOldSHA))
+	ctx := context.Background()
+	seedCoalesceTenant(t, h)
+	run := store.Run{
+		ID:             store.BuildJobName("acme", "boop", 7, coalesceOldSHA),
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       7,
+		CommitSHA:      coalesceOldSHA,
+		BaseRef:        "main",
+		ReviewNumber:   1,
+		Reason:         "pull_request.opened",
+		InstallationID: 12345,
+		TenantID:       "acme",
+		Status:         store.StatusRunning,
+	}
+	if _, err := h.store.UpsertRun(ctx, run); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	// Tick 1: nothing pending and no Lease object in the fake —
+	// every concern closes and the Job settles.
+	h.reconcileJobsOnce(ctx)
+
+	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
+		t.Fatalf("tick 1 must not create a pending row")
+	}
+
+	// A pending head appears after the Job settled.
+	if err := h.store.UpsertPendingReview(ctx, store.PendingReview{
+		TenantID:       "acme",
+		Owner:          "acme",
+		Repo:           "boop",
+		PRNumber:       7,
+		HeadSHA:        coalesceNewSHA,
+		BaseRef:        "main",
+		InstallationID: 12345,
+	}); err != nil {
+		t.Fatalf("seed pending: %v", err)
+	}
+
+	// Tick 2: the settled Job's remaining concern — the
+	// pending-head dispatch — must still fire.
+	h.reconcileJobsOnce(ctx)
+
+	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	want := store.BuildJobName("acme", "boop", 7, coalesceNewSHA)
+	found := false
+	for _, j := range jobs.Items {
+		if j.Name == want {
+			found = true
+		}
+	}
+	if len(jobs.Items) != 2 || !found {
+		t.Errorf("jobs = %d (want the terminal Job + the follow-up %q)", len(jobs.Items), want)
 	}
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
 		t.Errorf("the dispatched head must clear the row")
