@@ -3854,7 +3854,11 @@ deps.log("dispatch", "picked experts", { names });
 // narrate stage's ctx copy states. An empty block returns the shared
 // ctx untouched: a run with no seeded prior findings renders the
 // expert prompt byte-identical to the pre-BOOP-68 shape.
-function ctxWithAdjudications(ctx: Ctx, state: State): Ctx {
+//
+// Exported for the contract tests that pin each dispatch surface
+// (single-pass, chunked, and both meta-review re-dispatch sites)
+// handing the block through.
+export function ctxWithAdjudications(ctx: Ctx, state: State): Ctx {
   const block = state.priorAdjudicationsBlock || "";
   if (!block) return ctx;
   return { ...ctx, priorAdjudicationsBlock: block };

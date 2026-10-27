@@ -1195,6 +1195,19 @@ test("readPriorFindingsFromMetaDir: verified non-issue rows ride nonIssues, neve
           kind: "non-issue",
         },
         {
+          // The kill filter exempts a verified non-issue from the
+          // no-anchor rule, so the writer stamps path-less rows too
+          // (BOOP-360): a check that verified a whole change set has
+          // no single file to anchor. The reader must keep it — only
+          // DEFECT rows need the file anchor the classifier reads.
+          id: "posted-kind-pathless",
+          expert: "api-surface",
+          severity: "info",
+          title: "import-layer acyclicity holds",
+          body: "the layer check ran clean over the whole change set",
+          kind: "non-issue",
+        },
+        {
           id: "prose-native-nonissues",
           expert: "api-surface",
           severity: "info",
@@ -1227,17 +1240,25 @@ test("readPriorFindingsFromMetaDir: verified non-issue rows ride nonIssues, neve
   // One defect row (the kind rows and the prose-native row stay out).
   assert.equal(seeded.findings.length, 1);
   assert.equal(seeded.findings[0].id, "coupling-1s-deadline");
-  // Two verified non-issues: the non_issues row and the posted row
-  // carrying the kind stamp. The prose-native row without the stamp
-  // and without a path is still skipped — re-derived each run by
-  // design, unchanged.
-  assert.equal(seeded.nonIssues.length, 2);
+  // Three verified non-issues: the non_issues row, the posted row
+  // carrying the kind stamp, and the PATH-LESS kind row the kill
+  // filter's no-anchor exemption lets the writer stamp. The
+  // prose-native row without the stamp and without a path is still
+  // skipped — re-derived each run by design, unchanged.
+  assert.equal(seeded.nonIssues.length, 3);
   assert.deepEqual(
     seeded.nonIssues.map((r) => r.id).sort(),
-    ["cmc-nonissue-fieldname-pairing", "posted-kind-row"],
+    [
+      "cmc-nonissue-fieldname-pairing",
+      "posted-kind-pathless",
+      "posted-kind-row",
+    ],
   );
   assert.equal(seeded.nonIssues[0].kind, "non-issue");
   assert.equal(seeded.nonIssues[0].headline, "field-name sync pin holds");
+  const pathless = seeded.nonIssues.find((r) => r.id === "posted-kind-pathless");
+  assert.ok(pathless, "the path-less kind row must reach the expert block");
+  assert.equal(pathless.path, "", "a path-less kind row carries no anchor");
 });
 
 test("buildPriorAdjudications joins the original verdict text with the classified status", async () => {

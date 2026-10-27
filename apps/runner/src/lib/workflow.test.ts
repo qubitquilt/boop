@@ -10,6 +10,7 @@ import {
   checklistUpdatesForStage,
   checklistStartUpdatesForStage,
   checkpointSubStage,
+  ctxWithAdjudications,
   priorFindingsSubStage,
   adversaryTrapsSubStage,
   DEFAULT_MAX_ATTEMPTS,
@@ -5304,6 +5305,23 @@ test("prior-adjudications sub-stage seeds from the local run index on a local fi
           line: 91,
         },
       ],
+      // BOOP-68: the composition must exercise the non-issue half too
+      // — the reader's nonIssues feed is what makes an entry surface
+      // as "already verified" in the block the experts receive. If the
+      // reader stopped populating nonIssues, the assertion below on
+      // the captured ctx fails instead of the suite staying green.
+      non_issues: [
+        {
+          id: "cmc-nonissue-fieldname-pairing",
+          expert: "cross-module-coupling",
+          severity: "info",
+          title: "field-name sync pin holds",
+          body: "the pairing is pinned on both sides; verified",
+          path: "src/pins.ts",
+          line: 12,
+          kind: "non-issue",
+        },
+      ],
       rejected: [],
     }),
   );
@@ -5386,11 +5404,18 @@ test("prior-adjudications sub-stage seeds from the local run index on a local fi
   assert.ok(summaryAtDispatch, "the seeded summary must precede dispatch");
   assert.equal(summaryAtDispatch.total, 1);
   const captured = dispatchCtx as { priorAdjudicationsBlock?: string };
+  const seededBlock = String(captured.priorAdjudicationsBlock || "");
   assert.match(
-    String(captured.priorAdjudicationsBlock || ""),
+    seededBlock,
     /coupling-1s-deadline/,
     "dispatch must hand the experts a ctx carrying the prior adjudications block",
   );
+  // The non-issue half renders with its already-verified marker, and
+  // it stays OUT of the defect triage the narrator reads: the
+  // summary's total counts defect rows only.
+  assert.match(seededBlock, /cmc-nonissue-fieldname-pairing · already verified/);
+  const triage = state.priorFindingsSummary as { total: number };
+  assert.equal(triage.total, 1, "non-issue rows must not enter the narrator's triage counts");
 });
 
 test("dispatch applies the tenant default skill set + custom skills", async () => {
@@ -5614,6 +5639,94 @@ test("prior-adjudications sub-stage still skips cleanly without a meta dir (prod
   assert.equal(summary.block, "");
 });
 
+test("the receiver-fed re-review branch hands the experts the adjudication block (BOOP-68)", async () => {
+  // The reviewNumber 2 shape: fetchPriorFindings answers from the
+  // receiver, classifyPriorFindings runs, and the block must reach
+  // the experts' ctx through the same storePriorAdjudications seam
+  // the local-seeding path uses. A regression here ships green while
+  // production re-reviews silently lose the block.
+  const deps = recordingDeps({
+    fetchImpl: async (url: string) => {
+      if (String(url).includes("prior-findings")) {
+        return {
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              findings: [
+                {
+                  id: "receiver-fed-1",
+                  path: "src/lib/thing.ts",
+                  line: 7,
+                  headline: "1s deadline is an implicit contract",
+                  rationale: "the deadline only holds while ceilings stay low",
+                  severity: "follow-up",
+                  lens: "cross-module-coupling",
+                },
+              ],
+            }),
+        };
+      }
+      // addressed-signal and every other read: the quiet fallback.
+      return { status: 404, text: async () => "" };
+    },
+  });
+  let expertCtx: Record<string, unknown> | null = null;
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async (
+      _names: readonly string[],
+      ctx: Record<string, unknown>,
+    ) => {
+      expertCtx = ctx;
+      return [];
+    },
+    gather: (findings: unknown[]) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    {
+      ...fakeCtx,
+      reviewNumber: 2,
+      dashboardUrl: "http://boop-receiver:8080",
+      dashboardToken: "secret",
+    },
+    deps,
+    overrides as never,
+    state as never,
+  );
+  assert.ok(expertCtx, "the experts must have been invoked");
+  const block = String(
+    (expertCtx as { priorAdjudicationsBlock?: string }).priorAdjudicationsBlock || "",
+  );
+  assert.match(block, /## Prior adjudications \(from earlier Boop reviews of this PR\)/);
+  assert.match(block, /receiver-fed-1/);
+  // The execFile stub answers every git read with an empty file, so
+  // the recorded line reads as beyond the file's length — the same
+  // stub→"fixed" coupling the local-seeding composition test pins.
+  assert.match(block, /· fixed ·/);
+});
+
+test("ctxWithAdjudications copies the ctx only when a block is present (BOOP-68)", () => {
+  // The wrapper every dispatch surface funnels through: a block on
+  // state yields a ctx copy carrying it; no block yields the shared
+  // ctx untouched (no copy, no field).
+  const ctx = { prOwner: "qubitquilt" } as never;
+  const withBlock = ctxWithAdjudications(ctx, {
+    priorAdjudicationsBlock: "- B1 · fixed · settled",
+  } as never);
+  assert.notEqual(withBlock, ctx);
+  assert.equal(
+    (withBlock as { priorAdjudicationsBlock?: string }).priorAdjudicationsBlock,
+    "- B1 · fixed · settled",
+  );
+  const without = ctxWithAdjudications(ctx, {} as never);
+  assert.equal(without, ctx, "no block must return the shared ctx untouched");
+});
+
 // The narrate-stage half of the BOOP-318 re-apply, driven through the
 // sub-workflow so the wiring itself is under test: if narrateSubStage
 // stopped calling reapplyAddressedSignal, this test would fail instead
@@ -5627,16 +5740,20 @@ test("the narrate stage re-applies the addressed signal to a finding merged afte
     env: { OPENROUTER_API_KEY: "test-key", BOOP_ADVERSARY_ENABLED: "0" },
   });
   let expertPass = 0;
+  let rePassCtx: Record<string, unknown> | null = null;
   const overrides = {
     classify: async () => ({ type: "feature", confidence: "high" }),
     pickExperts: () => ["stub-expert"],
     // Pass 1 dispatches nothing; pass 2 is the meta-review re-pass
     // and merges a follow-up finding from the suppressed lens.
-    runExperts: async (names: readonly string[]) => {
+    runExperts: async (names: readonly string[], ctx: Record<string, unknown>) => {
       expertPass += 1;
       if (expertPass === 1) {
         return { findings: [], lensTelemetry: names.map((lens) => ({ lens })), failed: [] };
       }
+      // BOOP-68: the re-pass exists to re-ask the experts, so it must
+      // hand them the same settled ground the first pass saw.
+      rePassCtx = ctx;
       return {
         findings: [
           {
@@ -5669,6 +5786,12 @@ test("the narrate stage re-applies the addressed signal to a finding merged afte
     addressedSignal: [
       { lens: "naming-clarity", addressed: 1, ignored: 4, suppressed: true },
     ],
+    // Hand-seeded the same way (BOOP-68): the re-pass ctx assertion
+    // below needs the block on state without seeding a ledger.
+    priorAdjudicationsBlock:
+      "## Prior adjudications (from earlier Boop reviews of this PR)\n" +
+      "\n" +
+      "- F2 · still open · seeded ground (src/x.ts:1)",
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
   const late = (state.findings as Array<{ id: string; severity: string }>).find(
@@ -5686,6 +5809,15 @@ test("the narrate stage re-applies the addressed signal to a finding merged afte
         l.stage === "narrate" && l.msg === "re-applied addressed signal after adversary",
     ),
     "the cap must come from the narrate stage's re-apply, not an earlier stage",
+  );
+  // BOOP-68: the meta-review re-dispatch must carry the prior
+  // adjudications block — a re-passed expert re-derives settled
+  // ground exactly like a first-pass one would.
+  assert.ok(rePassCtx, "the re-pass must have run");
+  assert.match(
+    String((rePassCtx as { priorAdjudicationsBlock?: string }).priorAdjudicationsBlock || ""),
+    /seeded ground/,
+    "the meta-review re-dispatch must hand the re-passed experts the block",
   );
 });
 
@@ -5897,12 +6029,16 @@ test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP
   };
   const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
   let expertCall = 0;
+  let refineCtx: Record<string, unknown> | null = null;
   const deps = recordingDeps({
     expertOverrides: {
-      "scenario-walk": async () => {
+      "scenario-walk": async (ctx: Record<string, unknown>) => {
         expertCall += 1;
         // Call 1 = the dispatch, call 2 = the refine re-pass.
         if (expertCall === 1) return { findings: [old1], telemetry: row };
+        // BOOP-68: the refine re-pass re-asks the affected expert, so
+        // its ctx must carry the same block the first pass saw.
+        refineCtx = ctx;
         return { findings: [freshGood, freshBad, reprise], telemetry: row };
       },
     },
@@ -5926,10 +6062,24 @@ test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP
       telemetry: [],
     }),
   };
-  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const state: Record<string, unknown> = {
+    openrouterApiKey: "fake",
+    // Hand-seeded (BOOP-68): the refine ctx assertion below needs the
+    // block on state without seeding a ledger.
+    priorAdjudicationsBlock:
+      "## Prior adjudications (from earlier Boop reviews of this PR)\n" +
+      "\n" +
+      "- F2 · still open · seeded ground (src/x.ts:1)",
+  };
   await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state as never);
 
   assert.equal(expertCall, 2, "the refine re-pass must actually re-run the affected expert");
+  assert.ok(refineCtx, "the refine re-pass must have run");
+  assert.match(
+    String((refineCtx as { priorAdjudicationsBlock?: string }).priorAdjudicationsBlock || ""),
+    /seeded ground/,
+    "the refine re-pass must hand the affected expert the prior adjudications block",
+  );
   const postedIds = (state.findings as Array<{ id: string }>).map((f) => f.id);
   assert.deepEqual(postedIds, ["fresh-good"], "only the gated fresh finding reaches the posted list");
   const rejected = state.rejectedFindings as Array<{ id: string; rejected_reason: string }>;
@@ -8424,15 +8574,24 @@ test("an oversized change set is reviewed in chunks (BOOP-300)", async () => {
     featureFlags: { chunking: true },
   };
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
-  const state: any = { selection: chunkSelection(paths) };
+  const state: any = {
+    selection: chunkSelection(paths),
+    // Hand-seeded (BOOP-68): every chunk's ctx must carry the block.
+    priorAdjudicationsBlock:
+      "## Prior adjudications (from earlier Boop reviews of this PR)\n" +
+      "\n" +
+      "- F2 · still open · seeded ground (src/x.ts:1)",
+  };
   const scopes: string[][] = [];
+  const chunkCtxs: Array<Record<string, unknown> | null> = [];
   await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
     ctx,
     deps as never,
     {
       pickExperts: () => ["correctness"],
-      runExperts: async (_names: string[], _c: unknown, _d: unknown, shared: any) => {
+      runExperts: async (_names: string[], c: unknown, _d: unknown, shared: any) => {
         scopes.push(shared.chunkPaths);
+        chunkCtxs.push(c as Record<string, unknown>);
         return { findings: [], lensTelemetry: [], failed: [] };
       },
     } as never,
@@ -8441,6 +8600,16 @@ test("an oversized change set is reviewed in chunks (BOOP-300)", async () => {
   assert.equal(scopes.length, 2, "the change set must be split into two chunks");
   assert.deepEqual(scopes[0], ["a.ts", "b.ts"]);
   assert.deepEqual(scopes[1], ["c.ts", "d.ts"]);
+  // BOOP-68: the chunked handoff wraps the ctx too — a chunked
+  // re-review must not silently lose the settled ground.
+  assert.equal(chunkCtxs.length, 2);
+  for (const c of chunkCtxs) {
+    assert.match(
+      String((c as { priorAdjudicationsBlock?: string }).priorAdjudicationsBlock || ""),
+      /seeded ground/,
+      "every chunk's ctx must carry the prior adjudications block",
+    );
+  }
   assert.equal(state.chunkCoverage.chunkCount, 2);
   assert.equal(state.chunkCoverage.chunksRun, 2);
   assert.equal(state.chunkCoverage.chunksFailed, 0);
