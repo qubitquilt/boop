@@ -928,7 +928,9 @@ Started in main.go, all env-tunable:
   `BACKUP_DIR` (`/backups`, separate PVC), keeping `BACKUP_KEEP` files.
 - **Job reconciler** (QUB-108): backfills `failure_class` on terminal
   Jobs, releases Leases, marks orphaned runs (`MarkOrphanedRuns`, 1h
-  grace matching the Job TTL).
+  grace matching the Job TTL). A terminal Job whose concerns are all
+  closed leaves the walk until its identity leaves the namespace; only
+  the BOOP-303 pending-head dispatch keeps firing for it.
 - **IngressRoute controller** (BOOP-22): see
   [Webhook routing](#webhook-routing-slug--legacy-boop-240).
 - **Installations poller**: refreshes the `installations` cache.

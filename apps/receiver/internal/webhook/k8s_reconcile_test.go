@@ -3,6 +3,7 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
@@ -653,12 +655,18 @@ func TestBOOP303_ReconcilerDefersPendingDispatchWhileAReviewIsInFlight(t *testin
 	// without the per-repo Lease the duplicate follow-up would really
 	// start.
 	runningSHA := "ccccccc666666666666666666666666666666666"
+	settling := succeededReviewJob("acme", "boop", 7, coalesceOldSHA)
 	h := coalesceHandler(t,
-		succeededReviewJob("acme", "boop", 7, coalesceOldSHA),
+		settling,
 		activeReviewJob("acme", "boop", 7, runningSHA),
 	)
 	seedCoalesceRun(t, h)
 	ctx := context.Background()
+	// A cleanly exited pod is what lets the terminal Job settle; the
+	// tick-2 assertion below is about the settled Job's own tick.
+	if _, err := h.kube.CoreV1().Pods("dev-tools").Create(ctx, completedPod(settling), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed completed pod: %v", err)
+	}
 
 	h.reconcileJobsOnce(ctx)
 
@@ -797,7 +805,7 @@ func TestBOOP438_SettledJobReleasesLeaseExactlyOnce(t *testing.T) {
 	}
 
 	var logs bytes.Buffer
-	kube := fake.NewSimpleClientset(leaseObj, job)
+	kube := fake.NewSimpleClientset(leaseObj, job, completedPod(job))
 	h := &Handler{
 		cfg:    Config{TargetNamespace: "dev-tools"},
 		store:  st,
@@ -912,7 +920,7 @@ func TestBOOP438_NoOpReleaseLogsNothing(t *testing.T) {
 	}
 
 	var logs bytes.Buffer
-	kube := fake.NewSimpleClientset(leaseObj, job)
+	kube := fake.NewSimpleClientset(leaseObj, job, completedPod(job))
 	h := &Handler{
 		cfg:    Config{TargetNamespace: "dev-tools"},
 		store:  st,
@@ -946,8 +954,12 @@ func TestBOOP438_NoOpReleaseLogsNothing(t *testing.T) {
 // the shape of a push that landed during a newer review's
 // in-flight window — is still consumed by that tick.
 func TestBOOP438_SettledJobStillDispatchesPendingHead(t *testing.T) {
-	h := coalesceHandler(t, succeededReviewJob("acme", "boop", 7, coalesceOldSHA))
+	settling := succeededReviewJob("acme", "boop", 7, coalesceOldSHA)
+	h := coalesceHandler(t, settling)
 	ctx := context.Background()
+	if _, err := h.kube.CoreV1().Pods("dev-tools").Create(ctx, completedPod(settling), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed completed pod: %v", err)
+	}
 	seedCoalesceTenant(t, h)
 	run := store.Run{
 		ID:             store.BuildJobName("acme", "boop", 7, coalesceOldSHA),
@@ -1007,5 +1019,426 @@ func TestBOOP438_SettledJobStillDispatchesPendingHead(t *testing.T) {
 	}
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
 		t.Errorf("the dispatched head must clear the row")
+	}
+}
+
+// completedPod is the pod a cleanly finished Job leaves behind. The
+// reconciler classifies failure_class from its container state, so a
+// settle-path test needs one or the concern stays open.
+func completedPod(job *batchv1.Job) *corev1.Pod {
+	return terminatedPod(job, "Completed", 0)
+}
+
+// terminatedPod builds the pod a Job leaves behind for the given exit
+// reason, labeled so classifyJobExit's job-name selector finds it.
+func terminatedPod(job *batchv1.Job, reason string, exitCode int32) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      job.Name + "-pod",
+			Namespace: job.Namespace,
+			Labels:    map[string]string{"job-name": job.Name},
+		},
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{
+						Reason:   reason,
+						ExitCode: exitCode,
+					},
+				},
+			}},
+		},
+	}
+}
+
+// classifyJobExit must distinguish a clean exit (class "", definitive)
+// from a pod that is not classifiable yet. Collapsing the two lets a
+// terminal Job settle with failure_class never populated.
+func TestClassifyJobExit_DefinitiveVsUnclassifiable(t *testing.T) {
+	const jobName = "boop-a-b-1-aaaaaaa"
+	job := newJob(jobName, "a", "b", 1, "aaaaaaa", time.Hour)
+
+	noStatus := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      jobName + "-no-status",
+			Namespace: "dev-tools",
+			Labels:    map[string]string{"job-name": jobName},
+		},
+	}
+	running := noStatus.DeepCopy()
+	running.Name = jobName + "-running"
+	running.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}
+	pulling := noStatus.DeepCopy()
+	pulling.Name = jobName + "-pulling"
+	pulling.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		State: corev1.ContainerState{
+			Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"},
+		},
+	}}
+
+	cases := []struct {
+		name      string
+		pod       *corev1.Pod
+		wantClass string
+		wantOK    bool
+	}{
+		{"no pod", nil, "", false},
+		{"pod without container status", noStatus, "", false},
+		{"running container", running, "", false},
+		{"clean exit", terminatedPod(job, "Completed", 0), "", true},
+		{"oom killed", terminatedPod(job, "OOMKilled", 137), "oom_killed", true},
+		{"image pull backoff", pulling, "image_pull", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			objs := make([]runtime.Object, 0, 1)
+			if c.pod != nil {
+				objs = append(objs, c.pod)
+			}
+			h := &Handler{
+				cfg:    Config{TargetNamespace: "dev-tools"},
+				kube:   fake.NewSimpleClientset(objs...),
+				logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+			}
+			class, ok, err := h.classifyJobExit(context.Background(), jobName)
+			if err != nil {
+				t.Fatalf("classify: %v", err)
+			}
+			if class != c.wantClass || ok != c.wantOK {
+				t.Errorf("classifyJobExit = (%q, %v), want (%q, %v)", class, ok, c.wantClass, c.wantOK)
+			}
+		})
+	}
+}
+
+// BOOP-438: a pod that is missing at classification time keeps the
+// failure-class concern open. The run-status concern still lands; the
+// Job settles only once a later tick can classify the exit.
+func TestBOOP438_UnclassifiableJobStaysUnsettledUntilThePodAppears(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	runID := "boop-a-b-1-aaaaaaa"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:        runID,
+		Owner:     "a",
+		Repo:      "b",
+		PRNumber:  1,
+		CommitSHA: "aaaaaaa",
+		BaseRef:   "main",
+		Status:    store.StatusRunning,
+		StartedAt: now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	job.UID = "uid-unclassifiable"
+	job.Status.Failed = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobFailed,
+		Status: corev1.ConditionTrue,
+		Reason: "BackoffLimitExceeded",
+	}}
+
+	h := newReconcileTestHandler(t, st, job)
+
+	h.reconcileJobsOnce(ctx)
+
+	if h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("a terminal Job with no pod must not settle")
+	}
+	got, err := st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != store.StatusFailed {
+		t.Errorf("status = %q, want failed (the run-status concern is not gated on classification)", got.Status)
+	}
+	if got.FailureClass != "" {
+		t.Errorf("failure_class = %q, want empty", got.FailureClass)
+	}
+
+	// The pod appears; the retry classifies the exit and settles.
+	if _, err := h.kube.CoreV1().Pods("dev-tools").Create(ctx, terminatedPod(job, "OOMKilled", 137), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed pod: %v", err)
+	}
+	h.reconcileJobsOnce(ctx)
+
+	got, err = st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.FailureClass != "oom_killed" {
+		t.Errorf("failure_class = %q, want oom_killed after the retry", got.FailureClass)
+	}
+	if !h.jobSettled(settledJobKey(job)) {
+		t.Errorf("the classified Job must settle")
+	}
+}
+
+// BOOP-438: checkJobSlot replaces a failed Job under the same
+// deterministic name, so the settled set must key on object identity.
+// A name-keyed entry would skip the replacement's terminal
+// reconciliation for its whole life.
+func TestBOOP438_SettledSetDistinguishesASameNameReplacement(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	runID := "boop-a-b-1-aaaaaaa"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:        runID,
+		Owner:     "a",
+		Repo:      "b",
+		PRNumber:  1,
+		CommitSHA: "aaaaaaa",
+		BaseRef:   "main",
+		Status:    store.StatusRunning,
+		StartedAt: now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	original := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	original.UID = "uid-original"
+	original.Status.Succeeded = 1
+	original.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	original.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	original.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	h := newReconcileTestHandler(t, st, original)
+	if _, err := h.kube.CoreV1().Pods("dev-tools").Create(ctx, completedPod(original), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed completed pod: %v", err)
+	}
+
+	h.reconcileJobsOnce(ctx)
+	if !h.jobSettled("uid-original") {
+		t.Fatalf("the original Job must settle")
+	}
+
+	// The replacement claims the same name after the original failed
+	// and was deleted.
+	if err := h.kube.BatchV1().Jobs("dev-tools").Delete(ctx, runID, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete original job: %v", err)
+	}
+	if err := h.kube.CoreV1().Pods("dev-tools").Delete(ctx, original.Name+"-pod", metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete original pod: %v", err)
+	}
+
+	replacement := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	replacement.UID = "uid-replacement"
+	replacement.Status.Failed = 1
+	replacement.Status.StartTime = ptrMeta(now.Add(-time.Minute))
+	replacement.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	replacement.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobFailed,
+		Status: corev1.ConditionTrue,
+		Reason: "BackoffLimitExceeded",
+	}}
+	if _, err := h.kube.BatchV1().Jobs("dev-tools").Create(ctx, replacement, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create replacement job: %v", err)
+	}
+	if _, err := h.kube.CoreV1().Pods("dev-tools").Create(ctx, terminatedPod(replacement, "OOMKilled", 137), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed replacement pod: %v", err)
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	got, err := st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.FailureClass != "oom_killed" {
+		t.Errorf("failure_class = %q, want oom_killed (the replacement Job must be walked)", got.FailureClass)
+	}
+	if h.jobSettled("uid-original") {
+		t.Errorf("the original identity's settled entry must be pruned")
+	}
+	if !h.jobSettled("uid-replacement") {
+		t.Errorf("the replacement must settle on its own identity")
+	}
+}
+
+// BOOP-438: a transient concern failure must keep the Job unsettled
+// and be retried on the next tick. This pins the negative direction of
+// the settle gate: the first release attempt fails, the second closes
+// the concern and settles.
+func TestBOOP438_TransientLeaseFailureKeepsTheJobUnsettledUntilRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "Acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:  "acme",
+		Owner:     "alpha",
+		Name:      "boop",
+		PVCName:   "boop-acme-alpha-boop",
+		LeaseName: "boop-acme-alpha-boop-lock",
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	runID := "boop-alpha-boop-1-aaaaaaa"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             runID,
+		Owner:          "alpha",
+		Repo:           "boop",
+		PRNumber:       1,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: appID,
+		Status:         store.StatusRunning,
+		StartedAt:      now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "alpha", "boop", 1, "aaaaaaa", time.Hour)
+	job.UID = "uid-transient-lease"
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	holder := runID
+	leaseObj := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-acme-alpha-boop-lock",
+			Namespace: "dev-tools",
+		},
+		Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder},
+	}
+
+	kube := fake.NewSimpleClientset(leaseObj, job, completedPod(job))
+	failures := 0
+	kube.PrependReactor("update", "leases", func(ktesting.Action) (bool, runtime.Object, error) {
+		if failures == 0 {
+			failures++
+			return true, nil, errors.New("transient lease update failure")
+		}
+		return false, nil, nil
+	})
+
+	h := &Handler{
+		cfg:    Config{TargetNamespace: "dev-tools"},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	if h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("a transient release failure must not settle the Job")
+	}
+	got, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != holder {
+		t.Errorf("holder = %v, want %s (the failed update must not clear it)", got.Spec.HolderIdentity, holder)
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	if !h.jobSettled(settledJobKey(job)) {
+		t.Errorf("the retry must settle the Job once the release lands")
+	}
+	got, err = kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if got.Spec.HolderIdentity != nil {
+		t.Errorf("holder = %v, want nil after the retry", got.Spec.HolderIdentity)
+	}
+}
+
+// BOOP-438: the prune drops identities the namespace no longer lists,
+// and a failed List must not wipe the settled set.
+func TestBOOP438_SettledSetPrunedWhenTheJobLeavesTheNamespace(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	runID := "boop-a-b-1-aaaaaaa"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:        runID,
+		Owner:     "a",
+		Repo:      "b",
+		PRNumber:  1,
+		CommitSHA: "aaaaaaa",
+		BaseRef:   "main",
+		Status:    store.StatusRunning,
+		StartedAt: now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	job.UID = "uid-prune"
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	kube := fake.NewSimpleClientset(job, completedPod(job))
+	h := &Handler{
+		cfg:    Config{TargetNamespace: "dev-tools"},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+
+	h.reconcileJobsOnce(ctx)
+	if !h.jobSettled("uid-prune") {
+		t.Fatalf("the Job must settle before the prune can be exercised")
+	}
+
+	// A failed List returns early; the set must survive it.
+	listFails := true
+	kube.PrependReactor("list", "jobs", func(ktesting.Action) (bool, runtime.Object, error) {
+		if listFails {
+			return true, nil, errors.New("api unavailable")
+		}
+		return false, nil, nil
+	})
+	h.reconcileJobsOnce(ctx)
+	if !h.jobSettled("uid-prune") {
+		t.Errorf("a failed List must not wipe the settled set")
+	}
+
+	// The K8s TTL reaps the Job; the next successful List prunes it.
+	listFails = false
+	if err := kube.BatchV1().Jobs("dev-tools").Delete(ctx, runID, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete job: %v", err)
+	}
+	h.reconcileJobsOnce(ctx)
+	if h.jobSettled("uid-prune") {
+		t.Errorf("the prune must drop an identity the namespace no longer lists")
 	}
 }

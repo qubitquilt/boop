@@ -374,16 +374,24 @@ type Handler struct {
 
 	// settledJobs is the BOOP-438 skip set: terminal Jobs whose
 	// reconciler concerns are all closed (failure class classified
-	// with nothing left to write, run status terminal, Lease released
-	// or definitively unreleasable) leave reconcileJobsOnce's walk.
-	// The settled Job's one remaining per-tick concern is the
-	// BOOP-303 pending-head dispatch, which keeps firing. In-memory
-	// by design: after a receiver restart each still-listed terminal
-	// Job is re-reconciled once, which is bounded, and entries are
-	// pruned when the Job leaves the namespace List (K8s TTL).
-	// Written only from the reconciler's single poller goroutine (and
-	// single-threaded tests), so there is no lock.
-	settledJobs map[string]struct{}
+	// with nothing left to write, run status terminal and its tracked
+	// PR completed, Lease released or definitively unreleasable)
+	// leave reconcileJobsOnce's walk. The settled Job's one remaining
+	// per-tick concern is the BOOP-303 pending-head dispatch, which
+	// keeps firing. Entries are keyed by Job identity, not name (see
+	// settledJobKey in k8s_reconcile.go): a failed Job's replacement
+	// reclaims the deterministic name. In-memory by design: after a
+	// receiver restart each still-listed terminal Job is
+	// re-reconciled once, which is bounded, and entries are pruned
+	// when the identity leaves the namespace List (K8s TTL).
+	//
+	// settledJobsMu guards every read and write. The poller is the
+	// only production writer today, but the sibling maps on this
+	// struct carry a lock because request goroutines share the
+	// handler; the lock keeps that invariant structural instead of a
+	// comment the next caller has to honor.
+	settledJobs   map[string]struct{}
+	settledJobsMu sync.Mutex
 
 	// limiter caps the inbound webhook rate at the process
 	// level. The exact limit (M4) is intentionally generous —
