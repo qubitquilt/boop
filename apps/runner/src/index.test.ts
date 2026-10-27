@@ -1011,12 +1011,15 @@ test("run: parse-failure exit uploads the expert-failure bundle (BOOP-433)", asy
 test("run: catch-path failure uploads the expert-failure bundle before the failed status (BOOP-433)", async () => {
   // A narrate-stage throw after the experts ran is the mid-flight
   // failure shape: the catch block runs postRunnerTelemetryIfAny,
-  // which must upload the bundle. F1 (re-review #3): the bundle must
-  // also SETTLE before the failure status posts — the ordering is
-  // asserted against the upload's resolved index response, not its
-  // request start.
+  // which must upload the bundle. F1 (re-review #3/#4): the bundle
+  // must also SETTLE before the failure status posts. The bundle's
+  // index response parks behind a deferred, so the test proves the
+  // ordering against settlement: while the upload is unsettled, the
+  // failure status must stay unposted.
   const record: Array<{ url: string; method: string; body?: string }> = [];
   const events: string[] = [];
+  let releaseBundleIndex: (() => void) | null = null;
+  const bundleIndexGate = new Promise<void>((resolve) => { releaseBundleIndex = resolve; });
   const octokit = fakeOctokit({
     updateComment: async (args: { body?: string }) => {
       if (/Review failed/.test(String(args?.body))) events.push("failed-status");
@@ -1025,13 +1028,48 @@ test("run: catch-path failure uploads the expert-failure bundle before the faile
   });
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    fetchImpl: artifactAwareFetch(record, events),
+    fetchImpl: artifactAwareFetch(record, events, { bundleIndex: bundleIndexGate }),
     expertOverrides: expertOverridesWithOneFailure(),
     runNarrator: async () => {
       throw new Error("narrate exploded after dispatch");
     },
   });
-  await assert.rejects(() => run(artifactEnv, overrides), /narrate exploded/);
+  const runPromise = run(artifactEnv, overrides).then(
+    () => null,
+    (e) => e,
+  );
+  try {
+    // Wait until the catch block has started the bundle's index
+    // request (the response is parked behind the gate).
+    const bundleIndexRequestSeen = () =>
+      record.some(
+        (c) =>
+          c.url.includes("/artifacts/index") && c.body && JSON.parse(c.body).kind === "expert_failure",
+      );
+    const parkedDeadline = Date.now() + 5000;
+    while (!bundleIndexRequestSeen() && Date.now() < parkedDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(bundleIndexRequestSeen(), "the catch path must start the bundle upload");
+    // Parked: the upload has not settled, so the run has not reached
+    // the failure status and the index resolution event has not fired.
+    await new Promise((r) => setTimeout(r, 250));
+    assert.ok(
+      !events.includes("failed-status"),
+      "the failure status must not post while the bundle upload is unsettled",
+    );
+    assert.ok(
+      !events.includes("index:expert_failure"),
+      "the bundle index resolution event must not fire while parked",
+    );
+    // Release the upload; the catch path settles it, then posts the
+    // failure status.
+    releaseBundleIndex?.();
+    const err = await runPromise;
+    assert.match(String(err), /narrate exploded/, "the run must rethrow the narrate failure");
+  } finally {
+    releaseBundleIndex?.();
+  }
   const presigns = await expertFailurePresigns(record);
   assert.equal(presigns.length, 1, "expected the bundle uploaded on the catch path");
   const failedBody = octokit.calls.updateComment.map((c) => c.body)
