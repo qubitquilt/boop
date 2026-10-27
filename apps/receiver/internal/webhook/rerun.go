@@ -38,6 +38,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -410,6 +411,21 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	if prior.Status != store.StatusSucceeded && prior.Status != store.StatusFailed {
 		return "", fmt.Errorf("webhook: rerun: prior status %q is not terminal", prior.Status)
 	}
+	// BOOP-294: a rerun is the same tenant's review of the same PR,
+	// so it must carry the same tenant BYOK key the original run used.
+	// Resolve it BEFORE the run-row write, mirroring submitJobCore: a
+	// stored key the KMS cannot decrypt refuses the rerun (the API
+	// answers 5xx; the operator retries) rather than silently
+	// downgrading the Job to the platform key. A legacy run with no
+	// tenant_id has no stored key.
+	var byokKey string
+	if prior.TenantID != "" {
+		var err error
+		byokKey, err = h.TenantOpenRouterKey(ctx, prior.TenantID)
+		if err != nil {
+			return "", fmt.Errorf("tenant BYOK key for rerun: %w", err)
+		}
+	}
 	sha7 := store.ShortSHA(prior.CommitSHA)
 	// EH-008: the count + insert has a TOCTOU race
 	// when two re-runs of the same prior race. We
@@ -435,6 +451,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 			ReviewNumber:   prior.ReviewNumber + 1,
 			Reason:         "rerun: " + reason,
 			InstallationID: prior.InstallationID,
+			TenantID:       prior.TenantID,
 			Status:         store.StatusPending,
 			StartedAt:      time.Now().UTC(),
 			ParentRunID:    prior.ID,
@@ -499,18 +516,6 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		triggeredBy = pr.TriggeredByUserID
 	}
 	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, prior.TenantID, prior.Owner, prior.Repo, triggeredBy)
-	// A stored BYOK key must reach the rerun Job too, and a key the
-	// KMS cannot decrypt must refuse the rerun rather than silently
-	// downgrade to the platform key (same contract as submitJobCore).
-	// A legacy run with no tenant_id has no stored key.
-	var byokKey string
-	if prior.TenantID != "" {
-		var byokErr error
-		byokKey, byokErr = h.TenantOpenRouterKey(ctx, prior.TenantID)
-		if byokErr != nil {
-			return newName, fmt.Errorf("tenant BYOK key for rerun: %w", byokErr)
-		}
-	}
 	job, err := buildJob(templateVars{
 		Owner:             prior.Owner,
 		Repo:              prior.Repo,
@@ -640,8 +645,33 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		job.Spec.Template.Spec.Containers[0].Env,
 		corev1.EnvVar{Name: "BOOP_PARENT_RUN_ID", Value: prior.ID},
 	)
-	if err := h.createJob(ctx, job); err != nil {
+	// Create through the API directly (not h.createJob) so the response
+	// carries the server-assigned UID: createTenantKeySecret builds the
+	// Secret's ownerReference from it. createTenantKeySecret must run
+	// after the Job exists, same as submitJobCore.
+	job, err = h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Create(ctx, job, metav1.CreateOptions{})
+	if err != nil {
 		return newName, fmt.Errorf("create rerun job: %w", err)
+	}
+	// BOOP-293: the tenant's key rides a per-Job Secret the Job mounts,
+	// not the env block. A failed Secret create deletes the Job and
+	// fails the rerun — a Job whose Secret never arrives would sit in
+	// ContainerCreating until activeDeadlineSeconds (same contract as
+	// submitJobCore's rollback).
+	if byokKey != "" {
+		if err := h.createTenantKeySecret(ctx, job, byokKey); err != nil {
+			h.logger.Error("create tenant key secret for rerun", "prior", prior.ID, "job", newName, "err", err)
+			// A fresh ctx for the rollback: the caller's context may
+			// already be past its budget, and a cleanup that inherits
+			// a dead ctx silently does nothing.
+			rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if delErr := h.deleteJob(rollbackCtx, newName); delErr != nil && !isNotFound(delErr) {
+				h.logger.Warn("rollback rerun job delete after tenant key secret failure",
+					"prior", prior.ID, "job", newName, "err", delErr)
+			}
+			return newName, fmt.Errorf("create tenant key secret for rerun: %w", err)
+		}
 	}
 	h.logger.Info("rerun job created", "prior", prior.ID, "new", newName, "reason", reason)
 	return newName, nil

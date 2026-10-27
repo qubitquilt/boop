@@ -468,7 +468,7 @@ carries:
   prompt-injected LLM reading `/proc/self/environ` cannot exfiltrate
   them.
 - **The tenant's own BYOK key (BOOP-293)** is no different. When
-  `tenant_secrets` holds an `openrouter` row the submit path writes a
+  `tenant_secrets` holds an `openrouter` row the submit and rerun paths write a
   per-Job Secret `<job-name>-byok` and the Job mounts it at
   `/secrets/tenant-openrouter-api-key`, `defaultMode 0400`;
   `BOOP_OPENROUTER_API_KEY_PATH` is repointed at that mount, so the

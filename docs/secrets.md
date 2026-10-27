@@ -388,7 +388,7 @@ fingerprints + stamps only — the bytes never leave the store on a read
 path. The tenant settings UI generates rotation suggestions locally and
 replaces via `PUT /api/tenants/{id}/secrets/openrouter`; every write
 audits `secret.update` (visible on the secrets screen and the audit
-log). At submit time `submitJob` decrypts the tenant key into a per-Job
+log). At submit or rerun time the receiver decrypts the tenant's current key into a per-Job
 Secret named `<job-name>-byok` (`createTenantKeySecret`), and the
 review Job mounts it as a 0400 file at
 `/secrets/tenant-openrouter-api-key`. The runner reaches it through
