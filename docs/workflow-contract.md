@@ -491,6 +491,12 @@ apart. Edit both in the same commit.
       "failureMode": "forward"
     },
     {
+      "id": "adversary-traps",
+      "precondition": "always",
+      "criterion": "No pre-condition. The generation pass is fail-open: a failed call, an unusable answer, or a disabled switch generates nothing.",
+      "failureMode": "forward"
+    },
+    {
       "id": "narrate",
       "precondition": "always",
       "criterion": "No pre-condition. A narrator-side failure synthesizes a partial-failure review.",

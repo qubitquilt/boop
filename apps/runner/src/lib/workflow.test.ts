@@ -11,6 +11,7 @@ import {
   checklistStartUpdatesForStage,
   checkpointSubStage,
   priorFindingsSubStage,
+  adversaryTrapsSubStage,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
@@ -27,7 +28,7 @@ import { pickModel } from "./agents_config.ts";
 import { parseNarratorTag } from "./summary_reconcile.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
 import { writeArtifact } from "../../scripts/artifact-writer.ts";
-import type { Ctx, Finding } from "../types.ts";
+import type { Ctx, Deps, Finding } from "../types.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -121,6 +122,9 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //     expert findings
   //   - adversary (BOOP-317): independent skeptical pass after
   //     meta-review; drops/downgrades with a recorded reason.
+  //   - adversary-traps (BOOP-380): the pass's additive half — generates
+  //     at most TRAPS_MAX_FINDINGS hidden-trap findings, deduped against
+  //     the kept findings and re-gated through the kill filter.
   //   - narrate (QUB-95): produce the cohesive summary +
   //     inline comments
   //   - ste-lint-mechanical: deterministic lint, records
@@ -164,6 +168,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "relevance-provenance",
       "meta-review",
       "adversary",
+      "adversary-traps",
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
@@ -4001,16 +4006,16 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   );
   // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
   // BOOP-299 + BOOP-301 + BOOP-306 + BOOP-307 + BOOP-317 + BOOP-305 +
-  // BOOP-319 + BOOP-358 + BOOP-363 + the Wave 4 memory wave (BOOP-324/325/326):
-  // the sub-workflow now has twenty-nine sub-stages (checkpoint,
-  // scope, select, repo-context, ci-artifact, rules, pr-narrative,
-  // walkthrough, code-graph, learnings, mined-rules, risk-areas,
-  // classify, dispatch, gather, obligations, static-analysis,
-  // kill-filter, prior-findings, relevance-provenance, meta-review,
-  // adversary, narrate, ste-lint-mechanical, ste-lint-polisher,
-  // reflection, mined-rules-miner, record-provenance,
-  // record-risk-areas). All
-  // twenty-nine are recorded in state.sub.sniff on a clean run —
+  // BOOP-319 + BOOP-358 + BOOP-363 + BOOP-380 + the Wave 4 memory wave
+  // (BOOP-324/325/326): the sub-workflow now has thirty sub-stages
+  // (checkpoint, scope, select, repo-context, ci-artifact, rules,
+  // pr-narrative, walkthrough, code-graph, learnings, mined-rules,
+  // risk-areas, classify, dispatch, gather, obligations,
+  // static-analysis, kill-filter, prior-findings, relevance-provenance,
+  // meta-review, adversary, adversary-traps, narrate,
+  // ste-lint-mechanical, ste-lint-polisher, reflection,
+  // mined-rules-miner, record-provenance, record-risk-areas). All
+  // thirty are recorded in state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
@@ -4037,6 +4042,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "relevance-provenance",
       "meta-review",
       "adversary",
+      "adversary-traps",
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
@@ -4825,6 +4831,12 @@ test("checklistUpdatesForStage: stage → row mapping table", () => {
       stageId: "adversary",
       state: { findings: [], rejectedFindings: [ {} ] },
       expected: { verify: { state: "done", detail: "0 findings kept, 1 rejected" } },
+    },
+    {
+      name: "adversary-traps refreshes the verify counts (it can add findings)",
+      stageId: "adversary-traps",
+      state: { findings: [ {} ], rejectedFindings: [] },
+      expected: { verify: { state: "done", detail: "1 finding kept, 0 rejected" } },
     },
     {
       name: "prior-findings on a first review",
@@ -7091,6 +7103,118 @@ test("the challenge and adversary passes cannot erase a verified non-issue (BOOP
     review.summary,
     /- The k6 run finished byte-identical to develop, so nothing is filed here\./,
   );
+});
+
+// --- the adversary trap pass (BOOP-380) ------------------------------------
+
+test("the trap sub-stage re-gates generated findings through the kill filter (BOOP-380)", async () => {
+  // The trap pass joins the pipeline AFTER the kill filter ran, so the
+  // sub-stage applies the same mechanical gate the meta-review re-pass
+  // uses (BOOP-69). A well-formed trap enters state.findings; a stub
+  // dies into the same rejected ledger with the kill_filter stage tag
+  // intact and a reason that records where the death happened.
+  const good: Finding = {
+    id: "TRAP-1",
+    expert: "adversary-trap",
+    severity: "follow-up",
+    title: "Hidden trap",
+    body: "The handler swallows the cancellation error and returns success.",
+    path: "src/a.ts",
+    line: 10,
+    adversaryGenerated: true,
+  };
+  const stub: Finding = {
+    id: "TRAP-2",
+    expert: "adversary-trap",
+    severity: "info",
+    title: "stub",
+    body: "too short",
+    path: "src/a.ts",
+    line: 11,
+    adversaryGenerated: true,
+  };
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "1" },
+  } as unknown as Deps;
+  const state: Record<string, unknown> = { findings: [], rejectedFindings: [] };
+  await adversaryTrapsSubStage(
+    { ...fakeCtx } as Ctx,
+    deps,
+    { adversaryTrapPass: async () => ({ traps: [good, stub], suppressed: 1, ran: true }) },
+    state as never,
+  );
+  assert.deepEqual(
+    (state.findings as Finding[]).map((f) => f.id),
+    ["TRAP-1"],
+  );
+  const rejected = state.rejectedFindings as Array<{
+    id: string;
+    rejected_reason?: string;
+    reject_stage?: string;
+  }>;
+  assert.deepEqual(
+    rejected.map((f) => [f.id, f.reject_stage]),
+    [["TRAP-2", "kill_filter.too_short"]],
+    "the re-gate keeps the kill_filter stage vocabulary",
+  );
+  assert.match(rejected[0]!.rejected_reason ?? "", /^adversary-trap re-gate: /);
+  assert.deepEqual(state.adversaryTrapSummary, {
+    ran: true,
+    generated: 1,
+    suppressed: 1,
+    rejected: 1,
+  });
+});
+
+test("a throwing trap pass is fail-open (BOOP-380)", async () => {
+  const kept: Finding = {
+    id: "B-1",
+    expert: "stub-expert",
+    severity: "blocking",
+    title: "keep me",
+    body: "The existing finding survives a failed generation pass.",
+    path: "src/a.ts",
+    line: 10,
+  };
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "1" },
+  } as unknown as Deps;
+  const state: Record<string, unknown> = { findings: [kept], rejectedFindings: [] };
+  await adversaryTrapsSubStage(
+    { ...fakeCtx } as Ctx,
+    deps,
+    { adversaryTrapPass: async () => { throw new Error("boom"); } },
+    state as never,
+  );
+  assert.equal((state.findings as Finding[]).length, 1, "the review completes unchanged");
+  assert.equal((state.rejectedFindings as unknown[]).length, 0);
+  assert.deepEqual(state.adversaryTrapSummary, {
+    ran: false,
+    generated: 0,
+    suppressed: 0,
+    rejected: 0,
+  });
+});
+
+test("the trap sub-stage shares the adversary switches (BOOP-380)", async () => {
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "0" },
+  } as unknown as Deps;
+  const state: Record<string, unknown> = { findings: [], rejectedFindings: [] };
+  await adversaryTrapsSubStage({ ...fakeCtx } as Ctx, deps, {}, state as never);
+  assert.deepEqual((state.findings as unknown[]).length, 0);
+  assert.deepEqual(state.adversaryTrapSummary, {
+    ran: false,
+    generated: 0,
+    suppressed: 0,
+    rejected: 0,
+  });
 });
 
 test("narrate folds snippet comments when scope resolution fails (BOOP-357)", async () => {

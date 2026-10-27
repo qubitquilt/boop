@@ -268,6 +268,8 @@ import {
   applyAdversary,
   defaultAdversaryPass,
 } from "./adversary.ts";
+import { runTrapsPass } from "./adversary_traps.ts";
+import type { AdversaryTrapResult } from "./adversary_traps.ts";
 import { withStreamSink } from "./streams.ts";
 import type {
   Ctx,
@@ -320,6 +322,7 @@ type SubStageId =
   | "relevance-provenance"
   | "meta-review"
   | "adversary"
+  | "adversary-traps"
   | "narrate"
   | "ste-lint-mechanical"
   | "static-analysis"
@@ -723,6 +726,20 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: adversarySubStage,
   },
   {
+    id: "adversary-traps",
+    statusStage: null,
+    description:
+      "BOOP-380: the adversary pass's additive half. One bounded LLM call looks for a hidden trap the first pass missed and may emit at most TRAPS_MAX_FINDINGS findings. Candidates are deduped against the kept findings without model calls (same path AND overlapping normalized snippet OR equal normalized title — the maintainer-settled rule) and re-enter the pipeline through the mechanical kill filter re-gate, so a trap meets the same gates every finding meets. Survivors carry their recorded source (the adversary-trap lens, an in-run stamp, and a body note). Fail-open: a failed, disabled, or empty pass changes nothing. Shares the adversary pass's switches (BOOP_ADVERSARY_ENABLED, BOOP_DECISION_ADVERSARY, BOOP_DECISIONS_ENABLED).",
+    input: "state.findings, ctx (range/repo), deps.env (adversary switches)",
+    output:
+      "state.findings (traps appended), state.rejectedFindings (re-gate deaths), state.adversaryTrapSummary",
+    idempotent: false,
+    retryable: true,
+    failureMode: "forward",
+    gate: adversaryTrapsGate,
+    run: adversaryTrapsSubStage,
+  },
+  {
     id: "narrate",
     statusStage: null,
     description:
@@ -905,6 +922,8 @@ function stageOutcome(stage: Stage, state: State, ctx: Ctx): string {
       return `${state.findings?.length ?? 0} findings after the challenge loop`;
     case "adversary":
       return `${state.findings?.length ?? 0} findings after the adversarial pass`;
+    case "adversary-traps":
+      return `${state.findings?.length ?? 0} findings after the trap pass`;
     case "checkpoint":
       // The checkpoint's own answer is the narrowing decision: the
       // review covers the whole diff, or only the delta.
@@ -1166,6 +1185,7 @@ export function checklistUpdatesForStage(
       return { verify: { state: "done", detail: findingCounts(state) } };
     case "meta-review":
     case "adversary":
+    case "adversary-traps":
       // These stages can drop findings after the kill filter ran;
       // refresh the counts, never regress the row.
       return { verify: { state: "done", detail: findingCounts(state) } };
@@ -4648,6 +4668,88 @@ export async function adversarySubStage(
     aiGenerated: result.aiGenerated,
     remaining: state.findings.length,
   });
+}
+
+async function adversaryTrapsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  // Optional pass: gates open and no-ops in run. A failed generation
+  // must never abort a review.
+  return { ok: true };
+}
+
+// BOOP-380: the adversary pass's additive half. The challenge pass above
+// can only keep, drop, or downgrade; this stage may ADD a finding — a
+// hidden trap the first pass missed. Fail-open by contract: the pass
+// returns nothing on any failure and this stage never throws. The
+// candidates re-enter the pipeline here, so the mechanical kill filter
+// re-gates them (the BOOP-69 re-gate shape) and their deaths join the
+// same rejected ledger with the same kill_filter stage tags; the reason
+// records where the death happened (BOOP-96).
+export async function adversaryTrapsSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const findings = state.findings || [];
+  const env = deps.env ?? {};
+  const record = (ran: boolean, generated: number, suppressed: number, rejected: number) => {
+    state.adversaryTrapSummary = { ran, generated, suppressed, rejected };
+  };
+  // A test override replaces the pass wholesale, mirroring the
+  // adversaryPass seam. Without one, the pass shares the adversary
+  // pass's switches.
+  if (!overrides.adversaryTrapPass && !adversaryEnabled(env)) {
+    deps.log("adversary-traps", "disabled; nothing generated", { findings: findings.length });
+    record(false, 0, 0, 0);
+    return;
+  }
+  let result: AdversaryTrapResult;
+  try {
+    result = overrides.adversaryTrapPass
+      ? await overrides.adversaryTrapPass(findings, ctx, deps)
+      : await runTrapsPass(findings, ctx, deps);
+  } catch (err) {
+    // Fail-open: the pass is an enhancement, never a gate.
+    deps.errlog("adversary-traps", "trap pass failed; nothing generated (fail-open)", {
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
+    record(false, 0, 0, 0);
+    return;
+  }
+  const rejectedIds = new Set(
+    (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
+  );
+  const candidates = (result.traps || []).filter(
+    (f) => f && f.id && !rejectedIds.has(f.id),
+  );
+  const gate = killFilter(candidates);
+  const fresh = gate.rejected.filter((f) => !rejectedIds.has(f?.id));
+  if (fresh.length > 0) {
+    state.rejectedFindings = [
+      ...(state.rejectedFindings || []),
+      ...fresh.map((f) => ({
+        ...f,
+        rejected_reason: `adversary-trap re-gate: ${f.rejected_reason || "rejected"}`,
+      })),
+    ];
+  }
+  if (gate.findings.length > 0) {
+    state.findings = [...findings, ...gate.findings];
+  }
+  record(result.ran, gate.findings.length, result.suppressed ?? 0, fresh.length);
+  deps.log(
+    "adversary-traps",
+    result.ran ? "trap pass applied" : "trap pass unavailable; nothing generated",
+    {
+      // Same counts the summary records, mirroring the adversary stage's
+      // log/summary contract: `rejected` is the ledger rows this stage
+      // actually added, not every candidate the gate killed.
+      generated: gate.findings.length,
+      suppressed: result.suppressed ?? 0,
+      rejected: fresh.length,
+      remaining: (state.findings || []).length,
+    },
+  );
 }
 
 async function narrateGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {

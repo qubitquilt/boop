@@ -73,14 +73,34 @@ export function isProvenanceVerdict(value: unknown): value is ProvenanceVerdict 
  * stripped, case-folded. A title that differs only in whitespace or
  * case is the same title.
  */
+/**
+ * normalizeProvenanceTitle is the title half of the provenance key's
+ * normalization: trimmed, case-folded, whitespace-collapsed. A title
+ * that differs only in whitespace or case is the same title.
+ *
+ * Exported so the trap dedupe (BOOP-380) reuses the one spelling
+ * instead of writing a second normalizer beside it.
+ */
+export function normalizeProvenanceTitle(title: string): string {
+	return (title || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * normalizeProvenancePath is the path half: trimmed, a leading "./"
+ * stripped, case-folded. Same reuse contract as the title normalizer.
+ */
+export function normalizeProvenancePath(path: string): string {
+	return (path || "").trim().replace(/^\.\//, "").toLowerCase();
+}
+
 export function provenanceKey(finding: {
 	expert?: string;
 	path?: string;
 	title?: string;
 }): string {
 	const lens = (finding.expert || "").trim().toLowerCase();
-	const path = (finding.path || "").trim().replace(/^\.\//, "").toLowerCase();
-	const title = (finding.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+	const path = normalizeProvenancePath(finding.path || "");
+	const title = normalizeProvenanceTitle(finding.title || "");
 	if (!path || !title) return "";
 	const h = createHash("sha256");
 	h.update(lens);

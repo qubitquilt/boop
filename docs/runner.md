@@ -33,8 +33,8 @@ checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
 risk-areas → classify → dispatch → gather → obligations →
 static-analysis → kill-filter → prior-findings →
-relevance-provenance → meta-review → adversary → narrate →
-ste-lint-mechanical → ste-lint-polisher → reflection →
+relevance-provenance → meta-review → adversary → adversary-traps →
+narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
 mined-rules-miner → record-provenance → record-risk-areas.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
@@ -192,7 +192,10 @@ Three pieces shape the multi-expert dispatch:
   only remove what the evidence proves wrong, protected
   subjects outrank a style objection, a pure style preference
   is not a finding, and the evidence questions are ordered
-  before the verdict questions.
+  before the verdict questions. BOOP-380 splits the pass's additive
+  half into its own sub-stage: the **trap pass**
+  (`apps/runner/src/lib/adversary_traps.ts`, below) can generate a
+  finding the first pass missed.
 
 - **Prior-findings deltas, local mode** — on a re-review the
   `prior-findings` stage classifies each prior finding as
@@ -813,6 +816,67 @@ once and spends nothing. It is behind the `obligations` feature flag;
 with the flag off the sub-stage logs one skip line and the pipeline
 is byte-identical to a pre-BOOP-319 run.
 
+### The adversary trap pass (BOOP-380)
+
+The `adversary-traps` sub-stage runs right after `adversary`, and it
+is the adversary pass's **additive** half: the challenge pass can only
+keep, drop, or downgrade a finding it is shown, while this pass may
+generate a finding the first pass missed — a hidden trap. The Decisions
+API returns choice, noul, and score only, so generation rides a plain
+LLM call (`apps/runner/src/lib/adversary_traps.ts`), not a decision.
+
+The pass is **bounded**: one model call with the run's tools available,
+at most `TRAPS_MAX_FINDINGS` (2) emitted traps, a parse backstop of 20
+against a runaway response, and the same 120 s per-call ceiling the
+obligations pass uses. The prompt receives the diff range, the repo
+directory, and the first-pass findings' titles and locations as wrapped
+untrusted context, and answers with a JSON `traps` array.
+
+Every reported trap is validated mechanically before it becomes a
+finding: a path, an integer line, a severity on the canonical ladder,
+and non-empty title and body. An unusable trap is dropped with a count
+in the log — never coerced into a shape the pipeline would have to
+un-make downstream.
+
+Survivors are **deduped** against the findings the pipeline kept (plus
+the traps accepted earlier in the same batch), with no model calls and
+no semantic comparison — the maintainer-settled rule (2026-10-27):
+
+> a trap is suppressed when an existing finding shares its path AND
+> (a normalized snippet line overlaps OR the normalized titles are
+> equal).
+
+The normalization reuses the existing identity machinery — line_anchor's
+snippet-line splitter and the relevance-provenance key's case /
+whitespace folding — with punctuation collapsed on top. One timing fact
+the snippet leg lives with: a kept finding's `snippet` is stamped by
+the narrator after this stage, so today the title leg is the one that
+usually fires; the snippet leg applies whenever both sides carry
+snippets. The rejected ledger is not in the dedupe pool — a rejected
+finding never posts, so nothing can double-post.
+
+A surviving trap re-enters the normal pipeline at this point: the
+sub-stage re-gates it through the same mechanical kill filter the
+meta-review re-pass uses (BOOP-69), so a trap with no path:line or an
+underweight body dies into `state.rejectedFindings` under the regular
+`kill_filter.*` stage tags with an `adversary-trap re-gate:` reason,
+and the narrator anchors and posts the survivors exactly like every
+other finding.
+
+Provenance is recorded three ways: the trap's lens is
+`adversary-trap` — its own id, so the dashboard's per-lens accounting
+stays honest (the obligations precedent) — the finding carries an
+in-run `adversaryGenerated` stamp, and its body ends with a source note
+that the findings POST persists as the row's rationale.
+
+The pass is **fail-open**: a disabled switch, a failed call, an
+unusable answer, and an empty report all leave the review byte-identical
+to a run without it, and `state.adversaryTrapSummary.ran` is `false` so
+a retrospective can tell "ran and surfaced nothing" from "never ran".
+It shares the adversary pass's switches: `BOOP_ADVERSARY_ENABLED=0`
+(or `false`), `BOOP_DECISION_ADVERSARY=0`, and the module-wide
+`BOOP_DECISIONS_ENABLED=0` each skip it and spend no call.
+
 ### The per-language rule layer (BOOP-305)
 
 The `rules` sub-stage reads the rule catalog from the runner-config
@@ -916,6 +980,7 @@ apps/runner/
 │       ├── evidence.ts             # BOOP-316 bounded deterministic evidence pack for the validator
 │       ├── validate.ts             # findings validator: mechanical + LLM challenge, per-finding verdicts
 │       ├── adversary.ts            # BOOP-317 independent skeptical pass (drop/downgrade, fail-open)
+│       ├── adversary_traps.ts      # BOOP-380 the pass's additive half: bounded hidden-trap generation, dedupe, fail-open
 │       ├── summary_reconcile.ts    # summary Findings-table reconciler
 │       ├── agents_config.ts        # per-stage model/temperature (agents.yaml + BOOP_AGENT_* + BOOP_MODELS_JSON)
 │       ├── persona_inline.ts       # persona rendering for the narrator prompt
@@ -1037,7 +1102,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_REACTION_COMMENT_ID`                                                                                                                | issue_comment trigger                            | The trigger comment's id. Attribution/telemetry only: the receiver's 👀 on the trigger comment is the only reaction, and the runner posts a status comment like every other run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_VALIDATE_ENABLED`                                                                                                                   | Job template                                     | `1` (default) to run the findings validator (challenge pass) before narration. `0` skips the validator LLM call; the meta-review collapses to the pre-loop single re-pass.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `BOOP_CHECKPOINT_ENABLED`                                                                                                                 | Job template                                     | `1` (default) to run the fail-closed re-review checkpoint gate. `0` or `false` forces a full review and leaves `ctx.checkpointAllowsNarrowing` false. The kill switch for a bad gate.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `BOOP_ADVERSARY_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to run the independent adversary pass after meta-review. `0` or `false` skips it and every finding stands. `BOOP_DECISION_ADVERSARY=0` and `BOOP_DECISIONS_ENABLED=0` also skip it. Fail-open either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `BOOP_ADVERSARY_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to run the independent adversary pass after meta-review. `0` or `false` skips it and every finding stands. `BOOP_DECISION_ADVERSARY=0` and `BOOP_DECISIONS_ENABLED=0` also skip it. Fail-open either way. The same switches gate the adversary trap pass (BOOP-380), which shares this one — there is no separate trap switch.                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_DECISIONS_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to use the OpenRouter Decisions API (Jev) for the narrow, closed questions in the pipeline; `0` disables the module. With `0` the classifier returns its `unknown` fallback and the validator fail-forwards to `confirmed` — a loud routing fallback, not a silent one. The backstops in `lib/decisions/backstops.ts` keep today's exact behaviour. See [Decisions API](#decisions-api-jev).                                                                                                                                                                                                                                                              |
 | `BOOP_DECISION_MODEL`                                                                                                                     | Job template                                     | Model id for the Decisions API. Default `typesafe/jev-1.13`; a response records the dated snapshot it actually served (`typesafe/jev-1.13-20260917`) on the `decisions:<name>` lens row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `BOOP_DECISION_MIN_CONFIDENCE`                                                                                                            | Job template                                     | Global threshold override (0–1) applied to every decision. Individual decisions default to their own value in `lib/decisions/policy.ts`. An answer below its threshold means "no usable signal" and the caller takes its fallback — for `noul`, the threshold is compared against the noul value itself (a noul answer carries no separate confidence field).                                                                                                                                                                                                                                                                                                           |
@@ -1113,8 +1178,8 @@ feature flag, skipped with one log line when the flag is off.
     pr-narrative → walkthrough → code-graph → learnings → mined-rules →
     risk-areas → classify → dispatch → gather → obligations →
     static-analysis → kill-filter → prior-findings →
-    relevance-provenance → meta-review → adversary → narrate →
-    ste-lint-mechanical → ste-lint-polisher → reflection →
+    relevance-provenance → meta-review → adversary → adversary-traps →
+    narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
     mined-rules-miner → record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
