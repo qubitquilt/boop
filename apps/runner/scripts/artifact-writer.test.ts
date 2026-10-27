@@ -1416,6 +1416,25 @@ test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to
   );
 });
 
+test("renderPrometheusSnapshot refuses to render without the finding totals (PR #729 F10)", () => {
+  // scripts/ sits outside tsc, so the totals parameter's requiredness
+  // has no compile-time guard here — the runtime throw is the only
+  // enforcement. Omitting the argument must fail loudly, never publish
+  // a valid-looking zero ledger; the cast is how the omission is
+  // expressed (the types are stripped, the arity is real).
+  assert.throws(
+    () =>
+      (renderPrometheusSnapshot as unknown as (...args: unknown[]) => string)(
+        fixtureMeta("/tmp/unused"),
+        makeArtifactRecorder(),
+        null,
+        [],
+      ),
+    TypeError,
+    "omitting the finding totals must throw, not render a zero ledger",
+  );
+});
+
 // --- BOOP-74: artifact diet ----------------------------------------------
 
 test("isSnippetScoped scopes review-irrelevant paths (BOOP-74)", () => {

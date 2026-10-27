@@ -88,12 +88,12 @@ export type FindingTotals = {
  * caller (a test) states its zero totals instead of an omitted argument
  * silently publishing zeros (PR #729 F10).
  */
-export const ZERO_FINDING_TOTALS: FindingTotals = {
+export const ZERO_FINDING_TOTALS: Readonly<FindingTotals> = Object.freeze({
   posted: 0,
   nonIssue: 0,
   rejected: 0,
   emitted: 0,
-};
+});
 
 export type ArtifactMeta = {
   // Inputs
@@ -794,7 +794,7 @@ export async function buildStreamsManifest(
 function buildManifest(
   meta: ArtifactMeta,
   recorder: ArtifactRecorder,
-  findingTotals: FindingTotals,
+  findingTotals: Readonly<FindingTotals>,
 ): unknown {
   return {
     run: {
@@ -1087,9 +1087,9 @@ export function renderPrometheusSnapshot(
   // arrive derived from the arrays writeArtifact writes, never from
   // meta. There is no default: a caller that cannot say what its
   // ledger held must not publish a valid-looking zero row. Direct
-  // render callers (tests) pass the exported ZERO_FINDING_TOTALS to
-  // make the empty ledger explicit.
-  findingTotals: FindingTotals,
+  // render callers (tests) pass the exported, frozen
+  // ZERO_FINDING_TOTALS to make the empty ledger explicit.
+  findingTotals: Readonly<FindingTotals>,
 ): string {
   const lines: string[] = [];
   let collapsedTotal = 0;
