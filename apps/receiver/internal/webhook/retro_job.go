@@ -283,5 +283,8 @@ func (h *Handler) submitRetrospectiveJob(ctx context.Context, v templateVars, c 
 	if err != nil {
 		return err
 	}
-	return h.createJob(ctx, job)
+	// The response is discarded: a retro Job carries no tenant key
+	// Secret, so nothing needs the server-assigned UID.
+	_, err = h.createJob(ctx, job)
+	return err
 }
