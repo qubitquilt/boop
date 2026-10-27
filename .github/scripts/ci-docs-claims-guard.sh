@@ -2,12 +2,37 @@
 # BOOP-432 / #727: verify machine-checkable claims in docs match code.
 #
 # Three claim types are checked:
-#   1. Route paths  — quoted as `/api/…` in docs, verified against the
-#                     receiver's mux registrations in main.go.
-#   2. Env var names — quoted as `$BOOP_…` or `BOOP_…` in docs (uppercase),
-#                      verified against getenv/getenvf calls in receiver Go.
-#   3. Artifact field names — quoted as `"field"` inside `apps/api/openapi.yaml`,
-#                             verified against the same file's components.
+#   1. Route paths — a docs line pairing a verb (GET, POST, …) with a path in
+#      a receiver namespace (/api/, /auth/, /webhook/, /health, /metrics) is
+#      a claim about a receiver route, verified against the receiver's route
+#      registrations: the `mux.HandleFunc("VERB /path", …)` literals plus the
+#      `XxxPath = "/path"` constants those calls reference.  Table cells and
+#      brace-shorthand count: `GET/POST | /api/x`, `{pause,resume}`, and
+#      `[/series]` optional brackets are all read as claims.  A claim
+#      matches a registered route when the segment structures agree and a
+#      `<param>`/`{param}` segment matches any single segment, so docs
+#      naming a concrete instance of a parameterized route (…/secrets/
+#      openrouter for …/secrets/{kind}) verify.  The verb is the claim
+#      anchor, not part of the comparison.  GitHub REST URLs (/orgs, /repos,
+#      /user) are not receiver claims and are excluded by the namespace
+#      anchor; the receiver's web proxy rewrite (/dashboard) has no mux
+#      registration and is likewise out of scope.  Historical docs (plans/,
+#      adrs/, design/) do not make claims.
+#   2. Env var names — a docs mention of `BOOP_*` (uppercase) outside
+#      plans/, adrs/, design/ claims that the codebase consumes that var.
+#      Verified against any occurrence of the name in receiver/CLI Go,
+#      runner TypeScript, or the web apps, plus the runner's flag-key
+#      registry (flags.ts holds the bare keys).  Prefix-shaped mentions
+#      (BOOP_AGENT_*) are not names.  Vars documented as gone (the retired
+#      OIDC keys, the removed no-status-comment flag) and the ExternalSecret
+#      key that k8s injects under a different name (BOOP_RUSTFS_PUBLIC_
+#      ENDPOINT → RUSTFS_PUBLIC_ENDPOINT) are excluded — see the lists.
+#   3. Artifact field names — `docs/artifacts.md` is the designated registry
+#      for claims about openapi schema fields: a quoted `"field"` there
+#      claims the field exists in components/schemas.  The file is absent
+#      today, so this scan skips until such a registry exists; a quoted word
+#      anywhere else in docs is prose, not a claim (the finding-bundle
+#      example in runner.md is a runner-internal shape, not an openapi one).
 #
 # A claim that is absent from docs is skipped (nothing to check).
 # A claim present in docs that has no code match fails the PR.
@@ -20,12 +45,14 @@
 #   1  a violation was found (the claim name is on stdout)
 #   2  a scan could not run, so the tree is not vouched for
 #
-# The runner image ships: grep, sed, awk, cut, sort, uniq, tr, find (no find).
-# No make, no python.  The scans use only the tools that are there.
-set -euo pipefail
+# The runner image ships: grep, sed, awk, cut, sort, uniq, tr (no make, no
+# python).  The scans use only the tools that are there, and each grep's
+# status is captured on its own, so fail-closed does not lean on an
+# inherited pipefail.
 
-# repo_root defaults to the script's parent directory's parent.
-REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# repo_root defaults to the repository root, two levels above this script
+# (.github/scripts/..).  The contract test pins this no-argument default.
+REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -39,18 +66,104 @@ file_is_readable() {
   [ -f "$1" ] && [ -r "$1" ]
 }
 
-# Emit a GitHub annotation for a claim mismatch.
+# Emit a GitHub annotation for an unmatched claim.
 annotate() {
   local file="$1"
   local line="$2"
   local claim="$3"
-  echo "::error file=${file},line=${line}::undocumented claim: ${claim}"
+  echo "::error file=${file},line=${line}::docs claim \"${claim}\" but the code does not have it"
 }
 
-# Normalise a route pattern for comparison with documented paths.
-# Replaces Go mux parameter tokens with the same placeholder.
+# Normalize a route path for comparison: strip a query string, then turn
+# {param} and <param> placeholders into <P>.
 normalise_route() {
-  sed 's/{[^}]*}/<id>/g'
+  sed -E 's/\?.*$//; s/\{[^/}]*\}/<P>/g; s/<[^\/>]*>/<P>/g'
+}
+
+# Strip an unbalanced bracket fragment: `/api/x[/series` (a bracket whose
+# close was swallowed by a table cell) claims only `/api/x`.
+strip_unbalanced_bracket() {
+  local p
+  while IFS= read -r p; do
+    case "${p}" in
+      *']'*) printf '%s\n' "${p}" ;;
+      *'['*) printf '%s\n' "${p%%\[*}" ;;
+      *) printf '%s\n' "${p}" ;;
+    esac
+  done
+}
+
+# Emit the variants of a route path that uses optional-bracket notation:
+# X[/Y] claims both X and X/Y; X[-Y] claims both X and X-Y (a suffix, not a
+# segment).
+route_variants() {
+  local p base inner
+  while IFS= read -r p; do
+    case "${p}" in
+      *'['*']'*)
+        base="${p%%\[*}"
+        inner="${p#*\[}"
+        inner="${inner%\]*}"
+        printf '%s\n' "${base}"
+        case "${inner}" in
+          /*) printf '%s/%s\n' "${base}" "${inner#\/}" ;;
+          *)  printf '%s%s\n'   "${base}" "${inner}" ;;
+        esac
+        ;;
+      *) printf '%s\n' "${p}" ;;
+    esac
+  done
+}
+
+# A route claim pairs a verb with a receiver-namespace path.  The separator
+# between them may be table syntax: `GET/POST | \`/api/x\``.
+ROUTE_VERB='(GET|POST|PUT|PATCH|DELETE|OPTIONS)'
+ROUTE_NS='/(api|auth|webhook)/[^[:space:]`"()]*|/(health|metrics)[^[:space:]`"()]*'
+ROUTE_PAIR="${ROUTE_VERB}[[:space:]|/\`]*${ROUTE_NS}"
+
+# match_path CLAIMED REGISTERED — succeed when the two normalized paths have
+# the same segment count and every segment pair is equal, with <P> on either
+# side matching any single segment.
+match_path() {
+  local claimed="$1" registered="$2"
+  local -a ca ra
+  local oldIFS="${IFS}"
+  IFS='/'
+  read -ra ca <<< "${claimed#/}"
+  read -ra ra <<< "${registered#/}"
+  IFS="${oldIFS}"
+  [ "${#ca[@]}" -eq "${#ra[@]}" ] || return 1
+  local i
+  for i in "${!ca[@]}"; do
+    [ "${ca[i]}" = "${ra[i]}" ] && continue
+    [ "${ca[i]}" = '<P>' ] || [ "${ra[i]}" = '<P>' ] || return 1
+  done
+  return 0
+}
+
+# claim_matches_route CLAIMED REGISTERED — exact/placeholder shape, or a
+# prefix-family claim (`/auth/*`, `/api/internal/`) matching any registered
+# route under that prefix.
+claim_matches_route() {
+  local claimed="$1" registered="$2"
+  case "${claimed}" in
+    *'/*')
+      local prefix="${claimed%/\*}/"
+      [ "${#prefix}" -gt 1 ] || return 1
+      case "${registered}" in
+        "${prefix}"*) return 0 ;;
+      esac
+      return 1
+      ;;
+    */)
+      [ "${#claimed}" -gt 1 ] || return 1
+      case "${registered}" in
+        "${claimed}"*) return 0 ;;
+      esac
+      return 1
+      ;;
+  esac
+  match_path "${claimed}" "${registered}"
 }
 
 # ---------------------------------------------------------------------------
@@ -58,242 +171,325 @@ normalise_route() {
 # ---------------------------------------------------------------------------
 
 scan_routes() {
-  local docs_dir="${REPO_ROOT}/docs"
-  local main_go="${REPO_ROOT}/apps/receiver/cmd/receiver/main.go"
-  local hits status
+  local root="${1:-${REPO_ROOT}}"
+  local docs_dir="${root}/docs"
+  local receiver_dir="${root}/apps/receiver"
+  local records status
 
   if ! dir_is_readable "${docs_dir}"; then
     echo "route scan failed (docs dir is not readable)" >&2
     return 2
   fi
 
-  # Collect documented route paths (lines containing /api/ or /auth/).
-  # Pattern: captures the path segment only (second capture group).
-  local doc_routes
-  doc_routes="$(grep -rnoE '(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+(/[^[:space:](,`"]+)' "${docs_dir}" \
-    | while IFS=: read -r file line match; do
-        # extract just the path portion from "VERB /path"
-        path="${match#* }"
-        # strip trailing punctuation the regex may have captured
-        printf '%s\n' "${path}" | sed 's/[,)`:]*$//'
-      done \
-    | sort -u)" || status=$?
+  # Collect claim lines with file:line in one pass, so each annotation names
+  # the actual claim site.  Historical docs do not make claims.
+  records="$(grep -rnI --include='*.md' -E "${ROUTE_PAIR}" "${docs_dir}" 2>/dev/null \
+    | grep -vE '/(plans|adrs|design)/')" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "route scan failed (grep exit ${status})" >&2
     return 2
   fi
 
-  if [ -z "${doc_routes}" ]; then
-    # No routes documented — nothing to check.
+  # Claim index: one line per claimed route variant,
+  # `<normalized-path>\t<file>\t<line>\t<raw-path>`, first site wins.
+  local index
+  index="$(printf '%s\n' "${records}" \
+    | while IFS= read -r rec; do
+        local file line content paths p norm
+        file="${rec%%:*}"
+        rec="${rec#*:}"
+        line="${rec%%:*}"
+        content="${rec#*:}"
+        paths="$(printf '%s\n' "${content}" | grep -oE "${ROUTE_NS}" 2>/dev/null)" || true
+        [ -n "${paths}" ] || continue
+        while IFS= read -r p; do
+          p="${p%%\?*}"
+          p="$(printf '%s\n' "${p}" | sed -E 's/[.,;:)]+$//')"
+          norm="$(printf '%s\n' "${p}" \
+            | strip_unbalanced_bracket | route_variants | normalise_route)"
+          printf '%s\n' "${norm}" | while IFS= read -r v; do
+            [ -n "${v}" ] && printf '%s\t%s\t%s\t%s\n' "${v}" "${file}" "${line}" "${p}"
+          done
+        done <<< "${paths}"
+      done \
+    | awk -F'\t' '!seen[$1]++')" || status=$?
+  if [ "${status:-0}" -gt 1 ]; then
+    echo "route scan failed (sed exit ${status})" >&2
+    return 2
+  fi
+
+  # Nothing claimed → nothing to check.
+  local claimed_paths
+  claimed_paths="$(printf '%s\n' "${index}" | cut -f1)"
+  if [ -z "${claimed_paths}" ]; then
     return 0
   fi
 
-  # Routes are documented; main.go must exist to verify them.
-  if ! file_is_readable "${main_go}"; then
-    echo "route scan failed (main.go is not readable)" >&2
+  if ! dir_is_readable "${receiver_dir}"; then
+    echo "route scan failed (receiver dir is not readable)" >&2
     return 2
   fi
 
-  # Collect registered routes from main.go's mux.HandleFunc calls.
-  # We extract the pattern string from: mux.HandleFunc("METHOD /path", ...)
-  local registered
-  registered="$(grep -oE 'mux\.HandleFunc\s*\(\s*"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+(/[^"]+)"' "${main_go}" \
-    | sed -E 's/.*"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+([^"]+)".*/\2/' \
-    | sort -u)" || status=$?
+  # Registered routes: the HandleFunc literals anywhere in the receiver, plus
+  # the `XxxPath = "/…"` constants those calls reference.  Each grep's status
+  # is captured on its own, so a broken grep reads as a broken scan, never as
+  # an empty registry.
+  local literals consts
+  literals="$(grep -rhoE '"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+/[^"]+"' "${receiver_dir}" --include='*.go' 2>/dev/null)" || status=$?
+  if [ "${status:-0}" -gt 1 ]; then
+    echo "route scan failed (grep exit ${status})" >&2
+    return 2
+  fi
+  consts="$(grep -rhoE '[A-Za-z]*Path[[:space:]]*=[[:space:]]*"/[^"]+"' "${receiver_dir}" --include='*.go' 2>/dev/null)" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "route scan failed (grep exit ${status})" >&2
     return 2
   fi
 
-  # Normalise both for comparison.
-  local norm_doc norm_reg
-  norm_doc="$(printf '%s\n' "${doc_routes}" | normalise_route | sort -u)"
-  norm_reg="$(printf '%s\n' "${registered}" | normalise_route | sort -u)"
+  local registered
+  registered="$(printf '%s\n%s\n' "${literals}" "${consts}" \
+    | sed -E 's/^"[^[:space:]]+[[:space:]]+//' \
+    | grep -oE '/[^"]+' \
+    | strip_unbalanced_bracket | route_variants | normalise_route | sort -u)" || status=$?
+  if [ "${status:-0}" -gt 1 ]; then
+    echo "route scan failed (sed exit ${status})" >&2
+    return 2
+  fi
 
-  # Each documented path must appear in the registered set.
-  local ok=0
+  local ok=0 route matched reg site
   while IFS= read -r route; do
     [ -z "${route}" ] && continue
-    # normalised form
-    norm_route="$(printf '%s\n' "${route}" | normalise_route)"
-    if ! printf '%s\n' "${norm_reg}" | grep -qxF "${norm_route}"; then
-      # Find the original (unnormalised) line in the docs for the annotation.
-      local src
-      src="$(grep -rnE '(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+'"${route}"'' "${docs_dir}" \
-        | head -1)" || true
-      if [ -n "${src}" ]; then
-        file="${src%%:*}"
-        linenum="${src#*:}"
-        linenum="${linenum%%:*}"
-      else
-        file="docs"
-        linenum=1
+    matched=0
+    while IFS= read -r reg; do
+      [ -z "${reg}" ] && continue
+      if claim_matches_route "${route}" "${reg}"; then
+        matched=1
+        break
       fi
-      annotate "${file}" "${linenum}" "${route}"
+    done <<< "${registered}"
+    if [ "${matched}" -eq 0 ]; then
+      site="$(printf '%s\n' "${index}" | awk -F'\t' -v r="${route}" '$1 == r {print $2 "\t" $3; exit}')"
+      if [ -n "${site}" ]; then
+        annotate "${site%%$'\t'*}" "${site##*$'\t'}" "${route}"
+      else
+        annotate "docs" "1" "${route}"
+      fi
       ok=1
     fi
-  done <<< "${doc_routes}"
+  done <<< "${claimed_paths}"
 
   return "${ok}"
 }
 
 # ---------------------------------------------------------------------------
-# Scan 2: Env var names in docs vs receiver Go source
+# Scan 2: Env var names in docs vs code that consumes them
 # ---------------------------------------------------------------------------
 
+# Vars documented as gone: the docs name them as context, the code must not
+# read them.  docs/webhook-contract.md and docs/secrets.md say so.
+RETIRED_VARS='
+BOOP_ADMIN_OIDC_ISSUER
+BOOP_ADMIN_OIDC_CLIENT_ID
+BOOP_ADMIN_OIDC_CLIENT_SECRET
+BOOP_ADMIN_OIDC_REDIRECT_URL
+BOOP_NO_STATUS_COMMENT
+'
+
+# k8s injects this ExternalSecret key into the container under the unprefixed
+# name RUSTFS_PUBLIC_ENDPOINT (apps/k8s/base/deployment.yaml), so the BOOP_
+# form is a secret-store key, not a code-read env var.
+REINJECT_VARS='
+BOOP_RUSTFS_PUBLIC_ENDPOINT
+'
+
 scan_env_vars() {
-  local docs_dir="${REPO_ROOT}/docs"
-  local receiver_dir="${REPO_ROOT}/apps/receiver"
-  local hits status
+  local root="${1:-${REPO_ROOT}}"
+  local docs_dir="${root}/docs"
+  local flags_ts="${root}/apps/runner/src/lib/flags.ts"
+  local records status
 
   if ! dir_is_readable "${docs_dir}"; then
     echo "env-var scan failed (docs dir is not readable)" >&2
     return 2
   fi
 
-  # Documented BOOP_ env vars: $BOOP_... or just BOOP_... (uppercase, start BOOP_).
-  # We look for the bare name (without $) to match the getenv calls.
-  local doc_vars
-  doc_vars="$(grep -rhoE '\$BOOP_[A-Z_][A-Z0-9_]*|BOOP_[A-Z_][A-Z0-9_]*' "${docs_dir}" \
-    | sed 's/^\$//' \
-    | sort -u)" || status=$?
+  # Collect BOOP_ mentions with file:line in one pass.  Historical docs do
+  # not make claims.
+  records="$(grep -rnI --include='*.md' -oE '\$?BOOP_[A-Z][A-Z0-9_]*' "${docs_dir}" 2>/dev/null)" || status=$?
+  if [ "${status:-0}" -gt 1 ]; then
+    echo "env-var scan failed (grep exit ${status})" >&2
+    return 2
+  fi
+  records="$(printf '%s\n' "${records}" | grep -vE '/(plans|adrs|design)/')" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "env-var scan failed (grep exit ${status})" >&2
     return 2
   fi
 
-  # Nothing documented → nothing to check.
-  if [ -z "${doc_vars}" ]; then
+  # Claim index: `<var>\t<file>\t<line>`, first site wins.  Strip $, drop
+  # prefix-shaped mentions (BOOP_AGENT_*), which are not names.
+  local index claimed_vars
+  index="$(printf '%s\n' "${records}" \
+    | awk -F: '{ var = $NF; sub(/^\$/, "", var); if (var !~ /_$/ && var != "BOOP_") print var "\t" $1 "\t" $2 }' \
+    | awk -F'\t' '!seen[$1]++')" || status=$?
+  if [ "${status:-0}" -gt 1 ]; then
+    echo "env-var scan failed (awk exit ${status})" >&2
+    return 2
+  fi
+  claimed_vars="$(printf '%s\n' "${index}" | cut -f1)"
+
+  # Nothing claimed → nothing to check.
+  if [ -z "${claimed_vars}" ]; then
     return 0
   fi
 
-  # doc vars exist: receiver dir must be present to verify them.
-  if ! dir_is_readable "${receiver_dir}"; then
+  # Code-registered vars: the name appearing anywhere in shipped source
+  # (receiver/CLI Go, runner TypeScript, web apps), plus the runner's
+  # flag-key registry.  Claims exist, so the primary code tree must be
+  # present to verify them; optional trees are searched only when they
+  # exist.  One grep over all trees so its status is capturable.
+  if ! dir_is_readable "${root}/apps/receiver"; then
     echo "env-var scan failed (receiver dir is not readable)" >&2
     return 2
   fi
-
-  # Code-registered vars: the set of names passed to getenv/getenvf/os.Getenv
-  # in the receiver.  We exclude the retired OIDC keys that are deliberately
-  # not read (they are documented as gone but still appear in docs as context).
+  local search_dirs="" d
+  for d in "${root}/apps/receiver" "${root}/apps/cli" "${root}/apps/runner/src" \
+           "${root}/apps/web-admin" "${root}/apps/web-tenant" "${root}/apps/web-site"; do
+    [ -d "${d}" ] && search_dirs="${search_dirs} ${d}"
+  done
   local code_vars
-  code_vars="$(grep -rhoE 'getenv\s*\(\s*"BOOP_[A-Z_][A-Z0-9_]*"' "${receiver_dir}" \
-    | sed -E 's/.*"BOOP_([A-Z_][A-Z0-9_]*)".*/BOOP_\1/' \
-    | sort -u)" || status=$?
+  code_vars="$(grep -rhoE 'BOOP_[A-Z][A-Z0-9_]*' ${search_dirs} \
+    --include='*.go' --include='*.ts' --include='*.mjs' --include='*.mts' \
+    --exclude-dir=node_modules 2>/dev/null | sort -u)" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "env-var scan failed (grep exit ${status})" >&2
     return 2
   fi
+  if file_is_readable "${flags_ts}"; then
+    local key_vars
+    key_vars="$(printf '%s\n' "${claimed_vars}" \
+      | sed -E 's/^BOOP_(.*)$/\1/' | tr 'A-Z_' 'a-z_' | sort -u \
+      | while IFS= read -r key; do
+          if grep -qE "\"${key}\"" "${flags_ts}" 2>/dev/null; then
+            printf 'BOOP_%s\n' "$(printf '%s' "${key}" | tr 'a-z_' 'A-Z_')"
+          fi
+        done)" || status=$?
+    if [ "${status:-0}" -gt 1 ]; then
+      echo "env-var scan failed (grep exit ${status})" >&2
+      return 2
+    fi
+    code_vars="$(printf '%s\n%s\n' "${code_vars}" "${key_vars}" | sort -u)"
+  fi
 
-  local ok=0
+  local ok=0 var site
   while IFS= read -r var; do
     [ -z "${var}" ] && continue
-    # The retired OIDC vars are documented context but not read by the binary.
-    case "${var}" in
-      BOOP_ADMIN_OIDC_ISSUER|BOOP_ADMIN_OIDC_CLIENT_ID|BOOP_ADMIN_OIDC_CLIENT_SECRET|BOOP_ADMIN_OIDC_REDIRECT_URL)
-        continue
-        ;;
+    case "${RETIRED_VARS}" in
+      *"${var}"*) continue ;;
+    esac
+    case "${REINJECT_VARS}" in
+      *"${var}"*) continue ;;
     esac
     if ! printf '%s\n' "${code_vars}" | grep -qxF "${var}"; then
-      # Find the line in the docs for the annotation.
-      local src
-      src="$(grep -rnE '\$?'"${var}"'|BOOP_' "${docs_dir}" | head -1)" || true
-      if [ -n "${src}" ]; then
-        file="${src%%:*}"
-        linenum="${src#*:}"
-        linenum="${linenum%%:*}"
+      site="$(printf '%s\n' "${index}" | awk -F'\t' -v v="${var}" '$1 == v {print $2 "\t" $3; exit}')"
+      if [ -n "${site}" ]; then
+        annotate "${site%%$'\t'*}" "${site##*$'\t'}" "${var}"
       else
-        file="docs"
-        linenum=1
+        annotate "docs" "1" "${var}"
       fi
-      annotate "${file}" "${linenum}" "${var}"
       ok=1
     fi
-  done <<< "${doc_vars}"
+  done <<< "${claimed_vars}"
 
   return "${ok}"
 }
 
 # ---------------------------------------------------------------------------
-# Scan 3: Artifact field names in docs vs openapi.yaml components
+# Scan 3: Artifact field names in docs/artifacts.md vs openapi components
 # ---------------------------------------------------------------------------
 
 scan_artifact_fields() {
-  local openapi="${REPO_ROOT}/apps/api/openapi.yaml"
-  local docs_dir="${REPO_ROOT}/docs"
-  local hits status
+  local root="${1:-${REPO_ROOT}}"
+  local openapi="${root}/apps/api/openapi.yaml"
+  local registry="${root}/docs/artifacts.md"
+  local status
 
-  if ! dir_is_readable "${docs_dir}"; then
-    echo "artifact-field scan failed (docs dir is not readable)" >&2
-    return 2
-  fi
-
-  # Documented artifact fields: quoted "fieldName" strings found in docs
-  # that look like OpenAPI schema field names (camelCase or snake_case).
-  local doc_fields
-  doc_fields="$(grep -rhoE '"[a-z][a-z0-9_]*"' "${docs_dir}" \
-    | tr -d '"' \
-    | sort -u)" || status=$?
-  if [ "${status:-0}" -gt 1 ]; then
-    echo "artifact-field scan failed (grep exit ${status})" >&2
-    return 2
-  fi
-
-  if [ -z "${doc_fields}" ]; then
-    # No fields documented — nothing to check.
+  # docs/artifacts.md is the designated registry for artifact-field claims.
+  # Absent → nothing to check.  (A quoted word anywhere else in docs is
+  # prose, not a claim.)
+  if ! file_is_readable "${registry}"; then
     return 0
   fi
 
-  # Fields are documented; openapi.yaml must exist to verify them.
   if ! file_is_readable "${openapi}"; then
     echo "artifact-field scan failed (openapi.yaml is not readable)" >&2
     return 2
   fi
 
-  # Fields declared in openapi.yaml's components/schemas.
-  # Schema name lines have 4 spaces of indentation ("    SchemaName:");
-  # property lines have 8+ spaces ("        fieldName:").
+  # Documented fields: quoted "fieldName" tokens, with file:line.
+  local records
+  records="$(grep -rnI -oE '"[a-zA-Z][a-zA-Z0-9_]*"' "${registry}" 2>/dev/null)" || status=$?
+  if [ "${status:-0}" -gt 1 ]; then
+    echo "artifact-field scan failed (grep exit ${status})" >&2
+    return 2
+  fi
+
+  # Claim index: `<field>\t<file>\t<line>`, first site wins.
+  local index claimed_fields
+  index="$(printf '%s\n' "${records}" \
+    | awk -F: '{ field = $NF; gsub(/"/, "", field); print field "\t" $1 "\t" $2 }' \
+    | awk -F'\t' '!seen[$1]++')" || status=$?
+  if [ "${status:-0}" -gt 1 ]; then
+    echo "artifact-field scan failed (awk exit ${status})" >&2
+    return 2
+  fi
+  claimed_fields="$(printf '%s\n' "${index}" | cut -f1)"
+
+  if [ -z "${claimed_fields}" ]; then
+    return 0
+  fi
+
+  # Fields declared in openapi.yaml's components/schemas: the direct property
+  # keys under each schema's properties block.  The real file uses two-space
+  # list indents and inline `key: { … }` property values.
   local schema_fields
   schema_fields="$(awk '
-    /^components:/ { in_components = 1; next }
-    in_components && /^  schemas:/ { in_schemas = 1; next }
-    # Schema name line (4-space indent)
-    in_schemas && /^    [a-zA-Z]/ && /:$/ {
-      prev_schema = $0
-      sub(/:$/, "", prev_schema)
-      next
+    /^components:/ { inc = 1; next }
+    inc && /^ +schemas:/ { ins = 1; next }
+    ins && /^ +properties:$/ {
+      indent = 0; c = $0
+      while (substr(c, 1, 1) == " ") { indent++; c = substr(c, 2) }
+      pindent = indent; inprops = 1; next
     }
-    # Property line (8-space indent or more inside a schema)
-    in_schemas && prev_schema != "" && /^        [a-zA-Z]/ && /:/ {
-      sub(/:$/, "", $0)
-      sub(/^[[:space:]]+/, "", $0)
-      print $0
+    inprops {
+      indent = 0; line = $0
+      while (substr(line, 1, 1) == " ") { indent++; line = substr(line, 2) }
+      if (line == "") next
+      if (indent <= pindent) { inprops = 0; next }
+      if (indent == pindent + 2 && line ~ /^[A-Za-z][A-Za-z0-9_]*:/) {
+        sub(/:.*/, "", line)
+        print line
+      }
     }
-  ' "${openapi}" \
-    | sort -u)" || status=$?
+  ' "${openapi}" 2>/dev/null | sort -u)" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "artifact-field scan failed (awk exit ${status})" >&2
     return 2
   fi
 
-  local ok=0
+  local ok=0 field site
   while IFS= read -r field; do
     [ -z "${field}" ] && continue
     if ! printf '%s\n' "${schema_fields}" | grep -qxF "${field}"; then
-      local src
-      src="$(grep -rn '"'"${field}"'"' "${docs_dir}" | head -1)" || true
-      if [ -n "${src}" ]; then
-        file="${src%%:*}"
-        linenum="${src#*:}"
-        linenum="${linenum%%:*}"
+      site="$(printf '%s\n' "${index}" | awk -F'\t' -v f="${field}" '$1 == f {print $2 "\t" $3; exit}')"
+      if [ -n "${site}" ]; then
+        annotate "${site%%$'\t'*}" "${site##*$'\t'}" "${field}"
       else
-        file="docs"
-        linenum=1
+        annotate "docs/artifacts.md" "1" "${field}"
       fi
-      annotate "${file}" "${linenum}" "${field}"
       ok=1
     fi
-  done <<< "${doc_fields}"
+  done <<< "${claimed_fields}"
 
   return "${ok}"
 }
@@ -303,41 +499,39 @@ scan_artifact_fields() {
 # ---------------------------------------------------------------------------
 
 main() {
-  local overall=0 rc hits
+  local violations=0 errors=0 rc hits
+  local entry fn label
 
-  rc=0; hits="$(scan_routes 2>&1)" || rc=$?
-  if [ "${rc}" -eq 1 ]; then
-    printf '%s\n' "${hits}"
-    overall=1
-  elif [ "${rc}" -ne 0 ]; then
-    echo "::error::the route-path scan could not run (exit ${rc}); the guard cannot vouch for the docs"
-    [ "${overall}" -eq 0 ] && overall=2
-  fi
+  for entry in scan_routes:route-path scan_env_vars:env-var scan_artifact_fields:artifact-field; do
+    fn="${entry%%:*}"
+    label="${entry#*:}"
+    rc=0; hits="$("${fn}" 2>&1)" || rc=$?
+    if [ "${rc}" -eq 1 ]; then
+      printf '%s\n' "${hits}"
+      violations=1
+    elif [ "${rc}" -ne 0 ]; then
+      echo "::error::the ${label} scan could not run (exit ${rc}); the guard cannot vouch for the docs"
+      errors=1
+    fi
+  done
 
-  rc=0; hits="$(scan_env_vars 2>&1)" || rc=$?
-  if [ "${rc}" -eq 1 ]; then
-    printf '%s\n' "${hits}"
-    overall=1
-  elif [ "${rc}" -ne 0 ]; then
-    echo "::error::the env-var scan could not run (exit ${rc}); the guard cannot vouch for the docs"
-    [ "${overall}" -eq 0 ] && overall=2
+  # A scan that could not run outranks a violation: the guard cannot vouch
+  # for the tree, so the run must read as broken, not merely red.
+  if [ "${errors}" -eq 1 ]; then
+    exit 2
+  elif [ "${violations}" -eq 1 ]; then
+    exit 1
   fi
-
-  rc=0; hits="$(scan_artifact_fields 2>&1)" || rc=$?
-  if [ "${rc}" -eq 1 ]; then
-    printf '%s\n' "${hits}"
-    overall=1
-  elif [ "${rc}" -ne 0 ]; then
-    echo "::error::the artifact-field scan could not run (exit ${rc}); the guard cannot vouch for the docs"
-    [ "${overall}" -eq 0 ] && overall=2
-  fi
-
-  if [ "${overall}" -eq 0 ]; then
-    echo "All documented claims verified against code."
-  fi
-  exit "${overall}"
+  echo "All documented claims verified against code."
 }
 
 if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+  # The scans are sourceable; the errexit/nounset/pipefail set belongs to the
+  # executed run only, so a consumer that sources this file inherits nothing.
+  set -euo pipefail
+  if [ "$#" -gt 0 ] && [ -z "$1" ]; then
+    echo "usage: ci-docs-claims-guard.sh [repo-root] (an empty repo-root argument is an error)" >&2
+    exit 2
+  fi
   main "$@"
 fi
