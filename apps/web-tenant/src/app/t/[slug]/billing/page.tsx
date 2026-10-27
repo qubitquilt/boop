@@ -4,6 +4,11 @@ import { fmtUSD } from "@/lib/client-api";
 import { PageContainer, SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantKpi, TenantSummary } from "@boop/api-client/tenant";
 
+
+// Static page title. The page renders as "Billing" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Billing" };
+
 /**
  * BOOP-42 / D5: the billing view. Plan card from
  * getTenantSummary (plan + PlanLimits), usage from

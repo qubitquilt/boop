@@ -45,6 +45,11 @@ const page: React.CSSProperties = {
 function LoginFrame({ children }: { children: React.ReactNode }) {
   return (
     <div style={page}>
+      {/* Standalone page — no topbar renders here, so the page's h1
+          lives on this frame and is visual-hidden: the card's "Sign
+          in" title is the visible heading, and the outline needs the
+          h1 root above it. */}
+      <h1 className="sr-only">Sign in to your workspace</h1>
       <div style={{ width: "100%", maxWidth: 420 }}>
         <CornerThemeToggle />
         {children}

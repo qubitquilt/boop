@@ -127,18 +127,21 @@ export default function TenantAuditPage(props: {
             placeholder="actor (contains)"
             value={actor}
             onChange={(e) => setActor(e.target.value)}
+            aria-label="Filter by actor (contains)"
             style={{ width: 200 }}
           />
           <Input
             placeholder="action (exact, e.g. repo.add)"
             value={action}
             onChange={(e) => setAction(e.target.value)}
+            aria-label="Filter by action (exact)"
             style={{ width: 240 }}
           />
           <Input
             placeholder="target id"
             value={targetID}
             onChange={(e) => setTargetID(e.target.value)}
+            aria-label="Filter by target id"
             style={{ width: 200 }}
           />
           <div style={{ marginLeft: "auto" }}>

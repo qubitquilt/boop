@@ -9,6 +9,10 @@ import { adminApi } from "../../lib/admin-api";
 import { BudgetBar, MixBars, SeriesChart } from "../../lib/charts";
 import { LeaderboardTable } from "./leaderboard-table";
 
+// Static page title. The page renders as "Metrics" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Metrics" };
+
 // BOOP-44: the platform metrics page — KPI cards, the
 // runs/day series, the per-tenant leaderboard, the error
 // budget, and the model mix. Server component; the deep

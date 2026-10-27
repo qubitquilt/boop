@@ -256,6 +256,18 @@ export default function TenantRunsPage(props: {
                   `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`,
                 )
               }
+              // The whole row is the click target, so the row joins
+              // the tab order and Enter activates it — without this
+              // the runs list is mouse-only.
+              tabIndex={0}
+              role="link"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  router.push(
+                    `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`,
+                  );
+                }
+              }}
               style={{
                 display: "grid",
                 gridTemplateColumns: RUNS_GRID,

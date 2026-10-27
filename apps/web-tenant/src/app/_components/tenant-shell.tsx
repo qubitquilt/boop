@@ -53,6 +53,10 @@ function activeKeyFor(path: string): string {
   if (path.endsWith("/home") || path.endsWith("/home/")) return "home";
   if (path.includes("/runs/")) return "runs";
   if (path.endsWith("/runs") || path.endsWith("/runs/")) return "runs";
+  // The PR detail path carries owner/repo/#N after /prs — the
+  // endsWith("/prs") check missed it and the sidebar highlighted
+  // "Home" while the reader was on a PR.
+  if (path.includes("/prs/")) return "prs";
   if (path.endsWith("/prs") || path.endsWith("/prs/")) return "prs";
   if (path.endsWith("/reports") || path.endsWith("/reports/")) return "reports";
   if (path.endsWith("/billing") || path.endsWith("/billing/")) return "billing";

@@ -1,7 +1,16 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
 import { AppProviders, HydrationSignal } from "@boop/ui";
 import "./globals.css";
+
+// No page in this app exports a title today — every browser tab read
+// "Untitled" and every screen-reader page announcement was blank. The
+// template lets each route's `metadata`/layout supply the part before
+// the dot.
+export const metadata: Metadata = {
+  title: { default: "BoopPr", template: "%s · BoopPr" },
+};
 
 // Root shell: html/body only. The /t/[slug] segment wraps
 // everything in the AppShell (234px sidebar + main pane);

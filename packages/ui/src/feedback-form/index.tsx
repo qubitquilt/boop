@@ -122,17 +122,30 @@ export function FeedbackForm({
       }}
       data-testid="feedback-form"
     >
-      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+      <div
+        role="group"
+        aria-label="Rating"
+        style={{ display: "flex", gap: 4, alignItems: "center" }}
+      >
         {[1, 2, 3, 4, 5].map((n) => (
           <button
             key={n}
             type="button"
             onClick={() => setRating(n)}
             aria-label={`Rate ${n}`}
+            aria-pressed={n <= rating}
             style={{
               background: "transparent",
               border: 0,
-              padding: 4,
+              // A 28px square keeps the dot legible while giving the
+              // pointer a real target — the 18px glyph alone sits under
+              // the app's 28px minimum for interactive elements.
+              width: 28,
+              height: 28,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 0,
               cursor: "pointer",
               color:
                 n <= rating ? "var(--boop-accent)" : "var(--boop-fg-disabled)",
@@ -144,13 +157,14 @@ export function FeedbackForm({
           </button>
         ))}
         <span
+          aria-live="polite"
           style={{
             color: "var(--boop-fg-faint)",
             fontSize: "var(--boop-font-size-2xs)",
             marginLeft: 6,
           }}
         >
-          {rating === 0 ? "Tap a dot" : `${rating} / 5`}
+          {rating === 0 ? "Select a rating" : `${rating} / 5`}
         </span>
       </div>
 

@@ -3,6 +3,11 @@ import type { PlatformAuditResponse } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
 import { AuditTable } from "./audit-table";
 
+
+// Static page title. The page renders as "Audit log" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Audit log" };
+
 // BOOP-44: the platform audit page. Filters ride
 // searchParams (a plain GET form → server rerender); the
 // table + CSV export are the client DataTable.

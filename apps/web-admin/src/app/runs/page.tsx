@@ -3,6 +3,11 @@ import { adminRunsList, listAdminTenants } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
 import { RunsView } from "./runs-view";
 
+
+// Static page title. The page renders as "Runs" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Runs" };
+
 // BOOP-133: the global runs list — every run from every
 // tenant over BOOP-132's endpoints. Filters ride the URL
 // query string (the audit-page precedent) so a filtered view

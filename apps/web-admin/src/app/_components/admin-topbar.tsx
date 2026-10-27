@@ -37,7 +37,11 @@ const pageMeta: Record<string, { eyebrow: string; title: string }> = {
 function metaFor(path: string): { eyebrow: string; title: string } {
   if (pageMeta[path]) return pageMeta[path];
   if (path.startsWith("/tenants/")) {
-    return { eyebrow: "Tenants", title: "Tenant detail" };
+    // The breadcrumb names the tenant the reader is on (its id — the
+    // display name lives on the page itself) instead of a generic
+    // "Tenant detail".
+    const id = decodeURIComponent(path.split("/")[2] ?? "");
+    return { eyebrow: "Tenants", title: id || "Tenant detail" };
   }
   if (path.startsWith("/runs/")) {
     return { eyebrow: "Runs", title: "Run detail" };

@@ -3,6 +3,11 @@ import { KpiCard, Surface, SurfaceHeaderTitle, Button } from "@boop/ui";
 import type { KpiBlock } from "@boop/api-client/admin";
 import { adminApi } from "../lib/admin-api";
 
+
+// Static page title. The page renders as "Welcome" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Welcome" };
+
 // BOOP-141: the home page is real now — the four numbers come
 // from the /api/admin/metrics KPI block, each card linking to
 // its page. The server-side composition follows the metrics
@@ -65,7 +70,7 @@ export default async function Page() {
         }}
       >
         <div style={{ minWidth: 0, flex: "1 1 240px" }}>
-          <h1
+          <h2
             style={{
               margin: 0,
               color: "var(--boop-fg-strong)",
@@ -75,7 +80,7 @@ export default async function Page() {
             }}
           >
             Welcome
-          </h1>
+          </h2>
           <p
             style={{
               color: "var(--boop-fg-muted)",

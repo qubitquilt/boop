@@ -2,6 +2,13 @@ import { getAdminTenantSummary, type TenantSummary } from "@boop/api-client/admi
 import { adminApi } from "../../../lib/admin-api";
 import { TenantDetail } from "./tenant-detail";
 
+
+// The tab title names the tenant the reader is on.
+export async function generateMetadata(props: { params: Promise<{ id: string }> }) {
+  const { id } = await props.params;
+  return { title: decodeURIComponent(id) };
+}
+
 // BOOP-43: the tenant-detail route. The server component
 // fetches the summary once (the header's plan/paused
 // state); the tabs are client components fetching through

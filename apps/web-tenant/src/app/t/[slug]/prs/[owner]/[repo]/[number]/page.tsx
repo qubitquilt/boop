@@ -4,6 +4,17 @@ import { serverGet, ServerApiError } from "@/lib/server-api";
 import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
 import { PRDetailTables } from "./_pr-tables";
 
+// The tab title names the PR the reader is on; the params carry
+// the key, so this needs no extra fetch.
+export async function generateMetadata(props: {
+  params: Promise<{ owner: string; repo: string; number: string }>;
+}) {
+  const { owner, repo, number } = await props.params;
+  return {
+    title: `${decodeURIComponent(owner)}/${decodeURIComponent(repo)}#${number}`,
+  };
+}
+
 /**
  * BOOP-129: the PR detail view — the product's answer to "what
  * has Boop found on this PR?" without opening GitHub. One fetch
@@ -55,7 +66,7 @@ export default async function PRDetailPage(props: {
           alignItems: "center",
         }}
       >
-        <h1
+        <h2
           style={{
             margin: 0,
             color: "var(--boop-fg-strong)",
@@ -67,11 +78,12 @@ export default async function PRDetailPage(props: {
           {/* The title is the heading; owner/repo#N rides beneath it
               as the subtitle. The link out to GitHub stays — this
               view replaces the default destination, not GitHub
-              itself. */}
+              itself. The page's h1 is the topbar's title (the PR
+              key, set by TenantTopbar). */}
           <a href={githubURL} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>
             {p.title || `${owner}/${repo}#${number}`}
           </a>
-        </h1>
+        </h2>
         <PrStatusBadge status={p.review_status} />
         <span
           style={{

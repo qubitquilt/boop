@@ -2,6 +2,11 @@ import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { AdminApiProvider } from "../../../lib/admin-api-client";
 import { SeriesExplorer } from "../series-explorer";
 
+
+// Static page title. The page renders as "Series explorer" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Series explorer" };
+
 // BOOP-141: the /metrics/series deep dive — the orphaned
 // SeriesExplorer (BOOP-44) finally mounted. TimeRangePicker +
 // the series fetch + SeriesChart, exactly the component's

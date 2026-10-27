@@ -141,6 +141,11 @@ function WorkspaceSwitcher({
     <button
       type="button"
       data-testid="boop-workspace-switcher"
+      // The switcher's text label carries data-boop-rail-hide, so at
+      // rail width the button's innerText is display:none and the
+      // accessible name would vanish with it. The aria-label is the
+      // name's owner; the visible text is the rail-width fallback.
+      aria-label={`Workspace: ${name}`}
       style={{
         height: 48,
         padding: "0 8px",
@@ -262,6 +267,12 @@ function NavList({
         );
         const shared = {
           "data-testid": `boop-nav-${it.key}`,
+          // The label span carries data-boop-rail-hide, so at rail width
+          // every nav item renders icon-only. The aria-label is the
+          // name's owner: without it a rail-mode screen-reader pass
+          // hears nothing but "(none)" for the whole nav.
+          "aria-label": it.label,
+          "aria-current": (active ? "page" : undefined) as "page" | undefined,
           style: {
             ...(active ? navItemActive : navItem),
             textDecoration: "none",

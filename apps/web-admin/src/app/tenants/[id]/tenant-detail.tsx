@@ -2,7 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { RunStatusBadge, Tabs } from "@boop/ui";
+import { Badge, Tabs } from "@boop/ui";
+import { cn } from "@boop/ui/lib/utils";
 import type { TenantSummary } from "@boop/api-client/admin-tenant";
 import { AdminApiProvider } from "../../../lib/admin-api-client";
 import { OverviewTab } from "./overview-tab";
@@ -61,6 +62,8 @@ export function TenantDetail({
             marginBottom: "var(--boop-spacing-lg)",
           }}
         >
+          {/* This link is the page's only in-page way back to the list:
+            the topbar's "Tenants" breadcrumb is a label, not a link. */}
           <Link
             href="/tenants"
             style={{
@@ -72,7 +75,7 @@ export function TenantDetail({
             ← Tenants
           </Link>
           <span style={{ color: "var(--boop-fg-faint)" }}>·</span>
-          <h1
+          <h2
             style={{
               margin: 0,
               color: "var(--boop-fg-strong)",
@@ -82,12 +85,21 @@ export function TenantDetail({
             }}
           >
             {summary?.display_name || tenantId}
-          </h1>
-          {summary?.paused ? (
-            <RunStatusBadge status="canceled" />
-          ) : (
-            <RunStatusBadge status="succeeded" />
-          )}
+          </h2>
+          {/* A tenant is active or paused — not a run status. */}
+          <Badge
+            variant="outline"
+            data-testid={`tenant-status-${summary?.paused ? "paused" : "active"}`}
+            className={cn(
+              "gap-1.5 rounded-sm bg-transparent px-1.5 py-0 font-medium",
+              summary?.paused
+                ? "border-border text-muted-foreground"
+                : "border-border text-status-succeeded-fg",
+            )}
+          >
+            <span aria-hidden>{summary?.paused ? "○" : "●"}</span>
+            {summary?.paused ? "Paused" : "Active"}
+          </Badge>
         </div>
         {error ? (
           <p

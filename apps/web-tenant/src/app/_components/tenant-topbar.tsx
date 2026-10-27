@@ -35,6 +35,17 @@ function metaFor(path: string): { eyebrow: string; title: string } {
   if (seg.startsWith("/runs/")) {
     return { eyebrow: "Runs", title: "Run detail" };
   }
+  if (seg.startsWith("/prs/")) {
+    // seg is "/prs/<owner>/<repo>/<number>". The PR is the page's
+    // entity: the breadcrumb names it, and the page's h1 (the topbar
+    // title) reads as the PR key instead of "Workspace › Workspace",
+    // which is what fell out of the default branch before.
+    const [, , owner, repo, number] = seg.split("/");
+    return {
+      eyebrow: "Pull requests",
+      title: `${decodeURIComponent(owner)}/${decodeURIComponent(repo)}#${number}`,
+    };
+  }
   if (seg.startsWith("/settings/")) {
     return { eyebrow: "Settings", title: "Settings" };
   }

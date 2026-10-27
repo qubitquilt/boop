@@ -4,6 +4,11 @@ import { Bleed, KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTi
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtDuration, runDurationMs } from "@/lib/client-api";
 
+
+// Static page title. The page renders as "Home" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Home" };
+
 // BOOP-128: the grid declares its columns once; the header row
 // and every row template share the same constant.
 const HOME_RECENT_GRID: string = "1.5fr 110px 100px 100px 1.2fr";
@@ -50,15 +55,17 @@ export default async function TenantHome(props: {
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)
       ? String((config.persona as Record<string, unknown>)["name"] ?? "")
       : "";
-  const budget =
+  const budgetPct =
     kpis.monthly_budget_usd > 0
-      ? ` / ${fmtUSD(kpis.monthly_budget_usd)} budget`
-      : "";
+      ? Math.round((kpis.cost_this_month / kpis.monthly_budget_usd) * 100)
+      : null;
 
   return (
     <PageContainer gap="gap-6">
       <header>
-        <h1
+        {/* The topbar's page title ("Home") is the page's h1; the
+            workspace entity renders under it as an h2. */}
+        <h2
           style={{
             margin: 0,
             color: "var(--boop-fg-strong)",
@@ -68,7 +75,7 @@ export default async function TenantHome(props: {
           }}
         >
           {personaName ? personaName : summary.display_name}
-        </h1>
+        </h2>
         {personaName ? (
           <p
             style={{
@@ -97,7 +104,18 @@ export default async function TenantHome(props: {
         <KpiCard
           label="Cost this month"
           value={fmtUSD(kpis.cost_this_month)}
-          delta={{ pct: 0, direction: "flat", caption: budget }}
+          delta={
+            budgetPct != null
+              ? // The percentage is the real spend against the cap: a
+                // hardcoded 0% told every tenant they had spent nothing,
+                // no matter what the dollar figure next to it said.
+                {
+                  pct: budgetPct,
+                  direction: "flat",
+                  caption: `of ${fmtUSD(kpis.monthly_budget_usd)} budget`,
+                }
+              : undefined
+          }
         />
         <KpiCard
           label="Active members"

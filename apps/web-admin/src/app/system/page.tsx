@@ -7,6 +7,11 @@ import { adminApi } from "../../lib/admin-api";
 import { BudgetBar } from "../../lib/charts";
 import { FailureClassTable } from "./failure-class-table";
 
+
+// Static page title. The page renders as "System" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "System" };
+
 // BOOP-141: the system-health page over BOOP-140's endpoint.
 // Five panels: Now (what is in flight), stuck runs (the
 // reconciler's orphan-grace definition), performance

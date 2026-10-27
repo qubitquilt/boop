@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { DataTable, RunStatusBadge } from "@boop/ui";
+import { Badge, DataTable } from "@boop/ui";
+import { cn } from "@boop/ui/lib/utils";
 import type { AdminTenantEntry } from "@boop/api-client/admin";
 
 // BOOP-36: the tenants table. Client component because the
@@ -9,6 +10,26 @@ import type { AdminTenantEntry } from "@boop/api-client/admin";
 // and column definitions are functions, which cannot cross
 // the server→client boundary — the server page fetches the
 // rows and hands them over as plain data.
+
+// A tenant is not a run: its state is active or paused, not the
+// RunStatus vocabulary ("Completed" on a tenant row read as if the
+// tenant were a job). Same badge shape as the status badges — dot
+// glyph first, word after — with the tenant's own two states.
+function TenantStatusBadge({ paused }: { paused: boolean }) {
+  return (
+    <Badge
+      variant="outline"
+      data-testid={`tenant-status-${paused ? "paused" : "active"}`}
+      className={cn(
+        "gap-1.5 rounded-sm bg-transparent px-1.5 py-0 font-medium",
+        paused ? "border-border text-muted-foreground" : "border-border text-status-succeeded-fg",
+      )}
+    >
+      <span aria-hidden>{paused ? "○" : "●"}</span>
+      {paused ? "Paused" : "Active"}
+    </Badge>
+  );
+}
 
 export function TenantsTable({ tenants }: { tenants: AdminTenantEntry[] }) {
   return (
@@ -50,12 +71,7 @@ export function TenantsTable({ tenants }: { tenants: AdminTenantEntry[] }) {
         {
           key: "paused",
           header: "Status",
-          render: (t) =>
-            t.paused ? (
-              <RunStatusBadge status="canceled" />
-            ) : (
-              <RunStatusBadge status="succeeded" />
-            ),
+          render: (t) => <TenantStatusBadge paused={t.paused} />,
         },
         { key: "repo_count", header: "Repos", align: "right" },
         {

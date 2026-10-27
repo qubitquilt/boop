@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { PageContainer, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
+
+// Static page title. The page renders as "Settings" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Settings" };
+
 const sections = [
   { href: "persona", title: "Persona", detail: "Voice + forbidden terms + addendum." },
   { href: "models", title: "Models", detail: "Per-stage model id, temperature, max tokens." },
