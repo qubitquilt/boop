@@ -131,7 +131,7 @@ test("loadConfig init mode still requires PR_OWNER, PR_REPO, and PR_BASE_REF", (
   }
 });
 
-test("loadConfig retro mode needs no PR or GitHub App variables", () => {
+test("loadConfig retro mode requires no PR coordinates", () => {
   const ctx = loadConfig({
     BOOP_RETRO_MODE: "1",
     BOOP_OPENROUTER_API_KEY_PATH: "/secrets/tenant-openrouter-api-key",

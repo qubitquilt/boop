@@ -402,7 +402,11 @@ posture as the platform key. A KMS decrypt failure at submit, rerun,
 or retrospective time **refuses the submission** rather than silently
 downgrading the run to the platform key while the tenant believes BYOK
 is active. A webhook can be redelivered, and the on-demand POST answers
-500; a retrospective records the submission failure on its row.
+500; a retrospective records the submission failure on its row. Unlike a
+webhook, nothing redelivers a retrospective: the sampler's `UNIQUE
+(run_id)` arbiter skips that run on every later tick, so a failed
+submission is a permanent miss for that retro — the row's status is the
+operator's only signal.
 
 The Secret is created _after_ the Job so it can carry an
 `ownerReference`; the Job's `TTLSecondsAfterFinished` (3600s) means
