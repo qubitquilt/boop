@@ -127,6 +127,7 @@ type PRFinding struct {
 	// sending a snippet; a live report that matches the row's v1
 	// fingerprint backfills it in place.
 	FindingKey string         `json:"finding_key,omitempty"`
+	Snippet    string         `json:"snippet,omitempty"`
 	Lens       string         `json:"lens"`
 	Severity   string         `json:"severity"`
 	Path       string         `json:"path"`
@@ -164,7 +165,7 @@ type PRFinding struct {
 // "never".
 const prFindingSelect = `
 		SELECT tenant_id, owner, repo, pr_number, fingerprint,
-			COALESCE(finding_key, ''),
+			COALESCE(finding_key, ''), COALESCE(snippet, ''),
 			lens, severity, COALESCE(path, ''), COALESCE(line, 0),
 			headline, rationale, state,
 			COALESCE(first_seen_run_id, ''), first_seen_at,
@@ -245,7 +246,8 @@ func PRFindingKey(lens, path, snippet string) string {
 // The finding facts and last_seen anchors are overwritten (the newest
 // report wins); first_seen, state, and the resolution/thread
 // bookkeeping are deliberately NOT touched — a re-seen finding must
-// not reopen itself or lose its resolution. A conflict on the v1
+// not reopen itself or lose its resolution. A nonempty snippet replaces
+// the prior snippet; an absent one leaves it intact. A conflict on the v1
 // fingerprint backfills finding_key when the landed row has none,
 // which is the lazy half of the additive migration.
 //
@@ -294,7 +296,8 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 				rationale        = $11,
 				last_seen_run_id = $12,
 				last_seen_at     = $13,
-				hard_category    = pr_findings.hard_category OR $14
+				hard_category    = pr_findings.hard_category OR $14,
+				snippet          = COALESCE($15, pr_findings.snippet)
 			WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 			  AND finding_key = $5
 		`,
@@ -302,6 +305,7 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 			f.Lens, f.Severity, nullString(f.Path), nullInt64Ptr(zeroToNilInt64(f.Line)),
 			f.Headline, f.Rationale, nullString(f.LastSeenRunID), lastSeenText,
 			IsHardFindingCategory(f.Lens, f.Severity, f.Headline, f.Rationale),
+			nullString(f.Snippet),
 		)
 		if err != nil {
 			return PRFinding{}, fmt.Errorf("store: upsert pr_finding by key: %w", err)
@@ -316,10 +320,11 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 			tenant_id, owner, repo, pr_number, fingerprint, finding_key,
 			lens, severity, path, line, headline, rationale, state,
 			first_seen_run_id, first_seen_at, last_seen_run_id, last_seen_at,
-			hard_category
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			hard_category, snippet
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		ON CONFLICT (tenant_id, owner, repo, pr_number, fingerprint) DO UPDATE SET
 			finding_key      = COALESCE(pr_findings.finding_key, excluded.finding_key),
+			snippet          = COALESCE(excluded.snippet, pr_findings.snippet),
 			lens             = excluded.lens,
 			severity         = excluded.severity,
 			path             = excluded.path,
@@ -338,6 +343,7 @@ func (s *Store) UpsertPRFinding(ctx context.Context, f PRFinding) (PRFinding, er
 		nullString(f.FirstSeenRunID), firstSeen.UTC().Format(time.RFC3339Nano),
 		nullString(f.LastSeenRunID), lastSeenText,
 		IsHardFindingCategory(f.Lens, f.Severity, f.Headline, f.Rationale),
+		nullString(f.Snippet),
 	)
 	if err != nil {
 		return PRFinding{}, fmt.Errorf("store: upsert pr_finding: %w", err)
@@ -382,9 +388,10 @@ func (s *Store) SeedPRFindingsForRun(ctx context.Context, runID string, rows []F
 		if f.Line != nil {
 			line = int64(*f.Line)
 		}
-		key := ""
+		key, snippet := "", ""
 		if f.Snippet != nil {
-			key = PRFindingKey(f.Lens, *f.Path, *f.Snippet)
+			snippet = *f.Snippet
+			key = PRFindingKey(f.Lens, *f.Path, snippet)
 		}
 		if _, err := s.UpsertPRFinding(ctx, PRFinding{
 			TenantID:       coord.TenantID,
@@ -393,6 +400,7 @@ func (s *Store) SeedPRFindingsForRun(ctx context.Context, runID string, rows []F
 			PRNumber:       int(coord.PRNumber),
 			Fingerprint:    PRFindingFingerprint(f.Lens, *f.Path, line, f.Headline),
 			FindingKey:     key,
+			Snippet:        snippet,
 			Lens:           f.Lens,
 			Severity:       f.Severity,
 			Path:           *f.Path,
@@ -447,7 +455,7 @@ func scanPRFinding(row rowScanner) (PRFinding, error) {
 	)
 	if err := row.Scan(
 		&f.TenantID, &f.Owner, &f.Repo, &f.PRNumber, &f.Fingerprint,
-		&f.FindingKey,
+		&f.FindingKey, &f.Snippet,
 		&f.Lens, &f.Severity, &f.Path, &f.Line,
 		&f.Headline, &f.Rationale, &f.State,
 		&f.FirstSeenRunID, &firstAt,

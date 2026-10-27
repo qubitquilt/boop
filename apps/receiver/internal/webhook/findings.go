@@ -42,7 +42,8 @@ type findingRequestItem struct {
 	Path     *string `json:"path,omitempty"`
 	Line     *int    `json:"line,omitempty"`
 	// BOOP-301: the verbatim anchored snippet, used to derive the
-	// line-independent pr_findings key. Optional on the wire — a runner
+	// line-independent pr_findings key and saved for re-anchoring. Optional
+	// on the wire — a runner
 	// predating the field sends none and the row keeps its v1 key.
 	Snippet         *string `json:"snippet,omitempty"`
 	Headline        string  `json:"headline"`
@@ -432,6 +433,7 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 				ID:        identity,
 				Path:      f.Path,
 				Line:      int(f.Line),
+				Snippet:   f.Snippet,
 				Headline:  f.Headline,
 				Rationale: f.Rationale,
 				Severity:  f.Severity,
@@ -486,6 +488,7 @@ type priorFindingsWire struct {
 	ID        string `json:"id"`
 	Path      string `json:"path,omitempty"`
 	Line      int    `json:"line,omitempty"`
+	Snippet   string `json:"snippet,omitempty"`
 	Headline  string `json:"headline"`
 	Rationale string `json:"rationale"`
 	Severity  string `json:"severity"`

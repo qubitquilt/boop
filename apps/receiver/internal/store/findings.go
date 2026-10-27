@@ -35,8 +35,8 @@ type Finding struct {
 	Line     *int    `json:"line,omitempty"`
 	// BOOP-301: the verbatim anchored snippet the runner copied from the
 	// narrator's inline. It is not persisted on `findings` (per-run rows
-	// are pruned); it is used at write time to derive the PR-scoped
-	// finding_key on pr_findings.
+	// are pruned); it is stored on pr_findings and used to derive the
+	// PR-scoped finding_key.
 	Snippet         *string `json:"snippet,omitempty"`
 	Headline        string  `json:"headline"`
 	Rationale       string  `json:"rationale"`
