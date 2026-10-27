@@ -58,13 +58,17 @@
 //      when it did not.
 //
 // What this does NOT do:
-//   - Add rows for canonical findings missing from the table (step 6
-//     only backfills from inline comments — comments already posted
-//     to the diff — never from the canonical findings list). The
-//     narrator's prose may have intentionally folded a finding into a
-//     larger section ("What this PR does well" or a TL;DR aside). A
-//     missing row is a prose choice, not a defect; adding it could
-//     double-flag the author.
+//   - Add rows to the Findings table for canonical findings missing
+//     from it (step 6 only backfills from inline comments — comments
+//     already posted to the diff — never from the canonical findings
+//     list). The table stays the narrator's prose choice. What BOOP-82
+//     changed is where the missing findings go: the narrate stage
+//     renders them in the "Also flagged (not inlined)" section
+//     (appendAlsoFlaggedSection, called from workflow.ts) instead of
+//     leaving them visible only in the artifact bundle. That section
+//     is runner-owned, sits between "Inline comments" and
+//     "Non-Issues", and is exempt from the placement check because
+//     every row it carries is a finding with no inline to match.
 //   - Rewrite prose outside the table. The TL;DR, "Non-Issues",
 //     "What this PR does well" sections are the narrator's prose and
 //     out of scope. The one exception is the "Adjacent observations"
@@ -195,6 +199,18 @@ export type ReconcileReport = {
   // the table showed one row, and no artifact recorded the
   // merge — the finding ledger (6 posted) disagreed with the
   // comment (2 rows) with no bridge. This field is the bridge.
+  //
+  // BOOP-82: this list is also the invisible set's candidate source.
+  // The narrate stage splits it in two. The overflow candidates are the
+  // entries nothing else already renders — not a posted inline
+  // (inlineRenderedCanonicalIds), not an Adjacent bullet (BOOP-361's
+  // route), not an unanchored-fold bullet (BOOP-438) — and the first
+  // OVERFLOW_MAX_ROWS render under "Also flagged (not inlined)". The
+  // folded record keeps every remaining no-row entry, INCLUDING the
+  // inline-rendered ones: a finding whose inline posts is visible but
+  // has no table row, and the record is the no-row accounting the
+  // invariant reads. posted − unanchored == table rows + overflow rows
+  // + folded.
   canonicalFolded: DedupeRecordEntry[];
 };
 
@@ -470,6 +486,31 @@ function buildInlineIndex(
   return byId;
 }
 
+// inlineRenderedCanonicalIds returns the canonical Finding.id values a
+// posted inline comment renders on the diff (BOOP-82). Visibility is
+// "inlined ∨ tabled": a finding whose inline posts is visible even when
+// no table row represents it, so it must not render a second time in
+// the Also-flagged section. The mapping is the reconciler's own
+// buildInlineIndex — tagged inlines map by the narrator's label,
+// untagged ones positionally — so the invisible set cannot disagree
+// with the row-matching logic about which finding an inline belongs to.
+export function inlineRenderedCanonicalIds(
+  findings: Finding[],
+  inlines: InlineProjection[] | undefined,
+): Set<string> {
+  const out = new Set<string>();
+  const byId = buildInlineIndex(findings, inlines);
+  if (byId.size === 0) return out;
+  const index = indexBySeverity(findings);
+  for (const key of byId.keys()) {
+    const m = NARRATOR_ID_TAG_RE.exec(key);
+    if (!m?.[1] || !m[2]) continue;
+    const f = findingAt(index, m[1], Number(m[2]));
+    if (f) out.add(f.id);
+  }
+  return out;
+}
+
 // groupInlinesByTableOrder was the original positional
 // fallback. buildInlineIndex now folds the positional
 // fallback in (inlines without a narratorId are mapped by
@@ -703,6 +744,184 @@ function renderNonIssuesSection(
   if (!summary) return summary || "";
   const out = summary.split("\n");
   placeNonIssuesSection(out, entries);
+  return out.join("\n");
+}
+
+// --- the Also flagged (not inlined) section (BOOP-82) ----------------------
+//
+// The 8-inline review-comment bound is a deliberate noise bound, but
+// before BOOP-82 it was also a visibility bound: a canonical finding
+// with neither a posted inline comment nor a kept Findings-table row
+// existed only in the artifact bundle. This section renders the
+// invisible set — the 2026-09-17 retro measured 38% of product#23929's
+// findings invisible on GitHub. The section is runner-owned (every row
+// is derived from the reconciler's canonicalFolded report, never from
+// narrator prose), which is why the placement check exempts it.
+
+// The section's heading. github/comments.ts's placement check
+// (dropUnreferencedPathLineRefs) exempts exactly this heading's section,
+// and summary_format.ts's presented-form rewrite matches it — one
+// spelling, imported by both, so the three readers cannot drift apart.
+export const ALSO_FLAGGED_HEADING = "Also flagged (not inlined)";
+
+// OVERFLOW_MAX_ROWS caps the section. Past 12 rows the author is
+// reading a second findings table, not a pointer; the remainder stays
+// in the artifact bundle (findings.json's ledger) and the section says
+// so with a pointer line.
+export const OVERFLOW_MAX_ROWS = 12;
+
+// OverflowEntry is one canonical finding the posted summary shows
+// neither as a Findings-table row nor as a posted inline comment — the
+// invisible set BOOP-82 renders. `id` is the canonical Finding.id (the
+// ledger's cross-reference key, findings.json's posted[].id);
+// `severity` / `title` come off the same finding. The narrate stage
+// builds these from the reconciler's canonicalFolded report.
+export type OverflowEntry = {
+  id: string;
+  severity: string;
+  path: string;
+  line: number;
+  title: string;
+};
+
+// The tier word map — the plain spelling the section's raw tier cell
+// carries. postReview strips emoji, so the raw cell uses the word and
+// the presented-form rewrite badges the row from it.
+const TIER_WORD: Record<string, string> = {
+  blocking: "Blocking",
+  "follow-up": "Follow-up",
+  optional: "Optional",
+  info: "Info",
+};
+
+// escapeCellText keeps assembled text from breaking the table: a pipe
+// would split the cell, a newline would split the row.
+function escapeCellText(text: string): string {
+  return text.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+// alsoFlaggedRow renders one entry as the section's table row. The
+// grammar mirrors the Findings table's four cells, but two details are
+// deliberately its own:
+//   - the id cell is permissive: a canonical Finding.id is
+//     expert-minted ("api-1s-deadline"), not the narrator's `F2`
+//     shape, so the narrator's ROW_RE must not be the parser here
+//     (summary_format.ts reads this section with its own row regex);
+//   - the header row names the third column "Location", not
+//     "File : Line", so ROW_HEADER_RE cannot claim this table as a
+//     Findings-table span (dropFindingsRows and the walk must never
+//     touch it).
+// An entry without a resolvable anchor renders the "no anchor" cell —
+// BOOP-79's salvage residue lands there once that path exists.
+function alsoFlaggedRow(entry: OverflowEntry): string {
+  const hasAnchor =
+    typeof entry.path === "string" &&
+    entry.path !== "" &&
+    Number.isInteger(entry.line) &&
+    entry.line > 0;
+  const location = hasAnchor ? `${entry.path}:${entry.line}` : "no anchor";
+  const tier = TIER_WORD[entry.severity] || TIER_WORD.info;
+  const title = escapeCellText((entry.title || "").split("\n")[0] ?? "");
+  const id = escapeCellText(entry.id) || "(no id)";
+  return `| ${id} | ${tier} | \`${location}\` | ${title || "—"} |`;
+}
+
+// ALSO_FLAGGED_EXPLAINER is the one-liner under the heading. Two short
+// sentences — the STE linter runs on the finished summary, so the
+// section's prose obeys the same caps the narrator's does.
+const ALSO_FLAGGED_EXPLAINER =
+  "These findings carry neither an inline comment nor a Findings-table " +
+  "row. They are listed here so nothing the review posted goes unread.";
+
+// The section's table header. Deliberately NOT the Findings-table
+// header spelling (`File : Line`): ROW_HEADER_RE claims that shape for
+// the Findings-table spans, and this table must stay outside them.
+const ALSO_FLAGGED_TABLE_HEADER = "| ID | Tier | Location | Summary |";
+const ALSO_FLAGGED_TABLE_SEPARATOR = "|----|------|----------|---------|";
+
+// alsoFlaggedRows renders the section's data rows. The cap is enforced
+// here, at the render boundary: the section physically cannot exceed
+// OVERFLOW_MAX_ROWS rows, whatever the caller passes. The narrate stage
+// slices the candidate list with the same constant, so what it counts
+// as folded stays in step with what this renders.
+function alsoFlaggedRows(entries: OverflowEntry[]): string[] {
+  return entries.slice(0, OVERFLOW_MAX_ROWS).map(alsoFlaggedRow);
+}
+
+// alsoFlaggedPointer is the bundle pointer when candidates overflowed
+// the cap; empty when everything rendered.
+function alsoFlaggedPointer(hiddenCount: number): string[] {
+  return hiddenCount > 0
+    ? ["", `…and ${hiddenCount} more in the artifact bundle's findings ledger (findings.json).`]
+    : [];
+}
+
+// alsoFlaggedBlock assembles the create path's lines: heading,
+// explainer, table, and the bundle pointer.
+function alsoFlaggedBlock(entries: OverflowEntry[], hiddenCount: number): string[] {
+  return [
+    `## ${ALSO_FLAGGED_HEADING}`,
+    "",
+    ALSO_FLAGGED_EXPLAINER,
+    "",
+    ALSO_FLAGGED_TABLE_HEADER,
+    ALSO_FLAGGED_TABLE_SEPARATOR,
+    ...alsoFlaggedRows(entries),
+    ...alsoFlaggedPointer(hiddenCount),
+  ];
+}
+
+// placeAlsoFlaggedSection renders the section into `out`. The contract
+// slot is "after ## Inline comments, before ## Non-Issues": the anchor
+// is the Non-Issues heading — the narrator's section order is TL;DR /
+// Findings / Inline comments / Non-Issues / does-well, so inserting
+// before Non-Issues lands directly after Inline comments wherever the
+// narrator wrote one. Without a Non-Issues heading the section sits
+// before "What this PR does well"; with neither, at the body's end. A
+// narrator that wrote the heading itself (no prompt asks it to, but
+// stay defensive) gets the rows appended at its end — the same merge
+// rule the Adjacent section applies.
+function placeAlsoFlaggedSection(
+  out: string[],
+  entries: OverflowEntry[],
+  hiddenCount: number,
+): void {
+  const heading = `## ${ALSO_FLAGGED_HEADING}`;
+  const block = alsoFlaggedBlock(entries, hiddenCount);
+  const headingAt = out.findIndex((l) => l.trim() === heading);
+  if (headingAt >= 0) {
+    let end = headingAt + 1;
+    while (end < out.length && !/^##\s/.test(out[end] ?? "")) end += 1;
+    // The narrator's own section keeps its prose; only the rows (and
+    // the pointer) append — the block's heading + explainer belong to
+    // the create path, and merging them would double the heading.
+    out.splice(end, 0, "", ...alsoFlaggedRows(entries), ...alsoFlaggedPointer(hiddenCount));
+    return;
+  }
+  const nonIssuesAt = out.findIndex((l) => /^##\s+Non-?Issues/i.test(l.trim()));
+  const doesWellAt = out.findIndex((l) =>
+    /^##\s+What this PR does well/i.test(l.trim()),
+  );
+  const at = nonIssuesAt >= 0 ? nonIssuesAt : doesWellAt >= 0 ? doesWellAt : out.length;
+  // One blank line before the heading; skip it when the line above the
+  // insert point is already blank so two blanks never stack.
+  const needsBlank = at > 0 && (out[at - 1] ?? "").trim() !== "";
+  out.splice(at, 0, ...(needsBlank ? [""] : []), ...block);
+}
+
+// appendAlsoFlaggedSection is the string-in/string-out seam the narrate
+// stage calls after the unanchored fold has run — the fold's exclusions
+// must be known before the invisible set is final, so the section is
+// appended to the already-reconciled summary, the same route
+// appendAdjacentObservations gives the narrate stage's adjacent route.
+export function appendAlsoFlaggedSection(
+  summary: string,
+  entries: OverflowEntry[],
+  hiddenCount = 0,
+): string {
+  if (!summary || entries.length === 0) return summary || "";
+  const out = summary.split("\n");
+  placeAlsoFlaggedSection(out, entries, hiddenCount);
   return out.join("\n");
 }
 

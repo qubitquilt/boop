@@ -1869,8 +1869,11 @@ The runner then:
   The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
   `rowsDropped` / `rowsSynthesized` / `rowsAdjacent` plus
   `canonicalFolded` — the
-  dedupe record for canonical findings the narrator merged into
-  another row or prose (`state.dedupeRecord`, emitted as `folded` in
+  candidate list for the invisible set: canonical findings the posted
+  table no longer represents (BOOP-82 splits it below). The narrate
+  stage partitions it into the overflow rows that render in the
+  "Also flagged (not inlined)" section and the folded record
+  (`state.dedupeRecord`, emitted as `folded` in
   the artifact's findings.json and counted as `findingFolded` in the
   manifest). The 2026-09-16 retro: two experts posted the same
   finding, the table showed one row, and nothing said so.
@@ -1887,6 +1890,36 @@ The runner then:
   holds, the challenge and adversary passes never see them either, and
   the artifact counts them apart (`non_issues` in findings.json and
   kill-filter.json, `findingNonIssue` in the manifest).
+- **BOOP-82 (Also flagged).** The narrate stage renders the findings
+  the posted comment hides. A posted canonical finding with neither an
+  inline comment nor a Findings-table row — "visible = inlined ∨
+  tabled" — renders in **Also flagged (not inlined)**: one row per
+  finding with the canonical id, the severity tier, the `path:line`
+  anchor (or a `no anchor` cell — BOOP-79's salvage residue lands
+  there once it exists), and the title. The section sits between the
+  narrator's Inline comments prose and Non-Issues (before "What this
+  PR does well" when the narrator wrote no Non-Issues heading), merges
+  into a section the narrator already wrote, and never renders empty.
+  The candidate list is the reconciler's `canonicalFolded`; findings
+  already visible some other way are excluded — a finding whose inline
+  comment posts (the inline-rendered set reads the same
+  `buildInlineIndex` mapping the row matcher uses, tagged and
+  positional), one the adjacent route promoted (BOOP-361), and one the
+  unanchored fold renders as prose (BOOP-438; that finding counts in
+  the folded record as `anchorless-fold` instead of rendering twice).
+  The folded record keeps the no-row entries the section does not
+  render — including inline-only-visible ones — so the invariant's
+  terms stay disjoint. The cap is 12 rows; beyond it the section ends
+  with a pointer to the
+  artifact bundle's findings ledger and the remainder count as folded.
+  With the overflow term, BOOP-69's posted-vs-comment invariant reads
+  **posted − unanchored == Findings-table rows + folded + overflow
+  rows**; findings.json carries the rendered list (`overflow`, omitted
+  when empty) and the manifest counts it (`findingOverflow`), so the
+  invariant is checkable from the bundle alone. The kill filter's
+  semantics are unchanged: the section draws only from the posted
+  ledger — findings the filter rejected never render anywhere, and
+  only canonical findings that survived it reach the section.
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## Boop review` (or `re-review #N`) header, the body,
   the `### Artifacts` block, and the standard footer. The artifacts
@@ -1915,7 +1948,13 @@ comments) by replacing the tail with `…(truncated)`.
 may not introduce a `path:line` that has no matching inline comment,
 so `dropUnreferencedPathLineRefs` (`github/comments.ts`) strips
 unreferenced `path:line` mentions against the computed inline key
-set. The posted body carries confidence + verdict badge images and
+set. BOOP-82: the runner-owned **Also flagged (not inlined)** section
+is exempt — every row there is a canonical finding with deliberately
+no inline comment, and its Location cell is the finding's real anchor.
+The exemption runs from that section's heading (one shared spelling,
+exported from `summary_reconcile.ts`) to the next `##` heading, and
+never touches narrator prose. The posted body carries confidence +
+verdict badge images and
 the `<!-- boop-head-sha: … -->` + `<!-- boop-review-id: … -->`
 markers; `findExistingSummaryCommentID` matches those to update (not
 duplicate) an existing summary for the same run/head. Each posted

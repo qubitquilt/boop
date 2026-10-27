@@ -170,6 +170,9 @@ import {
   parseNarratorTag,
   narratorTagToCanonicalId,
   appendAdjacentObservations,
+  appendAlsoFlaggedSection,
+  inlineRenderedCanonicalIds,
+  OVERFLOW_MAX_ROWS,
 } from "./summary_reconcile.ts";
 import { formatReviewAndVerdict, unanchoredBullet } from "./summary_format.ts";
 import {
@@ -273,6 +276,7 @@ import type { AdversaryTrapResult } from "./adversary_traps.ts";
 import { withStreamSink } from "./streams.ts";
 import type {
   Ctx,
+  DedupeRecordEntry,
   Deps,
   ExpertShared,
   Finding,
@@ -284,6 +288,7 @@ import type {
   Review,
   State,
   Stage,
+  OverflowRow,
   UnanchoredInline,
 } from "../types.ts";
 
@@ -662,7 +667,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "kill-filter",
     statusStage: null,
     description:
-      "Mechanical pre-narrate gate. Drops orphan findings (no path:line), underweight bodies (< 5 words), and duplicate (path,line,lens) candidates (keeping the longer body). Survivors carry posted=true; rejections carry posted=false + rejected_reason. The runner POSTs both groups to the receiver so the dashboard's kill-filter ratio panel can compute emitted/kept per lens.",
+      "Mechanical pre-narrate gate. Drops orphan findings (no path:line) and underweight bodies (< 5 words). Survivors carry posted=true; rejections carry posted=false + rejected_reason. The runner POSTs both groups to the receiver so the dashboard's kill-filter ratio panel can compute emitted/kept per lens.",
     input: "state.findings (post-gather)",
     output: "state.findings (kill-filtered), state.rejectedFindings",
     idempotent: true,
@@ -5239,6 +5244,33 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const foldable = anchoredReview.unanchored.filter(
     (c) => !(scopeUsable && c.pathInDiff === false) && !alreadyAdjacent(c),
   );
+  // BOOP-82: canonical findings the fold section renders. A foldable
+  // comment's narrator tag names the finding whose row dropFindingsRows
+  // removes and whose body the fold re-renders as prose — the finding
+  // is visible, but as prose, so it belongs to the partition's folded
+  // term (folded into prose, the record's existing semantic) and must
+  // not render a second time in the overflow section. A comment whose
+  // tag resolves to nothing (id-less, out of range) names no finding:
+  // its row was never dropped on the tag (dropFindingsRows is
+  // id-keyed), so the finding it may sit beside stays row-accounted.
+  const findingsById = new Map(
+    (state.findings || []).map((f) => [f?.id ?? "", f]),
+  );
+  const foldRenderedEntries: DedupeRecordEntry[] = [];
+  const foldRenderedIds = new Set<string>();
+  for (const c of foldable) {
+    const canonicalId = narratorTagToCanonicalId(c.narratorId, state.findings || []);
+    if (!canonicalId || foldRenderedIds.has(canonicalId)) continue;
+    foldRenderedIds.add(canonicalId);
+    const f = findingsById.get(canonicalId);
+    foldRenderedEntries.push({
+      id: canonicalId,
+      path: f?.path ?? c.path,
+      line: typeof f?.line === "number" ? f.line : 0,
+      foldedInto: null,
+      method: "anchorless-fold",
+    });
+  }
   if (anchoredReview.unanchored.length > 0) {
     // The anchored set is threaded from the resolver's own result, not
     // re-read off `state.review`: the ownership guard needs to know
@@ -5268,34 +5300,97 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       ...(adjacentRouted.length > 0 ? { adjacentRouted: adjacentRouted.length } : {}),
     });
   }
-  // Pin the folded-findings record (2026-09-16 retro, action
-  // item 4): canonical findings the summary table doesn't show.
-  // The artifact's findings ledger lists every posted finding,
-  // but the comment the author reads may show fewer — this
-  // record is the bridge ("two experts found the same thing;
-  // the table shows one row") and the run log line makes the
-  // merge visible without opening the artifact.
-  // BOOP-361 (review, F4): a comment the route promoted to an adjacent
-  // bullet renders its finding in that section, but the reconciler's
-  // fold computation ran before the route (it cannot see the unanchored
-  // set) and recorded the finding as a narrator fold. Drop the entries
-  // the routed comments resolve to, so the artifact says
-  // rendered-adjacent instead of merged-into-prose. A routed comment
-  // whose tag resolves to nothing (out of range, id-less) names no
-  // finding, drops no entry, and keeps the record honest rather than
-  // guessing by path — the same proximity-not-ownership rule the fold's
-  // drop applies.
+  // BOOP-82: compute the invisible set and render it. A posted canonical
+  // finding is visible when the comment shows it — as a posted inline
+  // comment OR a kept table row ("inlined ∨ tabled"). The reconciler's
+  // canonicalFolded names the no-row candidates; four exclusions keep a
+  // finding from rendering twice or from misreporting its visibility:
+  //   - routedCanonicalIds — the finding renders as an Adjacent
+  //     observation (BOOP-361's route).
+  //   - foldRenderedIds    — the finding renders in the "Findings
+  //     without a resolved anchor" section (BOOP-438's fold).
+  //   - inlineRenderedIds  — the finding's inline comment posts on the
+  //     diff even though no row represents it (visible = inlined ∨
+  //     tabled, so it is not invisible).
+  // The first OVERFLOW_MAX_ROWS render under "Also flagged (not
+  // inlined)", between Inline comments and Non-Issues; the rest stay
+  // invisible (bundle only) and count as folded below.
+  //
+  // BOOP-361 (review, F4): routedCanonicalIds drops the entries the
+  // adjacent route promoted, so the artifact says rendered-adjacent
+  // instead of merged-into-prose. A routed comment whose tag resolves
+  // to nothing (out of range, id-less) names no finding, drops no
+  // entry, and keeps the record honest rather than guessing by path —
+  // the same proximity-not-ownership rule the fold's drop applies.
   const routedCanonicalIds = new Set(
     adjacentRouted
       .map((c) => narratorTagToCanonicalId(c.narratorId, state.findings || []))
       .filter((v): v is string => v != null),
   );
-  state.dedupeRecord = reconciliation.report.canonicalFolded.filter(
-    (e) => !routedCanonicalIds.has(e.id),
+  const inlineRenderedIds = inlineRenderedCanonicalIds(
+    state.findings || [],
+    state.review?.inlineComments,
   );
+  const overflowCandidates = (reconciliation.report.canonicalFolded || []).filter(
+    (e) =>
+      !routedCanonicalIds.has(e.id) &&
+      !foldRenderedIds.has(e.id) &&
+      !inlineRenderedIds.has(e.id),
+  );
+  const overflowList = overflowCandidates.slice(0, OVERFLOW_MAX_ROWS);
+  const overflowIds = new Set(overflowList.map((e) => e.id));
+  const overflowRows: OverflowRow[] = overflowList.map((e) => {
+    const f = findingsById.get(e.id);
+    const bodyFirst = ((f?.body || "").split("\n")[0] ?? "").trim();
+    return {
+      id: e.id,
+      severity: f?.severity ?? "info",
+      path: e.path,
+      line: e.line,
+      title: (f?.title || bodyFirst || "").trim(),
+    };
+  });
+  state.overflowRows = overflowRows;
+  if (overflowRows.length > 0 && state.review) {
+    const hiddenCount = overflowCandidates.length - overflowList.length;
+    state.review = {
+      ...state.review,
+      summary: appendAlsoFlaggedSection(state.review.summary, overflowRows, hiddenCount),
+    };
+    deps.log("narrate", "findings beyond the table rendered under Also flagged", {
+      overflow: overflowRows.length,
+      ...(hiddenCount > 0 ? { hidden: hiddenCount } : {}),
+    });
+  }
+  // Pin the folded-findings record — the invariant's hidden term
+  // (2026-09-16 retro, action item 4 + BOOP-82's partition): posted
+  // canonical findings the summary shows neither as a Findings-table
+  // row nor in the Also-flagged section. Three kinds land here:
+  // no-row entries the section does not render — narrator folds and
+  // reconciler drops minus the overflow-rendered, adjacent-routed, and
+  // fold-rendered ones (a no-row finding whose inline posts keeps its
+  // entry: the record is the no-row accounting the invariant reads, so
+  // the terms stay disjoint) —, findings the unanchored fold rendered
+  // as prose (foldRenderedEntries — "folded into prose", the record's
+  // existing semantic), and findings beyond the overflow cap. The
+  // artifact's findings ledger lists every posted finding; this record
+  // plus the overflow rows is the bridge to the comment the author
+  // reads, and the run log line makes the merge visible without
+  // opening the artifact. posted − unanchored == comment rows + folded
+  // + overflow.
+  state.dedupeRecord = [
+    ...reconciliation.report.canonicalFolded.filter(
+      (e) =>
+        !routedCanonicalIds.has(e.id) &&
+        !overflowIds.has(e.id) &&
+        !foldRenderedIds.has(e.id),
+    ),
+    ...foldRenderedEntries,
+  ];
   if (state.dedupeRecord.length > 0) {
-    deps.log("narrate", "findings folded by narrator", {
+    deps.log("narrate", "findings folded away from the posted comment", {
       folded: state.dedupeRecord.length,
+      overflow: overflowRows.length,
       samples: state.dedupeRecord.slice(0, 3).map((d) => ({
         id: d.id,
         foldedInto: d.foldedInto,

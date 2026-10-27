@@ -183,6 +183,13 @@ export type ArtifactMeta = {
   // actionable from the artifact without parsing summary.md prose.
   // Conditional like `folded`: omitted when empty.
   unanchoredInlines?: UnanchoredInline[];
+  // BOOP-82: the findings the posted summary renders in the
+  // "Also flagged (not inlined)" section (State.overflowRows — the
+  // scripts read State, they never re-derive the set). Emitted into
+  // findings.json as `overflow` and counted as totals.findingOverflow:
+  // the invariant's visible term, `folded`'s hidden one. Conditional
+  // like `folded`: omitted when empty.
+  overflowRows?: import("../src/types.ts").OverflowRow[];
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -444,9 +451,9 @@ export async function writeArtifact(
   // non-issues that survived the kill filter's no-anchor rule;
   // they render in the Non-Issues section and are counted separately
   // so the ratio panels stay honest.
-  // posted + rejected + folded + unanchored + non_issues == what the
-  // comment surfaces + what it merged or demoted to prose, with no
-  // unexplained gap between ledger and comment.
+  // posted + rejected + folded + unanchored + non_issues + overflow ==
+  // what the comment surfaces + what it merged or demoted to prose,
+  // with no unexplained gap between ledger and comment.
   const nonIssues = findingsPosted.filter((f) => f.kind === "non-issue");
   // The posted ledger this artifact reports is findings-only: the
   // non-issues ride in the caller's list but carry their own count,
@@ -469,6 +476,9 @@ export async function writeArtifact(
       : {}),
     ...(Array.isArray(meta.unanchoredInlines) && meta.unanchoredInlines.length > 0
       ? { unanchored: meta.unanchoredInlines }
+      : {}),
+    ...(Array.isArray(meta.overflowRows) && meta.overflowRows.length > 0
+      ? { overflow: meta.overflowRows }
       : {}),
   });
   await writeJson(path.join(outDir, "kill-filter.json"), {
@@ -848,6 +858,12 @@ function buildManifest(
       // array in findings.json details row by row.
       findingUnanchored: Array.isArray(meta.unanchoredInlines)
         ? meta.unanchoredInlines.length
+        : 0,
+      // BOOP-82: findings rendered in the "Also flagged (not inlined)"
+      // section — the overflow term of the posted-vs-comment invariant
+      // (posted − unanchored == comment rows + folded + overflow).
+      findingOverflow: Array.isArray(meta.overflowRows)
+        ? meta.overflowRows.length
         : 0,
       confidence: meta.confidence,
       parseFailed: meta.parseFailed,

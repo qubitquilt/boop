@@ -41,6 +41,25 @@ export type DedupeRecordEntry = {
   method: string;
 };
 
+// BOOP-82: one canonical finding the posted summary renders in the
+// "Also flagged (not inlined)" section — a finding with neither a
+// posted inline comment nor a Findings-table row. `id` is the
+// canonical Finding.id (findings.json's posted[].id); `severity` and
+// `title` come off the same finding; `path`/`line` are the finding's
+// canonical anchor (a non-positive line or empty path renders the
+// section's "no anchor" cell). Set by the narrate sub-stage next to
+// `dedupeRecord`; the artifact writer emits it into findings.json as
+// `overflow` and counts it in the manifest as totals.findingOverflow,
+// so the posted − unanchored == comment rows + folded + overflow
+// invariant is checkable from the bundle alone.
+export type OverflowRow = {
+  id: string;
+  severity: string;
+  path: string;
+  line: number;
+  title: string;
+};
+
 // ReviewDeltaStatus is the three-way answer BOOP-302's range-diff can
 // give. The distinction is load-bearing: `empty` means the PR patch is
 // unchanged (rebase/squash only) and must NOT be read as a git failure,
@@ -788,7 +807,21 @@ export type State = {
   // auditable (2026-09-16 retro: two experts posted the same
   // 1s-deadline finding and only the merge's output was
   // visible — no record said so).
+  //
+  // BOOP-82 partition: this record is the invariant's hidden term —
+  // posted findings the summary shows neither as a Findings-table row
+  // nor in the "Also flagged (not inlined)" section (merged into
+  // prose, rendered as a fold-section bullet, visible only as an
+  // inline, or beyond the section's 12-row cap). The visible half of
+  // that partition rides `overflowRows`.
   dedupeRecord?: DedupeRecordEntry[];
+
+  // BOOP-82: the findings the summary renders in the "Also flagged
+  // (not inlined)" section (at most OVERFLOW_MAX_ROWS rows) — the
+  // invariant's visible term, `dedupeRecord`'s hidden half's
+  // complement among the no-row findings. The artifact writer emits
+  // it into findings.json as `overflow`.
+  overflowRows?: OverflowRow[];
 
   // Review (summary + inlines + confidence)
   review?: Review;

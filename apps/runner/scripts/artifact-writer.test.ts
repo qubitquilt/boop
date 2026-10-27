@@ -1655,3 +1655,86 @@ test("writeArtifact's coverage.json carries the walkthrough sha + excerpt, not t
     await fs.rm(outDir, { recursive: true, force: true });
   }
 });
+
+test("writeArtifact: findings.json carries the overflow rows + manifest counts them (BOOP-82)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        overflowRows: [
+          {
+            id: "api-1s-deadline",
+            severity: "follow-up",
+            path: "apps/runner/src/lib/openrouter.test.ts",
+            line: 95,
+            title: "The fake's 1s abort deadline is a hardcoded contract",
+          },
+        ],
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        { id: "coupling-1s-deadline", expert: "cross-module-coupling", severity: "follow-up", title: "t", body: "b" },
+        { id: "api-doc", expert: "api-surface", severity: "optional", title: "t", body: "b" },
+      ],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.deepEqual(findings.overflow, [
+      {
+        id: "api-1s-deadline",
+        severity: "follow-up",
+        path: "apps/runner/src/lib/openrouter.test.ts",
+        line: 95,
+        title: "The fake's 1s abort deadline is a hardcoded contract",
+      },
+    ]);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingOverflow, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json omits `overflow` when nothing rendered (BOOP-82)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {}),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [{ id: "a", expert: "e", severity: "info", title: "t", body: "b" }],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal("overflow" in findings, false, "an empty overflow set emits no key");
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingOverflow, 0);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});

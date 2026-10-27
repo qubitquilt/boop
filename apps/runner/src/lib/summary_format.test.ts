@@ -401,3 +401,96 @@ test("formatReviewAndVerdict: formats the body and derives the verdict together"
   assert.equal(clean.verdict, "approved");
   assert.ok(!clean.summary.includes("Approving"));
 });
+
+// --- Also flagged (not inlined) → the presented table (BOOP-82) ----------
+
+test("formatReviewComment: the Also-flagged section becomes the presented table (BOOP-82)", () => {
+  const raw = [
+    "## TL;DR",
+    "",
+    "One finding was folded; here it is anyway.",
+    "",
+    "## Also flagged (not inlined)",
+    "",
+    "These findings carry neither an inline comment nor a Findings-table row. " +
+      "They are listed here so nothing the review posted goes unread.",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| B7 | Blocking | `src/overflow.ts:9` | The 1s deadline hides a cross-layer contract |",
+    "| api-1s-deadline | Follow-up | `no anchor` | use `a \\| b` marker here |",
+    "",
+    "…and 2 more in the artifact bundle's findings ledger (findings.json).",
+    "",
+  ].join("\n");
+  const out = formatReviewComment(raw, []);
+  // A narrator-shaped id gets the joined badge; a canonical
+  // expert-minted id renders as plain text (the fold table's rule).
+  assert.match(out, /!\[B7 Blocking\]/);
+  assert.match(out, /\| api-1s-deadline \|/);
+  // Locations ride the same sub-line shape; the no-anchor token passes through.
+  assert.match(out, /<sub>`src\/overflow\.ts:9`<\/sub>/);
+  assert.match(out, /<sub>`no anchor`<\/sub>/);
+  // The title's escaped pipe unescapes once, then the presented cell
+  // re-escapes it once — never a doubled backslash.
+  assert.match(out, /use `a \\\| b` marker here/);
+  assert.doesNotMatch(out, /\\\\\|/);
+  // The heading and explainer survive the rewrite.
+  assert.match(out, /## Also flagged \(not inlined\)/);
+  assert.match(out, /nothing the review posted goes unread/);
+  // The bundle pointer stays BELOW the rows it describes — the after
+  // the presented table, not riding up with the explainer (PR #744
+  // review, O1).
+  const pointerAt = out.indexOf("…and 2 more");
+  const lastRowAt = out.lastIndexOf("<sub>`no anchor`</sub>");
+  assert.ok(pointerAt > -1 && lastRowAt > -1 && pointerAt > lastRowAt,
+    "the pointer must follow the presented rows");
+});
+
+test("formatReviewComment: a non-conforming Also-flagged row bails the rewrite (BOOP-82)", () => {
+  const raw = [
+    "## Also flagged (not inlined)",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| B7 | Monblocking | `src/a.ts:1` | not a tier |",
+    "",
+  ].join("\n");
+  const out = formatReviewComment(raw, []);
+  assert.match(out, /\| B7 \| Monblocking \|/, "the raw table ships untouched");
+  assert.doesNotMatch(out, /!\[/);
+});
+
+test("formatReviewComment: an empty title keeps the overflow row (BOOP-82)", () => {
+  const raw = [
+    "## Also flagged (not inlined)",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| B7 | Blocking | `src/a.ts:1` | — |",
+    "",
+  ].join("\n");
+  const out = formatReviewComment(raw, []);
+  // The section exists so invisible findings become visible; a row the
+  // runner wrote must not silently drop.
+  assert.match(out, /—/);
+  assert.match(out, /<sub>`src\/a\.ts:1`<\/sub>/);
+});
+
+test("formatReviewComment: a differently-cased Also-flagged heading is narrator prose, not runner-owned (BOOP-82)", () => {
+  // Every reader matches the shared constant exactly. A heading that
+  // varies the case is not the runner's section: it is not rewritten
+  // into the presented table, so it cannot be formatted into anchors
+  // the placement check would then strip (PR #744 re-review, F1).
+  const raw = [
+    "## ALSO FLAGGED (NOT INLINED)",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| B7 | Blocking | `src/overflow.ts:9` | contract |",
+    "",
+  ].join("\n");
+  const out = formatReviewComment(raw, []);
+  assert.match(out, /\| B7 \| Blocking \|/, "the raw table ships untouched");
+  assert.doesNotMatch(out, /!\[/, "no presented rewrite for a case variant");
+});

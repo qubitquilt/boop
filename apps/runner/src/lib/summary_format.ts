@@ -29,6 +29,7 @@ import {
   tierGroupBadge,
   type ReviewVerdict,
 } from "./badges.ts";
+import { ALSO_FLAGGED_HEADING } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -297,6 +298,11 @@ export function formatReviewComment(
   //    empty stays as-is rather than being silently deleted.
   body = rewriteFindingsSection(body, findings);
 
+  // 2b. The "Also flagged (not inlined)" overflow section (BOOP-82)
+  //     gets the same presented table shape: badge identity, bold
+  //     finding, location sub line.
+  body = rewriteAlsoFlaggedSection(body);
+
   // 3. The findings that could not be anchored get the same table
   //    shape (the narrate stage appended them as bullets).
   body = rewriteUnanchoredSection(body);
@@ -453,6 +459,93 @@ function rewriteUnanchoredSection(body: string): string {
   // when its header row begins a new block.
   while (out.length > 0 && !out[out.length - 1]!.trim()) out.pop();
   section.lines = [...out, "", ...PRESENTED_HEADER, ...rendered];
+  return joinSections(preamble, sections);
+}
+
+// --- Also flagged (not inlined) → the same table shape (BOOP-82) ---------
+
+// The section heading the narrate stage writes. The regex derives from
+// the shared constant (summary_reconcile.ts owns the spelling; the
+// placement check's exemption reads the same import), so the writer,
+// the exemption, and this rewrite agree on ONE string — exactly, at
+// every case. A narrator-hallucinated heading that varies the case is
+// narrator prose, not runner-owned: it is not formatted here and not
+// exempted there, so its unreferenced path:line references get the
+// same strip every other narrator prose gets (PR #744 re-review, F1).
+const ALSO_FLAGGED_HEADING_RE = new RegExp(
+  `^${ALSO_FLAGGED_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+);
+
+// The section's raw row grammar. The id cell is permissive — a
+// canonical Finding.id is expert-minted ("api-1s-deadline"), not the
+// narrator's `F2` shape — and the tier cell is the plain word (the
+// runner wrote it; postReview strips emoji anyway). The location cell
+// is the backticked path:line, or the `no anchor` token when the
+// finding has none.
+const ALSO_FLAGGED_ROW_RE =
+  /^\|\s*([^|]+?)\s*\|\s*(Blocking|Follow-up|Optional|Info)\s*\|\s*`?([^`|]*?)`?\s*\|\s*(.+?)\s*\|\s*$/;
+
+// rewriteAlsoFlaggedSection renders the overflow rows in the same
+// presented shape as the Findings and unanchored tables (two columns:
+// joined badge, finding with the location sub line). The identity cell
+// badges only when the id fits the narrator shape — a canonical id
+// renders as plain text, the fold table's rule. The runner owns every
+// row and the section exists to make invisible findings visible, so an
+// empty title renders as an em dash rather than dropping the row, and
+// a row that fails to parse bails the whole rewrite: a half-rendered
+// table is worse than the raw one.
+function rewriteAlsoFlaggedSection(body: string): string {
+  const { preamble, sections } = splitSections(body);
+  const idx = sections.findIndex((s) => ALSO_FLAGGED_HEADING_RE.test(s.heading));
+  const section = idx >= 0 ? sections[idx] : undefined;
+  if (!section) return body;
+
+  // Split the section into prose before the table, the table's own
+  // lines, and prose after it. The bundle pointer must stay BELOW the
+  // rows it describes, so the after-prose re-appends in place instead
+  // of riding up with the heading prose when the table is rewritten
+  // (PR #744 review, O1).
+  let firstTableAt = -1;
+  let lastTableAt = -1;
+  for (let i = 0; i < section.lines.length; i += 1) {
+    if (/^\|/.test(section.lines[i] ?? "")) {
+      if (firstTableAt < 0) firstTableAt = i;
+      lastTableAt = i;
+    }
+  }
+  if (firstTableAt < 0) return body;
+  const before = section.lines.slice(0, firstTableAt);
+  const after = section.lines.slice(lastTableAt + 1);
+
+  const rendered: string[] = [];
+  let rowsSeen = 0;
+  for (const line of section.lines.slice(firstTableAt, lastTableAt + 1)) {
+    if (/^\|\s*ID\s*\|/i.test(line)) continue;
+    if (/^\|[\s-:|]+\|\s*$/.test(line)) continue;
+    const m = ALSO_FLAGGED_ROW_RE.exec(line);
+    // The runner owns every row and the section exists to make
+    // invisible findings visible: a row the grammar cannot read means
+    // a builder/grammar drift, and skipping it would silently drop a
+    // finding from the presented table. Bail the whole rewrite and
+    // ship the raw section instead.
+    if (!m) return body;
+    rowsSeen++;
+    const id = (m[1] || "").trim();
+    const tier = (m[2] || "").toLowerCase();
+    const loc = (m[3] || "").trim();
+    // The raw builder escaped pipes for the table; unescape before the
+    // presented row re-escapes, so a title carrying `a | b` does not
+    // ship a doubled backslash.
+    const title = (m[4] || "").trim().replace(/\\\|/g, "|");
+    const badge = inlineTierBadge(id);
+    const identity = badge || (id ? escapeCell(id) : "(no id)");
+    const row = renderPresentedRow(identity, title, loc, "placeholder");
+    if (row) rendered.push(row);
+  }
+  if (rowsSeen === 0 || rendered.length === 0) return body;
+
+  while (before.length > 0 && !before[before.length - 1]!.trim()) before.pop();
+  section.lines = [...before, "", ...PRESENTED_HEADER, ...rendered, ...after];
   return joinSections(preamble, sections);
 }
 

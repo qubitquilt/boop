@@ -11,6 +11,9 @@ import {
   computeCanonicalFolded,
   narratorTagToCanonicalId,
   appendAdjacentObservations,
+  appendAlsoFlaggedSection,
+  inlineRenderedCanonicalIds,
+  OVERFLOW_MAX_ROWS,
 } from "./summary_reconcile.ts";
 import type { ReconcileLedger } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
@@ -2031,3 +2034,149 @@ test("narratorTagToCanonicalId resolves through the walk's own index (BOOP-361 r
   assert.equal(narratorTagToCanonicalId(undefined, findings), null);
 });
 
+
+// --- the Also flagged (not inlined) section (BOOP-82) ---------------------
+
+const overflowEntry = (over: Partial<{ id: string; severity: string; path: string; line: number; title: string }> = {}) => ({
+  id: "api-1s-deadline",
+  severity: "follow-up",
+  path: "apps/runner/src/lib/openrouter.test.ts",
+  line: 95,
+  title: "The fake's 1s abort deadline is a hardcoded contract",
+  ...over,
+});
+
+const sectionSummary = (extra: string[] = []): string =>
+  [
+    "## TL;DR",
+    "",
+    "Solid change with one deadline risk.",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `apps/runner/src/lib/openrouter.test.ts:91` | 1s deadline implicit contract |",
+    "",
+    "## Inline comments",
+    "",
+    "F1 is the one to fix first.",
+    "",
+    ...extra,
+    "## What this PR does well",
+    "",
+    "Reads clearly.",
+  ].join("\n");
+
+test("appendAlsoFlaggedSection: slots between Inline comments and Non-Issues (BOOP-82)", () => {
+  const summary = sectionSummary(["## Non-Issues", "", "- verified.", ""]);
+  const out = appendAlsoFlaggedSection(summary, [overflowEntry()]);
+  const inlineAt = out.indexOf("## Inline comments");
+  const overflowAt = out.indexOf("## Also flagged (not inlined)");
+  const nonIssuesAt = out.indexOf("## Non-Issues");
+  assert.ok(inlineAt > -1, "the summary carries an Inline comments section");
+  assert.ok(
+    inlineAt < overflowAt && overflowAt < nonIssuesAt,
+    `the section must sit between Inline comments (${inlineAt}) and Non-Issues (${nonIssuesAt}); got ${overflowAt}`,
+  );
+  assert.match(
+    out,
+    /\| api-1s-deadline \| Follow-up \| `apps\/runner\/src\/lib\/openrouter\.test\.ts:95` \| The fake's 1s abort deadline is a hardcoded contract \|/,
+    "the row carries id, severity, anchor, and title",
+  );
+});
+
+test("appendAlsoFlaggedSection: falls back before does-well when the narrator wrote no Non-Issues", () => {
+  const summary = sectionSummary();
+  const out = appendAlsoFlaggedSection(summary, [overflowEntry()]);
+  const overflowAt = out.indexOf("## Also flagged (not inlined)");
+  const wellAt = out.indexOf("## What this PR does well");
+  assert.ok(overflowAt > -1 && overflowAt < wellAt, "the section lands before the praise section");
+});
+
+test("appendAlsoFlaggedSection: falls back to the body's end when no prose heading exists", () => {
+  const summary = ["## TL;DR", "", "Short body, no sections.", ""].join("\n");
+  const out = appendAlsoFlaggedSection(summary, [overflowEntry()]);
+  assert.ok(out.trimEnd().endsWith("| api-1s-deadline | Follow-up | `apps/runner/src/lib/openrouter.test.ts:95` | The fake's 1s abort deadline is a hardcoded contract |"));
+});
+
+test("appendAlsoFlaggedSection: merges into a heading the narrator already wrote", () => {
+  const summary = [
+    "## TL;DR",
+    "",
+    "Body.",
+    "",
+    "## Also flagged (not inlined)",
+    "",
+    "The narrator wrote this section itself.",
+    "",
+    "## Non-Issues",
+    "",
+    "- verified.",
+  ].join("\n");
+  const out = appendAlsoFlaggedSection(summary, [overflowEntry()]);
+  assert.equal(out.split("## Also flagged (not inlined)").length, 2, "no second heading");
+  const headingAt = out.indexOf("## Also flagged (not inlined)");
+  const nextHeadingAt = out.indexOf("## Non-Issues");
+  const rowAt = out.indexOf("| api-1s-deadline |");
+  assert.ok(headingAt < rowAt && rowAt < nextHeadingAt, "the row appends at the existing section's end");
+});
+
+test("appendAlsoFlaggedSection: past the cap the section points at the bundle", () => {
+  const entries = Array.from({ length: OVERFLOW_MAX_ROWS + 2 }, (_, i) =>
+    overflowEntry({ id: `extra-${i + 1}`, path: `src/f${i + 1}.go`, line: i + 1 }),
+  );
+  const out = appendAlsoFlaggedSection(sectionSummary(), entries, 2);
+  assert.match(out, /…and 2 more in the artifact bundle's findings ledger \(findings\.json\)\./);
+  assert.equal(
+    out.split("\n").filter((l) => /^\| extra-/.test(l)).length,
+    OVERFLOW_MAX_ROWS,
+    "exactly OVERFLOW_MAX_ROWS rows render",
+  );
+});
+
+test("appendAlsoFlaggedSection: a missing anchor renders the no-anchor cell, pipes and ids escape", () => {
+  const out = appendAlsoFlaggedSection(sectionSummary(), [
+    overflowEntry({ id: "has | pipe", path: "", line: 0, title: "use `a | b` here" }),
+  ]);
+  assert.match(out, /\| has \\\| pipe \|/);
+  assert.match(out, /\| `no anchor` \|/);
+  assert.match(out, /use `a \\\| b` here/);
+});
+
+test("appendAlsoFlaggedSection: zero entries never renders a heading", () => {
+  const summary = sectionSummary();
+  const out = appendAlsoFlaggedSection(summary, [], 0);
+  assert.equal(out, summary, "an empty invisible set leaves the summary byte-identical");
+});
+
+test("inlineRenderedCanonicalIds: tagged, untagged, and unanchorable inlines (BOOP-82)", () => {
+  const findings: Finding[] = [
+    { id: "B-1", expert: "e", severity: "blocking", title: "t", body: "body", path: "a.go", line: 1 },
+    { id: "F-1", expert: "e", severity: "follow-up", title: "t", body: "body", path: "a.go", line: 2 },
+    { id: "F-2", expert: "e", severity: "follow-up", title: "t", body: "body", path: "b.go", line: 3 },
+  ];
+  // A tagged inline renders its finding.
+  assert.deepEqual(
+    [...inlineRenderedCanonicalIds(findings, [{ path: "a.go", line: 1, body: "b", narratorId: "B1" }])],
+    ["B-1"],
+  );
+  // The canonical-shaped tag normalizes to the same finding.
+  assert.deepEqual(
+    [...inlineRenderedCanonicalIds(findings, [{ path: "a.go", line: 2, body: "b", narratorId: "f-1" }])],
+    ["F-1"],
+  );
+  // An untagged inline maps positionally to the first unclaimed finding.
+  assert.deepEqual(
+    [...inlineRenderedCanonicalIds(findings, [{ path: "a.go", line: 1, body: "b" }])],
+    ["B-1"],
+  );
+  // A line-0 (unanchorable) inline is never a posted inline: it renders
+  // nothing visible on the diff.
+  assert.deepEqual(
+    [...inlineRenderedCanonicalIds(findings, [{ path: "a.go", line: 0, body: "b", narratorId: "F2" }])],
+    [],
+  );
+  // No inlines at all: nothing is inline-rendered.
+  assert.deepEqual([...inlineRenderedCanonicalIds(findings, [])], []);
+  assert.deepEqual([...inlineRenderedCanonicalIds(findings, undefined)], []);
+});
