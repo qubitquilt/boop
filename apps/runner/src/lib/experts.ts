@@ -492,6 +492,12 @@ export function buildExpertPrompt(
     '      "body": "1-3 sentence prose. No Observation/Impact/Suggestion formula.",',
     '      "path": "path/to/file.ext",  // optional; omit for cross-cutting findings',
     '      "line": 42  // optional; line in the post-diff file',
+    // BOOP-360 (ADR-RETRO-C-04): the non-issue kind. A check the
+    // expert ran that PASSED is a finding the author should see — as a
+    // verification receipt, never as a defect row. The runner routes
+    // it to the summary's Non-Issues section; the kill filter exempts
+    // it from the no-anchor rule for exactly that reason.
+    '      "kind": "non-issue",  // optional; ONLY when this entry reports a check that ran and passed',
     // BOOP-320: the optional verification block. The runner executes
     // the script under the tool guard and records the outcome on the
     // finding, so a finding nobody checked is not trusted as
@@ -535,6 +541,14 @@ export function buildExpertPrompt(
     "  summarize impact more favorably than that path implies.",
     "- Use severity = blocking only for things that would survive",
     "  an honest 'I disagree' from the author.",
+    // BOOP-360: the non-issue vocabulary's one use. A verification
+    // receipt is not a defect row; stamping it as one would put a
+    // passing check in the Findings table.
+    "- Stamp `kind: \"non-issue\"` only on an entry reporting a check",
+    "  you ran that PASSED (a load run byte-identical to the base, a",
+    "  guard that holds): give the verified file as `path`, omit `line`,",
+    "  and say in `body` what the check was and what it showed. Never",
+    "  stamp it on a defect — a real problem is a finding with a tier.",
     "- Return an empty `findings: []` array when the lens has nothing",
     "  to flag. An empty result is a successful review.",
     "- Do not include a preamble. The JSON is the entire response.",
@@ -763,10 +777,7 @@ function featureBlocks(ctx: Ctx): { verification: boolean; fixInstruction: boole
   };
 }
 
-// parseExpertResponse is exported as the direct test seam: the kind
-// vocabulary (BOOP-360) and the two optional blocks are wire-contract
-// decisions a test pins without driving a full dispatch.
-export function parseExpertResponse(
+function parseExpertResponse(
   text: string | null | undefined,
   name: string,
   // Which of the two optional blocks this run accepts. There is no

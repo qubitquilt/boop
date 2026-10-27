@@ -1590,6 +1590,54 @@ test("reconcileSummary: a non-issue with a verified file carries the path as its
   );
 });
 
+test("reconcileSummary: an anchored non-issue stays out of the tier index and the fold record (BOOP-360)", () => {
+  // The kind exclusion in indexBySeverity is doing real work here: a
+  // non-issue that carries a FULL path:line anchor would otherwise be
+  // a perfectly ordinary info finding — numbered, tabbed, and fold-
+  // tracked. The kind flag must outrank the anchor: it stays out of
+  // the index (no narrator id can resolve to it) and out of the fold
+  // record, and renders only under Non-Issues.
+  const findings: Finding[] = [
+    {
+      id: "k6-verified",
+      expert: "load-performance",
+      severity: "info",
+      title: "Load output byte-identical to develop",
+      body: "The k6 run finished byte-identical to develop.",
+      path: "scripts/k6.smoke.ts",
+      line: 10,
+      kind: "non-issue",
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| I1 | ℹ️ Info | `scripts/k6.smoke.ts:10` | load output byte-identical |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, [
+    // Only B-1: every tiered finding in the list has its table row, so
+    // the fold record's emptiness is meaningful — the only unrepresented
+    // finding is the non-issue, and it must not appear there.
+    ...canonicalFindings().slice(0, 1),
+    ...findings,
+  ]);
+  // The anchored non-issue never becomes a table row: the narrator's
+  // I1 row is a phantom (the index holds no info findings) and drops.
+  assert.doesNotMatch(out, /\|\s*I1\s*\|/);
+  assert.doesNotMatch(out, /ℹ️ Info/);
+  assert.match(out, /## Non-Issues \(explicitly verified\)/);
+  assert.match(
+    out,
+    /- `scripts\/k6\.smoke\.ts` — The k6 run finished byte-identical to develop\./,
+  );
+  assert.equal(report.rowsDropped, 1);
+  assert.equal(report.nonIssuesRendered, 1);
+  assert.deepEqual(report.canonicalFolded, []);
+});
+
 test("reconcileSummary: non-issues merge into the narrator's own Non-Issues section (BOOP-360)", () => {
   // The prompt-compliant narrator writes Non-Issues prose. The
   // reconciler merges into it rather than emitting a second heading —

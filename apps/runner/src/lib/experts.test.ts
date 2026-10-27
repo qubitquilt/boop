@@ -16,7 +16,6 @@ import {
   buildExpertPrompt,
   makeCustomExpert,
   selectSkills,
-  parseExpertResponse,
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
@@ -1343,11 +1342,13 @@ test("runExperts parses expert output wrapped in prose + a ```json fence (boop-2
   }
 });
 
-test("runExperts carries the expert's kind flag, and only the non-issue vocabulary (BOOP-360)", () => {
+test("runExperts carries the expert's kind flag, and only the non-issue vocabulary (BOOP-360)", async () => {
   // ADR-RETRO-C-04: a verified non-issue rides `kind: "non-issue"`
   // through the whole pipeline — the kill filter's no-anchor exemption
-  // keys on it, so the parser dropping the field would silently re-kill
-  // the finding this flag exists to save. An expert's invented kind
+  // keys on it, so the dispatch path dropping the field would silently
+  // re-kill the finding this flag exists to save. The test drives the
+  // real dispatch path (runExperts, not a parser unit) so a regression
+  // that rebuilds findings and drops kind fails here. An invented kind
   // (anything but the one string) must not mint routing behavior.
   const response =
     "```json\n" +
@@ -1370,16 +1371,29 @@ test("runExperts carries the expert's kind flag, and only the non-issue vocabula
     "  ]\n" +
     "}\n" +
     "```";
-  const parsed = parseExpertResponse(
-    response,
-    "silent-fallbacks",
-    { verification: false, fixInstruction: false },
-  );
-  assert.equal(parsed.findings.length, 2);
-  assert.equal(parsed.findings[0].id, "N-1");
-  assert.equal(parsed.findings[0].kind, "non-issue");
-  assert.equal(parsed.findings[1].id, "F-1");
-  assert.equal(parsed.findings[1].kind, undefined, "an invented kind is dropped");
+  const deps = {
+    callOpenRouter: async () => ({
+      text: response,
+      model: "z-ai/glm-5.2",
+      usage: { prompt_tokens: 100, completion_tokens: 200, cost: 0.001 },
+      stepCount: 1,
+    }),
+    fs: {
+      readFile: async () => "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    paths: { configSrc: "/tmp/boop-runner" },
+    postStatus: async () => {},
+    env: { OPENROUTER_API_KEY: "test-key" },
+    log: () => {},
+    errlog: () => {},
+  };
+  const ctx = { openrouterModel: "z-ai/glm-5.2" };
+  const { findings } = await runExperts(["silent-fallbacks"], ctx, deps, {});
+  assert.equal(findings.length, 2);
+  assert.equal(findings[0].id, "N-1");
+  assert.equal(findings[0].kind, "non-issue");
+  assert.equal(findings[1].id, "F-1");
+  assert.equal(findings[1].kind, undefined, "an invented kind is dropped");
 });
 
 // --- buildNarratorFailureReview (boop-214-v2-6 safety net) --------------

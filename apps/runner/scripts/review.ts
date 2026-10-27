@@ -852,11 +852,9 @@ async function main() {
   const review = finalState?.review;
   const findingsPosted = finalState?.findings ?? [];
   const rejectedFindings = finalState?.rejectedFindings ?? [];
-  // BOOP-360 (ADR-RETRO-C-04): the manifest's posted count is
-  // findings-only — verified non-issues are counted separately below
-  // so the totals reconcile with findings.json's arrays
-  // (posted + non_issues + rejected == emitted).
-  const nonIssueCount = findingsPosted.filter((f) => f?.kind === "non-issue").length;
+  // BOOP-360: the full ledger rides to the writer UNFILTERED — the
+  // writer derives the finding totals from these arrays and routes the
+  // non-issues into their own findings.json array (PR #729 F7).
   const lensTelemetry = finalState?.lensTelemetry ?? [];
   const orchestratorTelemetry =
     finalState?.review?.telemetry
@@ -951,10 +949,6 @@ async function main() {
       toolsEnabled: process.env.BOOP_TOOLS_ENABLED !== "0",
       debug,
       inlineCount: recorder.inlines.length,
-      findingEmitted: findingsPosted.length + rejectedFindings.length,
-      findingPosted: findingsPosted.length - nonIssueCount,
-      findingNonIssue: nonIssueCount,
-      findingRejected: rejectedFindings.length,
       confidence: review?.confidence ?? null,
       parseFailed,
       outDir,
@@ -1072,10 +1066,6 @@ async function main() {
       toolsEnabled: process.env.BOOP_TOOLS_ENABLED !== "0",
       debug,
       inlineCount: recorder.inlines.length,
-      findingEmitted: findingsPosted.length + rejectedFindings.length,
-      findingPosted: findingsPosted.length - nonIssueCount,
-      findingNonIssue: nonIssueCount,
-      findingRejected: rejectedFindings.length,
       confidence: review?.confidence ?? null,
       parseFailed,
       outDir,

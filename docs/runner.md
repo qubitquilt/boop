@@ -1814,12 +1814,11 @@ The runner then:
   verification statement. The section merges into the narrator's own
   Non-Issues prose when the narrator wrote one, and is created after
   the Findings table (after Adjacent observations when that section
-  rendered) when it did not. The kill filter's no-anchor rule is the
-  only rule the kind exempts; the narrate stage filters non-issues
-  out of the narrator's source list so the table's positional id
-  contract holds; and the artifact counts them apart (`non_issues` in
-  findings.json and kill-filter.json, `findingNonIssue` in the
-  manifest).
+  rendered) when it did not. The narrate stage filters non-issues out
+  of the narrator's source list so the table's positional id contract
+  holds, the challenge and adversary passes never see them either, and
+  the artifact counts them apart (`non_issues` in findings.json and
+  kill-filter.json, `findingNonIssue` in the manifest).
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## Boop review` (or `re-review #N`) header, the body,
   the `### Artifacts` block, and the standard footer. The artifacts
@@ -2469,8 +2468,13 @@ its content:
 
 - **The kill filter exempts it from the no-anchor rule only.** Its
   anchor is the file it verifies (`path`), or nothing at all when it
-  verifies a whole-run property. The word-count floor still applies,
-  and every other mechanical gate treats it as it would any finding.
+  verifies a whole-run property. The word-count floor still applies.
+- **Every defect-claim gate skips it.** The gates that judge whether a
+  finding's claim holds — the narrator, the challenge pass, the
+  adversary pass, the rule escalator — never see a non-issue: there is
+  no claim to judge. A validator that rejects everything it is shown
+  and an adversary that drops everything still cannot erase a
+  verification receipt.
 - **The narrator never sees it.** The summary reconciler numbers table
   rows by position within each severity tier, so a non-issue in the
   narrator's source list would shift its tier's numbering and could

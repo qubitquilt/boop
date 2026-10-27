@@ -67,6 +67,29 @@ import type {
   ArtifactInline,
 } from "./artifact-octokit.ts";
 
+/**
+ * The finding ledger's totals, derived inside writeArtifact from the
+ * same arrays the files carry (BOOP-360, PR #729 F7):
+ *
+ *   emitted == posted + nonIssue + rejected
+ *
+ * A caller-supplied count cannot drift these — the manifest and the
+ * prometheus snapshot read the derivation, never a second copy.
+ */
+export type FindingTotals = {
+  posted: number;
+  nonIssue: number;
+  rejected: number;
+  emitted: number;
+};
+
+const ZERO_FINDING_TOTALS: FindingTotals = {
+  posted: 0,
+  nonIssue: 0,
+  rejected: 0,
+  emitted: 0,
+};
+
 export type ArtifactMeta = {
   // Inputs
   prOwner: string;
@@ -88,14 +111,11 @@ export type ArtifactMeta = {
   debug: boolean;
   // Totals (filled in by the caller)
   inlineCount: number;
-  // BOOP-360: the caller's posted count is findings-only — verified
-  // non-issues carry their own total below, so the manifest reconciles
-  // with findings.json's `posted` array (posted + non_issues +
-  // rejected == emitted).
-  findingPosted: number;
-  findingNonIssue?: number;
-  findingEmitted: number;
-  findingRejected: number;
+  // BOOP-360 (PR #729 F7): the finding ledger's totals are NOT caller
+  // fields. The writer derives them from the same arrays it writes to
+  // findings.json — the BOOP-69 rule (the copies can't disagree) — so
+  // the manifest and the metric snapshot cannot contradict the files
+  // beside them. See FindingTotals.
   confidence: string | null;
   parseFailed: boolean;
   // Reasoning content emitted by the narrator. Empty when
@@ -427,6 +447,14 @@ export async function writeArtifact(
   // non-issues ride in the caller's list but carry their own count,
   // so kept cannot silently absorb them (BOOP-360).
   const postedFindings = findingsPosted.length - nonIssues.length;
+  // PR #729 F7: the totals derive from the arrays, not from a caller
+  // copy — a manifest that contradicts findings.json cannot be built.
+  const findingTotals: FindingTotals = {
+    posted: postedFindings,
+    nonIssue: nonIssues.length,
+    rejected: findingsRejected.length,
+    emitted: findingsPosted.length + findingsRejected.length,
+  };
   await writeJson(path.join(outDir, "findings.json"), {
     posted: findingsPosted.filter((f) => f.kind !== "non-issue"),
     rejected: findingsRejected,
@@ -612,7 +640,7 @@ export async function writeArtifact(
   // text-based monitoring tools or share on Slack).
   await writeText(
     path.join(outDir, "prometheus-snapshot.txt"),
-    renderPrometheusSnapshot(meta, recorder, orchestratorTelemetry, perLensCost),
+    renderPrometheusSnapshot(meta, recorder, orchestratorTelemetry, perLensCost, findingTotals),
   );
 
   // artifact.manifest.json — THE single manifest (BOOP-74):
@@ -628,7 +656,7 @@ export async function writeArtifact(
   const streams = await buildStreamsManifest(outDir);
   await writeJson(path.join(outDir, "artifact.manifest.json"), {
     schema: "boop-artifact/v2",
-    ...buildManifest(meta, recorder),
+    ...buildManifest(meta, recorder, findingTotals),
     generatedAt: new Date().toISOString(),
     rootPath: path.relative(process.cwd(), outDir) || ".",
     fileCount: files.length,
@@ -755,8 +783,14 @@ export async function buildStreamsManifest(
 // buildManifest renders the run/pr/totals blocks. Since
 // BOOP-74 it feeds artifact.manifest.json (schema
 // boop-artifact/v2) — the schema key itself is owned by the
-// caller.
-function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown {
+// caller. The finding totals arrive derived from the arrays
+// (PR #729 F7), never read off meta, so the manifest cannot
+// contradict findings.json or kill-filter.json.
+function buildManifest(
+  meta: ArtifactMeta,
+  recorder: ArtifactRecorder,
+  findingTotals: FindingTotals,
+): unknown {
   return {
     run: {
       startedAt: meta.startedAt,
@@ -790,12 +824,15 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       // artifact only".
       deliveredToGithub: !meta.localMode,
       inlineCount: recorder.inlines.length,
-      findingEmitted: meta.findingEmitted,
-      findingPosted: meta.findingPosted,
+      // PR #729 F7: the finding ledger reads the derived totals, never
+      // a caller copy — posted + nonIssues + rejected == emitted, and
+      // the numbers cannot disagree with the files beside them.
+      findingEmitted: findingTotals.emitted,
+      findingPosted: findingTotals.posted,
       // BOOP-360: verified non-issues, counted apart from the posted
       // findings so the totals reconcile with findings.json's arrays.
-      findingNonIssue: meta.findingNonIssue ?? 0,
-      findingRejected: meta.findingRejected,
+      findingNonIssue: findingTotals.nonIssue,
+      findingRejected: findingTotals.rejected,
       // Findings the narrator folded into another row or prose
       // (the gap between the ledger and the comment's table).
       findingFolded: Array.isArray(meta.dedupeRecord)
@@ -1041,6 +1078,10 @@ export function renderPrometheusSnapshot(
     costUsd: number;
     stepCount: number;
   }>,
+  // PR #729 F7: the finding ledger totals arrive derived from the
+  // arrays writeArtifact writes, never from meta. The default keeps
+  // the direct-render callers (tests) at a zero ledger.
+  findingTotals: FindingTotals = ZERO_FINDING_TOTALS,
 ): string {
   const lines: string[] = [];
   let collapsedTotal = 0;
@@ -1086,12 +1127,12 @@ export function renderPrometheusSnapshot(
     "gauge",
     "Findings by lens and severity",
     [
-      { name: "boop_artifact_findings_total", labels: `{outcome="posted"}`, value: meta.findingPosted },
+      { name: "boop_artifact_findings_total", labels: `{outcome="posted"}`, value: findingTotals.posted },
       // BOOP-360: verified non-issues as their own outcome, so the
       // posted number stays findings-only on the metric panel too.
-      { name: "boop_artifact_findings_total", labels: `{outcome="non_issue"}`, value: meta.findingNonIssue ?? 0 },
-      { name: "boop_artifact_findings_total", labels: `{outcome="rejected"}`, value: meta.findingRejected },
-      { name: "boop_artifact_findings_total", labels: `{outcome="emitted"}`, value: meta.findingEmitted },
+      { name: "boop_artifact_findings_total", labels: `{outcome="non_issue"}`, value: findingTotals.nonIssue },
+      { name: "boop_artifact_findings_total", labels: `{outcome="rejected"}`, value: findingTotals.rejected },
+      { name: "boop_artifact_findings_total", labels: `{outcome="emitted"}`, value: findingTotals.emitted },
     ],
     plain,
     lines,
