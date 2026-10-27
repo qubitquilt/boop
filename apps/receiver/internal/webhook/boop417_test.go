@@ -300,13 +300,16 @@ func TestSubmitJobCoreRollsBackOnSecretFailure(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	h := newSubmitCoreTestHandler(st, kube)
 	h.kmsProvider = kms.NewNoop()
-
 	// Break only the Secret create; the Job create still works,
 	// so the rollback is what stands between the operator and a
 	// 30-minute ContainerCreating pod.
 	kube.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInternalError(errors.New("etcd unavailable"))
 	})
+	// BOOP-294 review F2: record whether the run row existed when the
+	// Job was created — the direct pin on the QUB-101 ordering.
+	rowExistedAtJobCreate := false
+	kube.PrependReactor("create", "jobs", rowSeenBeforeJobReactor(h, ctx, &rowExistedAtJobCreate))
 
 	res, err := h.submitJobCore(ctx, submitJobArgs{
 		delivery:       "delivery-417-rollback",
@@ -334,10 +337,15 @@ func TestSubmitJobCoreRollsBackOnSecretFailure(t *testing.T) {
 	if _, gerr := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{}); !apierrors.IsNotFound(gerr) {
 		t.Errorf("Job %s survived the rollback; get err = %v", jobName, gerr)
 	}
-	// BOOP-294 review F2: UpsertRun precedes the Job create (QUB-101),
-	// so the rollback leaves the running row the runner's first POST
-	// looks for. A refactor that moved the row write after createJob
-	// would strand it while every K8s assertion above stays green.
+	// BOOP-294 review F2: the rollback leaves the running row the
+	// runner's first POST looks for. The post-rollback shape alone
+	// cannot prove the QUB-101 ordering — a refactor that moved the row
+	// write between createJob and the Secret write keeps it — so
+	// rowExistedAtJobCreate (the reactor above) pins row-before-Job
+	// directly.
+	if !rowExistedAtJobCreate {
+		t.Error("the run row was not yet persisted when the Job was created (QUB-101: row before Job)")
+	}
 	row, rerr := st.GetRun(ctx, jobName)
 	if rerr != nil {
 		t.Fatalf("get run row after rollback: %v", rerr)

@@ -2276,7 +2276,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// points at whichever file applies. The write-and-rollback contract
 	// is shared with the rerun path (BOOP-294) — writeTenantKeySecret.
 	if byokKey != "" {
-		if err := h.writeTenantKeySecret(ctx, created, byokKey); err != nil {
+		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret", "delivery", args.delivery, "job", jobName, "err", err)
 			return res, err
 		}

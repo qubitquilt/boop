@@ -1,9 +1,11 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -67,9 +69,34 @@ func ownerRefUIDRequiredReactor(action k8stesting.Action) (bool, runtime.Object,
 	return false, nil, nil
 }
 
-func seedBOOP294Run(t *testing.T, h *Handler, withKey bool, status store.RunStatus) store.Run {
+// rowSeenBeforeJobReactor records whether the run row the created Job
+// maps to is already persisted at Job-create time. It never handles the
+// action — the chain continues to the next reactor (or the default
+// store). This is the assertion that pins the QUB-101 ordering (the run
+// row commits before the Job exists): the post-rollback row assertions
+// alone cannot prove it, because a refactor that moved the row write
+// between createJob and the Secret write leaves the same post-rollback
+// shape behind. BOOP-294 review F2.
+func rowSeenBeforeJobReactor(h *Handler, ctx context.Context, seen *bool) func(k8stesting.Action) (bool, runtime.Object, error) {
+	return func(action k8stesting.Action) (bool, runtime.Object, error) {
+		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+		_, err := h.store.GetRun(ctx, job.Name)
+		*seen = err == nil
+		return false, nil, nil
+	}
+}
+
+// boop294Seed names the fixture axes so call sites read locally
+// (review O2): whether the tenant has a stored BYOK key, and the prior
+// run's status.
+type boop294Seed struct {
+	tenantKey bool
+	status    store.RunStatus
+}
+
+func seedBOOP294Run(t *testing.T, h *Handler, seed boop294Seed) store.Run {
 	t.Helper()
-	if withKey {
+	if seed.tenantKey {
 		seedTenantWithByokKey(t, h.store, "acme", boop417Key)
 	} else {
 		seedTenantWithNoKey(t, h.store, "acme")
@@ -79,7 +106,7 @@ func seedBOOP294Run(t *testing.T, h *Handler, withKey bool, status store.RunStat
 		ID: "boop-acme-repo-42-abcdef1", TenantID: "acme",
 		Owner: "acme", Repo: "repo", PRNumber: 42,
 		CommitSHA: "abcdef1234567890", BaseRef: "main", ReviewNumber: 1,
-		InstallationID: 12345, Status: status, StartedAt: time.Now().UTC(),
+		InstallationID: 12345, Status: seed.status, StartedAt: time.Now().UTC(),
 	}
 	if _, err := h.store.UpsertRun(context.Background(), prior); err != nil {
 		t.Fatalf("seed run: %v", err)
@@ -88,24 +115,23 @@ func seedBOOP294Run(t *testing.T, h *Handler, withKey bool, status store.RunStat
 }
 
 func TestBOOP294RerunTenantKey(t *testing.T) {
-	// Both terminal prior statuses a rerun accepts (BOOP-294 review O1):
+	// Both terminal prior statuses a rerun accepts (review O1, round 1):
 	// a rerun must carry the tenant key whether the prior review failed
 	// or succeeded, and fall back to the platform key when the tenant
 	// stored none.
 	for _, tc := range []struct {
-		withKey bool
-		name    string
-		status  store.RunStatus
+		seed boop294Seed
+		name string
 	}{
-		{true, "tenant key/failed prior", store.StatusFailed},
-		{true, "tenant key/succeeded prior", store.StatusSucceeded},
-		{false, "platform fallback/failed prior", store.StatusFailed},
-		{false, "platform fallback/succeeded prior", store.StatusSucceeded},
+		{boop294Seed{tenantKey: true, status: store.StatusFailed}, "tenant key/failed prior"},
+		{boop294Seed{tenantKey: true, status: store.StatusSucceeded}, "tenant key/succeeded prior"},
+		{boop294Seed{status: store.StatusFailed}, "platform fallback/failed prior"},
+		{boop294Seed{status: store.StatusSucceeded}, "platform fallback/succeeded prior"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			h := newTestHandlerWithStoreAndKube(t)
-			prior := seedBOOP294Run(t, h, tc.withKey, tc.status)
+			prior := seedBOOP294Run(t, h, tc.seed)
 			client := h.kube.(*fake.Clientset)
 			client.PrependReactor("create", "jobs", uidAssigningJobReactor(client))
 			client.PrependReactor("create", "secrets", ownerRefUIDRequiredReactor)
@@ -132,7 +158,7 @@ func TestBOOP294RerunTenantKey(t *testing.T) {
 				}
 				cont := byokContainer(t, job)
 				secret, err := client.CoreV1().Secrets("dev-tools").Get(ctx, tenantKeySecretName(id), metav1.GetOptions{})
-				if tc.withKey {
+				if tc.seed.tenantKey {
 					assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/tenant-openrouter-api-key")
 					mount := findMount(cont, "/secrets/tenant-openrouter-api-key")
 					vol := findVolume(job, "tenant-openrouter-key")
@@ -175,11 +201,13 @@ func TestBOOP294RerunTenantKey(t *testing.T) {
 func TestBOOP294RerunSecretFailureRollsBackJob(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHandlerWithStoreAndKube(t)
-	prior := seedBOOP294Run(t, h, true, store.StatusFailed)
+	prior := seedBOOP294Run(t, h, boop294Seed{tenantKey: true, status: store.StatusFailed})
 	client := h.kube.(*fake.Clientset)
 	client.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInternalError(errors.New("secret create failed"))
 	})
+	rowExistedAtJobCreate := false
+	client.PrependReactor("create", "jobs", rowSeenBeforeJobReactor(h, ctx, &rowExistedAtJobCreate))
 	id, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{})
 	if err == nil || !strings.Contains(err.Error(), "tenant key secret") {
 		t.Fatalf("CreateRerunJob error = %v, want Secret failure", err)
@@ -187,11 +215,15 @@ func TestBOOP294RerunSecretFailureRollsBackJob(t *testing.T) {
 	if _, err := client.BatchV1().Jobs("dev-tools").Get(ctx, id, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Errorf("rerun Job survived Secret failure: %v", err)
 	}
-	// BOOP-294 review F2: the run-row write precedes the Job create, so
-	// the rollback leaves the pending row (the target of the runner's
-	// first POST) and the prior's superseded_by_id lineage in place. A
-	// refactor that moved the row write after the Job create would flip
-	// both while every K8s assertion above stays green.
+	if !rowExistedAtJobCreate {
+		t.Error("the run row was not yet persisted when the Job was created (QUB-101: row before Job)")
+	}
+	// BOOP-294 review F2: after the rollback the rerun row the runner's
+	// first POST targets is still pending, and the prior still carries
+	// the superseded_by_id lineage. rowExistedAtJobCreate above is what
+	// pins the QUB-101 ordering — these post-rollback assertions cannot
+	// distinguish it from a refactor that moved the row write between
+	// createJob and the Secret write, which leaves the same shape.
 	row, err := h.store.GetRun(ctx, id)
 	if err != nil {
 		t.Fatalf("get rerun row after rollback: %v", err)
@@ -214,7 +246,7 @@ func TestBOOP294RerunSecretFailureRollsBackJob(t *testing.T) {
 func TestBOOP294RerunDecryptFailureDoesNotPersist(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHandlerWithStoreAndKube(t)
-	prior := seedBOOP294Run(t, h, true, store.StatusFailed)
+	prior := seedBOOP294Run(t, h, boop294Seed{tenantKey: true, status: store.StatusFailed})
 	h.kmsProvider = failingKMS{}
 	if _, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{}); !errors.Is(err, errTenantSecretDecrypt) {
 		t.Fatalf("CreateRerunJob error = %v, want decrypt failure", err)
@@ -226,5 +258,54 @@ func TestBOOP294RerunDecryptFailureDoesNotPersist(t *testing.T) {
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil || len(jobs.Items) != 0 {
 		t.Errorf("Jobs created after decrypt failure: err = %v", err)
+	}
+}
+
+// TestBOOP294RerunUnattributedPriorWarnsOnStoredKey (review O1, round
+// 2): an unattributed prior — a legacy row or the verified-tenant
+// lookup's fail-open, which the row shape cannot tell apart — reruns on
+// the platform key. When the owning tenant stores a BYOK key, that
+// downgrade is surfaced with a Warn, and the Job still mounts only the
+// platform key: the advisory changes no behavior.
+func TestBOOP294RerunUnattributedPriorWarnsOnStoredKey(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHandlerWithStoreAndKube(t)
+	var logs bytes.Buffer
+	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	h.kmsProvider = kms.NewNoop()
+
+	seedTenantWithByokKey(t, h.store, "acme", boop417Key)
+	instID := int64(12345)
+	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5, GitHubAppID: &instID,
+	}); err != nil {
+		t.Fatalf("stamp github app id: %v", err)
+	}
+
+	prior := store.Run{
+		ID: "boop-acme-repo-42-abcdef1", Owner: "acme", Repo: "repo", PRNumber: 42,
+		CommitSHA: "abcdef1234567890", BaseRef: "main", ReviewNumber: 1,
+		InstallationID: 12345, Status: store.StatusFailed, StartedAt: time.Now().UTC(),
+		// TenantID empty: the unattributed row shape.
+	}
+	if _, err := h.store.UpsertRun(ctx, prior); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	id, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{})
+	if err != nil {
+		t.Fatalf("CreateRerunJob: %v", err)
+	}
+	job, err := h.kube.BatchV1().Jobs("dev-tools").Get(ctx, id, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	cont := byokContainer(t, job)
+	assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/openrouter-api-key")
+	if findMount(cont, "/secrets/tenant-openrouter-api-key") != nil || findVolume(job, "tenant-openrouter-key") != nil {
+		t.Error("unattributed rerun got the tenant key mount or volume")
+	}
+	if !strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
+		t.Errorf("the downgrade Warn is missing from the logs: %s", logs.String())
 	}
 }

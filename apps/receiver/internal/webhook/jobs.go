@@ -104,10 +104,10 @@ func (h *Handler) createJob(ctx context.Context, job *batchv1.Job) (*batchv1.Job
 // would have no owner and would outlive its review as an orphan
 // holding a live tenant credential.
 //
-// On failure the caller deletes the Job (see submitJobCore): a
-// Job whose Secret never arrives would sit in ContainerCreating
-// until activeDeadlineSeconds, burning the full window on a
-// review that can never start.
+// On failure writeTenantKeySecretOrRollback deletes the Job and
+// fails the submission: a Job whose Secret never arrives would sit
+// in ContainerCreating until activeDeadlineSeconds, burning the
+// full window on a review that can never start.
 func (h *Handler) createTenantKeySecret(ctx context.Context, job *batchv1.Job, key string) error {
 	if key == "" || job == nil {
 		return nil
@@ -167,25 +167,26 @@ func (h *Handler) createTenantKeySecret(ctx context.Context, job *batchv1.Job, k
 	return nil
 }
 
-// writeTenantKeySecret writes the tenant's BYOK key into the per-Job
-// Secret the Job mounts (BOOP-293) and owns the failure contract shared
-// by both submission surfaces (submitJobCore, CreateRerunJob): a failed
-// Secret create deletes the Job and fails the submission, because a Job
-// whose Secret never arrives would sit in ContainerCreating until
-// activeDeadlineSeconds burns the full window on a review that can
-// never start. The rollback runs on a fresh context — the caller's
-// context may already be past its budget, and a cleanup that inherits a
-// dead ctx silently does nothing.
+// writeTenantKeySecretOrRollback writes the tenant's BYOK key into the
+// per-Job Secret the Job mounts (BOOP-293) and owns the failure
+// contract shared by both submission surfaces (submitJobCore,
+// CreateRerunJob): a failed Secret create deletes the Job (the
+// rollback) and fails the submission, because a Job whose Secret never
+// arrives would sit in ContainerCreating until activeDeadlineSeconds
+// burns the full window on a review that can never start. The rollback
+// runs on a fresh context — the caller's context may already be past
+// its budget, and a cleanup that inherits a dead ctx silently does
+// nothing.
 //
-// The Job here must be the create response (see createJob): the
-// Secret's ownerReference takes the server-assigned UID.
-func (h *Handler) writeTenantKeySecret(ctx context.Context, job *batchv1.Job, byokKey string) error {
-	if err := h.createTenantKeySecret(ctx, job, byokKey); err != nil {
+// createdJob must be the create response (see createJob): the Secret's
+// ownerReference takes the server-assigned UID.
+func (h *Handler) writeTenantKeySecretOrRollback(ctx context.Context, createdJob *batchv1.Job, byokKey string) error {
+	if err := h.createTenantKeySecret(ctx, createdJob, byokKey); err != nil {
 		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if delErr := h.deleteJob(rollbackCtx, job.Name); delErr != nil && !isNotFound(delErr) {
+		if delErr := h.deleteJob(rollbackCtx, createdJob.Name); delErr != nil && !isNotFound(delErr) {
 			h.logger.Warn("rollback job delete after tenant key secret failure",
-				"job", job.Name, "err", delErr)
+				"job", createdJob.Name, "err", delErr)
 		}
 		return fmt.Errorf("create tenant key secret: %w", err)
 	}
