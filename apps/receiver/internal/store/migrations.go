@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 47
+const currentSchemaVersion = 48
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1141,6 +1141,14 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 47: %w", err)
 		}
 		v = 47
+	}
+	// BOOP-431: preserve the verbatim snippet for re-review anchoring.
+	// Existing rows remain NULL; the one-way finding key cannot recover it.
+	if v < 48 {
+		if err := applyBlock(ctx, db, 48, "migrateV48", migrateV48); err != nil {
+			return fmt.Errorf("migration 48: %w", err)
+		}
+		v = 48
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3103,4 +3111,12 @@ func migrateV47(ctx context.Context, tx *sql.Tx) error {
 		return fmt.Errorf("migration v47: backfill hard_category: %w", err)
 	}
 	return nil
+}
+
+// migrateV48 (BOOP-431) keeps the verbatim snippet on PR-scoped rows.
+// Previously recorded rows have no recoverable snippet and remain NULL.
+func migrateV48(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v48")
+	m.addColumn("pr_findings", "snippet", "TEXT")
+	return m.migrationError()
 }
