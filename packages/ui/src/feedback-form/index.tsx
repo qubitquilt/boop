@@ -133,7 +133,10 @@ export function FeedbackForm({
             type="button"
             onClick={() => setRating(n)}
             aria-label={`Rate ${n}`}
-            aria-pressed={n <= rating}
+            // Pressed only on the dot that IS the value: cumulative
+            // pressed state read as three toggles down instead of one
+            // rating.
+            aria-pressed={n === rating}
             style={{
               background: "transparent",
               border: 0,

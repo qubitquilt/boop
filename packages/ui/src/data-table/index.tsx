@@ -280,6 +280,11 @@ export function DataTable<T>({
                 onKeyDown={
                   onRowClick
                     ? (e) => {
+                        // Keydown bubbles from the links inside the row:
+                        // without this guard, Enter on a tenant/PR link
+                        // runs the row action and preventDefault cancels
+                        // the link's own activation.
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           onRowClick(row);

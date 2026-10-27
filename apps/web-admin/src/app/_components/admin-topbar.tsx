@@ -37,11 +37,10 @@ const pageMeta: Record<string, { eyebrow: string; title: string }> = {
 function metaFor(path: string): { eyebrow: string; title: string } {
   if (pageMeta[path]) return pageMeta[path];
   if (path.startsWith("/tenants/")) {
-    // The breadcrumb names the tenant the reader is on (its id — the
-    // display name lives on the page itself) instead of a generic
-    // "Tenant detail".
-    const id = decodeURIComponent(path.split("/")[2] ?? "");
-    return { eyebrow: "Tenants", title: id || "Tenant detail" };
+    // "Tenant detail", not the raw id: the heading outline should not
+    // lead with an opaque identifier. The tab title carries the id
+    // (the page's generateMetadata) and the display name is the h2.
+    return { eyebrow: "Tenants", title: "Tenant detail" };
   }
   if (path.startsWith("/runs/")) {
     return { eyebrow: "Runs", title: "Run detail" };

@@ -3,6 +3,7 @@ import { PageContainer, PrStatusBadge } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
 import { PRDetailTables } from "./_pr-tables";
+import { safeDecode } from "@/lib/url-label";
 
 // The tab title names the PR the reader is on; the params carry
 // the key, so this needs no extra fetch.
@@ -11,7 +12,7 @@ export async function generateMetadata(props: {
 }) {
   const { owner, repo, number } = await props.params;
   return {
-    title: `${decodeURIComponent(owner)}/${decodeURIComponent(repo)}#${number}`,
+    title: `${safeDecode(owner)}/${safeDecode(repo)}#${number}`,
   };
 }
 

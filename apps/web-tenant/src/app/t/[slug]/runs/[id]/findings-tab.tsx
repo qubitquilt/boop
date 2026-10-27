@@ -14,23 +14,30 @@ import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 // A finding's posting state is its own meaning — not a run status.
 // The run-status badges here read "Completed" / "Canceled" for what is
 // actually "posted to the thread" / "rejected by the kill filter".
-function FindingStateBadge({ posted, rejected }: { posted: boolean; rejected: boolean }) {
-  const state = posted
-    ? { glyph: "✓", label: "Posted", className: "text-status-succeeded-fg" }
-    : rejected
-      ? { glyph: "✕", label: "Rejected", className: "text-status-failed-fg" }
-      : { glyph: "○", label: "Not posted", className: "text-muted-foreground" };
+type FindingState = "posted" | "rejected" | "not-posted";
+
+const FINDING_STATES: Record<
+  FindingState,
+  { glyph: string; label: string; className: string; testid: string }
+> = {
+  posted: { glyph: "✓", label: "Posted", className: "text-status-succeeded-fg", testid: "finding-state-posted" },
+  rejected: { glyph: "✕", label: "Rejected", className: "text-status-failed-fg", testid: "finding-state-rejected" },
+  "not-posted": { glyph: "○", label: "Not posted", className: "text-muted-foreground", testid: "finding-state-not-posted" },
+};
+
+function FindingStateBadge({ state }: { state: FindingState }) {
+  const s = FINDING_STATES[state];
   return (
     <Badge
       variant="outline"
-      data-testid={`finding-state-${state.label.toLowerCase().replace(" ", "-")}`}
+      data-testid={s.testid}
       className={cn(
         "gap-1.5 rounded-sm bg-transparent border-border px-1.5 py-0 font-medium",
-        state.className,
+        s.className,
       )}
     >
-      <span aria-hidden>{state.glyph}</span>
-      {state.label}
+      <span aria-hidden>{s.glyph}</span>
+      {s.label}
     </Badge>
   );
 }
@@ -128,7 +135,7 @@ export function FindingsTab({
             render: (f) =>
               f.posted ? (
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <FindingStateBadge posted rejected={false} />
+                  <FindingStateBadge state="posted" />
                   {f.posted_comment_id ? (
                     <a
                       href={`${f.thread_base}#issuecomment-${f.posted_comment_id}`}
@@ -151,7 +158,7 @@ export function FindingsTab({
                 </div>
               ) : (
                 <div>
-                  <FindingStateBadge posted={false} rejected={Boolean(f.rejected_reason)} />
+                  <FindingStateBadge state={f.rejected_reason ? "rejected" : "not-posted"} />
                   {f.rejected_reason ? (
                     <div
                       style={{

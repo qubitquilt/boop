@@ -1,12 +1,10 @@
 import type { ReactNode } from "react";
 
-// Static page title. The page renders as "Runner" via the root
-// layout's "%s · <app>" template. The page itself is a client component, and Next only
-// reads `metadata` from server files, so the title lives on this
+// Static page title. A bare title inherits the root layout's
+// "%s · BoopPr" template. The page is a client component, and Next
+// only reads `metadata` from server files, so the title lives on this
 // pass-through layout.
-export const metadata = {
-  title: { default: "Runner", template: "%s · BoopPr" },
-};
+export const metadata = { title: "Runner" };
 
 export default function Layout({ children }: { children: ReactNode }) {
   return children;

@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { Topbar } from "@boop/ui";
 import type { ReactNode } from "react";
+import { safeDecode } from "@/lib/url-label";
 
 // The tenant topbar — derives breadcrumbs from the current
 // path. Lives at the top of the AppShell's main pane. Pages
@@ -43,7 +44,7 @@ function metaFor(path: string): { eyebrow: string; title: string } {
     const [, , owner, repo, number] = seg.split("/");
     return {
       eyebrow: "Pull requests",
-      title: `${decodeURIComponent(owner)}/${decodeURIComponent(repo)}#${number}`,
+      title: `${safeDecode(owner)}/${safeDecode(repo)}#${number}`,
     };
   }
   if (seg.startsWith("/settings/")) {

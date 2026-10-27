@@ -49,9 +49,10 @@ export default async function LoginPage(
 
   return (
     <div style={page}>
-      {/* Standalone page — no topbar renders here, so the page's h1
-          lives on this frame and is visually hidden. */}
-      <h1 className="sr-only">Sign in to the admin console</h1>
+      {/* No page-level heading here: the admin root layout wraps every
+          route — /login included — in AdminShell, whose Topbar title is
+          the page's h1. A second h1 on this page announced "Boop admin"
+          and then repeated the heading. */}
       <div style={{ width: "100%", maxWidth: 420 }}>
         <div
           style={{

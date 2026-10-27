@@ -1,12 +1,13 @@
 import { getAdminTenantSummary, type TenantSummary } from "@boop/api-client/admin-tenant";
 import { adminApi } from "../../../lib/admin-api";
 import { TenantDetail } from "./tenant-detail";
+import { safeDecode } from "../../../lib/url-label";
 
 
 // The tab title names the tenant the reader is on.
 export async function generateMetadata(props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
-  return { title: decodeURIComponent(id) };
+  return { title: safeDecode(id) };
 }
 
 // BOOP-43: the tenant-detail route. The server component

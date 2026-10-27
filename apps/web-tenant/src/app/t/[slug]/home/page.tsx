@@ -106,9 +106,10 @@ export default async function TenantHome(props: {
           value={fmtUSD(kpis.cost_this_month)}
           delta={
             budgetPct != null
-              ? // The percentage is the real spend against the cap: a
-                // hardcoded 0% told every tenant they had spent nothing,
-                // no matter what the dollar figure next to it said.
+              ? // The percentage is the real spend against the cap —
+                // past 100 is the point, so it is not clamped like the
+                // progress bars are. At or over the cap the value
+                // itself turns blocking instead of rendering neutral.
                 {
                   pct: budgetPct,
                   direction: "flat",
@@ -116,6 +117,7 @@ export default async function TenantHome(props: {
                 }
               : undefined
           }
+          accent={budgetPct != null && budgetPct >= 100 ? "bad" : "default"}
         />
         <KpiCard
           label="Active members"
