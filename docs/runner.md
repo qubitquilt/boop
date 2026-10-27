@@ -26,7 +26,7 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 30-sub-stage workflow
+The `sniff` macro-stage walks this 31-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → scope → select → repo-context → ci-artifact → rules →
