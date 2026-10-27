@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { run, buildOrchestratorLensRow } from "./index.ts";
 import { createCleanupRegistry } from "./lib/git.ts";
+import type { FetchLike } from "./types.ts";
 
 // Integration tests for the runner pipeline.
 //
@@ -862,26 +863,36 @@ test("run: parse failure on first review also skips the post (no cleanup either 
 // numeric status on every response (the dashboard post helper treats
 // a missing status as a failure, which would break the durable
 // stage-state write and cascade into resume logic), and a record of
-// every call so the tests can assert on the wire bodies.
+// every call so the tests can assert on the wire bodies. The
+// optional bundleIndex gate parks the bundle's index response behind
+// a deferred, so a test can prove ordering against the upload's
+// SETTLEMENT rather than its start (re-review #3 F1).
 function artifactAwareFetch(
   record: Array<{ url: string; method: string; body?: string }>,
   events: string[] = [],
-) {
-  return async (url: any, init?: any) => {
-    record.push({
-      url: String(url),
-      method: init?.method ?? "GET",
-      body: init?.body
-        ? typeof init.body === "string"
-          ? init.body
-          : new TextDecoder().decode(new Uint8Array(init.body))
-        : undefined,
-    });
-    if (String(url).includes("/access_tokens")) {
-      return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }) };
-    }
-    if (String(url).includes("/artifacts/presign")) {
+  gates: { bundleIndex?: Promise<void> } = {},
+): FetchLike {
+  return async (url: string, opts?: Record<string, unknown>) => {
+    const method = typeof opts?.method === "string" ? opts.method : "GET";
+    const rawBody: unknown = opts?.body;
+    const body =
+      rawBody == null
+        ? undefined
+        : typeof rawBody === "string"
+          ? rawBody
+          : new TextDecoder().decode(new Uint8Array(rawBody as ArrayLike<number>));
+    record.push({ url, method, body });
+    if (url.includes("/access_tokens")) {
       return {
+        ok: true,
+        status: 200,
+        text: async () => "",
+        json: async () => ({ token: "ghs_install_token" }),
+      };
+    }
+    if (url.includes("/artifacts/presign")) {
+      return {
+        ok: true,
         status: 200,
         text: async () =>
           JSON.stringify({
@@ -890,21 +901,32 @@ function artifactAwareFetch(
             retention_days: 90,
             expires_at: new Date().toISOString(),
           }),
+        json: async () => ({}),
       };
     }
-    if (init?.method === "PUT") {
-      return { status: 200, text: async () => "" };
+    if (method === "PUT") {
+      return { ok: true, status: 200, text: async () => "", json: async () => ({}) };
     }
-    if (String(url).includes("/artifacts/index")) {
-      events.push(`index:${record[record.length - 1].body && JSON.parse(record[record.length - 1].body || "{}").kind}`);
-      return { status: 204, text: async () => "" };
+    if (url.includes("/artifacts/index")) {
+      const kind = body ? (JSON.parse(body) as { kind?: string }).kind : undefined;
+      // The event marks the response's RESOLUTION, not the request's
+      // start — with the gate held, the event cannot fire, so an
+      // ordering assertion against it cannot pass early.
+      if (kind === "expert_failure" && gates.bundleIndex) await gates.bundleIndex;
+      events.push(`index:${kind}`);
+      return { ok: true, status: 204, text: async () => "", json: async () => ({}) };
     }
     // A stage-state GET answers with a valid empty state so the run
     // starts fresh without the read-retry noise.
-    if (String(url).includes("/stage-state") && init?.method === "GET") {
-      return { status: 200, text: async () => JSON.stringify({ state: [] }) };
+    if (url.includes("/stage-state") && method === "GET") {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ state: [] }),
+        json: async () => ({}),
+      };
     }
-    return { status: 204, text: async () => "" };
+    return { ok: true, status: 204, text: async () => "", json: async () => ({}) };
   };
 }
 
@@ -989,12 +1011,21 @@ test("run: parse-failure exit uploads the expert-failure bundle (BOOP-433)", asy
 test("run: catch-path failure uploads the expert-failure bundle before the failed status (BOOP-433)", async () => {
   // A narrate-stage throw after the experts ran is the mid-flight
   // failure shape: the catch block runs postRunnerTelemetryIfAny,
-  // which must upload the bundle.
+  // which must upload the bundle. F1 (re-review #3): the bundle must
+  // also SETTLE before the failure status posts — the ordering is
+  // asserted against the upload's resolved index response, not its
+  // request start.
   const record: Array<{ url: string; method: string; body?: string }> = [];
-  const octokit = fakeOctokit();
+  const events: string[] = [];
+  const octokit = fakeOctokit({
+    updateComment: async (args: { body?: string }) => {
+      if (/Review failed/.test(String(args?.body))) events.push("failed-status");
+      return { data: { id: 1, body: args?.body } };
+    },
+  });
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    fetchImpl: artifactAwareFetch(record),
+    fetchImpl: artifactAwareFetch(record, events),
     expertOverrides: expertOverridesWithOneFailure(),
     runNarrator: async () => {
       throw new Error("narrate exploded after dispatch");
@@ -1006,6 +1037,13 @@ test("run: catch-path failure uploads the expert-failure bundle before the faile
   const failedBody = octokit.calls.updateComment.map((c) => c.body)
     .find((b) => /Review failed/.test(b));
   assert.ok(failedBody, "expected a failure block on the status comment");
+  const bundleAt = events.indexOf("index:expert_failure");
+  const failedAt = events.indexOf("failed-status");
+  assert.ok(bundleAt >= 0, "the bundle index response must resolve");
+  assert.ok(
+    failedAt > bundleAt,
+    "the failure status must post only after the bundle upload settled",
+  );
 });
 
 test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 143 (BOOP-433)", async () => {
@@ -1020,10 +1058,15 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
   const baselineSigterm = process.listenerCount("SIGTERM");
   let narrateEntered = false;
   let releaseNarrate: (() => void) | null = null;
+  let releaseBundleIndex: (() => void) | null = null;
   const narrateGate = new Promise<void>((resolve) => { releaseNarrate = resolve; });
+  // F1 (re-review #3): the bundle's index response parks behind this
+  // deferred, so the test can prove the handler exits only after the
+  // upload settles — and not while it is still in flight.
+  const bundleIndexGate = new Promise<void>((resolve) => { releaseBundleIndex = resolve; });
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    fetchImpl: artifactAwareFetch(record, events),
+    fetchImpl: artifactAwareFetch(record, events, { bundleIndex: bundleIndexGate }),
     // The dispatch pool picks experts from the PR-type catalog; the
     // ones it picks here are not among the stubbed names, so they
     // fail naturally (no model wired for the real callOpenRouter) —
@@ -1038,11 +1081,12 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
   });
   const realExit = process.exit;
   const exitCalls: Array<number | undefined> = [];
-  (process as any).exit = (code?: number) => {
+  const fakeExit = ((code?: number) => {
     events.push("exit");
     exitCalls.push(code);
     return undefined as never;
-  };
+  }) as typeof process.exit;
+  process.exit = fakeExit;
   const runPromise = run(artifactEnv, overrides).then(
     () => null,
     (e) => e,
@@ -1064,7 +1108,24 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
       "run() must register the SIGTERM handler",
     );
     process.emit("SIGTERM");
-    // The handler is async (record → flush → exit); wait for exit.
+    // While the bundle's index request is parked behind the deferred,
+    // flush() cannot settle the upload, so the handler must NOT have
+    // exited yet.
+    const parkedUntil = Date.now() + 250;
+    while (Date.now() < parkedUntil) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.deepEqual(
+      exitCalls,
+      [],
+      "the handler must not exit while the bundle upload is unsettled",
+    );
+    assert.ok(
+      !events.includes("index:expert_failure"),
+      "the bundle index event marks resolution and must not fire while parked",
+    );
+    // Release the upload; the handler settles and exits 143.
+    releaseBundleIndex?.();
     const exitDeadline = Date.now() + 5000;
     while (exitCalls.length === 0 && Date.now() < exitDeadline) {
       await new Promise((r) => setTimeout(r, 10));
@@ -1076,7 +1137,7 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
     assert.ok(bundleIndexedAt >= 0, "the bundle must be indexed");
     assert.ok(
       events.indexOf("exit") > bundleIndexedAt,
-      "flush (the bundle index POST) must settle before exit",
+      "exit must follow the bundle index response's resolution",
     );
     // The dedupe flag holds: the run's own end-of-run path must not
     // upload a second bundle.
@@ -1091,8 +1152,9 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
       "run() must remove the handler in finally",
     );
   } finally {
-    (process as any).exit = realExit;
+    process.exit = realExit;
     releaseNarrate?.();
+    releaseBundleIndex?.();
   }
 });
 

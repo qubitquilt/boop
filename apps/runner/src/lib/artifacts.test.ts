@@ -308,8 +308,10 @@ test("runtime recordExpertFailure serializes a raw Error through serializeExpert
   // does (review #1 B1).
   const { calls, deps } = mockRuntimeFetch();
   const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
-  const err = new Error("OpenRouter completion failed (402): upstream body");
-  (err as any).statusCode = 402;
+  const err = Object.assign(
+    new Error("OpenRouter completion failed (402): upstream body"),
+    { statusCode: 402 },
+  );
   rt.recordExpertFailure([{ name: "naming-clarity", err }]);
   assert.equal(rt.indexEntries().length, 1);
   const entry = rt.indexEntries()[0];
