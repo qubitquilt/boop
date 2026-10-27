@@ -28,7 +28,7 @@ import { reviewHeader } from "../../review-header.ts";
 import { statusCommentKey, withCommentWrite } from "./comment_queue.ts";
 import { confidenceBadge, inlineTierBadge, verdictBadge, type ReviewVerdict } from "../badges.ts";
 import { stripEmojiFromProse } from "../summary_format.ts";
-import { ALSO_FLAGGED_HEADING } from "../summary_reconcile.ts";
+import { ALSO_FLAGGED_HEADING, parseNarratorTag } from "../summary_reconcile.ts";
 import {
   applyChecklistToBody,
   failureSweep,
@@ -320,6 +320,17 @@ export async function ensureStatusComment(
   }
 }
 
+// createdCommentID reads a created comment's numeric REST id from the
+// Octokit payload. `OctokitLike` types the response as `unknown`, so
+// this is the one adapter that names the vendor shape: postReview's
+// summary comment and postInlineComment's review comment both go
+// through it, and a payload with no numeric id answers null rather
+// than inventing one.
+function createdCommentID(created: unknown): number | null {
+  const data = created as { data?: { id?: unknown } } | undefined;
+  return typeof data?.data?.id === "number" ? data.data.id : null;
+}
+
 // postReview returns the comment id the summary landed on (null when
 // GitHub's response carried none). The cleanup stage reads it so it
 // can exclude the current summary from "prior" retirement.
@@ -428,8 +439,7 @@ export async function postReview(
       review_id: ctx.reviewId || null,
     });
   }
-  const data = posted as { data?: { id?: number } } | undefined;
-  return existingId ?? (typeof data?.data?.id === "number" ? data.data.id : null);
+  return existingId ?? createdCommentID(posted);
 }
 
 // withTransientRetry runs fn up to 3 times, sleeping 2s between
@@ -503,11 +513,8 @@ async function postInlineComment(
   // BOOP-437: the created REST comment id. The receiver joins it against
   // the GraphQL thread listing's `databaseId` (the same numeric id for
   // review comments) to cache the thread's node id on the pr_findings
-  // row — the mapping a later run's fixed verdict resolves with. The
-  // OctokitLike surface types the payload as unknown; the cast mirrors
-  // postReview's created-summary id extraction.
-  const data = created as { data?: { id?: number } } | undefined;
-  return typeof data?.data?.id === "number" ? data.data.id : null;
+  // row — the mapping a later run's fixed verdict resolves with.
+  return createdCommentID(created);
 }
 
 export type InlinePostResult = {
@@ -515,12 +522,15 @@ export type InlinePostResult = {
   // the placement-check input postReview's inline-only rule is
   // defined against.
   keys: ReadonlySet<string>;
-  // BOOP-437: narrator id → GitHub review-comment id, for comments
-  // that landed — freshly posted ones carry the created id, and
-  // dedup-skipped ones carry the EXISTING comment's id (the thread a
-  // prior run posted is the one a later fixed verdict resolves).
-  // Findings the batch could not correlate stay absent, and the
-  // receiver's thread map skips them exactly as before.
+  // BOOP-437: canonical narrator id (`B1`) → GitHub review-comment id,
+  // for comments that landed — freshly posted ones carry the created
+  // id, and dedup-skipped ones carry the EXISTING comment's id (the
+  // thread a prior run posted is the one a later fixed verdict
+  // resolves). Keys are normalized at this source, so a raw `b1` or
+  // `B-1` tag lands under the same key attachFindingCommentIds reads.
+  // Findings the batch could not correlate stay absent — an untagged
+  // legacy inline included — and the receiver's thread map skips them
+  // exactly as before.
   commentIds: ReadonlyMap<string, number>;
   // What actually landed. attempted counts the comments the
   // review carried; skipped counts duplicates detected via the
@@ -608,18 +618,23 @@ export async function postInlineComments(
   const results = await Promise.allSettled(
     toPost.map(({ body, c }) => postInlineComment(octokit, { ...c, body }, ctx)),
   );
-  // BOOP-437: narrator id → GitHub review-comment id for every comment
-  // that landed. Fresh posts carry the created id; dedup-skipped ones
-  // carry the EXISTING comment's id (the thread a prior run posted is
-  // the one a later run's fixed verdict resolves). Failed posts stay
-  // absent so the receiver skips them instead of caching a wrong id.
+  // BOOP-437: canonical narrator id → GitHub review-comment id for
+  // every comment that landed. Fresh posts carry the created id;
+  // dedup-skipped ones carry the EXISTING comment's id (the thread a
+  // prior run posted is the one a later run's fixed verdict resolves).
+  // Failed posts and untagged legacy inlines stay absent so the
+  // receiver skips them instead of caching a wrong id.
   const commentIds = new Map<string, number>();
   const addCommentId = (
     narratorId: string | undefined,
     id: number | null | undefined,
   ) => {
-    if (!narratorId || typeof id !== "number") return;
-    commentIds.set(narratorId, id);
+    // The join's other half (attachFindingCommentIds) reads canonical
+    // `B1`, so normalize here: a raw `b1` or `B-1` must not post fine
+    // and then miss silently.
+    const key = parseNarratorTag(narratorId);
+    if (!key || typeof id !== "number") return;
+    commentIds.set(key, id);
   };
   for (const { c, key } of enriched) {
     if (skippedKeys.has(key)) addCommentId(c.narratorId, existingIds.get(key));

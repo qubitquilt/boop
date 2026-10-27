@@ -1033,6 +1033,66 @@ test("postInlineComments returns narrator id → comment id for fresh and skippe
   assert.equal(result.attempted, 4);
 });
 
+test("postInlineComments normalizes raw narrator tags into the commentIds join (BOOP-437)", async () => {
+  // commentIds is the join key attachFindingCommentIds reads; that
+  // half normalizes to `B1`. Keying the map by the raw tag would let a
+  // lowercase or dashed narrator tag post fine and then miss silently,
+  // shipping no posted_comment_id and caching no thread.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async (args) => ({
+      data: { id: args.path === "a.ts" ? 777 : 888 },
+    }),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [
+      { path: "a.ts", line: 1, body: "x", narratorId: "b1" },
+      { path: "b.ts", line: 2, body: "y", narratorId: "B-2" },
+    ],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.commentIds.get("B1"), 777, "a lowercase tag lands under the canonical key");
+  assert.equal(result.commentIds.get("B2"), 888, "a dashed tag lands under the canonical key");
+  assert.ok(!result.commentIds.has("b1"), "the raw tag is not a second key");
+});
+
+test("postInlineComments leaves an untagged legacy inline out of the commentIds join (BOOP-437)", async () => {
+  // The legacy untagged shape still posts and still counts as landed;
+  // it names no canonical finding, so there is no key to join on. The
+  // finding then ships without posted_comment_id and its thread is not
+  // cached — accepted, not accidental. Positional correlation belongs
+  // to the reconciler's summary path, not this join.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async () => ({ data: { id: 999 } }),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 1, body: "x" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 1);
+  assert.equal(result.commentIds.size, 0);
+});
+
+test("postInlineComments omits a landed comment whose payload carries no id (BOOP-437)", async () => {
+  // Octokit's create response can arrive without a numeric id. The
+  // post still counts as landed, but there is no join key — the
+  // receiver must see no posted_comment_id rather than a wrong one.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async () => ({ data: {} }),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 1, body: "x", narratorId: "B1" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 1);
+  assert.equal(result.commentIds.size, 0);
+});
+
 test("postInlineComments posts a multi-line snippet as start_line..line (BOOP-438)", async () => {
   const posted: Array<{ line?: number; start_line?: number; start_side?: string; side?: string }> = [];
   const octokit = makeFakeOctokit({

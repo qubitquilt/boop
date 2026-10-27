@@ -240,6 +240,88 @@ func TestBOOP437_MapStampsThreadNodeIDFromCommentID(t *testing.T) {
 	}
 }
 
+func TestBOOP437_MapFindsThreadOnLaterPage(t *testing.T) {
+	// The join must survive pagination: the matching databaseId lives
+	// on page 2, and the runner half of the same join already has a
+	// cross-page pin. A first-page-only implementation leaves this
+	// row's node id empty even though GitHub listed the match.
+	ctx := context.Background()
+	st := openTestStore(t)
+	runID := "boop-a-b-7-eeeeeee"
+	seedThreadMapFixtures(t, st, runID)
+	path, line := "src/a.ts", 10
+	cid := int64(333)
+	rows := []store.Finding{{
+		ID: "B1", Lens: "behavior", Severity: "blocking",
+		Path: &path, Line: &line, Headline: "nil deref",
+		Posted: true, PostedCommentID: &cid,
+	}}
+	if _, err := st.SeedPRFindingsForRun(ctx, runID, rows); err != nil {
+		t.Fatalf("seed pr_findings: %v", err)
+	}
+
+	client, calls := newThreadStub(t, func(body string, w http.ResponseWriter) {
+		var req struct {
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Errorf("listing body is not JSON: %v", err)
+		}
+		after, _ := req.Variables["after"].(string)
+		if after == "page-2" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{
+							"reviewThreads": map[string]any{
+								"pageInfo": map[string]any{"hasNextPage": false, "endCursor": "page-2"},
+								"nodes": []any{
+									map[string]any{
+										"id": "THR_page2", "isResolved": false,
+										"comments": map[string]any{"nodes": []any{map[string]any{"databaseId": 333}}},
+									},
+								},
+							},
+						},
+					},
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"repository": map[string]any{
+					"pullRequest": map[string]any{
+						"reviewThreads": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "page-2"},
+							"nodes": []any{
+								map[string]any{
+									"id": "THR_page1", "isResolved": false,
+									"comments": map[string]any{"nodes": []any{map[string]any{"databaseId": 111}}},
+								},
+							},
+						},
+					},
+				},
+			},
+		})
+	})
+	h := newThreadMapHandler(t, st, client)
+	h.maybeMapReviewThreads(ctx, runID, rows)
+
+	if n := len(calls()); n != 2 {
+		t.Errorf("graphql calls = %d, want 2 (two listing pages)", n)
+	}
+	identity := store.PRFindingIdentity(store.PRFindingFingerprint("behavior", path, 10, "nil deref"), "")
+	row, err := st.GetPRFinding(ctx, "acme", "a", "b", 7, identity)
+	if err != nil {
+		t.Fatalf("get pr_finding: %v", err)
+	}
+	if row.GitHubThreadNodeID != "THR_page2" {
+		t.Errorf("node id = %q, want THR_page2 (the match lives on page 2)", row.GitHubThreadNodeID)
+	}
+}
+
 func TestBOOP437_ResolveSpendsCachedNodeID(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
@@ -262,8 +344,18 @@ func TestBOOP437_ResolveSpendsCachedNodeID(t *testing.T) {
 	}
 
 	client, calls := newThreadStub(t, func(body string, w http.ResponseWriter) {
-		if !strings.Contains(body, "resolveReviewThread") {
-			t.Errorf("unexpected graphql operation: %s", body)
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Errorf("resolve body is not JSON: %v", err)
+		}
+		if !strings.Contains(req.Query, "resolveReviewThread") {
+			t.Errorf("unexpected graphql operation: %s", req.Query)
+		}
+		if got, _ := req.Variables["thread"].(string); got != "THR_open" {
+			t.Errorf("resolve thread id = %q, want the cached THR_open", got)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{

@@ -5556,9 +5556,10 @@ export function attachFindingSnippets(
 // attachFindingCommentIds copies each landed inline's GitHub
 // review-comment id onto the canonical finding it names (BOOP-437).
 // The match uses the same `B1` / `B-1` normalizer
-// attachFindingSnippets uses; the map is keyed by narrator id. A
-// finding whose inline failed to post or never existed keeps no id —
-// the receiver's thread map skips it instead of caching a wrong one.
+// attachFindingSnippets uses; the map is keyed by canonical narrator
+// id (postInlineComments normalizes at the source). A finding whose
+// inline failed to post or never existed keeps no id — the receiver's
+// thread map skips it instead of caching a wrong one.
 export function attachFindingCommentIds(
   findings: Finding[],
   commentIds: ReadonlyMap<string, number>,

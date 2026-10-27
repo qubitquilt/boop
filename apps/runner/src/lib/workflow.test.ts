@@ -29,7 +29,7 @@ import { pickModel } from "./agents_config.ts";
 import { parseNarratorTag } from "./summary_reconcile.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
 import { writeArtifact } from "../../scripts/artifact-writer.ts";
-import type { Ctx, Deps, Finding } from "../types.ts";
+import type { Ctx, Deps, Finding, State } from "../types.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -3030,6 +3030,63 @@ test("a passing gate proceeds to the run (QUB-90)", async () => {
   assert.ok(sequence.includes("createReviewComment"));
   // No "failed" status was posted.
   assert.ok(!sequence.some((s) => s.startsWith("postStatus(failed")));
+});
+
+test("the inlines stage stamps findings with the landed inline's comment id (BOOP-437)", async () => {
+  // The wiring is the feature: attachFindingCommentIds only helps if
+  // the stage actually calls it. Both halves are unit-tested
+  // separately, so this drives inlinesStage end to end from
+  // state.review through postInlineComments to state.findings — with
+  // raw `b1` / `F-2` tags, so a join that assumes canonical narrator
+  // tags fails here instead of shipping a missing posted_comment_id.
+  const octokit = {
+    rest: {
+      issues: { createComment: async () => ({ data: {} }) },
+      pulls: {
+        listReviewComments: async () => ({ data: [] }),
+        createReviewComment: async (args: { path: string }) => ({
+          data: { id: args.path === "src/a.ts" ? 777 : 888 },
+        }),
+      },
+    },
+  };
+  const state = {
+    octokit,
+    review: {
+      summary: "## TL;DR\nLooks good.",
+      inlineComments: [
+        { path: "src/a.ts", line: 10, body: "x", narratorId: "b1" },
+        { path: "src/b.ts", line: 4, body: "y", narratorId: "F-2" },
+      ],
+      confidence: "high",
+      telemetry: null,
+    },
+    findings: [
+      {
+        id: "B-1",
+        expert: "behavior",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: "src/a.ts",
+        line: 10,
+      },
+      {
+        id: "F-2",
+        expert: "behavior",
+        severity: "follow-up",
+        title: "t2",
+        body: "b2",
+        path: "src/b.ts",
+        line: 4,
+      },
+    ],
+  } as unknown as State;
+  const inlines = STAGES.find((s) => s.id === "inlines");
+  assert.ok(inlines);
+  await inlines.run({ ...fakeCtx }, recordingDeps(), {}, state);
+  assert.equal(state.findings?.[0]?.postedCommentId, 777);
+  assert.equal(state.findings?.[1]?.postedCommentId, 888);
 });
 
 test("a sub-stage gate failure surfaces as state.parseFailed (QUB-90)", async () => {

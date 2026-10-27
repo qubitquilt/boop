@@ -1989,8 +1989,13 @@ the `<!-- boop-head-sha: … -->` + `<!-- boop-review-id: … -->`
 markers; `findExistingSummaryCommentID` matches those to update (not
 duplicate) an existing summary for the same run/head. Each posted
 inline embeds its tier badge image, `<!-- boop-inline: path:line:hash -->`
-(`inlineKeyForComment`) and `listExistingInlineKeys` dedups re-posts
-against it.
+(`inlineKeyForComment`) and `listExistingInlineComments` dedups re-posts
+against it. Each landed inline also contributes a canonical narrator id
+(`B1`) → REST comment id entry; `inlinesStage` stamps the matching
+finding as `posted_comment_id`, the join key the receiver's thread map
+caches as `github_thread_node_id` (`docs/receiver.md`). An untagged
+legacy inline posts but contributes no entry, and a failed post or one
+whose payload carried no id contributes none either.
 
 ## Static analysis (sub-workflow: `static-analysis`)
 
