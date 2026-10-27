@@ -1484,8 +1484,8 @@ export type PriorFindingStatus = "fixed" | "still-open" | "not-verifiable";
 // `verified-non-issue` is the status of a ledger row stamped
 // `kind: "non-issue"` (BOOP-360's verified non-issues): a check that
 // ran and passed. Those rows never enter the defect triage, the
-// narrator's block, or the receiver POST — they exist for the expert
-// block only.
+// narrator's block, or the prior-findings classification POST — they
+// exist for the expert block only.
 export type PriorAdjudication = {
   id: string;
   title: string;

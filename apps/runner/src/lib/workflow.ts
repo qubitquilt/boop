@@ -619,7 +619,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "prior-adjudications",
     statusStage: null,
     description:
-      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. The expert-facing block (priorAdjudicationsBlock) carries the prior run's original verdict text plus the ledger's verified non-issue rows (kind: \"non-issue\") as \"already verified\"; the defect rows keep the narrator's triage and the receiver POST unchanged. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
+      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. The expert-facing block (priorAdjudicationsBlock) carries the prior run's original verdict text plus verified non-issue rows (kind: \"non-issue\") as \"already verified\"; the defect rows keep the narrator's triage and the classification POST unchanged. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
     input:
       "ctx (reviewNumber, reviewId, prMetaDir, prHeadSha, dashboard URL/token)",
     output:
@@ -4219,7 +4219,7 @@ async function priorAdjudicationsGate(_state: State, _ctx: Ctx, _deps: Deps): Pr
 // The expert-facing block (state.priorAdjudicationsBlock) carries the
 // prior run's ORIGINAL verdict text plus the ledger's verified
 // non-issue rows (kind: "non-issue") as "already verified"; the
-// defect rows keep the narrator's triage and the receiver POST
+// defect rows keep the narrator's triage and classification POST
 // unchanged.
 export async function priorAdjudicationsSubStage(
   ctx: Ctx,
@@ -4271,7 +4271,7 @@ export async function priorAdjudicationsSubStage(
     return;
   }
   const prior = await fetchPriorFindings(ctx, deps);
-  if (prior.length === 0) {
+  if (prior.findings.length === 0 && prior.nonIssues.length === 0) {
     state.priorFindings = [];
     state.priorFindingsSummary = {
       total: 0,
@@ -4283,7 +4283,7 @@ export async function priorAdjudicationsSubStage(
     deps.log("prior-adjudications", "no prior findings to classify");
     return;
   }
-  await storePriorAdjudications(prior, [], ctx, deps, state);
+  await storePriorAdjudications(prior.findings, prior.nonIssues, ctx, deps, state);
   deps.log("prior-adjudications", "classified prior findings", {
     total: state.priorFindingsSummary?.total ?? 0,
     fixed: state.priorFindingsSummary?.fixed ?? 0,

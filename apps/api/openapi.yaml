@@ -49,7 +49,53 @@ tags:
     description: The /api/tenants/{id}/* surface — tenant-role gated (BOOP-25), config (BOOP-30), runs + feedback + reports + audit + KPIs (BOOP-31), artifacts (BOOP-31), and the on-demand review trigger (BOOP-31).
   - name: admin
     description: "The /api/admin/* surface — platform-admin gated (BOOP-25): metrics + audit + billing + tenant management (BOOP-32)."
+  - name: runner
+    description: Per-job token gated runner endpoints.
 paths:
+  /api/runs/{id}/findings:
+    post:
+      tags: [runner]
+      operationId: recordRunnerFindings
+      summary: Replace a run's findings batch.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [findings]
+              properties:
+                findings:
+                  type: array
+                  items: { $ref: "#/components/schemas/RunnerFinding" }
+      responses:
+        "204": { description: Findings recorded. }
+        "202": { description: Run not yet persisted. }
+        "400": { description: Invalid request. }
+        "401": { description: Invalid job token. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
+  /api/runs/{id}/prior-findings:
+    get:
+      tags: [runner]
+      operationId: getRunnerPriorFindings
+      summary: Read open defects and the newest prior run's verified non-issues.
+      security: [{ runnerToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Prior review ground.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunnerPriorFindings" }
+        "401": { description: Invalid job token. }
+        "404": { description: Run not found. }
+        "500": { description: Store error. }
+        "503": { description: Data layer disabled. }
   /auth/tenant/{slug}/login:
     get:
       tags: [auth]
@@ -2358,6 +2404,11 @@ paths:
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
 components:
   securitySchemes:
+    runnerToken:
+      description: Per-job runner token.
+      type: apiKey
+      in: header
+      name: X-BOOP-Runner-Token
     boopSession:
       description: The boop_session cookie — the 24h HS256 session JWT minted by the OAuth callback (BOOP-24) or the install webhook header. The /api/admin/* surface additionally accepts the boop_admin_session cookie (BOOP-36 admin SSO); RequireSession falls back to it.
       type: apiKey
@@ -2381,6 +2432,53 @@ components:
       required: true
       schema: { $ref: "#/components/schemas/TenantConfigField" }
   schemas:
+    RunnerFinding:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        lens: { type: string }
+        severity: { type: string }
+        kind: { type: string, enum: [non-issue] }
+        path: { type: string }
+        line: { type: integer }
+        snippet: { type: string }
+        headline: { type: string }
+        rationale: { type: string }
+        posted: { type: boolean }
+        posted_comment_id: { type: integer, format: int64 }
+        rejected_reason: { type: string }
+        reject_stage: { type: string }
+        validator_reason: { type: string }
+        validator_verdict: { type: string }
+        adversary_verdict: { type: string }
+        adversary_reason: { type: string }
+    RunnerPriorFinding:
+      type: object
+      required: [id, headline, rationale, severity, lens]
+      properties:
+        id: { type: string }
+        path: { type: string }
+        line: { type: integer }
+        snippet: { type: string }
+        headline: { type: string }
+        rationale: { type: string }
+        severity: { type: string }
+        lens: { type: string }
+        kind: { type: string, enum: [non-issue] }
+        identity: { type: string }
+        fingerprint: { type: string }
+    RunnerPriorFindings:
+      type: object
+      required: [findings, non_issues]
+      properties:
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/RunnerPriorFinding" }
+        non_issues:
+          type: array
+          description: Verified non-issues from the newest prior run only.
+          items: { $ref: "#/components/schemas/RunnerPriorFinding" }
     TenantConfigField:
       type: string
       enum:

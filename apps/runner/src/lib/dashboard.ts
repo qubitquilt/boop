@@ -232,6 +232,7 @@ export async function postFindings(
       id: f.id,
       lens: f.expert || "",
       severity: f.severity || "info",
+      kind: f.kind,
       path: f.path,
       line: f.line,
       headline: f.title || "",

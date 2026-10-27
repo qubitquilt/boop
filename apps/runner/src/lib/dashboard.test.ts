@@ -8,12 +8,24 @@ import {
   postLensTelemetry,
   startHeartbeat,
   postPriorFindings,
+  postFindings,
   postRunJson,
 } from "./dashboard.ts";
 
 // Captures the last call into a global so individual tests can
 // assert on the URL/method/body the helper would have sent.
 const sent = [];
+
+test("postFindings carries kind only for verified non-issues (BOOP-439)", async () => {
+  sent.length = 0;
+  await postFindings([
+    { id: "N1", expert: "api-surface", severity: "info", title: "Checked", body: "Verified", kind: "non-issue" },
+    { id: "F1", expert: "correctness", severity: "follow-up", title: "Defect", body: "Wrong" },
+  ] as never, makeCtx() as never, { log: () => {}, errlog: () => {}, fetchImpl: makeFetchOK() } as never);
+  const rows = JSON.parse(sent[0].init.body).findings;
+  assert.equal(rows[0].kind, "non-issue");
+  assert.equal("kind" in rows[1], false);
+});
 function makeFetchOK() {
   return async (url, init) => {
     sent.push({ url, init });

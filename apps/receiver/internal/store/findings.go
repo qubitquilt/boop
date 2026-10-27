@@ -31,6 +31,7 @@ type Finding struct {
 	RunID    string  `json:"run_id"`
 	Lens     string  `json:"lens"`
 	Severity string  `json:"severity"`
+	Kind     string  `json:"kind,omitempty"`
 	Path     *string `json:"path,omitempty"`
 	Line     *int    `json:"line,omitempty"`
 	// BOOP-301: the verbatim anchored snippet the runner copied from the
@@ -175,8 +176,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, reject_stage,
 			validator_reason, validator_verdict,
-			adversary_verdict, adversary_reason, recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			adversary_verdict, adversary_reason, recorded_at, kind
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		ON CONFLICT(run_id, id) DO UPDATE SET
 			lens = excluded.lens,
 			severity = excluded.severity,
@@ -192,7 +193,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			validator_verdict = excluded.validator_verdict,
 			adversary_verdict = excluded.adversary_verdict,
 			adversary_reason = excluded.adversary_reason,
-			recorded_at = excluded.recorded_at
+			recorded_at = excluded.recorded_at,
+			kind = excluded.kind
 	`)
 	if err != nil {
 		return fmt.Errorf("store: prepare findings: %w", err)
@@ -229,7 +231,7 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			nullStringPtr(r.RejectedReason), nullStringPtr(rejectStage),
 			nullStringPtr(r.ValidatorReason), nullString(verdict),
 			nullString(NormalizeAdversaryVerdict(r.AdversaryVerdict)),
-			nullString(r.AdversaryReason), now,
+			nullString(r.AdversaryReason), now, nullString(r.Kind),
 		); err != nil {
 			return fmt.Errorf("store: insert finding %s/%s: %w", runID, r.ID, err)
 		}
@@ -250,7 +252,7 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, reject_stage,
 			validator_reason, COALESCE(validator_verdict, ''),
-			COALESCE(adversary_verdict, ''), COALESCE(adversary_reason, ''), recorded_at
+			COALESCE(adversary_verdict, ''), COALESCE(adversary_reason, ''), recorded_at, COALESCE(kind, '')
 		FROM findings
 		WHERE run_id = $1
 		ORDER BY posted DESC,
@@ -287,7 +289,7 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
 			&path, &line, &f.Headline, &f.Rationale,
 			&posted, &cmtID, &reason, &stage,
-			&vReason, &vVerdict, &advVerdict, &advReason, &recAt,
+			&vReason, &vVerdict, &advVerdict, &advReason, &recAt, &f.Kind,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan finding: %w", err)
 		}
@@ -346,6 +348,7 @@ func (s *Store) PriorFindingsForPR(
 		JOIN runs r ON r.id = f.run_id
 		WHERE r.owner = $1 AND r.repo = $2 AND r.pr_number = $3
 		  AND f.posted = 1
+		  AND (f.kind IS NULL OR f.kind <> 'non-issue')
 		  AND r.id != $4
 		ORDER BY r.started_at DESC, f.severity ASC
 	`, owner, repo, prNumber, excludeRunID)
@@ -399,6 +402,50 @@ func (s *Store) PriorFindingsForPR(
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: prior findings rows: %w", err)
+	}
+	return out, nil
+}
+
+// PriorNonIssuesForRun returns verified non-issues from the newest prior
+// run of this tenant and PR, not a union that could resurrect stale ground.
+// An empty newest run stays empty; older results are never substituted.
+func (s *Store) PriorNonIssuesForRun(ctx context.Context, runID string) ([]Finding, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT f.id, f.lens, f.severity, f.path, f.line, f.headline, f.rationale, f.kind
+		FROM findings f
+		WHERE f.run_id = (
+			SELECT prior.id FROM runs current_run
+			JOIN runs prior ON prior.tenant_id IS NOT DISTINCT FROM current_run.tenant_id
+				AND prior.owner = current_run.owner AND prior.repo = current_run.repo
+				AND prior.pr_number = current_run.pr_number
+			WHERE current_run.id = $1 AND prior.id <> current_run.id
+				AND prior.started_at < current_run.started_at
+				AND prior.commit_sha <> current_run.commit_sha
+			ORDER BY prior.started_at DESC, prior.id DESC LIMIT 1
+		) AND f.posted = 1 AND f.kind = 'non-issue'
+		ORDER BY f.pk ASC
+	`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("store: prior non-issues: %w", err)
+	}
+	defer rows.Close()
+	var out []Finding
+	for rows.Next() {
+		var f Finding
+		var path sql.NullString
+		var line sql.NullInt64
+		if err := rows.Scan(&f.ID, &f.Lens, &f.Severity, &path, &line, &f.Headline, &f.Rationale, &f.Kind); err != nil {
+			return nil, fmt.Errorf("store: scan prior non-issue: %w", err)
+		}
+		f.Path = nullStringFrom(path)
+		if line.Valid {
+			v := int(line.Int64)
+			f.Line = &v
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: prior non-issues rows: %w", err)
 	}
 	return out, nil
 }

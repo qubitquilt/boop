@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/runs/{id}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace a run's findings batch. */
+        post: operations["recordRunnerFindings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/prior-findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read open defects and the newest prior run's verified non-issues. */
+        get: operations["getRunnerPriorFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/tenant/{slug}/login": {
         parameters: {
             query?: never;
@@ -1645,6 +1679,46 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        RunnerFinding: {
+            id: string;
+            lens?: string;
+            severity?: string;
+            /** @enum {string} */
+            kind?: "non-issue";
+            path?: string;
+            line?: number;
+            snippet?: string;
+            headline?: string;
+            rationale?: string;
+            posted?: boolean;
+            /** Format: int64 */
+            posted_comment_id?: number;
+            rejected_reason?: string;
+            reject_stage?: string;
+            validator_reason?: string;
+            validator_verdict?: string;
+            adversary_verdict?: string;
+            adversary_reason?: string;
+        };
+        RunnerPriorFinding: {
+            id: string;
+            path?: string;
+            line?: number;
+            snippet?: string;
+            headline: string;
+            rationale: string;
+            severity: string;
+            lens: string;
+            /** @enum {string} */
+            kind?: "non-issue";
+            identity?: string;
+            fingerprint?: string;
+        };
+        RunnerPriorFindings: {
+            findings: components["schemas"]["RunnerPriorFinding"][];
+            /** @description Verified non-issues from the newest prior run only. */
+            non_issues: components["schemas"]["RunnerPriorFinding"][];
+        };
         /** @enum {string} */
         TenantConfigField: "persona" | "models" | "default_skill_set" | "budget" | "runner_image" | "runner_resources" | "setup_manifest" | "retention" | "allowed_repos" | "custom_skills";
         /** @description The verified /api/me claims (BOOP-24). Tenants stay the mint-time snapshot here; /api/me/tenants is the live lookup. */
@@ -3024,6 +3098,117 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    recordRunnerFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    findings: components["schemas"]["RunnerFinding"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Run not yet persisted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Findings recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getRunnerPriorFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Prior review ground. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerPriorFindings"];
+                };
+            };
+            /** @description Invalid job token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Store error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     startTenantLogin: {
         parameters: {
             query?: {
