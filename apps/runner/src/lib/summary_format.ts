@@ -467,11 +467,13 @@ function rewriteUnanchoredSection(body: string): string {
 // The section heading the narrate stage writes. The regex derives from
 // the shared constant (summary_reconcile.ts owns the spelling; the
 // placement check's exemption reads the same import), so the writer,
-// the exemption, and this rewrite cannot drift on the string — the
-// cross-reader drift the PR #744 review flagged (F3).
+// the exemption, and this rewrite agree on ONE string — exactly, at
+// every case. A narrator-hallucinated heading that varies the case is
+// narrator prose, not runner-owned: it is not formatted here and not
+// exempted there, so its unreferenced path:line references get the
+// same strip every other narrator prose gets (PR #744 re-review, F1).
 const ALSO_FLAGGED_HEADING_RE = new RegExp(
   `^${ALSO_FLAGGED_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-  "i",
 );
 
 // The section's raw row grammar. The id cell is permissive — a

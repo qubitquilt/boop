@@ -476,3 +476,21 @@ test("formatReviewComment: an empty title keeps the overflow row (BOOP-82)", () 
   assert.match(out, /—/);
   assert.match(out, /<sub>`src\/a\.ts:1`<\/sub>/);
 });
+
+test("formatReviewComment: a differently-cased Also-flagged heading is narrator prose, not runner-owned (BOOP-82)", () => {
+  // Every reader matches the shared constant exactly. A heading that
+  // varies the case is not the runner's section: it is not rewritten
+  // into the presented table, so it cannot be formatted into anchors
+  // the placement check would then strip (PR #744 re-review, F1).
+  const raw = [
+    "## ALSO FLAGGED (NOT INLINED)",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| B7 | Blocking | `src/overflow.ts:9` | contract |",
+    "",
+  ].join("\n");
+  const out = formatReviewComment(raw, []);
+  assert.match(out, /\| B7 \| Blocking \|/, "the raw table ships untouched");
+  assert.doesNotMatch(out, /!\[/, "no presented rewrite for a case variant");
+});

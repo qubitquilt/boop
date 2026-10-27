@@ -2465,3 +2465,21 @@ test("the overflow section survives the full post pipeline: build, format, strip
   assert.ok(pointerAt > lastRowAt, "the pointer stays below the rows");
   assert.doesNotMatch(shipped, /src\/prose\.ts:7/, "prose outside the section is still stripped");
 });
+
+test("dropUnreferencedPathLineRefs: a case-varied heading earns no exemption (BOOP-82)", () => {
+  // The exemption exists for the runner-owned section spelled by the
+  // shared constant. A narrator-written case variant is ordinary
+  // narrator prose: its unreferenced path:line references strip like
+  // any other prose, which is the same rule the formatter applies by
+  // not rewriting it (PR #744 re-review, F1 — both readers use one
+  // case rule).
+  const body = [
+    "## Also flagged (NOT inlined)",
+    "",
+    "| ID | Tier | Location | Summary |",
+    "|----|------|----------|---------|",
+    "| api-1s-deadline | Follow-up | `src/overflow.ts:95` | contract |",
+  ].join("\n");
+  const out = dropUnreferencedPathLineRefs(body, new Set());
+  assert.doesNotMatch(out, /src\/overflow\.ts:95/, "the case variant's anchors strip as narrator prose");
+});
