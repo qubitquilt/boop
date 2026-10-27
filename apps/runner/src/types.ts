@@ -1300,6 +1300,15 @@ export type Finding = {
   // that reaches the ledger and the dashboard is the finding's lens
   // ("adversary-trap") and the source note in its body.
   adversaryGenerated?: boolean;
+  // BOOP-437: the GitHub review-comment id the inline for this finding
+  // landed as — freshly posted (the created REST id) or dedup-skipped
+  // (the existing comment's id, captured from the dedup listing). The
+  // findings batch ships it as `posted_comment_id`; the receiver joins
+  // it against the GraphQL thread listing's `databaseId` and caches the
+  // thread's node id on the pr_findings row, which is what lets a later
+  // run's fixed verdict resolve the thread. Absent on findings that
+  // were never inlined, failed to post, or had no resolved anchor.
+  postedCommentId?: number;
   // BOOP-360 / ADR-RETRO-C-04: a verified non-issue survives the kill
   // filter's no-anchor rule. The path is the file it verifies (the
   // anchor); the finding never appears in Findings, only in the

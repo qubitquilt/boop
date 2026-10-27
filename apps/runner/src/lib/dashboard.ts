@@ -238,6 +238,11 @@ export async function postFindings(
       rationale: f.body || "",
       posted: !f.rejected_reason,
       rejected_reason: f.rejected_reason,
+      // BOOP-437: the GitHub review-comment id the inline landed as.
+      // Undefined is omitted rather than sent as null — an absent field
+      // reads as "no thread was posted for this finding", which is what
+      // the receiver's thread map must skip on.
+      posted_comment_id: f.postedCommentId,
       // BOOP-96: the machine-readable death stage. The receiver also
       // derives it from the reason prefix, so this is belt-and-braces —
       // sending it means the column is right even if a reason string ever

@@ -9,7 +9,7 @@ import {
   evaluateCheckpoint,
   type CheckpointMarker,
 } from "./checkpoint.ts";
-import { attachFindingSnippets, checkpointSubStage } from "./workflow.ts";
+import { attachFindingSnippets, attachFindingCommentIds, checkpointSubStage } from "./workflow.ts";
 import type { Ctx, Deps, Finding, Overrides, State } from "../types.ts";
 
 const PREV = "1111111111111111111111111111111111111111";
@@ -302,4 +302,26 @@ test("attachFindingSnippets never invents a snippet for an unanchored inline", (
     [{ path: "src/a.ts", line: 0, body: "x", narratorId: "B-1" }],
   );
   assert.equal(out[0]?.snippet, undefined);
+});
+
+test("attachFindingCommentIds copies the landed inline's comment id onto the finding it names (BOOP-437)", () => {
+  const out = attachFindingCommentIds(
+    [finding({ id: "B-1" }), finding({ id: "F-2" })],
+    new Map([["B1", 777], ["F2", 888]]),
+  );
+  assert.equal(out[0]?.postedCommentId, 777);
+  assert.equal(out[1]?.postedCommentId, 888);
+});
+
+test("attachFindingCommentIds leaves findings without a landed inline untouched (BOOP-437)", () => {
+  const out = attachFindingCommentIds(
+    [finding({ id: "B-1" }), finding({ id: "F-2" })],
+    new Map([["B1", 777]]),
+  );
+  assert.equal(out[0]?.postedCommentId, 777);
+  assert.equal(out[1]?.postedCommentId, undefined);
+  // An empty map changes nothing — a run with no landed inlines
+  // ships no posted_comment_id at all.
+  const none = attachFindingCommentIds([finding({ id: "B-1" })], new Map());
+  assert.equal(none[0]?.postedCommentId, undefined);
 });

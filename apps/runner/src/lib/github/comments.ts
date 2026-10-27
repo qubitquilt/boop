@@ -42,7 +42,7 @@ import {
   appendInlineKeyMarker,
   findExistingSummaryCommentID,
   inlineKeyForComment,
-  listExistingInlineKeys,
+  listExistingInlineComments,
   renderHeadShaMarker,
   renderReviewIdMarker,
 } from "./markers.ts";
@@ -480,7 +480,7 @@ async function postInlineComment(
   octokit: OctokitLike,
   c: { body: string; path: string; line: number; endLine?: number },
   ctx: Ctx,
-): Promise<void> {
+): Promise<number | null> {
   // BOOP-438: a multi-line snippet (endLine > line) posts as GitHub's
   // `start_line..line` range. A single-line anchor keeps the one-line
   // shape. The range always comes from a hunk match, so both ends are
@@ -489,7 +489,7 @@ async function postInlineComment(
     typeof c.endLine === "number" &&
     Number.isInteger(c.endLine) &&
     c.endLine > c.line;
-  await octokit.rest.pulls.createReviewComment({
+  const created = await octokit.rest.pulls.createReviewComment({
     owner: ctx.prOwner,
     repo: ctx.prRepo,
     pull_number: Number(ctx.prNumber),
@@ -500,6 +500,14 @@ async function postInlineComment(
     line: multi ? c.endLine : c.line,
     side: "RIGHT",
   });
+  // BOOP-437: the created REST comment id. The receiver joins it against
+  // the GraphQL thread listing's `databaseId` (the same numeric id for
+  // review comments) to cache the thread's node id on the pr_findings
+  // row — the mapping a later run's fixed verdict resolves with. The
+  // OctokitLike surface types the payload as unknown; the cast mirrors
+  // postReview's created-summary id extraction.
+  const data = created as { data?: { id?: number } } | undefined;
+  return typeof data?.data?.id === "number" ? data.data.id : null;
 }
 
 export type InlinePostResult = {
@@ -507,6 +515,13 @@ export type InlinePostResult = {
   // the placement-check input postReview's inline-only rule is
   // defined against.
   keys: ReadonlySet<string>;
+  // BOOP-437: narrator id → GitHub review-comment id, for comments
+  // that landed — freshly posted ones carry the created id, and
+  // dedup-skipped ones carry the EXISTING comment's id (the thread a
+  // prior run posted is the one a later fixed verdict resolves).
+  // Findings the batch could not correlate stay absent, and the
+  // receiver's thread map skips them exactly as before.
+  commentIds: ReadonlyMap<string, number>;
   // What actually landed. attempted counts the comments the
   // review carried; skipped counts duplicates detected via the
   // inline-key markers; failed counts posts that rejected. The
@@ -545,10 +560,16 @@ export async function postInlineComments(
       unanchored,
     });
   }
-  let existingKeys = new Set<string>();
+  // BOOP-437: key → existing comment id. The dedup check and the
+  // thread-cache capture read the same listing — a re-run's skipped
+  // inline is exactly the comment whose thread a later fixed verdict
+  // must resolve.
+  const existingIds = new Map<string, number>();
   if (anchored.length > 0) {
     try {
-      existingKeys = await listExistingInlineKeys(octokit, ctx);
+      for (const [k, id] of await listExistingInlineComments(octokit, ctx)) {
+        existingIds.set(k, id);
+      }
     } catch (err) {
       errlog("inline", "list existing inline comments failed; proceeding without dedup", {
         err: String(err instanceof Error ? err.message : err),
@@ -573,7 +594,10 @@ export async function postInlineComments(
     return { c, key, body };
   });
 
-  const toPost = enriched.filter(({ key }) => !existingKeys.has(key));
+  const toPost = enriched.filter(({ key }) => !existingIds.has(key));
+  const skippedKeys = new Set(
+    enriched.filter(({ key }) => existingIds.has(key)).map(({ key }) => key),
+  );
   const skipped = anchored.length - toPost.length;
   if (skipped > 0) {
     log("inline", `skipped ${skipped}/${anchored.length} inline comments (already posted)`, {
@@ -584,10 +608,28 @@ export async function postInlineComments(
   const results = await Promise.allSettled(
     toPost.map(({ body, c }) => postInlineComment(octokit, { ...c, body }, ctx)),
   );
+  // BOOP-437: narrator id → GitHub review-comment id for every comment
+  // that landed. Fresh posts carry the created id; dedup-skipped ones
+  // carry the EXISTING comment's id (the thread a prior run posted is
+  // the one a later run's fixed verdict resolves). Failed posts stay
+  // absent so the receiver skips them instead of caching a wrong id.
+  const commentIds = new Map<string, number>();
+  const addCommentId = (
+    narratorId: string | undefined,
+    id: number | null | undefined,
+  ) => {
+    if (!narratorId || typeof id !== "number") return;
+    commentIds.set(narratorId, id);
+  };
+  for (const { c, key } of enriched) {
+    if (skippedKeys.has(key)) addCommentId(c.narratorId, existingIds.get(key));
+  }
   let ok = 0;
   results.forEach((r, i) => {
+    const entry = toPost[i];
     if (r.status === "fulfilled") {
       ok++;
+      if (entry) addCommentId(entry.c.narratorId, r.value);
     } else {
       const c = toPost[i]?.c;
       if (!c) return;
@@ -602,14 +644,16 @@ export async function postInlineComments(
     const tail = skipped > 0 ? ` (${skipped} skipped as duplicates)` : "";
     log("done", `posted ${ok}/${anchored.length} inline comments${tail}`);
   }
-  const allKeys = new Set<string>(existingKeys);
+  const allKeys = new Set<string>(existingIds.keys());
   for (const { key } of enriched) allKeys.add(key);
   // Return the keys of comments that already existed OR
   // were just posted (the placement-check input), plus what
   // actually landed vs was skipped or failed — the status
   // checklist's "Post inline findings" row renders from that.
+  // commentIds is the thread-cache input the findings batch ships.
   return {
     keys: allKeys,
+    commentIds,
     posted: ok,
     skipped,
     attempted: comments.length,

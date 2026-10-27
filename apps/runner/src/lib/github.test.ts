@@ -22,7 +22,7 @@ import {
   inlineKeyForComment,
   appendInlineKeyMarker,
   parseInlineKey,
-  listExistingInlineKeys,
+  listExistingInlineComments,
   cleanupPriorReview,
   bodyNamesReview,
   renderReviewIdMarker,
@@ -992,6 +992,47 @@ test("postInlineComments returns landed counts, not just keys", async () => {
   assert.equal(result.keys.size, 3);
 });
 
+test("postInlineComments returns narrator id → comment id for fresh and skipped comments (BOOP-437)", async () => {
+  // The receiver's thread map joins the findings batch's
+  // posted_comment_id against the GraphQL thread listing. This pins
+  // the runner half of that join: a freshly posted comment carries
+  // the created REST id; a dedup-skipped comment carries the
+  // EXISTING comment's id (the thread a prior run posted is the one
+  // a later run's fixed verdict resolves); a failed post and an
+  // unanchorable comment carry nothing at all.
+  const { appendInlineKeyMarker, inlineKeyForComment } = await import(
+    "./github/markers.ts"
+  );
+  const dupKey = inlineKeyForComment({ path: "b.ts", line: 2, body: "y" });
+  const octokit = makeFakeOctokit({
+    listReviewComments: async () => ({
+      data: [{ id: 555, body: appendInlineKeyMarker("y", dupKey) }],
+    }),
+    createReviewComment: async (args) => {
+      if (args.path === "c.ts") throw new Error("rate-limited");
+      return { data: { id: args.path === "a.ts" ? 777 : 888 } };
+    },
+  });
+  const result = await postInlineComments(
+    octokit,
+    [
+      { path: "a.ts", line: 1, body: "x", narratorId: "B1" },
+      { path: "b.ts", line: 2, body: "y", narratorId: "F2" },
+      { path: "c.ts", line: 3, body: "z", narratorId: "O3" },
+      { path: "d.ts", line: 0, body: "unanchorable", narratorId: "I4" },
+    ],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.commentIds.get("B1"), 777, "fresh post carries the created id");
+  assert.equal(result.commentIds.get("F2"), 555, "skipped inline carries the existing id");
+  assert.ok(!result.commentIds.has("O3"), "a failed post carries no id");
+  assert.ok(!result.commentIds.has("I4"), "an unanchorable comment carries no id");
+  assert.equal(result.posted, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.attempted, 4);
+});
+
 test("postInlineComments posts a multi-line snippet as start_line..line (BOOP-438)", async () => {
   const posted: Array<{ line?: number; start_line?: number; start_side?: string; side?: string }> = [];
   const octokit = makeFakeOctokit({
@@ -1430,9 +1471,9 @@ test("inlineKeyForComment + appendInlineKeyMarker + parseInlineKey round-trip", 
   }
 });
 
-// --- listExistingInlineKeys (direct test) -----------------------------
+// --- listExistingInlineComments (direct test) -------------------------
 
-test("listExistingInlineKeys walks pagination and aggregates the key set (QUB-103)", async () => {
+test("listExistingInlineComments walks pagination and aggregates key → comment id (QUB-103, BOOP-437)", async () => {
   // Headline reviewer concern: the cross-page
   // `listReviewComments` pagination shape was tested
   // indirectly via postInlineComments. This test pins the
@@ -1474,12 +1515,18 @@ test("listExistingInlineKeys walks pagination and aggregates the key set (QUB-10
       };
     },
   });
-  const keys = await listExistingInlineKeys(octokit, ctx);
+  const byKey = await listExistingInlineComments(octokit, ctx);
   // All three keys are present despite the pagination.
-  assert.equal(keys.size, 3);
-  assert.ok(keys.has(`src/a.ts:1:${hashA}`));
-  assert.ok(keys.has(`src/b.ts:2:${hashB}`));
-  assert.ok(keys.has(`src/c.ts:3:${hashC}`));
+  assert.equal(byKey.size, 3);
+  assert.ok(byKey.has(`src/a.ts:1:${hashA}`));
+  assert.ok(byKey.has(`src/b.ts:2:${hashB}`));
+  assert.ok(byKey.has(`src/c.ts:3:${hashC}`));
+  // BOOP-437: each key carries its comment's REST id — the join key
+  // the receiver's thread map needs for a dedup-skipped inline (the
+  // thread a later run's fixed verdict resolves).
+  assert.equal(byKey.get(`src/a.ts:1:${hashA}`), 1);
+  assert.equal(byKey.get(`src/b.ts:2:${hashB}`), 200);
+  assert.equal(byKey.get(`src/c.ts:3:${hashC}`), 201);
   // The helper actually paginated (otherwise the keys
   // beyond page 1 would be missing). The makeFakeOctokit
   // helper records each call as a { listReviewComments: args }
@@ -1500,7 +1547,7 @@ test("listExistingInlineKeys walks pagination and aggregates the key set (QUB-10
   assert.equal(listCalls[0].per_page, 100);
 });
 
-test("listExistingInlineKeys returns an empty set when the page returns no items", async () => {
+test("listExistingInlineComments returns an empty map when the page returns no items", async () => {
   // Counter-test: an empty first page terminates the
   // pagination immediately. Without an early break the
   // helper would loop on a `page++` that never sees a
@@ -1508,21 +1555,22 @@ test("listExistingInlineKeys returns an empty set when the page returns no items
   const octokit = makeFakeOctokit({
     listReviewComments: async () => ({ data: [] }),
   });
-  const keys = await listExistingInlineKeys(octokit, ctx);
-  assert.equal(keys.size, 0);
+  const byKey = await listExistingInlineComments(octokit, ctx);
+  assert.equal(byKey.size, 0);
   const listCalls = octokit.calls
     .map((c) => c.listReviewComments)
     .filter(Boolean);
   assert.equal(listCalls.length, 1);
 });
 
-test("listExistingInlineKeys dedupes duplicate keys across pages", async () => {
+test("listExistingInlineComments keeps the first comment's id for duplicate keys across pages", async () => {
   // The same inline key can appear on multiple pages
   // (e.g. a prior run re-posted the same comment). The
-  // Set must collapse duplicates — a future change that
-  // returned an array (or a non-Set collection) would
-  // surface as flakiness in the dedup math
-  // (Set.has vs. array.includes).
+  // map must collapse duplicates — a future change that
+  // returned a multi-valued collection would
+  // surface as flakiness in the dedup math. The FIRST
+  // id wins, matching the receiver's own first-thread-wins
+  // rule for duplicated comment ids.
   const { createHash } = await import("node:crypto");
   const hashA = createHash("sha256").update("alpha").digest("hex").slice(0, 16);
   const key = `src/a.ts:1:${hashA}`;
@@ -1546,9 +1594,10 @@ test("listExistingInlineKeys dedupes duplicate keys across pages", async () => {
       return { data: [] };
     },
   });
-  const keys = await listExistingInlineKeys(octokit, ctx);
-  assert.equal(keys.size, 1, "duplicate keys must collapse to a single set entry");
-  assert.ok(keys.has(key));
+  const byKey = await listExistingInlineComments(octokit, ctx);
+  assert.equal(byKey.size, 1, "duplicate keys must collapse to a single map entry");
+  assert.ok(byKey.has(key));
+  assert.equal(byKey.get(key), 1, "the first sighting's comment id wins");
 });
 
 // --- helpers for the inline-key tests ----------------------------------

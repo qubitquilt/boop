@@ -2539,6 +2539,18 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     attempted: result.attempted,
     unanchored: state.unanchoredInlineCount ?? result.unanchored,
   };
+  // BOOP-437: stamp each finding whose inline landed with its GitHub
+  // review-comment id (fresh or dedup-skipped). The end-of-run findings
+  // batch ships it as `posted_comment_id`; the receiver's thread map
+  // joins it against the GraphQL thread listing's databaseId and caches
+  // the pr_findings row's thread node id — the mapping a later run's
+  // fixed verdict resolves the thread with. attachFindingCommentIds
+  // never invents an id: findings with no landed inline keep none, and
+  // the receiver's map skips them exactly as before.
+  state.findings = attachFindingCommentIds(
+    state.findings || [],
+    result.commentIds,
+  );
 }
 
 async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
@@ -5538,6 +5550,24 @@ export function attachFindingSnippets(
     const id = parseNarratorTag(f.id) ?? f.id;
     const snippet = snippetById.get(id);
     return snippet ? { ...f, snippet } : f;
+  });
+}
+
+// attachFindingCommentIds copies each landed inline's GitHub
+// review-comment id onto the canonical finding it names (BOOP-437).
+// The match uses the same `B1` / `B-1` normalizer
+// attachFindingSnippets uses; the map is keyed by narrator id. A
+// finding whose inline failed to post or never existed keeps no id —
+// the receiver's thread map skips it instead of caching a wrong one.
+export function attachFindingCommentIds(
+  findings: Finding[],
+  commentIds: ReadonlyMap<string, number>,
+): Finding[] {
+  if (!commentIds || commentIds.size === 0) return findings;
+  return findings.map((f) => {
+    const id = parseNarratorTag(f.id) ?? f.id;
+    const cid = commentIds.get(id);
+    return cid ? { ...f, postedCommentId: cid } : f;
   });
 }
 

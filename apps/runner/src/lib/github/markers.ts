@@ -280,11 +280,11 @@ export async function findExistingSummaryCommentID(
   return latest;
 }
 
-export async function listExistingInlineKeys(
+export async function listExistingInlineComments(
   octokit: OctokitLike,
   ctx: Ctx,
-): Promise<Set<string>> {
-  const keys = new Set<string>();
+): Promise<Map<string, number>> {
+  const byKey = new Map<string, number>();
   let page = 1;
   while (true) {
     const { data: arr } = await octokit.rest.pulls.listReviewComments({
@@ -297,10 +297,14 @@ export async function listExistingInlineKeys(
     if (!Array.isArray(arr) || arr.length === 0) break;
     for (const c of arr) {
       const k = parseInlineKey(c.body || "");
-      if (k) keys.add(k);
+      // BOOP-437: the comment id rides the key. A re-run's dedup-skipped
+      // inline needs the EXISTING comment's id — it is the thread a later
+      // run's fixed verdict must resolve — and this listing is the only
+      // place that id is already in hand.
+      if (k && !byKey.has(k)) byKey.set(k, c.id);
     }
     if (arr.length < 100) break;
     page++;
   }
-  return keys;
+  return byKey;
 }
