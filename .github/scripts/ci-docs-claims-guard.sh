@@ -374,9 +374,10 @@ scan_env_vars() {
     key_vars="$(printf '%s\n' "${claimed_vars}" \
       | sed -E 's/^BOOP_(.*)$/\1/' | tr 'A-Z_' 'a-z_' | sort -u \
       | while IFS= read -r key; do
-          # Fixed string, quote-delimited: a regex here would let a key
-          # match a longer entry that contains it, and the entry line is not
-          # a bare token, so a whole-line match would never hit.
+          # Fixed string, quote-delimited.  Defense in depth rather than a
+          # live hazard: keys are BOOP_ claims lowercased, so they hold only
+          # letters, digits, and underscores, and the surrounding quotes
+          # keep a key from matching a longer entry that contains it.
           if grep -qF "\"${key}\"" "${flags_ts}" 2>/dev/null; then
             printf 'BOOP_%s\n' "$(printf '%s' "${key}" | tr 'a-z_' 'A-Z_')"
           fi
@@ -432,9 +433,10 @@ scan_artifact_fields() {
     return 2
   fi
 
-  # Documented fields: quoted "fieldName" tokens, with file:line.
+  # Documented fields: quoted "fieldName" tokens, with file:line.  -H keeps
+# the filename in the output even though the grep runs on a single file.
   local records
-  records="$(grep -rnI -oE '"[a-zA-Z][a-zA-Z0-9_]*"' "${registry}" 2>/dev/null)" || status=$?
+  records="$(grep -HrnI -oE '"[a-zA-Z][a-zA-Z0-9_]*"' "${registry}" 2>/dev/null)" || status=$?
   if [ "${status:-0}" -gt 1 ]; then
     echo "artifact-field scan failed (grep exit ${status})" >&2
     return 2

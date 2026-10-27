@@ -189,6 +189,8 @@ rc=0; out="$(run_guard "${work}/field-missing")" || rc=$?
 [ "${rc}" -eq 1 ] || fail "field-missing should exit 1, got ${rc}: ${out}"
 echo "${out}" | grep -q "nonexistent_field" \
   || fail "the missing field was not named: ${out}"
+echo "${out}" | grep -q "file=.*docs/artifacts.md,line=1" \
+  || fail "the field annotation did not name the claim site: ${out}"
 echo "ok: field-missing is caught and named"
 
 # 3c. Skip: no fields documented
@@ -210,6 +212,36 @@ rc=0; out="$(run_guard "${work}/no-such-repo" 2>&1)" || rc=$?
 echo "${out}" | grep -q "could not run" \
   || fail "the broken scan was not reported: ${out}"
 echo "ok: a missing repo root is reported, not passed"
+
+# One violation plus one scan that cannot run: the run reads as broken (2),
+# not merely red (1), and both messages reach the output.
+mkdir -p "${work}/mixed/docs" "${work}/mixed/apps/receiver/cmd/receiver"
+cat > "${work}/mixed/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+func main() {
+  mux.HandleFunc("GET /api/tenants/{id}", h)
+}
+GO
+cat > "${work}/mixed/docs/api.md" <<'MD'
+The GET /api/nonexistent/path endpoint returns 404.
+MD
+cat > "${work}/mixed/docs/artifacts.md" <<'MD'
+The artifact has a "kind" field.
+MD
+rc=0; out="$(run_guard "${work}/mixed")" || rc=$?
+[ "${rc}" -eq 2 ] || fail "mixed should exit 2 (errors outrank violations), got ${rc}: ${out}"
+echo "${out}" | grep -q "nonexistent/path" \
+  || fail "the violation line was not printed alongside the error: ${out}"
+echo "${out}" | grep -q "the artifact-field scan could not run" \
+  || fail "the scan-error line was not printed alongside the violation: ${out}"
+echo "ok: a scan error outranks a violation and both messages print"
+
+# An empty repo-root argument is an error, not a silent scan of the cwd.
+rc=0; out="$(run_guard "" 2>&1)" || rc=$?
+[ "${rc}" -eq 2 ] || fail "an empty repo-root argument should exit 2, got ${rc}: ${out}"
+echo "${out}" | grep -q "usage" \
+  || fail "the empty-argument run did not print usage: ${out}"
+echo "ok: an empty repo-root argument errors with usage"
 
 # ---------------------------------------------------------------------------
 # The no-argument default resolves to the script's repo root
@@ -299,6 +331,8 @@ rc=0; out="$(run_guard "${work}/routes-table-missing")" || rc=$?
 [ "${rc}" -eq 1 ] || fail "routes-table-missing should exit 1, got ${rc}: ${out}"
 echo "${out}" | grep -q "/api/tenants/<P>/runs" \
   || fail "the missing table claim was not named: ${out}"
+echo "${out}" | grep -q "file=.*docs/api.md,line=1" \
+  || fail "the route annotation did not name the claim site: ${out}"
 echo "ok: a table-cell claim with no route is caught"
 
 # A concrete instance of a parameterized route is a claim about the route.
@@ -476,6 +510,54 @@ rc=0; out="$(run_guard "${work}/env-runner-missing")" || rc=$?
 echo "${out}" | grep -q "BOOP_RUNNER_FLAG" \
   || fail "the unread runner var was not named: ${out}"
 echo "ok: a runner env var nothing reads is caught"
+
+# The runner flag-key registry verifies a claim no source file reads, and
+# does not hand that verification to a longer entry containing the key.
+mkdir -p "${work}/env-flags/docs" "${work}/env-flags/apps/runner/src/lib" "${work}/env-flags/apps/receiver"
+cat > "${work}/env-flags/apps/runner/src/lib/flags.ts" <<'TS'
+export const FLAG_A = "runner_flag";
+export const FLAG_B = "runner_flag_extra";
+TS
+cat > "${work}/env-flags/apps/receiver/main.go" <<'GO'
+package main
+func main() {}
+GO
+cat > "${work}/env-flags/docs/flags.md" <<'MD'
+Set BOOP_RUNNER_FLAG to route the runner.
+MD
+rc=0; out="$(run_guard "${work}/env-flags")" || rc=$?
+[ "${rc}" -eq 0 ] || fail "env-flags should pass (registry key), got ${rc}: ${out}"
+echo "ok: a registry-only env var verifies"
+
+# ... and a var the registry does not list is caught.
+cat > "${work}/env-flags/docs/flags-miss.md" <<'MD'
+Set BOOP_RUNNER_ABSENT to route the runner.
+MD
+rc=0; out="$(run_guard "${work}/env-flags")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "env-flags miss should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q '"BOOP_RUNNER_ABSENT"' \
+  || fail "the registry-miss var was not named: ${out}"
+echo "ok: a registry miss is caught"
+
+# The key runner_flag is a substring of the listed runner_flag_extra, but
+# without the bare entry the claim must not verify: the lookup is
+# quote-delimited, so a longer entry cannot rescue it.
+mkdir -p "${work}/env-flags-sub/docs" "${work}/env-flags-sub/apps/runner/src/lib" "${work}/env-flags-sub/apps/receiver"
+cat > "${work}/env-flags-sub/apps/runner/src/lib/flags.ts" <<'TS'
+export const FLAG_B = "runner_flag_extra";
+TS
+cat > "${work}/env-flags-sub/apps/receiver/main.go" <<'GO'
+package main
+func main() {}
+GO
+cat > "${work}/env-flags-sub/docs/flags.md" <<'MD'
+Set BOOP_RUNNER_FLAG to route the runner.
+MD
+rc=0; out="$(run_guard "${work}/env-flags-sub")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "env-flags-sub should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q '"BOOP_RUNNER_FLAG"' \
+  || fail "the substring-rescued var was not named: ${out}"
+echo "ok: a longer registry entry does not rescue a substring key"
 
 # A claim that is a prefix of a listed exemption is not exempted: the
 # retired list contains BOOP_ADMIN_OIDC_ISSUER, not BOOP_ADMIN_OIDC.
