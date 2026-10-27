@@ -1189,7 +1189,7 @@ It never reads the runner-config ConfigMap or skill registry.
 
 `run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
-`sniff` stage walks the 19-sub-stage review sub-workflow listed
+`sniff` stage walks the 31-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
 stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
@@ -1206,13 +1206,14 @@ feature flag, skipped with one log line when the flag is off.
 3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
     pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
-4.  sniff — checkpoint → select → repo-context → ci-artifact →
-    pr-narrative → walkthrough → code-graph → learnings → mined-rules →
-    risk-areas → classify → prior-adjudications → dispatch → gather →
-    obligations → static-analysis → kill-filter → prior-findings →
-    relevance-provenance → meta-review → adversary → adversary-traps →
-    narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
-    mined-rules-miner → record-provenance → record-risk-areas
+4.  sniff — checkpoint → scope → select → repo-context → ci-artifact →
+    rules → pr-narrative → walkthrough → code-graph → learnings →
+    mined-rules → risk-areas → classify → prior-adjudications →
+    dispatch → gather → obligations → static-analysis → kill-filter →
+    prior-findings → relevance-provenance → meta-review → adversary →
+    adversary-traps → narrate → ste-lint-mechanical →
+    ste-lint-polisher → reflection → mined-rules-miner →
+    record-provenance → record-risk-areas
                                                      ← status: review
 5.  summary — post the summary comment (confidence + verdict badges,
     findings table (joined ID+tier badges), collapsed Non-Issues,
@@ -1649,7 +1650,7 @@ receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
 
 ## Prompt construction (`buildBoopPrompt`)
 
-The runner uses the 19-sub-stage pipeline listed under
+The runner uses the 31-sub-stage pipeline listed under
 [Review pipeline](#review-pipeline-sub-workflow). Seven LLM prompt
 templates are in play (an eighth one-shot meta-review fallback runs
 only when `BOOP_VALIDATE_ENABLED=0`):
