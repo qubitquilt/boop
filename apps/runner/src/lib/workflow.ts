@@ -614,11 +614,11 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "prior-adjudications",
     statusStage: null,
     description:
-      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. The expert-facing rows (priorAdjudications / priorAdjudicationsBlock) carry the prior run's original verdict text plus the ledger's verified non-issue rows (kind: \"non-issue\") as \"already verified\"; the defect rows keep the narrator's triage and the receiver POST unchanged. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
+      "BOOP-68: classify the prior run's findings (fixed / still-open / not-verifiable) BEFORE the experts run — seeded from the local run index on a first review with a meta dir, fetched from the receiver's prior-findings endpoint on a re-review. The narrate stage's triage block reads the same state fields, so classifying once here feeds both consumers and the classification runs exactly once per run. The expert-facing block (priorAdjudicationsBlock) carries the prior run's original verdict text plus the ledger's verified non-issue rows (kind: \"non-issue\") as \"already verified\"; the defect rows keep the narrator's triage and the receiver POST unchanged. Fail-open: a failed lookup degrades to no prior context, never a failed review.",
     input:
       "ctx (reviewNumber, reviewId, prMetaDir, prHeadSha, dashboard URL/token)",
     output:
-      "state.priorFindings, state.priorFindingsSummary, state.priorAdjudications, state.priorAdjudicationsBlock",
+      "state.priorFindings, state.priorFindingsSummary, state.priorAdjudicationsBlock",
     idempotent: true,
     retryable: true,
     failureMode: "forward",
@@ -4211,11 +4211,11 @@ async function priorAdjudicationsGate(_state: State, _ctx: Ctx, _deps: Deps): Pr
 // once per run, here. Fail-open: a failed lookup leaves the state
 // fields unset, which every consumer reads as "no prior context".
 //
-// The expert-facing rows (state.priorAdjudications +
-// state.priorAdjudicationsBlock) carry the prior run's ORIGINAL
-// verdict text and the verified non-issues; the defect rows
-// (state.priorFindings + state.priorFindingsSummary) keep the
-// narrator's triage contract and the receiver POST unchanged.
+// The expert-facing block (state.priorAdjudicationsBlock) carries the
+// prior run's ORIGINAL verdict text plus the ledger's verified
+// non-issue rows (kind: "non-issue") as "already verified"; the
+// defect rows keep the narrator's triage and the receiver POST
+// unchanged.
 export async function priorAdjudicationsSubStage(
   ctx: Ctx,
   deps: Deps,
@@ -4288,8 +4288,10 @@ export async function priorAdjudicationsSubStage(
 }
 
 // storePriorAdjudications classifies the defect rows and builds the
-// expert-facing rows + block in one place, so the seeded local path
-// and the receiver-fed re-review path cannot drift on what lands in
+// expert-facing block in one place, so the seeded local path and the
+// receiver-fed re-review path cannot drift on what lands in state.
+// The joined rows are an intermediate: only the rendered block is
+// read downstream (ctxWithAdjudications), so nothing else lands on
 // state.
 async function storePriorAdjudications(
   defects: PriorFindingInput[],
@@ -4304,13 +4306,8 @@ async function storePriorAdjudications(
     ...classified.summary,
     block: renderPriorFindingsBlock(classified.summary),
   };
-  state.priorAdjudications = buildPriorAdjudications(
-    defects,
-    classified.findings,
-    nonIssues,
-  );
   state.priorAdjudicationsBlock = renderPriorAdjudicationsBlock(
-    state.priorAdjudications,
+    buildPriorAdjudications(defects, classified.findings, nonIssues),
   );
 }
 

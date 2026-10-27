@@ -712,14 +712,10 @@ export type State = {
   // not verifiable" at the top of the new review.
   priorFindings?: Array<Finding & { status: PriorFindingStatus; rationale: string }>;
   priorFindingsSummary?: PriorFindingSummary;
-  // BOOP-68: the prior adjudications the expert panel reads, with the
-  // prior run's ORIGINAL verdict text per row. Populated by the
-  // prior-adjudications sub-stage (before dispatch) alongside
-  // priorAdjudicationsBlock, the pre-rendered form. Verified non-issue
-  // ledger rows (kind: "non-issue") appear here but never in
-  // priorFindings, so the narrator's triage and the receiver POST are
-  // unchanged.
-  priorAdjudications?: PriorAdjudication[];
+  // BOOP-68: the pre-rendered prior-adjudications block the expert
+  // prompts inline. Set by the prior-adjudications sub-stage (before
+  // dispatch) alongside priorFindings above; the rows it was built
+  // from are an intermediate and do not live on state.
   priorAdjudicationsBlock?: string;
   // BOOP-318: the tenant's repeatedly-ignored lenses, fetched once by
   // the prior-findings stage. The narrate stage re-applies the cap
