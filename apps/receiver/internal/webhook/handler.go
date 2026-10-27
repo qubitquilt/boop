@@ -2274,7 +2274,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// tenant stored a key; the platform-key mount stays the fallback
 	// otherwise, and BOOP_OPENROUTER_API_KEY_PATH in the spec already
 	// points at whichever file applies. The write-and-rollback contract
-	// is shared with the rerun path (BOOP-294) — writeTenantKeySecret.
+	// is shared with the rerun path (BOOP-294) — writeTenantKeySecretOrRollback.
 	if byokKey != "" {
 		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret", "delivery", args.delivery, "job", jobName, "err", err)

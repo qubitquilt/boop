@@ -87,16 +87,16 @@ func rowSeenBeforeJobReactor(h *Handler, ctx context.Context, seen *bool) func(k
 }
 
 // boop294Seed names the fixture axes so call sites read locally
-// (review O2): whether the tenant has a stored BYOK key, and the prior
-// run's status.
+// (review O2, round 2): whether the tenant has a stored BYOK key, and
+// the prior run's status.
 type boop294Seed struct {
-	tenantKey bool
-	status    store.RunStatus
+	hasStoredKey bool
+	status       store.RunStatus
 }
 
 func seedBOOP294Run(t *testing.T, h *Handler, seed boop294Seed) store.Run {
 	t.Helper()
-	if seed.tenantKey {
+	if seed.hasStoredKey {
 		seedTenantWithByokKey(t, h.store, "acme", boop417Key)
 	} else {
 		seedTenantWithNoKey(t, h.store, "acme")
@@ -123,8 +123,8 @@ func TestBOOP294RerunTenantKey(t *testing.T) {
 		seed boop294Seed
 		name string
 	}{
-		{boop294Seed{tenantKey: true, status: store.StatusFailed}, "tenant key/failed prior"},
-		{boop294Seed{tenantKey: true, status: store.StatusSucceeded}, "tenant key/succeeded prior"},
+		{boop294Seed{hasStoredKey: true, status: store.StatusFailed}, "tenant key/failed prior"},
+		{boop294Seed{hasStoredKey: true, status: store.StatusSucceeded}, "tenant key/succeeded prior"},
 		{boop294Seed{status: store.StatusFailed}, "platform fallback/failed prior"},
 		{boop294Seed{status: store.StatusSucceeded}, "platform fallback/succeeded prior"},
 	} {
@@ -158,7 +158,7 @@ func TestBOOP294RerunTenantKey(t *testing.T) {
 				}
 				cont := byokContainer(t, job)
 				secret, err := client.CoreV1().Secrets("dev-tools").Get(ctx, tenantKeySecretName(id), metav1.GetOptions{})
-				if tc.seed.tenantKey {
+				if tc.seed.hasStoredKey {
 					assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/tenant-openrouter-api-key")
 					mount := findMount(cont, "/secrets/tenant-openrouter-api-key")
 					vol := findVolume(job, "tenant-openrouter-key")
@@ -201,7 +201,7 @@ func TestBOOP294RerunTenantKey(t *testing.T) {
 func TestBOOP294RerunSecretFailureRollsBackJob(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHandlerWithStoreAndKube(t)
-	prior := seedBOOP294Run(t, h, boop294Seed{tenantKey: true, status: store.StatusFailed})
+	prior := seedBOOP294Run(t, h, boop294Seed{hasStoredKey: true, status: store.StatusFailed})
 	client := h.kube.(*fake.Clientset)
 	client.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInternalError(errors.New("secret create failed"))
@@ -246,7 +246,7 @@ func TestBOOP294RerunSecretFailureRollsBackJob(t *testing.T) {
 func TestBOOP294RerunDecryptFailureDoesNotPersist(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHandlerWithStoreAndKube(t)
-	prior := seedBOOP294Run(t, h, boop294Seed{tenantKey: true, status: store.StatusFailed})
+	prior := seedBOOP294Run(t, h, boop294Seed{hasStoredKey: true, status: store.StatusFailed})
 	h.kmsProvider = failingKMS{}
 	if _, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{}); !errors.Is(err, errTenantSecretDecrypt) {
 		t.Fatalf("CreateRerunJob error = %v, want decrypt failure", err)
@@ -261,51 +261,102 @@ func TestBOOP294RerunDecryptFailureDoesNotPersist(t *testing.T) {
 	}
 }
 
-// TestBOOP294RerunUnattributedPriorWarnsOnStoredKey (review O1, round
-// 2): an unattributed prior — a legacy row or the verified-tenant
-// lookup's fail-open, which the row shape cannot tell apart — reruns on
-// the platform key. When the owning tenant stores a BYOK key, that
-// downgrade is surfaced with a Warn, and the Job still mounts only the
-// platform key: the advisory changes no behavior.
-func TestBOOP294RerunUnattributedPriorWarnsOnStoredKey(t *testing.T) {
+// seedBOOP294Unattributed seeds the acme tenant with (or without) a
+// stored BYOK key, stamps the tenant's github_app_id, and lands an
+// unattributed terminal prior owned by that installation — the row
+// shape the advisory branch handles. The row cannot tell a legacy row
+// from the verified-tenant lookup's fail-open; neither can the test,
+// which is why the advisory fires on the row shape it observes.
+func seedBOOP294Unattributed(t *testing.T, h *Handler, hasStoredKey bool) store.Run {
+	t.Helper()
 	ctx := context.Background()
-	h := newTestHandlerWithStoreAndKube(t)
-	var logs bytes.Buffer
-	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	if hasStoredKey {
+		seedTenantWithByokKey(t, h.store, "acme", boop417Key)
+	} else {
+		seedTenantWithNoKey(t, h.store, "acme")
+	}
 	h.kmsProvider = kms.NewNoop()
-
-	seedTenantWithByokKey(t, h.store, "acme", boop417Key)
 	instID := int64(12345)
 	if _, err := h.store.UpsertTenant(ctx, store.Tenant{
 		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5, GitHubAppID: &instID,
 	}); err != nil {
 		t.Fatalf("stamp github app id: %v", err)
 	}
-
 	prior := store.Run{
 		ID: "boop-acme-repo-42-abcdef1", Owner: "acme", Repo: "repo", PRNumber: 42,
 		CommitSHA: "abcdef1234567890", BaseRef: "main", ReviewNumber: 1,
 		InstallationID: 12345, Status: store.StatusFailed, StartedAt: time.Now().UTC(),
-		// TenantID empty: the unattributed row shape.
 	}
 	if _, err := h.store.UpsertRun(ctx, prior); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
+	return prior
+}
 
-	id, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{})
-	if err != nil {
-		t.Fatalf("CreateRerunJob: %v", err)
+// TestBOOP294RerunUnattributedPrior (review O1, round 2; control cell
+// added in re-review 3 F3): an unattributed prior — a legacy row or the
+// verified-tenant lookup's fail-open, which the row shape cannot tell
+// apart — reruns on the platform key. When the owning tenant stores a
+// BYOK key, that downgrade is surfaced with a Warn; the control cell
+// pins that no stored key means no Warn, which is what the advisory's
+// key guard exists for.
+func TestBOOP294RerunUnattributedPrior(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		hasStoredKey bool
+	}{
+		{"stored key warns the downgrade", true},
+		{"no stored key is the control", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := newTestHandlerWithStoreAndKube(t)
+			var logs bytes.Buffer
+			h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			prior := seedBOOP294Unattributed(t, h, tc.hasStoredKey)
+
+			id, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{})
+			if err != nil {
+				t.Fatalf("CreateRerunJob: %v", err)
+			}
+			job, err := h.kube.BatchV1().Jobs("dev-tools").Get(ctx, id, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get job: %v", err)
+			}
+			cont := byokContainer(t, job)
+			assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/openrouter-api-key")
+			if findMount(cont, "/secrets/tenant-openrouter-api-key") != nil || findVolume(job, "tenant-openrouter-key") != nil {
+				t.Error("unattributed rerun got the tenant key mount or volume")
+			}
+			if tc.hasStoredKey && !strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
+				t.Errorf("the downgrade Warn is missing from the logs: %s", logs.String())
+			}
+			if !tc.hasStoredKey && strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
+				t.Errorf("the downgrade Warn fired with no stored key: %s", logs.String())
+			}
+		})
 	}
-	job, err := h.kube.BatchV1().Jobs("dev-tools").Get(ctx, id, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get job: %v", err)
+}
+
+// TestBOOP294RerunUnattributedPriorStoreFailure (re-review 3 F2): a
+// store failure during the advisory's tenant lookup is not "no
+// tenant" — the advisory says it could not run instead of collapsing
+// the error into silence. The closed pool also fails the count that
+// follows, so the rerun errors out; the assertion is that the signal
+// was logged, not swallowed.
+func TestBOOP294RerunUnattributedPriorStoreFailure(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHandlerWithStoreAndKube(t)
+	var logs bytes.Buffer
+	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	prior := seedBOOP294Unattributed(t, h, true)
+	h.store.Close()
+
+	_, err := h.CreateRerunJob(ctx, prior, "test", RerunTarget{})
+	if err == nil {
+		t.Fatal("CreateRerunJob with a closed store returned no error")
 	}
-	cont := byokContainer(t, job)
-	assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/openrouter-api-key")
-	if findMount(cont, "/secrets/tenant-openrouter-api-key") != nil || findVolume(job, "tenant-openrouter-key") != nil {
-		t.Error("unattributed rerun got the tenant key mount or volume")
-	}
-	if !strings.Contains(logs.String(), "rerun of an unattributed run keeps the platform key") {
-		t.Errorf("the downgrade Warn is missing from the logs: %s", logs.String())
+	if !strings.Contains(logs.String(), "rerun advisory tenant lookup failed") {
+		t.Errorf("the advisory's store-failure Warn is missing from the logs: %s", logs.String())
 	}
 }

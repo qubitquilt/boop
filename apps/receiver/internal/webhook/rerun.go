@@ -394,6 +394,18 @@ func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConfli
 // eventually prune it. A re-run is operator-initiated
 // so the "stuck pending" surface is small (one row, one
 // log line).
+//
+// BOOP-294 failure modes on the key path: the tenant's BYOK
+// key resolves BEFORE the run-row write, so a stored key the
+// KMS cannot decrypt refuses the re-run with nothing
+// persisted (the API answers 5xx; the operator retries).
+// The tenant key Secret is written after the Job create
+// (writeTenantKeySecretOrRollback): a failed Secret create
+// deletes the Job and fails the re-run, leaving the pending
+// row for retention to prune like any other post-persist
+// failure. An unattributed prior (no tenant_id) reruns on
+// the platform key; when its installation resolves to a
+// tenant holding a stored key, that downgrade is Warned.
 func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason string, target RerunTarget) (string, error) {
 	if h.store == nil {
 		return "", fmt.Errorf("webhook: rerun: data layer disabled")
@@ -437,14 +449,20 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// such a rerun should resolve the tenant and spend its key is a
 		// product decision left to the maintainer, not settled in this
 		// diff. Silent when the installation maps to no tenant (a
-		// genuinely legacy row) or the advisory decrypt fails — those
-		// need no operator action beyond what the submit path already
-		// logs.
-		if tenant, terr := h.store.LookupTenantByInstallation(ctx, prior.InstallationID); terr == nil {
-			if key, kerr := h.TenantOpenRouterKey(ctx, tenant.ID); kerr == nil && key != "" {
-				h.logger.Warn("rerun of an unattributed run keeps the platform key",
-					"prior", prior.ID, "tenant", tenant.ID, "installation", prior.InstallationID)
+		// genuinely legacy row); a decrypt failure is not silent —
+		// TenantOpenRouterKey Warn-logs it. A store failure is neither
+		// of those (BOOP-294 re-review 3 F2): it is not "no tenant", so
+		// the advisory says it could not run instead of collapsing the
+		// error into silence.
+		tenant, terr := h.store.LookupTenantByInstallation(ctx, prior.InstallationID)
+		if terr != nil {
+			if !errors.Is(terr, store.ErrUnknownTenant) {
+				h.logger.Warn("rerun advisory tenant lookup failed",
+					"prior", prior.ID, "installation", prior.InstallationID, "err", terr)
 			}
+		} else if key, kerr := h.TenantOpenRouterKey(ctx, tenant.ID); kerr == nil && key != "" {
+			h.logger.Warn("rerun of an unattributed run keeps the platform key",
+				"prior", prior.ID, "tenant", tenant.ID, "installation", prior.InstallationID)
 		}
 	}
 	sha7 := store.ShortSHA(prior.CommitSHA)
@@ -673,7 +691,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// BOOP-293: the tenant's key rides a per-Job Secret the Job mounts,
 	// not the env block. The write-and-rollback contract (fresh-context
 	// rollback included) is shared with the submit path — see
-	// writeTenantKeySecret.
+	// writeTenantKeySecretOrRollback.
 	if byokKey != "" {
 		if err := h.writeTenantKeySecretOrRollback(ctx, created, byokKey); err != nil {
 			h.logger.Error("create tenant key secret for rerun", "prior", prior.ID, "job", newName, "err", err)
