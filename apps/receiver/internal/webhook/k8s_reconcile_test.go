@@ -1097,6 +1097,25 @@ func TestClassifyJobExit_DefinitiveVsUnclassifiable(t *testing.T) {
 		{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}}},
 		{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", ExitCode: 0}}},
 	}
+	// The same shape, but the failure lives in LastTerminationState and
+	// the sibling is clean.
+	lastTerminationFailure := noStatus.DeepCopy()
+	lastTerminationFailure.Name = jobName + "-last-termination-failure"
+	lastTerminationFailure.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{
+			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}},
+			State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+		},
+		{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", ExitCode: 0}}},
+	}
+	// A clean container beside one that has not resolved: the pod is
+	// not a clean exit yet.
+	unresolvedSibling := noStatus.DeepCopy()
+	unresolvedSibling.Name = jobName + "-unresolved-sibling"
+	unresolvedSibling.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", ExitCode: 0}}},
+		{State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+	}
 
 	cases := []struct {
 		name      string
@@ -1111,6 +1130,8 @@ func TestClassifyJobExit_DefinitiveVsUnclassifiable(t *testing.T) {
 		{"oom killed", terminatedPod(job, "OOMKilled", 137), "oom_killed", true},
 		{"image pull backoff", pulling, "image_pull", true},
 		{"clean beside a failing sibling", mixed, "oom_killed", true},
+		{"failing last termination beside a clean sibling", lastTerminationFailure, "oom_killed", true},
+		{"clean beside an unresolved sibling", unresolvedSibling, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1186,6 +1207,15 @@ func TestBOOP438_PodGonePastGraceClosesTheClassConcern(t *testing.T) {
 	}}
 
 	h := newReconcileTestHandler(t, st, job)
+	// Model the production shape: the Job once had a pod, the pod was
+	// reaped, and the Job object lingers for its TTL.
+	pod := completedPod(job)
+	if _, err := h.kube.CoreV1().Pods("dev-tools").Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed pod: %v", err)
+	}
+	if err := h.kube.CoreV1().Pods("dev-tools").Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("reap pod: %v", err)
+	}
 
 	h.reconcileJobsOnce(ctx)
 
@@ -1201,6 +1231,48 @@ func TestBOOP438_PodGonePastGraceClosesTheClassConcern(t *testing.T) {
 	}
 	if got.FailureClass != "" {
 		t.Errorf("failure_class = %q, want empty (no pod left to classify)", got.FailureClass)
+	}
+}
+
+// BOOP-438: the grace is anchored to termination, not to the Job's
+// start. A review that ran for 20 minutes and finished 30 seconds ago
+// still gets its retry window even though StartTime is far in the past.
+func TestBOOP438_GraceIsAnchoredToTerminationNotStart(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+
+	st := openTestStore(t)
+	runID := "boop-a-b-1-long-run"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:        runID,
+		Owner:     "a",
+		Repo:      "b",
+		PRNumber:  1,
+		CommitSHA: "aaaaaaa",
+		BaseRef:   "main",
+		Status:    store.StatusRunning,
+		StartedAt: now.Add(-20 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	job.UID = "uid-long-run"
+	job.Status.Failed = 1
+	job.Status.StartTime = ptrMeta(now.Add(-20 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobFailed,
+		Status: corev1.ConditionTrue,
+		Reason: "BackoffLimitExceeded",
+	}}
+
+	h := newReconcileTestHandler(t, st, job)
+
+	h.reconcileJobsOnce(ctx)
+
+	if h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("a recent termination must keep the grace open even when StartTime is old")
 	}
 }
 
@@ -1537,5 +1609,81 @@ func TestBOOP438_SettledSetPrunedWhenTheJobLeavesTheNamespace(t *testing.T) {
 	h.reconcileJobsOnce(ctx)
 	if h.jobSettled("uid-prune") {
 		t.Errorf("the prune must drop an identity the namespace no longer lists")
+	}
+}
+
+// togglablePRMarkStore embeds the real store and can fail the
+// tracked-PR mark, which is otherwise only reachable through a live DB
+// error.
+type togglablePRMarkStore struct {
+	*store.Store
+	fail bool
+}
+
+func (s *togglablePRMarkStore) MarkPRReviewStatusByRun(ctx context.Context, runID string, status store.PRReviewStatus) (int64, error) {
+	if s.fail {
+		return 0, errors.New("transient pr mark failure")
+	}
+	return s.Store.MarkPRReviewStatusByRun(ctx, runID, status)
+}
+
+// BOOP-438: a failed tracked-PR mark keeps the Job unsettled and is
+// retried. The run-row write still lands on the failing tick, so the
+// retry is scoped to the write that actually failed.
+func TestBOOP438_FailedPRMarkKeepsTheJobUnsettledUntilRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+
+	st := openTestStore(t)
+	runID := "boop-a-b-1-prmark"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:        runID,
+		Owner:     "a",
+		Repo:      "b",
+		PRNumber:  1,
+		CommitSHA: "aaaaaaa",
+		BaseRef:   "main",
+		Status:    store.StatusRunning,
+		StartedAt: now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	job.UID = "uid-prmark"
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	sink := &togglablePRMarkStore{Store: st, fail: true}
+	h := &Handler{
+		cfg:                    Config{TargetNamespace: "dev-tools"},
+		store:                  st,
+		kube:                   fake.NewSimpleClientset(job, completedPod(job)),
+		logger:                 slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		runStatusStoreOverride: sink,
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	got, err := st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != store.StatusSucceeded {
+		t.Fatalf("status = %q, want succeeded (the run-row write must land on the failing tick)", got.Status)
+	}
+	if h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("a failed tracked-PR mark must not settle the Job")
+	}
+
+	sink.fail = false
+	h.reconcileJobsOnce(ctx)
+	if !h.jobSettled(settledJobKey(job)) {
+		t.Errorf("the retry must settle the Job once the PR mark lands")
 	}
 }

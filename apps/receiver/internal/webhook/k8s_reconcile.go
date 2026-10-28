@@ -436,6 +436,24 @@ func (h *Handler) reconcileJobFailureClass(ctx context.Context, job *batchv1.Job
 	return true, true
 }
 
+// runStatusStore is the narrow store surface the run-status concern
+// owns. Handler.store is the production implementation; a test that
+// needs a write failure injects a fake through
+// Handler.runStatusStoreOverride.
+type runStatusStore interface {
+	UpdateRunStatusIfRunning(ctx context.Context, id string, status store.RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (bool, error)
+	MarkPRReviewStatusByRun(ctx context.Context, runID string, status store.PRReviewStatus) (int64, error)
+}
+
+// runStatusSink resolves the store the run-status concern writes
+// through. Production leaves the override nil.
+func (h *Handler) runStatusSink() runStatusStore {
+	if h.runStatusStoreOverride != nil {
+		return h.runStatusStoreOverride
+	}
+	return h.store
+}
+
 // reconcileJobRunStatus backfills the run's terminal status
 // (QUB-114) and completes the tracked PR's review status (BOOP-29).
 //
@@ -462,11 +480,12 @@ func (h *Handler) reconcileJobFailureClass(ctx context.Context, job *batchv1.Job
 // failed MarkPRReviewStatusByRun keeps it open so a later tick retries,
 // because the settle set would otherwise stop the only re-attempt.
 func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, name string) (proceed bool, done bool) {
+	sink := h.runStatusSink()
 	status, errMsg, endedAt := deriveTerminalState(job)
 	if status == "" {
 		return false, false
 	}
-	written, err := h.store.UpdateRunStatusIfRunning(ctx, name, status, endedAt, nil, errMsg)
+	written, err := sink.UpdateRunStatusIfRunning(ctx, name, status, endedAt, nil, errMsg)
 	if err != nil {
 		h.logger.Debug("reconcile set status", "job", name, "err", err)
 		return false, false
@@ -477,14 +496,14 @@ func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, n
 	done = true
 	switch status {
 	case store.StatusSucceeded:
-		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
+		if n, err := sink.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
 			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
 			done = false
 		} else if n > 0 {
 			h.logger.Debug("reconcile pr reviewed", "job", name, "rows", n)
 		}
 	case store.StatusFailed:
-		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
+		if n, err := sink.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
 			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
 			done = false
 		} else if n > 0 {
@@ -672,16 +691,26 @@ func deriveTerminalState(job *batchv1.Job) (store.RunStatus, string, *time.Time)
 }
 
 // terminalSince reports when the Job reached a terminal state. The
-// reconciler's grace checks need an age; CompletionTime is the
-// authoritative stamp, and StartTime is the fallback for a Job object
-// whose controller has not written the condition yet. ok is false when
-// neither stamp exists, in which case no grace can be measured.
+// grace is anchored to that moment, never to StartTime: a review can run
+// for 15 minutes, and a Job read before its CompletionTime lands would
+// otherwise lose the grace before its first reconciliation. The terminal
+// condition's transition time is the same moment, for a Job object read
+// mid-update. ok is false when neither stamp exists, in which case the
+// concern stays open rather than settling early.
 func terminalSince(job *batchv1.Job) (since time.Time, ok bool) {
 	if job.Status.CompletionTime != nil {
 		return job.Status.CompletionTime.Time, true
 	}
-	if job.Status.StartTime != nil {
-		return job.Status.StartTime.Time, true
+	for _, c := range job.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		if c.Type != batchv1.JobComplete && c.Type != batchv1.JobFailed {
+			continue
+		}
+		if !c.LastTransitionTime.IsZero() {
+			return c.LastTransitionTime.Time, true
+		}
 	}
 	return time.Time{}, false
 }
@@ -719,13 +748,14 @@ func jobIsTerminal(j *batchv1.Job) bool {
 
 // classifyJobExit reads the pod for the given Job and returns the
 // failure_class to write plus whether the exit is classifiable at all.
-// classified is false when the Job's pod is gone or its containers
-// have not reported a terminal (or stuck-waiting) state: the caller
-// must not treat "" as a clean exit then, or a terminal Job whose pod
-// is missing at classification time would settle with failure_class
-// never populated. A clean exit is classified=true with an empty
-// class — SetRunFailureClass stores it and the dashboard renders no
-// class pill.
+// classified is false when the Job's pod is gone or any container has
+// not reported a terminal (or stuck-waiting) state: the caller must not
+// treat "" as a clean exit then, or a terminal Job whose pod is missing
+// at classification time would settle with failure_class never
+// populated. A clean exit is classified=true with an empty class — a
+// clean container never closes the pod while a sibling is unresolved —
+// and SetRunFailureClass stores it so the dashboard renders no class
+// pill.
 func (h *Handler) classifyJobExit(ctx context.Context, jobName string) (class string, classified bool, err error) {
 	pods, err := h.kube.CoreV1().Pods(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "job-name=" + jobName,
@@ -754,32 +784,28 @@ func (h *Handler) classifyJobExit(ctx context.Context, jobName string) (class st
 	if latest == nil {
 		return "", false, nil
 	}
-	// Walk the container states in reverse so the
-	// LAST state (e.g. Terminated after a Waiting
-	// ImagePullBackOff) wins. State.Terminated is
-	// preferred over State.Waiting because a
-	// terminated container's exit reason is the
-	// authoritative classification.
-	//
-	// A terminated container is definitive even when it maps to the
-	// empty (clean-exit) class, but a clean sibling must not mask a
-	// failing one: keep scanning every container for a class and only
-	// report the clean exit after the whole pod agrees.
-	cleanExit := false
+	// Walk the container states in reverse so the LAST state (e.g.
+	// Terminated after a Waiting ImagePullBackOff) wins. A terminated
+	// state is definitive even when it maps to the empty (clean-exit)
+	// class, but a clean container must not close the pod while a
+	// sibling is still unresolved: scan every container, let any
+	// failure class win, and report the clean exit only when every
+	// container has terminated.
+	if len(latest.Status.ContainerStatuses) == 0 {
+		return "", false, nil
+	}
+	unresolved := false
 	for i := len(latest.Status.ContainerStatuses) - 1; i >= 0; i-- {
 		c := latest.Status.ContainerStatuses[i]
 		if t := c.LastTerminationState.Terminated; t != nil {
 			if cls := mapExitReason(t.Reason, t.ExitCode); cls != "" {
 				return cls, true, nil
 			}
-			cleanExit = true
-			continue
 		}
 		if t := c.State.Terminated; t != nil {
 			if cls := mapExitReason(t.Reason, t.ExitCode); cls != "" {
 				return cls, true, nil
 			}
-			cleanExit = true
 			continue
 		}
 		// A waiting container contributes a class only when the
@@ -792,11 +818,14 @@ func (h *Handler) classifyJobExit(ctx context.Context, jobName string) (class st
 		if cls := failureClassFromContainerState(c.State); cls != "" {
 			return cls, true, nil
 		}
+		// No terminal state and no sticky reason (running, or waiting
+		// without a class): this container has not resolved.
+		unresolved = true
 	}
-	if cleanExit {
-		return "", true, nil
+	if unresolved {
+		return "", false, nil
 	}
-	return "", false, nil
+	return "", true, nil
 }
 
 // podStartAfter reports whether p started strictly after q.

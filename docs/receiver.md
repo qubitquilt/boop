@@ -931,9 +931,9 @@ Started in main.go, all env-tunable:
   grace matching the Job TTL). A terminal Job whose concerns are all
   closed leaves the walk until its identity leaves the namespace; only
   the BOOP-303 pending-head dispatch keeps firing for it. A pod that is
-  gone (or never reaches a terminal state) past a short grace closes the
-  class concern — the class is unknowable — instead of keeping the Job
-  in the walk for its whole TTL.
+  gone (or never reaches a terminal state) past a short grace measured
+  from the Job's termination closes the class concern — the class is
+  unknowable — instead of keeping the Job in the walk for its whole TTL.
 - **IngressRoute controller** (BOOP-22): see
   [Webhook routing](#webhook-routing-slug--legacy-boop-240).
 - **Installations poller**: refreshes the `installations` cache.

@@ -315,6 +315,13 @@ type Handler struct {
 	// newDynamicClient; tests inject a fake here).
 	dyn   dynamic.Interface
 	store *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// runStatusStoreOverride is the write seam over the two store calls
+	// the reconciler's run-status concern owns (the run-row terminal
+	// write and the tracked-PR mark). nil falls back to store, so
+	// hand-built test Handlers keep working; the BOOP-438 retry test
+	// injects a faulting writer to pin what a failed store write does to
+	// the settle gate.
+	runStatusStoreOverride runStatusStore
 	// pendingReads is the read seam over pr_pending_reviews. nil
 	// falls back to store, so hand-built test Handlers keep working;
 	// the coalesce tests inject a faulting reader to pin the
