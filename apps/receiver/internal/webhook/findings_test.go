@@ -447,7 +447,31 @@ func TestBOOP437_ResolveWithoutNodeIDSkipsGitHub(t *testing.T) {
 	if n := len(calls()); n != 0 {
 		t.Errorf("graphql calls = %d, want 0", n)
 	}
-	if !strings.Contains(logs.String(), "review thread resolve: no cached node id") {
+	// The log is slog JSON: find the record by message and check its
+	// level too, so a downgrade from WARN to INFO or DEBUG stays a
+	// test failure — the message alone would let it pass.
+	warnFound := false
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec struct {
+			Level string `json:"level"`
+			Msg   string `json:"msg"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue // not a log record
+		}
+		if rec.Msg != "review thread resolve: no cached node id" {
+			continue
+		}
+		if rec.Level != "WARN" {
+			t.Errorf("record level = %q, want WARN: the skip must stay loud", rec.Level)
+			return
+		}
+		warnFound = true
+	}
+	if !warnFound {
 		t.Errorf("WARN not logged for the unmapped row; the skip would be silent again. log:\n%s", logs.String())
 	}
 	row, err := st.GetPRFinding(ctx, "acme", "a", "b", 7, fp)

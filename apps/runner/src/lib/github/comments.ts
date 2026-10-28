@@ -428,7 +428,7 @@ export async function postReview(
       review_id: ctx.reviewId || null,
     });
   }
-  return existingId ?? (typeof posted.data.id === "number" ? posted.data.id : null);
+  return existingId ?? (typeof posted?.data?.id === "number" ? posted.data.id : null);
 }
 
 // withTransientRetry runs fn up to 3 times, sleeping 2s between
@@ -503,9 +503,10 @@ async function postInlineComment(
   // the GraphQL thread listing's `databaseId` (the same numeric id for
   // review comments) to cache the thread's node id on the pr_findings
   // row — the mapping a later run's fixed verdict resolves with. The
-  // idless payload the boundary types (`id?: number`) answers null —
-  // the join ships no id rather than a wrong one.
-  return typeof created.data.id === "number" ? created.data.id : null;
+  // idless payload the boundary types (`id?: number`) answers null, and
+  // an absent response or `data` does too — the join ships no id rather
+  // than a wrong one or a thrown error.
+  return typeof created?.data?.id === "number" ? created.data.id : null;
 }
 
 export type InlinePostResult = {
