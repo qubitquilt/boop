@@ -1612,16 +1612,24 @@ func TestBOOP438_SettledSetPrunedWhenTheJobLeavesTheNamespace(t *testing.T) {
 	}
 }
 
-// togglablePRMarkStore embeds the real store and can fail the
-// tracked-PR mark, which is otherwise only reachable through a live DB
-// error.
-type togglablePRMarkStore struct {
+// togglableRunStatusStore embeds the real store and can fail either
+// write the run-status concern owns, which is otherwise only reachable
+// through a live DB error.
+type togglableRunStatusStore struct {
 	*store.Store
-	fail bool
+	failUpdate bool
+	failMark   bool
 }
 
-func (s *togglablePRMarkStore) MarkPRReviewStatusByRun(ctx context.Context, runID string, status store.PRReviewStatus) (int64, error) {
-	if s.fail {
+func (s *togglableRunStatusStore) UpdateRunStatusIfRunning(ctx context.Context, id string, status store.RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (bool, error) {
+	if s.failUpdate {
+		return false, errors.New("transient run-row failure")
+	}
+	return s.Store.UpdateRunStatusIfRunning(ctx, id, status, endedAt, durationMS, errMsg)
+}
+
+func (s *togglableRunStatusStore) MarkPRReviewStatusByRun(ctx context.Context, runID string, status store.PRReviewStatus) (int64, error) {
+	if s.failMark {
 		return 0, errors.New("transient pr mark failure")
 	}
 	return s.Store.MarkPRReviewStatusByRun(ctx, runID, status)
@@ -1629,12 +1637,14 @@ func (s *togglablePRMarkStore) MarkPRReviewStatusByRun(ctx context.Context, runI
 
 // BOOP-438: a failed tracked-PR mark keeps the Job unsettled and is
 // retried. The run-row write still lands on the failing tick, so the
-// retry is scoped to the write that actually failed.
+// retry is scoped to the write that actually failed, and the retry
+// completes the tracked PR.
 func TestBOOP438_FailedPRMarkKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 
 	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
 	runID := "boop-a-b-1-prmark"
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID:        runID,
@@ -1648,6 +1658,18 @@ func TestBOOP438_FailedPRMarkKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
+	if _, err := st.UpsertPR(ctx, store.PR{
+		TenantID: "acme",
+		Owner:    "a",
+		Repo:     "b",
+		PRNumber: 1,
+		State:    store.PRStateOpen,
+	}); err != nil {
+		t.Fatalf("seed pr: %v", err)
+	}
+	if err := st.MarkPRReviewStatus(ctx, "acme", "a", "b", 1, store.PRReviewInFlight, runID); err != nil {
+		t.Fatalf("mark in_flight: %v", err)
+	}
 
 	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
 	job.UID = "uid-prmark"
@@ -1659,7 +1681,7 @@ func TestBOOP438_FailedPRMarkKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 		Status: corev1.ConditionTrue,
 	}}
 
-	sink := &togglablePRMarkStore{Store: st, fail: true}
+	sink := &togglableRunStatusStore{Store: st, failMark: true}
 	h := &Handler{
 		cfg:                    Config{TargetNamespace: "dev-tools"},
 		store:                  st,
@@ -1677,13 +1699,97 @@ func TestBOOP438_FailedPRMarkKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 	if got.Status != store.StatusSucceeded {
 		t.Fatalf("status = %q, want succeeded (the run-row write must land on the failing tick)", got.Status)
 	}
+	pr, err := st.GetPR(ctx, "acme", "a", "b", 1)
+	if err != nil {
+		t.Fatalf("get pr: %v", err)
+	}
+	if pr.ReviewStatus != store.PRReviewInFlight {
+		t.Fatalf("review_status = %q, want in_flight (the failed mark must not complete the PR)", pr.ReviewStatus)
+	}
 	if h.jobSettled(settledJobKey(job)) {
 		t.Fatalf("a failed tracked-PR mark must not settle the Job")
 	}
 
-	sink.fail = false
+	sink.failMark = false
 	h.reconcileJobsOnce(ctx)
+
 	if !h.jobSettled(settledJobKey(job)) {
 		t.Errorf("the retry must settle the Job once the PR mark lands")
+	}
+	pr, err = st.GetPR(ctx, "acme", "a", "b", 1)
+	if err != nil {
+		t.Fatalf("get pr after retry: %v", err)
+	}
+	if pr.ReviewStatus != store.PRReviewReviewed {
+		t.Errorf("review_status = %q, want reviewed after the retry", pr.ReviewStatus)
+	}
+}
+
+// BOOP-438: a failed run-row write skips the Job's remaining concerns
+// and keeps it unsettled; the retry lands the terminal status and
+// settles.
+func TestBOOP438_FailedRunRowWriteKeepsTheJobUnsettledUntilRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+
+	st := openTestStore(t)
+	runID := "boop-a-b-1-runrow"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:        runID,
+		Owner:     "a",
+		Repo:      "b",
+		PRNumber:  1,
+		CommitSHA: "aaaaaaa",
+		BaseRef:   "main",
+		Status:    store.StatusRunning,
+		StartedAt: now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	job.UID = "uid-runrow"
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	sink := &togglableRunStatusStore{Store: st, failUpdate: true}
+	h := &Handler{
+		cfg:                    Config{TargetNamespace: "dev-tools"},
+		store:                  st,
+		kube:                   fake.NewSimpleClientset(job, completedPod(job)),
+		logger:                 slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		runStatusStoreOverride: sink,
+	}
+
+	h.reconcileJobsOnce(ctx)
+
+	got, err := st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != store.StatusRunning {
+		t.Fatalf("status = %q, want running (the run-row write failed)", got.Status)
+	}
+	if h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("a failed run-row write must not settle the Job")
+	}
+
+	sink.failUpdate = false
+	h.reconcileJobsOnce(ctx)
+
+	got, err = st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("get run after retry: %v", err)
+	}
+	if got.Status != store.StatusSucceeded {
+		t.Errorf("status = %q, want succeeded after the retry", got.Status)
+	}
+	if !h.jobSettled(settledJobKey(job)) {
+		t.Errorf("the retry must settle the Job once the run-row write lands")
 	}
 }
