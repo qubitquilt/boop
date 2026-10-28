@@ -158,7 +158,9 @@ Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
   I.click({ role: "button", name: "Review now", exact: true });
   await seeTextLoose(I, "This commit is already queued or reviewed.");
   I.seeElement('a[href="/t/acme/runs/run-99"]');
-  I.seeNoConsoleErrors();
+  // The mocked 409 is the expected response; the browser logs it as a
+  // failed resource, the same way the 404 admin test filters its miss.
+  I.seeNoConsoleErrors("Failed to load resource.*409");
 });
 
 Feature("Tenant runs feed");
