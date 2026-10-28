@@ -79,8 +79,11 @@ func TestBackupFakePgDumpDSNPlumbingAndPrune(t *testing.T) {
 	if !strings.Contains(string(out), dsn) {
 		t.Errorf("dump content = %q, want the store DSN passed to pg_dump", out)
 	}
-	if res.Bytes == 0 {
-		t.Error("Bytes = 0, want the dump's size")
+	// The reported byte count is the dump's actual size — a positive
+	// check would pass on any wrong number (BOOP-436 F1 on re-review
+	// #2: a stat/read race or a stale size must fail here).
+	if want := int64(len(out)); res.Bytes != want {
+		t.Errorf("Bytes = %d, want %d (the dump's actual size)", res.Bytes, want)
 	}
 	if res.Pruned != 2 {
 		t.Errorf("Pruned = %d, want 2 (both seeded snapshots beyond keep=1)", res.Pruned)
