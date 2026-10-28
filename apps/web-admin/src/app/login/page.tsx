@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { BoopMascot, Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
+
+// Static page title. The page renders as "Sign in" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Sign in" };
+
 // BOOP-87: the admin sign-in entry page. The receiver owns
 // the GitHub OAuth flow (no Next auth callback here): this
 // button hits /auth/admin/login through the same-origin
@@ -44,6 +49,10 @@ export default async function LoginPage(
 
   return (
     <div style={page}>
+      {/* No page-level heading here: the admin root layout wraps every
+          route — /login included — in AdminShell, whose Topbar title is
+          the page's h1. A second h1 on this page announced "Boop admin"
+          and then repeated the heading. */}
       <div style={{ width: "100%", maxWidth: 420 }}>
         <div
           style={{

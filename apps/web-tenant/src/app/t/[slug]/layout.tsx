@@ -4,6 +4,7 @@ import { serverGet, serverGetTyped } from "@/lib/server-api";
 import type { MeTenantsResponse, TenantSummary } from "@boop/api-client/tenant";
 import { TenantShell } from "../../_components/tenant-shell";
 import { TenantTopbar } from "../../_components/tenant-topbar";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-37: the /t/[slug] segment shell. The slug IS the
@@ -44,7 +45,7 @@ export default async function TenantLayout(
   }
 ) {
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   let summary: TenantSummary | null = null;
   let role: string | null = null;
   try {

@@ -5,6 +5,7 @@ import { Bleed, Button, Input, PageContainer, Surface, SurfaceHeaderTitle, TimeR
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 
 // BOOP-128: the grid declares its columns once; the header row
@@ -47,7 +48,7 @@ export default function TenantAuditPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [actor, setActor] = useState("");
   const [action, setAction] = useState("");
   const [targetID, setTargetID] = useState("");
@@ -127,18 +128,21 @@ export default function TenantAuditPage(props: {
             placeholder="actor (contains)"
             value={actor}
             onChange={(e) => setActor(e.target.value)}
+            aria-label="Filter by actor (contains)"
             style={{ width: 200 }}
           />
           <Input
             placeholder="action (exact, e.g. repo.add)"
             value={action}
             onChange={(e) => setAction(e.target.value)}
+            aria-label="Filter by action (exact)"
             style={{ width: 240 }}
           />
           <Input
             placeholder="target id"
             value={targetID}
             onChange={(e) => setTargetID(e.target.value)}
+            aria-label="Filter by target id"
             style={{ width: 200 }}
           />
           <div style={{ marginLeft: "auto" }}>

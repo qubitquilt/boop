@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, use } from "react";
 import { Avatar, Button, DataTable, Input, PageContainer, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantMember } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-41 / D3/D5: the members screen. Table (avatar,
@@ -25,7 +26,7 @@ export default function MembersSettingsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [members, setMembers] = useState<TenantMember[]>([]);
   const [login, setLogin] = useState("");
   const [status, setStatus] = useState<{

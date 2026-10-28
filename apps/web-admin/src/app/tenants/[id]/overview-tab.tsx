@@ -1,6 +1,6 @@
 "use client";
 
-import { Bleed, KpiCard, Surface, SurfaceHeaderTitle, RunStatusBadge } from "@boop/ui";
+import { Bleed, KpiCard, Surface, SurfaceHeaderTitle, RunStatusBadge, budgetUsage } from "@boop/ui";
 import Link from "next/link";
 import type {
   TenantKpi,
@@ -22,6 +22,10 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
   const k = kpis.data;
   const successPct =
     k?.success_rate != null ? Math.round(k.success_rate * 100) : null;
+  const spendUsage =
+    k?.monthly_budget_usd != null && k.cost_this_month != null
+      ? budgetUsage(k.cost_this_month, k.monthly_budget_usd)
+      : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
       {kpis.error ? (
@@ -54,11 +58,11 @@ export function OverviewTab({ tenantId }: { tenantId: string }) {
           label="Spend this month"
           value={k ? `$${(k.cost_this_month ?? 0).toFixed(2)}` : "—"}
           accent={
-            k?.monthly_budget_usd &&
-            k?.cost_this_month != null &&
-            k.cost_this_month > k.monthly_budget_usd
+            spendUsage?.state === "over"
               ? "bad"
-              : "default"
+              : spendUsage?.state === "warning"
+                ? "warn"
+                : "default"
           }
         />
         <KpiCard

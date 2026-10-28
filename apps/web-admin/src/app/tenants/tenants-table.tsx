@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { DataTable, RunStatusBadge } from "@boop/ui";
+import { DataTable, TenantStatusBadge } from "@boop/ui";
 import type { AdminTenantEntry } from "@boop/api-client/admin";
 
 // BOOP-36: the tenants table. Client component because the
@@ -50,12 +50,7 @@ export function TenantsTable({ tenants }: { tenants: AdminTenantEntry[] }) {
         {
           key: "paused",
           header: "Status",
-          render: (t) =>
-            t.paused ? (
-              <RunStatusBadge status="canceled" />
-            ) : (
-              <RunStatusBadge status="succeeded" />
-            ),
+          render: (t) => <TenantStatusBadge status={t.paused ? "paused" : "active"} />,
         },
         { key: "repo_count", header: "Repos", align: "right" },
         {

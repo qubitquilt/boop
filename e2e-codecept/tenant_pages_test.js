@@ -1,4 +1,4 @@
-import { openTenant, seeKpi, seeTextLoose } from "./support.js";
+import { openTenant, seeKpi, seeTextLoose, SURFACES } from "./support.js";
 
 /**
  * The tenant pages outside the settings tree: the dashboard, billing,
@@ -16,6 +16,7 @@ Scenario("the KPI cards and the recent-runs table render fixture values", async 
   await seeKpi(I, "Reviews today", "7");
   await seeKpi(I, "Cost this month", "$41.20");
   I.see("$200.00 budget");
+  I.see("21% of $200.00 budget");
   await seeKpi(I, "Active members", "4");
 
   await seeTextLoose(I, "Recent runs");
@@ -195,7 +196,7 @@ Scenario("the feedback tab records a rating", async ({ I }) => {
     const deadline = Date.now() + 15000;
     for (;;) {
       try {
-        await page.getByRole("button", { name: "Rate 4", exact: true }).click({ timeout: 3000 });
+        await page.getByRole("radio", { name: "Rate 4", exact: true }).click({ timeout: 3000 });
       } catch (err) {
         lastErr = err;
       }
@@ -207,6 +208,15 @@ Scenario("the feedback tab records a rating", async ({ I }) => {
       }
       await page.waitForTimeout(150);
     }
+  });
+
+  // Only the chosen dot is pressed. Cumulative aria-pressed read as
+  // "three toggles down" instead of one rating.
+  await I.usePlaywrightTo("only the chosen rating dot is pressed", async ({ page }) => {
+    const chosen = await page.getByRole("radio", { name: "Rate 4", exact: true }).getAttribute("aria-checked");
+    const below = await page.getByRole("radio", { name: "Rate 3", exact: true }).getAttribute("aria-checked");
+    if (chosen !== "true") throw new Error(`Rate 4 aria-checked is ${chosen}`);
+    if (below !== "false") throw new Error(`Rate 3 aria-checked is ${below}`);
   });
 
   let posted = null;
@@ -237,5 +247,37 @@ Scenario("the history tab shows this run on its own PR lineage", async ({ I }) =
   await openTenant(I, { path: "/runs/run-99?tab=history" });
   await seeTextLoose(I, "Lineage");
   await seeTextLoose(I, "→ this run");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant page identity");
+
+Scenario("each tenant page carries a document title", async ({ I }) => {
+  // None of the console pages had a title before this PR: every tab
+  // read "Untitled" and every screen-reader page announcement was
+  // blank. The suffix comes from the root layout's template; the
+  // nested run route proves the segment layout forwards it.
+  for (const [path, want] of [
+    ["/runs", "Runs · BoopPr"],
+    ["/runs/run-99", "Run detail · BoopPr"],
+    ["/audit", "Audit log · BoopPr"],
+  ]) {
+    await openTenant(I, { path });
+    await I.usePlaywrightTo(`the title names ${path}`, async ({ page }) => {
+      const title = await page.title();
+      if (title !== want) throw new Error(`${path} title is "${title}", want "${want}"`);
+    });
+  }
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the tenant sign-in page keeps one page-level heading", async ({ I }) => {
+  // This app's root layout is chrome-free, so the login page is its own
+  // outline root and the sr-only h1 is the only heading.
+  I.amOnPage(`${SURFACES.tenant}/login`);
+  await I.usePlaywrightTo("one h1 on the tenant login", async ({ page }) => {
+    const headings = await page.locator("h1").allInnerTexts();
+    if (headings.length !== 1) throw new Error(`h1 count is ${headings.length}: ${JSON.stringify(headings)}`);
+  });
   I.seeNoConsoleErrors();
 });

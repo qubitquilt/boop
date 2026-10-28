@@ -4,6 +4,11 @@ import { adminRunGet, BoopApiError } from "@boop/api-client/admin";
 import { adminApi } from "../../../lib/admin-api";
 import { RunDetailLive } from "../run-detail-live";
 
+
+// Static page title. The page renders as "Run detail" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Run detail" };
+
 // BOOP-133 (static detail) + BOOP-139 (live wrapper): the
 // diagnostics the removed Go dashboard (BOOP-45) used to
 // render, back as JSON over BOOP-132's aggregation. Server

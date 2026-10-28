@@ -70,16 +70,22 @@ export function Topbar({ eyebrow, title, actions }: TopbarProps): ReactNode {
         >
           <Chevron />
         </span>
-        <strong
+        <h1
           data-boop-break
           style={{
             color: "var(--boop-fg-soft)",
             fontWeight: 500,
             minWidth: 0,
+            // The topbar's page title is the page's h1: the consoles
+            // render no other page-level heading, so this element is
+            // the heading outline's root for ~20 pages. It was a
+            // <strong>, which left those pages without an h1 at all.
+            margin: 0,
+            fontSize: "var(--boop-font-size-sm)",
           }}
         >
           {title}
-        </strong>
+        </h1>
       </div>
       {actions ? (
         <div

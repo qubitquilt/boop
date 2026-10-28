@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
+
+// Static page title. The page renders as "Settings" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Settings" };
+
 // BOOP-44: the settings index. The four surfaces are
 // sibling routes; 287f's persona preview (BOOP-48
 // dependency) is a forward reference.

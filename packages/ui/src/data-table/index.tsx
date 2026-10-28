@@ -17,6 +17,7 @@ import { toCsvMatrix, downloadCsvFile } from "../csv";
 import { Tag, TagFilter } from "../tag";
 import { Bleed } from "../bleed";
 import { cn } from "../lib/utils";
+import { rowActivationProps } from "../lib/row-activation";
 import {
   Table,
   TableBody,
@@ -240,7 +241,21 @@ export function DataTable<T>({
                 <TableHead
                   key={c.key}
                   onClick={() => toggleSort(c.key)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      toggleSort(c.key);
+                    }
+                  }}
+                  tabIndex={0}
                   title={`Sort by ${c.header}`}
+                  aria-sort={
+                    sortKey === c.key
+                      ? sortDir === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : undefined
+                  }
                   className={cn(
                     head,
                     c.align === "right" ? "text-right" : "text-left",
@@ -258,6 +273,12 @@ export function DataTable<T>({
               <TableRow
                 key={rowKey(row)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
+                // A click-only row is invisible to the keyboard: the
+                // split view's core action ("click a row to inspect it")
+                // was mouse-only. Enter and Space activate the row, and
+                // the row joins the tab order only when it is clickable.
+                tabIndex={onRowClick ? 0 : undefined}
+                {...(onRowClick ? rowActivationProps(() => onRowClick(row)) : {})}
                 className={cn(
                   onRowClick && "cursor-pointer hover:bg-accent",
                   isRowSelected?.(row) && "bg-accent",

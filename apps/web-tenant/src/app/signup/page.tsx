@@ -21,6 +21,11 @@
 
 import { CornerThemeToggle } from "@boop/ui";
 
+
+// Static page title. The page renders as "Install" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Install" };
+
 const page: React.CSSProperties = {
   minHeight: "100vh",
   display: "flex",

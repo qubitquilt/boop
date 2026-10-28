@@ -95,6 +95,7 @@ export function TimeRangePicker({
         <span style={{ display: "inline-flex", gap: 6 }}>
           <input
             type="datetime-local"
+            aria-label="From date and time"
             value={value.from.slice(0, 16)}
             onChange={(e) => {
               const from = e.target.value
@@ -113,6 +114,7 @@ export function TimeRangePicker({
           />
           <input
             type="datetime-local"
+            aria-label="To date and time"
             value={value.to.slice(0, 16)}
             onChange={(e) => {
               const to = e.target.value

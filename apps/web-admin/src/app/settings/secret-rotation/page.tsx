@@ -3,6 +3,11 @@ import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { adminApi } from "../../../lib/admin-api";
 import { SecretRotationTable } from "./secret-rotation-table";
 
+
+// Static page title. The page renders as "Secret rotation" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Secret rotation" };
+
 // BOOP-44 (D8): the secret-rotation status page.
 // Read-only; the receiver reports what it knows from its
 // env + KMS metadata — fingerprints only, never secret

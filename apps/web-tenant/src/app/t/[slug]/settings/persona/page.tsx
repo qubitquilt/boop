@@ -4,6 +4,7 @@ import { useEffect, useState, use } from "react";
 import { personaAddendumSchema, type PersonaAddendumDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 import { PageContainer } from "@boop/ui";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-48 D7: the persona screen rework. The legacy
@@ -41,7 +42,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
   // Next.js 15: params is a Promise (adopted from main's
   // 4547f7c during the merge).
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [picker, setPicker] = useState<PickerState>({ personas: [], plan: "solo" });
   const [personaId, setPersonaId] = useState<string>("");
   const [addendum, setAddendum] = useState<PersonaAddendumDoc>({});
@@ -189,8 +190,20 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
             </div>
           ))}
           <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
-            <input placeholder="from" value={vocabFrom} onChange={(e) => setVocabFrom(e.target.value)} style={{ flex: 1 }} />
-            <input placeholder="to" value={vocabTo} onChange={(e) => setVocabTo(e.target.value)} style={{ flex: 1 }} />
+            <input
+              placeholder="from"
+              aria-label="Term to replace (from)"
+              value={vocabFrom}
+              onChange={(e) => setVocabFrom(e.target.value)}
+              style={{ flex: 1 }}
+            />
+            <input
+              placeholder="to"
+              aria-label="Replacement word (to)"
+              value={vocabTo}
+              onChange={(e) => setVocabTo(e.target.value)}
+              style={{ flex: 1 }}
+            />
             <button type="button" onClick={addVocabPair}>
               add
             </button>
@@ -211,6 +224,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           </div>
           <input
             placeholder="add a term…"
+            aria-label="Add a forbidden term"
             value={chipDraft}
             onChange={(e) => setChipDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -255,18 +269,23 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
             onChange={(e) => patchAddendum({ naming_conventions: e.target.value })}
             style={{ width: "100%" }}
             placeholder="e.g. use camelCase for test helpers"
+            aria-label="Naming conventions"
           />
         </fieldset>
 
         <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
           <legend>
-            Notes <span style={{ float: "right", color: notesOver ? "#c00" : "inherit" }}>{notesLen}/{MAX_NOTES}</span>
+            Notes{" "}
+            <span style={{ float: "right", color: notesOver ? "var(--boop-blocking)" : "inherit" }}>
+              {notesLen}/{MAX_NOTES}
+            </span>
           </legend>
           <textarea
             value={addendum.notes ?? ""}
             onChange={(e) => patchAddendum({ notes: e.target.value })}
             rows={4}
             style={{ width: "100%" }}
+            aria-label="Notes"
           />
         </fieldset>
 

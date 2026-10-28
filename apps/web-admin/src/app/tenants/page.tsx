@@ -3,6 +3,11 @@ import { adminApi } from "../../lib/admin-api";
 import { TenantsTable } from "./tenants-table";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
+
+// Static page title. The page renders as "Tenants" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Tenants" };
+
 // BOOP-36: the tenants list. Server component over
 // GET /api/admin/tenants (the middleware has already proven
 // the boop_admin_session cookie; the fetch forwards it to

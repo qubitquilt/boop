@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, use } from "react";
-import { Button, Input, PageContainer, SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Button, Input, PageContainer, SpendingBar, Surface, SurfaceHeaderTitle, budgetUsage } from "@boop/ui";
 import {
   budgetSchema,
   ON_CAP_BEHAVIORS,
@@ -9,6 +9,7 @@ import {
 } from "@/lib/config-schemas";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 import type { TenantKpi } from "@boop/api-client/tenant";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-40 / D1: the budget screen. Monthly USD cap,
@@ -38,7 +39,7 @@ export default function BudgetSettingsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [cap, setCap] = useState<string>("");
   const [alertPct, setAlertPct] = useState<string>("");
   const [behavior, setBehavior] = useState<(typeof ON_CAP_BEHAVIORS)[number]>("pause");
@@ -91,8 +92,10 @@ export default function BudgetSettingsPage(props: {
 
   const spent = kpi?.cost_this_month ?? 0;
   const budget = kpi?.monthly_budget_usd ?? 0;
-  const ratio = budget > 0 ? Math.min(spent / budget, 1) : 0;
-  const overRatio = budget > 0 ? Math.max(ratio, spent / Number(cap || budget) || ratio) : 0;
+  const alertThreshold = alertPct === "" ? 80 : Number(alertPct);
+  const previewCap = cap === "" ? budget : Number(cap);
+  const savedUsage = budgetUsage(spent, budget, alertThreshold);
+  const previewUsage = budgetUsage(spent, previewCap, alertThreshold);
 
   async function save() {
     setStatus(null);
@@ -140,11 +143,11 @@ export default function BudgetSettingsPage(props: {
         }
       >
         <SpendingBar
-          value={overRatio}
+          value={previewUsage.ratio ?? 0}
           color={
-            overRatio >= 1
+            previewUsage.state === "over"
               ? "var(--boop-blocking)"
-              : overRatio >= 0.8
+              : previewUsage.state === "warning"
                 ? "var(--boop-followup)"
                 : "var(--boop-optional)"
           }
@@ -157,8 +160,8 @@ export default function BudgetSettingsPage(props: {
           }}
         >
           {fmtUSD(spent)} spent
-          {budget > 0
-            ? ` · ${Math.round(ratio * 100)}% of the configured budget`
+          {savedUsage.displayPct != null
+            ? ` · ${savedUsage.displayPct}% of the configured budget`
             : ""}
         </p>
       </Surface>

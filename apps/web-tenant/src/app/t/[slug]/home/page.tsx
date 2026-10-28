@@ -1,19 +1,24 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Bleed, KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle, budgetUsage } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtDuration, runDurationMs } from "@/lib/client-api";
-
-// BOOP-128: the grid declares its columns once; the header row
-// and every row template share the same constant.
-const HOME_RECENT_GRID: string = "1.5fr 110px 100px 100px 1.2fr";
-
 import type {
   TenantConfig,
   TenantKpi,
   TenantRunsResponse,
   TenantSummary,
 } from "@boop/api-client/tenant";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
+
+
+// Static page title. The page renders as "Home" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Home" };
+
+// BOOP-128: the grid declares its columns once; the header row
+// and every row template share the same constant.
+const HOME_RECENT_GRID: string = "1.5fr 110px 100px 100px 1.2fr";
 
 /**
  * BOOP-37 / D5: the tenant home. Three parallel server
@@ -29,7 +34,7 @@ export default async function TenantHome(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   let summary, config, kpis, runs;
   try {
     [summary, config, kpis, runs] = await Promise.all([
@@ -50,15 +55,24 @@ export default async function TenantHome(props: {
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)
       ? String((config.persona as Record<string, unknown>)["name"] ?? "")
       : "";
-  const budget =
-    kpis.monthly_budget_usd > 0
-      ? ` / ${fmtUSD(kpis.monthly_budget_usd)} budget`
-      : "";
+  const monthlyBudget = kpis.monthly_budget_usd;
+  const budgetConfig =
+    config.budget && typeof config.budget === "object" && !Array.isArray(config.budget)
+      ? (config.budget as Record<string, unknown>)
+      : {};
+  const configuredAlert = budgetConfig["alert_threshold_pct"];
+  const alertThresholdPct =
+    typeof configuredAlert === "number" && Number.isFinite(configuredAlert)
+      ? configuredAlert
+      : 80;
+  const usage = budgetUsage(kpis.cost_this_month, monthlyBudget, alertThresholdPct);
 
   return (
     <PageContainer gap="gap-6">
       <header>
-        <h1
+        {/* The topbar's page title ("Home") is the page's h1; the
+            workspace entity renders under it as an h2. */}
+        <h2
           style={{
             margin: 0,
             color: "var(--boop-fg-strong)",
@@ -68,7 +82,7 @@ export default async function TenantHome(props: {
           }}
         >
           {personaName ? personaName : summary.display_name}
-        </h1>
+        </h2>
         {personaName ? (
           <p
             style={{
@@ -97,7 +111,28 @@ export default async function TenantHome(props: {
         <KpiCard
           label="Cost this month"
           value={fmtUSD(kpis.cost_this_month)}
-          delta={{ pct: 0, direction: "flat", caption: budget }}
+          delta={
+            usage.displayPct != null
+              ? {
+                  pct: usage.displayPct,
+                  direction: "flat",
+                  tone:
+                    usage.state === "over"
+                      ? "bad"
+                      : usage.state === "warning"
+                        ? "warn"
+                        : "default",
+                  caption: `of ${fmtUSD(monthlyBudget)} budget`,
+                }
+              : undefined
+          }
+          accent={
+            usage.state === "over"
+              ? "bad"
+              : usage.state === "warning"
+                ? "warn"
+                : "default"
+          }
         />
         <KpiCard
           label="Active members"

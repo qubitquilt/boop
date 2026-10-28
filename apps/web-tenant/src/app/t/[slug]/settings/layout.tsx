@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { serverGetTyped } from "@/lib/server-api";
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-39: the settings segment shell. The middleware
@@ -56,7 +57,7 @@ export default async function SettingsLayout(
     children
   } = props;
 
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   // serverGetTyped never disagrees silently: 200 answers the
   // live role, 401/403 is an auth-level "not this caller"
   // (the middleware verified membership for /t/*, so that is

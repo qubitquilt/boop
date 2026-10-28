@@ -6,6 +6,11 @@ import { AdminApiProvider } from "../../../lib/admin-api-client";
 import { SeriesExplorer } from "../series-explorer";
 import { FailureClassTable } from "../../system/failure-class-table";
 
+
+// Static page title. The page renders as "Error overlay" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Error overlay" };
+
 // BOOP-141: the /metrics/errors deep dive — the same series
 // endpoint with the errors overlay sliced, plus the
 // failure-class breakdown from BOOP-140. The health endpoint's

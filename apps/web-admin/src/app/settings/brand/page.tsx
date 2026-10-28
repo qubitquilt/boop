@@ -2,6 +2,11 @@ import type { ReactNode } from "react";
 
 import { BoopMascot, Surface, SurfaceHeaderTitle, swatches } from "@boop/ui";
 
+
+// Static page title. The page renders as "Brand kit" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Brand kit" };
+
 /**
  * The brand kit.
  *
@@ -17,9 +22,10 @@ export default function BrandPage(): ReactNode {
       style={{ padding: "var(--boop-gutter)" }}
     >
       <div>
-        <h1 className="text-[length:var(--boop-font-size-2xl)] font-bold text-foreground">
+        {/* The topbar's page title is the page's h1. */}
+        <h2 className="text-[length:var(--boop-font-size-2xl)] font-bold text-foreground">
           Brand kit
-        </h1>
+        </h2>
         <p className="mt-1 text-[length:var(--boop-font-size-sm)] text-muted-foreground">
           The BoopPr identity: the vector pug, the palette, and the type.
           Every value here is generated from the token source.

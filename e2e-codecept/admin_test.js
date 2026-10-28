@@ -415,3 +415,52 @@ Scenario("the sidebar collapses to an icon rail on a phone", async ({ I }) => {
   });
   I.dontSeeElement("[data-boop-shell] [data-boop-rail-hide]");
 });
+
+Feature("Admin keyboard and page identity");
+
+Scenario("a run row is keyboard-selectable", async ({ I }) => {
+  await openAdmin(I, "/runs");
+
+  // A clickable row is focusable only because DataTable adds tabIndex
+  // when it receives onRowClick. Enter on the row selects it for the
+  // inspector, exactly like the mouse does.
+  await I.usePlaywrightTo("Enter on the row opens the inspector", async ({ page }) => {
+    const row = page.locator('tr:has-text("#357")').first();
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('[data-testid="run-inspector"]', { timeout: 15000 });
+    const text = await page.locator('[data-testid="run-inspector"]').innerText();
+    if (!text.includes("#357")) throw new Error("the inspector did not follow the row");
+  });
+  I.seeNoConsoleErrors();
+});
+
+Scenario("Enter on a link inside a run row follows the link", async ({ I }) => {
+  await openAdmin(I, "/runs");
+
+  // The row's keydown handler must bail when the event came from a
+  // child, or Enter on this link would select the row and
+  // preventDefault the navigation.
+  await I.usePlaywrightTo("Enter on the tenant link follows it", async ({ page }) => {
+    const link = page
+      .locator('tr:has-text("#357")')
+      .first()
+      .getByRole("link", { name: "acme", exact: true });
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForURL("**/tenants/acme", { timeout: 15000 });
+  });
+  I.seeNoConsoleErrors();
+});
+
+Scenario("the sign-in page has exactly one page-level heading", async ({ I }) => {
+  // The admin shell wraps /login too, so its topbar title is the page's
+  // h1. A second h1 here would announce "Boop admin" and then repeat.
+  I.amOnPage(`${SURFACES.admin}/login`);
+  await I.usePlaywrightTo("one h1, named for the page", async ({ page }) => {
+    const headings = await page.locator("h1").allInnerTexts();
+    if (headings.length !== 1) throw new Error(`h1 count is ${headings.length}: ${JSON.stringify(headings)}`);
+    if (headings[0].trim() !== "Sign in") throw new Error(`h1 reads "${headings[0]}"`);
+  });
+  I.seeNoConsoleErrors();
+});

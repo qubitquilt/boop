@@ -19,6 +19,11 @@ import { FeedbackTab } from "./feedback-tab";
 import { HistoryTab } from "./history-tab";
 import { StagesTab } from "./stages-tab";
 import { RunTabsNav } from "./_run-tabs-nav";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
+
+// Static page title. The page renders as "Run detail" via the root
+// layout's "%s · <app>" template.
+export const metadata = { title: "Run detail" };
 
 /**
  * BOOP-38: the run-detail shell — header bar + tab
@@ -48,8 +53,8 @@ export default async function RunDetailPage(
 ) {
   const searchParams = await props.searchParams;
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
-  const runID = decodeURIComponent(params.id);
+  const slug = decodeUrlSegment(params.slug);
+  const runID = decodeUrlSegment(params.id);
   const tab: TabKey = TABS.find((t) => t === (searchParams.tab ?? "summary")) ?? "summary";
 
   let run: TenantRun;
@@ -96,7 +101,7 @@ export default async function RunDetailPage(
           alignItems: "center",
         }}
       >
-        <h1
+        <h2
           style={{
             margin: 0,
             color: "var(--boop-fg-strong)",
@@ -106,14 +111,15 @@ export default async function RunDetailPage(
           }}
         >
           {/* BOOP-129: the PR is the entity — the header lands on
-              the PR detail view; GitHub stays one click away. */}
+              the PR detail view; GitHub stays one click away. The
+              page's h1 is the topbar's title ("Run detail"). */}
           <Link
             href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}
             style={{ color: "inherit" }}
           >
             {run.owner}/{run.repo}#{run.pr_number}
           </Link>
-        </h1>
+        </h2>
         <RunStatusBadge status={run.status} />
         <span
           style={{

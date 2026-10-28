@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
 import { AppProviders, HydrationSignal } from "@boop/ui";
@@ -5,6 +6,13 @@ import "./globals.css";
 
 import { AdminShell } from "./_components/admin-shell";
 import { AdminTopbar } from "./_components/admin-topbar";
+
+// No page in this app exports a title today — every browser tab read
+// "Untitled" and every screen-reader page announcement was blank. The
+// template lets each route's `metadata` supply the part before the dot.
+export const metadata: Metadata = {
+  title: { default: "BoopPr admin", template: "%s · BoopPr admin" },
+};
 
 // Layout shell: html/body + the AppShell. The topbar is
 // rendered inside the shell's main pane, above the page content.

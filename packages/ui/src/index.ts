@@ -1,9 +1,11 @@
 // Pre-redesign primitives — public APIs preserved, visuals aligned to
 // the dark + lavender system (BOOP-35 / BOOP-36 D7 / BOOP-42 D2).
 export * from "./kpi-card";
+export * from "./budget-usage";
 export * from "./hydration-signal";
 export * from "./run-status-badge";
 export * from "./pr-status-badge";
+export * from "./tenant-status-badge";
 export * from "./cost-table";
 export * from "./config-form";
 export * from "./secret-input";
@@ -56,6 +58,10 @@ export * from "./theme";
 export * from "./theme-toggle";
 export * from "./providers";
 export * from "./lib/utils";
+// The registry Badge is the building block the status badges compose
+// from; the consoles need it directly for the states that have no
+// status-badge primitive (tenant active/paused, finding posted state).
+export { Badge, badgeVariants } from "./components/ui/badge";
 export { swatches, type Swatch } from "./brand/palette";
 export { BoopMascot, type MascotProps, type MascotVariant } from "./brand/mascot";
 

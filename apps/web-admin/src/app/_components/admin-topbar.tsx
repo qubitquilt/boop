@@ -3,50 +3,17 @@
 import { usePathname } from "next/navigation";
 import { Topbar } from "@boop/ui";
 import type { ReactNode } from "react";
+import { adminMetaFor } from "@/lib/page-meta";
 
-// The admin topbar — derives breadcrumbs from the current
-// path. Lives at the top of the AppShell's main pane. Pages
-// that need right-side actions (a search trigger, a primary
-// button) pass them as children.
-
-const pageMeta: Record<string, { eyebrow: string; title: string }> = {
-  "/": { eyebrow: "Platform", title: "Welcome" },
-  "/tenants": { eyebrow: "Platform", title: "Tenants" },
-  "/tenants/[id]": { eyebrow: "Tenants", title: "Tenant detail" },
-  // BOOP-133: the global runs surface.
-  "/runs": { eyebrow: "Platform", title: "Runs" },
-  "/runs/[id]": { eyebrow: "Runs", title: "Run detail" },
-  // BOOP-141: the system-health page.
-  "/system": { eyebrow: "Platform", title: "System" },
-  "/metrics": { eyebrow: "Platform", title: "Metrics" },
-  "/metrics/series": { eyebrow: "Metrics", title: "Series explorer" },
-  "/metrics/errors": { eyebrow: "Metrics", title: "Error overlay" },
-  "/audit": { eyebrow: "Platform", title: "Audit log" },
-  "/billing": { eyebrow: "Platform", title: "Billing" },
-  "/settings": { eyebrow: "Settings", title: "Settings" },
-  "/settings/admins": { eyebrow: "Settings", title: "Admins" },
-  "/settings/feature-flags": { eyebrow: "Settings", title: "Feature flags" },
-  "/settings/secret-rotation": { eyebrow: "Settings", title: "Secret rotation" },
-  "/settings/persona-preview": { eyebrow: "Settings", title: "Persona preview" },
-  "/settings/brand": { eyebrow: "Settings", title: "Brand kit" },
-  // BOOP-103. "Platform", not "Settings": retrospectives are platform data
-  // and the tenant console never reads them.
-  "/retrospectives": { eyebrow: "Platform", title: "Retrospectives" },
-};
-
-function metaFor(path: string): { eyebrow: string; title: string } {
-  if (pageMeta[path]) return pageMeta[path];
-  if (path.startsWith("/tenants/")) {
-    return { eyebrow: "Tenants", title: "Tenant detail" };
-  }
-  if (path.startsWith("/runs/")) {
-    return { eyebrow: "Runs", title: "Run detail" };
-  }
-  return { eyebrow: "Platform", title: "Boop admin" };
-}
-
+// The admin topbar — derives breadcrumbs from the current path. Lives at
+// the top of the AppShell's main pane. Pages that need right-side
+// actions (a search trigger, a primary button) pass them as children.
+//
+// The route → title table lives in lib/page-meta.ts (pure, so it can be
+// covered by a test that walks the route tree). A route without an
+// entry fails that test instead of shipping a generic heading.
 export function AdminTopbar({ children }: { children?: ReactNode }) {
   const pathname = usePathname() ?? "/";
-  const { eyebrow, title } = metaFor(pathname);
+  const { eyebrow, title } = adminMetaFor(pathname);
   return <Topbar eyebrow={eyebrow} title={title} actions={children} />;
 }

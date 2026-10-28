@@ -3,6 +3,19 @@ import { PageContainer, PrStatusBadge } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
 import { PRDetailTables } from "./_pr-tables";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
+import { pullRequestPageLabel } from "@/lib/page-labels";
+
+// The tab title names the PR the reader is on; the params carry
+// the key, so this needs no extra fetch.
+export async function generateMetadata(props: {
+  params: Promise<{ owner: string; repo: string; number: string }>;
+}) {
+  const { owner, repo, number } = await props.params;
+  return {
+    title: pullRequestPageLabel(owner, repo, number),
+  };
+}
 
 /**
  * BOOP-129: the PR detail view — the product's answer to "what
@@ -17,9 +30,9 @@ export default async function PRDetailPage(props: {
   params: Promise<{ slug: string; owner: string; repo: string; number: string }>;
 }) {
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
-  const owner = decodeURIComponent(params.owner);
-  const repo = decodeURIComponent(params.repo);
+  const slug = decodeUrlSegment(params.slug);
+  const owner = decodeUrlSegment(params.owner);
+  const repo = decodeUrlSegment(params.repo);
   const number = Number.parseInt(params.number, 10);
   if (!Number.isInteger(number) || number <= 0) notFound();
 
@@ -55,7 +68,7 @@ export default async function PRDetailPage(props: {
           alignItems: "center",
         }}
       >
-        <h1
+        <h2
           style={{
             margin: 0,
             color: "var(--boop-fg-strong)",
@@ -67,11 +80,12 @@ export default async function PRDetailPage(props: {
           {/* The title is the heading; owner/repo#N rides beneath it
               as the subtitle. The link out to GitHub stays — this
               view replaces the default destination, not GitHub
-              itself. */}
+              itself. The page's h1 is the topbar's title (the PR
+              key, set by TenantTopbar). */}
           <a href={githubURL} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>
             {p.title || `${owner}/${repo}#${number}`}
           </a>
-        </h1>
+        </h2>
         <PrStatusBadge status={p.review_status} />
         <span
           style={{

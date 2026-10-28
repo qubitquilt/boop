@@ -1,6 +1,6 @@
 "use client";
 
-import { DataTable, SpendingBar } from "@boop/ui";
+import { DataTable, SpendingBar, budgetUsage } from "@boop/ui";
 import type { components } from "@boop/api-client";
 
 // BOOP-44: the billing table. The columns are
@@ -14,7 +14,8 @@ type Row = components["schemas"]["BillingRow"];
 function spendBar(row: Row) {
   const spend = row.spend_this_month_usd ?? 0;
   const budget = row.monthly_budget_usd ?? 0;
-  if (budget <= 0) {
+  const usage = budgetUsage(spend, budget);
+  if (usage.state === "no-budget") {
     return (
       <span
         style={{
@@ -26,11 +27,10 @@ function spendBar(row: Row) {
       </span>
     );
   }
-  const pct = Math.min(100, Math.round((spend / budget) * 100));
   const color =
-    pct >= 100
+    usage.state === "over"
       ? "var(--boop-accent-bad)"
-      : pct >= 80
+      : usage.state === "warning"
         ? "var(--boop-accent-warn)"
         : "var(--boop-accent-good)";
   return (
@@ -54,7 +54,7 @@ function spendBar(row: Row) {
       </span>
       <span style={{ width: 100 }}>
         <SpendingBar
-          value={pct / 100}
+          value={usage.ratio ?? 0}
           color={color}
           height={6}
           trackColor="var(--boop-border)"

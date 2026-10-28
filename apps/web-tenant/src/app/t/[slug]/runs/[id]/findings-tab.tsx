@@ -1,6 +1,7 @@
 "use client"; // exists because DataTable is a client component (RSC cannot pass render/value/rowKey functions)
 
-import { DataTable, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Badge, DataTable, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { cn } from "@boop/ui/lib/utils";
 import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 
 /**
@@ -9,6 +10,37 @@ import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
  * Posted rows link to the inline GitHub comment when the
  * comment anchor is derivable.
  */
+
+// A finding's posting state is its own meaning — not a run status.
+// The run-status badges here read "Completed" / "Canceled" for what is
+// actually "posted to the thread" / "rejected by the kill filter".
+type FindingState = "posted" | "rejected" | "not-posted";
+
+const FINDING_STATES: Record<
+  FindingState,
+  { glyph: string; label: string; className: string; testid: string }
+> = {
+  posted: { glyph: "✓", label: "Posted", className: "text-status-succeeded-fg", testid: "finding-state-posted" },
+  rejected: { glyph: "✕", label: "Rejected", className: "text-status-failed-fg", testid: "finding-state-rejected" },
+  "not-posted": { glyph: "○", label: "Not posted", className: "text-muted-foreground", testid: "finding-state-not-posted" },
+};
+
+function FindingStateBadge({ state }: { state: FindingState }) {
+  const s = FINDING_STATES[state];
+  return (
+    <Badge
+      variant="outline"
+      data-testid={s.testid}
+      className={cn(
+        "gap-1.5 rounded-sm bg-transparent border-border px-1.5 py-0 font-medium",
+        s.className,
+      )}
+    >
+      <span aria-hidden>{s.glyph}</span>
+      {s.label}
+    </Badge>
+  );
+}
 
 type FindingRow = TenantFinding & { thread_base: string };
 
@@ -38,7 +70,7 @@ export function FindingsTab({
       header={
         <SurfaceHeaderTitle
           title="Findings"
-          subtitle={`${findings.length} findings · ${findings.filter((f) => f.posted).length} posted`}
+          subtitle={`${findings.length} ${findings.length === 1 ? "finding" : "findings"} · ${findings.filter((f) => f.posted).length} posted`}
         />
       }
     >
@@ -103,7 +135,7 @@ export function FindingsTab({
             render: (f) =>
               f.posted ? (
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <RunStatusBadge status="succeeded" />
+                  <FindingStateBadge state="posted" />
                   {f.posted_comment_id ? (
                     <a
                       href={`${f.thread_base}#issuecomment-${f.posted_comment_id}`}
@@ -126,7 +158,7 @@ export function FindingsTab({
                 </div>
               ) : (
                 <div>
-                  <RunStatusBadge status="canceled" />
+                  <FindingStateBadge state={f.rejected_reason ? "rejected" : "not-posted"} />
                   {f.rejected_reason ? (
                     <div
                       style={{

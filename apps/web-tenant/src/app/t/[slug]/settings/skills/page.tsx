@@ -10,6 +10,7 @@ import {
 import { isDraftDirty, lensWriteRefusal, mergeLensDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 import { PageContainer } from "@boop/ui";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-39 / D4: the skills screen. The ticket's "lenses /
@@ -74,7 +75,7 @@ type Skill = {
 
 export default function SkillsSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   // BOOP-49 D8: the resolved skill list — tier-filtered +
   // capped, with the ceiling surfaced in the header.
   const [resolved, setResolved] = useState<Skill[]>([]);
