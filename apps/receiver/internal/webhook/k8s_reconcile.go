@@ -137,6 +137,16 @@ func mapWaitingReason(reason string) string {
 // so any run whose Job has been TTL'd out is a candidate.
 const orphanGraceSeconds = 3600
 
+// terminalPodGoneGrace bounds how long a terminal Job with no
+// classifiable pod keeps its failure-class concern open. A terminal
+// Job's pods are not recreated — the Job controller only creates pods
+// while the Job is running — so a missing pod is normally a reaped pod
+// and the exit class is unknowable. The grace still covers a pod being
+// reaped as the tick lands and a receiver restart inside that window;
+// past it the concern closes so the Job settles instead of re-walking
+// for its whole TTL with nothing to write.
+const terminalPodGoneGrace = 2 * time.Minute
+
 func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration) func() {
 	if h.store == nil || h.kube == nil {
 		return func() {}
@@ -208,6 +218,17 @@ func (h *Handler) reconcileRunLifecycleOnce(ctx context.Context) {
 // failure_class. Exposed (lowercase, package-internal) so
 // the integration tests can drive a single pass without
 // spawning a goroutine.
+//
+// BOOP-438: a terminal Job whose concerns are all closed
+// (failure class classified with nothing left to write, run
+// status terminal, Lease released or definitively
+// unreleasable) leaves the walk for the rest of its TTL —
+// only the BOOP-303 pending-head dispatch keeps firing for
+// it. The settled set (h.settledJobs) is in-memory, keyed by
+// Job identity rather than name (see settledJobKey), and
+// pruned against each List, so a receiver restart costs one
+// re-reconciliation per still-listed terminal Job and
+// nothing more.
 func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// BOOP-100: scope the walk to review Jobs. Every review Job already
 	// carries `app: boop` (jobbuilder.go), so this excludes the retrospective
@@ -240,8 +261,13 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	// owner/repo annotations cannot name their PR and stay out of the
 	// set; the in-dispatch job-slot check still covers those.
 	activePRs := make(map[string]bool, len(jobs.Items))
+	// BOOP-438: every Job identity the List returned, kept so the
+	// settled set can drop entries for Jobs the namespace no longer
+	// has.
+	listed := make(map[string]bool, len(jobs.Items))
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
+		listed[settledJobKey(j)] = true
 		if jobIsTerminal(j) {
 			continue
 		}
@@ -255,13 +281,23 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			continue
 		}
 		name := job.Name
-		// exitClassified, not "every write landed": a failed
-		// failure-class write (the pruned-run race) still proceeds.
-		exitClassified := h.reconcileJobFailureClass(ctx, name)
-		if !exitClassified {
+		key := settledJobKey(job)
+		// BOOP-438: a settled Job's concerns are all closed; only
+		// the BOOP-303 pending-head dispatch keeps firing for it.
+		if h.jobSettled(key) {
+			h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
 			continue
 		}
-		if !h.reconcileJobRunStatus(ctx, job, name) {
+		// proceed, not "classified": a pod-less tick or a failed
+		// failure-class write still walks the Job's remaining
+		// concerns; done=false keeps the Job unsettled so a later
+		// tick retries the write.
+		failureClassProceed, failureClassDone := h.reconcileJobFailureClass(ctx, job)
+		if !failureClassProceed {
+			continue
+		}
+		statusProceed, statusDone := h.reconcileJobRunStatus(ctx, job, name)
+		if !statusProceed {
 			continue
 		}
 		h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
@@ -289,34 +325,133 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		// skipped, which is the right behaviour for a
 		// 365-day-old run whose Lease should already
 		// have been released.
+		leaseSettled := true
 		if h.store != nil && h.kube != nil {
-			h.releaseLeaseForJob(ctx, name, job)
+			leaseSettled = h.releaseLeaseForJob(ctx, name, job)
+		}
+		if failureClassDone && statusDone && leaseSettled {
+			h.markJobSettled(key)
+		}
+	}
+	// BOOP-438: drop entries for Jobs the namespace no longer
+	// lists (the K8s TTL reaped them). A Job that somehow
+	// re-appears simply re-reconciles once.
+	h.pruneSettledJobs(listed)
+}
+
+// settledJobKey names a settled entry by object identity, not by Job
+// name. checkJobSlot deletes a failed Job and lets the replacement
+// claim the same deterministic name; the List on the tick between the
+// delete and the create can never show the name absent, so a
+// name-keyed entry would suppress the replacement Job's terminal
+// reconciliation for its whole life. UID is what distinguishes the
+// two objects. The fake clientset in tests assigns no UID, so the
+// name is the fallback there.
+func settledJobKey(job *batchv1.Job) string {
+	if job.UID != "" {
+		return string(job.UID)
+	}
+	return job.Name
+}
+
+// jobSettled reports whether the Job identity already settled.
+func (h *Handler) jobSettled(key string) bool {
+	h.settledJobsMu.Lock()
+	defer h.settledJobsMu.Unlock()
+	_, ok := h.settledJobs[key]
+	return ok
+}
+
+// markJobSettled records the Job identity as settled.
+func (h *Handler) markJobSettled(key string) {
+	h.settledJobsMu.Lock()
+	defer h.settledJobsMu.Unlock()
+	if h.settledJobs == nil {
+		h.settledJobs = make(map[string]struct{})
+	}
+	h.settledJobs[key] = struct{}{}
+}
+
+// pruneSettledJobs drops identities the namespace no longer lists.
+func (h *Handler) pruneSettledJobs(listed map[string]bool) {
+	h.settledJobsMu.Lock()
+	defer h.settledJobsMu.Unlock()
+	for key := range h.settledJobs {
+		if !listed[key] {
+			delete(h.settledJobs, key)
 		}
 	}
 }
 
 // reconcileJobFailureClass writes the pod's K8s exit reason into the
 // run row (QUB-108). A pruned run row (retention race) is the normal
-// answer for old Jobs and logs at Debug, not Warn. The bool answers
-// "was the exit classified", NOT "did every write land": a failed
-// SetRunFailureClass still returns true and the Job's remaining
-// concerns run. Only a classify failure returns false and skips them
-// — the opposite of reconcileJobRunStatus, whose bool does cover its
-// write.
-func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) bool {
-	fc, err := h.classifyJobExit(ctx, name)
+// answer for old Jobs and logs at Debug, not Warn.
+//
+// The first bool answers "may the Job's remaining concerns run", NOT
+// "was the exit classified": a pod-less tick or a failed
+// SetRunFailureClass still proceeds. The second bool (BOOP-438)
+// answers "is this concern closed for good": a transient write failure,
+// or a pod that is not classifiable yet, keeps it open so a later tick
+// retries, while ErrUnknownRun (the row was pruned) and a pod that has
+// been gone past terminalPodGoneGrace close it — there is nothing left
+// to write to. Only a pod-list failure returns proceed=false, because
+// the Job's terminal state could not be read at all.
+func (h *Handler) reconcileJobFailureClass(ctx context.Context, job *batchv1.Job) (proceed bool, done bool) {
+	name := job.Name
+	fc, classified, err := h.classifyJobExit(ctx, name)
 	if err != nil {
 		h.logger.Warn("reconcile classify", "job", name, "err", err)
-		return false
+		return false, false
+	}
+	if !classified {
+		if since, ok := terminalSince(job); ok && time.Since(since) >= terminalPodGoneGrace {
+			// Past the grace the pod is either reaped or stuck
+			// without ever reporting a terminal state: the class is
+			// unknowable, so the concern closes and the Job can
+			// settle.
+			h.logger.Debug("reconcile classify: pod gone past grace", "job", name)
+			return true, true
+		}
+		// The pod is gone but still inside the grace, or its
+		// containers have not reported a terminal state yet.
+		// Writing "" here would erase a class an earlier pass
+		// recorded, so leave the row alone and keep the concern
+		// open for a later tick.
+		return true, false
 	}
 	if err := h.store.SetRunFailureClass(ctx, name, fc); err != nil {
-		// sql.ErrNoRows = the run was pruned (retention
+		// ErrUnknownRun = the run was pruned (retention
 		// race). Not a reconciler error, just nothing
-		// to do. We log at Debug so the noise floor
-		// stays low.
+		// left to write to — the concern is closed. Any
+		// other error is transient: log at Debug so the
+		// noise floor stays low and let a later tick
+		// retry the write.
+		if errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Debug("reconcile set failure class: run pruned", "job", name)
+			return true, true
+		}
 		h.logger.Debug("reconcile set failure class", "job", name, "err", err)
+		return true, false
 	}
-	return true
+	return true, true
+}
+
+// runStatusStore is the narrow store surface the run-status concern
+// owns. Handler.store is the production implementation; a test that
+// needs a write failure injects a fake through
+// Handler.runStatusStoreOverride.
+type runStatusStore interface {
+	UpdateRunStatusIfRunning(ctx context.Context, id string, status store.RunStatus, endedAt *time.Time, durationMS *int64, errMsg string) (bool, error)
+	MarkPRReviewStatusByRun(ctx context.Context, runID string, status store.PRReviewStatus) (int64, error)
+}
+
+// runStatusSink resolves the store the run-status concern writes
+// through. Production leaves the override nil.
+func (h *Handler) runStatusSink() runStatusStore {
+	if h.runStatusStoreOverride != nil {
+		return h.runStatusStoreOverride
+	}
+	return h.store
 }
 
 // reconcileJobRunStatus backfills the run's terminal status
@@ -338,36 +473,44 @@ func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) boo
 // already re-pointed — the stale completion must not overwrite the
 // newer state.
 //
-// Returning false skips the Job's remaining concerns: the terminal
-// state is not derivable, or the status write failed.
-func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, name string) bool {
+// The first bool answers "may the Job's remaining concerns run": false
+// when the terminal state is not derivable, or the run-row write
+// failed. The second (BOOP-438) answers "is this concern closed for
+// good" for every write it owns — the run row and the tracked PR. A
+// failed MarkPRReviewStatusByRun keeps it open so a later tick retries,
+// because the settle set would otherwise stop the only re-attempt.
+func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, name string) (proceed bool, done bool) {
+	sink := h.runStatusSink()
 	status, errMsg, endedAt := deriveTerminalState(job)
 	if status == "" {
-		return false
+		return false, false
 	}
-	written, err := h.store.UpdateRunStatusIfRunning(ctx, name, status, endedAt, nil, errMsg)
+	written, err := sink.UpdateRunStatusIfRunning(ctx, name, status, endedAt, nil, errMsg)
 	if err != nil {
 		h.logger.Debug("reconcile set status", "job", name, "err", err)
-		return false
+		return false, false
 	}
 	if written {
 		h.logger.Info("reconciled orphaned run", "job", name, "status", status)
 	}
+	done = true
 	switch status {
 	case store.StatusSucceeded:
-		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
+		if n, err := sink.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
 			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
+			done = false
 		} else if n > 0 {
 			h.logger.Debug("reconcile pr reviewed", "job", name, "rows", n)
 		}
 	case store.StatusFailed:
-		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
+		if n, err := sink.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
 			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
+			done = false
 		} else if n > 0 {
 			h.logger.Debug("reconcile pr failed", "job", name, "rows", n)
 		}
 	}
-	return true
+	return true, done
 }
 
 // dispatchPendingHeadIfIdle is the BOOP-303 post-exit re-dispatch. A
@@ -399,14 +542,23 @@ func (h *Handler) dispatchPendingHeadIfIdle(ctx context.Context, job *batchv1.Jo
 // newer Job since this one terminated) is a no-op rather
 // than a corrupt clear.
 //
-// The function is best-effort: every failure path
-// logs at Warn and returns. The Lease's leaseDuration
-// expiry (K8s default ~15 s) is the safety net — if the
-// reconciler never releases, a future acquire still
-// succeeds once the renewTime has aged out.
-func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *batchv1.Job) {
+// The function is best-effort. BOOP-438: the returned bool
+// answers "is the release concern closed for good", which
+// the walk uses to stop re-processing the Job. It closes
+// on: a release that cleared the holder (logged once, at
+// Info), a Lease that was already free (no log — nothing
+// changed), no owner/repo annotations, a pruned run row,
+// an unknown tenant or tenant_repo, an empty Lease name,
+// and errLeaseNotProvisioned. A stale release also closes
+// it: the CAS preserved the live holder (BOOP-16), the
+// current holder's own terminal pass owns the release,
+// and retrying cannot change the answer — surfaced once at
+// Warn instead of on every tick. A transient lookup or
+// K8s error reports the concern still open so a later
+// tick retries.
+func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *batchv1.Job) bool {
 	if job == nil {
-		return
+		return true
 	}
 	owner := job.Annotations["boop/owner"]
 	repo := job.Annotations["boop/repo"]
@@ -416,50 +568,70 @@ func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *b
 		// onboarding helper created). The init Job
 		// does not hold a Lease, so there is nothing
 		// to release.
-		return
+		return true
 	}
 	run, err := h.store.GetRun(ctx, jobName)
 	if err != nil {
-		// sql.ErrNoRows = pruned run. We can still
-		// release the Lease if the Job annotations
-		// are present, but without the
-		// InstallationID we cannot resolve the
-		// tenant. A pruned run is also a long-dead
-		// run; its Lease should already have been
-		// released by an earlier reconciler pass.
-		// Log at Debug and move on.
+		// ErrUnknownRun = pruned run. There is no row to
+		// resolve the tenant through, and a pruned run is
+		// a long-dead run whose Lease should already have
+		// been released by an earlier reconciler pass —
+		// the concern is closed. Anything else is
+		// transient: log at Debug and retry next tick.
+		if errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Debug("reconcile release lease: run pruned", "job", jobName)
+			return true
+		}
 		h.logger.Debug("reconcile release lease: run not found", "job", jobName, "err", err)
-		return
+		return false
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, run.InstallationID)
 	if err != nil {
 		if !errors.Is(err, store.ErrUnknownTenant) {
 			h.logger.Warn("reconcile release lease: tenant lookup", "job", jobName, "installation", run.InstallationID, "err", err)
+			return false
 		}
-		return
+		return true
 	}
 	repoRow, err := h.store.GetTenantRepo(ctx, tenant.ID, owner, repo)
 	if err != nil {
 		if !errors.Is(err, store.ErrUnknownTenantRepo) {
 			h.logger.Warn("reconcile release lease: tenant_repo lookup", "job", jobName, "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
+			return false
 		}
-		return
+		return true
 	}
 	if repoRow.LeaseName == "" {
-		return
+		return true
 	}
-	if err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, repoRow.LeaseName, jobName); err != nil {
+	released, err := ReleaseLease(ctx, h.kube, h.cfg.TargetNamespace, repoRow.LeaseName, jobName)
+	if err != nil {
 		// errLeaseNotProvisioned is the "repo was
 		// offboarded between submit and reconcile"
-		// case; not a reconciler error. Every other
-		// error (stale release, conflict) is logged
-		// at Warn so the dashboard surfaces it.
-		if !errors.Is(err, errLeaseNotProvisioned) {
+		// case; not a reconciler error. A stale
+		// release is definitive too: the CAS preserved
+		// the live holder (BOOP-16) and the current
+		// holder's own terminal pass owns the release.
+		// Both are logged so the dashboard surfaces
+		// them, then closed — retrying cannot change
+		// the answer. Every other error (conflict,
+		// transient K8s failure) keeps the concern open
+		// and is logged at Warn so a later tick
+		// retries.
+		if !errors.Is(err, errLeaseNotProvisioned) && !errors.Is(err, errLeaseStaleRelease) {
 			h.logger.Warn("reconcile release lease", "job", jobName, "lease", repoRow.LeaseName, "err", err)
+			return false
 		}
-		return
+		h.logger.Warn("reconcile release lease", "job", jobName, "lease", repoRow.LeaseName, "err", err)
+		return true
 	}
-	h.logger.Info("released lease", "job", jobName, "lease", repoRow.LeaseName)
+	// BOOP-438: the Info line fires only when the release
+	// actually cleared a holder, and at most once per Job —
+	// a settled Job never re-enters this path.
+	if released {
+		h.logger.Info("released lease", "job", jobName, "lease", repoRow.LeaseName)
+	}
+	return true
 }
 
 // deriveTerminalState maps a terminal K8s Job to the
@@ -518,6 +690,31 @@ func deriveTerminalState(job *batchv1.Job) (store.RunStatus, string, *time.Time)
 	return status, errMsg, endedAt
 }
 
+// terminalSince reports when the Job reached a terminal state. The
+// grace is anchored to that moment, never to StartTime: a review can run
+// for 15 minutes, and a Job read before its CompletionTime lands would
+// otherwise lose the grace before its first reconciliation. The terminal
+// condition's transition time is the same moment, for a Job object read
+// mid-update. ok is false when neither stamp exists, in which case the
+// concern stays open rather than settling early.
+func terminalSince(job *batchv1.Job) (since time.Time, ok bool) {
+	if job.Status.CompletionTime != nil {
+		return job.Status.CompletionTime.Time, true
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		if c.Type != batchv1.JobComplete && c.Type != batchv1.JobFailed {
+			continue
+		}
+		if !c.LastTransitionTime.IsZero() {
+			return c.LastTransitionTime.Time, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // reviewPRKey names the PR a review Job belongs to, derived from the
 // Job itself: the boop/owner and boop/repo annotations plus the
 // pr-number label, folded into the job-name prefix. This is NOT the
@@ -549,24 +746,28 @@ func jobIsTerminal(j *batchv1.Job) bool {
 	return j.Status.Succeeded > 0 || j.Status.Failed > 0
 }
 
-// classifyJobExit reads the pod for the given Job and
-// returns the failure_class to write. Returns an empty
-// string if the Job's pod never reached a terminal state
-// (e.g. the pod is still pending) — SetRunFailureClass
-// will store it, the dashboard will show no class, and a
-// later tick will re-evaluate when the pod settles.
-func (h *Handler) classifyJobExit(ctx context.Context, jobName string) (string, error) {
+// classifyJobExit reads the pod for the given Job and returns the
+// failure_class to write plus whether the exit is classifiable at all.
+// classified is false when the Job's pod is gone or any container has
+// not reported a terminal (or stuck-waiting) state: the caller must not
+// treat "" as a clean exit then, or a terminal Job whose pod is missing
+// at classification time would settle with failure_class never
+// populated. A clean exit is classified=true with an empty class — a
+// clean container never closes the pod while a sibling is unresolved —
+// and SetRunFailureClass stores it so the dashboard renders no class
+// pill.
+func (h *Handler) classifyJobExit(ctx context.Context, jobName string) (class string, classified bool, err error) {
 	pods, err := h.kube.CoreV1().Pods(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "job-name=" + jobName,
 	})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	// No pods yet — the Job might be queued. Return
-	// empty so the reconciler leaves the row alone for
-	// now and tries again next tick.
+	// No pods yet — the Job might be queued, or the pod was reaped
+	// before this pass. Nothing definitive to write; the caller
+	// keeps the concern open.
 	if len(pods.Items) == 0 {
-		return "", nil
+		return "", false, nil
 	}
 	// Pick the most recent pod by start time. A
 	// retry-on-failure Job creates multiple pods over
@@ -581,24 +782,50 @@ func (h *Handler) classifyJobExit(ctx context.Context, jobName string) (string, 
 		}
 	}
 	if latest == nil {
-		return "", nil
+		return "", false, nil
 	}
-	// Walk the container states in reverse so the
-	// LAST state (e.g. Terminated after a Waiting
-	// ImagePullBackOff) wins. State.Terminated is
-	// preferred over State.Waiting because a
-	// terminated container's exit reason is the
-	// authoritative classification.
+	// Walk the container states in reverse so the LAST state (e.g.
+	// Terminated after a Waiting ImagePullBackOff) wins. A terminated
+	// state is definitive even when it maps to the empty (clean-exit)
+	// class, but a clean container must not close the pod while a
+	// sibling is still unresolved: scan every container, let any
+	// failure class win, and report the clean exit only when every
+	// container has terminated.
+	if len(latest.Status.ContainerStatuses) == 0 {
+		return "", false, nil
+	}
+	unresolved := false
 	for i := len(latest.Status.ContainerStatuses) - 1; i >= 0; i-- {
 		c := latest.Status.ContainerStatuses[i]
+		if t := c.LastTerminationState.Terminated; t != nil {
+			if cls := mapExitReason(t.Reason, t.ExitCode); cls != "" {
+				return cls, true, nil
+			}
+		}
+		if t := c.State.Terminated; t != nil {
+			if cls := mapExitReason(t.Reason, t.ExitCode); cls != "" {
+				return cls, true, nil
+			}
+			continue
+		}
+		// A waiting container contributes a class only when the
+		// taxonomy has one (ImagePullBackOff, CrashLoopBackOff, ...).
+		// failureClassFromContainerState is that single mapping; an
+		// empty return means there is nothing to write yet.
 		if cls := failureClassFromContainerState(c.LastTerminationState); cls != "" {
-			return cls, nil
+			return cls, true, nil
 		}
 		if cls := failureClassFromContainerState(c.State); cls != "" {
-			return cls, nil
+			return cls, true, nil
 		}
+		// No terminal state and no sticky reason (running, or waiting
+		// without a class): this container has not resolved.
+		unresolved = true
 	}
-	return "", nil
+	if unresolved {
+		return "", false, nil
+	}
+	return "", true, nil
 }
 
 // podStartAfter reports whether p started strictly after q.

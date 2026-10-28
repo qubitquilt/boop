@@ -202,7 +202,15 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // `holder`. The compare-and-set is the load-bearing
 // guard: a stale release from a crashed receiver cannot
 // drop the lock out from under a live runner pod
-// (BOOP-16).
+// (BOOP-16). The CAS contract is unchanged by BOOP-438 —
+// a stale release still never mutates the Lease.
+//
+// The returned bool reports whether this call actually
+// cleared a holder: true only when the CAS matched and
+// the Update landed. A Lease that was already free is
+// (false, nil) — the reconciler logs the release only on
+// true, so a re-processed terminal Job whose Lease was
+// released on an earlier pass stays quiet.
 //
 // The function is a no-op when the Lease is already free
 // (holderIdentity unset). It returns an error on
@@ -221,30 +229,32 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // explicitly, so the Lease effectively expires shortly
 // after the holder's last renewTime. A new review can
 // acquire after that.
-func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, leaseName, holder string) error {
+func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, leaseName, holder string) (bool, error) {
 	if kube == nil {
-		return errors.New("release lease: nil kube client")
+		return false, errors.New("release lease: nil kube client")
 	}
 	if leaseName == "" {
-		return errors.New("release lease: empty leaseName")
+		return false, errors.New("release lease: empty leaseName")
 	}
 	if holder == "" {
-		return errors.New("release lease: empty holder")
+		return false, errors.New("release lease: empty holder")
 	}
 	client := kube.CoordinationV1().Leases(namespace)
 	lease, err := client.Get(ctx, leaseName, metav1.GetOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return errLeaseNotProvisioned
+			return false, errLeaseNotProvisioned
 		}
-		return fmt.Errorf("release lease %s: get: %w", leaseName, err)
+		return false, fmt.Errorf("release lease %s: get: %w", leaseName, err)
 	}
 	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" {
 		// Already free — nothing to do. The reconciler
 		// sees this on a re-processed terminal Job;
-		// silently returning keeps the contract "release
-		// is idempotent" clean.
-		return nil
+		// returning (false, nil) keeps the contract
+		// "release is idempotent" clean and lets the
+		// caller stay quiet (BOOP-438: no log for a
+		// release that changed nothing).
+		return false, nil
 	}
 	if *lease.Spec.HolderIdentity != holder {
 		// Stale release. The reconciler is running
@@ -254,8 +264,8 @@ func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 		// newer Job re-acquired. Surface as an error so
 		// the operator's dashboard picks it up; the
 		// Lease is NOT mutated.
-		return fmt.Errorf("release lease %s: held by %q, not %q (stale release)",
-			leaseName, *lease.Spec.HolderIdentity, holder)
+		return false, fmt.Errorf("release lease %s: held by %q, not %q: %w",
+			leaseName, *lease.Spec.HolderIdentity, holder, errLeaseStaleRelease)
 	}
 	lease.Spec.HolderIdentity = nil
 	lease.Spec.AcquireTime = nil
@@ -269,11 +279,11 @@ func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 			// the holder; if it's still us we
 			// try the UPDATE again, else we
 			// surface the stale-release error.
-			return fmt.Errorf("release lease %s: conflict (concurrent release)", leaseName)
+			return false, fmt.Errorf("release lease %s: conflict (concurrent release)", leaseName)
 		}
-		return fmt.Errorf("release lease %s: clear: %w", leaseName, err)
+		return false, fmt.Errorf("release lease %s: clear: %w", leaseName, err)
 	}
-	return nil
+	return true, nil
 }
 
 // errLeaseNotProvisioned is the sentinel returned when a
@@ -290,6 +300,15 @@ func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // Tests use errors.Is with the apierrors.IsNotFound check
 // on the underlying error.
 var errLeaseNotProvisioned = errors.New("lease not provisioned")
+
+// errLeaseStaleRelease is wrapped into the stale-release
+// error: the Lease's holder is a different Job than the
+// one releasing. The CAS contract (BOOP-16) makes the
+// error definitive for the caller — the holder was
+// preserved, and retrying cannot change the answer — so
+// the reconciler surfaces it once and closes the Job's
+// release concern (BOOP-438).
+var errLeaseStaleRelease = errors.New("stale release")
 
 // leaseHeldBy reports whether the Lease is held by the
 // given holder identity. Used in the "we already hold

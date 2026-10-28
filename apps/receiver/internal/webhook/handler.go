@@ -315,6 +315,13 @@ type Handler struct {
 	// newDynamicClient; tests inject a fake here).
 	dyn   dynamic.Interface
 	store *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// runStatusStoreOverride is the write seam over the two store calls
+	// the reconciler's run-status concern owns (the run-row terminal
+	// write and the tracked-PR mark). nil falls back to store, so
+	// hand-built test Handlers keep working; the BOOP-438 retry test
+	// injects a faulting writer to pin what a failed store write does to
+	// the settle gate.
+	runStatusStoreOverride runStatusStore
 	// pendingReads is the read seam over pr_pending_reviews. nil
 	// falls back to store, so hand-built test Handlers keep working;
 	// the coalesce tests inject a faulting reader to pin the
@@ -371,6 +378,27 @@ type Handler struct {
 	// second Create that lands while the first one is still
 	// settling, leading to two reviews on the same head SHA.
 	dedup *deliveryDedup
+
+	// settledJobs is the BOOP-438 skip set: terminal Jobs whose
+	// reconciler concerns are all closed (failure class classified
+	// with nothing left to write, run status terminal and its tracked
+	// PR completed, Lease released or definitively unreleasable)
+	// leave reconcileJobsOnce's walk. The settled Job's one remaining
+	// per-tick concern is the BOOP-303 pending-head dispatch, which
+	// keeps firing. Entries are keyed by Job identity, not name (see
+	// settledJobKey in k8s_reconcile.go): a failed Job's replacement
+	// reclaims the deterministic name. In-memory by design: after a
+	// receiver restart each still-listed terminal Job is
+	// re-reconciled once, which is bounded, and entries are pruned
+	// when the identity leaves the namespace List (K8s TTL).
+	//
+	// settledJobsMu guards every read and write. The poller is the
+	// only production writer today, but the sibling maps on this
+	// struct carry a lock because request goroutines share the
+	// handler; the lock keeps that invariant structural instead of a
+	// comment the next caller has to honor.
+	settledJobs   map[string]struct{}
+	settledJobsMu sync.Mutex
 
 	// limiter caps the inbound webhook rate at the process
 	// level. The exact limit (M4) is intentionally generous —
@@ -2248,7 +2276,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// the defer, and the release is best-effort.
 		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer releaseCancel()
-		if err := ReleaseLease(releaseCtx, h.kube, h.cfg.TargetNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
+		if _, err := ReleaseLease(releaseCtx, h.kube, h.cfg.TargetNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
 			h.logger.Warn("submit-job lease release", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
 		}
 	}()
