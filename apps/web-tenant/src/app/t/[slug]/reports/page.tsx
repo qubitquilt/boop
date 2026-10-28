@@ -18,6 +18,7 @@ import {
 } from "@boop/ui";
 
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
+import { bucketLabel } from "@/lib/reports";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
@@ -178,11 +179,7 @@ function DimensionCard({
       header={
         <SurfaceHeaderTitle
           title={title}
-          subtitle={
-            rows
-              ? `${rows.length} ${rows.length === 1 ? "bucket" : "buckets"} in range`
-              : "Loading…"
-          }
+          subtitle={rows ? bucketLabel(rows.length) : "Loading…"}
         />
       }
       actions={

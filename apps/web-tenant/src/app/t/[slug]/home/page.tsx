@@ -21,7 +21,14 @@ import {
   budgetUsage,
 } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
-import { fmtDateTime, fmtDuration, runDurationMs } from "@/lib/client-api";
+import { budgetAlertThreshold } from "@/lib/budget";
+import {
+  fmtDateTime,
+  fmtDuration,
+  fmtUSD,
+  prTitleMap,
+  runDurationMs,
+} from "@/lib/client-api";
 import type {
   PRsResponse,
   TenantConfig,
@@ -39,16 +46,22 @@ export const metadata = { title: "Home" };
  * PRs feed) so a reader sees the change, not a repo coordinate.
  */
 
-function fmtUSD(v: number): string {
-  return `$${v.toFixed(2)}`;
-}
-
 export default async function TenantHome(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = await props.params;
   const slug = decodeUrlSegment(params.slug);
-  let summary, config, kpis, runs, prs;
+  let summary: TenantSummary;
+  let config: TenantConfig;
+  let kpis: TenantKpi;
+  let runs: TenantRunsResponse;
+  let prs: PRsResponse;
+  // Best-effort title enrichment: a failed PRs feed must not take the
+  // dashboard down. The join degrades to bare owner/repo#N keys; the
+  // PRs feed is the page that surfaces that failure.
+  const prsPromise = serverGet<PRsResponse>(
+    `/api/tenants/${encodeURIComponent(slug)}/prs?limit=200`,
+  ).catch(() => ({ prs: [] }) as PRsResponse);
   try {
     [summary, config, kpis, runs, prs] = await Promise.all([
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
@@ -57,9 +70,7 @@ export default async function TenantHome(props: {
       serverGet<TenantRunsResponse>(
         `/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`,
       ),
-      serverGet<PRsResponse>(
-        `/api/tenants/${encodeURIComponent(slug)}/prs?limit=200`,
-      ).catch(() => ({ prs: [] }) as PRsResponse),
+      prsPromise,
     ]);
   } catch (err) {
     if (err instanceof ServerApiError && (err.status === 404 || err.status === 403))
@@ -67,26 +78,18 @@ export default async function TenantHome(props: {
     throw err;
   }
 
-  const prTitles: Record<string, string> = {};
-  for (const pr of prs.prs) {
-    if (pr.title) prTitles[`${pr.owner}/${pr.repo}#${pr.pr_number}`] = pr.title;
-  }
+  const prTitles = prTitleMap(prs.prs);
 
   const personaName =
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)
       ? String((config.persona as Record<string, unknown>)["name"] ?? "")
       : "";
   const monthlyBudget = kpis.monthly_budget_usd;
-  const budgetConfig =
-    config.budget && typeof config.budget === "object" && !Array.isArray(config.budget)
-      ? (config.budget as Record<string, unknown>)
-      : {};
-  const configuredAlert = budgetConfig["alert_threshold_pct"];
-  const alertThresholdPct =
-    typeof configuredAlert === "number" && Number.isFinite(configuredAlert)
-      ? configuredAlert
-      : 80;
-  const usage = budgetUsage(kpis.cost_this_month, monthlyBudget, alertThresholdPct);
+  const usage = budgetUsage(
+    kpis.cost_this_month,
+    monthlyBudget,
+    budgetAlertThreshold(config),
+  );
 
   return (
     <PageContainer gap="gap-6">

@@ -392,11 +392,15 @@ tenant-facing, and add a "Back to PR" affordance beside the header
 - **PR feed:** one card, shadcn `Select` / `Checkbox` / `Table`, an
   `Alert` for the trigger result, an `EmptyState`, a `Skeleton` while
   loading, and a card list below 900px. The PR title is the first line
-  at every width. `Review now` is disabled for non-open PRs.
+  at every width. `Review now` is disabled for non-open PRs. The
+  trigger flow is shared with the hub (`useReviewTrigger`), so the
+  429/409 copy lives once; a duplicate 409 keeps its run id for a
+  `View run` link.
 - **PR detail:** header actions (`Review now`, `Open on GitHub`), the
   compact stats strip, the latest-review card, the reviews table
   (newest first), and the findings ledger with an
-  All/Open/Resolved `ToggleGroup` plus lifecycle badges.
+  All/Open/Resolved `ToggleGroup` plus lifecycle badges. `Review now`
+  here uses the same open-PR gate as the feed.
 - **Runs / home / audit / reports / billing:** the same table + mobile
   card idiom; `Alert`, `EmptyState`, and `Skeleton` in place of the
   ad-hoc divs; the audit row dialog is the shadcn `Dialog`; the report
@@ -416,7 +420,43 @@ tenant-facing, and add a "Back to PR" affordance beside the header
   the actual seven run-detail tabs; the styleguide registry list gains
   `alert`.
 
+### Review round 2 (2026-10-28)
+
+The BoopPr review on PR #767 asked for the trigger and the labels to be
+single-sourced. Landed:
+
+- **F1:** the hub's `Review now` now uses the feed's open-PR gate.
+- **F2:** one `useReviewTrigger` hook owns the call, the 429/409
+  mapping, and the notice; the feed and the hub both use it.
+- **O1:** the 409 body's `run_id` is kept on `BoopApiError`, so the
+  duplicate notice offers `View run`.
+- **O2:** `PR_STATUS_LABELS` / `RUN_STATUS_LABELS` are exported from the
+  badges and drive the filters; `PR_STATE_LABELS` is shared by the feed
+  and the hub.
+- **O3:** the home page reuses `fmtUSD`, `prTitleMap`, and
+  `budgetAlertThreshold`.
+- **O4:** the unused `ArrowUpRightIcon` / `LoaderIcon` exports are gone.
+- **O5:** every GitHub href goes through `githubPullURL`; owner/repo are
+  encoded once.
+- **O6:** `bucketLabel` is unit-tested for the singular and plural
+  branches.
+- **O7:** `reasonLabel` points at the receiver's canonical vocabulary.
+- **F3:** no change. CodeceptJS's `I.see` reads `body.innerText()` and
+  `I.seeElement` checks `isVisible()`, so the hidden responsive twin
+  cannot satisfy either. The migration the finding proposed would only
+  churn the tests.
+- **F4 / mr-2:** declined here; the shared feed is BOOP-444, so the
+  extraction does not land as a third copy inside this PR. The ticket
+  names the hook, the primitive, and the validation.
+- **TRAP-1:** false positive. Route params are decoded before the GitHub
+  URL is built, and `githubPullURL` encodes them once — the same as the
+  API call on the page.
+- **TRAP-2:** the best-effort PR fetch is deliberate (the Non-Issues
+  section records the degraded join). The promise is now typed and the
+  comment says why it is not in the shared error path.
+
 Still open, and deliberately not decided inside this diff: the
 `latest_summary` API field, the PR-feed `review_number` / open-finding
-counts, and the Runs → Reviews naming. Those are product decisions and
-data changes, not a restyle.
+counts, the Runs → Reviews naming, and the shared feed extraction
+(BOOP-444). The first three are product or data changes; the last is a
+refactor with its own ticket.

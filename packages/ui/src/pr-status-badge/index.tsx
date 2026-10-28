@@ -24,6 +24,19 @@ export type PrStatusBadgeProps = {
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
+/**
+ * The display labels for the review status. The feed's filter options
+ * read this map too, so a relabel (BOOP-130's succeeded → Completed
+ * shape) cannot drift the filter from the badge.
+ */
+export const PR_STATUS_LABELS: Record<PrStatus, string> = {
+  none: "Not reviewed",
+  in_flight: "In flight",
+  reviewed: "Reviewed",
+  skipped: "Skipped",
+  failed: "Failed",
+};
+
 // BOOP-35 278b: fixed colour + icon pair per state. The icon replaces
 // the Unicode glyph the badge used to carry: Atkinson Hyperlegible
 // Next has no `●`, `✓`, `✕`, or `—` glyph, so those rendered as tofu
@@ -38,35 +51,35 @@ const states: Record<
     bg: "bg-transparent",
     border: "border-border",
     icon: CircleIcon,
-    label: "Not reviewed",
+    label: PR_STATUS_LABELS.none,
   },
   in_flight: {
     fg: "text-status-running-fg",
     bg: "bg-status-running-bg",
     border: "border-transparent",
     icon: CircleDotIcon,
-    label: "In flight",
+    label: PR_STATUS_LABELS.in_flight,
   },
   reviewed: {
     fg: "text-status-succeeded-fg",
     bg: "bg-status-succeeded-bg",
     border: "border-transparent",
     icon: CheckIcon,
-    label: "Reviewed",
+    label: PR_STATUS_LABELS.reviewed,
   },
   skipped: {
     fg: "text-text-faint",
     bg: "bg-transparent",
     border: "border-border",
     icon: MinusIcon,
-    label: "Skipped",
+    label: PR_STATUS_LABELS.skipped,
   },
   failed: {
     fg: "text-status-failed-fg",
     bg: "bg-status-failed-bg",
     border: "border-transparent",
     icon: XIcon,
-    label: "Failed",
+    label: PR_STATUS_LABELS.failed,
   },
 };
 

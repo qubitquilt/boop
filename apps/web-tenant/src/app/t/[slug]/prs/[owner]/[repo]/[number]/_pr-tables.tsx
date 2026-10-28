@@ -18,6 +18,7 @@ import {
 } from "@boop/ui";
 import type { TenantPRDetailResponse, TenantPRFinding } from "@boop/api-client/tenant";
 import { fmtDateTime, fmtDuration, fmtUSD, runDurationMs } from "@/lib/client-api";
+import { githubPullURL } from "@/lib/github";
 import { cn } from "@boop/ui/lib/utils";
 
 const mono: React.CSSProperties = {
@@ -292,7 +293,7 @@ function FindingsTable({
   number: number;
   findings: TenantPRFinding[];
 }) {
-  const threadBase = `https://github.com/${owner}/${repo}/pull/${number}`;
+  const threadBase = githubPullURL(owner, repo, number);
   return (
     <DataTable
       columns={[
@@ -388,6 +389,12 @@ function FindingStateBadge({ state }: { state: TenantPRFinding["state"] }) {
   );
 }
 
+// The receiver's reason vocabulary is the canonical list: the webhook
+// handler's reviewRequestRegex and the on-demand path
+// (apps/receiver/internal/webhook/handler.go), documented in
+// docs/webhook-contract.md. This is a presentation label, not a second
+// enum; a new reason falls through to its wire value until someone
+// gives it a friendlier name here.
 function reasonLabel(reason?: string): string {
   if (!reason) return "—";
   if (reason.startsWith("pull_request.synchronize")) return "Push";

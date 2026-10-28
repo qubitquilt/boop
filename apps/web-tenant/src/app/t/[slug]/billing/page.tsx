@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { serverGet, ServerApiError } from "@/lib/server-api";
+import { budgetAlertThreshold } from "@/lib/budget";
 import { fmtUSD } from "@/lib/client-api";
 import {
   Alert,
@@ -68,17 +69,10 @@ export default async function TenantBillingPage(props: {
     throw err;
   }
 
-  const budgetDoc =
-    config.budget && typeof config.budget === "object" && !Array.isArray(config.budget)
-      ? (config.budget as Record<string, unknown>)
-      : {};
-  const threshold = budgetDoc["alert_threshold_pct"];
-  const alertThresholdPct =
-    typeof threshold === "number" && Number.isFinite(threshold) ? threshold : 80;
   const costUsage = budgetUsage(
     kpis.cost_this_month,
     kpis.monthly_budget_usd,
-    alertThresholdPct,
+    budgetAlertThreshold(config),
   );
 
   return (

@@ -128,7 +128,6 @@ export {
 // drawing another one-off SVG.
 export {
   ActivityIcon,
-  ArrowUpRightIcon,
   ChartLineIcon,
   CheckIcon,
   CircleDotIcon,
@@ -142,7 +141,6 @@ export {
   GitPullRequestIcon,
   HomeIcon,
   KeyRoundIcon,
-  LoaderIcon,
   MinusIcon,
   ScrollTextIcon,
   SettingsIcon,

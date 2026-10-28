@@ -12,6 +12,7 @@ import {
   XIcon,
 } from "@boop/ui";
 import { cn } from "@boop/ui/lib/utils";
+import { githubPullURL } from "@/lib/github";
 import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 
 /**
@@ -91,7 +92,7 @@ export function FindingsTab({
       </Surface>
     );
   }
-  const threadBase = `https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`;
+  const threadBase = githubPullURL(run.owner, run.repo, run.pr_number);
   const rows: FindingRow[] = findings.map((f) => ({ ...f, thread_base: threadBase }));
   return (
     <Surface

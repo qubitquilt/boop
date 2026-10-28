@@ -181,8 +181,9 @@ The review hub. One fetch (BOOP-122) answers the page.
   state chip, `cached facts` badge when the row is stale, the
   `owner/repo#N` key, author, diff stats, files / commits / review
   comments, merge state, head SHA, labels, reviewers. Actions:
-  `Review now` and `Open on GitHub`. On mobile the actions sit below
-  the title, never beside it.
+  `Review now` (disabled for non-open PRs, matching the feed) and
+  `Open on GitHub`. On mobile the actions sit below the title, never
+  beside it.
 - **Stats strip:** runs, completed, total cost, total tokens, review
   time. Two columns on a phone, five on desktop.
 - **Latest review:** the newest run — status, review `#N`, commit,

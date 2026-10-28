@@ -6,6 +6,7 @@ import type {
   TenantRunTelemetry,
 } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
+import { githubPullURL } from "@/lib/github";
 import { filesTouchedLine } from "@/lib/summary-files";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
@@ -121,7 +122,7 @@ export async function SummaryTab({
         >
           The full review comment lives on{" "}
           <a
-            href={`https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`}
+            href={githubPullURL(run.owner, run.repo, run.pr_number)}
             target="_blank"
             rel="noreferrer"
             style={{ color: "var(--boop-accent-on-soft)" }}

@@ -10,7 +10,9 @@ import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
 import { PRDetailTables } from "./_pr-tables";
 import { ReviewNowButton } from "./_review-now";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
+import { githubPullURL } from "@/lib/github";
 import { pullRequestPageLabel } from "@/lib/page-labels";
+import { PR_STATE_LABELS } from "@/lib/pr-state";
 
 // The tab title names the PR the reader is on; the params carry
 // the key, so this needs no extra fetch.
@@ -22,12 +24,6 @@ export async function generateMetadata(props: {
     title: pullRequestPageLabel(owner, repo, number),
   };
 }
-
-const STATE_LABEL: Record<"open" | "closed" | "merged", string> = {
-  open: "Open",
-  closed: "Closed",
-  merged: "Merged",
-};
 
 /**
  * BOOP-129: the PR detail view — the product's answer to "what
@@ -60,7 +56,7 @@ export default async function PRDetailPage(props: {
     throw err;
   }
 
-  const githubURL = `https://github.com/${owner}/${repo}/pull/${number}`;
+  const githubURL = githubPullURL(owner, repo, number);
   const p = pr.pr;
   const diff = (p.additions != null || p.deletions != null) && {
     additions: p.additions ?? 0,
@@ -80,7 +76,7 @@ export default async function PRDetailPage(props: {
               </h2>
               <PrStatusBadge status={p.review_status} />
               <Badge variant="outline" title="GitHub state">
-                {STATE_LABEL[p.state]}
+                {PR_STATE_LABELS[p.state]}
               </Badge>
               {!pr.github_fresh ? (
                 <Badge
@@ -146,6 +142,7 @@ export default async function PRDetailPage(props: {
               owner={owner}
               repo={repo}
               number={number}
+              state={p.state}
             />
             <a
               href={githubURL}

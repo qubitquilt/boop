@@ -18,6 +18,7 @@ import {
   Input,
   Label,
   PageContainer,
+  PR_STATUS_LABELS,
   PrStatusBadge,
   Select,
   SelectContent,
@@ -39,7 +40,12 @@ import type {
   PRsResponse,
   TrackedPRReviewStatus,
 } from "@boop/api-client/tenant";
+import {
+  ReviewTriggerNotice,
+  useReviewTrigger,
+} from "@/app/_components/review-trigger";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { PR_STATE_LABELS } from "@/lib/pr-state";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
@@ -54,19 +60,11 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * the fix, not a wider scroll container.
  */
 
-const STATUS_OPTIONS: { value: TrackedPRReviewStatus; label: string }[] = [
-  { value: "none", label: "Not reviewed" },
-  { value: "in_flight", label: "In flight" },
-  { value: "reviewed", label: "Reviewed" },
-  { value: "skipped", label: "Skipped" },
-  { value: "failed", label: "Failed" },
-];
-
-const STATE_LABEL: Record<"open" | "closed" | "merged", string> = {
-  open: "Open",
-  closed: "Closed",
-  merged: "Merged",
-};
+// The filter options are the badge labels, not a second copy. A
+// relabel in PRStatusBadge cannot leave the filter saying the old word.
+const STATUS_OPTIONS: { value: TrackedPRReviewStatus; label: string }[] = (
+  Object.keys(PR_STATUS_LABELS) as TrackedPRReviewStatus[]
+).map((value) => ({ value, label: PR_STATUS_LABELS[value] }));
 
 export default function TenantPRsPage(props: {
   params: Promise<{ slug: string }>;
@@ -82,12 +80,7 @@ export default function TenantPRsPage(props: {
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [reviewBusy, setReviewBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{
-    kind: "ok" | "err";
-    text: string;
-  } | null>(null);
-  const [runLink, setRunLink] = useState<string | null>(null);
+  const { pendingKey, notice, trigger } = useReviewTrigger(slug);
 
   const hasFilters = Boolean(repo || status || mine || triggeredByMe);
 
@@ -129,61 +122,15 @@ export default function TenantPRsPage(props: {
     setTriggeredByMe(false);
   }
 
-  async function reviewNow(owner: string, repoName: string, number: number) {
-    const key = `${owner}/${repoName}#${number}`;
-    setReviewBusy(key);
-    setNotice(null);
-    setRunLink(null);
-    try {
-      const res = await tenantApi().triggerReview(slug, owner, repoName, number);
-      setRunLink(res.run_id ?? null);
-      setNotice({ kind: "ok", text: `Review queued (${res.status ?? "accepted"})` });
-      void load(null, false);
-    } catch (e) {
-      if (e instanceof BoopApiError && e.status === 429) {
-        setNotice({
-          kind: "err",
-          text: "Rate limited — this workspace is at its on-demand review limit for now. Try again later.",
-        });
-      } else if (e instanceof BoopApiError && e.status === 409) {
-        setNotice({
-          kind: "err",
-          text: "This commit is already queued or reviewed.",
-        });
-      } else {
-        setNotice({
-          kind: "err",
-          text: e instanceof BoopApiError ? `Review could not be queued (${e.status}).` : String(e),
-        });
-      }
-    } finally {
-      setReviewBusy(null);
-    }
+  async function reviewNow(pr: PRsResponse["prs"][number]) {
+    const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
+    const ok = await trigger(key, pr.owner, pr.repo, pr.pr_number);
+    if (ok) void load(null, false);
   }
 
   return (
     <PageContainer gap="gap-4">
-      {notice ? (
-        <Alert
-          role={notice.kind === "err" ? "alert" : "status"}
-          variant={notice.kind === "err" ? "destructive" : "default"}
-        >
-          <AlertDescription className={notice.kind === "err" ? undefined : "text-status-succeeded-fg"}>
-            {notice.text}
-            {runLink ? (
-              <>
-                {" "}
-                <Link
-                  href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runLink)}`}
-                  className="font-medium underline underline-offset-4"
-                >
-                  View run
-                </Link>
-              </>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <ReviewTriggerNotice notice={notice} slug={slug} />
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>Could not load pull requests: {error}</AlertDescription>
@@ -304,7 +251,7 @@ export default function TenantPRsPage(props: {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <PrStatusBadge status={pr.review_status} />
                         <Badge variant="outline" title="GitHub state">
-                          {STATE_LABEL[pr.state]}
+                          {PR_STATE_LABELS[pr.state]}
                         </Badge>
                       </div>
                     </CardHeader>
@@ -326,15 +273,15 @@ export default function TenantPRsPage(props: {
                     <CardFooter>
                       <Button
                         size="sm"
-                        disabled={reviewBusy !== null || pr.state !== "open"}
+                        disabled={pendingKey !== null || pr.state !== "open"}
                         title={
                           pr.state === "open"
                             ? undefined
                             : "Only open pull requests can be reviewed."
                         }
-                        onClick={() => void reviewNow(pr.owner, pr.repo, pr.pr_number)}
+                        onClick={() => void reviewNow(pr)}
                       >
-                        {reviewBusy === key ? "Queuing…" : "Review now"}
+                        {pendingKey === key ? "Queuing…" : "Review now"}
                       </Button>
                     </CardFooter>
                   </Card>
@@ -370,7 +317,7 @@ export default function TenantPRsPage(props: {
                             <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
                               {pr.owner}/{pr.repo}#{pr.pr_number}
                               <Badge variant="outline" title="GitHub state">
-                                {STATE_LABEL[pr.state]}
+                                {PR_STATE_LABELS[pr.state]}
                               </Badge>
                             </span>
                           </TableCell>
@@ -389,15 +336,15 @@ export default function TenantPRsPage(props: {
                           <TableCell className="text-right">
                             <Button
                               size="sm"
-                              disabled={reviewBusy !== null || pr.state !== "open"}
+                              disabled={pendingKey !== null || pr.state !== "open"}
                               title={
                                 pr.state === "open"
                                   ? undefined
                                   : "Only open pull requests can be reviewed."
                               }
-                              onClick={() => void reviewNow(pr.owner, pr.repo, pr.pr_number)}
+                              onClick={() => void reviewNow(pr)}
                             >
-                              {reviewBusy === key ? "Queuing…" : "Review now"}
+                              {pendingKey === key ? "Queuing…" : "Review now"}
                             </Button>
                           </TableCell>
                         </TableRow>

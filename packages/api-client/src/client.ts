@@ -31,12 +31,29 @@ function parseParamError(raw: string): { field: string; message: string } | null
   return null;
 }
 
+/**
+ * parseJSONBody keeps the receiver's error body available to callers
+ * that need a field the message drops — the on-demand trigger's 409
+ * carries the duplicate run's `run_id`, which the UI turns into a
+ * "View run" link. A non-JSON or empty body is undefined.
+ */
+function parseJSONBody(raw: string): unknown {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 export class BoopApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
     /** {field, message} when the receiver sent the structured shape. */
     readonly param?: { field: string; message: string },
+    /** The parsed error body, when the receiver sent one. */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = "BoopApiError";
@@ -81,7 +98,12 @@ export class BoopApiClient {
     });
     const raw = await res.text();
     if (!res.ok) {
-      throw new BoopApiError(res.status, `boop api ${res.status}: ${raw.slice(0, 200)}`, parseParamError(raw) ?? undefined);
+      throw new BoopApiError(
+        res.status,
+        `boop api ${res.status}: ${raw.slice(0, 200)}`,
+        parseParamError(raw) ?? undefined,
+        parseJSONBody(raw),
+      );
     }
     if (!raw) return {};
     try {

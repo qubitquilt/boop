@@ -18,6 +18,7 @@ import {
   Input,
   Label,
   PageContainer,
+  RUN_STATUS_LABELS,
   RunStatusBadge,
   Select,
   SelectContent,
@@ -43,6 +44,7 @@ import {
   fmtDateTime,
   fmtDuration,
   fmtUSD,
+  prTitleMap,
   runDurationMs,
   tenantApi,
 } from "@/lib/client-api";
@@ -54,12 +56,11 @@ import {
  * table, and mobile card patterns so the console has one idiom.
  */
 
-const STATUS_OPTIONS: { value: RunStatus; label: string }[] = [
-  { value: "pending", label: "Pending" },
-  { value: "running", label: "Running" },
-  { value: "succeeded", label: "Completed" },
-  { value: "failed", label: "Failed" },
-];
+// Derived from the badge labels (including Canceled), so the filter
+// and the badge cannot drift on a relabel.
+const STATUS_OPTIONS: { value: RunStatus; label: string }[] = (
+  Object.keys(RUN_STATUS_LABELS) as RunStatus[]
+).map((value) => ({ value, label: RUN_STATUS_LABELS[value] }));
 
 export default function TenantRunsPage(props: {
   params: Promise<{ slug: string }>;
@@ -86,13 +87,7 @@ export default function TenantRunsPage(props: {
       .tenantPRs(slug, "limit=200")
       .then((body) => {
         if (!alive) return;
-        const map: Record<string, string> = {};
-        for (const pr of body.prs) {
-          if (pr.title) {
-            map[`${pr.owner}/${pr.repo}#${pr.pr_number}`] = pr.title;
-          }
-        }
-        setPrTitles(map);
+        setPrTitles(prTitleMap(body.prs));
       })
       .catch(() => {});
     return () => {

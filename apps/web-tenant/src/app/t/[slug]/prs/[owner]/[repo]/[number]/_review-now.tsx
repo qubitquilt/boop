@@ -1,92 +1,46 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-import { Alert, AlertDescription, Button } from "@boop/ui";
-import { BoopApiError, tenantApi } from "@/lib/client-api";
+import { Button } from "@boop/ui";
+import {
+  ReviewTriggerNotice,
+  useReviewTrigger,
+} from "@/app/_components/review-trigger";
+import type { PRState } from "@/lib/pr-state";
 
 /**
- * The PR hub's primary action. The list has had this since BOOP-42;
- * the detail view did not, so a tenant had to go back to the feed to
- * review the PR they were already looking at.
+ * The PR hub's primary action. It shares the feed's trigger flow
+ * (useReviewTrigger) and mirrors the feed's gate: a merged or closed
+ * PR cannot be queued from the hub either. The receiver accepts the
+ * request, so the UI is the only place this rule lives.
  */
 export function ReviewNowButton({
   slug,
   owner,
   repo,
   number,
+  state,
 }: {
   slug: string;
   owner: string;
   repo: string;
   number: number;
+  state: PRState;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{
-    kind: "ok" | "err";
-    text: string;
-    runID?: string;
-  } | null>(null);
-
-  async function trigger() {
-    setBusy(true);
-    setNotice(null);
-    try {
-      const res = await tenantApi().triggerReview(slug, owner, repo, number);
-      setNotice({
-        kind: "ok",
-        text: `Review queued (${res.status ?? "accepted"})`,
-        runID: res.run_id ?? undefined,
-      });
-    } catch (e) {
-      if (e instanceof BoopApiError && e.status === 429) {
-        setNotice({
-          kind: "err",
-          text: "Rate limited — try again later.",
-        });
-      } else if (e instanceof BoopApiError && e.status === 409) {
-        setNotice({
-          kind: "err",
-          text: "This commit is already queued or reviewed.",
-        });
-      } else {
-        setNotice({
-          kind: "err",
-          text: e instanceof BoopApiError ? `Review could not be queued (${e.status}).` : String(e),
-        });
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { pendingKey, notice, trigger } = useReviewTrigger(slug);
+  const busy = pendingKey !== null;
+  const disabled = busy || state !== "open";
 
   return (
     <div className="flex flex-col items-start gap-2">
-      <Button size="sm" disabled={busy} onClick={() => void trigger()}>
+      <Button
+        size="sm"
+        disabled={disabled}
+        title={state === "open" ? undefined : "Only open pull requests can be reviewed."}
+        onClick={() => void trigger("detail", owner, repo, number)}
+      >
         {busy ? "Queuing…" : "Review now"}
       </Button>
-      {notice ? (
-        <Alert
-          role={notice.kind === "err" ? "alert" : "status"}
-          variant={notice.kind === "err" ? "destructive" : "default"}
-          className="max-w-sm"
-        >
-          <AlertDescription className={notice.kind === "err" ? undefined : "text-status-succeeded-fg"}>
-            {notice.text}
-            {notice.runID ? (
-              <>
-                {" "}
-                <Link
-                  href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(notice.runID)}`}
-                  className="font-medium underline underline-offset-4"
-                >
-                  View run
-                </Link>
-              </>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <ReviewTriggerNotice notice={notice} slug={slug} className="max-w-sm" />
     </div>
   );
 }
