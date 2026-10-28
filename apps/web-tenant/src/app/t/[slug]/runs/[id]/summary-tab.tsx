@@ -104,7 +104,7 @@ export async function SummaryTab({
             subtitle={
               summary
                 ? "From this run's structured summary artifact"
-                : "Derived from this run's findings — no summary artifact (a pre-BOOP-124 run)"
+                : "Derived from this run's findings — no structured summary was recorded"
             }
           />
         }

@@ -19,7 +19,7 @@ Scenario("the KPI cards and the recent-runs table render fixture values", async 
   I.see("21% of $200.00 budget");
   await seeKpi(I, "Active members", "4");
 
-  await seeTextLoose(I, "Recent runs");
+  await seeTextLoose(I, "Recent reviews");
   I.seeElement('a[href="/t/acme/runs/run-99"]');
   I.see("qubitquilt/boop#357");
   I.see("$0.42");
@@ -32,7 +32,7 @@ Feature("Tenant billing");
 Scenario("the plan, limits, usage meters, and the invoice stub render", async ({ I }) => {
   await openTenant(I, { path: "/billing" });
   await seeTextLoose(I, "Plan: team");
-  I.see("boop-medium");
+  I.see("Medium");
   I.see("20 GB");
   I.dontSee("Daily review limit");
   I.see("500");
@@ -53,17 +53,17 @@ Feature("Tenant reports");
 Scenario("each dimension fetches its own series", async ({ I }) => {
   await openTenant(I, { path: "/reports" });
   await seeTextLoose(I, "By model");
-  await seeTextLoose(I, "1 buckets in range");
+  await seeTextLoose(I, "1 bucket in range");
   I.see("claude-3-opus");
   await seeTextLoose(I, "cost across range: $4.20");
 
-  I.click({ role: "button", name: "By skill", exact: true });
+  I.click({ role: "radio", name: "By skill", exact: true });
   await seeTextLoose(I, "deep");
   await I.usePlaywrightTo("wait for the skill series", async ({ page }) => {
     await page.getByText("deep", { exact: true }).first().waitFor({ timeout: 15000 });
   });
 
-  I.click({ role: "button", name: "By user", exact: true });
+  I.click({ role: "radio", name: "By user", exact: true });
   await I.usePlaywrightTo("wait for the user series", async ({ page }) => {
     await page
       .getByText("michaelruelas", { exact: true })
@@ -71,7 +71,7 @@ Scenario("each dimension fetches its own series", async ({ I }) => {
       .waitFor({ timeout: 15000 });
   });
 
-  I.click({ role: "button", name: "By repo", exact: true });
+  I.click({ role: "radio", name: "By repo", exact: true });
   await I.usePlaywrightTo("wait for the repo series", async ({ page }) => {
     await page
       .getByText("qubitquilt/boop", { exact: true })
@@ -110,7 +110,7 @@ Scenario("a tracked PR renders with its review state and trigger", async ({ I })
   await seeTextLoose(I, "1 total");
   I.see("qubitquilt/boop#357");
   I.see("michaelruelas");
-  I.see("reviewed");
+  I.see("Reviewed");
   I.seeElement({ role: "button", name: "Review now", exact: true });
   I.seeNoConsoleErrors();
 });
@@ -119,11 +119,17 @@ Scenario("the status filter narrows the feed", async ({ I }) => {
   await openTenant(I, { path: "/prs" });
   await seeTextLoose(I, "1 total");
 
-  I.selectOption('select[aria-label="Filter by review status"]', "failed");
+  await I.usePlaywrightTo("filter to failed reviews", async ({ page }) => {
+    await page.getByRole("combobox", { name: "Filter by review status" }).click();
+    await page.getByRole("option", { name: "Failed" }).click();
+  });
   await seeTextLoose(I, "0 total");
   I.dontSee("qubitquilt/boop#357");
 
-  I.selectOption('select[aria-label="Filter by review status"]', "reviewed");
+  await I.usePlaywrightTo("filter back to reviewed", async ({ page }) => {
+    await page.getByRole("combobox", { name: "Filter by review status" }).click();
+    await page.getByRole("option", { name: "Reviewed", exact: true }).click();
+  });
   await seeTextLoose(I, "1 total");
   I.see("qubitquilt/boop#357");
 });

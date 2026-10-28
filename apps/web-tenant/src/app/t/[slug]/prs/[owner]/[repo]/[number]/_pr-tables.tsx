@@ -1,15 +1,24 @@
 "use client"; // client because DataTable takes render/rowKey functions
 
-// BOOP-129: the PR detail view's tables, fed by the one-fetch
-// BOOP-122 aggregate. Runs link into the run detail page; the
-// findings table carries the full open + resolved lifecycle with
-// severity and lens as BOOP-128 tag filters; the telemetry
-// rollup consolidates every run on the PR.
-
+import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { DataTable, KpiCard, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import {
+  Badge,
+  CheckIcon,
+  CircleDotIcon,
+  DataTable,
+  EmptyState,
+  MinusIcon,
+  RunStatusBadge,
+  Surface,
+  SurfaceHeaderTitle,
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@boop/ui";
 import type { TenantPRDetailResponse, TenantPRFinding } from "@boop/api-client/tenant";
 import { fmtDateTime, fmtDuration, fmtUSD, runDurationMs } from "@/lib/client-api";
+import { cn } from "@boop/ui/lib/utils";
 
 const mono: React.CSSProperties = {
   fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
@@ -17,6 +26,14 @@ const mono: React.CSSProperties = {
   fontSize: "var(--boop-font-size-2xs)",
 };
 
+type FindingStateFilter = "all" | "open" | "resolved";
+
+/**
+ * The PR detail is the review hub: what the latest review found, the
+ * findings ledger across every review, and the review history. The
+ * operator stats live in one compact strip instead of five cards,
+ * which on a phone pushed the first finding five screens down.
+ */
 export function PRDetailTables({
   slug,
   owner,
@@ -32,93 +49,100 @@ export function PRDetailTables({
 }) {
   const router = useRouter();
   const rollup = detail.telemetry_rollup;
+  const [stateFilter, setStateFilter] = useState<FindingStateFilter>("all");
+
+  const latest = [...detail.runs].sort(
+    (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime(),
+  )[0];
+  const latestRaised = latest
+    ? detail.findings.filter((f) => f.first_seen_run_id === latest.id).length
+    : 0;
+  const latestResolved = latest
+    ? detail.findings.filter((f) => f.resolved_run_id === latest.id).length
+    : 0;
+  const openCount = detail.findings_rollup.by_state["open"] ?? 0;
+  const resolvedCount = detail.findings_rollup.by_state["resolved"] ?? 0;
+  const notVerifiableCount = detail.findings_rollup.by_state["not-verifiable"] ?? 0;
+
+  const filteredFindings =
+    stateFilter === "all"
+      ? detail.findings
+      : detail.findings.filter((f) => f.state === stateFilter);
 
   return (
     <>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
-          gap: "var(--boop-spacing-md)",
-        }}
-      >
-        <KpiCard label="Runs" value={String(rollup.run_count)} />
-        <KpiCard label="Completed" value={`${rollup.success_count}/${rollup.run_count}`} />
-        <KpiCard label="Total cost" value={fmtUSD(rollup.cost_usd)} />
-        <KpiCard label="Total tokens" value={rollup.total_tokens.toLocaleString()} />
-        <KpiCard
+      <dl className="grid grid-cols-2 gap-4 rounded-lg border bg-card p-4 min-[640px]:grid-cols-3 min-[900px]:grid-cols-5">
+        <Stat label="Runs" value={String(rollup.run_count)} />
+        <Stat label="Completed" value={`${rollup.success_count}/${rollup.run_count}`} />
+        <Stat label="Total cost" value={fmtUSD(rollup.cost_usd)} />
+        <Stat label="Total tokens" value={rollup.total_tokens.toLocaleString()} />
+        <Stat
           label="Review time"
           value={rollup.wall_clock_ms > 0 ? fmtDuration(rollup.wall_clock_ms) : "—"}
         />
-      </div>
+      </dl>
 
       <Surface
         header={
           <SurfaceHeaderTitle
-            title="Runs"
-            subtitle={`every review of this PR, newest first · ${detail.runs.length}`}
+            title="Latest review"
+            subtitle={
+              latest
+                ? `Review #${latest.review_number} · ${fmtDateTime(latest.started_at)}`
+                : "No reviews yet"
+            }
           />
         }
+        actions={
+          latest ? (
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(latest.id)}?tab=summary`}
+              className="text-sm font-medium text-primary hover:underline"
+            >
+              Open review
+            </Link>
+          ) : undefined
+        }
       >
-        <DataTable
-          columns={[
-            {
-              key: "started_at",
-              header: "Started",
-              render: (r) => fmtDateTime(r.started_at),
-            },
-            { key: "status", header: "Status", render: (r) => <RunStatusBadge status={r.status} /> },
-            { key: "review_number", header: "Review", align: "right" },
-            { key: "model", header: "Model" },
-            {
-              key: "cost_usd",
-              header: "Cost",
-              align: "right",
-              render: (r) => fmtUSD(r.cost_usd),
-            },
-            {
-              key: "total_tokens",
-              header: "Tokens",
-              align: "right",
-              render: (r) => r.total_tokens.toLocaleString(),
-            },
-            {
-              key: "duration",
-              header: "Duration",
-              align: "right",
-              value: (r) => runDurationMs(r) ?? -1,
-              render: (r) => {
-                const ms = runDurationMs(r);
-                return ms != null ? (
-                  fmtDuration(ms)
-                ) : (
-                  <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
-                );
-              },
-            },
-            {
-              key: "commit_sha",
-              header: "Commit",
-              render: (r) => <span style={mono}>{r.commit_sha.slice(0, 7)}</span>,
-            },
-          ]}
-          rows={detail.runs}
-          rowKey={(r) => r.id}
-          onRowClick={(r) =>
-            router.push(`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(r.id)}`)
-          }
-          emptyLabel="No reviews of this PR yet — trigger one from the PRs feed."
-          csvFilename="runs-pr.csv"
-        />
+        {latest ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <RunStatusBadge status={latest.status} />
+              <Badge variant="outline" className="font-mono">
+                review #{latest.review_number}
+              </Badge>
+              <Badge variant="outline" className="font-mono">
+                {latest.commit_sha.slice(0, 7)}
+              </Badge>
+              <span className="text-sm text-muted-foreground">
+                {fmtUSD(latest.cost_usd)}
+                {runDurationMs(latest) != null ? ` · ${fmtDuration(runDurationMs(latest)!)}` : ""}
+              </span>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              This review raised <strong className="text-foreground">{latestRaised}</strong>{" "}
+              {latestRaised === 1 ? "finding" : "findings"} and resolved{" "}
+              <strong className="text-foreground">{latestResolved}</strong>;{" "}
+              <strong className="text-foreground">{openCount}</strong>{" "}
+              {openCount === 1 ? "finding remains" : "findings remain"} open on this PR.
+            </p>
+            <p className="text-sm text-muted-foreground">
+              The verdict and the full narrative are in the review summary.
+            </p>
+          </div>
+        ) : (
+          <EmptyState
+            title="No reviews yet."
+            description="Trigger a review from the header, or open a PR in an installed repo and Boop will review it."
+          />
+        )}
       </Surface>
 
       <Surface
         header={
           <SurfaceHeaderTitle
             title="Findings"
-            subtitle={`${detail.findings_rollup.by_state["open"] ?? 0} open · ${
-              detail.findings_rollup.by_state["resolved"] ?? 0
-            } resolved · ${detail.findings_rollup.by_state["not-verifiable"] ?? 0} not verifiable${
+            subtitle={`${openCount} open · ${resolvedCount} resolved · ${notVerifiableCount} not verifiable${
               detail.findings_truncated
                 ? ` · showing the 200 newest of ${detail.findings_total}`
                 : ""
@@ -126,9 +150,134 @@ export function PRDetailTables({
           />
         }
       >
-        <FindingsTable owner={owner} repo={repo} number={number} findings={detail.findings} />
+        {detail.findings.length === 0 ? (
+          <EmptyState
+            title="No findings recorded on this PR."
+            description="Each review adds the findings it posts here, with its open or resolved lifecycle."
+          />
+        ) : (
+          <div className="flex flex-col gap-3">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={stateFilter}
+              onValueChange={(v) => {
+                if (v) setStateFilter(v as FindingStateFilter);
+              }}
+              aria-label="Filter findings by state"
+            >
+              <ToggleGroupItem value="all">
+                All <span className="ml-1 text-muted-foreground">{detail.findings.length}</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="open">
+                Open <span className="ml-1 text-muted-foreground">{openCount}</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="resolved">
+                Resolved <span className="ml-1 text-muted-foreground">{resolvedCount}</span>
+              </ToggleGroupItem>
+            </ToggleGroup>
+            <FindingsTable
+              owner={owner}
+              repo={repo}
+              number={number}
+              findings={filteredFindings}
+            />
+          </div>
+        )}
+      </Surface>
+
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Reviews"
+            subtitle={`Every review of this PR, newest first · ${detail.runs.length}`}
+          />
+        }
+      >
+        {detail.runs.length === 0 ? (
+          <EmptyState
+            title="No reviews on this PR."
+            description="The first review will appear here with its commit, cost, and duration."
+          />
+        ) : (
+          <DataTable
+            columns={[
+              {
+                key: "started_at",
+                header: "Started",
+                render: (r) => <span className="whitespace-nowrap">{fmtDateTime(r.started_at)}</span>,
+              },
+              {
+                key: "review_number",
+                header: "Review",
+                render: (r) => <span className="font-mono">#{r.review_number}</span>,
+              },
+              {
+                key: "status",
+                header: "Status",
+                render: (r) => <RunStatusBadge status={r.status} />,
+              },
+              {
+                key: "reason",
+                header: "Trigger",
+                render: (r) => (
+                  <span className="text-muted-foreground">{reasonLabel(r.reason)}</span>
+                ),
+              },
+              {
+                key: "cost_usd",
+                header: "Cost",
+                align: "right",
+                render: (r) => <span className="font-mono">{fmtUSD(r.cost_usd)}</span>,
+              },
+              {
+                key: "duration",
+                header: "Duration",
+                align: "right",
+                value: (r) => runDurationMs(r) ?? -1,
+                render: (r) => {
+                  const ms = runDurationMs(r);
+                  return <span className="font-mono">{ms != null ? fmtDuration(ms) : "—"}</span>;
+                },
+              },
+              {
+                key: "commit_sha",
+                header: "Commit",
+                render: (r) => (
+                  <span className="font-mono text-[length:var(--boop-font-size-2xs)]">
+                    {r.commit_sha.slice(0, 7)}
+                  </span>
+                ),
+              },
+            ]}
+            rows={[...detail.runs].sort(
+              (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime(),
+            )}
+            rowKey={(r) => r.id}
+            defaultSortKey="started_at"
+            defaultSortDir="desc"
+            pageSize={100}
+            onRowClick={(r) =>
+              router.push(`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(r.id)}`)
+            }
+            emptyLabel="No reviews of this PR yet."
+            csvFilename="reviews-pr.csv"
+          />
+        )}
       </Surface>
     </>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-[length:var(--boop-font-size-2xs)] uppercase tracking-[0.07em] text-muted-foreground">
+        {label}
+      </dt>
+      <dd className="mt-1 font-mono text-xl font-semibold text-foreground">{value}</dd>
+    </div>
   );
 }
 
@@ -162,7 +311,7 @@ function FindingsTable({
                 {f.line ? `:${f.line}` : ""}
               </span>
             ) : (
-              <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+              <span className="text-muted-foreground">—</span>
             ),
         },
         {
@@ -170,16 +319,9 @@ function FindingsTable({
           header: "Finding",
           render: (f) => (
             <div>
-              <strong style={{ color: "var(--boop-fg)", fontWeight: 540 }}>{f.headline}</strong>
+              <strong className="font-[540] text-foreground">{f.headline}</strong>
               {f.rationale ? (
-                <div
-                  style={{
-                    color: "var(--boop-fg-muted)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                    marginTop: 2,
-                    lineHeight: 1.5,
-                  }}
-                >
+                <div className="mt-0.5 text-[length:var(--boop-font-size-2xs)] leading-relaxed text-muted-foreground">
                   {f.rationale}
                 </div>
               ) : null}
@@ -190,23 +332,16 @@ function FindingsTable({
           key: "state",
           header: "State",
           value: (f) => f.state,
-          render: (f) =>
-            f.state === "resolved" ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                <span style={{ color: "var(--boop-fg)", fontSize: "var(--boop-font-size-2xs)" }}>
-                  resolved
+          render: (f) => (
+            <div className="flex flex-col gap-1">
+              <FindingStateBadge state={f.state} />
+              {f.state === "resolved" && f.resolved_run_id ? (
+                <span className="text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+                  by {f.resolved_run_id.slice(-7)}
                 </span>
-                {f.resolved_run_id ? (
-                  <span style={{ color: "var(--boop-fg-faint)", fontSize: "var(--boop-font-size-2xs)" }}>
-                    by {f.resolved_run_id.slice(-7)}
-                  </span>
-                ) : null}
-              </div>
-            ) : f.state === "not-verifiable" ? (
-              <span style={{ color: "var(--boop-fg-faint)" }}>not verifiable</span>
-            ) : (
-              <span style={{ color: "var(--boop-accent-on-soft)" }}>open</span>
-            ),
+              ) : null}
+            </div>
+          ),
         },
         {
           key: "discussion",
@@ -217,19 +352,47 @@ function FindingsTable({
                 href={`${threadBase}#issuecomment-${f.posted_comment_id}`}
                 target="_blank"
                 rel="noreferrer"
-                style={{ color: "var(--boop-accent-on-soft)", fontSize: "var(--boop-font-size-2xs)" }}
+                className="text-[length:var(--boop-font-size-2xs)] font-medium text-primary hover:underline"
               >
                 GitHub thread
               </a>
             ) : (
-              <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+              <span className="text-muted-foreground">—</span>
             ),
         },
       ]}
       rows={findings}
       rowKey={(f) => f.fingerprint}
-      emptyLabel="No findings recorded on this PR."
+      emptyLabel="No findings in this state."
       csvFilename="findings-pr.csv"
     />
   );
+}
+
+function FindingStateBadge({ state }: { state: TenantPRFinding["state"] }) {
+  const config =
+    state === "resolved"
+      ? { icon: CheckIcon, label: "Resolved", className: "text-status-succeeded-fg" }
+      : state === "not-verifiable"
+        ? { icon: MinusIcon, label: "Not verifiable", className: "text-muted-foreground" }
+        : { icon: CircleDotIcon, label: "Open", className: "text-status-running-fg" };
+  const Icon = config.icon;
+  return (
+    <Badge
+      variant="outline"
+      className={cn("w-fit gap-1.5 rounded-sm border-border bg-transparent px-1.5 py-0 font-medium", config.className)}
+    >
+      <Icon aria-hidden />
+      {config.label}
+    </Badge>
+  );
+}
+
+function reasonLabel(reason?: string): string {
+  if (!reason) return "—";
+  if (reason.startsWith("pull_request.synchronize")) return "Push";
+  if (reason.startsWith("pull_request.opened")) return "Opened";
+  if (reason.startsWith("issue_comment")) return "Comment";
+  if (reason.includes("on-demand") || reason.includes("manual")) return "Manual";
+  return reason;
 }

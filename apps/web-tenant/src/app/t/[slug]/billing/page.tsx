@@ -1,7 +1,16 @@
 import { notFound } from "next/navigation";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtUSD } from "@/lib/client-api";
-import { PageContainer, SpendingBar, Surface, SurfaceHeaderTitle, budgetUsage } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  EmptyState,
+  PageContainer,
+  SpendingBar,
+  Surface,
+  SurfaceHeaderTitle,
+  budgetUsage,
+} from "@boop/ui";
 import type { TenantConfig, TenantKpi, TenantSummary } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
@@ -17,6 +26,17 @@ export const metadata = { title: "Billing" };
  * are an empty-state placeholder (Stripe
  * is a stub per BOOP-26).
  */
+
+function titleCase(value: string): string {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+
+// The API carries the scheduler's priority class ("boop-medium"), not a
+// tenant-facing plan name. Strip the internal prefix so the page reads
+// "Priority: Medium", not a Kubernetes string.
+function priorityLabel(value: string): string {
+  return titleCase(value.replace(/^boop-/, ""));
+}
 
 function Meter({ usage }: { usage: ReturnType<typeof budgetUsage> }) {
   const color =
@@ -66,8 +86,8 @@ export default async function TenantBillingPage(props: {
       <Surface
         header={
           <SurfaceHeaderTitle
-            title={`Plan: ${summary.plan}`}
-            subtitle="Limits and quotas for this tenant"
+            title={`Plan: ${titleCase(summary.plan)}`}
+            subtitle="Limits and quotas for this workspace"
           />
         }
       >
@@ -85,10 +105,10 @@ export default async function TenantBillingPage(props: {
                 fontSize: "var(--boop-font-size-2xs)",
               }}
             >
-              Priority class
+              Priority
             </div>
             <strong style={{ color: "var(--boop-fg)" }}>
-              {summary.plan_limits.priority_class}
+              {priorityLabel(summary.plan_limits.priority_class)}
             </strong>
           </div>
           <div>
@@ -119,15 +139,9 @@ export default async function TenantBillingPage(props: {
           </div>
         </div>
         {summary.paused ? (
-          <p
-            style={{
-              color: "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: "var(--boop-spacing-md) 0 0",
-            }}
-          >
-            This tenant is paused.
-          </p>
+          <Alert variant="destructive" className="mt-4">
+            <AlertDescription>This workspace is paused.</AlertDescription>
+          </Alert>
         ) : null}
       </Surface>
 
@@ -187,21 +201,14 @@ export default async function TenantBillingPage(props: {
         header={
           <SurfaceHeaderTitle
             title="Invoices"
-            subtitle="Stripe integration is stubbed"
+            subtitle="Your monthly review invoices"
           />
         }
       >
-        <p
-          style={{
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
-          No invoices yet — payment integration is on the platform
-          roadmap (the Stripe surface is stubbed until the billing
-          follow-up lands).
-        </p>
+        <EmptyState
+          title="No invoices yet."
+          description="Invoices appear here after your first paid month. Until then, your plan's usage is shown above."
+        />
       </Surface>
     </PageContainer>
   );

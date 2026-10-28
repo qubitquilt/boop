@@ -1,3 +1,12 @@
+import type { ComponentType, SVGProps } from "react";
+import {
+  CheckIcon,
+  CircleDotIcon,
+  CircleIcon,
+  MinusIcon,
+  XIcon,
+} from "lucide-react";
+
 import type { components } from "@boop/api-client";
 
 import { cn } from "../lib/utils";
@@ -13,51 +22,57 @@ export type PrStatusBadgeProps = {
   status: PrStatus;
 };
 
-// BOOP-35 278b: fixed colour + glyph pair per state. The marketing copy
-// in PrStatusBadge stays short — it sits inside a row, not a hero.
+type Icon = ComponentType<SVGProps<SVGSVGElement>>;
+
+// BOOP-35 278b: fixed colour + icon pair per state. The icon replaces
+// the Unicode glyph the badge used to carry: Atkinson Hyperlegible
+// Next has no `●`, `✓`, `✕`, or `—` glyph, so those rendered as tofu
+// boxes in every browser. A lucide icon is the shape the styleguide
+// promised and the shadcn icon library the package already ships.
 const states: Record<
   PrStatus,
-  { fg: string; bg: string; border: string; glyph: string; label: string }
+  { fg: string; bg: string; border: string; icon: Icon; label: string }
 > = {
   none: {
     fg: "text-muted-foreground",
     bg: "bg-transparent",
     border: "border-border",
-    glyph: "○",
+    icon: CircleIcon,
     label: "Not reviewed",
   },
   in_flight: {
     fg: "text-status-running-fg",
     bg: "bg-status-running-bg",
     border: "border-transparent",
-    glyph: "●",
+    icon: CircleDotIcon,
     label: "In flight",
   },
   reviewed: {
     fg: "text-status-succeeded-fg",
     bg: "bg-status-succeeded-bg",
     border: "border-transparent",
-    glyph: "✓",
+    icon: CheckIcon,
     label: "Reviewed",
   },
   skipped: {
     fg: "text-text-faint",
     bg: "bg-transparent",
     border: "border-border",
-    glyph: "—",
+    icon: MinusIcon,
     label: "Skipped",
   },
   failed: {
     fg: "text-status-failed-fg",
     bg: "bg-status-failed-bg",
     border: "border-transparent",
-    glyph: "✕",
+    icon: XIcon,
     label: "Failed",
   },
 };
 
 export function PrStatusBadge({ status }: PrStatusBadgeProps) {
   const s = states[status] ?? states.none;
+  const Icon = s.icon;
   return (
     <Badge
       variant="outline"
@@ -69,12 +84,10 @@ export function PrStatusBadge({ status }: PrStatusBadgeProps) {
         s.border,
       )}
     >
-      <span
+      <Icon
         aria-hidden
         className={cn(status === "in_flight" && "animate-[boop-pulse_1.2s_infinite]")}
-      >
-        {s.glyph}
-      </span>
+      />
       {s.label}
     </Badge>
   );

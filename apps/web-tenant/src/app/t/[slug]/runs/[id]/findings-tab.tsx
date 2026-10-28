@@ -1,6 +1,16 @@
 "use client"; // exists because DataTable is a client component (RSC cannot pass render/value/rowKey functions)
 
-import { Badge, DataTable, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import type { ComponentType, SVGProps } from "react";
+import {
+  Badge,
+  CheckIcon,
+  CircleIcon,
+  DataTable,
+  EmptyState,
+  Surface,
+  SurfaceHeaderTitle,
+  XIcon,
+} from "@boop/ui";
 import { cn } from "@boop/ui/lib/utils";
 import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 
@@ -16,27 +26,45 @@ import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 // actually "posted to the thread" / "rejected by the kill filter".
 type FindingState = "posted" | "rejected" | "not-posted";
 
+type Icon = ComponentType<SVGProps<SVGSVGElement>>;
+
 const FINDING_STATES: Record<
   FindingState,
-  { glyph: string; label: string; className: string; testid: string }
+  { icon: Icon; label: string; className: string; testid: string }
 > = {
-  posted: { glyph: "✓", label: "Posted", className: "text-status-succeeded-fg", testid: "finding-state-posted" },
-  rejected: { glyph: "✕", label: "Rejected", className: "text-status-failed-fg", testid: "finding-state-rejected" },
-  "not-posted": { glyph: "○", label: "Not posted", className: "text-muted-foreground", testid: "finding-state-not-posted" },
+  posted: {
+    icon: CheckIcon,
+    label: "Posted",
+    className: "text-status-succeeded-fg",
+    testid: "finding-state-posted",
+  },
+  rejected: {
+    icon: XIcon,
+    label: "Rejected",
+    className: "text-status-failed-fg",
+    testid: "finding-state-rejected",
+  },
+  "not-posted": {
+    icon: CircleIcon,
+    label: "Not posted",
+    className: "text-muted-foreground",
+    testid: "finding-state-not-posted",
+  },
 };
 
 function FindingStateBadge({ state }: { state: FindingState }) {
   const s = FINDING_STATES[state];
+  const Icon = s.icon;
   return (
     <Badge
       variant="outline"
       data-testid={s.testid}
       className={cn(
-        "gap-1.5 rounded-sm bg-transparent border-border px-1.5 py-0 font-medium",
+        "gap-1.5 rounded-sm border-border bg-transparent px-1.5 py-0 font-medium",
         s.className,
       )}
     >
-      <span aria-hidden>{s.glyph}</span>
+      <Icon aria-hidden />
       {s.label}
     </Badge>
   );
@@ -53,14 +81,14 @@ export function FindingsTab({
 }) {
   if (findings.length === 0) {
     return (
-      <p
-        style={{
-          color: "var(--boop-fg-faint)",
-          fontSize: "var(--boop-font-size-sm)",
-        }}
+      <Surface
+        header={<SurfaceHeaderTitle title="Findings" subtitle="This run recorded no findings" />}
       >
-        This run recorded no findings.
-      </p>
+        <EmptyState
+          title="No findings in this run."
+          description="A clean review is a result. The summary tab records what the run inspected."
+        />
+      </Surface>
     );
   }
   const threadBase = `https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`;
@@ -98,7 +126,7 @@ export function FindingsTab({
                   {f.line != null ? `:${f.line}` : ""}
                 </code>
               ) : (
-                <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+                <span className="text-muted-foreground">—</span>
               ),
           },
           {
@@ -106,23 +134,9 @@ export function FindingsTab({
             header: "Finding",
             render: (f) => (
               <div>
-                <strong
-                  style={{
-                    color: "var(--boop-fg)",
-                    fontWeight: 540,
-                  }}
-                >
-                  {f.headline}
-                </strong>
+                <strong className="font-[540] text-foreground">{f.headline}</strong>
                 {f.rationale ? (
-                  <div
-                    style={{
-                      color: "var(--boop-fg-muted)",
-                      fontSize: "var(--boop-font-size-2xs)",
-                      marginTop: 2,
-                      lineHeight: 1.5,
-                    }}
-                  >
+                  <div className="mt-0.5 text-[length:var(--boop-font-size-2xs)] leading-relaxed text-muted-foreground">
                     {f.rationale}
                   </div>
                 ) : null}
@@ -134,14 +148,14 @@ export function FindingsTab({
             header: "State",
             render: (f) =>
               f.posted ? (
-                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <FindingStateBadge state="posted" />
                   {f.posted_comment_id ? (
                     <a
                       href={`${f.thread_base}#issuecomment-${f.posted_comment_id}`}
                       target="_blank"
                       rel="noreferrer"
-                      style={{ color: "var(--boop-accent-on-soft)", fontSize: "var(--boop-font-size-2xs)" }}
+                      className="text-[length:var(--boop-font-size-2xs)] font-medium text-primary hover:underline"
                     >
                       view on GitHub
                     </a>
@@ -150,7 +164,7 @@ export function FindingsTab({
                       href={f.thread_base}
                       target="_blank"
                       rel="noreferrer"
-                      style={{ color: "var(--boop-accent-on-soft)", fontSize: "var(--boop-font-size-2xs)" }}
+                      className="text-[length:var(--boop-font-size-2xs)] font-medium text-primary hover:underline"
                     >
                       PR thread
                     </a>
@@ -160,13 +174,7 @@ export function FindingsTab({
                 <div>
                   <FindingStateBadge state={f.rejected_reason ? "rejected" : "not-posted"} />
                   {f.rejected_reason ? (
-                    <div
-                      style={{
-                        color: "var(--boop-fg-faint)",
-                        fontSize: "var(--boop-font-size-2xs)",
-                        marginTop: 2,
-                      }}
-                    >
+                    <div className="mt-0.5 text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
                       {f.rejected_reason}
                     </div>
                   ) : null}

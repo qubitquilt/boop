@@ -30,8 +30,8 @@ disabled-menu teasing).
 │ ▣ acme   │  Home · acme                    actions…    │
 │          ├─────────────────────────────────────────────┤
 │ ⌂ Home   │                                             │
-│ 〰 Runs   │              page content                   │
-│ ⑂ PRs    │                                             │
+│ ⑂ PRs    │              page content                   │
+│ 〰 Runs   │                                             │
 │ 〽 Reports│                                             │
 │ ⌸ Billing│                                             │
 │          │                                             │
@@ -56,7 +56,7 @@ disabled-menu teasing).
 
 - **Sidebar (234px, `AppShell`):** the workspace switcher at the top
   (the `boop-mark.png` on its fawn disc, tenant name, subtitle,
-  chevron), then the primary nav — Home, Runs, PRs, Reports, Billing —
+  chevron), then the primary nav — Home, PRs, Runs, Reports, Billing —
   then a `WORKSPACE` section — Persona, Models, Skills, Budget, Runner,
   Setup, Secrets, Repos, Members, Audit. `<RoleGate>` hides the
   admin-only items from members entirely (no disabled-menu teasing).
@@ -99,11 +99,12 @@ root layout is chrome-free precisely so this card can stand alone.
 
 The 30-second answer to "is Boop working, and what happened lately."
 
-- **Four `<KpiCard>`s:** Reviews today (vs yesterday), Success rate
-  (7d), Cost this month (vs plan), Active members.
-- **Recent runs:** last 10 runs as a table — status badge, repo#PR in
-  `code`, title truncated at 60ch, author avatar, duration, cost,
-  relative time. Row click → run detail.
+- **Three `<KpiCard>`s:** Reviews today, Cost this month (vs budget),
+  Active members. Success rate is not in the KPI response yet.
+- **Recent reviews:** the last 10 runs. Desktop is a semantic
+  `<Table>` (PR title + `owner/repo#N`, status, cost, duration,
+  started); below 900px it is a card list. The PR title is joined from
+  the PRs feed, best-effort. Row click → run detail.
 - **Onboarding checklist** card pinned on top until dismissed or
   complete (see [signup §step 6](./signup.md#step-6--landing-on-tslughome)).
 - **Empty state (no runs yet):** 🐾 "No reviews yet. Open a PR in an
@@ -112,36 +113,38 @@ GitHub` button.
 
 ## `/t/<slug>/runs`
 
-The full history. Cursor-paginated table (50/page) over the home
-table's columns, plus:
+The full history, and the operator counterpart to the PR queue.
+Cursor-paginated (25/page) over the same data the home table shows:
 
-- **Filter bar:** repo select, status select, `Mine` toggle (joins
-  `prs`), `Triggered by me` toggle, `<TimeRangePicker>`.
-  Filters compose; the URL carries them (`?repo=api&status=failed`)
-  so a filter view is shareable.
-- **Row:** the PR title as the heading, `owner/repo#PR` beneath it
-  as the sub-heading, status, author, model, findings count broken
-  down `1🔴 2🟡 3🟢` (dots + counts), cost, duration, started.
-- **Empty (filter) state:** "No failed runs in this window. Good
-  stretch." + `Clear filters`.
+- **Toolbar (inside the card, not a second card):** repo `Input`,
+  status `Select` (labels Pending / Running / Completed / Failed),
+  `My PRs` and `Triggered by me` `Checkbox`es, and `Clear filters`.
+- **Row:** the PR title as the heading, `owner/repo#PR` beneath it as
+  the sub-heading, status, model, cost, duration, started. Desktop
+  uses a semantic `Table`; below 900px each run is a card with the
+  title first.
+- **Empty (filter) state:** `EmptyState` — "No runs match these
+  filters." — with `Clear filters`.
 
 ## `/t/<slug>/runs/<id>` — run detail
 
-The deepest screen. Header + six tabs (BOOP-38).
+The deepest screen, and the operator drill-down. Header + seven
+tabs (BOOP-38, BOOP-375).
 
-**Header bar:** repo#PR + title (link to GitHub), branch, author,
-`<RunStatusBadge>`, review number (`re-review #2`), model, cost in
-`code`, started→ended, and a `Rerun` ghost button (confirm modal;
-rate-limited reply explains the daily cap when hit).
+**Header bar:** repo#PR + title (link to the PR hub and GitHub),
+`<RunStatusBadge>`, model, cost in `code`, started→ended, and the
+commit / review number / trigger line. The PR link is the way back to
+the entity; the run is not a destination of its own.
 
-| Tab           | Content                                                                                                                                                                                                                     |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Summary**   | `<ReviewSummary>` rendering Boop's posted summary, + a `View on GitHub` link. Below: the `<Timeline>` of the run's stages with per-stage durations.                                                                         |
-| **Findings**  | Table of every finding: tier (`<FindingRow>`), lens, `path:line` (link to the inline comment on GitHub), rationale, status badge (`posted` / `rejected` / `filtered`). Rejected rows show the kill-filter reason on expand. |
-| **Telemetry** | Per-stage table: stage, model, prompt/completion tokens, cost, cache-hit %. STE polish panel: iterations + final drift count.                                                                                               |
-| **Artifacts** | Table: kind, size, sha256 (mono, truncated), `Download` — mints a 5-minute presigned URL on click.                                                                                                                          |
-| **Feedback**  | Existing feedback list (rating, category, comment, finding chips, author, time) + `<FeedbackForm>`. Submit appends without reload.                                                                                          |
-| **History**   | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs.                                                                                                                                        |
+| Tab           | Content                                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Summary**   | The structured summary artifact (verdict, classification, narrative, findings by severity, coverage gaps, failed experts), with a `View on GitHub` link. Pre-artifact runs fall back to the derived findings. |
+| **Stages**    | The stage timeline with per-stage durations and artifacts.                                                                                                                                                    |
+| **Findings**  | Table of every finding: lens, severity, `path:line` (link to the inline comment on GitHub), rationale, posting state (`posted` / `rejected` / `not posted`). Rejected rows show the kill-filter reason.       |
+| **Telemetry** | Per-stage table: stage, model, prompt/completion tokens, cost, cache-hit %. STE polish panel: iterations + final drift count.                                                                                 |
+| **Artifacts** | Table: kind, size, sha256 (mono, truncated), `Download` — mints a 5-minute presigned URL on click.                                                                                                            |
+| **Feedback**  | Existing feedback list (rating, category, comment, finding chips, author, time) + `<FeedbackForm>`. Submit appends without reload.                                                                            |
+| **History**   | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs.                                                                                                                          |
 
 - **Failed run:** the summary tab leads with the error tail in a
   sunken well (`--boop-bg` inside a bordered `--boop-surface`) +
@@ -150,45 +153,78 @@ rate-limited reply explains the daily cap when hit).
   need finished data show skeletons. Poll every 5s; stop on terminal
   state.
 
-## `/t/<slug>/prs`
+## `/t/<slug>/prs` — the review queue
 
-Tracked PRs across the tenant's repos: the PR title as the row's
-heading, `owner/repo#number` beneath it as the sub-heading, status
-badge (`open`, `merged`, `closed`), author, last Boop review
-(status + age), and a **`Review now`** button per open row
-(BOOP-42). Clicking → inline spinner on the button → toast "Boop is
-on the case 🐾" → the row's last-review cell updates to `running`.
+One card. The toolbar carries the repo `Input`, the status `Select`,
+the `My PRs` and `Triggered by me` `Checkbox`es, and `Clear filters`.
+The card header carries the count ("N total"). Cursor pagination; the
+footer is a quiet "End of list" when there is no next page.
 
-- Dedup reply ("Already sniffed `a1b2c3d`") renders as a neutral
-  toast, not an error.
-- Filters: repo, author, status.
+- **Desktop (≥900px):** a semantic `Table` — PR (title +
+  `owner/repo#N` + GitHub state chip), Author, Review
+  (`<PrStatusBadge>`), Last seen, Triggered by, Action.
+- **Mobile (<900px):** a card per PR with the title first, then the
+  status and GitHub state, the repo key, the author / last-seen line,
+  and `Review now`. No horizontal scroll; the first column cannot
+  collapse.
+- **`Review now`** is disabled for a non-open PR with a reason;
+  non-open rows still render. The action shows "Queuing…" while in
+  flight and a success `Alert` with a `View run` link.
+- **Empty state:** `EmptyState` — "No PRs match these filters." with
+  `Clear filters`, or "No PRs tracked yet." with the install hint.
+
+## `/t/<slug>/prs/<owner>/<repo>/<number>` — PR detail
+
+The review hub. One fetch (BOOP-122) answers the page.
+
+- **Header:** PR title (link to GitHub), `<PrStatusBadge>`, GitHub
+  state chip, `cached facts` badge when the row is stale, the
+  `owner/repo#N` key, author, diff stats, files / commits / review
+  comments, merge state, head SHA, labels, reviewers. Actions:
+  `Review now` and `Open on GitHub`. On mobile the actions sit below
+  the title, never beside it.
+- **Stats strip:** runs, completed, total cost, total tokens, review
+  time. Two columns on a phone, five on desktop.
+- **Latest review:** the newest run — status, review `#N`, commit,
+  cost, duration, and how many findings it raised and resolved.
+  `Open review` opens that run's summary tab. The verdict and the
+  narrative live in the run summary.
+- **Findings:** the PR-scoped ledger, `All` / `Open` / `Resolved`
+  `ToggleGroup`, lens/severity tag filters, location, finding,
+  lifecycle badge, and the GitHub thread. A resolved row names the
+  run that closed it. Capped at the 200 newest rows; the subtitle
+  says so when truncated.
+- **Reviews:** every review of the PR, newest first (started, review
+  `#N`, status, trigger, cost, duration, commit); row click → run
+  detail. This is the review timeline, below the findings it explains.
 
 ## `/t/<slug>/reports`
 
-`<TimeRangePicker>` on top drives four chart cards: **By model**, **By
-lens**, **By user**, **By repo**. Each card: bar or donut + a compact
-`<CostTable>` under it + `Export CSV` (ghost). Charts use the
-styleguide semantic palette only — no chart-rainbow.
+A `ToggleGroup` picks the dimension — **By model**, **By skill**, **By
+user**, **By repo** — and `<TimeRangePicker>` sets the window. Each
+dimension card: a bar series, a time series once the range has more
+than one bucket, and `Export CSV` (ghost). Charts use the styleguide
+semantic palette only — no chart-rainbow. The empty state names the
+range; a one-bucket range shows the bars, not an empty line plot.
 
 ## `/t/<slug>/billing`
 
-- **Plan card:** tier name, price, priority, daily cap, storage; for
-  the tenant admin a `Manage payment` link (Stripe portal stub →
-  "available soon" modal until BOOP-26).
-- **Usage MTD:** progress bar of reviews this month vs the planned
-  volume; today's count vs the daily cap as a second, thinner bar.
-  Bar turns `followup` at 80%, never red — the cap is a ceiling, not
-  a failure.
-- **Invoices:** table (period, reviews, amount, status, PDF link).
-  Empty state: "No invoices yet. Billing starts with your first paid
-  month."
+- **Plan card:** the plan name in title case, `Priority` (the internal
+  `boop-medium` class is stripped for display), storage quota, and the
+  monthly review limit.
+- **Usage MTD:** the spend bar against the budget; today's review count
+  beneath it. The bar turns `followup` at 80%, never red — the cap is a
+  ceiling, not a failure.
+- **Invoices:** `EmptyState` — "No invoices yet." — with the next step.
+  Invoices appear after the first paid month.
 
 ## `/t/<slug>/audit`
 
-Tenant-scoped audit log: time, actor (avatar + login), action chip
-(`config.persona.update`, `member.invite`, …), target, result badge.
-Filters: actor, action, time range. Row click → modal with the full
-event JSON (mono, collapsible). `Export CSV` top-right.
+Tenant-scoped audit log as a `DataTable`: when, action (`code`),
+actor, target. Filters: actor (contains), action (exact), target, and
+the time range. Row click opens the shadcn `Dialog` with the full event
+JSON. `Export CSV` is the table's toolbar action; the footer is a quiet
+"End of log".
 
 ## `/t/<slug>/settings/*`
 
@@ -201,11 +237,12 @@ nav. Most pages are a `<ConfigForm>` with the sticky save bar.
 
 ### Persona
 
-Form: name, voice, signature, vocabulary (tag input), sample lines.
-Right-hand live preview (40%): "Here is what a good catch sounds like
-with this persona" — a rendered sample comment using the form's
-current values. Save → confirmation toast "Persona saved. The next
-run uses it."
+The persona picker (tier-filtered; each option carries its description)
+plus the structured addendum: vocabulary pairs (From / To), forbidden
+terms as removable chips, three tone sliders (humor, formality,
+verbosity), naming conventions, and a 2kB notes editor with its live
+count. Save PATCHes `config/persona`; the confirmation says the next
+runner Job picks it up.
 
 ### Models
 

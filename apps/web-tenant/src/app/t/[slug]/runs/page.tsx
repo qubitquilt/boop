@@ -2,16 +2,45 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import { useRouter } from "next/navigation";
-import { Bleed, Button, Input, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
-import type {
-  RunStatus,
-  TenantRun,
-  TenantRunsResponse,
-} from "@boop/api-client/tenant";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Bleed,
+  Button,
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Checkbox,
+  EmptyState,
+  Input,
+  Label,
+  PageContainer,
+  RunStatusBadge,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@boop/ui";
+import type { RunStatus, TenantRunsResponse } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 import { rowActivationProps } from "@boop/ui/lib/row-activation";
 import {
   BoopApiError,
+  fmtDateTime,
   fmtDuration,
   fmtUSD,
   runDurationMs,
@@ -19,48 +48,18 @@ import {
 } from "@/lib/client-api";
 
 /**
- * BOOP-37 / D6: the cursor-paginated runs list. Filters
- * mirror the spec's query params (repo text, status select,
- * "mine" + "triggered by me" toggles); pagination is the
- * load-more pattern over next_cursor.
- *
- * BOOP-130: the PR column carries the PR's title with
- * owner/repo#N beneath it (titles joined from the PRs feed,
- * best-effort — an unseen PR falls back to the bare key), the
- * dead Duration column renders from runDurationMs instead of
- * the deliberately-unstamped duration_ms, and every row is
- * clickable into the run detail page.
+ * The runs feed is the operator view: what the system did, what it
+ * cost, and which model ran. The PR feed answers "what needs me"; this
+ * page answers "what happened". Both use the same toolbar, semantic
+ * table, and mobile card patterns so the console has one idiom.
  */
 
-// BOOP-128: the grid declares its columns once; the header row
-// and every row template share the same constant. Six columns
-// since BOOP-130 folded the Title column into the PR's.
-const RUNS_GRID: string = "1.7fr 100px 1fr 90px 90px 1.1fr";
-const STATUSES: (RunStatus | "")[] = [
-  "",
-  "pending",
-  "running",
-  "succeeded",
-  "failed",
+const STATUS_OPTIONS: { value: RunStatus; label: string }[] = [
+  { value: "pending", label: "Pending" },
+  { value: "running", label: "Running" },
+  { value: "succeeded", label: "Completed" },
+  { value: "failed", label: "Failed" },
 ];
-
-const labelStyle: React.CSSProperties = {
-  display: "inline-flex",
-  gap: 6,
-  alignItems: "center",
-  fontSize: "var(--boop-font-size-sm)",
-  color: "var(--boop-fg-soft)",
-};
-
-const selectStyle: React.CSSProperties = {
-  background: "var(--boop-surface-3)",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm)",
-  color: "var(--boop-fg)",
-  padding: "5px 9px",
-  fontSize: "var(--boop-font-size-sm)",
-  fontFamily: "inherit",
-};
 
 export default function TenantRunsPage(props: {
   params: Promise<{ slug: string }>;
@@ -72,7 +71,7 @@ export default function TenantRunsPage(props: {
   const [mine, setMine] = useState(false);
   const [triggeredByMe, setTriggeredByMe] = useState(false);
 
-  const [runs, setRuns] = useState<TenantRun[]>([]);
+  const [runs, setRuns] = useState<TenantRunsResponse["runs"]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,8 +88,6 @@ export default function TenantRunsPage(props: {
         if (!alive) return;
         const map: Record<string, string> = {};
         for (const pr of body.prs) {
-          // A PR the webhook never titled still gets its row; the
-          // empty title falls back to the bare key at render.
           if (pr.title) {
             map[`${pr.owner}/${pr.repo}#${pr.pr_number}`] = pr.title;
           }
@@ -103,6 +100,8 @@ export default function TenantRunsPage(props: {
     };
   }, [slug]);
   const router = useRouter();
+
+  const hasFilters = Boolean(repo || status || mine || triggeredByMe);
 
   const load = useCallback(
     async (nextCursor: string | null, append: boolean) => {
@@ -138,74 +137,23 @@ export default function TenantRunsPage(props: {
     return () => clearTimeout(t);
   }, [load]);
 
+  function clearFilters() {
+    setRepo("");
+    setStatus("");
+    setMine(false);
+    setTriggeredByMe(false);
+  }
+
+  function openRun(id: string) {
+    router.push(`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(id)}`);
+  }
+
   return (
     <PageContainer gap="gap-4">
-      <Surface
-        header={
-          <SurfaceHeaderTitle
-            title="Filters"
-            subtitle="Filter runs by repo, status, mine, or triggered-by-me"
-          />
-        }
-      >
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-md)",
-            flexWrap: "wrap",
-            alignItems: "center",
-          }}
-        >
-          <Input
-            placeholder="repo"
-            value={repo}
-            onChange={(e) => setRepo(e.target.value)}
-            aria-label="Filter by repo"
-            style={{ width: 220 }}
-          />
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value as RunStatus | "")}
-            aria-label="Filter by status"
-            style={selectStyle}
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s === "" ? "all statuses" : s}
-              </option>
-            ))}
-          </select>
-          <label style={labelStyle}>
-            <input
-              type="checkbox"
-              checked={mine}
-              onChange={(e) => setMine(e.target.checked)}
-              style={{ accentColor: "var(--boop-accent)" }}
-            />{" "}
-            my PRs
-          </label>
-          <label style={labelStyle}>
-            <input
-              type="checkbox"
-              checked={triggeredByMe}
-              onChange={(e) => setTriggeredByMe(e.target.checked)}
-              style={{ accentColor: "var(--boop-accent)" }}
-            />{" "}
-            triggered by me
-          </label>
-        </div>
-      </Surface>
-
       {error ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          Failed to load runs: {error}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>Failed to load runs: {error}</AlertDescription>
+        </Alert>
       ) : null}
 
       <Surface
@@ -213,148 +161,202 @@ export default function TenantRunsPage(props: {
           <SurfaceHeaderTitle
             title="Runs"
             subtitle={
-              loading
+              loading && runs.length === 0
                 ? "Loading…"
                 : `${runs.length} ${cursor ? "+ more" : "total"}`
             }
           />
         }
+        actions={
+          hasFilters ? (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          ) : undefined
+        }
       >
-        {/* One scroll container around the header row AND the body
-            rows: they share a fixed grid template, so they have to
-            scroll as one unit or the columns drift apart. */}
-        <Bleed>
-        <div data-boop-scroll-x style={{ minWidth: 0 }}>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: RUNS_GRID,
-            gap: "var(--boop-spacing-md)",
-            padding: "10px var(--boop-surface-inset)",
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-2xs)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            borderBottom: "1px solid var(--boop-border)",
-          }}
-        >
-          <span>PR</span>
-          <span>Status</span>
-          <span>Model</span>
-          <span>Cost</span>
-          <span>Duration</span>
-          <span>Started</span>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column" }}>
-          {runs.map((run) => {
-            const key = `${run.owner}/${run.repo}#${run.pr_number}`;
-            const title = prTitles[key];
-            const ms = runDurationMs(run);
-            return (
-            <div
-              key={run.id}
-              onClick={() =>
-                router.push(
-                  `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`,
-                )
-              }
-              // The whole row is the click target, so the row joins
-              // the tab order and Enter activates it — without this
-              // the runs list is mouse-only. The shared activation
-              // helper owns the guard that keeps Enter on a child link
-              // from running the row action instead; this row is a
-              // link, so Space stays inert.
-              tabIndex={0}
-              role="link"
-              {...rowActivationProps(
-                () =>
-                  router.push(
-                    `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`,
-                  ),
-                { space: false },
-              )}
-              style={{
-                display: "grid",
-                gridTemplateColumns: RUNS_GRID,
-                alignItems: "center",
-                gap: "var(--boop-spacing-md)",
-                padding: "10px var(--boop-surface-inset)",
-                borderBottom: "1px solid var(--boop-border-soft)",
-                fontSize: "var(--boop-font-size-sm)",
-                color: "var(--boop-fg-soft)",
-                cursor: "pointer",
-              }}
+        <div className="flex flex-wrap items-center gap-2 pb-4">
+          <Input
+            placeholder="Filter by repo"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            aria-label="Filter by repo"
+            className="w-full sm:w-[220px]"
+          />
+          <Select
+            value={status || "all"}
+            onValueChange={(v) => setStatus(v === "all" ? "" : (v as RunStatus))}
+          >
+            <SelectTrigger
+              aria-label="Filter by status"
+              className="w-full sm:w-[180px]"
             >
-              <span style={{ minWidth: 0 }}>
-                {/* BOOP-129: the title links to the PR detail view;
-                    owner/repo#N rides beneath as the subtitle. */}
-                <span
-                  style={{
-                    display: "block",
-                    color: "var(--boop-fg)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {title || key}
-                </span>
-                <span
-                  style={{
-                    display: "block",
-                    color: "var(--boop-fg-faint)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                  }}
-                >
-                  {key}
-                </span>
-              </span>
-              <span>
-                <RunStatusBadge status={run.status} />
-              </span>
-              <span
-                style={{
-                  fontFamily:
-                    "var(--boop-font-mono, ui-monospace, monospace)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  color: "var(--boop-fg-soft)",
-                }}
-              >
-                {run.model || "—"}
-              </span>
-              <span>{fmtUSD(run.cost_usd)}</span>
-              <span>
-                {ms != null ? (
-                  fmtDuration(ms)
-                ) : (
-                  <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
-                )}
-              </span>
-              <span>{new Date(run.started_at).toLocaleString()}</span>
-            </div>
-            );
-          })}
-          {runs.length === 0 && !loading ? (
-            <div
-              style={{
-                padding: "var(--boop-spacing-xl)",
-                color: "var(--boop-fg-faint)",
-                fontSize: "var(--boop-font-size-sm)",
-                textAlign: "center",
-              }}
-            >
-              No runs match the filters.
-            </div>
-          ) : null}
+              <SelectValue placeholder="All statuses" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">All statuses</SelectItem>
+                {STATUS_OPTIONS.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="run-filter-mine"
+              checked={mine}
+              onCheckedChange={(v) => setMine(v === true)}
+            />
+            <Label htmlFor="run-filter-mine" className="text-sm font-normal">
+              My PRs
+            </Label>
+          </div>
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="run-filter-triggered"
+              checked={triggeredByMe}
+              onCheckedChange={(v) => setTriggeredByMe(v === true)}
+            />
+            <Label htmlFor="run-filter-triggered" className="text-sm font-normal">
+              Triggered by me
+            </Label>
           </div>
         </div>
-        </Bleed>
+
+        {loading && runs.length === 0 ? (
+          <div className="flex flex-col gap-2" aria-busy>
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-14 w-full" />
+            ))}
+          </div>
+        ) : runs.length === 0 ? (
+          <EmptyState
+            title={hasFilters ? "No runs match these filters." : "No reviews yet."}
+            description={
+              hasFilters
+                ? "Clear the filters to see every run."
+                : "Open a PR in an installed repo, or trigger a review from the PRs feed."
+            }
+            action={
+              hasFilters ? (
+                <Button variant="ghost" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            <div className="flex flex-col gap-2 min-[900px]:hidden">
+              {runs.map((run) => {
+                const key = `${run.owner}/${run.repo}#${run.pr_number}`;
+                const title = prTitles[key] || key;
+                const ms = runDurationMs(run);
+                return (
+                  <Card
+                    key={run.id}
+                    className="cursor-pointer"
+                    role="link"
+                    onClick={() => openRun(run.id)}
+                    tabIndex={0}
+                    {...rowActivationProps(() => openRun(run.id), { space: false })}
+                  >
+                    <CardHeader>
+                      <CardTitle className="text-sm leading-snug">{title}</CardTitle>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <RunStatusBadge status={run.status} />
+                        <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+                          {key}
+                        </span>
+                      </div>
+                    </CardHeader>
+                    <CardContent className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                      <span>{fmtUSD(run.cost_usd)}</span>
+                      <span>{ms != null ? fmtDuration(ms) : "—"}</span>
+                      <span>{fmtDateTime(run.started_at)}</span>
+                    </CardContent>
+                    <CardFooter>
+                      <Badge variant="outline" className="font-mono">
+                        {run.model || "no model"}
+                      </Badge>
+                    </CardFooter>
+                  </Card>
+                );
+              })}
+            </div>
+
+            <div className="hidden min-[900px]:block">
+              <Bleed>
+                <Table className="min-w-[760px]">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>PR</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Model</TableHead>
+                      <TableHead className="text-right">Cost</TableHead>
+                      <TableHead className="text-right">Duration</TableHead>
+                      <TableHead>Started</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {runs.map((run) => {
+                      const key = `${run.owner}/${run.repo}#${run.pr_number}`;
+                      const title = prTitles[key] || key;
+                      const ms = runDurationMs(run);
+                      return (
+                        <TableRow
+                          key={run.id}
+                          className="cursor-pointer"
+                          role="link"
+                          tabIndex={0}
+                          onClick={() => openRun(run.id)}
+                          {...rowActivationProps(() => openRun(run.id), { space: false })}
+                        >
+                          <TableCell className="min-w-[260px]">
+                            <span className="block max-w-[420px] truncate font-medium text-foreground">
+                              {title}
+                            </span>
+                            <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+                              {key}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <RunStatusBadge status={run.status} />
+                          </TableCell>
+                          <TableCell className="font-mono text-[length:var(--boop-font-size-2xs)]">
+                            {run.model || "—"}
+                          </TableCell>
+                          <TableCell className="text-right font-mono">
+                            {fmtUSD(run.cost_usd)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono">
+                            {ms != null ? fmtDuration(ms) : "—"}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            {fmtDateTime(run.started_at)}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </Bleed>
+            </div>
+          </>
+        )}
       </Surface>
 
-      <div style={{ display: "flex", justifyContent: "flex-end" }}>
-        <Button disabled={!cursor || loading} onClick={() => void load(cursor, true)}>
-          {loading ? "Loading…" : cursor ? "Load more" : "End of list"}
-        </Button>
+      <div className="flex justify-end">
+        {cursor ? (
+          <Button disabled={loading} onClick={() => void load(cursor, true)}>
+            {loading ? "Loading…" : "Load more"}
+          </Button>
+        ) : runs.length > 0 ? (
+          <p className="text-sm text-muted-foreground">End of list</p>
+        ) : null}
       </div>
     </PageContainer>
   );
