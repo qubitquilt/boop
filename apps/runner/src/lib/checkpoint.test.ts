@@ -325,3 +325,19 @@ test("attachFindingCommentIds leaves findings without a landed inline untouched 
   const none = attachFindingCommentIds([finding({ id: "B-1" })], new Map());
   assert.equal(none[0]?.postedCommentId, undefined);
 });
+
+test("attachFindingCommentIds ignores a commentIds entry naming no finding (BOOP-437)", () => {
+  // The map can name ids the findings batch does not carry — a
+  // failed finding that was dropped before the batch shipped, or a
+  // raw tag that normalized to nothing. The stray entry must be
+  // ignored, not invented onto a finding or crash the join.
+  const out = attachFindingCommentIds(
+    [finding({ id: "B-1" })],
+    new Map([["B1", 777], ["Z9", 999]]),
+  );
+  assert.deepEqual(
+    out,
+    [{ ...finding({ id: "B-1" }), postedCommentId: 777 }],
+    "the matched finding is stamped; the stray entry is dropped",
+  );
+});

@@ -11,6 +11,7 @@ package webhook
 // logs said why.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -82,10 +83,19 @@ func newThreadStub(t *testing.T, graphql func(body string, w http.ResponseWriter
 
 func newThreadMapHandler(t *testing.T, st *store.Store, client *boopgithub.Client) *Handler {
 	t.Helper()
+	return newThreadMapHandlerWithLog(t, st, client, io.Discard)
+}
+
+// newThreadMapHandlerWithLog lets a test capture the handler's log
+// output; the production handler logs to io.Discard under this
+// builder, so a WARN the resolve path owes the operator can go
+// silently unregressed otherwise.
+func newThreadMapHandlerWithLog(t *testing.T, st *store.Store, client *boopgithub.Client, logs io.Writer) *Handler {
+	t.Helper()
 	return &Handler{
 		cfg:      Config{TargetNamespace: "dev-tools"},
 		store:    st,
-		logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		logger:   slog.New(slog.NewJSONHandler(logs, nil)),
 		ghClient: stubGhClient{c: client},
 	}
 }
@@ -344,8 +354,12 @@ func TestBOOP437_ResolveSpendsCachedNodeID(t *testing.T) {
 	// does: the mapping caches the node id, and this run's transition
 	// marks the row resolved. UpsertPRFinding deliberately does not
 	// write either — a direct struct seed would leave the row looking
-	// unmapped and never exercise the mutation.
-	if err := st.SetPRFindingThreadNode(ctx, "acme", "a", "b", 7, fp, "THR_open", 111); err != nil {
+	// unmapped and never exercise the mutation. The comment id is the
+	// sibling map test's cidOpen: threadListJSON's open thread lists
+	// databaseId 111, so this fixture and the mapping half join on the
+	// same value.
+	cidOpen := int64(111)
+	if err := st.SetPRFindingThreadNode(ctx, "acme", "a", "b", 7, fp, "THR_open", cidOpen); err != nil {
 		t.Fatalf("seed thread node: %v", err)
 	}
 	if err := st.MarkPRFindingResolved(ctx, "acme", "a", "b", 7, fp, runID); err != nil {
@@ -394,7 +408,8 @@ func TestBOOP437_ResolveSpendsCachedNodeID(t *testing.T) {
 func TestBOOP437_ResolveWithoutNodeIDSkipsGitHub(t *testing.T) {
 	// The WARN the production logs showed 15 times in 22 minutes: a
 	// fixed verdict with no cached node id stays resolved internally
-	// and never touches GitHub. The pin: no GraphQL call at all.
+	// and never touches GitHub. The pins: no GraphQL call at all, and
+	// the WARN fires — a silent skip is exactly how this defect hid.
 	ctx := context.Background()
 	st := openTestStore(t)
 	runID := "boop-a-b-7-ddddddd"
@@ -423,13 +438,17 @@ func TestBOOP437_ResolveWithoutNodeIDSkipsGitHub(t *testing.T) {
 	client, calls := newThreadStub(t, func(body string, w http.ResponseWriter) {
 		t.Errorf("resolve attempted without a cached node id: %s", body)
 	})
-	h := newThreadMapHandler(t, st, client)
+	var logs bytes.Buffer
+	h := newThreadMapHandlerWithLog(t, st, client, &logs)
 	h.maybeResolveThreads(ctx, runID, []store.PriorFindingTransition{{
 		FindingID: "B1", Fingerprint: fp, Status: store.PriorStatusFixed,
 	}})
 
 	if n := len(calls()); n != 0 {
 		t.Errorf("graphql calls = %d, want 0", n)
+	}
+	if !strings.Contains(logs.String(), "review thread resolve: no cached node id") {
+		t.Errorf("WARN not logged for the unmapped row; the skip would be silent again. log:\n%s", logs.String())
 	}
 	row, err := st.GetPRFinding(ctx, "acme", "a", "b", 7, fp)
 	if err != nil {

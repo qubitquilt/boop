@@ -190,7 +190,7 @@ dispatch snapshot, not the state marker — see
     `<!-- boop-review-id: <uuid> -->`) for this run and updates it
     instead of posting a duplicate.
   - Inlines: every posted inline embeds
-    `<!-- boop-inline: path:line:hash -->`; `listExistingInlineKeys`
+    `<!-- boop-inline: path:line:hash -->`; `listExistingInlineComments`
     intersects the candidate set against that and skips duplicates.
   - QUB-92 shipped the gate; the marker constants live in
     `github/markers.ts`.
@@ -301,7 +301,7 @@ RESOLVED. The summary comment's head-SHA marker lives in
 is now a shim over `github/{auth,comments,markers}.ts`), and the
 inline gate has its equivalent marker:
 `<!-- boop-inline: path:line:hash -->` per posted inline
-(`github/markers.ts`), deduped via `listExistingInlineKeys`. The
+(`github/markers.ts`), deduped via `listExistingInlineComments`. The
 body-hash variant of the key distinguishes two findings at the same
 line (e.g. security + style).
 

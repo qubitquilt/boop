@@ -1017,7 +1017,10 @@ test("postInlineComments returns narrator id → comment id for fresh and skippe
     octokit,
     [
       { path: "a.ts", line: 1, body: "x", narratorId: "B1" },
-      { path: "b.ts", line: 2, body: "y", narratorId: "F2" },
+      // The skipped side carries a raw tag on purpose: a dedup-skipped
+      // comment contributes the EXISTING comment's id, and that must
+      // normalize to the canonical key just like a fresh post does.
+      { path: "b.ts", line: 2, body: "y", narratorId: "f-2" },
       { path: "c.ts", line: 3, body: "z", narratorId: "O3" },
       { path: "d.ts", line: 0, body: "unanchorable", narratorId: "I4" },
     ],
@@ -1025,7 +1028,8 @@ test("postInlineComments returns narrator id → comment id for fresh and skippe
     recordingLogger(),
   );
   assert.equal(result.commentIds.get("B1"), 777, "fresh post carries the created id");
-  assert.equal(result.commentIds.get("F2"), 555, "skipped inline carries the existing id");
+  assert.equal(result.commentIds.get("F2"), 555, "skipped inline's raw tag normalizes to the canonical key");
+  assert.ok(!result.commentIds.has("f-2"), "the skipped side's raw tag is not a second key");
   assert.ok(!result.commentIds.has("O3"), "a failed post carries no id");
   assert.ok(!result.commentIds.has("I4"), "an unanchorable comment carries no id");
   assert.equal(result.posted, 1);

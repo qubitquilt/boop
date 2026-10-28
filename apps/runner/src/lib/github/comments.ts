@@ -320,20 +320,9 @@ export async function ensureStatusComment(
   }
 }
 
-// createdCommentID reads a created comment's numeric REST id from the
-// Octokit payload. `OctokitLike` types the response as `unknown`, so
-// this is the one adapter that names the vendor shape: postReview's
-// summary comment and postInlineComment's review comment both go
-// through it, and a payload with no numeric id answers null rather
-// than inventing one.
-function createdCommentID(created: unknown): number | null {
-  const data = created as { data?: { id?: unknown } } | undefined;
-  return typeof data?.data?.id === "number" ? data.data.id : null;
-}
-
-// postReview returns the comment id the summary landed on (null when
-// GitHub's response carried none). The cleanup stage reads it so it
-// can exclude the current summary from "prior" retirement.
+// postReview returns the comment id the summary landed on. The
+// cleanup stage reads it so it can exclude the current summary from
+// "prior" retirement.
 export async function postReview(
   octokit: OctokitLike,
   body: string,
@@ -412,7 +401,7 @@ export async function postReview(
   // before. Create is idempotent under a lost 2xx (the dedup
   // marker + findExistingSummaryCommentID sweep-up on the next
   // re-review).
-  const post = async (): Promise<unknown> => {
+  const post = async (): Promise<{ data: { id?: number } }> => {
     if (existingId) {
       return octokit.rest.issues.updateComment({
         owner: ctx.prOwner,
@@ -439,7 +428,7 @@ export async function postReview(
       review_id: ctx.reviewId || null,
     });
   }
-  return existingId ?? createdCommentID(posted);
+  return existingId ?? (typeof posted.data.id === "number" ? posted.data.id : null);
 }
 
 // withTransientRetry runs fn up to 3 times, sleeping 2s between
@@ -513,8 +502,10 @@ async function postInlineComment(
   // BOOP-437: the created REST comment id. The receiver joins it against
   // the GraphQL thread listing's `databaseId` (the same numeric id for
   // review comments) to cache the thread's node id on the pr_findings
-  // row — the mapping a later run's fixed verdict resolves with.
-  return createdCommentID(created);
+  // row — the mapping a later run's fixed verdict resolves with. The
+  // idless payload the boundary types (`id?: number`) answers null —
+  // the join ships no id rather than a wrong one.
+  return typeof created.data.id === "number" ? created.data.id : null;
 }
 
 export type InlinePostResult = {

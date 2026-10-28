@@ -1906,11 +1906,16 @@ export type OctokitLike = {
     issues: {
       getComment: (args: unknown) => Promise<{ data: { body: string; id: number } }>;
       createComment: (args: unknown) => Promise<{ data: { id: number; body: string } }>;
-      updateComment: (args: unknown) => Promise<{ data: unknown }>;
+      updateComment: (args: unknown) => Promise<{ data: { id?: number } }>;
       listComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string; user?: { login?: string }; node_id?: string }> }>;
     };
     pulls: {
-      createReviewComment: (args: unknown) => Promise<{ data: unknown }>;
+      // BOOP-437: postInlineComment reads the created comment's REST id
+      // off this payload to join the finding's posted_comment_id against
+      // the receiver's thread listing. Real Octokit returns the full
+      // comment object; `id?` models the idless payload that answers
+      // null rather than a cast at the call site.
+      createReviewComment: (args: unknown) => Promise<{ data: { id?: number } }>;
       listReviewComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string }> }>;
       // BOOP-161: the fix ship resolves the PR's head branch once
       // before pushing (the clone may be a detached checkout at
