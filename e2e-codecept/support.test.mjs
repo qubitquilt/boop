@@ -190,10 +190,18 @@ function fakeElementPage({ fail, within = false } = {}) {
       }
     },
   };
-  const scope = { locator: () => ({ first: () => leaf }) };
+  // The helper narrows with `.filter({ visible: true })` before `.first()`
+  // so a hidden responsive twin cannot satisfy a visibility assertion.
+  // The fake locator has to support both calls — this is what the 2026-10-28
+  // CI run caught: the browser code was right, the fake was not.
+  const locator = {
+    filter: () => ({ first: () => leaf }),
+    first: () => (within ? scope : leaf),
+  };
+  const scope = { locator: () => locator };
   return {
     calls,
-    locator: () => ({ first: () => (within ? scope : leaf) }),
+    locator: () => locator,
   };
 }
 
@@ -271,18 +279,22 @@ test("dontSeeTextLoose fails when the scope is absent", async () => {
 });
 
 function fakeTextPage({ fail } = {}) {
+  const leaf = {
+    waitFor: async () => {
+      if (fail === "timeout") {
+        throw new Error("locator.waitFor: Timeout 15000ms exceeded.");
+      }
+      if (fail === "invalid") {
+        throw new Error("Error: Invalid selector");
+      }
+    },
+  };
   return {
     getByText: () => ({
-      first: () => ({
-        waitFor: async () => {
-          if (fail === "timeout") {
-            throw new Error("locator.waitFor: Timeout 15000ms exceeded.");
-          }
-          if (fail === "invalid") {
-            throw new Error("Error: Invalid selector");
-          }
-        },
-      }),
+      // seeTextLoose narrows to visible matches first, same as the
+      // element helper. The fake has to implement `.filter` too.
+      filter: () => ({ first: () => leaf }),
+      first: () => leaf,
     }),
   };
 }
