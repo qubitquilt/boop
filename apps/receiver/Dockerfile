@@ -43,10 +43,12 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 USER nonroot:nonroot
 # Build-time smoke test (BOOP-436): exec-form RUN needs no shell, so
 # it runs even in this shell-less base — as the nonroot runtime user,
-# the same exec the `docker run --entrypoint /usr/local/bin/pg_dump
-# <img> --version` check performs. If the libraries do not resolve,
-# the loader exits 127 and the build fails here instead of at the
-# first backup tick in production.
-RUN ["/usr/local/bin/pg_dump", "--version"]
+# in the same exec context as the backup tick. The bare command is
+# deliberate (BOOP-436 O1): the runtime resolves pg_dump through PATH
+# (exec.CommandContext), and ENV PATH above prepends /usr/local/bin —
+# the lookup here is the lookup the backup tick performs. If the
+# libraries do not resolve, the loader exits 127 and the build fails
+# here instead of at the first backup tick in production.
+RUN ["pg_dump", "--version"]
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/receiver"]
