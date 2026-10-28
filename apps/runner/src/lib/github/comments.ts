@@ -42,6 +42,7 @@ import {
   appendInlineKeyMarker,
   findExistingSummaryCommentID,
   inlineKeyForComment,
+  listAllIssueComments,
   listExistingInlineComments,
   renderHeadShaMarker,
   renderReviewIdMarker,
@@ -288,6 +289,28 @@ export async function updateStatusChecklist(
   }
 }
 
+// findStatusCommentID returns this run's status comment id, matched on
+// the header line renderInitialStatusBody writes. The header carries the
+// run's head short-sha and review number, so another review's status
+// comment cannot match; a PATCH keeps the header, so a retried call or a
+// resumed pod still finds the comment it already posted. Latest match
+// wins, mirroring findExistingSummaryCommentID.
+async function findStatusCommentID(
+  octokit: OctokitLike,
+  ctx: Ctx,
+  header: string,
+): Promise<number | null> {
+  // An empty header would prefix-match every comment; refuse rather
+  // than adopt an arbitrary one.
+  if (!header) return null;
+  const comments = await listAllIssueComments(octokit, ctx);
+  let latest: number | null = null;
+  for (const c of comments) {
+    if (c.body.startsWith(header)) latest = c.id;
+  }
+  return latest;
+}
+
 export async function ensureStatusComment(
   octokit: OctokitLike | null,
   ctx: Ctx,
@@ -300,6 +323,24 @@ export async function ensureStatusComment(
   if (!octokit) return null;
   const { log, errlog } = deps;
   const body = renderInitialStatusBody(ctx, { by: by || undefined });
+  const header = body.split("\n")[0] || "";
+  // BOOP-437 review #8: a create that returns no usable id leaves the
+  // slot empty, and the next postStatus would post a duplicate status
+  // comment. The header is this run's stable identity, so look the
+  // comment up before creating another: a retried call or a resumed pod
+  // adopts what it already posted.
+  try {
+    const existing = await findStatusCommentID(octokit, ctx, header);
+    if (existing !== null) {
+      if (slot) slot.value = existing;
+      log("status", "reused existing status comment", { comment_id: existing });
+      return existing;
+    }
+  } catch (err) {
+    log("status", "status comment lookup failed; creating a new one", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
   try {
     const { data: created } = await octokit.rest.issues.createComment({
       owner: ctx.prOwner,
@@ -307,10 +348,21 @@ export async function ensureStatusComment(
       issue_number: Number(ctx.prNumber),
       body,
     });
-    // The boundary types the payload's absence as possible (BOOP-437
-    // F1): an idless answer fails closed here too — the slot stays
-    // null so the next call re-creates, and the caller gets null.
-    const id = created?.id ?? null;
+    let id = created?.id ?? null;
+    if (typeof created?.id !== "number") {
+      // The POST landed but the response carried no usable id — the
+      // widened boundary declares that shape. Adopt the comment we just
+      // created (it is already visible in the listing) rather than
+      // leave the slot empty: an empty slot is what turns the next call
+      // into a duplicate.
+      try {
+        id = await findStatusCommentID(octokit, ctx, header);
+      } catch (err) {
+        log("status", "status comment adoption lookup failed", {
+          err: String(err instanceof Error ? err.message : err),
+        });
+      }
+    }
     if (slot) slot.value = id;
     log("status", "created initial status comment", {
       comment_id: id,

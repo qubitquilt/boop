@@ -2438,7 +2438,12 @@ written" in the job log even when every write failed.
 
 The runner creates the status comment on its first `postStatus` call
 (the receiver passes `BOOP_STATUS_COMMENT_ID=0`); a resumed run
-PATCHes the comment the prior pod created. The body is:
+PATCHes the comment the prior pod created. Before creating, the
+runner looks this run's comment up by its stable header (head
+short-sha + review label), and it adopts the comment it just posted
+when GitHub's create response carries no usable id — so a retried
+call, a resumed pod whose slot was lost, or an idless create cannot
+double-post the header. The body is:
 
 > **Reviewing `a1b2c3d`** (review)
 >

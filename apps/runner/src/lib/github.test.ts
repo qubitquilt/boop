@@ -2326,6 +2326,68 @@ test("ensureStatusComment creates a new comment when id is null", async () => {
   assert.match(create.createComment.body, /Triggered by @alice/);
 });
 
+// statusCommentFake models the one case the default fake cannot: the
+// POST lands (GitHub mints an id) but the response carries no usable
+// id, so a later listing is the only way back to the comment.
+function statusCommentWithIdlessCreate(createResponse: unknown) {
+  const posted: Array<{ id: number; body: string }> = [];
+  let nextId = 900;
+  const octokit = makeFakeOctokit({
+    listComments: async () => ({ data: posted }),
+    createComment: async (args) => {
+      posted.push({ id: nextId++, body: String(args.body) });
+      return createResponse;
+    },
+  });
+  return { octokit, posted };
+}
+
+test("ensureStatusComment adopts the landed comment when the response has no data (BOOP-437)", async () => {
+  // The widened boundary declares `data` absent; the POST still landed.
+  // Adopting its id is what stops the next postStatus from creating a
+  // duplicate status comment.
+  const { octokit, posted } = statusCommentWithIdlessCreate({});
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 900, "the just-posted comment's id is adopted");
+  assert.equal(slot.value, 900, "the slot carries the adopted id");
+  assert.equal(posted.length, 1, "exactly one status comment landed");
+  // A second call is a slot hit — no lookup, no second create.
+  const callsBefore = octokit.calls.length;
+  assert.equal(await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice"), 900);
+  assert.equal(octokit.calls.length, callsBefore, "a populated slot makes no further calls");
+  assert.equal(posted.length, 1, "no duplicate status comment");
+});
+
+test("ensureStatusComment adopts the landed comment when data is empty (BOOP-437)", async () => {
+  const { octokit, posted } = statusCommentWithIdlessCreate({ data: {} });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 900, "the just-posted comment's id is adopted");
+  assert.equal(slot.value, 900, "the slot carries the adopted id");
+  assert.equal(posted.length, 1);
+});
+
+test("ensureStatusComment adopts this run's existing status comment before creating (BOOP-437)", async () => {
+  // The resumed-pod shape: the slot is gone, a prior attempt already
+  // posted this run's status comment, and creating again would double
+  // the header. The stable header finds it instead.
+  const body = renderInitialStatusBody(ctx, { by: "alice" });
+  const posted = [{ id: 777, body }];
+  const octokit = makeFakeOctokit({
+    listComments: async () => ({ data: posted }),
+  });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 777, "the existing status comment is reused");
+  assert.equal(slot.value, 777, "the slot carries the reused id");
+  assert.equal(
+    octokit.calls.filter((c) => c.createComment).length,
+    0,
+    "no duplicate status comment was posted",
+  );
+});
+
 test("ensureStatusComment reuses the slot on a second call", async () => {
   // The slot is a stable handle: the second lazy-create
   // (after the first PATCHed the comment) must NOT post a
