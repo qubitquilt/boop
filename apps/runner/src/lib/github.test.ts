@@ -1671,14 +1671,16 @@ test("listExistingInlineComments returns an empty map when the page returns no i
   assert.equal(listCalls.length, 1);
 });
 
-test("listExistingInlineComments keeps the first comment's id for duplicate keys across pages", async () => {
-  // The same inline key can appear on multiple pages
-  // (e.g. a prior run re-posted the same comment). The
-  // map must collapse duplicates — a future change that
-  // returned a multi-valued collection would
-  // surface as flakiness in the dedup math. The FIRST
-  // id wins, matching the receiver's own first-thread-wins
-  // rule for duplicated comment ids.
+test("listExistingInlineComments keeps the latest comment's id for duplicate keys", async () => {
+  // The same inline key can appear more than once in the
+  // listing (e.g. a bot retry that double-posted the
+  // comment). The map must collapse duplicates — a future
+  // change that returned a multi-valued collection would
+  // surface as flakiness in the dedup math. The LATEST
+  // sighting's id wins: it is the thread still live on the
+  // PR, the one a later fixed verdict should resolve — the
+  // same latest-wins rule findExistingSummaryCommentID
+  // uses (BOOP-437 review #1).
   const { createHash } = await import("node:crypto");
   const hashA = createHash("sha256").update("alpha").digest("hex").slice(0, 16);
   const key = `src/a.ts:1:${hashA}`;
@@ -1705,7 +1707,7 @@ test("listExistingInlineComments keeps the first comment's id for duplicate keys
   const byKey = await listExistingInlineComments(octokit, ctx);
   assert.equal(byKey.size, 1, "duplicate keys must collapse to a single map entry");
   assert.ok(byKey.has(key));
-  assert.equal(byKey.get(key), 1, "the first sighting's comment id wins");
+  assert.equal(byKey.get(key), 2, "the latest sighting's comment id wins");
 });
 
 // --- helpers for the inline-key tests ----------------------------------
@@ -2328,14 +2330,16 @@ test("ensureStatusComment creates a new comment when id is null", async () => {
 
 // statusCommentFake models the one case the default fake cannot: the
 // POST lands (GitHub mints an id) but the response carries no usable
-// id, so a later listing is the only way back to the comment.
+// id, so a later listing is the only way back to the comment. The
+// listing shows the bot as author — the runner's own comments are
+// app-authored, and the lookup verifies authorship.
 function statusCommentWithIdlessCreate(createResponse: unknown) {
-  const posted: Array<{ id: number; body: string }> = [];
+  const posted: Array<{ id: number; body: string; user: { login: string } }> = [];
   let nextId = 900;
   const octokit = makeFakeOctokit({
     listComments: async () => ({ data: posted }),
     createComment: async (args) => {
-      posted.push({ id: nextId++, body: String(args.body) });
+      posted.push({ id: nextId++, body: String(args.body), user: { login: "booppr[bot]" } });
       return createResponse;
     },
   });
@@ -2373,7 +2377,7 @@ test("ensureStatusComment adopts this run's existing status comment before creat
   // posted this run's status comment, and creating again would double
   // the header. The stable header finds it instead.
   const body = renderInitialStatusBody(ctx, { by: "alice" });
-  const posted = [{ id: 777, body }];
+  const posted = [{ id: 777, body, user: { login: "booppr[bot]" } }];
   const octokit = makeFakeOctokit({
     listComments: async () => ({ data: posted }),
   });
@@ -2381,10 +2385,49 @@ test("ensureStatusComment adopts this run's existing status comment before creat
   const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
   assert.equal(id, 777, "the existing status comment is reused");
   assert.equal(slot.value, 777, "the slot carries the reused id");
-  assert.equal(
-    octokit.calls.filter((c) => c.createComment).length,
-    0,
+  assert.ok(
+    !octokit.calls.some((c) => c.createComment),
     "no duplicate status comment was posted",
+  );
+});
+
+test("ensureStatusComment does not adopt a participant's quoted header (BOOP-437 F1)", async () => {
+  // The header is a visible first line any participant can quote, so
+  // the lookup verifies bot authorship on top of the prefix match.
+  const body = renderInitialStatusBody(ctx, { by: "alice" });
+  const octokit = makeFakeOctokit({
+    listComments: async () => ({
+      data: [{ id: 999, body, user: { login: "eve" } }],
+    }),
+  });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 555, "the bot created its own comment instead of adopting eve's");
+  assert.equal(slot.value, 555);
+  assert.ok(
+    octokit.calls.some((c) => c.createComment),
+    "a non-bot prefix match must not satisfy the lookup",
+  );
+});
+
+test("ensureStatusComment fails closed when the listing is unavailable (BOOP-437 B1)", async () => {
+  // A failed lookup leaves the result uncertain: creating could
+  // double-post the header. The run skips the create and the next
+  // postStatus retries the lookup — a healthy listing then adopts or
+  // creates exactly once.
+  const octokit = makeFakeOctokit({
+    listComments: async () => {
+      throw new Error("listing down");
+    },
+    createComment: async () => ({ data: { id: 123 } }),
+  });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, null);
+  assert.equal(slot.value, null);
+  assert.ok(
+    !octokit.calls.some((c) => c.createComment),
+    "an uncertain lookup must not create",
   );
 });
 

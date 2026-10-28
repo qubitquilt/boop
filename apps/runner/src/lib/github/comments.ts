@@ -290,10 +290,13 @@ export async function updateStatusChecklist(
 }
 
 // findStatusCommentID returns this run's status comment id, matched on
-// the header line renderInitialStatusBody writes. The header carries the
-// run's head short-sha and review number, so another review's status
-// comment cannot match; a PATCH keeps the header, so a retried call or a
-// resumed pod still finds the comment it already posted. Latest match
+// the header line renderInitialStatusBody writes AND verified as
+// bot-authored. The header is a visible first line any participant can
+// quote (BOOP-437 review #1), so authorship is the half that cannot be
+// spoofed: without ctx.botLogin nothing is adopted. The header carries
+// the run's head short-sha and review number, so another review's status
+// comment cannot match; a PATCH keeps the header, so a retried call or
+// a resumed pod still finds the comment it already posted. Latest match
 // wins, mirroring findExistingSummaryCommentID.
 async function findStatusCommentID(
   octokit: OctokitLike,
@@ -303,9 +306,12 @@ async function findStatusCommentID(
   // An empty header would prefix-match every comment; refuse rather
   // than adopt an arbitrary one.
   if (!header) return null;
+  if (!ctx.botLogin) return null;
+  const bot = ctx.botLogin.toLowerCase();
   const comments = await listAllIssueComments(octokit, ctx);
   let latest: number | null = null;
   for (const c of comments) {
+    if (!c.author || c.author.toLowerCase() !== bot) continue;
     if (c.body.startsWith(header)) latest = c.id;
   }
   return latest;
@@ -337,9 +343,15 @@ export async function ensureStatusComment(
       return existing;
     }
   } catch (err) {
-    log("status", "status comment lookup failed; creating a new one", {
+    // Fail closed (BOOP-437 review #9): the listing is the only way to
+    // tell this run's status comment from a duplicate. With the result
+    // uncertain, creating could double-post the header. Return without
+    // creating — postStatus retries ensureStatusComment on the next
+    // stage, and a healthy listing then adopts or creates exactly once.
+    errlog("status", "status comment lookup failed; skipping create (fail closed)", {
       err: String(err instanceof Error ? err.message : err),
     });
+    return null;
   }
   try {
     const { data: created } = await octokit.rest.issues.createComment({
