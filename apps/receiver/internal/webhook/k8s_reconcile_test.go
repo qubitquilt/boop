@@ -670,6 +670,9 @@ func TestBOOP303_ReconcilerDefersPendingDispatchWhileAReviewIsInFlight(t *testin
 
 	h.reconcileJobsOnce(ctx)
 
+	if !h.jobSettled(settledJobKey(settling)) {
+		t.Fatalf("the terminal Job must settle on the first tick")
+	}
 	jobs, err := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
@@ -840,6 +843,9 @@ func TestBOOP438_SettledJobReleasesLeaseExactlyOnce(t *testing.T) {
 	if n := releasedLines(); n != 1 {
 		t.Errorf("released-lease lines after tick 1 = %d, want 1", n)
 	}
+	if !h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("the Job must settle once every concern is closed")
+	}
 
 	// The Job stays listed for its TTL (jobTTLSeconds = 3600),
 	// so every tick re-walks it until the settle set stops the
@@ -929,6 +935,9 @@ func TestBOOP438_NoOpReleaseLogsNothing(t *testing.T) {
 	}
 
 	h.reconcileJobsOnce(ctx)
+	if !h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("the Job must settle once every concern is closed")
+	}
 	h.reconcileJobsOnce(ctx)
 
 	if strings.Contains(logs.String(), "released lease") {
@@ -982,6 +991,9 @@ func TestBOOP438_SettledJobStillDispatchesPendingHead(t *testing.T) {
 	// every concern closes and the Job settles.
 	h.reconcileJobsOnce(ctx)
 
+	if !h.jobSettled(settledJobKey(settling)) {
+		t.Fatalf("the terminal Job must settle before its dispatch tick")
+	}
 	if _, err := h.store.GetPendingReview(ctx, "acme", "boop", 7); err == nil {
 		t.Fatalf("tick 1 must not create a pending row")
 	}
@@ -1077,6 +1089,14 @@ func TestClassifyJobExit_DefinitiveVsUnclassifiable(t *testing.T) {
 			Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"},
 		},
 	}}
+	// The last container in the list is the clean one, so a scan that
+	// returns on the first clean exit would hide the failing sibling.
+	mixed := noStatus.DeepCopy()
+	mixed.Name = jobName + "-mixed"
+	mixed.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}}},
+		{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", ExitCode: 0}}},
+	}
 
 	cases := []struct {
 		name      string
@@ -1090,6 +1110,7 @@ func TestClassifyJobExit_DefinitiveVsUnclassifiable(t *testing.T) {
 		{"clean exit", terminatedPod(job, "Completed", 0), "", true},
 		{"oom killed", terminatedPod(job, "OOMKilled", 137), "oom_killed", true},
 		{"image pull backoff", pulling, "image_pull", true},
+		{"clean beside a failing sibling", mixed, "oom_killed", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1113,12 +1134,83 @@ func TestClassifyJobExit_DefinitiveVsUnclassifiable(t *testing.T) {
 	}
 }
 
+// settledJobKey prefers the UID (object identity) and falls back to the
+// name only when the object has none, which is the fake clientset's
+// shape. Both key domains stay visible.
+func TestSettledJobKey_UIDThenName(t *testing.T) {
+	withUID := newJob("boop-a-b-1-uid", "a", "b", 1, "aaaaaaa", time.Hour)
+	withUID.UID = "job-uid"
+	if got := settledJobKey(withUID); got != "job-uid" {
+		t.Errorf("settledJobKey with UID = %q, want job-uid", got)
+	}
+
+	noUID := newJob("boop-a-b-1-nouid", "a", "b", 1, "aaaaaaa", time.Hour)
+	if got := settledJobKey(noUID); got != noUID.Name {
+		t.Errorf("settledJobKey without UID = %q, want %q", got, noUID.Name)
+	}
+}
+
+// BOOP-438: a terminal Job whose pod is gone past the grace has no
+// class left to record, so the concern closes and the Job settles
+// instead of re-walking for its whole TTL. Inside the grace the same
+// shape stays unsettled
+// (TestBOOP438_UnclassifiableJobStaysUnsettledUntilThePodAppears).
+func TestBOOP438_PodGonePastGraceClosesTheClassConcern(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+
+	st := openTestStore(t)
+	runID := "boop-a-b-1-podgone"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:        runID,
+		Owner:     "a",
+		Repo:      "b",
+		PRNumber:  1,
+		CommitSHA: "aaaaaaa",
+		BaseRef:   "main",
+		Status:    store.StatusRunning,
+		StartedAt: now.Add(-10 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
+	job.UID = "uid-pod-gone"
+	job.Status.Failed = 1
+	job.Status.StartTime = ptrMeta(now.Add(-10 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-terminalPodGoneGrace - time.Minute))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobFailed,
+		Status: corev1.ConditionTrue,
+		Reason: "BackoffLimitExceeded",
+	}}
+
+	h := newReconcileTestHandler(t, st, job)
+
+	h.reconcileJobsOnce(ctx)
+
+	if !h.jobSettled(settledJobKey(job)) {
+		t.Fatalf("a pod-less Job past the grace must settle")
+	}
+	got, err := st.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != store.StatusFailed {
+		t.Errorf("status = %q, want failed", got.Status)
+	}
+	if got.FailureClass != "" {
+		t.Errorf("failure_class = %q, want empty (no pod left to classify)", got.FailureClass)
+	}
+}
+
 // BOOP-438: a pod that is missing at classification time keeps the
 // failure-class concern open. The run-status concern still lands; the
 // Job settles only once a later tick can classify the exit.
 func TestBOOP438_UnclassifiableJobStaysUnsettledUntilThePodAppears(t *testing.T) {
 	ctx := context.Background()
-	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+	// Real time: the pod-gone grace is measured against the wall clock.
+	now := time.Now()
 
 	st := openTestStore(t)
 	runID := "boop-a-b-1-aaaaaaa"
@@ -1133,6 +1225,11 @@ func TestBOOP438_UnclassifiableJobStaysUnsettledUntilThePodAppears(t *testing.T)
 		StartedAt: now.Add(-2 * time.Minute),
 	}); err != nil {
 		t.Fatalf("seed run: %v", err)
+	}
+	// A class an earlier tick recorded must survive the pod-less tick;
+	// asserting "" alone cannot tell "left alone" from "wrote empty".
+	if err := st.SetRunFailureClass(ctx, runID, "container_error"); err != nil {
+		t.Fatalf("seed failure class: %v", err)
 	}
 
 	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
@@ -1160,8 +1257,8 @@ func TestBOOP438_UnclassifiableJobStaysUnsettledUntilThePodAppears(t *testing.T)
 	if got.Status != store.StatusFailed {
 		t.Errorf("status = %q, want failed (the run-status concern is not gated on classification)", got.Status)
 	}
-	if got.FailureClass != "" {
-		t.Errorf("failure_class = %q, want empty", got.FailureClass)
+	if got.FailureClass != "container_error" {
+		t.Errorf("failure_class = %q, want the previously recorded container_error (the pod-less tick must leave the row alone)", got.FailureClass)
 	}
 
 	// The pod appears; the retry classifies the exit and settles.

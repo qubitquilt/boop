@@ -137,6 +137,16 @@ func mapWaitingReason(reason string) string {
 // so any run whose Job has been TTL'd out is a candidate.
 const orphanGraceSeconds = 3600
 
+// terminalPodGoneGrace bounds how long a terminal Job with no
+// classifiable pod keeps its failure-class concern open. A terminal
+// Job's pods are not recreated — the Job controller only creates pods
+// while the Job is running — so a missing pod is normally a reaped pod
+// and the exit class is unknowable. The grace still covers a pod being
+// reaped as the tick lands and a receiver restart inside that window;
+// past it the concern closes so the Job settles instead of re-walking
+// for its whole TTL with nothing to write.
+const terminalPodGoneGrace = 2 * time.Minute
+
 func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration) func() {
 	if h.store == nil || h.kube == nil {
 		return func() {}
@@ -278,15 +288,15 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			h.dispatchPendingHeadIfIdle(ctx, job, activePRs)
 			continue
 		}
-		// classified, not "every write landed": a failed
-		// failure-class write (a transient store error) still
-		// proceeds; done=false keeps the Job unsettled so a later
+		// proceed, not "classified": a pod-less tick or a failed
+		// failure-class write still walks the Job's remaining
+		// concerns; done=false keeps the Job unsettled so a later
 		// tick retries the write.
-		classified, failureClassDone := h.reconcileJobFailureClass(ctx, name)
-		if !classified {
+		failureClassProceed, failureClassDone := h.reconcileJobFailureClass(ctx, job)
+		if !failureClassProceed {
 			continue
 		}
-		statusProceed, runStatusDone := h.reconcileJobRunStatus(ctx, job, name)
+		statusProceed, statusDone := h.reconcileJobRunStatus(ctx, job, name)
 		if !statusProceed {
 			continue
 		}
@@ -319,7 +329,7 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		if h.store != nil && h.kube != nil {
 			leaseSettled = h.releaseLeaseForJob(ctx, name, job)
 		}
-		if failureClassDone && runStatusDone && leaseSettled {
+		if failureClassDone && statusDone && leaseSettled {
 			h.markJobSettled(key)
 		}
 	}
@@ -378,24 +388,35 @@ func (h *Handler) pruneSettledJobs(listed map[string]bool) {
 // answer for old Jobs and logs at Debug, not Warn.
 //
 // The first bool answers "may the Job's remaining concerns run", NOT
-// "did every write land": a failed SetRunFailureClass still proceeds.
-// The second bool (BOOP-438) answers "is this concern closed for good":
-// a transient write failure, or a pod whose exit is not classifiable
-// yet, keeps it open so a later tick retries, while ErrUnknownRun (the
-// row was pruned) closes it — there is no row left to write to. Only a
-// pod-list failure returns proceed=false, because the Job's terminal
-// state could not be read at all.
-func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) (proceed bool, done bool) {
+// "was the exit classified": a pod-less tick or a failed
+// SetRunFailureClass still proceeds. The second bool (BOOP-438)
+// answers "is this concern closed for good": a transient write failure,
+// or a pod that is not classifiable yet, keeps it open so a later tick
+// retries, while ErrUnknownRun (the row was pruned) and a pod that has
+// been gone past terminalPodGoneGrace close it — there is nothing left
+// to write to. Only a pod-list failure returns proceed=false, because
+// the Job's terminal state could not be read at all.
+func (h *Handler) reconcileJobFailureClass(ctx context.Context, job *batchv1.Job) (proceed bool, done bool) {
+	name := job.Name
 	fc, classified, err := h.classifyJobExit(ctx, name)
 	if err != nil {
 		h.logger.Warn("reconcile classify", "job", name, "err", err)
 		return false, false
 	}
 	if !classified {
-		// The pod is gone, or its containers have not reported a
-		// terminal state yet. Writing "" here would erase a class
-		// an earlier pass recorded, so leave the row alone and
-		// keep the concern open for a later tick.
+		if since, ok := terminalSince(job); ok && time.Since(since) >= terminalPodGoneGrace {
+			// Past the grace the pod is either reaped or stuck
+			// without ever reporting a terminal state: the class is
+			// unknowable, so the concern closes and the Job can
+			// settle.
+			h.logger.Debug("reconcile classify: pod gone past grace", "job", name)
+			return true, true
+		}
+		// The pod is gone but still inside the grace, or its
+		// containers have not reported a terminal state yet.
+		// Writing "" here would erase a class an earlier pass
+		// recorded, so leave the row alone and keep the concern
+		// open for a later tick.
 		return true, false
 	}
 	if err := h.store.SetRunFailureClass(ctx, name, fc); err != nil {
@@ -435,9 +456,10 @@ func (h *Handler) reconcileJobFailureClass(ctx context.Context, name string) (pr
 // newer state.
 //
 // The first bool answers "may the Job's remaining concerns run": false
-// when the terminal state is not derivable, or the status write failed.
-// The second (BOOP-438) answers "is this concern closed for good": a
-// failed tracked-PR completion keeps it open so a later tick retries,
+// when the terminal state is not derivable, or the run-row write
+// failed. The second (BOOP-438) answers "is this concern closed for
+// good" for every write it owns — the run row and the tracked PR. A
+// failed MarkPRReviewStatusByRun keeps it open so a later tick retries,
 // because the settle set would otherwise stop the only re-attempt.
 func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, name string) (proceed bool, done bool) {
 	status, errMsg, endedAt := deriveTerminalState(job)
@@ -452,24 +474,24 @@ func (h *Handler) reconcileJobRunStatus(ctx context.Context, job *batchv1.Job, n
 	if written {
 		h.logger.Info("reconciled orphaned run", "job", name, "status", status)
 	}
-	prStatusDone := true
+	done = true
 	switch status {
 	case store.StatusSucceeded:
 		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
 			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
-			prStatusDone = false
+			done = false
 		} else if n > 0 {
 			h.logger.Debug("reconcile pr reviewed", "job", name, "rows", n)
 		}
 	case store.StatusFailed:
 		if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
 			h.logger.Debug("reconcile pr review status", "job", name, "err", err)
-			prStatusDone = false
+			done = false
 		} else if n > 0 {
 			h.logger.Debug("reconcile pr failed", "job", name, "rows", n)
 		}
 	}
-	return true, prStatusDone
+	return true, done
 }
 
 // dispatchPendingHeadIfIdle is the BOOP-303 post-exit re-dispatch. A
@@ -649,6 +671,21 @@ func deriveTerminalState(job *batchv1.Job) (store.RunStatus, string, *time.Time)
 	return status, errMsg, endedAt
 }
 
+// terminalSince reports when the Job reached a terminal state. The
+// reconciler's grace checks need an age; CompletionTime is the
+// authoritative stamp, and StartTime is the fallback for a Job object
+// whose controller has not written the condition yet. ok is false when
+// neither stamp exists, in which case no grace can be measured.
+func terminalSince(job *batchv1.Job) (since time.Time, ok bool) {
+	if job.Status.CompletionTime != nil {
+		return job.Status.CompletionTime.Time, true
+	}
+	if job.Status.StartTime != nil {
+		return job.Status.StartTime.Time, true
+	}
+	return time.Time{}, false
+}
+
 // reviewPRKey names the PR a review Job belongs to, derived from the
 // Job itself: the boop/owner and boop/repo annotations plus the
 // pr-number label, folded into the job-name prefix. This is NOT the
@@ -723,22 +760,41 @@ func (h *Handler) classifyJobExit(ctx context.Context, jobName string) (class st
 	// preferred over State.Waiting because a
 	// terminated container's exit reason is the
 	// authoritative classification.
+	//
+	// A terminated container is definitive even when it maps to the
+	// empty (clean-exit) class, but a clean sibling must not mask a
+	// failing one: keep scanning every container for a class and only
+	// report the clean exit after the whole pod agrees.
+	cleanExit := false
 	for i := len(latest.Status.ContainerStatuses) - 1; i >= 0; i-- {
 		c := latest.Status.ContainerStatuses[i]
-		// A terminated state is definitive even when it maps to
-		// the empty (clean-exit) class.
 		if t := c.LastTerminationState.Terminated; t != nil {
-			return mapExitReason(t.Reason, t.ExitCode), true, nil
+			if cls := mapExitReason(t.Reason, t.ExitCode); cls != "" {
+				return cls, true, nil
+			}
+			cleanExit = true
+			continue
 		}
 		if t := c.State.Terminated; t != nil {
-			return mapExitReason(t.Reason, t.ExitCode), true, nil
+			if cls := mapExitReason(t.Reason, t.ExitCode); cls != "" {
+				return cls, true, nil
+			}
+			cleanExit = true
+			continue
 		}
+		// A waiting container contributes a class only when the
+		// taxonomy has one (ImagePullBackOff, CrashLoopBackOff, ...).
+		// failureClassFromContainerState is that single mapping; an
+		// empty return means there is nothing to write yet.
 		if cls := failureClassFromContainerState(c.LastTerminationState); cls != "" {
 			return cls, true, nil
 		}
 		if cls := failureClassFromContainerState(c.State); cls != "" {
 			return cls, true, nil
 		}
+	}
+	if cleanExit {
+		return "", true, nil
 	}
 	return "", false, nil
 }
