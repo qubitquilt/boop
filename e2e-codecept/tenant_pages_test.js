@@ -143,6 +143,39 @@ Scenario("Review now queues a run and links to it", async ({ I }) => {
   I.seeNoConsoleErrors();
 });
 
+Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
+  await openTenant(I, { path: "/prs" });
+  await I.usePlaywrightTo("mock a duplicate trigger", async ({ page }) => {
+    await page.route("**/api/tenants/acme/prs/qubitquilt/boop/357/review", (route) =>
+      route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "duplicate", run_id: "run-99" }),
+      }),
+    );
+  });
+  I.waitForText("qubitquilt/boop#357", 20);
+  I.click({ role: "button", name: "Review now", exact: true });
+  await seeTextLoose(I, "This commit is already queued or reviewed.");
+  I.seeElement('a[href="/t/acme/runs/run-99"]');
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant runs feed");
+
+Scenario("the runs status filter lists the badge labels", async ({ I }) => {
+  await openTenant(I, { path: "/runs" });
+  await I.usePlaywrightTo("inspect the run status filter", async ({ page }) => {
+    await page.getByRole("combobox", { name: "Filter by status" }).click();
+    for (const label of ["Pending", "Running", "Completed", "Failed", "Canceled"]) {
+      await page.getByRole("option", { name: label, exact: true }).waitFor();
+    }
+  });
+  await seeTextLoose(I, "1 total");
+  I.see("Add the PR entity wave");
+  I.seeNoConsoleErrors();
+});
+
 Feature("Tenant run detail");
 
 Scenario("the summary tab names the PR and links to the GitHub thread", async ({ I }) => {

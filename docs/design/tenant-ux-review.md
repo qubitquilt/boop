@@ -484,6 +484,32 @@ notes.
   `TenantConfig`; the workspace typecheck passes.
 - **api-2:** folded into O3.
 
+### Re-review #4 (2026-10-28)
+
+The fourth BoopPr review accepted the prior rounds and narrowed this
+one to the table-row semantics and two test gaps.
+
+- **F1 / TRAP-1 (table row role):** the runs table no longer puts
+  `role="link"` on a `<tr>`. The row stays a row; the title is a real
+  `Link` in the PR cell, matching the home table. The mobile card below
+  900px is a `div`, so its `role="link"` is valid and stays.
+- **O1 (param/body):** `BoopApiError` now takes the parsed body once and
+  derives `param` from it in the constructor; the duplicate parse of
+  the same raw body is gone (in both the client and the admin fetcher).
+- **F2 (409 test):** `tenant_pages_test.js` now mocks a JSON
+  `{status: "duplicate", run_id}` 409 and asserts the duplicate notice
+  plus the `View run` link.
+- **F3 (runs filter test):** the same file now opens the runs status
+  filter and asserts all five badge labels, including the previously
+  untested `Canceled`.
+- **O2 (PRDetailTables sections):** declined as a follow-up. The four
+  sections share one `detail` payload and one screen; splitting them is
+  a prop-drilling refactor, not a correctness fix, and is better done
+  when the hub grows another section.
+- **O3 (persona cast):** the `personaName` line is unchanged context
+  from before this PR; the persona config is a free-form record in the
+  generated type. Left for a later config-typing pass.
+
 Still open, and deliberately not decided inside this diff: the
 `latest_summary` API field, the PR-feed `review_number` / open-finding
 counts, the Runs → Reviews naming, and the shared feed extraction

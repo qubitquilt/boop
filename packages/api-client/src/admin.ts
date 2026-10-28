@@ -74,20 +74,13 @@ export async function adminJson<T>(path: string, init?: RequestInit): Promise<T>
   const res = await adminFetch(path, init);
   const raw = await res.text();
   if (!res.ok) {
-    let param: { field: string; message: string } | undefined;
+    let body: unknown;
     try {
-      const parsed: unknown = JSON.parse(raw);
-      if (
-        parsed !== null && typeof parsed === "object" &&
-        typeof (parsed as Record<string, unknown>)["field"] === "string" &&
-        typeof (parsed as Record<string, unknown>)["message"] === "string"
-      ) {
-        param = parsed as { field: string; message: string };
-      }
+      body = JSON.parse(raw);
     } catch {
-      // plain-text error body
+      // plain-text error body; body stays undefined
     }
-    throw new BoopApiError(res.status, `boop api ${res.status}: ${raw.slice(0, 200)}`, param);
+    throw new BoopApiError(res.status, `boop api ${res.status}: ${raw.slice(0, 200)}`, body);
   }
   return JSON.parse(raw || "{}") as T;
 }

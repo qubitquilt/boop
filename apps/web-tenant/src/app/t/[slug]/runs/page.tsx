@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Alert,
@@ -302,18 +303,20 @@ export default function TenantRunsPage(props: {
                       const title = prTitles[key] || key;
                       const ms = runDurationMs(run);
                       return (
-                        <TableRow
-                          key={run.id}
-                          className="cursor-pointer"
-                          role="link"
-                          tabIndex={0}
-                          onClick={() => openRun(run.id)}
-                          {...rowActivationProps(() => openRun(run.id), { space: false })}
-                        >
+                        <TableRow key={run.id}>
                           <TableCell className="min-w-[260px]">
-                            <span className="block max-w-[420px] truncate font-medium text-foreground">
+                            {/* The row stays a row: a role="link" on a
+                                <tr> overrides the implicit row role and
+                                drops the cell/column association. The
+                                title carries the real link, as on the
+                                home table; the mobile card below is a
+                                div and keeps its role. */}
+                            <Link
+                              href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`}
+                              className="block max-w-[420px] truncate font-medium text-foreground hover:underline"
+                            >
                               {title}
-                            </span>
+                            </Link>
                             <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
                               {key}
                             </span>
