@@ -4,6 +4,7 @@ import { useEffect, useState, use } from "react";
 import { modelsSchema, MODEL_STAGES, type ModelsDoc } from "@/lib/config-schemas";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 import { PageContainer } from "@boop/ui";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-39 / D6: the per-stage models screen. One row per
@@ -57,7 +58,7 @@ type RowState = { model: string; temperature?: number; maxTokens?: number };
 
 export default function ModelsSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [testState, setTestState] = useState<Record<string, { kind: "ok" | "err"; text: string } | "busy">>({});
   const [loadError, setLoadError] = useState<string | null>(null);

@@ -16,6 +16,7 @@ Scenario("the KPI cards and the recent-runs table render fixture values", async 
   await seeKpi(I, "Reviews today", "7");
   await seeKpi(I, "Cost this month", "$41.20");
   I.see("$200.00 budget");
+  I.see("21% of $200.00 budget");
   await seeKpi(I, "Active members", "4");
 
   await seeTextLoose(I, "Recent runs");
@@ -195,7 +196,7 @@ Scenario("the feedback tab records a rating", async ({ I }) => {
     const deadline = Date.now() + 15000;
     for (;;) {
       try {
-        await page.getByRole("button", { name: "Rate 4", exact: true }).click({ timeout: 3000 });
+        await page.getByRole("radio", { name: "Rate 4", exact: true }).click({ timeout: 3000 });
       } catch (err) {
         lastErr = err;
       }
@@ -212,10 +213,10 @@ Scenario("the feedback tab records a rating", async ({ I }) => {
   // Only the chosen dot is pressed. Cumulative aria-pressed read as
   // "three toggles down" instead of one rating.
   await I.usePlaywrightTo("only the chosen rating dot is pressed", async ({ page }) => {
-    const chosen = await page.getByRole("button", { name: "Rate 4", exact: true }).getAttribute("aria-pressed");
-    const below = await page.getByRole("button", { name: "Rate 3", exact: true }).getAttribute("aria-pressed");
-    if (chosen !== "true") throw new Error(`Rate 4 aria-pressed is ${chosen}`);
-    if (below !== "false") throw new Error(`Rate 3 aria-pressed is ${below}`);
+    const chosen = await page.getByRole("radio", { name: "Rate 4", exact: true }).getAttribute("aria-checked");
+    const below = await page.getByRole("radio", { name: "Rate 3", exact: true }).getAttribute("aria-checked");
+    if (chosen !== "true") throw new Error(`Rate 4 aria-checked is ${chosen}`);
+    if (below !== "false") throw new Error(`Rate 3 aria-checked is ${below}`);
   });
 
   let posted = null;

@@ -5,7 +5,12 @@ import { cn } from "../lib/utils";
 export type KpiCardProps = {
   label: string;
   value: string | number;
-  delta?: { pct: number; direction: "up" | "down" | "flat"; caption?: string };
+  delta?: {
+    pct: number;
+    direction: "up" | "down" | "flat";
+    caption?: string;
+    tone?: "default" | "good" | "warn" | "bad";
+  };
   /** Sparkline series, oldest → newest. */
   series?: number[];
   /** Optional decorative icon (top-right of the card, like the prototype's <Metric>). */
@@ -15,6 +20,13 @@ export type KpiCardProps = {
 
 const accents: Record<NonNullable<KpiCardProps["accent"]>, string> = {
   default: "text-foreground",
+  good: "text-tier-optional",
+  warn: "text-tier-followup",
+  bad: "text-tier-blocking",
+};
+
+const deltaTones: Record<"default" | "good" | "warn" | "bad", string> = {
+  default: "text-muted-foreground",
   good: "text-tier-optional",
   warn: "text-tier-followup",
   bad: "text-tier-blocking",
@@ -86,7 +98,7 @@ export function KpiCard({
           <span
             className={cn(
               "mt-0.5 text-[length:var(--boop-font-size-2xs)]",
-              delta.direction === "down" ? "text-muted-foreground" : "text-tier-optional",
+              deltaTones[delta.tone ?? (delta.direction === "down" ? "default" : "good")],
             )}
           >
             {delta.direction === "up" ? "↑ " : delta.direction === "down" ? "↓ " : ""}

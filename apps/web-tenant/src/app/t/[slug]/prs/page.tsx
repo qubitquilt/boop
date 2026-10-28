@@ -8,6 +8,7 @@ import type {
   TrackedPRReviewStatus,
 } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 
 // BOOP-128: the grid declares its columns once; the header row
@@ -52,7 +53,7 @@ export default function TenantPRsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [repo, setRepo] = useState("");
   const [status, setStatus] = useState<TrackedPRReviewStatus | "">("");
   const [mine, setMine] = useState(false);

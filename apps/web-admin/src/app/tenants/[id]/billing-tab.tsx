@@ -2,7 +2,7 @@
 
 import type { TenantSummary } from "@boop/api-client/admin-tenant";
 import type { components } from "@boop/api-client";
-import { Surface, SurfaceHeaderTitle, SpendingBar } from "@boop/ui";
+import { Surface, SurfaceHeaderTitle, SpendingBar, budgetUsage } from "@boop/ui";
 import { useApiData } from "../../../lib/use-api-data";
 
 // BOOP-43: the billing tab. The per-tenant row comes from
@@ -17,7 +17,8 @@ type BillingRow = components["schemas"]["BillingRow"];
 function SpendVsBudget({ row }: { row: BillingRow }) {
   const spend = row.spend_this_month_usd ?? 0;
   const budget = row.monthly_budget_usd ?? 0;
-  if (budget <= 0) {
+  const usage = budgetUsage(spend, budget);
+  if (usage.state === "no-budget") {
     return (
       <span
         style={{
@@ -29,9 +30,10 @@ function SpendVsBudget({ row }: { row: BillingRow }) {
       </span>
     );
   }
-  const pct = Math.min(100, Math.round((spend / budget) * 100));
   const color =
-    pct >= 100 ? "var(--boop-accent-bad)" : "var(--boop-accent-good)";
+    usage.state === "over" ? "var(--boop-accent-bad)"
+      : usage.state === "warning" ? "var(--boop-accent-warn)"
+      : "var(--boop-accent-good)";
   return (
     <div
       style={{
@@ -52,7 +54,7 @@ function SpendVsBudget({ row }: { row: BillingRow }) {
       </span>
       <span style={{ width: 100 }}>
         <SpendingBar
-          value={pct / 100}
+          value={usage.ratio ?? 0}
           color={color}
           height={6}
           trackColor="var(--boop-border)"

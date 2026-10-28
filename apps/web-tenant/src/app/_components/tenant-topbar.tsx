@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { Topbar } from "@boop/ui";
 import type { ReactNode } from "react";
-import { decodeUrlSegment } from "@/lib/url-label";
+import { pullRequestPageLabel } from "@/lib/page-labels";
 
 // The tenant topbar — derives breadcrumbs from the current
 // path. Lives at the top of the AppShell's main pane. Pages
@@ -37,18 +37,23 @@ function metaFor(path: string): { eyebrow: string; title: string } {
     return { eyebrow: "Runs", title: "Run detail" };
   }
   if (seg.startsWith("/prs/")) {
-    // seg is "/prs/<owner>/<repo>/<number>". The PR is the page's
-    // entity: the breadcrumb names it, and the page's h1 (the topbar
-    // title) reads as the PR key instead of "Workspace › Workspace",
-    // which is what fell out of the default branch before.
+    // seg is "/prs/<owner>/<repo>/<number>". Incomplete paths are
+    // reachable (including from a manual URL edit): never put
+    // "undefined" into the page heading.
     const [, , owner, repo, number] = seg.split("/");
+    if (!owner || !repo || !number) {
+      return { eyebrow: "Pull requests", title: "Pull request" };
+    }
     return {
       eyebrow: "Pull requests",
-      title: `${decodeUrlSegment(owner)}/${decodeUrlSegment(repo)}#${number}`,
+      title: pullRequestPageLabel(owner, repo, number),
     };
   }
   if (seg.startsWith("/settings/")) {
     return { eyebrow: "Settings", title: "Settings" };
+  }
+  if (process.env.NODE_ENV !== "production") {
+    console.error(`[tenant-topbar] missing page title metadata for ${seg}`);
   }
   return { eyebrow: "Workspace", title: "Workspace" };
 }

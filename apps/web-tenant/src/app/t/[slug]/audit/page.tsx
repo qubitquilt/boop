@@ -5,6 +5,7 @@ import { Bleed, Button, Input, PageContainer, Surface, SurfaceHeaderTitle, TimeR
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 
 // BOOP-128: the grid declares its columns once; the header row
@@ -47,7 +48,7 @@ export default function TenantAuditPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [actor, setActor] = useState("");
   const [action, setAction] = useState("");
   const [targetID, setTargetID] = useState("");

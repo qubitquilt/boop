@@ -1,8 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Bleed, KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { Bleed, KpiCard, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle, budgetUsage } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtDuration, runDurationMs } from "@/lib/client-api";
+import type {
+  TenantConfig,
+  TenantKpi,
+  TenantRunsResponse,
+  TenantSummary,
+} from "@boop/api-client/tenant";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 
 // Static page title. The page renders as "Home" via the root
@@ -12,13 +19,6 @@ export const metadata = { title: "Home" };
 // BOOP-128: the grid declares its columns once; the header row
 // and every row template share the same constant.
 const HOME_RECENT_GRID: string = "1.5fr 110px 100px 100px 1.2fr";
-
-import type {
-  TenantConfig,
-  TenantKpi,
-  TenantRunsResponse,
-  TenantSummary,
-} from "@boop/api-client/tenant";
 
 /**
  * BOOP-37 / D5: the tenant home. Three parallel server
@@ -34,7 +34,7 @@ export default async function TenantHome(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   let summary, config, kpis, runs;
   try {
     [summary, config, kpis, runs] = await Promise.all([
@@ -55,23 +55,17 @@ export default async function TenantHome(props: {
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)
       ? String((config.persona as Record<string, unknown>)["name"] ?? "")
       : "";
-  // The displayed percentage rounds, but it is capped at 99 until the
-// ratio actually reaches the cap: 99.6% spend must not read "100% of
-// budget" while the cap is intact. The over-budget tone is decided from
-// the unrounded ratio with the same strict boundary the platform
-// overview uses, so the two cannot disagree at the last tenth of a
-// percent.
-const budgetRatio =
-    kpis.monthly_budget_usd > 0
-      ? kpis.cost_this_month / kpis.monthly_budget_usd
-      : null;
-  const budgetPct =
-    budgetRatio == null
-      ? null
-      : budgetRatio >= 1
-        ? Math.round(budgetRatio * 100)
-        : Math.min(99, Math.round(budgetRatio * 100));
-  const overBudget = budgetRatio != null && budgetRatio > 1;
+  const monthlyBudget = kpis.monthly_budget_usd;
+  const budgetConfig =
+    config.budget && typeof config.budget === "object" && !Array.isArray(config.budget)
+      ? (config.budget as Record<string, unknown>)
+      : {};
+  const configuredAlert = budgetConfig["alert_threshold_pct"];
+  const alertThresholdPct =
+    typeof configuredAlert === "number" && Number.isFinite(configuredAlert)
+      ? configuredAlert
+      : 80;
+  const usage = budgetUsage(kpis.cost_this_month, monthlyBudget, alertThresholdPct);
 
   return (
     <PageContainer gap="gap-6">
@@ -118,19 +112,27 @@ const budgetRatio =
           label="Cost this month"
           value={fmtUSD(kpis.cost_this_month)}
           delta={
-            budgetPct != null
-              ? // The percentage is the real spend against the cap —
-                // past 100 is the point, so it is not clamped like the
-                // progress bars are. At or over the cap the value
-                // itself turns blocking instead of rendering neutral.
-                {
-                  pct: budgetPct,
+            usage.displayPct != null
+              ? {
+                  pct: usage.displayPct,
                   direction: "flat",
-                  caption: `of ${fmtUSD(kpis.monthly_budget_usd)} budget`,
+                  tone:
+                    usage.state === "over"
+                      ? "bad"
+                      : usage.state === "warning"
+                        ? "warn"
+                        : "default",
+                  caption: `of ${fmtUSD(monthlyBudget)} budget`,
                 }
               : undefined
           }
-          accent={overBudget ? "bad" : "default"}
+          accent={
+            usage.state === "over"
+              ? "bad"
+              : usage.state === "warning"
+                ? "warn"
+                : "default"
+          }
         />
         <KpiCard
           label="Active members"

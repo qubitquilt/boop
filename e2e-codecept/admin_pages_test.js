@@ -22,6 +22,7 @@ Scenario("the header renders the summary the row list promised", async ({ I }) =
   await openAdmin(I, "/tenants/acme");
   I.waitForText("Acme Corp", 20);
   I.seeElement({ role: "link", name: "← Tenants" });
+  I.seeElement('[data-testid="tenant-status-active"]');
   // The plan line reads from the summary response, not the list row.
   I.see("plan");
   I.see("team");

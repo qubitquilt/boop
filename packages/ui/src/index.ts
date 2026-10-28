@@ -1,6 +1,7 @@
 // Pre-redesign primitives — public APIs preserved, visuals aligned to
 // the dark + lavender system (BOOP-35 / BOOP-36 D7 / BOOP-42 D2).
 export * from "./kpi-card";
+export * from "./budget-usage";
 export * from "./hydration-signal";
 export * from "./run-status-badge";
 export * from "./pr-status-badge";

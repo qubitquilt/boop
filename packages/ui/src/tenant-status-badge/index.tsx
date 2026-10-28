@@ -11,6 +11,10 @@ import { Badge } from "../components/ui/badge";
  */
 export type TenantStatus = "active" | "paused" | "unknown";
 
+export type TenantStatusBadgeProps = {
+  status: TenantStatus;
+};
+
 const states: Record<
   TenantStatus,
   { glyph: string; label: string; fg: string; testid: string }
@@ -35,7 +39,7 @@ const states: Record<
   },
 };
 
-export function TenantStatusBadge({ status }: { status: TenantStatus }) {
+export function TenantStatusBadge({ status }: TenantStatusBadgeProps) {
   const state = states[status];
   return (
     <Badge

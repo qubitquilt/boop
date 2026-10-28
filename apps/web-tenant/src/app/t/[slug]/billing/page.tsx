@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtUSD } from "@/lib/client-api";
-import { PageContainer, SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
-import type { TenantKpi, TenantSummary } from "@boop/api-client/tenant";
+import { PageContainer, SpendingBar, Surface, SurfaceHeaderTitle, budgetUsage } from "@boop/ui";
+import type { TenantConfig, TenantKpi, TenantSummary } from "@boop/api-client/tenant";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 
 // Static page title. The page renders as "Billing" via the root
@@ -17,27 +18,29 @@ export const metadata = { title: "Billing" };
  * is a stub per BOOP-26).
  */
 
-function Meter({ ratio, warn = 0.8 }: { ratio: number; warn?: number }) {
+function Meter({ usage }: { usage: ReturnType<typeof budgetUsage> }) {
   const color =
-    ratio >= 1
+    usage.state === "over"
       ? "var(--boop-blocking)"
-      : ratio >= warn
+      : usage.state === "warning"
         ? "var(--boop-followup)"
         : "var(--boop-optional)";
-  return <SpendingBar value={ratio} color={color} height={8} />;
+  return <SpendingBar value={usage.ratio ?? 0} color={color} height={8} />;
 }
 
 export default async function TenantBillingPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   let summary: TenantSummary;
   let kpis: TenantKpi;
+  let config: TenantConfig;
   try {
-    [summary, kpis] = await Promise.all([
+    [summary, kpis, config] = await Promise.all([
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
       serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
+      serverGet<TenantConfig>(`/api/tenants/${encodeURIComponent(slug)}/config`),
     ]);
   } catch (err) {
     if (err instanceof ServerApiError && (err.status === 404 || err.status === 403))
@@ -45,8 +48,18 @@ export default async function TenantBillingPage(props: {
     throw err;
   }
 
-  const costRatio =
-    kpis.monthly_budget_usd > 0 ? kpis.cost_this_month / kpis.monthly_budget_usd : 0;
+  const budgetDoc =
+    config.budget && typeof config.budget === "object" && !Array.isArray(config.budget)
+      ? (config.budget as Record<string, unknown>)
+      : {};
+  const threshold = budgetDoc["alert_threshold_pct"];
+  const alertThresholdPct =
+    typeof threshold === "number" && Number.isFinite(threshold) ? threshold : 80;
+  const costUsage = budgetUsage(
+    kpis.cost_this_month,
+    kpis.monthly_budget_usd,
+    alertThresholdPct,
+  );
 
   return (
     <PageContainer gap="gap-6" maxWidth={980}>
@@ -151,7 +164,7 @@ export default async function TenantBillingPage(props: {
                   : ""}
               </span>
             </div>
-            <Meter ratio={costRatio} />
+            <Meter usage={costUsage} />
           </div>
           <div>
             <div

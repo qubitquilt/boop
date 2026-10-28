@@ -49,6 +49,9 @@ function metaFor(path: string): { eyebrow: string; title: string } {
   if (path.startsWith("/runs/")) {
     return { eyebrow: "Runs", title: "Run detail" };
   }
+  if (process.env.NODE_ENV !== "production") {
+    console.error(`[admin-topbar] missing page title metadata for ${path}`);
+  }
   return { eyebrow: "Platform", title: "Boop admin" };
 }
 

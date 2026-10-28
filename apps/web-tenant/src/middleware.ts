@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 // BOOP-37 / D2: the tenant session gate. Every /t/*
 // request must carry a verifiable boop_session (HS256, the
@@ -88,7 +89,7 @@ export async function middleware(request: NextRequest) {
   // Only /t/* is gated; everything else passes through.
   const match = /^\/t\/([^/]+)/.exec(pathname);
   if (!match) return NextResponse.next();
-  const slug = decodeURIComponent(match[1]);
+  const slug = decodeUrlSegment(match[1]);
 
   const returnTo = `${pathname}${search}`;
   const loginURL = new URL("/login", request.nextUrl.origin);

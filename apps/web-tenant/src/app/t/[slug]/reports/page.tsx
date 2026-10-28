@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, use } from "react";
 import { BarSeriesChart, Button, PageContainer, Surface, SurfaceHeaderTitle, TimeRangePicker, TimeSeriesChart } from "@boop/ui";
 
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-42 / D3: the reports page. Four dimension cards
@@ -262,7 +263,7 @@ export default function TenantReportsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [dim, setDim] = useState<Dimension>("by-model");
   const [range, setRange] = useState(() => ({
     from: new Date(Date.now() - 30 * 86400_000).toISOString(),

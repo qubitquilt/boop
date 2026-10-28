@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 /**
  * FeedbackForm — the run-feedback primitive (BOOP-35 278h).
@@ -75,6 +75,7 @@ export function FeedbackForm({
   disabled = false,
 }: FeedbackFormProps): ReactNode {
   const [rating, setRating] = useState(0);
+  const ratingRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [category, setCategory] = useState<Category>("wrong");
   const [comment, setComment] = useState("");
   const [picked, setPicked] = useState<Set<number | string>>(new Set());
@@ -123,20 +124,36 @@ export function FeedbackForm({
       data-testid="feedback-form"
     >
       <div
-        role="group"
+        role="radiogroup"
         aria-label="Rating"
         style={{ display: "flex", gap: 4, alignItems: "center" }}
       >
         {[1, 2, 3, 4, 5].map((n) => (
           <button
             key={n}
+            ref={(el) => { ratingRefs.current[n - 1] = el; }}
             type="button"
+            role="radio"
             onClick={() => setRating(n)}
+            onKeyDown={(e) => {
+              const next =
+                e.key === "ArrowRight" || e.key === "ArrowUp"
+                  ? Math.min(5, n + 1)
+                  : e.key === "ArrowLeft" || e.key === "ArrowDown"
+                    ? Math.max(1, n - 1)
+                    : e.key === "Home"
+                      ? 1
+                      : e.key === "End"
+                        ? 5
+                        : null;
+              if (next == null) return;
+              e.preventDefault();
+              setRating(next);
+              ratingRefs.current[next - 1]?.focus();
+            }}
             aria-label={`Rate ${n}`}
-            // Pressed only on the dot that IS the value: cumulative
-            // pressed state read as three toggles down instead of one
-            // rating.
-            aria-pressed={n === rating}
+            aria-checked={n === rating}
+            tabIndex={n === (rating || 1) ? 0 : -1}
             style={{
               background: "transparent",
               border: 0,

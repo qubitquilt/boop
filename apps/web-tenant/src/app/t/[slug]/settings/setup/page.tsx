@@ -4,6 +4,7 @@ import { useEffect, useState, use } from "react";
 import { validateSetupManifestYAML, type SetupIssue } from "@/lib/setup-manifest";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 import { PageContainer } from "@boop/ui";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-40 / D3: the .boop/setup.yaml editor. The parse +
@@ -64,7 +65,7 @@ test:
 
 export default function SetupSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [text, setText] = useState(DEFAULT_YAML);
   const [issues, setIssues] = useState<SetupIssue[]>([]);
   const [valid, setValid] = useState<boolean | null>(null);

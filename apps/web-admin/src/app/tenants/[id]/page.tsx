@@ -1,7 +1,7 @@
 import { getAdminTenantSummary, type TenantSummary } from "@boop/api-client/admin-tenant";
 import { adminApi } from "../../../lib/admin-api";
 import { TenantDetail } from "./tenant-detail";
-import { decodeUrlSegment } from "../../../lib/url-label";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 
 // The tab title names the tenant the reader is on.

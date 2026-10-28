@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, use } from "react";
 import { Button, DataTable, Input, PageContainer, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantRepo } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-41 / D4: the repos screen. Status badges
@@ -36,7 +37,7 @@ export default function ReposSettingsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [repos, setRepos] = useState<TenantRepo[]>([]);
   const [owner, setOwner] = useState("");
   const [name, setName] = useState("");

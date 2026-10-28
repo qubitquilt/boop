@@ -19,6 +19,7 @@ import { FeedbackTab } from "./feedback-tab";
 import { HistoryTab } from "./history-tab";
 import { StagesTab } from "./stages-tab";
 import { RunTabsNav } from "./_run-tabs-nav";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 // Static page title. The page renders as "Run detail" via the root
 // layout's "%s · <app>" template.
@@ -52,8 +53,8 @@ export default async function RunDetailPage(
 ) {
   const searchParams = await props.searchParams;
   const params = await props.params;
-  const slug = decodeURIComponent(params.slug);
-  const runID = decodeURIComponent(params.id);
+  const slug = decodeUrlSegment(params.slug);
+  const runID = decodeUrlSegment(params.id);
   const tab: TabKey = TABS.find((t) => t === (searchParams.tab ?? "summary")) ?? "summary";
 
   let run: TenantRun;

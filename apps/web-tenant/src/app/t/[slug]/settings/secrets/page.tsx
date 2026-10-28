@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, use } from "react";
 import { PageContainer, SecretInput } from "@boop/ui";
 import type { TenantAuditResponse, TenantSecretStamp } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-40 / D4-D5: the secrets screen. The OpenRouter
@@ -38,7 +39,7 @@ function randomKeySuggestion(): string {
 
 export default function SecretsSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [stamps, setStamps] = useState<TenantSecretStamp[]>([]);
   const [audit, setAudit] = useState<TenantAuditResponse["events"]>([]);
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);

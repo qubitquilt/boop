@@ -8,6 +8,7 @@ import type {
   TenantRun,
   TenantRunsResponse,
 } from "@boop/api-client/tenant";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 import {
   BoopApiError,
   fmtDuration,
@@ -64,7 +65,7 @@ export default function TenantRunsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [repo, setRepo] = useState("");
   const [status, setStatus] = useState<RunStatus | "">("");
   const [mine, setMine] = useState(false);

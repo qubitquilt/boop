@@ -4,6 +4,7 @@ import { useEffect, useState, use } from "react";
 import { runnerImageSchema, runnerResourcesSchema, type RunnerImageDoc, type RunnerResourcesDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 import { PageContainer } from "@boop/ui";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-40 / D2: the runner screen. Image source
@@ -46,7 +47,7 @@ const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0
 
 export default function RunnerSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [image, setImage] = useState<RunnerImageDoc>({});
   const [resources, setResources] = useState<RunnerResourcesDoc>({});
   const [imageStatus, setImageStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);

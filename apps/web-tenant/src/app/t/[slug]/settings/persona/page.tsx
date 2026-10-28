@@ -4,6 +4,7 @@ import { useEffect, useState, use } from "react";
 import { personaAddendumSchema, type PersonaAddendumDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 import { PageContainer } from "@boop/ui";
+import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-48 D7: the persona screen rework. The legacy
@@ -41,7 +42,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
   // Next.js 15: params is a Promise (adopted from main's
   // 4547f7c during the merge).
   const params = use(props.params);
-  const slug = decodeURIComponent(params.slug);
+  const slug = decodeUrlSegment(params.slug);
   const [picker, setPicker] = useState<PickerState>({ personas: [], plan: "solo" });
   const [personaId, setPersonaId] = useState<string>("");
   const [addendum, setAddendum] = useState<PersonaAddendumDoc>({});
