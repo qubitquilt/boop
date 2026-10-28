@@ -1300,6 +1300,15 @@ export type Finding = {
   // that reaches the ledger and the dashboard is the finding's lens
   // ("adversary-trap") and the source note in its body.
   adversaryGenerated?: boolean;
+  // BOOP-437: the GitHub review-comment id the inline for this finding
+  // landed as — freshly posted (the created REST id) or dedup-skipped
+  // (the existing comment's id, captured from the dedup listing). The
+  // findings batch ships it as `posted_comment_id`; the receiver joins
+  // it against the GraphQL thread listing's `databaseId` and caches the
+  // thread's node id on the pr_findings row, which is what lets a later
+  // run's fixed verdict resolve the thread. Absent on findings that
+  // were never inlined, failed to post, or had no resolved anchor.
+  postedCommentId?: number;
   // BOOP-360 / ADR-RETRO-C-04: a verified non-issue survives the kill
   // filter's no-anchor rule. The path is the file it verifies (the
   // anchor); the finding never appears in Findings, only in the
@@ -1896,12 +1905,24 @@ export type OctokitLike = {
   rest: {
     issues: {
       getComment: (args: unknown) => Promise<{ data: { body: string; id: number } }>;
-      createComment: (args: unknown) => Promise<{ data: { id: number; body: string } }>;
-      updateComment: (args: unknown) => Promise<{ data: unknown }>;
+      // BOOP-437 F1: the `data?` here is the boundary the null-safe id
+      // extractions guard (postReview's summary id, ensureStatusComment's
+      // slot). Real Octokit carries `data` on a 2xx, but the seam is
+      // vendor-shaped: the declared surface must make the guarded shape
+      // possible, not a fiction the next caller can dereference.
+      createComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
+      updateComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
       listComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string; user?: { login?: string }; node_id?: string }> }>;
     };
     pulls: {
-      createReviewComment: (args: unknown) => Promise<{ data: unknown }>;
+      // BOOP-437: postInlineComment reads the created comment's REST id
+      // off this payload to join the finding's posted_comment_id against
+      // the receiver's thread listing. Real Octokit returns the full
+      // comment object; `id?` models the idless payload that answers
+      // null rather than a cast at the call site, and `data?` models the
+      // absent payload the same extraction must tolerate (BOOP-437 F1:
+      // the optional chains guard a shape the boundary type declares).
+      createReviewComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
       listReviewComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string }> }>;
       // BOOP-161: the fix ship resolves the PR's head branch once
       // before pushing (the clone may be a detached checkout at

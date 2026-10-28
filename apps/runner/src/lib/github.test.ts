@@ -22,7 +22,7 @@ import {
   inlineKeyForComment,
   appendInlineKeyMarker,
   parseInlineKey,
-  listExistingInlineKeys,
+  listExistingInlineComments,
   cleanupPriorReview,
   bodyNamesReview,
   renderReviewIdMarker,
@@ -448,6 +448,32 @@ test("postReview does NOT retry a 4xx-shaped API error", async () => {
   });
   await assert.rejects(() => postReview(octokit, "## TL;DR\nnope", 1, "high", ctx), /Validation/);
   assert.equal(attempts, 1, "4xx is an answer, not a hiccup");
+});
+
+test("postReview answers null when the created comment carries no id (BOOP-437 F2)", async () => {
+  // The summary comment LANDED either way; only its id is unknown.
+  // Reverting the null-safe extraction to `posted.data.id` throws on
+  // this payload — the suite must notice the revert, not inherit a
+  // crash on a shape the boundary type now declares possible.
+  const octokit = makeFakeOctokit({
+    createComment: async () => ({ data: {} }),
+  });
+  const id = await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.equal(id, null);
+  // The landed claim above is checked, not narrated: the POST fired
+  // (after the listComments dedup sweep) and only its id was unknown.
+  assert.ok(octokit.calls.some((c) => c.createComment), "the summary POST fired");
+});
+
+test("postReview answers null when the payload has no data at all (BOOP-437 F2)", async () => {
+  // The `data?` hop of the guard: an absent payload is a declared
+  // shape (BOOP-437 F1), so it must answer null, not throw.
+  const octokit = makeFakeOctokit({
+    createComment: async () => ({}),
+  });
+  const id = await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.equal(id, null);
+  assert.ok(octokit.calls.some((c) => c.createComment), "the summary POST fired");
 });
 
 test("postReview retries the summary POST on a transport failure (no status)", async () => {
@@ -992,6 +1018,129 @@ test("postInlineComments returns landed counts, not just keys", async () => {
   assert.equal(result.keys.size, 3);
 });
 
+test("postInlineComments returns narrator id → comment id for fresh and skipped comments (BOOP-437)", async () => {
+  // The receiver's thread map joins the findings batch's
+  // posted_comment_id against the GraphQL thread listing. This pins
+  // the runner half of that join: a freshly posted comment carries
+  // the created REST id; a dedup-skipped comment carries the
+  // EXISTING comment's id (the thread a prior run posted is the one
+  // a later run's fixed verdict resolves); a failed post and an
+  // unanchorable comment carry nothing at all.
+  const { appendInlineKeyMarker, inlineKeyForComment } = await import(
+    "./github/markers.ts"
+  );
+  const dupKey = inlineKeyForComment({ path: "b.ts", line: 2, body: "y" });
+  const octokit = makeFakeOctokit({
+    listReviewComments: async () => ({
+      data: [{ id: 555, body: appendInlineKeyMarker("y", dupKey) }],
+    }),
+    createReviewComment: async (args) => {
+      if (args.path === "c.ts") throw new Error("rate-limited");
+      return { data: { id: args.path === "a.ts" ? 777 : 888 } };
+    },
+  });
+  const result = await postInlineComments(
+    octokit,
+    [
+      { path: "a.ts", line: 1, body: "x", narratorId: "B1" },
+      // The skipped side carries a raw tag on purpose: a dedup-skipped
+      // comment contributes the EXISTING comment's id, and that must
+      // normalize to the canonical key just like a fresh post does.
+      { path: "b.ts", line: 2, body: "y", narratorId: "f-2" },
+      { path: "c.ts", line: 3, body: "z", narratorId: "O3" },
+      { path: "d.ts", line: 0, body: "unanchorable", narratorId: "I4" },
+    ],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.commentIds.get("B1"), 777, "fresh post carries the created id");
+  assert.equal(result.commentIds.get("F2"), 555, "skipped inline's raw tag normalizes to the canonical key");
+  assert.ok(!result.commentIds.has("f-2"), "the skipped side's raw tag is not a second key");
+  assert.ok(!result.commentIds.has("O3"), "a failed post carries no id");
+  assert.ok(!result.commentIds.has("I4"), "an unanchorable comment carries no id");
+  assert.equal(result.posted, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.attempted, 4);
+});
+
+test("postInlineComments keeps the comment landed but idless when GitHub answers without an id (BOOP-437 F2)", async () => {
+  // F2: reverting the null-safe extraction to `created.data.id` throws
+  // on this payload instead of answering null — the suite must notice
+  // the revert. The comment LANDED, so the checklist still counts it;
+  // the thread map ships nothing for it.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async () => ({}),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 1, body: "x", narratorId: "B1" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 1, "the comment landed even without an id");
+  assert.ok(!result.commentIds.has("B1"), "no id, no thread-map entry");
+});
+
+test("postInlineComments normalizes raw narrator tags into the commentIds join (BOOP-437)", async () => {
+  // commentIds is the join key attachFindingCommentIds reads; that
+  // half normalizes to `B1`. Keying the map by the raw tag would let a
+  // lowercase or dashed narrator tag post fine and then miss silently,
+  // shipping no posted_comment_id and caching no thread.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async (args) => ({
+      data: { id: args.path === "a.ts" ? 777 : 888 },
+    }),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [
+      { path: "a.ts", line: 1, body: "x", narratorId: "b1" },
+      { path: "b.ts", line: 2, body: "y", narratorId: "B-2" },
+    ],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.commentIds.get("B1"), 777, "a lowercase tag lands under the canonical key");
+  assert.equal(result.commentIds.get("B2"), 888, "a dashed tag lands under the canonical key");
+  assert.ok(!result.commentIds.has("b1"), "the raw tag is not a second key");
+});
+
+test("postInlineComments leaves an untagged legacy inline out of the commentIds join (BOOP-437)", async () => {
+  // The legacy untagged shape still posts and still counts as landed;
+  // it names no canonical finding, so there is no key to join on. The
+  // finding then ships without posted_comment_id and its thread is not
+  // cached — accepted, not accidental. Positional correlation belongs
+  // to the reconciler's summary path, not this join.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async () => ({ data: { id: 999 } }),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 1, body: "x" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 1);
+  assert.equal(result.commentIds.size, 0);
+});
+
+test("postInlineComments omits a landed comment whose payload carries no id (BOOP-437)", async () => {
+  // Octokit's create response can arrive without a numeric id. The
+  // post still counts as landed, but there is no join key — the
+  // receiver must see no posted_comment_id rather than a wrong one.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async () => ({ data: {} }),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 1, body: "x", narratorId: "B1" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 1);
+  assert.equal(result.commentIds.size, 0);
+});
+
 test("postInlineComments posts a multi-line snippet as start_line..line (BOOP-438)", async () => {
   const posted: Array<{ line?: number; start_line?: number; start_side?: string; side?: string }> = [];
   const octokit = makeFakeOctokit({
@@ -1430,9 +1579,9 @@ test("inlineKeyForComment + appendInlineKeyMarker + parseInlineKey round-trip", 
   }
 });
 
-// --- listExistingInlineKeys (direct test) -----------------------------
+// --- listExistingInlineComments (direct test) -------------------------
 
-test("listExistingInlineKeys walks pagination and aggregates the key set (QUB-103)", async () => {
+test("listExistingInlineComments walks pagination and aggregates key → comment id (QUB-103, BOOP-437)", async () => {
   // Headline reviewer concern: the cross-page
   // `listReviewComments` pagination shape was tested
   // indirectly via postInlineComments. This test pins the
@@ -1474,12 +1623,18 @@ test("listExistingInlineKeys walks pagination and aggregates the key set (QUB-10
       };
     },
   });
-  const keys = await listExistingInlineKeys(octokit, ctx);
+  const byKey = await listExistingInlineComments(octokit, ctx);
   // All three keys are present despite the pagination.
-  assert.equal(keys.size, 3);
-  assert.ok(keys.has(`src/a.ts:1:${hashA}`));
-  assert.ok(keys.has(`src/b.ts:2:${hashB}`));
-  assert.ok(keys.has(`src/c.ts:3:${hashC}`));
+  assert.equal(byKey.size, 3);
+  assert.ok(byKey.has(`src/a.ts:1:${hashA}`));
+  assert.ok(byKey.has(`src/b.ts:2:${hashB}`));
+  assert.ok(byKey.has(`src/c.ts:3:${hashC}`));
+  // BOOP-437: each key carries its comment's REST id — the join key
+  // the receiver's thread map needs for a dedup-skipped inline (the
+  // thread a later run's fixed verdict resolves).
+  assert.equal(byKey.get(`src/a.ts:1:${hashA}`), 1);
+  assert.equal(byKey.get(`src/b.ts:2:${hashB}`), 200);
+  assert.equal(byKey.get(`src/c.ts:3:${hashC}`), 201);
   // The helper actually paginated (otherwise the keys
   // beyond page 1 would be missing). The makeFakeOctokit
   // helper records each call as a { listReviewComments: args }
@@ -1500,7 +1655,7 @@ test("listExistingInlineKeys walks pagination and aggregates the key set (QUB-10
   assert.equal(listCalls[0].per_page, 100);
 });
 
-test("listExistingInlineKeys returns an empty set when the page returns no items", async () => {
+test("listExistingInlineComments returns an empty map when the page returns no items", async () => {
   // Counter-test: an empty first page terminates the
   // pagination immediately. Without an early break the
   // helper would loop on a `page++` that never sees a
@@ -1508,21 +1663,24 @@ test("listExistingInlineKeys returns an empty set when the page returns no items
   const octokit = makeFakeOctokit({
     listReviewComments: async () => ({ data: [] }),
   });
-  const keys = await listExistingInlineKeys(octokit, ctx);
-  assert.equal(keys.size, 0);
+  const byKey = await listExistingInlineComments(octokit, ctx);
+  assert.equal(byKey.size, 0);
   const listCalls = octokit.calls
     .map((c) => c.listReviewComments)
     .filter(Boolean);
   assert.equal(listCalls.length, 1);
 });
 
-test("listExistingInlineKeys dedupes duplicate keys across pages", async () => {
-  // The same inline key can appear on multiple pages
-  // (e.g. a prior run re-posted the same comment). The
-  // Set must collapse duplicates — a future change that
-  // returned an array (or a non-Set collection) would
-  // surface as flakiness in the dedup math
-  // (Set.has vs. array.includes).
+test("listExistingInlineComments keeps the latest comment's id for duplicate keys", async () => {
+  // The same inline key can appear more than once in the
+  // listing (e.g. a bot retry that double-posted the
+  // comment). The map must collapse duplicates — a future
+  // change that returned a multi-valued collection would
+  // surface as flakiness in the dedup math. The LATEST
+  // sighting's id wins: it is the thread still live on the
+  // PR, the one a later fixed verdict should resolve — the
+  // same latest-wins rule findExistingSummaryCommentID
+  // uses (BOOP-437 review #1).
   const { createHash } = await import("node:crypto");
   const hashA = createHash("sha256").update("alpha").digest("hex").slice(0, 16);
   const key = `src/a.ts:1:${hashA}`;
@@ -1546,9 +1704,10 @@ test("listExistingInlineKeys dedupes duplicate keys across pages", async () => {
       return { data: [] };
     },
   });
-  const keys = await listExistingInlineKeys(octokit, ctx);
-  assert.equal(keys.size, 1, "duplicate keys must collapse to a single set entry");
-  assert.ok(keys.has(key));
+  const byKey = await listExistingInlineComments(octokit, ctx);
+  assert.equal(byKey.size, 1, "duplicate keys must collapse to a single map entry");
+  assert.ok(byKey.has(key));
+  assert.equal(byKey.get(key), 2, "the latest sighting's comment id wins");
 });
 
 // --- helpers for the inline-key tests ----------------------------------
@@ -2167,6 +2326,109 @@ test("ensureStatusComment creates a new comment when id is null", async () => {
     "createComment body must match the receiver template",
   );
   assert.match(create.createComment.body, /Triggered by @alice/);
+});
+
+// statusCommentFake models the one case the default fake cannot: the
+// POST lands (GitHub mints an id) but the response carries no usable
+// id, so a later listing is the only way back to the comment. The
+// listing shows the bot as author — the runner's own comments are
+// app-authored, and the lookup verifies authorship.
+function statusCommentWithIdlessCreate(createResponse: unknown) {
+  const posted: Array<{ id: number; body: string; user: { login: string } }> = [];
+  let nextId = 900;
+  const octokit = makeFakeOctokit({
+    listComments: async () => ({ data: posted }),
+    createComment: async (args) => {
+      posted.push({ id: nextId++, body: String(args.body), user: { login: "booppr[bot]" } });
+      return createResponse;
+    },
+  });
+  return { octokit, posted };
+}
+
+test("ensureStatusComment adopts the landed comment when the response has no data (BOOP-437)", async () => {
+  // The widened boundary declares `data` absent; the POST still landed.
+  // Adopting its id is what stops the next postStatus from creating a
+  // duplicate status comment.
+  const { octokit, posted } = statusCommentWithIdlessCreate({});
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 900, "the just-posted comment's id is adopted");
+  assert.equal(slot.value, 900, "the slot carries the adopted id");
+  assert.equal(posted.length, 1, "exactly one status comment landed");
+  // A second call is a slot hit — no lookup, no second create.
+  const callsBefore = octokit.calls.length;
+  assert.equal(await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice"), 900);
+  assert.equal(octokit.calls.length, callsBefore, "a populated slot makes no further calls");
+  assert.equal(posted.length, 1, "no duplicate status comment");
+});
+
+test("ensureStatusComment adopts the landed comment when data is empty (BOOP-437)", async () => {
+  const { octokit, posted } = statusCommentWithIdlessCreate({ data: {} });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 900, "the just-posted comment's id is adopted");
+  assert.equal(slot.value, 900, "the slot carries the adopted id");
+  assert.equal(posted.length, 1);
+});
+
+test("ensureStatusComment adopts this run's existing status comment before creating (BOOP-437)", async () => {
+  // The resumed-pod shape: the slot is gone, a prior attempt already
+  // posted this run's status comment, and creating again would double
+  // the header. The stable header finds it instead.
+  const body = renderInitialStatusBody(ctx, { by: "alice" });
+  const posted = [{ id: 777, body, user: { login: "booppr[bot]" } }];
+  const octokit = makeFakeOctokit({
+    listComments: async () => ({ data: posted }),
+  });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 777, "the existing status comment is reused");
+  assert.equal(slot.value, 777, "the slot carries the reused id");
+  assert.ok(
+    !octokit.calls.some((c) => c.createComment),
+    "no duplicate status comment was posted",
+  );
+});
+
+test("ensureStatusComment does not adopt a participant's quoted header (BOOP-437 F1)", async () => {
+  // The header is a visible first line any participant can quote, so
+  // the lookup verifies bot authorship on top of the prefix match.
+  const body = renderInitialStatusBody(ctx, { by: "alice" });
+  const octokit = makeFakeOctokit({
+    listComments: async () => ({
+      data: [{ id: 999, body, user: { login: "eve" } }],
+    }),
+  });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, 555, "the bot created its own comment instead of adopting eve's");
+  assert.equal(slot.value, 555);
+  assert.ok(
+    octokit.calls.some((c) => c.createComment),
+    "a non-bot prefix match must not satisfy the lookup",
+  );
+});
+
+test("ensureStatusComment fails closed when the listing is unavailable (BOOP-437 B1)", async () => {
+  // A failed lookup leaves the result uncertain: creating could
+  // double-post the header. The run skips the create and the next
+  // postStatus retries the lookup — a healthy listing then adopts or
+  // creates exactly once.
+  const octokit = makeFakeOctokit({
+    listComments: async () => {
+      throw new Error("listing down");
+    },
+    createComment: async () => ({ data: { id: 123 } }),
+  });
+  const slot: { value: number | null } = { value: null };
+  const id = await ensureStatusComment(octokit, ctx, recordingLogger(), slot, "alice");
+  assert.equal(id, null);
+  assert.equal(slot.value, null);
+  assert.ok(
+    !octokit.calls.some((c) => c.createComment),
+    "an uncertain lookup must not create",
+  );
 });
 
 test("ensureStatusComment reuses the slot on a second call", async () => {

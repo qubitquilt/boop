@@ -26,7 +26,7 @@
 //                               appendInlineKeyMarker,
 //                               parseInlineKey,
 //                               findExistingSummaryCommentID,
-//                               listExistingInlineKeys
+//                               listExistingInlineComments
 //                               (dedup concerns)
 //
 // This file re-exports the public surface so existing
@@ -66,6 +66,6 @@ export {
   renderReviewIdMarker,
   renderHeadShaMarker,
   parseInlineKey,
-  listExistingInlineKeys,
+  listExistingInlineComments,
   findExistingSummaryCommentID,
 } from "./github/markers.ts";

@@ -124,6 +124,44 @@ test("the receiver decodes the status head field this module sends (BOOP-303)", 
   );
 });
 
+test("postFindings ships posted_comment_id only for findings that carry one (BOOP-437)", async () => {
+  // The receiver's thread map keys the pr_findings stamp on this
+  // field. Undefined must be OMITTED, not sent as null — an absent
+  // field reads as "no thread was posted for this finding", which is
+  // what the receiver's map skips on.
+  sent.length = 0;
+  await postFindings(
+    [
+      {
+        id: "B1",
+        expert: "behavior",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: "a.ts",
+        line: 1,
+        postedCommentId: 777,
+      },
+      {
+        id: "F2",
+        expert: "behavior",
+        severity: "follow-up",
+        title: "t2",
+        body: "b2",
+      },
+    ],
+    makeCtx(),
+    { log: () => {}, fetchImpl: makeFetchOK() },
+  );
+  assert.equal(sent.length, 1, "one findings POST");
+  const body = JSON.parse(sent[0].init.body);
+  assert.equal(body.findings[0].posted_comment_id, 777);
+  assert.ok(
+    !("posted_comment_id" in body.findings[1]),
+    "a finding with no comment id omits the field entirely",
+  );
+});
+
 test("postTelemetry POSTs the full telemetry payload", async () => {
   sent.length = 0;
   const telem = {

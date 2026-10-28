@@ -1997,8 +1997,13 @@ the `<!-- boop-head-sha: … -->` + `<!-- boop-review-id: … -->`
 markers; `findExistingSummaryCommentID` matches those to update (not
 duplicate) an existing summary for the same run/head. Each posted
 inline embeds its tier badge image, `<!-- boop-inline: path:line:hash -->`
-(`inlineKeyForComment`) and `listExistingInlineKeys` dedups re-posts
-against it.
+(`inlineKeyForComment`) and `listExistingInlineComments` dedups re-posts
+against it. Each landed inline also contributes a canonical narrator id
+(`B1`) → REST comment id entry; `inlinesStage` stamps the matching
+finding as `posted_comment_id`, the join key the receiver's thread map
+caches as `github_thread_node_id` (`docs/receiver.md`). An untagged
+legacy inline posts but contributes no entry, and a failed post or one
+whose payload carried no id contributes none either.
 
 ## Static analysis (sub-workflow: `static-analysis`)
 
@@ -2441,7 +2446,15 @@ written" in the job log even when every write failed.
 
 The runner creates the status comment on its first `postStatus` call
 (the receiver passes `BOOP_STATUS_COMMENT_ID=0`); a resumed run
-PATCHes the comment the prior pod created. The body is:
+PATCHes the comment the prior pod created. Before creating, the
+runner looks this run's comment up by its stable header (head
+short-sha + review label) verified as bot-authored — a body prefix
+alone is quoteable by any participant. A lookup that cannot be
+completed fails closed (no create; the next `postStatus` retries the
+lookup), and the runner adopts the comment it just posted when
+GitHub's create response carries no usable id — so a retried call, a
+resumed pod whose slot was lost, or an idless create cannot
+double-post the header. The body is:
 
 > **Reviewing `a1b2c3d`** (review)
 >

@@ -28,7 +28,7 @@ import { reviewHeader } from "../../review-header.ts";
 import { statusCommentKey, withCommentWrite } from "./comment_queue.ts";
 import { confidenceBadge, inlineTierBadge, verdictBadge, type ReviewVerdict } from "../badges.ts";
 import { stripEmojiFromProse } from "../summary_format.ts";
-import { ALSO_FLAGGED_HEADING } from "../summary_reconcile.ts";
+import { ALSO_FLAGGED_HEADING, parseNarratorTag } from "../summary_reconcile.ts";
 import {
   applyChecklistToBody,
   failureSweep,
@@ -42,7 +42,8 @@ import {
   appendInlineKeyMarker,
   findExistingSummaryCommentID,
   inlineKeyForComment,
-  listExistingInlineKeys,
+  listAllIssueComments,
+  listExistingInlineComments,
   renderHeadShaMarker,
   renderReviewIdMarker,
 } from "./markers.ts";
@@ -288,6 +289,34 @@ export async function updateStatusChecklist(
   }
 }
 
+// findStatusCommentID returns this run's status comment id, matched on
+// the header line renderInitialStatusBody writes AND verified as
+// bot-authored. The header is a visible first line any participant can
+// quote (BOOP-437 review #1), so authorship is the half that cannot be
+// spoofed: without ctx.botLogin nothing is adopted. The header carries
+// the run's head short-sha and review number, so another review's status
+// comment cannot match; a PATCH keeps the header, so a retried call or
+// a resumed pod still finds the comment it already posted. Latest match
+// wins, mirroring findExistingSummaryCommentID.
+async function findStatusCommentID(
+  octokit: OctokitLike,
+  ctx: Ctx,
+  header: string,
+): Promise<number | null> {
+  // An empty header would prefix-match every comment; refuse rather
+  // than adopt an arbitrary one.
+  if (!header) return null;
+  if (!ctx.botLogin) return null;
+  const bot = ctx.botLogin.toLowerCase();
+  const comments = await listAllIssueComments(octokit, ctx);
+  let latest: number | null = null;
+  for (const c of comments) {
+    if (!c.author || c.author.toLowerCase() !== bot) continue;
+    if (c.body.startsWith(header)) latest = c.id;
+  }
+  return latest;
+}
+
 export async function ensureStatusComment(
   octokit: OctokitLike | null,
   ctx: Ctx,
@@ -300,6 +329,30 @@ export async function ensureStatusComment(
   if (!octokit) return null;
   const { log, errlog } = deps;
   const body = renderInitialStatusBody(ctx, { by: by || undefined });
+  const header = body.split("\n")[0] || "";
+  // BOOP-437 review #8: a create that returns no usable id leaves the
+  // slot empty, and the next postStatus would post a duplicate status
+  // comment. The header is this run's stable identity, so look the
+  // comment up before creating another: a retried call or a resumed pod
+  // adopts what it already posted.
+  try {
+    const existing = await findStatusCommentID(octokit, ctx, header);
+    if (existing !== null) {
+      if (slot) slot.value = existing;
+      log("status", "reused existing status comment", { comment_id: existing });
+      return existing;
+    }
+  } catch (err) {
+    // Fail closed (BOOP-437 review #9): the listing is the only way to
+    // tell this run's status comment from a duplicate. With the result
+    // uncertain, creating could double-post the header. Return without
+    // creating — postStatus retries ensureStatusComment on the next
+    // stage, and a healthy listing then adopts or creates exactly once.
+    errlog("status", "status comment lookup failed; skipping create (fail closed)", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return null;
+  }
   try {
     const { data: created } = await octokit.rest.issues.createComment({
       owner: ctx.prOwner,
@@ -307,11 +360,26 @@ export async function ensureStatusComment(
       issue_number: Number(ctx.prNumber),
       body,
     });
-    if (slot) slot.value = created.id;
+    let id = created?.id ?? null;
+    if (typeof created?.id !== "number") {
+      // The POST landed but the response carried no usable id — the
+      // widened boundary declares that shape. Adopt the comment we just
+      // created (it is already visible in the listing) rather than
+      // leave the slot empty: an empty slot is what turns the next call
+      // into a duplicate.
+      try {
+        id = await findStatusCommentID(octokit, ctx, header);
+      } catch (err) {
+        log("status", "status comment adoption lookup failed", {
+          err: String(err instanceof Error ? err.message : err),
+        });
+      }
+    }
+    if (slot) slot.value = id;
     log("status", "created initial status comment", {
-      comment_id: created.id,
+      comment_id: id,
     });
-    return created.id;
+    return id;
   } catch (err) {
     errlog("status", "create initial status comment failed", {
       err: String(err instanceof Error ? err.message : err),
@@ -320,9 +388,9 @@ export async function ensureStatusComment(
   }
 }
 
-// postReview returns the comment id the summary landed on (null when
-// GitHub's response carried none). The cleanup stage reads it so it
-// can exclude the current summary from "prior" retirement.
+// postReview returns the comment id the summary landed on. The
+// cleanup stage reads it so it can exclude the current summary from
+// "prior" retirement.
 export async function postReview(
   octokit: OctokitLike,
   body: string,
@@ -401,7 +469,10 @@ export async function postReview(
   // before. Create is idempotent under a lost 2xx (the dedup
   // marker + findExistingSummaryCommentID sweep-up on the next
   // re-review).
-  const post = async (): Promise<unknown> => {
+  // `data?` is the boundary BOOP-437 F1 asked the type to declare: the
+  // extraction below tolerates an idless or absent payload, so the
+  // shape it guards has to be possible, not a fiction.
+  const post = async (): Promise<{ data?: { id?: number } }> => {
     if (existingId) {
       return octokit.rest.issues.updateComment({
         owner: ctx.prOwner,
@@ -428,8 +499,7 @@ export async function postReview(
       review_id: ctx.reviewId || null,
     });
   }
-  const data = posted as { data?: { id?: number } } | undefined;
-  return existingId ?? (typeof data?.data?.id === "number" ? data.data.id : null);
+  return existingId ?? (typeof posted?.data?.id === "number" ? posted.data.id : null);
 }
 
 // withTransientRetry runs fn up to 3 times, sleeping 2s between
@@ -480,7 +550,7 @@ async function postInlineComment(
   octokit: OctokitLike,
   c: { body: string; path: string; line: number; endLine?: number },
   ctx: Ctx,
-): Promise<void> {
+): Promise<number | null> {
   // BOOP-438: a multi-line snippet (endLine > line) posts as GitHub's
   // `start_line..line` range. A single-line anchor keeps the one-line
   // shape. The range always comes from a hunk match, so both ends are
@@ -489,7 +559,7 @@ async function postInlineComment(
     typeof c.endLine === "number" &&
     Number.isInteger(c.endLine) &&
     c.endLine > c.line;
-  await octokit.rest.pulls.createReviewComment({
+  const created = await octokit.rest.pulls.createReviewComment({
     owner: ctx.prOwner,
     repo: ctx.prRepo,
     pull_number: Number(ctx.prNumber),
@@ -500,6 +570,14 @@ async function postInlineComment(
     line: multi ? c.endLine : c.line,
     side: "RIGHT",
   });
+  // BOOP-437: the created REST comment id. The receiver joins it against
+  // the GraphQL thread listing's `databaseId` (the same numeric id for
+  // review comments) to cache the thread's node id on the pr_findings
+  // row — the mapping a later run's fixed verdict resolves with. The
+  // idless payload the boundary types (`id?: number`) answers null, and
+  // an absent response or `data` does too — the join ships no id rather
+  // than a wrong one or a thrown error.
+  return typeof created?.data?.id === "number" ? created.data.id : null;
 }
 
 export type InlinePostResult = {
@@ -507,6 +585,16 @@ export type InlinePostResult = {
   // the placement-check input postReview's inline-only rule is
   // defined against.
   keys: ReadonlySet<string>;
+  // BOOP-437: canonical narrator id (`B1`) → GitHub review-comment id,
+  // for comments that landed — freshly posted ones carry the created
+  // id, and dedup-skipped ones carry the EXISTING comment's id (the
+  // thread a prior run posted is the one a later fixed verdict
+  // resolves). Keys are normalized at this source, so a raw `b1` or
+  // `B-1` tag lands under the same key attachFindingCommentIds reads.
+  // Findings the batch could not correlate stay absent — an untagged
+  // legacy inline included — and the receiver's thread map skips them
+  // exactly as before.
+  commentIds: ReadonlyMap<string, number>;
   // What actually landed. attempted counts the comments the
   // review carried; skipped counts duplicates detected via the
   // inline-key markers; failed counts posts that rejected. The
@@ -545,10 +633,16 @@ export async function postInlineComments(
       unanchored,
     });
   }
-  let existingKeys = new Set<string>();
+  // BOOP-437: key → existing comment id. The dedup check and the
+  // thread-cache capture read the same listing — a re-run's skipped
+  // inline is exactly the comment whose thread a later fixed verdict
+  // must resolve.
+  const existingIds = new Map<string, number>();
   if (anchored.length > 0) {
     try {
-      existingKeys = await listExistingInlineKeys(octokit, ctx);
+      for (const [k, id] of await listExistingInlineComments(octokit, ctx)) {
+        existingIds.set(k, id);
+      }
     } catch (err) {
       errlog("inline", "list existing inline comments failed; proceeding without dedup", {
         err: String(err instanceof Error ? err.message : err),
@@ -573,7 +667,10 @@ export async function postInlineComments(
     return { c, key, body };
   });
 
-  const toPost = enriched.filter(({ key }) => !existingKeys.has(key));
+  const toPost = enriched.filter(({ key }) => !existingIds.has(key));
+  const skippedKeys = new Set(
+    enriched.filter(({ key }) => existingIds.has(key)).map(({ key }) => key),
+  );
   const skipped = anchored.length - toPost.length;
   if (skipped > 0) {
     log("inline", `skipped ${skipped}/${anchored.length} inline comments (already posted)`, {
@@ -584,10 +681,33 @@ export async function postInlineComments(
   const results = await Promise.allSettled(
     toPost.map(({ body, c }) => postInlineComment(octokit, { ...c, body }, ctx)),
   );
+  // BOOP-437: canonical narrator id → GitHub review-comment id for
+  // every comment that landed. Fresh posts carry the created id;
+  // dedup-skipped ones carry the EXISTING comment's id (the thread a
+  // prior run posted is the one a later run's fixed verdict resolves).
+  // Failed posts and untagged legacy inlines stay absent so the
+  // receiver skips them instead of caching a wrong id.
+  const commentIds = new Map<string, number>();
+  const addCommentId = (
+    narratorId: string | undefined,
+    id: number | null | undefined,
+  ) => {
+    // The join's other half (attachFindingCommentIds) reads canonical
+    // `B1`, so normalize here: a raw `b1` or `B-1` must not post fine
+    // and then miss silently.
+    const key = parseNarratorTag(narratorId);
+    if (!key || typeof id !== "number") return;
+    commentIds.set(key, id);
+  };
+  for (const { c, key } of enriched) {
+    if (skippedKeys.has(key)) addCommentId(c.narratorId, existingIds.get(key));
+  }
   let ok = 0;
   results.forEach((r, i) => {
+    const entry = toPost[i];
     if (r.status === "fulfilled") {
       ok++;
+      if (entry) addCommentId(entry.c.narratorId, r.value);
     } else {
       const c = toPost[i]?.c;
       if (!c) return;
@@ -602,14 +722,16 @@ export async function postInlineComments(
     const tail = skipped > 0 ? ` (${skipped} skipped as duplicates)` : "";
     log("done", `posted ${ok}/${anchored.length} inline comments${tail}`);
   }
-  const allKeys = new Set<string>(existingKeys);
+  const allKeys = new Set<string>(existingIds.keys());
   for (const { key } of enriched) allKeys.add(key);
   // Return the keys of comments that already existed OR
   // were just posted (the placement-check input), plus what
   // actually landed vs was skipped or failed — the status
   // checklist's "Post inline findings" row renders from that.
+  // commentIds is the thread-cache input the findings batch ships.
   return {
     keys: allKeys,
+    commentIds,
     posted: ok,
     skipped,
     attempted: comments.length,
