@@ -18,28 +18,45 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
-/** Parse a ParamError body ({field, message}) when present. */
-function parseParamError(raw: string): { field: string; message: string } | null {
+/**
+ * parseJSONBody keeps the receiver's error body available to callers
+ * that need a field the message drops — the on-demand trigger's 409
+ * carries the duplicate run's `run_id`, which the UI turns into a
+ * "View run" link. A non-JSON or empty body is undefined.
+ */
+function parseJSONBody(raw: string): unknown {
+  if (!raw) return undefined;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (isRecord(parsed) && typeof parsed["field"] === "string" && typeof parsed["message"] === "string") {
-      return { field: parsed["field"], message: parsed["message"] };
-    }
+    return JSON.parse(raw);
   } catch {
-    // plain-text error body
+    return undefined;
   }
-  return null;
+}
+
+/**
+ * paramFromBody derives the {field, message} view from the one parsed
+ * body. Keeping it derived means the two representations cannot drift.
+ */
+function paramFromBody(body: unknown): { field: string; message: string } | undefined {
+  if (!isRecord(body)) return undefined;
+  if (typeof body["field"] === "string" && typeof body["message"] === "string") {
+    return { field: body["field"], message: body["message"] };
+  }
+  return undefined;
 }
 
 export class BoopApiError extends Error {
+  readonly param?: { field: string; message: string };
+
   constructor(
     readonly status: number,
     message: string,
-    /** {field, message} when the receiver sent the structured shape. */
-    readonly param?: { field: string; message: string },
+    /** The parsed error body, when the receiver sent one. */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = "BoopApiError";
+    this.param = paramFromBody(body);
   }
 }
 
@@ -81,7 +98,11 @@ export class BoopApiClient {
     });
     const raw = await res.text();
     if (!res.ok) {
-      throw new BoopApiError(res.status, `boop api ${res.status}: ${raw.slice(0, 200)}`, parseParamError(raw) ?? undefined);
+      throw new BoopApiError(
+        res.status,
+        `boop api ${res.status}: ${raw.slice(0, 200)}`,
+        parseJSONBody(raw),
+      );
     }
     if (!raw) return {};
     try {

@@ -525,8 +525,8 @@ Rules that hold at every width:
 the stock shadcn/ui components, restyled only through the token layer —
 they carry no Boop-specific colour of their own. button, card, input,
 badge, table, tabs, select, dialog, sheet, dropdown-menu, tooltip,
-separator, avatar, scroll-area, skeleton, toggle-group, label, switch,
-checkbox, popover, sonner, sidebar.
+alert, separator, avatar, scroll-area, skeleton, toggle-group, label,
+switch, checkbox, popover, sonner, sidebar.
 
 **The domain primitives** live in `packages/ui/src/<domain>/` and are built
 on top of the registry. They carry the Boop-specific behaviour: the

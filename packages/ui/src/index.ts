@@ -62,6 +62,95 @@ export * from "./lib/utils";
 // from; the consoles need it directly for the states that have no
 // status-badge primitive (tenant active/paused, finding posted state).
 export { Badge, badgeVariants } from "./components/ui/badge";
+
+// The shadcn registry primitives the consoles compose with. These were
+// vendored but not on the barrel, so pages reached for native inputs
+// or hand-rolled markup instead. Exporting them is what makes the
+// convention usable from `@boop/ui`.
+export {
+  Alert,
+  AlertTitle,
+  AlertDescription,
+} from "./components/ui/alert";
+export {
+  Card,
+  CardHeader,
+  CardFooter,
+  CardTitle,
+  CardAction,
+  CardDescription,
+  CardContent,
+} from "./components/ui/card";
+export { Checkbox } from "./components/ui/checkbox";
+export {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogOverlay,
+  DialogPortal,
+  DialogTitle,
+  DialogTrigger,
+} from "./components/ui/dialog";
+export { Label } from "./components/ui/label";
+export {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select";
+export { Separator } from "./components/ui/separator";
+export { Skeleton } from "./components/ui/skeleton";
+export { Switch } from "./components/ui/switch";
+export {
+  Table,
+  TableHeader,
+  TableBody,
+  TableFooter,
+  TableHead,
+  TableRow,
+  TableCell,
+  TableCaption,
+} from "./components/ui/table";
+export {
+  ToggleGroup,
+  ToggleGroupItem,
+} from "./components/ui/toggle-group";
+
+// The icon library is lucide (the shadcn project's iconLibrary). The
+// apps read icons from here rather than adding a second dependency or
+// drawing another one-off SVG.
+export {
+  ActivityIcon,
+  ChartLineIcon,
+  CheckIcon,
+  CircleDotIcon,
+  CircleIcon,
+  ContainerIcon,
+  CpuIcon,
+  CreditCardIcon,
+  ExternalLinkIcon,
+  FileCode2Icon,
+  FolderGit2Icon,
+  GitPullRequestIcon,
+  HomeIcon,
+  KeyRoundIcon,
+  MinusIcon,
+  ScrollTextIcon,
+  SettingsIcon,
+  SparklesIcon,
+  UserRoundIcon,
+  UsersIcon,
+  WalletIcon,
+  XIcon,
+} from "lucide-react";
+
 export { swatches, type Swatch } from "./brand/palette";
 export { BoopMascot, type MascotProps, type MascotVariant } from "./brand/mascot";
 

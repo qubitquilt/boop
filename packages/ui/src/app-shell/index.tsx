@@ -272,6 +272,10 @@ function NavList({
           // name's owner: without it a rail-mode screen-reader pass
           // hears nothing but "(none)" for the whole nav.
           "aria-label": it.label,
+          // A 33px row is right for a mouse and too small for a thumb.
+          // The token layer grows [data-boop-touch] to 40px under
+          // pointer:coarse; marking the row is what opts it in.
+          "data-boop-touch": "",
           "aria-current": (active ? "page" : undefined) as "page" | undefined,
           style: {
             ...(active ? navItemActive : navItem),

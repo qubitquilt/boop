@@ -3,7 +3,17 @@
 import { useEffect, useState, use } from "react";
 import { personaAddendumSchema, type PersonaAddendumDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
-import { PageContainer } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  Input,
+  Label,
+  PageContainer,
+  XIcon,
+} from "@boop/ui";
+import { cn } from "@boop/ui/lib/utils";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
@@ -39,8 +49,6 @@ const TONE_SLIDERS: { key: "humor" | "formality" | "verbosity"; label: string; l
 const MAX_NOTES = 2000;
 
 export default function PersonaSettingsPage(props: { params: Promise<{ slug: string }> }) {
-  // Next.js 15: params is a Promise (adopted from main's
-  // 4547f7c during the merge).
   const params = use(props.params);
   const slug = decodeUrlSegment(params.slug);
   const [picker, setPicker] = useState<PickerState>({ personas: [], plan: "solo" });
@@ -131,98 +139,130 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
   }
 
   return (
-    // auto-fit, not two fixed tracks: the live preview sits beside
-  // the form on desktop and stacks under it once the pane narrows,
-  // with no breakpoint to keep in sync.
-  <PageContainer gap="gap-6">
+    <PageContainer gap="gap-6">
       <section>
-        <h3 style={{ margin: "0 0 0.5rem" }}>Persona</h3>
-        <p style={{ margin: "0 0 1rem", fontSize: "0.875rem", color: "var(--boop-fg-muted)" }}>
+        <h3 className="text-lg font-semibold text-foreground">Persona</h3>
+        <p className="mb-4 mt-1 text-sm text-muted-foreground">
           The voice every review runs under. Options are filtered to your {picker.plan} plan.
         </p>
-        {loadError ? <p role="alert">{loadError}</p> : null}
-        <div role="radiogroup" aria-label="Persona">
-          {picker.personas.map((p) => (
-            <label
-              key={p.id}
-              style={{
-                display: "block",
-                border: personaId === p.id ? "2px solid var(--boop-accent)" : "1px solid var(--boop-border)",
-                borderRadius: "var(--boop-radius-md, 8px)",
-                padding: "0.75rem",
-                marginBottom: "0.5rem",
-                cursor: "pointer",
-              }}
-            >
-              <input
-                type="radio"
-                name="persona"
-                value={p.id}
-                checked={personaId === p.id}
-                onChange={() => {
-                  setPersonaId(p.id);
-                  setSaved(false);
-                }}
-              />{" "}
-              <strong>{p.display_name}</strong>
-              <div style={{ fontSize: "0.875rem", color: "var(--boop-fg-muted)", marginTop: "0.25rem" }}>
-                {p.description}
-              </div>
-            </label>
-          ))}
+        {loadError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{loadError}</AlertDescription>
+          </Alert>
+        ) : null}
+        <div role="radiogroup" aria-label="Persona" className="flex flex-col gap-2">
+          {picker.personas.map((p) => {
+            const selected = personaId === p.id;
+            return (
+              <label
+                key={p.id}
+                className={cn(
+                  "block cursor-pointer rounded-md border p-3 transition-colors",
+                  selected ? "border-primary bg-accent/40" : "border-border hover:bg-accent/20",
+                )}
+              >
+                <span className="flex items-start gap-2">
+                  <input
+                    type="radio"
+                    name="persona"
+                    value={p.id}
+                    checked={selected}
+                    onChange={() => {
+                      setPersonaId(p.id);
+                      setSaved(false);
+                    }}
+                    className="mt-1"
+                    style={{ accentColor: "var(--primary)" }}
+                  />
+                  <span className="min-w-0">
+                    <strong className="text-sm font-medium text-foreground">{p.display_name}</strong>
+                    <span className="mt-1 block text-sm text-muted-foreground">{p.description}</span>
+                  </span>
+                </span>
+              </label>
+            );
+          })}
         </div>
       </section>
 
       <section>
-        <h3 style={{ margin: "0 0 0.5rem" }}>Addendum</h3>
-        <p style={{ margin: "0 0 1rem", fontSize: "0.875rem", color: "var(--boop-fg-muted)" }}>
+        <h3 className="text-lg font-semibold text-foreground">Addendum</h3>
+        <p className="mb-4 mt-1 text-sm text-muted-foreground">
           Organization-specific guidance layered on top. The persona honors only the slots it declares; the hard rules are never overridden.
         </p>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
-          <legend>Vocabulary overrides</legend>
+        <fieldset className="mb-3 rounded-md border p-3">
+          <legend className="px-1 text-sm font-medium">Vocabulary overrides</legend>
           {(addendum.vocabulary_overrides ?? []).map((v, i) => (
-            <div key={i} style={{ margin: "0.25rem 0" }}>
-              use <code>{v.to}</code> instead of <code>{v.from}</code>{" "}
-              <button type="button" onClick={() => patchAddendum({ vocabulary_overrides: (addendum.vocabulary_overrides ?? []).filter((_, j) => j !== i) })}>
+            <div key={i} className="flex flex-wrap items-center gap-2 py-1 text-sm">
+              <span>
+                use <code className="font-mono text-foreground">{v.to}</code> instead of{" "}
+                <code className="font-mono text-foreground">{v.from}</code>
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  patchAddendum({
+                    vocabulary_overrides: (addendum.vocabulary_overrides ?? []).filter(
+                      (_, j) => j !== i,
+                    ),
+                  })
+                }
+              >
                 remove
-              </button>
+              </Button>
             </div>
           ))}
-          <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
-            <input
-              placeholder="from"
-              aria-label="Term to replace (from)"
-              value={vocabFrom}
-              onChange={(e) => setVocabFrom(e.target.value)}
-              style={{ flex: 1 }}
-            />
-            <input
-              placeholder="to"
-              aria-label="Replacement word (to)"
-              value={vocabTo}
-              onChange={(e) => setVocabTo(e.target.value)}
-              style={{ flex: 1 }}
-            />
-            <button type="button" onClick={addVocabPair}>
+          <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="vocab-from" className="text-xs text-muted-foreground">
+                From
+              </Label>
+              <Input
+                id="vocab-from"
+                placeholder="from"
+                aria-label="Term to replace (from)"
+                value={vocabFrom}
+                onChange={(e) => setVocabFrom(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="vocab-to" className="text-xs text-muted-foreground">
+                To
+              </Label>
+              <Input
+                id="vocab-to"
+                placeholder="to"
+                aria-label="Replacement word (to)"
+                value={vocabTo}
+                onChange={(e) => setVocabTo(e.target.value)}
+              />
+            </div>
+            <Button variant="secondary" size="sm" onClick={addVocabPair}>
               add
-            </button>
+            </Button>
           </div>
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
-          <legend>Forbidden terms</legend>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginBottom: "0.5rem" }}>
+        <fieldset className="mb-3 rounded-md border p-3">
+          <legend className="px-1 text-sm font-medium">Forbidden terms</legend>
+          <div className="mb-2 flex flex-wrap gap-1.5">
             {(addendum.forbidden_terms ?? []).map((t) => (
-              <span key={t} style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius-sm)", padding: "0.1rem 0.5rem", fontSize: "0.875rem" }}>
-                {t}{" "}
-                <button type="button" aria-label={`remove ${t}`} onClick={() => removeTerm(t)}>
-                  ×
+              <Badge key={t} variant="outline" className="gap-1 pr-1">
+                {t}
+                <button
+                  type="button"
+                  aria-label={`remove ${t}`}
+                  onClick={() => removeTerm(t)}
+                  className="rounded-sm p-0.5 hover:bg-accent hover:text-accent-foreground"
+                >
+                  <XIcon aria-hidden />
                 </button>
-              </span>
+              </Badge>
             ))}
           </div>
-          <input
+          <Input
             placeholder="add a term…"
             aria-label="Add a forbidden term"
             value={chipDraft}
@@ -236,14 +276,17 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           />
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
-          <legend>Tone sliders</legend>
+        <fieldset className="mb-3 rounded-md border p-3">
+          <legend className="px-1 text-sm font-medium">Tone sliders</legend>
           {TONE_SLIDERS.map((s) => {
             const current = addendum.tone_sliders?.[s.key] ?? 0;
             const min = s.key === "humor" ? 0 : -2;
             return (
-              <label key={s.key} style={{ display: "block", margin: "0.4rem 0" }}>
-                {s.label}: <strong>{s.levels[current] ?? current}</strong>
+              <label key={s.key} className="mb-2 block text-sm">
+                <span className="text-muted-foreground">{s.label}:</span>{" "}
+                <strong className="font-medium text-foreground">
+                  {s.levels[current] ?? current}
+                </strong>
                 <input
                   type="range"
                   min={min}
@@ -255,49 +298,50 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
                       tone_sliders: { ...(addendum.tone_sliders ?? {}), [s.key]: Number(e.target.value) },
                     })
                   }
-                  style={{ width: "100%" }}
+                  className="mt-1 w-full"
+                  style={{ accentColor: "var(--primary)" }}
                 />
               </label>
             );
           })}
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
-          <legend>Naming conventions</legend>
-          <input
+        <fieldset className="mb-3 rounded-md border p-3">
+          <legend className="px-1 text-sm font-medium">Naming conventions</legend>
+          <Input
             value={addendum.naming_conventions ?? ""}
             onChange={(e) => patchAddendum({ naming_conventions: e.target.value })}
-            style={{ width: "100%" }}
             placeholder="e.g. use camelCase for test helpers"
             aria-label="Naming conventions"
           />
         </fieldset>
 
-        <fieldset style={{ border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", marginBottom: "0.75rem" }}>
-          <legend>
-            Notes{" "}
-            <span style={{ float: "right", color: notesOver ? "var(--boop-blocking)" : "inherit" }}>
-              {notesLen}/{MAX_NOTES}
-            </span>
+        <fieldset className="mb-3 rounded-md border p-3">
+          <legend className="px-1 text-sm font-medium">
+            Notes <span className={cn("float-right text-xs", notesOver ? "text-destructive" : "text-muted-foreground")}>{notesLen}/{MAX_NOTES}</span>
           </legend>
           <textarea
             value={addendum.notes ?? ""}
             onChange={(e) => patchAddendum({ notes: e.target.value })}
             rows={4}
-            style={{ width: "100%" }}
             aria-label="Notes"
+            className="w-full rounded-md border bg-muted p-2 text-sm text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           />
         </fieldset>
 
         {serverError ? (
-          <p role="alert" style={{ color: "#c00" }}>
-            {serverError}
+          <Alert variant="destructive" className="mb-3">
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
+        {saved ? (
+          <p className="mb-3 text-sm text-status-succeeded-fg">
+            Saved — the next runner Job picks it up.
           </p>
         ) : null}
-        {saved ? <p style={{ color: "var(--boop-status-succeeded-fg, #1a6b3c)" }}>Saved — the next runner Job picks it up.</p> : null}
-        <button type="button" onClick={save} disabled={notesOver}>
+        <Button variant="primary" onClick={save} disabled={notesOver}>
           Save persona
-        </button>
+        </Button>
       </section>
     </PageContainer>
   );

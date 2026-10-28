@@ -1,7 +1,25 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { AppShell } from "@boop/ui";
+import {
+  ActivityIcon,
+  AppShell,
+  ChartLineIcon,
+  ContainerIcon,
+  CreditCardIcon,
+  CpuIcon,
+  FileCode2Icon,
+  FolderGit2Icon,
+  GitPullRequestIcon,
+  HomeIcon,
+  KeyRoundIcon,
+  ScrollTextIcon,
+  SettingsIcon,
+  SparklesIcon,
+  UserRoundIcon,
+  UsersIcon,
+  WalletIcon,
+} from "@boop/ui";
 import type { MouseEvent, ReactNode } from "react";
 
 /**
@@ -20,10 +38,12 @@ import type { MouseEvent, ReactNode } from "react";
 
 type NavLink = { key: string; label: string; href: string };
 
+// The work queue comes before the history. A tenant opens the console
+// to see what Boop found on a PR; the runs feed is the operator view.
 const PRIMARY: NavLink[] = [
   { key: "home", label: "Home", href: "/home" },
-  { key: "runs", label: "Runs", href: "/runs" },
   { key: "prs", label: "PRs", href: "/prs" },
+  { key: "runs", label: "Runs", href: "/runs" },
   { key: "reports", label: "Reports", href: "/reports" },
   { key: "billing", label: "Billing", href: "/billing" },
 ];
@@ -68,62 +88,33 @@ function activeKeyFor(path: string): string {
   return "home";
 }
 
+// The icon set is lucide (the shadcn iconLibrary). The previous
+// hand-drawn set had one fallback dot for every Workspace item, so the
+// settings section was a column of identical bullets. Distinct icons
+// and one library is the convention the rest of the registry already
+// follows.
+const NAV_ICONS: Record<string, typeof HomeIcon> = {
+  home: HomeIcon,
+  prs: GitPullRequestIcon,
+  runs: ActivityIcon,
+  reports: ChartLineIcon,
+  billing: CreditCardIcon,
+  persona: UserRoundIcon,
+  models: CpuIcon,
+  skills: SparklesIcon,
+  budget: WalletIcon,
+  runner: ContainerIcon,
+  setup: FileCode2Icon,
+  secrets: KeyRoundIcon,
+  repos: FolderGit2Icon,
+  members: UsersIcon,
+  audit: ScrollTextIcon,
+  settings: SettingsIcon,
+};
+
 function NavIcon({ name }: { name: string }): ReactNode {
-  switch (name) {
-    case "home":
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <path d="m3 11 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7h-6v7H5a2 2 0 0 1-2-2v-9Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-        </svg>
-      );
-    case "runs":
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <path d="M3 12h3l2.1-5 3.8 10 2.2-5H21" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "prs":
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <circle cx="6" cy="5" r="2" stroke="currentColor" strokeWidth="1.7" />
-          <circle cx="18" cy="6" r="2" stroke="currentColor" strokeWidth="1.7" />
-          <circle cx="6" cy="19" r="2" stroke="currentColor" strokeWidth="1.7" />
-          <path d="M6 7v10M8 7c5 0 4 7 8 7h2M18 8v6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-        </svg>
-      );
-    case "reports":
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <path d="M3 3v18h18M7 16l4-6 4 3 5-7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "billing":
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <path d="M12 2v20M17 6H9.5a2.5 2.5 0 0 0 0 5h5a2.5 2.5 0 0 1 0 5H7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "audit":
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <path d="M4 5h16v14H4z" stroke="currentColor" strokeWidth="1.7" />
-          <path d="M4 14h4l2 2h4l2-2h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-        </svg>
-      );
-    case "settings":
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7" />
-          <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.9l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.91-.34 1.7 1.7 0 0 0-1 1.55V21h-4v-.08a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.9.34l-.07.06-2.82-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3v-4h.08a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.9l-.06-.07 2.83-2.82.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3h4v.08a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.9-.34l.07-.06 2.82 2.83-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1H21v4h-.08a1.7 1.7 0 0 0-1.55 1Z" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      );
-    default:
-      return (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="2" fill="currentColor" />
-        </svg>
-      );
-  }
+  const Icon = NAV_ICONS[name] ?? SettingsIcon;
+  return <Icon size={14} aria-hidden />;
 }
 
 // AppShell renders href as a real anchor; onClick preventDefaults and

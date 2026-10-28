@@ -106,7 +106,11 @@ Scenario("the runs list row carries the PR title and is clickable", async ({ I }
     for (;;) {
       if (re.test(page.url())) return;
       try {
-        await page.getByText("Add the PR entity wave").first().click({ timeout: 5000 });
+        await page
+          .getByText("Add the PR entity wave")
+          .filter({ visible: true })
+          .first()
+          .click({ timeout: 5000 });
       } catch {
         // hydration race
       }
@@ -131,8 +135,15 @@ Scenario("the header renders the PR facts and the runs table links out", async (
     await page.waitForLoadState("networkidle");
   });
   await seeTextLoose(I, "Every review");
-  await I.usePlaywrightTo("click the first run row", async ({ page }) => {
-    await page.locator("[data-boop-shell] table tbody tr").first().click({ timeout: 10000 });
+  await I.usePlaywrightTo("click the first review row", async ({ page }) => {
+    // The findings ledger is the first table on the hub; the review
+    // history is the second. Click the review row, not the finding.
+    await page
+      .locator("[data-boop-shell] table")
+      .nth(1)
+      .locator("tbody tr")
+      .first()
+      .click({ timeout: 10000 });
     await page.waitForURL(/\/t\/acme\/runs\/run-99/, { timeout: 10000 });
   });
 });
@@ -143,7 +154,7 @@ Scenario("a severity tag filters the findings table", async ({ I }) => {
     await page.waitForLoadState("networkidle");
   });
   await I.usePlaywrightTo("check the findings filter", async ({ page }) => {
-    const table = page.locator("[data-boop-shell] table").nth(1);
+    const table = page.locator("[data-boop-shell] table").nth(0);
     const before = await table.locator("tbody tr").count();
     if (before !== 2) throw new Error(`expected 2 findings rows, got ${before}`);
     await page.locator('[data-testid="boop-tag-high"]').click();

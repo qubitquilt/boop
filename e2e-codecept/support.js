@@ -277,7 +277,14 @@ export async function seeTextLoose(I, text, timeout = 15000) {
   const timeoutMs = timeoutBudget(timeout);
   await I.usePlaywrightTo(`see text "${text}"`, async ({ page }) => {
     try {
-      await page.getByText(text, { exact: false }).first().waitFor({ timeout: timeoutMs });
+      // The console renders one responsive variant per breakpoint (a
+      // table and a card list) and hides the other with display:none.
+      // "See" means the reader can see it, not that the markup exists.
+      await page
+        .getByText(text, { exact: false })
+        .filter({ visible: true })
+        .first()
+        .waitFor({ timeout: timeoutMs });
     } catch (err) {
       if (!isTimeout(err)) throw err;
       throw new Error(`text not found within ${timeoutMs}ms: ${text}`);
@@ -302,7 +309,12 @@ export async function seeElementVisible(I, selector, options = {}) {
   await I.usePlaywrightTo(`wait for element ${selector} to be visible (${timeoutMs}ms)`, async ({ page }) => {
     const root = within ? page.locator(within).first() : page;
     try {
-      await root.locator(selector).first().waitFor({ state: "visible", timeout: timeoutMs });
+      // Skip the hidden responsive twin when both variants match.
+      await root
+        .locator(selector)
+        .filter({ visible: true })
+        .first()
+        .waitFor({ state: "visible", timeout: timeoutMs });
     } catch (err) {
       if (!isTimeout(err)) throw err;
       throw new Error(`element not visible or absent within ${timeoutMs}ms: ${selector}`);

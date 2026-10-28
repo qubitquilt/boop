@@ -1,9 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import { BarSeriesChart, Button, PageContainer, Surface, SurfaceHeaderTitle, TimeRangePicker, TimeSeriesChart } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  BarSeriesChart,
+  Button,
+  EmptyState,
+  PageContainer,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+  TimeRangePicker,
+  TimeSeriesChart,
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@boop/ui";
 
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
+import { bucketLabel } from "@/lib/reports";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
@@ -33,29 +48,6 @@ const DIMENSIONS = [
 ] as const;
 
 type Dimension = (typeof DIMENSIONS)[number][0];
-
-const pillBase: React.CSSProperties = {
-  padding: "4px 10px",
-  borderRadius: "var(--boop-radius-sm)",
-  // Longhand border properties: pillActive overrides borderColor, and
-  // mixing the `border` shorthand with `borderColor` on rerender makes
-  // React warn (and can leave a stale color).
-  borderWidth: 1,
-  borderStyle: "solid",
-  borderColor: "var(--boop-border)",
-  background: "transparent",
-  color: "var(--boop-fg-soft)",
-  fontSize: "var(--boop-font-size-2xs)",
-  cursor: "pointer",
-  fontFamily: "inherit",
-};
-
-const pillActive: React.CSSProperties = {
-  ...pillBase,
-  background: "var(--boop-accent-soft)",
-  color: "var(--boop-accent-on-soft)",
-  borderColor: "var(--boop-accent)",
-};
 
 function bucketFor(from: string, to: string): "hour" | "day" | "week" {
   const spanDays = (new Date(to).getTime() - new Date(from).getTime()) / 86400_000;
@@ -187,67 +179,42 @@ function DimensionCard({
       header={
         <SurfaceHeaderTitle
           title={title}
-          subtitle={rows ? `${rows.length} buckets in range` : "Loading…"}
+          subtitle={rows ? bucketLabel(rows.length) : "Loading…"}
         />
       }
       actions={
-        rows ? (
-          <Button size="sm" onClick={() => download(rows ?? [], dim, slug)}>
-            CSV
+        rows && rows.length > 0 ? (
+          <Button size="sm" variant="ghost" onClick={() => download(rows ?? [], dim, slug)}>
+            Export CSV
           </Button>
         ) : null
       }
     >
       {error ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
-          {error}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       ) : null}
       {!error && rows === null ? (
-        <p
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
-          Loading…
-        </p>
+        <div className="flex flex-col gap-3" aria-busy>
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-24 w-full" />
+        </div>
       ) : null}
       {rows !== null && rows.length === 0 ? (
-        <p
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
-          No data in range.
-        </p>
+        <EmptyState
+          title="No data in this range."
+          description="Pick a wider time range or a range where reviews ran."
+        />
       ) : null}
       {rows !== null && rows.length > 0 ? (
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "var(--boop-spacing-md)",
-          }}
-        >
-          <TimeSeriesChart label="runs" points={series} />
+        <div className="flex flex-col gap-4">
+          {/* A one-point line chart is a blank plot with a dot. Show the
+              bars (which still carry the single value) and only draw the
+              time series once there is a trend to draw. */}
+          {series.length > 1 ? <TimeSeriesChart label="runs" points={series} /> : null}
           <BarSeriesChart label="runs by key (top 8)" entries={bars} />
-          <span
-            style={{
-              color: "var(--boop-fg-faint)",
-              fontSize: "var(--boop-font-size-2xs)",
-            }}
-          >
+          <span className="text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
             cost across range:{" "}
             {fmtUSD(
               [...totalsByKey.values()].reduce((a, v) => a + v.cost, 0),
@@ -276,25 +243,24 @@ export default function TenantReportsPage(props: {
 
   return (
     <PageContainer gap="gap-4" maxWidth={1280}>
-      <div
-        style={{
-          display: "flex",
-          gap: "var(--boop-spacing-md)",
-          alignItems: "center",
-          flexWrap: "wrap",
-        }}
-      >
-        {DIMENSIONS.map(([d, label]) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => setDim(d)}
-            style={dim === d ? pillActive : pillBase}
-          >
-            {label}
-          </button>
-        ))}
-        <div style={{ marginLeft: "auto" }}>
+      <div className="flex flex-wrap items-center gap-3">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={dim}
+          onValueChange={(v) => {
+            if (v) setDim(v as Dimension);
+          }}
+          aria-label="Report dimension"
+        >
+          {DIMENSIONS.map(([d, label]) => (
+            <ToggleGroupItem key={d} value={d}>
+              {label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <div className="sm:ml-auto">
           <TimeRangePicker value={range} onChange={setRangeStable} />
         </div>
       </div>

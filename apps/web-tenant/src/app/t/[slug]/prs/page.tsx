@@ -2,52 +2,69 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
-import { Bleed, Button, Input, PageContainer, PrStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Bleed,
+  Button,
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Checkbox,
+  EmptyState,
+  Input,
+  Label,
+  PageContainer,
+  PR_STATUS_LABELS,
+  PrStatusBadge,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@boop/ui";
 import type {
   PRsResponse,
   TrackedPRReviewStatus,
 } from "@boop/api-client/tenant";
+import {
+  ReviewTriggerNotice,
+  useReviewTrigger,
+} from "@/app/_components/review-trigger";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { PR_STATE_LABELS } from "@/lib/pr-state";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
-
-// BOOP-128: the grid declares its columns once; the header row
-// and every row template share the same constant.
-const PRS_GRID: string = "1.6fr 100px 110px 1fr 110px 120px";
-
 /**
- * BOOP-42 / D4: the PRs feed. Status badges via
- * <PrStatusBadge>, filters (repo, status, mine,
- * triggered-by), cursor pagination, and the per-row
- * "Review now" button → triggerOnDemandReview.
+ * The PR feed is the tenant's work queue. The PR title is the row's
+ * heading; owner/repo#N is the subtitle. Review status is Boop's axis,
+ * GitHub state is a quiet chip, and the action is always the same:
+ * review this PR now.
+ *
+ * Two layouts ship from one dataset: the semantic table for >=900px and
+ * a card list below it. A bare `fr` track beside fixed tracks collapses
+ * to zero on a phone and hid the PR title entirely; the card list is
+ * the fix, not a wider scroll container.
  */
 
-const STATUSES: (TrackedPRReviewStatus | "")[] = [
-  "",
-  "none",
-  "in_flight",
-  "reviewed",
-  "skipped",
-  "failed",
-];
-
-const selectStyle: React.CSSProperties = {
-  background: "var(--boop-surface-3)",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm)",
-  color: "var(--boop-fg)",
-  padding: "5px 9px",
-  fontSize: "var(--boop-font-size-sm)",
-  fontFamily: "inherit",
-};
-
-const labelStyle: React.CSSProperties = {
-  display: "inline-flex",
-  gap: 6,
-  alignItems: "center",
-  fontSize: "var(--boop-font-size-sm)",
-  color: "var(--boop-fg-soft)",
-};
+// The filter options are the badge labels, not a second copy. A
+// relabel in PRStatusBadge cannot leave the filter saying the old word.
+const STATUS_OPTIONS: { value: TrackedPRReviewStatus; label: string }[] = (
+  Object.keys(PR_STATUS_LABELS) as TrackedPRReviewStatus[]
+).map((value) => ({ value, label: PR_STATUS_LABELS[value] }));
 
 export default function TenantPRsPage(props: {
   params: Promise<{ slug: string }>;
@@ -63,12 +80,9 @@ export default function TenantPRsPage(props: {
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [reviewBusy, setReviewBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{
-    kind: "ok" | "err";
-    text: string;
-  } | null>(null);
-  const [runLink, setRunLink] = useState<string | null>(null);
+  const { pendingKey, notice, trigger } = useReviewTrigger(slug);
+
+  const hasFilters = Boolean(repo || status || mine || triggeredByMe);
 
   const load = useCallback(
     async (nextCursor: string | null, append: boolean) => {
@@ -101,279 +115,256 @@ export default function TenantPRsPage(props: {
     return () => clearTimeout(t);
   }, [load]);
 
-  async function reviewNow(owner: string, repoName: string, number: number) {
-    const key = `${owner}/${repoName}#${number}`;
-    setReviewBusy(key);
-    setNotice(null);
-    try {
-      const res = await tenantApi().triggerReview(slug, owner, repoName, number);
-      setRunLink(res.run_id ?? null);
-      setNotice({ kind: "ok", text: `Review queued (${res.status ?? "accepted"})` });
-      void load(null, false);
-    } catch (e) {
-      if (e instanceof BoopApiError && e.status === 429) {
-        setNotice({
-          kind: "err",
-          text: "Rate limited — the tenant is at its on-demand review limit for this hour.",
-        });
-      } else if (e instanceof BoopApiError && e.status === 409) {
-        setNotice({
-          kind: "err",
-          text: "This exact head SHA is already queued or reviewed.",
-        });
-      } else {
-        setNotice({
-          kind: "err",
-          text: e instanceof BoopApiError ? `trigger failed (${e.status})` : String(e),
-        });
-      }
-    } finally {
-      setReviewBusy(null);
-    }
+  function clearFilters() {
+    setRepo("");
+    setStatus("");
+    setMine(false);
+    setTriggeredByMe(false);
+  }
+
+  async function reviewNow(pr: PRsResponse["prs"][number]) {
+    const ok = await trigger(pr.owner, pr.repo, pr.pr_number);
+    if (ok) void load(null, false);
   }
 
   return (
     <PageContainer gap="gap-4">
-      <Surface
-        header={
-          <SurfaceHeaderTitle
-            title="Filters"
-            subtitle="Filter tracked PRs by repo, status, mine, or triggered-by-me"
-          />
-        }
-      >
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-md)",
-            flexWrap: "wrap",
-            alignItems: "center",
-          }}
-        >
-          <Input
-            placeholder="repo"
-            value={repo}
-            onChange={(e) => setRepo(e.target.value)}
-            aria-label="Filter by repo"
-            style={{ width: 220 }}
-          />
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value as TrackedPRReviewStatus | "")}
-            aria-label="Filter by review status"
-            style={selectStyle}
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s === "" ? "all statuses" : s}
-              </option>
-            ))}
-          </select>
-          <label style={labelStyle}>
-            <input
-              type="checkbox"
-              checked={mine}
-              onChange={(e) => setMine(e.target.checked)}
-              style={{ accentColor: "var(--boop-accent)" }}
-            />{" "}
-            my PRs
-          </label>
-          <label style={labelStyle}>
-            <input
-              type="checkbox"
-              checked={triggeredByMe}
-              onChange={(e) => setTriggeredByMe(e.target.checked)}
-              style={{ accentColor: "var(--boop-accent)" }}
-            />{" "}
-            triggered by me
-          </label>
-        </div>
-      </Surface>
-
-      {notice ? (
-        <div
-          role="status"
-          style={{
-            background: "var(--boop-surface-2)",
-            border: `1px solid ${notice.kind === "ok" ? "var(--boop-optional-border)" : "var(--boop-blocking-border)"}`,
-            color: notice.kind === "ok" ? "var(--boop-optional)" : "var(--boop-blocking)",
-            borderRadius: "var(--boop-radius-md)",
-            padding: "10px 14px",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          {notice.text}
-          {runLink ? (
-            <>
-              {" "}
-              <Link
-                href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runLink)}`}
-                style={{ color: "var(--boop-accent-on-soft)" }}
-              >
-                View run →
-              </Link>
-            </>
-          ) : null}
-        </div>
-      ) : null}
+      <ReviewTriggerNotice notice={notice} slug={slug} />
       {error ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          {error}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>Could not load pull requests: {error}</AlertDescription>
+        </Alert>
       ) : null}
 
       <Surface
         header={
           <SurfaceHeaderTitle
-            title="Tracked PRs"
+            title="Review queue"
             subtitle={
-              loading
+              loading && prs.length === 0
                 ? "Loading…"
                 : `${prs.length} ${cursor ? "+ more" : "total"}`
             }
           />
         }
+        actions={
+          hasFilters ? (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          ) : undefined
+        }
       >
-        {/* Header + rows scroll as one unit — see runs/audit. */}
-        <Bleed>
-        <div data-boop-scroll-x style={{ minWidth: 0 }}>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: PRS_GRID,
-            gap: "var(--boop-spacing-md)",
-            padding: "10px var(--boop-surface-inset)",
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-2xs)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            borderBottom: "1px solid var(--boop-border)",
-          }}
-        >
-          <span>PR</span>
-          <span>Author</span>
-          <span>Status</span>
-          <span>Last seen</span>
-          <span>Triggered by</span>
-          <span>Action</span>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column" }}>
-          {prs.map((pr) => {
-            const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
-            return (
-              <div
-                key={key}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: PRS_GRID,
-                  alignItems: "center",
-                  gap: "var(--boop-spacing-md)",
-                  padding: "10px var(--boop-surface-inset)",
-                  borderBottom: "1px solid var(--boop-border-soft)",
-                  fontSize: "var(--boop-font-size-sm)",
-                  color: "var(--boop-fg-soft)",
-                }}
-              >
-                <span style={{ minWidth: 0 }}>
-                  {/* BOOP-129: the title is the heading and
-                      owner/repo#N rides beneath as the subtitle —
-                      the same order the runs list uses. The title
-                      says what the change is; the number says where
-                      to find it. */}
-                  <Link
-                    href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
-                    style={{
-                      display: "block",
-                      color: "var(--boop-fg)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {pr.title || `${pr.owner}/${pr.repo}#${pr.pr_number}`}
-                  </Link>
-                  <span
-                    style={{
-                      display: "block",
-                      color: "var(--boop-fg-faint)",
-                      fontSize: "var(--boop-font-size-2xs)",
-                    }}
-                  >
-                    {pr.owner}/{pr.repo}#{pr.pr_number}
-                  </span>
-                </span>
-                <span>
-                  {pr.author_login ? (
-                    `@${pr.author_login}`
-                  ) : (
-                    <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
-                  )}
-                </span>
-                <span>
-                  <PrStatusBadge status={pr.review_status} />
-                </span>
-                <span
-                  style={{
-                    fontSize: "var(--boop-font-size-2xs)",
-                    color: "var(--boop-fg-faint)",
-                  }}
-                >
-                  {fmtDateTime(pr.last_seen_at)}
-                </span>
-                <span>
-                  {pr.triggered_by_login ? (
-                    `@${pr.triggered_by_login}`
-                  ) : (
-                    <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
-                  )}
-                </span>
-                <span>
-                  <Button
-                    size="sm"
-                    disabled={reviewBusy !== null}
-                    onClick={() => void reviewNow(pr.owner, pr.repo, pr.pr_number)}
-                  >
-                    {reviewBusy === key ? "Triggering…" : "Review now"}
-                  </Button>
-                </span>
-              </div>
-            );
-          })}
-          {prs.length === 0 && !loading ? (
-            <div
-              style={{
-                padding: "var(--boop-spacing-xl)",
-                color: "var(--boop-fg-faint)",
-                fontSize: "var(--boop-font-size-sm)",
-                textAlign: "center",
-              }}
+        <div className="flex flex-wrap items-center gap-2 pb-4">
+          <Input
+            placeholder="Filter by repo"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            aria-label="Filter by repo"
+            className="w-full sm:w-[220px]"
+          />
+          <Select
+            value={status || "all"}
+            onValueChange={(v) => setStatus(v === "all" ? "" : (v as TrackedPRReviewStatus))}
+          >
+            <SelectTrigger
+              aria-label="Filter by review status"
+              className="w-full sm:w-[180px]"
             >
-              No tracked PRs match the filters.
-            </div>
-          ) : null}
+              <SelectValue placeholder="All statuses" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">All statuses</SelectItem>
+                {STATUS_OPTIONS.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="pr-filter-mine"
+              checked={mine}
+              onCheckedChange={(v) => setMine(v === true)}
+            />
+            <Label htmlFor="pr-filter-mine" className="text-sm font-normal">
+              My PRs
+            </Label>
+          </div>
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="pr-filter-triggered"
+              checked={triggeredByMe}
+              onCheckedChange={(v) => setTriggeredByMe(v === true)}
+            />
+            <Label htmlFor="pr-filter-triggered" className="text-sm font-normal">
+              Triggered by me
+            </Label>
           </div>
         </div>
-        </Bleed>
+
+        {loading && prs.length === 0 ? (
+          <div className="flex flex-col gap-2" aria-busy>
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-14 w-full" />
+            ))}
+          </div>
+        ) : prs.length === 0 ? (
+          <EmptyState
+            title={hasFilters ? "No PRs match these filters." : "No PRs tracked yet."}
+            description={
+              hasFilters
+                ? "Clear the filters to see every tracked PR."
+                : "Open a pull request in a repo with the BoopPr app installed, or trigger a review from the runs feed."
+            }
+            action={
+              hasFilters ? (
+                <Button variant="ghost" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile: the title is the first line. A 6-column grid
+                squeezed into 330px drops the title track to zero, which
+                is exactly the bug this layout replaces. */}
+            <div className="flex flex-col gap-2 min-[900px]:hidden">
+              {prs.map((pr) => {
+                const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
+                return (
+                  <Card key={key}>
+                    <CardHeader>
+                      <CardTitle className="text-sm leading-snug">
+                        <Link
+                          href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
+                          className="hover:underline"
+                        >
+                          {pr.title || key}
+                        </Link>
+                      </CardTitle>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <PrStatusBadge status={pr.review_status} />
+                        <Badge variant="outline" title="GitHub state">
+                          {PR_STATE_LABELS[pr.state]}
+                        </Badge>
+                      </div>
+                    </CardHeader>
+                    <CardContent className="flex flex-col gap-1 text-sm">
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {pr.owner}/{pr.repo}#{pr.pr_number}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {pr.author_login ? `@${pr.author_login}` : "Unknown author"}
+                        {" · "}
+                        Last seen {fmtDateTime(pr.last_seen_at)}
+                      </span>
+                      {pr.triggered_by_login ? (
+                        <span className="text-muted-foreground">
+                          Triggered by @{pr.triggered_by_login}
+                        </span>
+                      ) : null}
+                    </CardContent>
+                    <CardFooter>
+                      <Button
+                        size="sm"
+                        disabled={pendingKey !== null || pr.state !== "open"}
+                        title={
+                          pr.state === "open"
+                            ? undefined
+                            : "Only open pull requests can be reviewed."
+                        }
+                        onClick={() => void reviewNow(pr)}
+                      >
+                        {pendingKey === key ? "Queuing…" : "Review now"}
+                      </Button>
+                    </CardFooter>
+                  </Card>
+                );
+              })}
+            </div>
+
+            <div className="hidden min-[900px]:block">
+              <Bleed>
+                <Table className="min-w-[760px]">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>PR</TableHead>
+                      <TableHead>Author</TableHead>
+                      <TableHead>Review</TableHead>
+                      <TableHead>Last seen</TableHead>
+                      <TableHead>Triggered by</TableHead>
+                      <TableHead className="text-right">Action</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {prs.map((pr) => {
+                      const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
+                      return (
+                        <TableRow key={key}>
+                          <TableCell className="min-w-[260px]">
+                            <Link
+                              href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
+                              className="block max-w-[420px] truncate font-medium text-foreground hover:underline"
+                            >
+                              {pr.title || key}
+                            </Link>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
+                              {pr.owner}/{pr.repo}#{pr.pr_number}
+                              <Badge variant="outline" title="GitHub state">
+                                {PR_STATE_LABELS[pr.state]}
+                              </Badge>
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            {pr.author_login ? `@${pr.author_login}` : "—"}
+                          </TableCell>
+                          <TableCell>
+                            <PrStatusBadge status={pr.review_status} />
+                          </TableCell>
+                          <TableCell className="text-[length:var(--boop-font-size-xs)] text-muted-foreground">
+                            {fmtDateTime(pr.last_seen_at)}
+                          </TableCell>
+                          <TableCell>
+                            {pr.triggered_by_login ? `@${pr.triggered_by_login}` : "—"}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              size="sm"
+                              disabled={pendingKey !== null || pr.state !== "open"}
+                              title={
+                                pr.state === "open"
+                                  ? undefined
+                                  : "Only open pull requests can be reviewed."
+                              }
+                              onClick={() => void reviewNow(pr)}
+                            >
+                              {pendingKey === key ? "Queuing…" : "Review now"}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </Bleed>
+            </div>
+          </>
+        )}
       </Surface>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "flex-end",
-        }}
-      >
-        <Button
-          disabled={!cursor || loading}
-          onClick={() => void load(cursor, true)}
-        >
-          {loading ? "Loading…" : cursor ? "Load more" : "End of list"}
-        </Button>
+      <div className="flex justify-end">
+        {cursor ? (
+          <Button disabled={loading} onClick={() => void load(cursor, true)}>
+            {loading ? "Loading…" : "Load more"}
+          </Button>
+        ) : prs.length > 0 ? (
+          <p className="text-sm text-muted-foreground">End of list</p>
+        ) : null}
       </div>
     </PageContainer>
   );

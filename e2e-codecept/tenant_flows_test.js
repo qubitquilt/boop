@@ -27,7 +27,7 @@ Scenario("a row opens the event dialog and Close dismisses it", async ({ I }) =>
   await openTenant(I, { path: "/audit" });
   await seeTextLoose(I, "3 total");
 
-  I.click('button:has-text("repo.add")');
+  I.click('tr:has-text("repo.add")');
   I.seeElement('[role="dialog"][aria-label="Audit event detail"]');
   await seeTextLoose(I, "Actor:");
   await seeTextLoose(I, "user:5151");

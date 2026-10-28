@@ -6,6 +6,7 @@ import type {
   TenantRunTelemetry,
 } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
+import { githubPullURL } from "@/lib/github";
 import { filesTouchedLine } from "@/lib/summary-files";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
@@ -104,7 +105,7 @@ export async function SummaryTab({
             subtitle={
               summary
                 ? "From this run's structured summary artifact"
-                : "Derived from this run's findings — no summary artifact (a pre-BOOP-124 run)"
+                : "Derived from this run's findings — no structured summary was recorded"
             }
           />
         }
@@ -121,7 +122,7 @@ export async function SummaryTab({
         >
           The full review comment lives on{" "}
           <a
-            href={`https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`}
+            href={githubPullURL(run.owner, run.repo, run.pr_number)}
             target="_blank"
             rel="noreferrer"
             style={{ color: "var(--boop-accent-on-soft)" }}
