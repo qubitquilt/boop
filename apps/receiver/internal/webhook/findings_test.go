@@ -100,6 +100,35 @@ func newThreadMapHandlerWithLog(t *testing.T, st *store.Store, client *boopgithu
 	}
 }
 
+// slogRecord is one decoded slog JSONHandler line: the level+msg pair
+// the package's log assertions turn on. boop400_test.go decodes the
+// same shape for a single record; this is the shared parse (BOOP-437
+// O1) so the next log assertion reuses it instead of re-inlining.
+type slogRecord struct {
+	Level string `json:"level"`
+	Msg   string `json:"msg"`
+}
+
+// slogRecords parses a slog JSONHandler buffer into its records.
+// Unparsable lines are skipped: the handler never emits them, and a
+// log-format change must degrade to "record not found" — the caller's
+// not-found branch — rather than a false pass.
+func slogRecords(t *testing.T, buf string) []slogRecord {
+	t.Helper()
+	var recs []slogRecord
+	for _, line := range strings.Split(buf, "\n") {
+		if line == "" {
+			continue
+		}
+		var rec slogRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue // not a log record
+		}
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
 func seedThreadMapFixtures(t *testing.T, st *store.Store, runID string) {
 	t.Helper()
 	ctx := context.Background()
@@ -449,25 +478,17 @@ func TestBOOP437_ResolveWithoutNodeIDSkipsGitHub(t *testing.T) {
 	}
 	// The log is slog JSON: find the record by message and check its
 	// level too, so a downgrade from WARN to INFO or DEBUG stays a
-	// test failure — the message alone would let it pass.
+	// test failure — the message alone would let it pass. A wrong
+	// level errors and keeps scanning (BOOP-437 O2): the resolve
+	// invariants below must run on every path, not only the happy one.
 	warnFound := false
-	for _, line := range strings.Split(logs.String(), "\n") {
-		if line == "" {
-			continue
-		}
-		var rec struct {
-			Level string `json:"level"`
-			Msg   string `json:"msg"`
-		}
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue // not a log record
-		}
+	for _, rec := range slogRecords(t, logs.String()) {
 		if rec.Msg != "review thread resolve: no cached node id" {
 			continue
 		}
 		if rec.Level != "WARN" {
 			t.Errorf("record level = %q, want WARN: the skip must stay loud", rec.Level)
-			return
+			continue
 		}
 		warnFound = true
 	}

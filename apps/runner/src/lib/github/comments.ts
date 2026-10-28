@@ -401,7 +401,10 @@ export async function postReview(
   // before. Create is idempotent under a lost 2xx (the dedup
   // marker + findExistingSummaryCommentID sweep-up on the next
   // re-review).
-  const post = async (): Promise<{ data: { id?: number } }> => {
+  // `data?` is the boundary BOOP-437 F1 asked the type to declare: the
+  // extraction below tolerates an idless or absent payload, so the
+  // shape it guards has to be possible, not a fiction.
+  const post = async (): Promise<{ data?: { id?: number } }> => {
     if (existingId) {
       return octokit.rest.issues.updateComment({
         owner: ctx.prOwner,

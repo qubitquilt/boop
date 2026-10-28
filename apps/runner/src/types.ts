@@ -1914,8 +1914,10 @@ export type OctokitLike = {
       // off this payload to join the finding's posted_comment_id against
       // the receiver's thread listing. Real Octokit returns the full
       // comment object; `id?` models the idless payload that answers
-      // null rather than a cast at the call site.
-      createReviewComment: (args: unknown) => Promise<{ data: { id?: number } }>;
+      // null rather than a cast at the call site, and `data?` models the
+      // absent payload the same extraction must tolerate (BOOP-437 F1:
+      // the optional chains guard a shape the boundary type declares).
+      createReviewComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
       listReviewComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string }> }>;
       // BOOP-161: the fix ship resolves the PR's head branch once
       // before pushing (the clone may be a detached checkout at

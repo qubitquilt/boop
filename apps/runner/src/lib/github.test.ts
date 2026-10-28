@@ -450,6 +450,28 @@ test("postReview does NOT retry a 4xx-shaped API error", async () => {
   assert.equal(attempts, 1, "4xx is an answer, not a hiccup");
 });
 
+test("postReview answers null when the created comment carries no id (BOOP-437 F2)", async () => {
+  // The summary comment LANDED either way; only its id is unknown.
+  // Reverting the null-safe extraction to `posted.data.id` throws on
+  // this payload — the suite must notice the revert, not inherit a
+  // crash on a shape the boundary type now declares possible.
+  const octokit = makeFakeOctokit({
+    createComment: async () => ({ data: {} }),
+  });
+  const id = await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.equal(id, null);
+});
+
+test("postReview answers null when the payload has no data at all (BOOP-437 F2)", async () => {
+  // The `data?` hop of the guard: an absent payload is a declared
+  // shape (BOOP-437 F1), so it must answer null, not throw.
+  const octokit = makeFakeOctokit({
+    createComment: async () => ({}),
+  });
+  const id = await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.equal(id, null);
+});
+
 test("postReview retries the summary POST on a transport failure (no status)", async () => {
   let attempts = 0;
   const octokit = makeFakeOctokit({
@@ -1035,6 +1057,24 @@ test("postInlineComments returns narrator id → comment id for fresh and skippe
   assert.equal(result.posted, 1);
   assert.equal(result.skipped, 1);
   assert.equal(result.attempted, 4);
+});
+
+test("postInlineComments keeps the comment landed but idless when GitHub answers without an id (BOOP-437 F2)", async () => {
+  // F2: reverting the null-safe extraction to `created.data.id` throws
+  // on this payload instead of answering null — the suite must notice
+  // the revert. The comment LANDED, so the checklist still counts it;
+  // the thread map ships nothing for it.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async () => ({}),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 1, body: "x", narratorId: "B1" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 1, "the comment landed even without an id");
+  assert.ok(!result.commentIds.has("B1"), "no id, no thread-map entry");
 });
 
 test("postInlineComments normalizes raw narrator tags into the commentIds join (BOOP-437)", async () => {
