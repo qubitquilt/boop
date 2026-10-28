@@ -32,8 +32,23 @@ COPY --from=build /out/receiver /usr/local/bin/receiver
 COPY --from=pgclient /out/pg_dump /usr/local/bin/pg_dump
 COPY --from=pgclient /out/libs/ /usr/local/lib/
 COPY --from=pgclient /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# BOOP-436: distroless ships no /etc/ld.so.conf and no ld.so.cache,
+# so /usr/local/lib is not on the dynamic loader's search path and
+# pg_dump exited 127 on every backup tick (libpq.so.5 unresolved).
+# The loader searches LD_LIBRARY_PATH before the cache and the
+# default dirs (ld.so(8)); the copied libraries live nowhere else.
+ENV LD_LIBRARY_PATH=/usr/local/lib
 ENV PATH="/usr/local/bin:${PATH}"
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 USER nonroot:nonroot
+# Build-time smoke test (BOOP-436): exec-form RUN needs no shell, so
+# it runs even in this shell-less base — as the nonroot runtime user,
+# in the same exec context as the backup tick. The bare command is
+# deliberate (BOOP-436 O1): the runtime resolves pg_dump through PATH
+# (exec.CommandContext), and ENV PATH above prepends /usr/local/bin —
+# the lookup here is the lookup the backup tick performs. If the
+# libraries do not resolve, the loader exits 127 and the build fails
+# here instead of at the first backup tick in production.
+RUN ["pg_dump", "--version"]
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/receiver"]
