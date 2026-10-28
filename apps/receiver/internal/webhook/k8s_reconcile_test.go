@@ -1726,13 +1726,14 @@ func TestBOOP438_FailedPRMarkKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 }
 
 // BOOP-438: a failed run-row write skips the Job's remaining concerns
-// and keeps it unsettled; the retry lands the terminal status and
-// settles.
+// and keeps it unsettled; the retry lands the terminal status, marks
+// the tracked PR reviewed, and settles.
 func TestBOOP438_FailedRunRowWriteKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 
 	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
 	runID := "boop-a-b-1-runrow"
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID:        runID,
@@ -1745,6 +1746,18 @@ func TestBOOP438_FailedRunRowWriteKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 		StartedAt: now.Add(-2 * time.Minute),
 	}); err != nil {
 		t.Fatalf("seed run: %v", err)
+	}
+	if _, err := st.UpsertPR(ctx, store.PR{
+		TenantID: "acme",
+		Owner:    "a",
+		Repo:     "b",
+		PRNumber: 1,
+		State:    store.PRStateOpen,
+	}); err != nil {
+		t.Fatalf("seed pr: %v", err)
+	}
+	if err := st.MarkPRReviewStatus(ctx, "acme", "a", "b", 1, store.PRReviewInFlight, runID); err != nil {
+		t.Fatalf("mark in_flight: %v", err)
 	}
 
 	job := newJob(runID, "a", "b", 1, "aaaaaaa", time.Hour)
@@ -1775,6 +1788,13 @@ func TestBOOP438_FailedRunRowWriteKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 	if got.Status != store.StatusRunning {
 		t.Fatalf("status = %q, want running (the run-row write failed)", got.Status)
 	}
+	pr, err := st.GetPR(ctx, "acme", "a", "b", 1)
+	if err != nil {
+		t.Fatalf("get pr: %v", err)
+	}
+	if pr.ReviewStatus != store.PRReviewInFlight {
+		t.Fatalf("review_status = %q, want in_flight (a failed run-row write must skip the PR mark)", pr.ReviewStatus)
+	}
 	if h.jobSettled(settledJobKey(job)) {
 		t.Fatalf("a failed run-row write must not settle the Job")
 	}
@@ -1788,6 +1808,13 @@ func TestBOOP438_FailedRunRowWriteKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 	}
 	if got.Status != store.StatusSucceeded {
 		t.Errorf("status = %q, want succeeded after the retry", got.Status)
+	}
+	pr, err = st.GetPR(ctx, "acme", "a", "b", 1)
+	if err != nil {
+		t.Fatalf("get pr after retry: %v", err)
+	}
+	if pr.ReviewStatus != store.PRReviewReviewed {
+		t.Errorf("review_status = %q, want reviewed after the retry", pr.ReviewStatus)
 	}
 	if !h.jobSettled(settledJobKey(job)) {
 		t.Errorf("the retry must settle the Job once the run-row write lands")
