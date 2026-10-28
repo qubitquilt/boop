@@ -44,10 +44,10 @@ import {
   fmtDateTime,
   fmtDuration,
   fmtUSD,
-  prTitleMap,
   runDurationMs,
   tenantApi,
 } from "@/lib/client-api";
+import { prTitleMap } from "@/lib/pr-titles";
 
 /**
  * The runs feed is the operator view: what the system did, what it

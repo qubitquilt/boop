@@ -24,12 +24,27 @@ function duplicateRunID(error: BoopApiError): string | undefined {
   return typeof runID === "string" && runID ? runID : undefined;
 }
 
+/**
+ * The on-demand handler returns 409 for two different things: a
+ * duplicate SHA (a JSON body with status "duplicate" and a run_id) and
+ * a paused tenant (plain text, no JSON). Only the first is a duplicate.
+ */
+function isDuplicate(error: BoopApiError): boolean {
+  if (!error.body || typeof error.body !== "object") return false;
+  const status = (error.body as { status?: unknown }).status;
+  return status === "duplicate" || duplicateRunID(error) !== undefined;
+}
+
 export function useReviewTrigger(slug: string) {
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<ReviewNotice | null>(null);
 
   const trigger = useCallback(
-    async (key: string, owner: string, repo: string, number: number) => {
+    async (owner: string, repo: string, number: number) => {
+      // The pending key is derived here, not passed by the caller: it
+      // is the same key every row already uses, and a caller cannot
+      // light the wrong row by inventing a different one.
+      const key = `${owner}/${repo}#${number}`;
       setPendingKey(key);
       setNotice(null);
       try {
@@ -47,11 +62,19 @@ export function useReviewTrigger(slug: string) {
               kind: "err",
               text: "Rate limited — this workspace is at its on-demand review limit for now. Try again later.",
             });
-          } else if (e.status === 409) {
+          } else if (e.status === 409 && isDuplicate(e)) {
             setNotice({
               kind: "err",
               text: "This commit is already queued or reviewed.",
               runID: duplicateRunID(e),
+            });
+          } else if (e.status === 409) {
+            // The paused-tenant reply is plain text, not the duplicate
+            // body. It must not tell the tenant the commit is already
+            // queued when the workspace cannot queue anything.
+            setNotice({
+              kind: "err",
+              text: "This workspace is paused. Reviews cannot be queued until an admin resumes it.",
             });
           } else {
             setNotice({

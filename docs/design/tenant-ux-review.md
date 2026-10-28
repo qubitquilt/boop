@@ -455,6 +455,35 @@ single-sourced. Landed:
   section records the degraded join). The promise is now typed and the
   comment says why it is not in the shared error path.
 
+### Re-review #2 (2026-10-28)
+
+The second BoopPr review found one behavior gap and three consistency
+notes.
+
+- **F1 (paused 409):** the on-demand handler returns 409 for both a
+  duplicate SHA and a paused tenant. Only the first has the JSON
+  `{status: "duplicate", run_id}` body; the paused reply is plain text.
+  The shared hook now branches on that body: duplicates keep the
+  `View run` link, and a paused workspace gets "This workspace is
+  paused. Reviews cannot be queued until an admin resumes it." instead
+  of the duplicate message.
+- **O1:** `prTitleMap` moved to `lib/pr-titles.ts`, beside the other
+  single-purpose helpers, instead of enlarging the API-handle module.
+- **O2:** `useReviewTrigger` derives its own `owner/repo#N` pending key
+  from the arguments; callers no longer invent one, so a typo cannot
+  light the wrong row's spinner.
+- **O3:** `PRState` aliases the generated `TenantPR["state"]` union, the
+  way `RunStatus` and `TrackedPRReviewStatus` do.
+- **Adjacent:** the PR feed's docblock now says "review status" for
+  Boop's axis and reserves "state" for GitHub. The receiver's
+  `TenantOnDemandReview` comment still says paused → 404 while the
+  handler sends 409; the UI handles the 409, and the comment fix is a
+  receiver doc-only follow-up, not this web-tenant diff.
+- **TRAP-1:** false. The home page's `import type` block already carries
+  `TenantSummary`, `TenantKpi`, `TenantRunsResponse`, `PRsResponse`, and
+  `TenantConfig`; the workspace typecheck passes.
+- **api-2:** folded into O3.
+
 Still open, and deliberately not decided inside this diff: the
 `latest_summary` API field, the PR-feed `review_number` / open-finding
 counts, the Runs → Reviews naming, and the shared feed extraction

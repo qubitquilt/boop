@@ -22,13 +22,8 @@ import {
 } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { budgetAlertThreshold } from "@/lib/budget";
-import {
-  fmtDateTime,
-  fmtDuration,
-  fmtUSD,
-  prTitleMap,
-  runDurationMs,
-} from "@/lib/client-api";
+import { fmtDateTime, fmtDuration, fmtUSD, runDurationMs } from "@/lib/client-api";
+import { prTitleMap } from "@/lib/pr-titles";
 import type {
   PRsResponse,
   TenantConfig,

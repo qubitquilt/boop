@@ -50,7 +50,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * The PR feed is the tenant's work queue. The PR title is the row's
- * heading; owner/repo#N is the subtitle. Review state is Boop's axis,
+ * heading; owner/repo#N is the subtitle. Review status is Boop's axis,
  * GitHub state is a quiet chip, and the action is always the same:
  * review this PR now.
  *
@@ -123,8 +123,7 @@ export default function TenantPRsPage(props: {
   }
 
   async function reviewNow(pr: PRsResponse["prs"][number]) {
-    const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
-    const ok = await trigger(key, pr.owner, pr.repo, pr.pr_number);
+    const ok = await trigger(pr.owner, pr.repo, pr.pr_number);
     if (ok) void load(null, false);
   }
 

@@ -36,7 +36,7 @@ export function ReviewNowButton({
         size="sm"
         disabled={disabled}
         title={state === "open" ? undefined : "Only open pull requests can be reviewed."}
-        onClick={() => void trigger("detail", owner, repo, number)}
+        onClick={() => void trigger(owner, repo, number)}
       >
         {busy ? "Queuing…" : "Review now"}
       </Button>
