@@ -1905,8 +1905,13 @@ export type OctokitLike = {
   rest: {
     issues: {
       getComment: (args: unknown) => Promise<{ data: { body: string; id: number } }>;
-      createComment: (args: unknown) => Promise<{ data: { id: number; body: string } }>;
-      updateComment: (args: unknown) => Promise<{ data: { id?: number } }>;
+      // BOOP-437 F1: the `data?` here is the boundary the null-safe id
+      // extractions guard (postReview's summary id, ensureStatusComment's
+      // slot). Real Octokit carries `data` on a 2xx, but the seam is
+      // vendor-shaped: the declared surface must make the guarded shape
+      // possible, not a fiction the next caller can dereference.
+      createComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
+      updateComment: (args: unknown) => Promise<{ data?: { id?: number } }>;
       listComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string; user?: { login?: string }; node_id?: string }> }>;
     };
     pulls: {

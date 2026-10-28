@@ -101,9 +101,13 @@ func newThreadMapHandlerWithLog(t *testing.T, st *store.Store, client *boopgithu
 }
 
 // slogRecord is one decoded slog JSONHandler line: the level+msg pair
-// the package's log assertions turn on. boop400_test.go decodes the
-// same shape for a single record; this is the shared parse (BOOP-437
-// O1) so the next log assertion reuses it instead of re-inlining.
+// the package's log assertions turn on. The nearer neighbor is
+// onboarding_test.go's findLogLine, which decodes the same shape but
+// fatals on an unparsable line — right when the scan's subject is a
+// single expected record. This parse deliberately skips unparsable
+// lines instead (boop400_test.go unmarshals its one record the same
+// way): a handler-format change must degrade to "record not found",
+// not abort a multi-record scan mid-way. Pick by failure mode.
 type slogRecord struct {
 	Level string `json:"level"`
 	Msg   string `json:"msg"`

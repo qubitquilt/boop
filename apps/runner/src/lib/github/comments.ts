@@ -307,11 +307,15 @@ export async function ensureStatusComment(
       issue_number: Number(ctx.prNumber),
       body,
     });
-    if (slot) slot.value = created.id;
+    // The boundary types the payload's absence as possible (BOOP-437
+    // F1): an idless answer fails closed here too — the slot stays
+    // null so the next call re-creates, and the caller gets null.
+    const id = created?.id ?? null;
+    if (slot) slot.value = id;
     log("status", "created initial status comment", {
-      comment_id: created.id,
+      comment_id: id,
     });
-    return created.id;
+    return id;
   } catch (err) {
     errlog("status", "create initial status comment failed", {
       err: String(err instanceof Error ? err.message : err),

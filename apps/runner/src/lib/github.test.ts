@@ -460,6 +460,9 @@ test("postReview answers null when the created comment carries no id (BOOP-437 F
   });
   const id = await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
   assert.equal(id, null);
+  // The landed claim above is checked, not narrated: the POST fired
+  // (after the listComments dedup sweep) and only its id was unknown.
+  assert.ok(octokit.calls.some((c) => c.createComment), "the summary POST fired");
 });
 
 test("postReview answers null when the payload has no data at all (BOOP-437 F2)", async () => {
@@ -470,6 +473,7 @@ test("postReview answers null when the payload has no data at all (BOOP-437 F2)"
   });
   const id = await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
   assert.equal(id, null);
+  assert.ok(octokit.calls.some((c) => c.createComment), "the summary POST fired");
 });
 
 test("postReview retries the summary POST on a transport failure (no status)", async () => {
