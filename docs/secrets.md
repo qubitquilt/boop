@@ -405,8 +405,9 @@ is active. A webhook can be redelivered, and the on-demand POST answers
 500; a retrospective records the submission failure on its row. Unlike a
 webhook, nothing redelivers a retrospective: the sampler's `UNIQUE
 (run_id)` arbiter skips that run on every later tick, so a failed
-submission is a permanent miss for that retro — the row's status is the
-operator's only signal.
+submission is a permanent miss for that retro — the row's `failed`
+status is the operator's only signal, readable at
+`GET /api/admin/retrospectives?status=failed`.
 
 The Secret is created _after_ the Job so it can carry an
 `ownerReference`; the Job's `TTLSecondsAfterFinished` (3600s) means

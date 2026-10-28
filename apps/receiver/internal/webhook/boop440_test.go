@@ -61,12 +61,12 @@ func TestBOOP440RetroTenantKey(t *testing.T) {
 				return
 			}
 			assertEnvValue(t, container.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/tenant-openrouter-api-key")
-			mount := findMount(container, "/secrets/tenant-openrouter-api-key")
-			volume := findVolume(job, "tenant-openrouter-key")
+			tenantMount := findMount(container, "/secrets/tenant-openrouter-api-key")
+			tenantVolume := findVolume(job, "tenant-openrouter-key")
 			if findMount(container, "/secrets/openrouter-api-key") == nil {
 				t.Error("tenant-key retro must keep the platform mount alongside")
 			}
-			if mount == nil || !mount.ReadOnly || mount.SubPath != tenantKeySecretKey || volume == nil || volume.Secret == nil || volume.Secret.SecretName != tenantKeySecretName(job.Name) {
+			if tenantMount == nil || !tenantMount.ReadOnly || tenantMount.SubPath != tenantKeySecretKey || tenantVolume == nil || tenantVolume.Secret == nil || tenantVolume.Secret.SecretName != tenantKeySecretName(job.Name) {
 				t.Fatal("tenant key mount or Secret volume is incorrect")
 			}
 			if err != nil {

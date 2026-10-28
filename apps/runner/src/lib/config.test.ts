@@ -137,6 +137,9 @@ test("loadConfig retro mode requires no PR coordinates", () => {
     BOOP_OPENROUTER_API_KEY_PATH: "/secrets/tenant-openrouter-api-key",
   });
   assert.equal(ctx.openrouterKeyPath, "/secrets/tenant-openrouter-api-key");
+});
+
+test("loadConfig retro mode does not weaken init mode's PR requirements", () => {
   assert.throws(() => loadConfig({ BOOP_RETRO_MODE: "1", BOOP_INIT_MODE: "1" }), /PR_OWNER/);
 });
 
