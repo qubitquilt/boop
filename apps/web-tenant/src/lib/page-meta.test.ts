@@ -11,6 +11,14 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.join(HERE, "..", "app");
 
+const DYNAMIC: Record<string, string> = {
+  "[slug]": "acme",
+  "[owner]": "qubitquilt",
+  "[repo]": "boop",
+  "[number]": "357",
+  "[id]": "run-99",
+};
+
 /** Every route under /t/[slug] that renders the tenant shell. */
 function tenantRoutes(): string[] {
   const files = readdirSync(path.join(APP_DIR, "t", "[slug]"), {
@@ -24,32 +32,65 @@ function tenantRoutes(): string[] {
       const seg = rel
         .split(path.sep)
         .filter(Boolean)
-        .map((part) =>
-          part.startsWith("[")
-            ? part === "[id]"
-              ? "run-99"
-              : part === "[number]"
-                ? "357"
-                : part === "[repo]"
-                  ? "boop"
-                  : part === "[owner]"
-                    ? "qubitquilt"
-                    : "acme"
-            : part,
-        );
+        .map((part) => DYNAMIC[part] ?? part);
       return `/t/acme${seg.length ? `/${seg.join("/")}` : ""}`;
-    });
+    })
+    .sort();
 }
 
+/**
+ * The label each route must resolve to. The map is deliberate: a new
+ * route fails until it has an expectation, and a prefix branch cannot
+ * quietly hand it a generic heading.
+ */
+const EXPECTED_TITLE: Record<string, string> = {
+  "/t/acme/audit": "Audit log",
+  "/t/acme/billing": "Billing",
+  "/t/acme/home": "Home",
+  "/t/acme/prs": "Pull requests",
+  "/t/acme/prs/qubitquilt/boop/357": "qubitquilt/boop#357",
+  "/t/acme/reports": "Reports",
+  "/t/acme/runs": "Runs",
+  "/t/acme/runs/run-99": "Run detail",
+  "/t/acme/settings": "Settings",
+  "/t/acme/settings/budget": "Budget",
+  "/t/acme/settings/members": "Members",
+  "/t/acme/settings/models": "Models",
+  "/t/acme/settings/persona": "Persona",
+  "/t/acme/settings/repos": "Repos",
+  "/t/acme/settings/runner": "Runner",
+  "/t/acme/settings/secrets": "Secrets",
+  "/t/acme/settings/setup": "Setup",
+  "/t/acme/settings/skills": "Skills",
+};
+
 describe("tenant page metadata coverage", () => {
-  test("every tenant route resolves to a real title, not the fallback", () => {
+  test("every tenant route has an expectation, and resolves to it", () => {
     const routes = tenantRoutes();
     expect(routes.length > 0).toBe(true);
-    const missing = routes.filter((route) => tenantMetaFor(route) === TENANT_PAGE_META_FALLBACK);
+
+    const missing = routes.filter((route) => !(route in EXPECTED_TITLE));
     if (missing.length > 0) {
       throw new Error(
-        `Add these routes to TENANT_PAGE_META (or a prefix branch): ${missing.join(", ")}`,
+        `Add these routes to EXPECTED_TITLE (and TENANT_PAGE_META): ${missing.join(", ")}`,
       );
+    }
+
+    const wrong = routes.filter((route) => tenantMetaFor(route).title !== EXPECTED_TITLE[route]);
+    if (wrong.length > 0) {
+      throw new Error(
+        `Wrong page title for: ${wrong
+          .map((route) => `${route} → "${tenantMetaFor(route).title}" (want "${EXPECTED_TITLE[route]}")`)
+          .join("; ")}`,
+      );
+    }
+  });
+
+  test("no expectation is left behind for a route that no longer exists", () => {
+    const routes = new Set(tenantRoutes());
+    const stale = Object.keys(EXPECTED_TITLE).filter((route) => !routes.has(route));
+    if (stale.length > 0) {
+      throw new Error(`Remove expectations for deleted routes: ${stale.join(", ")}`);
     }
   });
 

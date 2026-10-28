@@ -22,19 +22,65 @@ function adminRoutes(): string[] {
         .split(path.sep)
         .filter(Boolean)
         .map((part) => (part.startsWith("[") ? "sample-id" : part));
-      return `/${seg.join("/")}` || "/";
-    });
+      return seg.length ? `/${seg.join("/")}` : "/";
+    })
+    .sort();
 }
 
+/**
+ * The label each route must resolve to. The map is deliberate: a new
+ * route fails until it has an expectation, and a prefix branch cannot
+ * quietly hand it a generic heading.
+ */
+const EXPECTED_TITLE: Record<string, string> = {
+  "/": "Welcome",
+  "/audit": "Audit log",
+  "/billing": "Billing",
+  "/login": "Sign in",
+  "/metrics": "Metrics",
+  "/metrics/errors": "Error overlay",
+  "/metrics/series": "Series explorer",
+  "/retrospectives": "Retrospectives",
+  "/runs": "Runs",
+  "/runs/sample-id": "Run detail",
+  "/settings": "Settings",
+  "/settings/admins": "Admins",
+  "/settings/brand": "Brand kit",
+  "/settings/feature-flags": "Feature flags",
+  "/settings/persona-preview": "Persona preview",
+  "/settings/secret-rotation": "Secret rotation",
+  "/system": "System",
+  "/tenants": "Tenants",
+  "/tenants/sample-id": "Tenant detail",
+};
+
 describe("admin page metadata coverage", () => {
-  test("every admin route resolves to a real title, not the fallback", () => {
+  test("every admin route has an expectation, and resolves to it", () => {
     const routes = adminRoutes();
     expect(routes.length > 0).toBe(true);
-    const missing = routes.filter((route) => adminMetaFor(route) === ADMIN_PAGE_META_FALLBACK);
+
+    const missing = routes.filter((route) => !(route in EXPECTED_TITLE));
     if (missing.length > 0) {
       throw new Error(
-        `Add these routes to ADMIN_PAGE_META (or a prefix branch): ${missing.join(", ")}`,
+        `Add these routes to EXPECTED_TITLE (and ADMIN_PAGE_META): ${missing.join(", ")}`,
       );
+    }
+
+    const wrong = routes.filter((route) => adminMetaFor(route).title !== EXPECTED_TITLE[route]);
+    if (wrong.length > 0) {
+      throw new Error(
+        `Wrong page title for: ${wrong
+          .map((route) => `${route} → "${adminMetaFor(route).title}" (want "${EXPECTED_TITLE[route]}")`)
+          .join("; ")}`,
+      );
+    }
+  });
+
+  test("no expectation is left behind for a route that no longer exists", () => {
+    const routes = new Set(adminRoutes());
+    const stale = Object.keys(EXPECTED_TITLE).filter((route) => !routes.has(route));
+    if (stale.length > 0) {
+      throw new Error(`Remove expectations for deleted routes: ${stale.join(", ")}`);
     }
   });
 
