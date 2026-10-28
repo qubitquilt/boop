@@ -131,7 +131,7 @@ export function shortSha(s: string | null | undefined): string {
 export async function readSecretFile(
   label: string,
   path: string,
-  fs: FsLike,
+  fs: Pick<FsLike, "readFile">,
 ): Promise<string> {
   if (!path) {
     throw new Error(`missing secret mount path for ${label}`);

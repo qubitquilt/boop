@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 
 import { runRetroMode } from "./run.ts";
 import { buildRetroEvidenceOnline } from "./fetch.ts";
+import { loadConfig } from "../config.ts";
 import type { Ctx } from "../../types.ts";
 
 const DASH = "http://boop-receiver.test:8080";
@@ -20,6 +21,7 @@ function ctx(over: Partial<Ctx> = {}): Ctx {
     dashboardUrl: DASH,
     dashboardToken: TOKEN,
     openrouterModel: "z-ai/glm-5.3-flash",
+    openrouterKeyPath: "/secrets/openrouter-api-key",
     ...over,
   } as Ctx;
 }
@@ -100,6 +102,7 @@ function deps(over: Record<string, unknown> = {}) {
       errlog: () => {},
       cleanup: { register: () => {} },
       readRubric: async () => "rubric",
+      readFileImpl: async () => "test-key\n",
       callOpenRouter: (async () => ({
         text: '{"verdicts":[],"notes":{},"observations":[]}',
         usage: { inputTokens: 1, outputTokens: 1, cost: 0.01 },
@@ -218,6 +221,41 @@ test("three consecutive real failures trip the breaker and skip the rest", async
 });
 
 describe("runRetroMode", () => {
+  for (const path of ["/secrets/tenant-openrouter-api-key", "/secrets/openrouter-api-key"]) {
+    test(`reads the selected key from ${path} for every analysis call`, async () => {
+      const paths: string[] = [];
+      const keys: string[] = [];
+      const env = {
+        BOOP_RETRO_MODE: "1", BOOP_RETRO_RUN_ID: "run-1", OPENROUTER_MODEL: "m",
+        BOOP_DASHBOARD_URL: DASH, BOOP_DASHBOARD_TOKEN: TOKEN,
+        BOOP_OPENROUTER_API_KEY_PATH: path, OPENROUTER_API_KEY: "wrong-key",
+      };
+      const d = deps({
+        ctx: loadConfig(env),
+        env,
+        fetchImpl: stubFetch(fullRoutes(), []),
+        readFileImpl: async (p: string) => { paths.push(p); return "mounted-key\n"; },
+        callOpenRouter: (async (_prompt: string, callDeps: { env: { OPENROUTER_API_KEY: string } }) => {
+          keys.push(callDeps.env.OPENROUTER_API_KEY);
+          return { text: '{"verdicts":[],"notes":{},"observations":[]}' };
+        }) as never,
+      });
+      await runRetroMode(d.deps);
+      assert.deepStrictEqual(paths, [path]);
+      assert.ok(keys.length > 0);
+      assert.ok(keys.every((key) => key === "mounted-key"));
+    });
+  }
+
+  test("fails instead of falling back when the selected key cannot be read", async () => {
+    const d = deps({
+      ctx: ctx({ openrouterKeyPath: "/secrets/tenant-openrouter-api-key" }),
+      fetchImpl: stubFetch(fullRoutes(), []),
+      readFileImpl: async () => { throw new Error("missing mount"); },
+    });
+    await assert.rejects(runRetroMode(d.deps), /read OPENROUTER_API_KEY.*missing mount/);
+  });
+
   test("requires BOOP_RETRO_RUN_ID", async () => {
     const d = deps();
     await await await assert.rejects(runRetroMode({ ...d.deps, env: {} as NodeJS.ProcessEnv }), /BOOP_RETRO_RUN_ID/);
