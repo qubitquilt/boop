@@ -418,7 +418,7 @@ func (s *Store) SeedPRFindingsForRun(ctx context.Context, runID string, rows []F
 	now := time.Now().UTC()
 	seeded := 0
 	for _, f := range rows {
-		if !f.Posted || f.Path == nil || *f.Path == "" {
+		if !f.Posted || f.Kind == "non-issue" || f.Path == nil || *f.Path == "" {
 			continue
 		}
 		line := int64(0)
@@ -917,6 +917,7 @@ func (s *Store) BackfillPRFindings(ctx context.Context) (int64, error) {
 		JOIN prs p ON p.tenant_id = r.tenant_id AND p.owner = r.owner
 			AND p.repo = r.repo AND p.pr_number = r.pr_number
 		WHERE r.tenant_id IS NOT NULL AND r.tenant_id <> ''
+			AND (f.kind IS NULL OR f.kind <> 'non-issue')
 		ORDER BY f.recorded_at ASC, f.pk ASC
 	`)
 	if err != nil {

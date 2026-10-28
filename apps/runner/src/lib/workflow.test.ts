@@ -11,6 +11,7 @@ import {
   checklistStartUpdatesForStage,
   checkpointSubStage,
   ctxWithAdjudications,
+  priorAdjudicationsSubStage,
   priorFindingsSubStage,
   adversaryTrapsSubStage,
   DEFAULT_MAX_ATTEMPTS,
@@ -5663,6 +5664,16 @@ test("the receiver-fed re-review branch hands the experts the adjudication block
                   lens: "cross-module-coupling",
                 },
               ],
+              non_issues: [
+                {
+                  id: "receiver-verified-1",
+                  headline: "The contract is pinned",
+                  rationale: "Both sides were checked",
+                  severity: "info",
+                  lens: "api-surface",
+                  kind: "non-issue",
+                },
+              ],
             }),
         };
       }
@@ -5704,10 +5715,33 @@ test("the receiver-fed re-review branch hands the experts the adjudication block
   );
   assert.match(block, /## Prior adjudications \(from earlier Boop reviews of this PR\)/);
   assert.match(block, /receiver-fed-1/);
+  assert.match(block, /receiver-verified-1 · already verified · The contract is pinned — Both sides were checked/);
+  assert.equal((state.priorFindingsSummary as { total: number }).total, 1);
+  assert.equal((state.priorFindings as unknown[]).length, 1, "non-issues never enter defect classification or POST");
   // The execFile stub answers every git read with an empty file, so
   // the recorded line reads as beyond the file's length — the same
   // stub→"fixed" coupling the local-seeding composition test pins.
   assert.match(block, /· fixed ·/);
+});
+
+test("receiver-fed non-issues alone build an expert block without defect triage (BOOP-439)", async () => {
+  const deps = recordingDeps({
+    fetchImpl: async () => ({
+      status: 200,
+      text: async () => JSON.stringify({
+        findings: [],
+        non_issues: [{ id: "N1", kind: "non-issue", headline: "Verified", rationale: "Checked", lens: "api", severity: "info" }],
+      }),
+    }),
+  });
+  const state: Record<string, unknown> = {};
+  await priorAdjudicationsSubStage(
+    { ...fakeCtx, reviewNumber: 2, dashboardUrl: "http://receiver", dashboardToken: "test" },
+    deps, {} as never, state as never,
+  );
+  assert.match(String(state.priorAdjudicationsBlock), /N1 · already verified · Verified — Checked/);
+  assert.equal((state.priorFindingsSummary as { total: number }).total, 0);
+  assert.deepEqual(state.priorFindings, []);
 });
 
 test("ctxWithAdjudications copies the ctx only when a block is present (BOOP-68)", () => {

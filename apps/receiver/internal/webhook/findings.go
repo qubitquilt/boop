@@ -39,6 +39,7 @@ type findingRequestItem struct {
 	ID       string  `json:"id"`
 	Lens     string  `json:"lens"`
 	Severity string  `json:"severity"`
+	Kind     string  `json:"kind,omitempty"`
 	Path     *string `json:"path,omitempty"`
 	Line     *int    `json:"line,omitempty"`
 	// BOOP-301: the verbatim anchored snippet, used to derive the
@@ -126,6 +127,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			ID:               f.ID,
 			Lens:             f.Lens,
 			Severity:         f.Severity,
+			Kind:             f.Kind,
 			Path:             f.Path,
 			Line:             f.Line,
 			Snippet:          f.Snippet,
@@ -421,6 +423,24 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	nonIssues, err := h.store.PriorNonIssuesForRun(r.Context(), id)
+	if err != nil {
+		h.logger.Warn("prior findings: non-issues", "run", id, "err", err)
+		// A non-issue lookup failure must not erase the open-defect set.
+		nonIssues = nil
+	}
+	nonIssueWire := make([]priorFindingsWire, 0, len(nonIssues))
+	for _, f := range nonIssues {
+		row := priorFindingsWire{ID: f.ID, Headline: f.Headline, Rationale: f.Rationale,
+			Severity: f.Severity, Lens: f.Lens, Kind: f.Kind}
+		if f.Path != nil {
+			row.Path = *f.Path
+		}
+		if f.Line != nil {
+			row.Line = *f.Line
+		}
+		nonIssueWire = append(nonIssueWire, row)
+	}
 	out := make([]priorFindingsWire, 0, len(open))
 	if seeded {
 		for _, f := range open {
@@ -445,8 +465,9 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeJSON(w, http.StatusOK, struct {
-			Findings []priorFindingsWire `json:"findings"`
-		}{Findings: out})
+			Findings  []priorFindingsWire `json:"findings"`
+			NonIssues []priorFindingsWire `json:"non_issues"`
+		}{Findings: out, NonIssues: nonIssueWire})
 		return
 	}
 	prior, err := h.store.PriorFindingsForPR(r.Context(), run.Owner, run.Repo, run.PRNumber, id)
@@ -475,8 +496,9 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Findings []priorFindingsWire `json:"findings"`
-	}{Findings: out})
+		Findings  []priorFindingsWire `json:"findings"`
+		NonIssues []priorFindingsWire `json:"non_issues"`
+	}{Findings: out, NonIssues: nonIssueWire})
 }
 
 // priorFindingsWire is one row of the prior-findings read. The
@@ -493,6 +515,7 @@ type priorFindingsWire struct {
 	Rationale string `json:"rationale"`
 	Severity  string `json:"severity"`
 	Lens      string `json:"lens"`
+	Kind      string `json:"kind,omitempty"`
 	// Identity is the effective pr_findings identity: the BOOP-301 key
 	// when the row has one, the v1 fingerprint otherwise. Fingerprint is
 	// the pre-BOOP-301 name, kept so an older runner still reads the row.

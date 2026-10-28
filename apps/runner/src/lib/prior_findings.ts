@@ -183,10 +183,9 @@ export type PriorFindingInput = {
   rationale: string;
   severity: string;
   lens: string;
-  // BOOP-360's verified-non-issue stamp. The local ledger reader sets
-  // it on rows it reads from the `non_issues` array (and on posted
-  // rows carrying the stamp, an older writer shape). Kind rows never
-  // reach classifyPriorFindings — the reader returns them separately
+  // BOOP-360's verified-non-issue stamp. The local ledger reader and
+  // the receiver's non_issues section return these rows separately.
+  // Kind rows never reach classifyPriorFindings
   // (the `nonIssues` half of its result) — because a non-issue has no
   // defect line to classify: it is a check that ran and passed.
   kind?: "non-issue";
@@ -201,9 +200,8 @@ export type PriorFindingInput = {
   // BOOP-381: the verbatim snippet the finding's prior review anchored
   // its inline with (line_anchor's `existing_code`). The ledger reader
   // below supplies it from the prior run's findings.json; the
-  // receiver's prior-findings wire carries only the one-way `k2:` key
-  // (the receiver stores no verbatim snippet), so endpoint rows are
-  // absent here and keep the line-only path. When present, the
+  // receiver's open PR-scoped rows also carry it when recorded; older
+  // endpoint rows omit it and keep the line-only path. When present, the
   // classifier locates the snippet at its new position before
   // classifying against the recorded line.
   snippet?: string;
@@ -211,8 +209,7 @@ export type PriorFindingInput = {
 
 // fetchPriorFindings calls the receiver's
 // /api/runs/{id}/prior-findings endpoint and returns the
-// decoded array. Empty array on 404 (no prior runs for
-// this PR) — first reviews always return [].
+// defect rows and the newest prior run's verified non-issues separately.
 //
 // Routed through the shared receiver-GET client (BOOP-299) rather
 // than its own copy: the inline URL here addressed
@@ -221,17 +218,27 @@ export type PriorFindingInput = {
 export async function fetchPriorFindings(
   ctx: Ctx,
   deps: Deps,
-): Promise<PriorFindingInput[]> {
-  if (!ctx.dashboardUrl || !ctx.dashboardToken) return [];
-  if (ctx.reviewNumber <= 1) return [];
-  const parsed = await fetchRunJson<{ findings?: PriorFindingInput[] }>(
+): Promise<{ findings: PriorFindingInput[]; nonIssues: PriorFindingInput[] }> {
+  const empty = { findings: [], nonIssues: [] };
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return empty;
+  if (ctx.reviewNumber <= 1) return empty;
+  const parsed = await fetchRunJson<{ findings?: PriorFindingInput[]; non_issues?: PriorFindingInput[] }>(
     ctx,
     "prior-findings",
     {},
     deps,
     "prior-findings",
   );
-  return Array.isArray(parsed.findings) ? parsed.findings : [];
+  return {
+    findings: Array.isArray(parsed.findings) ? parsed.findings : [],
+    nonIssues: Array.isArray(parsed.non_issues)
+      ? parsed.non_issues.filter((f) => f?.kind === "non-issue").map((f) => ({
+          ...f,
+          path: f.path ?? "",
+          line: f.line ?? 0,
+        }))
+      : [],
+  };
 }
 
 // RunIndexRow is one line of the per-PR meta dir's runs.jsonl.
@@ -324,7 +331,7 @@ export function findingsLedgerPath(
 //     the `kind: "non-issue"` stamp. A non-issue is a check that ran
 //     and passed — it has no defect line to classify — so these rows
 //     never reach classifyPriorFindings, the narrator's triage, or
-//     the receiver POST. They feed the expert panel's
+//     the receiver's classification POST. They feed the expert panel's
 //     prior-adjudications block only, which is where the re-deriving
 //     waste they describe actually lives.
 export async function readPriorFindingsFromMetaDir(
@@ -928,6 +935,10 @@ export function buildPriorAdjudications(
   );
   const rows: PriorAdjudication[] = [];
   const seen = new Set<string>();
+  // Per-run non-issue IDs can collide with IDs from the legacy
+  // whole-history defect projection. A defect wins the collision,
+  // as it does in the local ledger reader.
+  const defectIds = new Set(defects.map((p) => p.id));
   const push = (
     p: PriorFindingInput,
     status: PriorAdjudication["status"],
@@ -943,7 +954,9 @@ export function buildPriorAdjudications(
       status,
     });
   };
-  for (const p of nonIssues ?? []) push(p, "verified-non-issue");
+  for (const p of nonIssues ?? []) {
+    if (!defectIds.has(p.id)) push(p, "verified-non-issue");
+  }
   for (const p of defects ?? []) {
     push(p, statusById.get(p.id) ?? "not-verifiable");
   }

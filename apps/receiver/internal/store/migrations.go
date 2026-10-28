@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 48
+const currentSchemaVersion = 49
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1149,6 +1149,13 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 48: %w", err)
 		}
 		v = 48
+	}
+	// BOOP-439: retain the runner's prospective non-issue stamp.
+	if v < 49 {
+		if err := applyBlock(ctx, db, 49, "migrateV49", migrateV49); err != nil {
+			return fmt.Errorf("migration 49: %w", err)
+		}
+		v = 49
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3022,7 +3029,6 @@ func migrateV45(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-
 // migrateV46 (BOOP-303) adds pr_pending_reviews: the coalesced
 // mid-run push. The receiver records the NEWEST head SHA for a PR
 // while a review Job is still active, then dispatches exactly one
@@ -3118,5 +3124,12 @@ func migrateV47(ctx context.Context, tx *sql.Tx) error {
 func migrateV48(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v48")
 	m.addColumn("pr_findings", "snippet", "TEXT")
+	return m.migrationError()
+}
+
+// migrateV49 keeps the kind stamp on per-run findings. Older rows remain NULL.
+func migrateV49(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v49")
+	m.addColumn("findings", "kind", "TEXT")
 	return m.migrationError()
 }

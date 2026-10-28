@@ -1348,6 +1348,15 @@ test("buildPriorAdjudications joins the original verdict text with the classifie
   assert.equal(rows[0].status, "verified-non-issue");
 });
 
+test("buildPriorAdjudications keeps a defect when a prior non-issue reuses its ID", () => {
+  const defect: PriorFindingInput = { id: "F1", path: "x.ts", line: 1, headline: "Defect", rationale: "Wrong", severity: "info", lens: "api" };
+  const nonIssue: PriorFindingInput = { ...defect, headline: "Old verification", kind: "non-issue" };
+  const rows = buildPriorAdjudications([defect], [{ id: "F1", status: "still-open" }], [nonIssue]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "still-open");
+  assert.equal(rows[0].title, "Defect");
+});
+
 test("buildPriorAdjudications: a defect row the classifier missed reads not-verifiable", async () => {
   const rows = buildPriorAdjudications(
     [{ id: "X1", path: "x.ts", line: 1, headline: "h", rationale: "b", severity: "info", lens: "economy" }],

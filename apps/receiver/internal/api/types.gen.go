@@ -12,6 +12,7 @@ import (
 
 const (
 	BoopSessionScopes = "boopSession.Scopes"
+	RunnerTokenScopes = "runnerToken.Scopes"
 )
 
 // Defines values for AdminModelMixResponseBucket.
@@ -144,6 +145,16 @@ const (
 	RunStatusPending   RunStatus = "pending"
 	RunStatusRunning   RunStatus = "running"
 	RunStatusSucceeded RunStatus = "succeeded"
+)
+
+// Defines values for RunnerFindingKind.
+const (
+	RunnerFindingKindNonIssue RunnerFindingKind = "non-issue"
+)
+
+// Defines values for RunnerPriorFindingKind.
+const (
+	RunnerPriorFindingKindNonIssue RunnerPriorFindingKind = "non-issue"
 )
 
 // Defines values for SecretKind.
@@ -1322,6 +1333,56 @@ type RunStatsReviewDepth string
 // RunStatus defines model for RunStatus.
 type RunStatus string
 
+// RunnerFinding defines model for RunnerFinding.
+type RunnerFinding struct {
+	AdversaryReason  *string            `json:"adversary_reason,omitempty"`
+	AdversaryVerdict *string            `json:"adversary_verdict,omitempty"`
+	Headline         *string            `json:"headline,omitempty"`
+	Id               string             `json:"id"`
+	Kind             *RunnerFindingKind `json:"kind,omitempty"`
+	Lens             *string            `json:"lens,omitempty"`
+	Line             *int               `json:"line,omitempty"`
+	Path             *string            `json:"path,omitempty"`
+	Posted           *bool              `json:"posted,omitempty"`
+	PostedCommentId  *int64             `json:"posted_comment_id,omitempty"`
+	Rationale        *string            `json:"rationale,omitempty"`
+	RejectStage      *string            `json:"reject_stage,omitempty"`
+	RejectedReason   *string            `json:"rejected_reason,omitempty"`
+	Severity         *string            `json:"severity,omitempty"`
+	Snippet          *string            `json:"snippet,omitempty"`
+	ValidatorReason  *string            `json:"validator_reason,omitempty"`
+	ValidatorVerdict *string            `json:"validator_verdict,omitempty"`
+}
+
+// RunnerFindingKind defines model for RunnerFinding.Kind.
+type RunnerFindingKind string
+
+// RunnerPriorFinding defines model for RunnerPriorFinding.
+type RunnerPriorFinding struct {
+	Fingerprint *string                 `json:"fingerprint,omitempty"`
+	Headline    string                  `json:"headline"`
+	Id          string                  `json:"id"`
+	Identity    *string                 `json:"identity,omitempty"`
+	Kind        *RunnerPriorFindingKind `json:"kind,omitempty"`
+	Lens        string                  `json:"lens"`
+	Line        *int                    `json:"line,omitempty"`
+	Path        *string                 `json:"path,omitempty"`
+	Rationale   string                  `json:"rationale"`
+	Severity    string                  `json:"severity"`
+	Snippet     *string                 `json:"snippet,omitempty"`
+}
+
+// RunnerPriorFindingKind defines model for RunnerPriorFinding.Kind.
+type RunnerPriorFindingKind string
+
+// RunnerPriorFindings defines model for RunnerPriorFindings.
+type RunnerPriorFindings struct {
+	Findings []RunnerPriorFinding `json:"findings"`
+
+	// NonIssues Verified non-issues from the newest prior run only.
+	NonIssues []RunnerPriorFinding `json:"non_issues"`
+}
+
 // SecretKind defines model for SecretKind.
 type SecretKind string
 
@@ -1982,6 +2043,11 @@ type PatchTierJSONBody struct {
 // PatchTierParamsTier defines parameters for PatchTier.
 type PatchTierParamsTier string
 
+// RecordRunnerFindingsJSONBody defines parameters for RecordRunnerFindings.
+type RecordRunnerFindingsJSONBody struct {
+	Findings []RunnerFinding `json:"findings"`
+}
+
 // ListTenantAuditParams defines parameters for ListTenantAudit.
 type ListTenantAuditParams struct {
 	Actor    *string    `form:"actor,omitempty" json:"actor,omitempty"`
@@ -2116,6 +2182,9 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
+
+// RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
+type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
 // LegacyRerunRunJSONRequestBody defines body for LegacyRerunRun for application/json ContentType.
 type LegacyRerunRunJSONRequestBody = AdminRerunRequest

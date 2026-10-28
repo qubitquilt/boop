@@ -205,10 +205,9 @@ Three pieces shape the multi-expert dispatch:
   narrator opens with the triage. The `prior-findings` stage keeps the
   BOOP-318 addressed-signal half (below) at its post-kill-filter
   position, because the signal caps the kept findings. A row that
-  carries the prior
-  review's verbatim anchored snippet (BOOP-301; the local ledger
-  rows carry it — the receiver's prior-findings wire serves only the
-  one-way `k2:` key derived from it) is located at its new position
+  carries the prior review's verbatim anchored snippet (BOOP-301; local
+  ledger rows and the receiver's open PR-scoped rows can carry it) is
+  located at its new position
   in the file at HEAD before the position-based checks run, with the
   same matcher the inline anchor resolver uses (`line_anchor.ts`):
   a moved but unchanged finding classifies `still-open`, and a
@@ -269,13 +268,18 @@ Three pieces shape the multi-expert dispatch:
   verdict text (headline + body), not the mechanical classification
   rationale, and the ledger's verified non-issues (`kind:
 "non-issue"` rows, BOOP-360) surface as "already verified" without
-  entering the defect triage, the narrator's block, or the receiver
-  POST. Verified non-issue rows are read from the ledger's
+  entering the defect triage, the narrator's block, or the receiver's
+  `prior_findings` classification POST. Verified non-issue rows are read from the ledger's
   `non_issues` array (and from posted rows carrying the stamp, an
-  older writer shape); the receiver-fed path gets the same block
-  from the same state field — receiver rows are open defects, so
-  they carry no non-issue entries. An empty prior state renders no
-  block: the expert prompt is byte-identical to the pre-BOOP-68
+  older writer shape). In production, the findings POST persists the
+  kind stamp and the receiver returns the newest earlier run on a
+  different head's verified non-issues separately from the unchanged
+  open-defect set (BOOP-439).
+  This is freshest-run ground, not a union: a newer finding does not
+  resurrect an older non-issue. Run retention limits availability, and
+  unstamped historical rows cannot be recovered; verified ground becomes
+  available prospectively as new runs record it. An empty prior state
+  renders no block: the expert prompt is byte-identical to the pre-BOOP-68
   shape. The meta-review re-pass reads the same block, so a re-passed
   expert does not re-derive settled ground either. The narrator's
   behavior is unchanged.
