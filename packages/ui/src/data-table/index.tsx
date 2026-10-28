@@ -17,6 +17,7 @@ import { toCsvMatrix, downloadCsvFile } from "../csv";
 import { Tag, TagFilter } from "../tag";
 import { Bleed } from "../bleed";
 import { cn } from "../lib/utils";
+import { rowActivationProps } from "../lib/row-activation";
 import {
   Table,
   TableBody,
@@ -277,21 +278,7 @@ export function DataTable<T>({
                 // was mouse-only. Enter and Space activate the row, and
                 // the row joins the tab order only when it is clickable.
                 tabIndex={onRowClick ? 0 : undefined}
-                onKeyDown={
-                  onRowClick
-                    ? (e) => {
-                        // Keydown bubbles from the links inside the row:
-                        // without this guard, Enter on a tenant/PR link
-                        // runs the row action and preventDefault cancels
-                        // the link's own activation.
-                        if (e.target !== e.currentTarget) return;
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          onRowClick(row);
-                        }
-                      }
-                    : undefined
-                }
+                {...(onRowClick ? rowActivationProps(() => onRowClick(row)) : {})}
                 className={cn(
                   onRowClick && "cursor-pointer hover:bg-accent",
                   isRowSelected?.(row) && "bg-accent",

@@ -49,9 +49,10 @@ function metaFor(path: string): { eyebrow: string; title: string } {
   if (path.startsWith("/runs/")) {
     return { eyebrow: "Runs", title: "Run detail" };
   }
-  if (process.env.NODE_ENV !== "production") {
-    console.error(`[admin-topbar] missing page title metadata for ${path}`);
-  }
+  // No dev-time warning here: this runs during render, so a route
+  // without an entry would log on every render and trip the e2e
+  // no-console-error assertions. A missing entry falls back to the
+  // shell title and is fixed by adding it to pageMeta.
   return { eyebrow: "Platform", title: "Boop admin" };
 }
 

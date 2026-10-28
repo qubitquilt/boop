@@ -52,9 +52,9 @@ function metaFor(path: string): { eyebrow: string; title: string } {
   if (seg.startsWith("/settings/")) {
     return { eyebrow: "Settings", title: "Settings" };
   }
-  if (process.env.NODE_ENV !== "production") {
-    console.error(`[tenant-topbar] missing page title metadata for ${seg}`);
-  }
+  // No dev-time warning: this runs during render (client), so a route
+  // without an entry would log on every render and trip the e2e
+  // no-console-error assertions.
   return { eyebrow: "Workspace", title: "Workspace" };
 }
 

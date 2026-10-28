@@ -9,6 +9,7 @@ import type {
   TenantRunsResponse,
 } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
+import { rowActivationProps } from "@boop/ui/lib/row-activation";
 import {
   BoopApiError,
   fmtDuration,
@@ -259,16 +260,19 @@ export default function TenantRunsPage(props: {
               }
               // The whole row is the click target, so the row joins
               // the tab order and Enter activates it — without this
-              // the runs list is mouse-only.
+              // the runs list is mouse-only. The shared activation
+              // helper owns the guard that keeps Enter on a child link
+              // from running the row action instead; this row is a
+              // link, so Space stays inert.
               tabIndex={0}
               role="link"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
+              {...rowActivationProps(
+                () =>
                   router.push(
                     `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`,
-                  );
-                }
-              }}
+                  ),
+                { space: false },
+              )}
               style={{
                 display: "grid",
                 gridTemplateColumns: RUNS_GRID,
