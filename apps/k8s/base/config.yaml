@@ -6,7 +6,7 @@ metadata:
 data:
   LOG_LEVEL: "info"
   PORT: "8080"
-  JOB_IMAGE: "ghcr.io/qubitquilt/boop-runner@sha256:c014309151e8a73c2d65be93ea5bc4464984f622f651783f3a01393c530ac443"
+  JOB_IMAGE: "ghcr.io/qubitquilt/boop-runner@sha256:a5418b4ca99968ba4010707aa7d2e50b12a558bcdf117f66ffba19f66ad13791"
   TARGET_NAMESPACE: "dev-tools"
   # OpenRouter app identity. The receiver reads these from its
   # own env and forwards them to every runner Job; the runner's
