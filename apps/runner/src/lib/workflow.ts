@@ -47,6 +47,25 @@
 // in deps (stageMaxAttempts, stageBackoffBaseMs,
 // stageBackoffMaxMs) so a test can collapse it to one attempt
 // and exercise the failure path immediately.
+//
+// Where the code lives — the split's membership rule (PR #777
+// review F5):
+//   - this orchestrator owns the stage tables, the executors, the
+//     retry/gate plumbing, and the one macro stage that hosts a
+//     sub-workflow: `sniffStage` stays here because it calls
+//     runSubWorkflow, and a phase module importing the executor
+//     would point the dependency the wrong way;
+//   - a phase module (`workflow_<phase>_stages.ts`) owns the run
+//     bodies — and the gates of the stages it hosts — for one
+//     contiguous slice of the pipeline;
+//   - `workflow_status.ts` owns the cross-phase presentation
+//     helpers (checklist rows, stage-completion verdicts) that more
+//     than one phase reads;
+//   - a helper one phase introduced stays in that phase's module,
+//     and a second phase that needs it imports it — `repoDirFor`
+//     lives with the context stages that introduced it and is
+//     imported by the end stages. Gates sit with the stage they
+//     guard.
 
 import {
   cleanupGate,
@@ -117,16 +136,30 @@ import type {
   State,
 } from "../types.ts";
 
-export { checkpointSubStage } from "./workflow_context_stages.ts";
+// Compat surface for the suites (PR #777 review, re-export block):
+// the split suites import the moved helpers through this module so a
+// phase-module rename stays a one-file diff. The phase modules remain
+// the source of truth; this block is kept to the names the suites
+// actually consume. Bindings the orchestrator already imports (the
+// stage tables need them) re-export locally; the rest re-export
+// straight from their module.
+export {
+  adversarySubStage,
+  adversaryTrapsSubStage,
+  checkpointSubStage,
+  priorAdjudicationsSubStage,
+  priorFindingsSubStage,
+};
 export { ctxWithAdjudications } from "./workflow_dispatch_stages.ts";
-export { adversarySubStage, adversaryTrapsSubStage } from "./workflow_findings_stages.ts";
-export { priorAdjudicationsSubStage, priorFindingsSubStage } from "./workflow_findings_stages.ts";
 export {
   attachFindingCommentIds,
   attachFindingSnippets,
   reapplyAddressedSignal,
 } from "./workflow_narrate_stages.ts";
-export { checklistStartUpdatesForStage, checklistUpdatesForStage } from "./workflow_status.ts";
+export {
+  checklistStartUpdatesForStage,
+  checklistUpdatesForStage,
+} from "./workflow_status.ts";
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_BACKOFF_BASE_MS = 1000;
@@ -171,7 +204,7 @@ export function macroCascadeStage(
  * way and say the same thing. The wording is the contract: it names
  * the field that was wrong and the name that was not known.
  */
-export async function failOnUnknownRetrigger(
+async function failOnUnknownRetrigger(
   retrigger: { field: "stage" | "scope"; name: string },
   deps: Deps,
   state: State,
@@ -1462,7 +1495,7 @@ async function onStageFailure(
   state.failureReason = reason;
 }
 
-export async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   state._subWorkflowOf = "sniff";
   try {
     // The sub-stages this stage hosts, from the same lookup the

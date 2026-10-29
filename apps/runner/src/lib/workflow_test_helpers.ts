@@ -1,7 +1,10 @@
 // Test-only fixtures. Like the `*.test.ts` files that import them, this
-// module stays outside the production typecheck (`tsconfig.json`
-// excludes it) and is exercised through the suites instead.
-// @ts-nocheck
+// module stays outside the production typecheck (`tsconfig.json` excludes
+// it through the `src/**/*_test_helpers.ts` glob) and is exercised through
+// the suites instead. The fixture shapes are deliberately loose — tests
+// spread overrides over them — so the drift guard for the seams every
+// suite relies on is the runtime assertion in workflow-test-helpers.test.ts,
+// not the compiler.
 import assert from "node:assert/strict";
 import { SKILL_NAMES } from "./experts/registry.ts";
 import { loadConfig } from "./config.ts";

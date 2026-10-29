@@ -696,6 +696,24 @@ export async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overr
   });
 }
 
+// mineCoChanges runs BOOP-323's co-change mining. It is independent
+// of the graph — it needs commit history, not the flag or the
+// `.codegraph` index — so the code-graph stage calls it before either
+// guard, and a repo without an index still gets the signal. Kept as
+// its own helper so the graph stage reads as graph-only and this
+// edit path has a home of its own (PR #777 review F3).
+async function mineCoChanges(ctx: Ctx, deps: Deps, repoDir: string, changed: string[]): Promise<void> {
+  const coChange = await collectCoChange(deps.execFile, repoDir, changed, {
+    log: deps.log,
+  });
+  if (coChange.length > 0) {
+    ctx.coChangeBlock = renderCoChangeBlock(coChange);
+    deps.log(TAG_CODE_GRAPH, "co-change context surfaced", {
+      edges: coChange.length,
+    });
+  }
+}
+
 export async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
   const repoDir = repoDirFor(ctx, deps);
   if (!repoDir) {
@@ -720,21 +738,7 @@ export async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overri
   // Resolve the changed-file set ONCE. Both consumers below need it.
   const changed = scope.changedFiles;
 
-  // BOOP-323: co-change mining is independent of the graph. It needs
-  // commit history, not the flag or the `.codegraph` index, so it runs
-  // before either guard. A repo without an index still gets the signal.
-  const coChange = await collectCoChange(
-    deps.execFile,
-    repoDir,
-    changed,
-    { log: deps.log },
-  );
-  if (coChange.length > 0) {
-    ctx.coChangeBlock = renderCoChangeBlock(coChange);
-    deps.log(TAG_CODE_GRAPH, "co-change context surfaced", {
-      edges: coChange.length,
-    });
-  }
+  await mineCoChanges(ctx, deps, repoDir, changed);
 
   // Two independent reasons to skip the structural graph, both of
   // which are the normal case for most repos today:

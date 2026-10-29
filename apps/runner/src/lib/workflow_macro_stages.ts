@@ -195,37 +195,8 @@ export async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     dir: deps.paths.repoDir,
     sha: ctx.prHeadSha,
   });
-  // BOOP-8: read .boop/setup.yaml at clone time, then run the
-  // declared setup steps with cache invalidation on
-  // cache_key_files mtime+size. The manifest (and its test[]
-  // list) is attached to state so the narrate sub-stage can
-  // render the <available-tests> block the model picks from.
-  state.setupManifest = await loadSetupManifest(
-    deps.paths.repoDir,
-    deps.fs,
-    deps.errlog,
-  );
-  await runSetup(state.setupManifest, {
-    fs: deps.fs,
-    execFile: deps.execFile,
-    stat: deps.fs.stat ?? fsStat,
-    repoDir: deps.paths.repoDir,
-    log: deps.log,
-    errlog: deps.errlog,
-  });
-  // BOOP-156: prepare + prune the per-language toolchain caches the
-  // image pins under /work/.boop-cache/. The toolchains are on PATH
-  // for run_command; without this pass the first `go test` /
-  // `cargo test` can hit a cache dir that does not exist yet (cargo
-  // refuses a missing home), and an over-full PVC is a dead review
-  // — the cap is the part that keeps a Solo PVC alive. Cheap by
-  // design: a stat walk, not a scan. Fails soft per dir.
-  await prepareToolchainCaches({
-    fs: deps.fs as unknown as CacheFs,
-    env: deps.env,
-    log: deps.log,
-    errlog: deps.errlog,
-  });
+  await runSetupManifest(state, deps);
+  await prepareToolchains(deps);
   // BOOP-109: resolve whether this repo has a code graph, once,
   // right after the checkout. Only the runner can answer it —
   // the receiver cannot know whether this particular repo was
@@ -247,23 +218,72 @@ export async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
       dir: deps.paths.repoDir,
     });
   }
-  // BOOP-135: collect the repo-shape figures in this stage —
-  // the clone already ran, so `git ls-files` and `du -sk` are
-  // two cheap execs, not a background scan. Best-effort: any
-  // failure leaves the field unset (absence is information).
+  await collectRunShapes(ctx, deps, state);
+  // BOOP-309: pick the model for this run from the size of the
+  // diff. It happens here, in the fetch stage, for two reasons:
+  // the diff shape was just measured, and the routing has to land
+  // before the checkpoint gate (the first sub-stage of the review
+  // sub-workflow) — the gate's config fingerprint includes the
+  // model, so a model that changed after the gate would make every
+  // re-review a full review.
+  await routeModelByDiffSize(ctx, deps, state);
+}
+
+// runSetupManifest reads .boop/setup.yaml at clone time, then runs
+// the declared setup steps with cache invalidation on
+// cache_key_files mtime+size (BOOP-8). The manifest (and its test[]
+// list) is attached to state so the narrate sub-stage can render the
+// <available-tests> block the model picks from.
+async function runSetupManifest(state: State, deps: Deps): Promise<void> {
+  state.setupManifest = await loadSetupManifest(
+    deps.paths.repoDir,
+    deps.fs,
+    deps.errlog,
+  );
+  await runSetup(state.setupManifest, {
+    fs: deps.fs,
+    execFile: deps.execFile,
+    stat: deps.fs.stat ?? fsStat,
+    repoDir: deps.paths.repoDir,
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+}
+
+// prepareToolchains prepares + prunes the per-language toolchain
+// caches the image pins under /work/.boop-cache/ (BOOP-156). The
+// toolchains are on PATH for run_command; without this pass the
+// first `go test` / `cargo test` can hit a cache dir that does not
+// exist yet (cargo refuses a missing home), and an over-full PVC is
+// a dead review — the cap is the part that keeps a Solo PVC alive.
+// Cheap by design: a stat walk, not a scan. Fails soft per dir.
+async function prepareToolchains(deps: Deps): Promise<void> {
+  await prepareToolchainCaches({
+    fs: deps.fs as unknown as CacheFs,
+    env: deps.env,
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+}
+
+// collectRunShapes gathers the run-stats figures this stage owns.
+// The repo shape (BOOP-135): the clone already ran, so `git
+// ls-files` and `du -sk` are two cheap execs, not a background
+// scan; best-effort, any failure leaves the field unset — absence
+// is information. The diff shape: one numstat exec over the range
+// the run already reviews. BOOP-358: the scope sub-stage resolves
+// the review scope later, in the review sub-workflow, and it
+// honours the checkpoint gate's narrowing decision. This stage runs
+// before both, so what it measures here is the PR's full diff — the
+// same range the scope will resolve unless the gate narrows a
+// re-review to the delta. When the range is unknown (no base ref)
+// the field stays unset.
+async function collectRunShapes(ctx: Ctx, deps: Deps, state: State): Promise<void> {
   const repoShape = await collectRepoShape(deps.execFile, deps.paths.repoDir, {
     log: deps.log,
     errlog: deps.errlog,
   });
   state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...repoShape };
-  // Diff shape rides the same stage: one numstat exec over the
-  // range the run already reviews. BOOP-358: the scope sub-stage
-  // resolves the review scope later, in the review sub-workflow, and
-  // it honours the checkpoint gate's narrowing decision. This stage
-  // runs before both, so what it measures here is the PR's full
-  // diff — the same range the scope will resolve unless the gate
-  // narrows a re-review to the delta. When the range is unknown (no
-  // base ref) the field stays unset.
   const statsRange = reviewRange(ctx);
   if (statsRange) {
     const diffShape = await collectDiffShape(deps.execFile, deps.paths.repoDir, statsRange, {
@@ -275,14 +295,6 @@ export async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     // range and re-measure when they do not.
     state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
   }
-  // BOOP-309: pick the model for this run from the size of the
-  // diff. It happens here, in the fetch stage, for two reasons:
-  // the diff shape was just measured, and the routing has to land
-  // before the checkpoint gate (the first sub-stage of the review
-  // sub-workflow) — the gate's config fingerprint includes the
-  // model, so a model that changed after the gate would make every
-  // re-review a full review.
-  await routeModelByDiffSize(ctx, deps, state);
 }
 
 /**

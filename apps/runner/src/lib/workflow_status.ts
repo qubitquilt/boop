@@ -277,8 +277,16 @@ function priorFindingsChecklistUpdate(ctx: Ctx, state: State): ChecklistUpdates 
   };
 }
 
-function writeChecklistUpdate(state: State, inProgress: boolean): ChecklistUpdates {
-  if (inProgress) return { write: { state: "in_progress" } };
+// The write row's transition is owned by two stages, so each gets a
+// helper named for its stage rather than one helper toggled by a
+// boolean (PR #777 review F4): narrate opens the row while the review
+// is being written, and the ste-lint pair closes it with the landed
+// confidence.
+function narrateChecklistUpdate(): ChecklistUpdates {
+  return { write: { state: "in_progress" } };
+}
+
+function steLintChecklistUpdate(state: State): ChecklistUpdates {
   return {
     write: {
       state: "done",
@@ -392,10 +400,10 @@ export function checklistUpdatesForStage(
     case "prior-findings":
       return priorFindingsChecklistUpdate(ctx, state);
     case "narrate":
-      return writeChecklistUpdate(state, true);
+      return narrateChecklistUpdate();
     case "ste-lint-mechanical":
     case "ste-lint-polisher":
-      return writeChecklistUpdate(state, false);
+      return steLintChecklistUpdate(state);
     case "cleanup":
       return cleanupChecklistUpdate(ctx, state);
     case "summary":
