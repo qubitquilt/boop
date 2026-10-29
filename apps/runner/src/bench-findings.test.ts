@@ -1,0 +1,264 @@
+// Tests for the ReviewBench findings-file contract (BOOP-384).
+//
+// The valid-file fixtures are serializer OUTPUT, not hand-written
+// JSON: every "valid" case below runs serializeBenchFindings over
+// inline-comment rows first, so a serializer change that breaks the
+// contract fails here as a validation failure, not as a fixture
+// drift. Test names carry the contract rule each one pins.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  findingsKey,
+  normalizeBenchPath,
+  serializeBenchFindings,
+  validateBenchFindingsFile,
+  type BenchFindingsFile,
+  type BenchPrIdentity,
+} from "./bench-findings.ts";
+import type { InlineComment } from "./types.ts";
+
+const REPO = "https://github.com/PierreJanineh/TechDebtMCP";
+const BASE = "ea0385c7349bbaee04456c57bf0ec3f217d63532";
+const HEAD = "16a54f0f85a9091f220418850eac6b4122782be5";
+const AGENT = "boop";
+
+const identity: BenchPrIdentity = { repo: REPO, prNumber: 135, base: BASE, head: HEAD };
+
+function inline(overrides: Partial<InlineComment>): InlineComment {
+  return { path: "src/core/customRulesEngine.ts", line: 153, body: "The cap is not enforced.", ...overrides };
+}
+
+function serialize(inlines: InlineComment[], timeInMs?: number): BenchFindingsFile {
+  return serializeBenchFindings({ identity, agent: AGENT, inlineComments: inlines, timeInMs }).file;
+}
+
+// --- serialization ---------------------------------------------------------
+
+test("an anchored inline becomes one finding row with the narrator's line as the range", () => {
+  const file = serialize([inline({ path: "src/pool.ts", line: 42, body: "Race: conns is read without the mutex." })]);
+  assert.deepEqual(file.findings, [
+    {
+      file: "src/pool.ts",
+      start_line: 42,
+      end_line: 42,
+      message: "Race: conns is read without the mutex.",
+      producer: AGENT,
+    },
+  ]);
+});
+
+test("endLine wider than line serializes the full snippet window as the range", () => {
+  const file = serialize([inline({ line: 42, endLine: 45 })]);
+  assert.equal(file.findings[0]?.start_line, 42);
+  assert.equal(file.findings[0]?.end_line, 45);
+});
+
+test("an endLine below start_line clamps to the start (never an inverted range)", () => {
+  const file = serialize([inline({ line: 42, endLine: 40 })]);
+  assert.equal(file.findings[0]?.end_line, 42);
+});
+
+test("pr identity rides verbatim: repo URL, pr_number, base, head", () => {
+  const file = serialize([inline({})]);
+  assert.deepEqual(file.pr, { repo: REPO, pr_number: 135, base: BASE, head: HEAD });
+});
+
+test("agent names the file and producer names every finding row", () => {
+  const file = serialize([inline({}), inline({ path: "src/other.ts", line: 9 })]);
+  assert.equal(file.agent, AGENT);
+  for (const f of file.findings) assert.equal(f.producer, AGENT);
+});
+
+test("paths are repository-relative with forward slashes: ./, / and backslashes are stripped", () => {
+  assert.equal(normalizeBenchPath("./src/a.ts"), "src/a.ts");
+  assert.equal(normalizeBenchPath("/abs/path.ts"), "abs/path.ts");
+  assert.equal(normalizeBenchPath("src\\win\\path.ts"), "src/win/path.ts");
+  assert.equal(normalizeBenchPath("src//double.ts"), "src/double.ts");
+  assert.equal(normalizeBenchPath("src/dir/"), "src/dir");
+});
+
+test("unusable paths are dropped, not mangled: empty, dot and dot-dot are null", () => {
+  assert.equal(normalizeBenchPath(""), null);
+  assert.equal(normalizeBenchPath("./"), null);
+  assert.equal(normalizeBenchPath("."), null);
+  assert.equal(normalizeBenchPath(".."), null);
+  assert.equal(normalizeBenchPath(undefined), null);
+});
+
+test("the line-0 sentinel (BOOP-438 unanchorable) is not serialized — no line is guessed", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [inline({ line: 0 }), inline({ line: 0, endLine: 0 })],
+  });
+  assert.equal(result.file.findings.length, 0);
+  assert.equal(result.skipped, 2);
+});
+
+test("an inline with no path or an empty message is skipped and counted", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [
+      inline({ path: undefined as unknown as string }),
+      inline({ body: "   " }),
+      inline({}),
+    ],
+  });
+  assert.equal(result.file.findings.length, 1);
+  assert.equal(result.skipped, 2);
+});
+
+test("usage.time_in_ms is included only when a finite non-negative number is given", () => {
+  assert.deepEqual(serialize([inline({})], 12345).usage, { time_in_ms: 12345 });
+  assert.equal(serialize([inline({})]).usage, undefined);
+  assert.equal(serialize([inline({})], -1).usage, undefined);
+  assert.equal(serialize([inline({})], Number.NaN).usage, undefined);
+  assert.deepEqual(serialize([inline({})], 1234.6).usage, { time_in_ms: 1235 });
+});
+
+// --- validation: the rules, named after the rule each one pins ----------------
+
+test("valid: a serializer-produced file passes the strict validation", () => {
+  const file = serialize(
+    [
+      inline({ path: "src/pool.ts", line: 42, endLine: 45, body: "Race condition." }),
+      inline({ path: "docs/README.md", line: 3, body: "The changelog overstates the fix." }),
+    ],
+    60_000,
+  );
+  assert.deepEqual(validateBenchFindingsFile(file), []);
+});
+
+test("valid: an empty findings array is accepted (the reviewer completed and found nothing)", () => {
+  assert.deepEqual(validateBenchFindingsFile(serialize([])), []);
+});
+
+test("rule pr identity: a non-object root, a missing pr, or a non-object pr is rejected", () => {
+  assert.deepEqual(validateBenchFindingsFile(null), ["root is not an object"]);
+  assert.deepEqual(validateBenchFindingsFile({ agent: "x", findings: [] }), [
+    "pr is missing or not an object",
+  ]);
+  assert.ok(validateBenchFindingsFile({ pr: "x", agent: "a", findings: [] }).some((v) => v.includes("pr is missing")));
+});
+
+test("rule pr.repo: only an upstream GitHub repository URL passes", () => {
+  const withRepo = (repo: unknown): BenchFindingsFile => ({
+    ...serialize([]),
+    pr: { ...serialize([]).pr, repo: repo as string },
+  });
+  assert.deepEqual(
+    validateBenchFindingsFile(withRepo("PierreJanineh/TechDebtMCP")).filter((v) => v.includes("pr.repo")),
+    ["pr.repo is not an upstream GitHub repository URL"],
+  );
+  assert.deepEqual(
+    validateBenchFindingsFile(withRepo("https://gitlab.com/o/r")).filter((v) => v.includes("pr.repo")),
+    ["pr.repo is not an upstream GitHub repository URL"],
+  );
+  assert.deepEqual(validateBenchFindingsFile(withRepo(REPO)), []);
+});
+
+test("rule pr.pr_number: a non-integer or non-positive number is rejected", () => {
+  const withNumber = (n: unknown): BenchFindingsFile => ({
+    ...serialize([]),
+    pr: { ...serialize([]).pr, pr_number: n as number },
+  });
+  const violations = validateBenchFindingsFile(withNumber("135")).filter((v) => v.includes("pr.pr_number"));
+  assert.deepEqual(violations, ["pr.pr_number is not a positive integer"]);
+  assert.ok(validateBenchFindingsFile(withNumber(0)).some((v) => v.includes("pr.pr_number")));
+});
+
+test("rule pr.base/pr.head: only 40-character lowercase hex SHAs pass", () => {
+  const withSha = (patch: Partial<Record<"base" | "head", string>>): BenchFindingsFile => ({
+    ...serialize([]),
+    pr: { ...serialize([]).pr, ...patch },
+  });
+  assert.ok(validateBenchFindingsFile(withSha({ base: "ea0385c" })).some((v) => v.includes("pr.base")));
+  assert.ok(validateBenchFindingsFile(withSha({ head: HEAD.toUpperCase() })).some((v) => v.includes("pr.head")));
+  assert.ok(validateBenchFindingsFile(withSha({ head: `${HEAD}extra` })).some((v) => v.includes("pr.head")));
+  assert.deepEqual(validateBenchFindingsFile(withSha({ base: BASE, head: HEAD })), []);
+});
+
+test("rule agent: a missing or empty agent is rejected", () => {
+  assert.ok(validateBenchFindingsFile({ ...serialize([]), agent: "" }).some((v) => v.includes("agent")));
+  assert.ok(validateBenchFindingsFile({ ...serialize([]), agent: 7 }).some((v) => v.includes("agent")));
+});
+
+test("rule findings: a non-array findings field is rejected", () => {
+  assert.deepEqual(
+    validateBenchFindingsFile({ ...serialize([]), findings: "none" }).filter((v) => v.includes("findings is not an array")),
+    ["findings is not an array"],
+  );
+});
+
+test("rule file: a finding path must be a string with forward slashes and no ./ or / prefix", () => {
+  const file = serialize([inline({ path: "src/a.ts" })]);
+  const cases: Array<[unknown, string]> = [
+    [7, "file is not a non-empty string"],
+    ["", "file is not a non-empty string"],
+    ["src\\a.ts", "does not use forward slashes"],
+    ["./src/a.ts", "starts with ./ or /"],
+    ["/abs/src/a.ts", "starts with ./ or /"],
+    ["src/", "ends with /"],
+  ];
+  for (const [bad, fragment] of cases) {
+    const violations = validateBenchFindingsFile({
+      ...file,
+      findings: [{ ...(file.findings[0] as BenchFindingsFile["findings"][number]), file: bad as string }],
+    }).filter((v) => v.includes("file"));
+    assert.equal(violations.length, 1, `expected one file violation for ${JSON.stringify(bad)}`);
+    assert.ok(violations[0]?.includes(fragment), `${violations[0]} should mention ${fragment}`);
+  }
+});
+
+test("rule lines: start_line and end_line must be positive integers with end >= start", () => {
+  const file = serialize([inline({ path: "src/a.ts", line: 10 })]);
+  const row = file.findings[0] as BenchFindingsFile["findings"][number];
+  const withRow = (patch: Record<string, unknown>) =>
+    validateBenchFindingsFile({ ...file, findings: [{ ...row, ...patch }] });
+  assert.ok(withRow({ start_line: 0 }).some((v) => v.includes("start_line")));
+  assert.ok(withRow({ start_line: 1.5 }).some((v) => v.includes("start_line")));
+  assert.ok(withRow({ end_line: 0 }).some((v) => v.includes("end_line")));
+  assert.ok(withRow({ start_line: 10, end_line: 9 }).some((v) => v.includes("end_line is before start_line")));
+  assert.deepEqual(withRow({ start_line: 10, end_line: 12 }), []);
+});
+
+test("rule message: a non-string or empty message is rejected", () => {
+  const file = serialize([inline({ path: "src/a.ts", line: 10, body: "Real message." })]);
+  const row = file.findings[0] as BenchFindingsFile["findings"][number];
+  const withMessage = (m: unknown) =>
+    validateBenchFindingsFile({ ...file, findings: [{ ...row, message: m as string }] });
+  assert.ok(withMessage(42).some((v) => v.includes("message")));
+  assert.ok(withMessage("   ").some((v) => v.includes("message")));
+  assert.deepEqual(withMessage("ok"), []);
+});
+
+test("rule producer: a missing or empty producer is rejected", () => {
+  const file = serialize([inline({ path: "src/a.ts", line: 10 })]);
+  const row = file.findings[0] as BenchFindingsFile["findings"][number];
+  const violations = validateBenchFindingsFile({
+    ...file,
+    findings: [{ ...row, producer: undefined } as unknown as BenchFindingsFile["findings"][number]],
+  });
+  assert.ok(violations.some((v) => v.includes("producer")));
+});
+
+test("rule usage: present usage must be an object whose known fields are non-negative numbers", () => {
+  const file = serialize([inline({})], 100);
+  assert.deepEqual(validateBenchFindingsFile({ ...file, usage: { time_in_ms: -1 } }).filter((v) => v.includes("usage")), [
+    "usage.time_in_ms is not a non-negative number",
+  ]);
+  assert.deepEqual(
+    validateBenchFindingsFile({ ...file, usage: "fast" }).filter((v) => v.includes("usage")),
+    ["usage is present but not an object"],
+  );
+  assert.deepEqual(validateBenchFindingsFile({ ...file, usage: { prompt_tokens: 10, total_tokens: 12 } }), []);
+});
+
+// --- the on-disk name ---------------------------------------------------------
+
+test("findingsKey matches the benchmark's own try-agent.sh naming", () => {
+  assert.equal(findingsKey("PierreJanineh/TechDebtMCP", 135, HEAD), "PierreJanineh_TechDebtMCP_135-16a54f0f");
+});

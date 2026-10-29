@@ -1,0 +1,627 @@
+// The ReviewBench adapter sink (BOOP-384).
+//
+// ReviewBench's agent contract (review-bench/ReviewBench
+// AGENT_CONTRACT.md) starts one container per pull request on
+// linux/amd64 and reads a single findings file. The findings the
+// contract wants — a file, a line range, a message — are the shape
+// the narrator already produces, so this adapter changes no pipeline
+// behavior: it maps the contract's inputs onto the runner's env
+// contract, runs the same review pipeline end to end, and serializes
+// the narrator's inline comments into the findings file instead of
+// posting them to GitHub.
+//
+// Inputs (the contract's container surface):
+//   RB_NWO         "owner/repo"
+//   RB_PR_NUMBER   the pull request number
+//   RB_BASE        the base commit (40 hex chars)
+//   RB_HEAD        the head commit — `pr.head` must equal it exactly
+//   RB_AGENT       the registered reviewer name; `agent` and `producer`
+//   RB_OUT         where the findings file is written
+//   RB_REPO        the checkout at RB_HEAD (the contract mounts
+//                  /work/repo; bench-local points it at its worktree)
+//   RB_PR_JSON     { repo, pr_number, base, head, nwo, title, body }
+//   RB_CONFIG_*    the manifest's configuration, key upper-cased with
+//                  every non-alphanumeric as `_` (model → RB_CONFIG_MODEL)
+//
+// What is deliberately NOT consumed: the mounted diff.patch — the
+// pipeline derives its own diff from the clone (the scope stage owns
+// the range), so a pre-computed patch would be a second source of
+// truth for the same fact.
+//
+// GitHub is absent in the container (no token, no API), so the
+// adapter injects a no-op Octokit whose `pulls.get` and
+// `pulls.listFiles` THROW: the runner's consumers treat a throw from
+// exactly those two as "the check is skipped, never failed"
+// (lib/diff_scope.ts readPrFileList, lib/github/head.ts
+// fetchCurrentPRHead). A fake that answered with an empty file list
+// would be worse than none — the scope's cross-check would read it
+// as a trusted list that disagrees with the clone and refuse the
+// run. Everything else returns benign shapes so the summary/inline
+// posts land nowhere.
+//
+// Wall-clock bound: the contract allows 30 minutes per pull request
+// by default. The adapter bounds the run two ways:
+//   - soft — it sets the runner's per-call timeout env knobs to a
+//     quarter of the budget (when the caller did not set them), so a
+//     single hung model call cannot eat the container's budget; the
+//     pipeline's fail-forward paths still produce findings from the
+//     calls that finished.
+//   - hard — a timer exits non-zero just before the budget ends. The
+//     contract treats a non-zero exit as a failed pull request, the
+//     same outcome the harness's own kill would produce, but the
+//     exit is clean and names the bound in the log.
+//
+// The default budget is 25 minutes (5 minutes of margin under the
+// contract's 30-minute default for clone setup, checkout and the
+// findings write). Override with BOOP_BENCH_WALL_CLOCK_MS.
+
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { run } from "./index.ts";
+import {
+  findingsKey,
+  serializeBenchFindings,
+  validateBenchFindingsFile,
+  type BenchFindingsFile,
+  type BenchPrIdentity,
+} from "./bench-findings.ts";
+import type { InlineComment, OctokitLike } from "./types.ts";
+
+// --- errors ------------------------------------------------------------------
+
+/** A contract breach in the adapter's inputs — the PR fails, loudly. */
+export class BenchContractError extends Error {}
+
+/**
+ * The env variables the adapter accepts the OpenRouter credential
+ * from, in priority order. ONE list drives both halves of the
+ * handling: `stageOpenRouterKey` reads the first present name, and
+ * `buildBenchRunnerEnv` deletes every name from the pipeline env —
+ * a new source added here is staged AND scrubbed, never one without
+ * the other.
+ */
+export const BENCH_KEY_ENV_VARS = ["RB_CONFIG_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"] as const;
+
+/**
+ * The seams the bench contract owns. ONE list drives both halves:
+ * `BenchAdapterOptions.runnerOverrides` omits exactly these names,
+ * and `runBenchAdapter` applies its own implementations for exactly
+ * these names last. The owned-seams test turns the list into a
+ * runtime guard: a seam added here without a matching application
+ * fails the test, because the caller's sentinel value would win.
+ */
+export const BENCH_OWNED_SEAMS = ["cloneRepo", "makeOctokit"] as const;
+
+// --- the contract env ---------------------------------------------------------
+
+/**
+ * The adapter's default wall-clock budget: five minutes of margin
+ * under the contract's 30-minute container default, which covers
+ * checkout, clone setup and the findings write.
+ */
+export const BENCH_DEFAULT_WALL_CLOCK_MS = 25 * 60 * 1000;
+/** Exit this long before the budget ends, so the exit beats the harness kill. */
+const DEADLINE_MARGIN_MS = 30 * 1000;
+
+export type BenchInputs = {
+  nwo: string;
+  prNumber: number;
+  base: string;
+  head: string;
+  agent: string;
+  outPath: string;
+  repoDir: string;
+  configSrc: string;
+  prJsonPath: string | null;
+  model: string | null;
+  wallClockMs: number;
+};
+
+function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new BenchContractError(`missing ${name} — the agent contract requires it`);
+  }
+  return value;
+}
+
+/**
+ * parseBenchInputs reads the contract's env. Required: RB_HEAD,
+ * RB_BASE, RB_PR_NUMBER, RB_OUT, RB_NWO. Optional: RB_AGENT,
+ * RB_REPO, RB_PR_JSON, RB_CONFIG_MODEL, BOOP_BENCH_WALL_CLOCK_MS.
+ */
+export function parseBenchInputs(env: NodeJS.ProcessEnv): BenchInputs {
+  const head = requireEnv(env, "RB_HEAD");
+  const base = requireEnv(env, "RB_BASE");
+  // The contract hands over full 40-character commit SHAs; anything
+  // else would serialize into a findings file the judge's strict
+  // validation rejects, so refuse it here where the message names
+  // the variable.
+  const SHA40 = /^[0-9a-f]{40}$/;
+  if (!SHA40.test(base)) {
+    throw new BenchContractError(`RB_BASE is not a 40-character hex SHA: ${base}`);
+  }
+  if (!SHA40.test(head)) {
+    throw new BenchContractError(`RB_HEAD is not a 40-character hex SHA: ${head}`);
+  }
+  const prNumberRaw = requireEnv(env, "RB_PR_NUMBER");
+  const prNumber = Number(prNumberRaw);
+  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+    throw new BenchContractError(`RB_PR_NUMBER is not a positive integer: ${prNumberRaw}`);
+  }
+  const outPath = requireEnv(env, "RB_OUT");
+  const nwo = requireEnv(env, "RB_NWO");
+  if (!/^[^/\s]+\/[^/\s]+$/.test(nwo)) {
+    throw new BenchContractError(`RB_NWO is not owner/repo: ${nwo}`);
+  }
+  return {
+    nwo,
+    prNumber,
+    base,
+    head,
+    agent: env.RB_AGENT || "boop",
+    outPath,
+    repoDir: env.RB_REPO || "/work/repo",
+    configSrc: env.BOOP_CONFIG_SRC || "/home/runner/.config/runner",
+    prJsonPath: env.RB_PR_JSON || null,
+    model: env.RB_CONFIG_MODEL || env.OPENROUTER_MODEL || null,
+    wallClockMs: parseBenchWallClockMs(env),
+  };
+}
+
+/**
+ * parseBenchWallClockMs reads the wall-clock budget. An invalid value
+ * is a contract error, not a silent default: an operator who typed a
+ * bound must not get the default instead.
+ */
+export function parseBenchWallClockMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.BOOP_BENCH_WALL_CLOCK_MS;
+  if (raw === undefined || raw === "") return BENCH_DEFAULT_WALL_CLOCK_MS;
+  const ms = Number(raw);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    throw new BenchContractError(`BOOP_BENCH_WALL_CLOCK_MS is not a positive number of ms: ${raw}`);
+  }
+  return ms;
+}
+
+// --- the runner env mapping -----------------------------------------------------
+
+export type BenchRunnerEnvInput = {
+  nwo: string;
+  prNumber: number;
+  base: string;
+  head: string;
+  title?: string;
+  body?: string;
+  repoDir: string;
+  configSrc: string;
+  keyPath: string;
+  model: string | null;
+  /** The caller's env, copied through so BOOP_* / proxy vars ride along. */
+  baseEnv: NodeJS.ProcessEnv;
+  /** Soft wall-clock bound: per-call ceilings = floor(budget / 4). */
+  wallClockMs?: number;
+};
+
+/**
+ * buildBenchRunnerEnv maps the contract's inputs onto the runner's
+ * env contract, the same mapping `scripts/review.ts` uses for a local
+ * review: local mode (no App mint), the OpenRouter key by file path,
+ * status/reaction comment ids unset (no GitHub side effects), and the
+ * PR coordinates from the contract. GITHUB_APP_* are deleted even if
+ * the caller's env carries them — the handshake's local-mode branch
+ * keys off `!ctx.githubAppId`, and a stray App id would route the run
+ * into the mint path and fail on the missing key.
+ */
+export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...input.baseEnv };
+  // parseBenchInputs validated the owner/repo shape; index-based
+  // splitting keeps both halves plain strings under
+  // noUncheckedIndexedAccess.
+  const slash = input.nwo.indexOf("/");
+  env.PR_OWNER = input.nwo.slice(0, slash);
+  env.PR_REPO = input.nwo.slice(slash + 1);
+  env.PR_NUMBER = String(input.prNumber);
+  env.PR_HEAD_SHA = input.head;
+  env.PR_BASE_REF = input.base;
+  if (input.title) env.PR_TITLE = input.title;
+  if (input.body) env.PR_BODY = input.body;
+  env.BOOP_REPO_DIR = input.repoDir;
+  env.BOOP_CONFIG_SRC = input.configSrc;
+  env.BOOP_LOCAL_REVIEW = "1";
+  env.BOOP_OPENROUTER_API_KEY_PATH = input.keyPath;
+  env.BOOP_JOB_NAME = `bench-${input.nwo.replace(/\//g, "-")}-${input.prNumber}`;
+  env.BOOP_REVIEW_NUMBER = "1";
+  if (input.model) env.OPENROUTER_MODEL = input.model;
+  // App identity defaults (mirrors scripts/review.ts) so OpenRouter
+  // records the run with an app identity instead of anonymously.
+  if (!env.OPENROUTER_HTTP_REFERER) env.OPENROUTER_HTTP_REFERER = "https://qubitquilt.dev/boop";
+  if (!env.OPENROUTER_APP_TITLE) env.OPENROUTER_APP_TITLE = "BoopPr";
+  if (!env.OPENROUTER_APP_CATEGORIES) env.OPENROUTER_APP_CATEGORIES = "cloud-agent";
+  // The bench container holds no GitHub App credentials; make the
+  // local-mode branch fire regardless of what the caller's env had.
+  delete env.GITHUB_APP_ID;
+  delete env.GITHUB_APP_INSTALLATION_ID;
+  delete env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH;
+  // The credential was staged to its 0400 file above; the env the
+  // pipeline is configured from must not also carry it in plaintext.
+  // Removing every accepted source name keeps the configured env
+  // clean; the working key then reaches the SDK the way every run's
+  // does — read from the file at the auth stage into deps.env. This
+  // does not (and cannot) retract the process's own exec-time
+  // environment; benchmark/README.md states that limit and prefers
+  // file-delivered credentials.
+  for (const name of BENCH_KEY_ENV_VARS) delete env[name];
+  // Soft wall-clock bound. An explicitly set knob wins — an operator
+  // who tightened a timeout meant it.
+  if (input.wallClockMs && input.wallClockMs > 0) {
+    const perCallMs = String(Math.floor(input.wallClockMs / 4));
+    if (!env.BOOP_RUNNER_CALL_TIMEOUT_MS) env.BOOP_RUNNER_CALL_TIMEOUT_MS = perCallMs;
+    if (!env.BOOP_EXPERT_TIMEOUT_MS) env.BOOP_EXPERT_TIMEOUT_MS = perCallMs;
+    if (!env.BOOP_WALKTHROUGH_TIMEOUT_MS) env.BOOP_WALKTHROUGH_TIMEOUT_MS = perCallMs;
+  }
+  return env;
+}
+
+// --- the no-op GitHub client -----------------------------------------------------
+
+/**
+ * makeBenchOctokit returns the Octokit the bench run uses: every
+ * post lands nowhere, and the two reads that would describe a PR the
+ * bench container cannot see throw — the runner's consumers treat a
+ * throw from `pulls.get` / `pulls.listFiles` as "skipped, never
+ * failed", which is the truthful answer for a container with no
+ * GitHub API. An empty-list answer from listFiles would instead be
+ * read as a trusted list and refuse the run at the scope gate.
+ */
+export function makeBenchOctokit(): OctokitLike {
+  // Async so the caller gets a rejected PROMISE — the runner's
+  // consumers await these calls and catch; a synchronous throw would
+  // escape the await boundary uncaught.
+  const noApi = async (): Promise<never> => {
+    throw new Error("the bench container has no GitHub API");
+  };
+  const emptyList = { data: [] as Array<never> };
+  return {
+    rest: {
+      issues: {
+        getComment: async () => ({ data: { id: 0, body: "" } }),
+        createComment: async () => ({ data: {} }),
+        updateComment: async () => ({ data: {} }),
+        listComments: async () => emptyList,
+      },
+      pulls: {
+        createReviewComment: async () => ({ data: {} }),
+        listReviewComments: async () => emptyList,
+        get: noApi,
+        listFiles: noApi,
+      },
+      reactions: {
+        createForIssueComment: async () => ({ data: {} }),
+      },
+    },
+  };
+}
+
+// --- the adapter -----------------------------------------------------------------
+
+export type BenchAdapterOptions = {
+  /** The pipeline entry point; tests inject a stub. Defaults to the real run. */
+  runImpl?: typeof run;
+  /**
+   * Extra runner-level overrides — the same test seams `run` accepts
+   * (stubbed LLM stages, a fake fs or execFile) so the assembled
+   * adapter-to-pipeline path can be exercised without network. The
+   * seams in BENCH_OWNED_SEAMS are applied AFTER these and always
+   * win: the bench contract owns them (no re-clone over the mounted
+   * checkout; no GitHub side effects). The Omit derives from the
+   * same constant the application reads, and the owned-seams test
+   * holds the two halves together.
+   */
+  runnerOverrides?: Omit<Parameters<typeof run>[1], (typeof BENCH_OWNED_SEAMS)[number]>;
+  /** Wall-clock clock for the usage report; tests inject a fixed clock. */
+  now?: () => number;
+  /** Fires when the hard wall-clock bound trips. Defaults to process.exit(1). */
+  onDeadline?: () => void;
+};
+
+export type BenchAdapterResult = {
+  findingsPath: string;
+  file: BenchFindingsFile;
+  /** Inlines the serializer dropped (no anchor or no message). */
+  skippedInlines: number;
+  /** Inlines the anchor resolver folded into the summary (never a guessed line). */
+  unanchoredInlines: number;
+  wallMs: number;
+};
+
+type BenchPrJson = {
+  repo?: string;
+  pr_number?: number | string;
+  base?: string;
+  head?: string;
+  nwo?: string;
+  title?: string;
+  body?: string;
+};
+
+const PR_JSON_REPO_RE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
+
+/**
+ * canonicalRepoUrl parses a GitHub repository URL into the corpus's
+ * canonical shape — `https://github.com/<owner>/<repo>`, case
+ * preserved from the URL, no `.git` suffix, no trailing slash. That
+ * is the shape the findings validator's `pr.repo` rule accepts, so
+ * intake tolerance (`.git`, a trailing slash) can never defer a
+ * validation failure until after the whole review has run. Returns
+ * null for anything that is not a two-segment github.com URL.
+ */
+export function canonicalRepoUrl(repoUrl: string): string | null {
+  const m = PR_JSON_REPO_RE.exec(repoUrl);
+  if (!m) return null;
+  return `https://github.com/${m[1]}/${m[2]}`;
+}
+
+/**
+ * repoUrlMatchesNwo reports whether a `pr.json` repo URL names the
+ * same owner/repository as the RB_NWO the harness passed. Comparison
+ * is case-insensitive (GitHub owner and repository names are), and a
+ * `.git` suffix or trailing slash is tolerated. Anything that is not
+ * a github.com URL with exactly those two segments does not match —
+ * including a caller whose nwo is not an owner/repo pair, which must
+ * refuse rather than degenerate into a partial comparison.
+ */
+export function repoUrlMatchesNwo(repoUrl: string, nwo: string): boolean {
+  const slash = nwo.indexOf("/");
+  // A slashless (or slash-led, or slash-trailed) nwo is not an
+  // owner/repo pair; no URL can match it. Comparing anyway would
+  // slice at -1 and accept in the wrong direction.
+  if (slash <= 0 || slash === nwo.length - 1) return false;
+  const m = PR_JSON_REPO_RE.exec(repoUrl);
+  if (!m) return false;
+  const owner = nwo.slice(0, slash).toLowerCase();
+  const repo = nwo.slice(slash + 1).toLowerCase();
+  return (m[1] ?? "").toLowerCase() === owner && (m[2] ?? "").toLowerCase() === repo;
+}
+
+/**
+ * readBenchPrJson loads the contract's pr.json, tolerating absence
+ * (the identity then derives from RB_NWO) but not disagreement: a
+ * pr.json whose head, PR number, base, or repository differs from
+ * the RB_* env is the contract's "wrong head or PR number" case —
+ * or a wrong-repository attribution — and fails the PR.
+ */
+export async function readBenchPrJson(
+  prJsonPath: string | null,
+  inputs: { nwo: string; prNumber: number; base: string; head: string },
+  fsImpl: typeof fs,
+): Promise<{ identity: BenchPrIdentity; title: string; body: string }> {
+  let prJson: BenchPrJson | null = null;
+  if (prJsonPath) {
+    try {
+      prJson = JSON.parse(await fsImpl.readFile(prJsonPath, "utf8")) as BenchPrJson;
+    } catch (err) {
+      throw new BenchContractError(
+        `RB_PR_JSON at ${prJsonPath} is unreadable or not JSON: ${err instanceof Error ? err.message : err}`,
+      );
+    }
+  }
+  if (prJson) {
+    if (typeof prJson.head === "string" && prJson.head !== "" && prJson.head !== inputs.head) {
+      throw new BenchContractError(
+        `pr.json head ${prJson.head} does not equal RB_HEAD ${inputs.head} — the contract fails this pull request`,
+      );
+    }
+    const prJsonNumber = typeof prJson.pr_number === "string" ? Number(prJson.pr_number) : prJson.pr_number;
+    if (typeof prJsonNumber === "number" && Number.isFinite(prJsonNumber) && prJsonNumber !== inputs.prNumber) {
+      throw new BenchContractError(
+        `pr.json pr_number ${prJsonNumber} does not equal RB_PR_NUMBER ${inputs.prNumber} — the contract fails this pull request`,
+      );
+    }
+    if (typeof prJson.base === "string" && prJson.base !== "" && prJson.base !== inputs.base) {
+      throw new BenchContractError(
+        `pr.json base ${prJson.base} does not equal RB_BASE ${inputs.base} — the contract fails this pull request`,
+      );
+    }
+    // Repository attribution: the findings file names the repository
+    // the findings were produced against, so a pr.json that claims a
+    // different repo than the checkout the harness mounted would
+    // attribute this run's findings to someone else's repository.
+    // The same fact rides pr.json's `nwo`; both are checked when
+    // present.
+    if (typeof prJson.repo === "string" && prJson.repo !== "" && !repoUrlMatchesNwo(prJson.repo, inputs.nwo)) {
+      throw new BenchContractError(
+        `pr.json repo ${prJson.repo} does not name RB_NWO ${inputs.nwo} — refusing to attribute the findings to the wrong repository`,
+      );
+    }
+    if (typeof prJson.nwo === "string" && prJson.nwo !== "" && prJson.nwo.toLowerCase() !== inputs.nwo.toLowerCase()) {
+      throw new BenchContractError(
+        `pr.json nwo ${prJson.nwo} does not equal RB_NWO ${inputs.nwo} — refusing to attribute the findings to the wrong repository`,
+      );
+    }
+  }
+  // The repo URL enters identity in its canonical shape: the
+  // intake check above has already required it to name RB_NWO, and
+  // canonicalizing here (no .git suffix, no trailing slash) is what
+  // keeps an accepted intake shape from failing the findings
+  // validator's pr.repo rule only after the whole review has run.
+  const repo =
+    (typeof prJson?.repo === "string" && prJson.repo !== "" && canonicalRepoUrl(prJson.repo)) ||
+    `https://github.com/${inputs.nwo}`;
+  const identity: BenchPrIdentity = {
+    repo,
+    prNumber: inputs.prNumber,
+    base: inputs.base,
+    head: inputs.head,
+  };
+  return {
+    identity,
+    title: typeof prJson?.title === "string" ? prJson.title : "",
+    body: typeof prJson?.body === "string" ? prJson.body : "",
+  };
+}
+
+/**
+ * stageOpenRouterKey writes the run's OpenRouter credential to a
+ * 0400 file and returns its path. The runner reads the key from a
+ * file, never env — the same rule production and the local review
+ * use. Accepted sources, in order: RB_CONFIG_OPENROUTER_API_KEY (the
+ * portal passes the manifest's declared credentials as env) and
+ * OPENROUTER_API_KEY. The path defaults under the OS temp dir and is
+ * overridable with BOOP_BENCH_KEY_PATH (tests, a custom mount). The
+ * value is never logged.
+ */
+export async function stageOpenRouterKey(
+  env: NodeJS.ProcessEnv,
+  fsImpl: typeof fs,
+): Promise<string> {
+  let key: string | null = null;
+  for (const name of BENCH_KEY_ENV_VARS) {
+    const value = env[name];
+    if (typeof value === "string" && value.trim() !== "") {
+      key = value;
+      break;
+    }
+  }
+  if (!key) {
+    throw new BenchContractError(
+      `no OpenRouter credential: set one of ${BENCH_KEY_ENV_VARS.join(" or ")}`,
+    );
+  }
+  const keyPath = env.BOOP_BENCH_KEY_PATH || path.join(os.tmpdir(), "boop-bench-openrouter-key");
+  // A previous run may have left the file 0400; loosen before the
+  // rewrite (mirrors scripts/review.ts), then restore 0400.
+  try {
+    await fsImpl.chmod(keyPath, 0o600);
+  } catch {
+    // Does not exist yet.
+  }
+  await fsImpl.writeFile(keyPath, `${key}\n`, { mode: 0o400 });
+  return keyPath;
+}
+
+/**
+ * runBenchAdapter is the sink: one contract-conformant review run
+ * that ends at a findings file instead of a GitHub post.
+ *
+ * Returns the result; the caller (main, below) maps a throw onto the
+ * contract's non-zero exit.
+ */
+export async function runBenchAdapter(
+  env: NodeJS.ProcessEnv,
+  opts: BenchAdapterOptions = {},
+): Promise<BenchAdapterResult> {
+  const runImpl = opts.runImpl ?? run;
+  const now = opts.now ?? (() => Date.now());
+  const onDeadline = opts.onDeadline ?? (() => process.exit(1));
+
+  const inputs = parseBenchInputs(env);
+  const { identity, title, body } = await readBenchPrJson(
+    inputs.prJsonPath,
+    { nwo: inputs.nwo, prNumber: inputs.prNumber, base: inputs.base, head: inputs.head },
+    fs,
+  );
+  const keyPath = await stageOpenRouterKey(env, fs);
+
+  const runnerEnv = buildBenchRunnerEnv({
+    nwo: inputs.nwo,
+    prNumber: inputs.prNumber,
+    base: inputs.base,
+    head: inputs.head,
+    title,
+    body,
+    repoDir: inputs.repoDir,
+    configSrc: inputs.configSrc,
+    keyPath,
+    model: inputs.model,
+    baseEnv: env,
+    wallClockMs: inputs.wallClockMs,
+  });
+
+  const startedAt = now();
+  const deadline = setTimeout(() => {
+    console.error(
+      `[bench] wall-clock bound (${Math.round(inputs.wallClockMs / 60000)} min) exhausted; exiting non-zero — the contract counts this pull request as failed`,
+    );
+    onDeadline();
+  }, Math.max(inputs.wallClockMs - DEADLINE_MARGIN_MS, 1000));
+  // A cleared-in-time timer must never hold the process open.
+  deadline.unref?.();
+
+  let state: Awaited<ReturnType<typeof run>> | null = null;
+  try {
+    state = await runImpl(runnerEnv, {
+      ...opts.runnerOverrides,
+      // BENCH_OWNED_SEAMS, applied last — the implementations for the
+      // names the runnerOverrides type omits. The owned-seams test
+      // fails if a name is added to that list without a matching
+      // application here. The repo is mounted (or worktree-staged) at
+      // RB_REPO already; the runner must not re-clone over it.
+      cloneRepo: async (_token, _ctx, deps) => {
+        await deps.postStatus("clone");
+      },
+      // Posts land on the no-op client — the findings file is the
+      // only output. No caller override can give the bench run a
+      // live GitHub client.
+      makeOctokit: () => makeBenchOctokit(),
+    });
+  } finally {
+    clearTimeout(deadline);
+  }
+  const wallMs = now() - startedAt;
+
+  if (!state || state.parseFailed || !state.review) {
+    throw new BenchContractError(
+      `the review did not complete (parseFailed=${state?.parseFailed ?? "no state"}${state?.failureReason ? `: ${state.failureReason}` : ""}) — the contract counts this pull request as failed`,
+    );
+  }
+  const inlineComments: InlineComment[] = state.review.inlineComments ?? [];
+  const unanchoredInlines = state.unanchoredInlines?.length ?? state.unanchoredInlineCount ?? 0;
+
+  const { file, skipped } = serializeBenchFindings({
+    identity,
+    agent: inputs.agent,
+    inlineComments,
+    timeInMs: wallMs,
+  });
+  const violations = validateBenchFindingsFile(file);
+  if (violations.length > 0) {
+    throw new BenchContractError(
+      `the serialized findings file breaks the contract (${violations.join("; ")}) — refusing to write it`,
+    );
+  }
+
+  await fs.mkdir(path.dirname(inputs.outPath), { recursive: true });
+  await fs.writeFile(inputs.outPath, `${JSON.stringify(file, null, 2)}\n`);
+
+  console.log(
+    `[bench] ${inputs.nwo}#${inputs.prNumber}: ${file.findings.length} finding(s)` +
+      `${skipped > 0 ? `, ${skipped} inline(s) skipped` : ""}` +
+      `${unanchoredInlines > 0 ? `, ${unanchoredInlines} unanchored (folded into the summary, no line guessed)` : ""}` +
+      `, wall ${(wallMs / 1000).toFixed(1)}s -> ${inputs.outPath}`,
+  );
+  if (file.findings.length === 0 && (state.findings?.length ?? 0) > 0) {
+    console.log(
+      `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary`,
+    );
+  }
+  return { findingsPath: inputs.outPath, file, skippedInlines: skipped, unanchoredInlines, wallMs };
+}
+
+// The findings file name helper is re-exported so scripts import one
+// module for both the name and the shape.
+export { findingsKey };
+
+// --- main -----------------------------------------------------------------------
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  runBenchAdapter(process.env)
+    .then(() => process.exit(0))
+    .catch((err: unknown) => {
+      console.error(`[bench] failed: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    });
+}

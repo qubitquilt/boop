@@ -1,0 +1,292 @@
+// The ReviewBench findings file (BOOP-384).
+//
+// ReviewBench states the shape twice, and this module implements the
+// stricter statement:
+//
+//   - AGENT_CONTRACT.md ("What you must write") — what the bench
+//     container writes to $RB_OUT; `scripts/try-agent.sh` checks a
+//     subset of it as the container path's acceptance check.
+//   - docs/JUDGING_INPUT.md — what the judge's strict validation
+//     enforces when findings skip the container and go straight to
+//     the judge. It adds the full PR-identity rules: `pr.repo` is
+//     the upstream repository URL, and `pr.pr_number`, `pr.base`
+//     and `pr.head` must identify the same pull request and commits
+//     as `corpus/manifest.json`.
+//
+// The mapping is one-directional and total over the narrator's
+// inline comments: each anchored inline becomes one finding row
+// (file, line range, message). The serializer NEVER invents an
+// anchor — an inline the anchor resolver folded to the line-0
+// sentinel (BOOP-438) has no line at `pr.head` by definition, so it
+// is not serialized; the caller counts it separately. That is the
+// same rule `postInlineComments` posts under, applied to the file
+// instead of GitHub.
+//
+// Pure module: no fs, no env, no clock. `src/bench-adapter.ts` does
+// the I/O around it, and `scripts/bench-local.ts` re-validates the
+// written files with the same validator the container path runs.
+
+import type { InlineComment } from "./types.ts";
+
+// --- shapes ---------------------------------------------------------------
+
+/** The PR identity the contract requires on every findings file. */
+export type BenchPrIdentity = {
+  /** The upstream GitHub repository URL (`https://github.com/<nwo>`). */
+  repo: string;
+  prNumber: number;
+  /** The base commit, as the corpus manifest records it (40 hex chars). */
+  base: string;
+  /** The head commit. Must equal `RB_HEAD` — a mismatch fails the PR. */
+  head: string;
+};
+
+/** One finding row in the contract's shape. */
+export type BenchFinding = {
+  file: string;
+  start_line: number;
+  end_line: number;
+  message: string;
+  producer: string;
+};
+
+/** The PR identity block exactly as the contract spells it on the wire. */
+export type BenchPrWire = {
+  repo: string;
+  pr_number: number;
+  base: string;
+  head: string;
+};
+
+/** The whole findings file, as it lands at $RB_OUT. */
+export type BenchFindingsFile = {
+  pr: BenchPrWire;
+  agent: string;
+  findings: BenchFinding[];
+  /** Optional, non-negative. The adapter reports the run's wall clock. */
+  usage?: { time_in_ms: number };
+};
+
+// --- serialization ---------------------------------------------------------
+
+/**
+ * normalizeBenchPath makes a repo-relative, forward-slash path that
+ * satisfies the contract's path rule (no leading `./` or `/`).
+ * Returns null when nothing usable remains.
+ */
+export function normalizeBenchPath(rawPath: string | undefined): string | null {
+  if (typeof rawPath !== "string") return null;
+  let p = rawPath.trim().replace(/\\/g, "/");
+  while (p.startsWith("./")) p = p.slice(2);
+  while (p.startsWith("/")) p = p.slice(1);
+  p = p.replace(/\/{2,}/g, "/");
+  p = p.replace(/\/+$/, "");
+  if (!p || p === "." || p === "..") return null;
+  return p;
+}
+
+// parseNarratorTag-free on purpose: the inline's narratorId is
+// presentation bookkeeping for the GitHub comment badge; the
+// findings file carries no ids and the contract does not want one.
+
+export type BenchSerializeInput = {
+  identity: BenchPrIdentity;
+  agent: string;
+  /** The narrator's inline comments, as the review stage left them. */
+  inlineComments: ReadonlyArray<InlineComment>;
+  /** Wall clock of the adapter run, when the caller measured one. */
+  timeInMs?: number;
+};
+
+export type BenchSerializeResult = {
+  file: BenchFindingsFile;
+  /** Inlines dropped because they carried no usable anchor or message. */
+  skipped: number;
+};
+
+/**
+ * serializeBenchFindings maps the narrator's inline comments onto the
+ * findings file's shape. `line` is the resolved post-diff line the
+ * anchor resolver produced, so `start_line` is exact at `pr.head`;
+ * `end_line` is the snippet window's last line when the resolver
+ * gave one wider than the start, else the same line (a single-line
+ * finding, the contract's default).
+ */
+export function serializeBenchFindings(
+  input: BenchSerializeInput,
+): BenchSerializeResult {
+  const findings: BenchFinding[] = [];
+  let skipped = 0;
+  for (const inline of input.inlineComments ?? []) {
+    if (!inline) continue;
+    const file = normalizeBenchPath(inline.path);
+    const line = inline.line;
+    if (!file || !Number.isInteger(line) || line <= 0) {
+      skipped += 1;
+      continue;
+    }
+    const endLine = inline.endLine;
+    const start = line;
+    const end =
+      typeof endLine === "number" && Number.isInteger(endLine) && endLine >= start
+        ? endLine
+        : start;
+    const message = typeof inline.body === "string" ? inline.body.trim() : "";
+    if (!message) {
+      skipped += 1;
+      continue;
+    }
+    findings.push({ file, start_line: start, end_line: end, message, producer: input.agent });
+  }
+  const file: BenchFindingsFile = {
+    pr: {
+      repo: input.identity.repo,
+      pr_number: input.identity.prNumber,
+      base: input.identity.base,
+      head: input.identity.head,
+    },
+    agent: input.agent,
+    findings,
+  };
+  if (typeof input.timeInMs === "number" && Number.isFinite(input.timeInMs) && input.timeInMs >= 0) {
+    file.usage = { time_in_ms: Math.round(input.timeInMs) };
+  }
+  return { file, skipped };
+}
+
+// --- validation ------------------------------------------------------------
+
+const SHA40_RE = /^[0-9a-f]{40}$/;
+const GITHUB_REPO_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+$/;
+
+// The usage fields the judge accepts (docs/JUDGING_INPUT.md). Anything
+// else the file carries is not validated — the judge ignores unknown
+// fields, and the runner writes only time_in_ms today.
+const USAGE_NUMERIC_FIELDS = [
+  "prompt_tokens",
+  "completion_tokens",
+  "total_tokens",
+  "cached_tokens",
+  "time_in_ms",
+  "cost_usd",
+] as const;
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * validateBenchFindingsFile checks a parsed findings file against the
+ * contract and returns the violations, named after the rule each one
+ * breaks so a failure says which rule broke. Empty array = valid.
+ *
+ * The rules are JUDGING_INPUT.md's field rules — a superset of the
+ * container path's acceptance check in try-agent.sh, which never
+ * checks `pr.repo` or `pr.base`. A file that passes here passes both.
+ */
+export function validateBenchFindingsFile(value: unknown): string[] {
+  const violations: string[] = [];
+  if (!isRecord(value)) return ["root is not an object"];
+
+  const pr = value.pr;
+  if (!isRecord(pr)) {
+    violations.push("pr is missing or not an object");
+  } else {
+    if (typeof pr.repo !== "string" || !GITHUB_REPO_RE.test(pr.repo)) {
+      violations.push("pr.repo is not an upstream GitHub repository URL");
+    }
+    const prNumber = pr.pr_number;
+    if (typeof prNumber !== "number" || !Number.isInteger(prNumber) || prNumber <= 0) {
+      violations.push("pr.pr_number is not a positive integer");
+    }
+    if (typeof pr.base !== "string" || !SHA40_RE.test(pr.base)) {
+      violations.push("pr.base is not a 40-character hex SHA");
+    }
+    if (typeof pr.head !== "string" || !SHA40_RE.test(pr.head)) {
+      violations.push("pr.head is not a 40-character hex SHA");
+    }
+  }
+
+  if (typeof value.agent !== "string" || value.agent.trim() === "") {
+    violations.push("agent is not a non-empty string");
+  }
+
+  const findings = value.findings;
+  if (!Array.isArray(findings)) {
+    violations.push("findings is not an array");
+  } else {
+    findings.forEach((f, i) => {
+      const at = `findings[${i}]`;
+      if (!isRecord(f)) {
+        violations.push(`${at} is not an object`);
+        return;
+      }
+      if (typeof f.file !== "string" || f.file === "") {
+        violations.push(`${at}.file is not a non-empty string`);
+      } else {
+        if (f.file.includes("\\")) {
+          violations.push(`${at}.file does not use forward slashes`);
+        }
+        if (f.file.startsWith("./") || f.file.startsWith("/")) {
+          violations.push(`${at}.file starts with ./ or /`);
+        }
+        if (f.file.endsWith("/")) {
+          violations.push(`${at}.file ends with /`);
+        }
+      }
+      const startLine = f.start_line;
+      const endLineValue = f.end_line;
+      if (typeof startLine !== "number" || !Number.isInteger(startLine) || startLine < 1) {
+        violations.push(`${at}.start_line is not a positive integer`);
+      }
+      if (
+        typeof endLineValue !== "number" ||
+        !Number.isInteger(endLineValue) ||
+        endLineValue < 1
+      ) {
+        violations.push(`${at}.end_line is not a positive integer`);
+      } else if (typeof startLine === "number" && endLineValue < startLine) {
+        violations.push(`${at}.end_line is before start_line`);
+      }
+      if (typeof f.message !== "string" || f.message.trim() === "") {
+        violations.push(`${at}.message is not a non-empty string`);
+      }
+      if (typeof f.producer !== "string" || f.producer.trim() === "") {
+        violations.push(`${at}.producer is not a non-empty string`);
+      }
+    });
+  }
+
+  const usage = value.usage;
+  if (usage !== undefined) {
+    if (!isRecord(usage)) {
+      violations.push("usage is present but not an object");
+    } else {
+      for (const key of USAGE_NUMERIC_FIELDS) {
+        const v = usage[key];
+        if (v === undefined) continue;
+        if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+          violations.push(`usage.${key} is not a non-negative number`);
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+// --- the on-disk file name ---------------------------------------------------
+
+/**
+ * findingsKey names a findings file the way the benchmark's own
+ * tooling does (`scripts/try-agent.sh`): `<nwo with / as _>_<pr>-<head8>`,
+ * so a findings file this runner writes and one the harness writes for
+ * the same PR land under the same name and downstream scoring reads
+ * either.
+ */
+export function findingsKey(nwo: string, prNumber: number | string, head: string): string {
+  const slug = nwo.replace(/\//g, "_");
+  return `${slug}_${prNumber}-${head.slice(0, 8)}`;
+}

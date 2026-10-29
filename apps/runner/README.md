@@ -60,6 +60,26 @@ same status comment with a progress checklist. The receiver's 👀 on
 the trigger comment is the only reaction; there is no terminal
 reaction on the trigger.
 
+## Bench mode (ReviewBench, BOOP-384)
+
+`src/bench-adapter.ts` is a sink for the
+[ReviewBench](https://github.com/review-bench/ReviewBench) agent
+contract: it runs the same review pipeline and serializes the
+narrator's inline comments into the benchmark's findings file (a
+file, a line range, a message) instead of posting to GitHub. The
+contract's container surface (`RB_NWO`, `RB_BASE`, `RB_HEAD`,
+`RB_OUT`, `pr.json`, …) maps onto the runner's own env; GitHub reads
+are absent by construction and every post lands on a no-op client.
+The `bench` Docker target is that adapter as an amd64 entry point
+with the skill catalog baked in; `bun run bench`
+(`scripts/bench-local.ts`) runs the same adapter in-process against
+locally cached clones.
+
+The runbook — the local loop, the image build, and judging — lives in
+[../../benchmark/README.md](../../benchmark/README.md); the contract
+mapping is in [../../docs/runner.md](../../docs/runner.md). The amd64
+image itself is not buildable yet (no build host — BOOP-410).
+
 ## Build
 
 ```

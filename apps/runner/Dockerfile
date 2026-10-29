@@ -13,7 +13,9 @@
 #
 # must return nothing. If you add a stage, point it at the mirror.
 # syntax=mirror.gcr.io/docker/dockerfile:1.7
-# QUB-114: 5-stage build (rtk, node, bun, toolchains, build, runtime).
+# QUB-114: staged build (rtk, codegraph, node, bun, toolchains,
+# build, runtime-base; BOOP-384 adds the bench and production
+# entry-point stages on top of runtime-base).
 # Each stage has its own cache layer; the runtime stage only carries
 # the binaries it actually needs (node, rtk, toolchain shims,
 # git, ca-certificates).
@@ -40,6 +42,27 @@
 # as the rtk and node stages (sha256sum -c against a pinned hash,
 # unpack into /opt, symlink from /opt/toolchains/bin so PATH
 # resolution is symmetric across languages).
+#
+# BOOP-384: the `bench` target. The ReviewBench agent contract
+# (review-bench/ReviewBench AGENT_CONTRACT.md) runs a reviewer
+# container once per pull request on linux/amd64 with no arguments:
+# the repo checked out at RB_HEAD is mounted at /work/repo, and the
+# only output is one findings JSON file at RB_OUT. The bench stage
+# is the production runtime plus the skill catalog baked in (the
+# bench container has no ConfigMap mount) and an adapter entry
+# point (`dist/bench-adapter.js`) that runs the same review
+# pipeline and serializes the narrator's inline comments into that
+# file instead of posting to GitHub. The amd64 toolchain pins
+# below exist for the same reason: the contract's platform is
+# amd64, so the toolchains stage now selects per-arch tarballs
+# instead of exiting 1. The production image stays arm64-only
+# (build-runner.yaml pins `platforms: linux/arm64`); building the
+# amd64 image is BOOP-410 (no build host yet), and until then the
+# pins are verified values waiting for a builder that can run bun
+# under amd64 emulation. The bench image is built only by
+# `scripts/build-bench-image.sh`, which stages the skill catalog
+# into the build context (it lives under apps/k8s/, outside the
+# default context).
 
 # BOOP-106: codegraph stage. CodeGraph (colbymchenry/codegraph, MIT)
 # pre-indexes a repo into a SQLite graph of symbols, call edges and
@@ -48,8 +71,8 @@
 # download-and-verify pattern as the rtk stage: per-arch asset,
 # per-arch sha256 ARG, a case selector that exits 1 on an unknown
 # arch, `sha256sum -c`, unpack, `--version` smoke. Both arches are
-# wired (unlike the BOOP-9 toolchains, which are arm64-only)
-# because the release publishes both and adding amd64 is then one
+# wired — and since BOOP-384 the BOOP-9 toolchains stage is too —
+# because the releases publish both and adding amd64 is then one
 # ARG rather than a stage rewrite.
 #
 # Two things about the tarball drive the layout below:
@@ -82,6 +105,11 @@
 #
 #   gh attestation verify codegraph-linux-arm64.tar.gz \
 #     -R colbymchenry/codegraph
+#
+# BOOP-384: codegraph has been wired for both arches since BOOP-106;
+# with the toolchains stage now per-arch as well, every stage that
+# consumes TARGETARCH selects its own asset — no stage exits 1 on
+# amd64 any more.
 
 ARG TARGETARCH=arm64
 ARG RTK_VERSION=0.44.2
@@ -111,19 +139,34 @@ ARG BUN_VERSION=1.3.14
 ARG PYTHON_VERSION=3.12.14
 ARG PYTHON_DATE=20260825
 ARG PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1bad78f1c
-# BOOP-9: amd64 toolchain pins are intentionally absent — the
-# build-runner.yaml workflow builds linux/arm64 only (the
-# Apple-silicon runner hosts a k8s arm64 cluster). When amd64
-# support ships, fill in the same pin pattern as the arm64
-# values and update the case statement in each toolchain's RUN
-# block. Until then the toolchain case statement fails loudly
-# on amd64 (the `unsupported TARGETARCH` branch exits 1).
+# BOOP-384: the amd64 toolchain pins. BOOP-9 landed arm64-only with
+# a comment here saying amd64 was intentionally absent; the
+# ReviewBench agent contract's platform is linux/amd64, so the four
+# pins are filled in with the same per-arch shape and the toolchain
+# RUN blocks below now case on TARGETARCH instead of exiting 1.
+# Sources, taken the same way the arm64 pins were:
+#   Python — python-build-standalone release-asset digest, tag
+#            20260825 (cpython-3.12.14+20260825-x86_64-unknown-
+#            linux-gnu-install_only.tar.gz)
+#   Go     — the go.dev/dl JSON entry for go1.23.4.linux-amd64.tar.gz
+#   JDK    — Temurin's published OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.tar.gz.sha256.txt
+#            (adoptium/temurin21-binaries, tag jdk-21.0.5+11)
+#   Rust   — static.rust-lang.org dist/rust-1.81.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+# The extraction was verified by re-reading the same sources for
+# the arm64 values: all four arm64 pins above matched. The amd64
+# image itself is not built yet — no build host (BOOP-410) — so
+# the pins are checked values waiting for a builder that can run
+# bun under amd64 emulation.
+ARG PYTHON_SHA256_AMD64=cbdd2f0cf02f941bc5c81e546f377275e322733abffe805ac29d2b7e8a58f7e3
 ARG GO_VERSION=1.23.4
 ARG GO_SHA256_ARM64=16e5017863a7f6071363782b1b8042eb12c6ca4f4cd71528b2123f0a1275b13e
+ARG GO_SHA256_AMD64=6924efde5de86fe277676e929dc9917d466efa02fb934197bc2eba35d5680971
 ARG JDK_VERSION=21.0.5
 ARG JDK_SHA256_ARM64=6482639ed9fd22aa2e704cc366848b1b3e1586d2bf1213869c43e80bca58fe5c
+ARG JDK_SHA256_AMD64=3c654d98404c073b8a7e66bffb27f4ae3e7ede47d13284c132d40a83144bfd8c
 ARG RUST_VERSION=1.81.0
 ARG RUST_SHA256_ARM64=ef4da9c1ecd56bbbb36f42793524cce3062e6a823ae22cb679a945c075c7755b
+ARG RUST_SHA256_AMD64=4ca7c24e573dae2f382d8d266babfddc307155e1a0a4025f3bc11db58a6cab3e
 
 # Stage 1: download + verify the rtk binary. Independent cache layer
 # so a Node or app-source change does not re-download the release.
@@ -285,23 +328,29 @@ ARG TARGETARCH
 ARG PYTHON_VERSION
 ARG PYTHON_DATE
 ARG PYTHON_SHA256_ARM64
+ARG PYTHON_SHA256_AMD64
 ARG GO_VERSION
 ARG GO_SHA256_ARM64
+ARG GO_SHA256_AMD64
 ARG JDK_VERSION
 ARG JDK_SHA256_ARM64
+ARG JDK_SHA256_AMD64
 ARG RUST_VERSION
 ARG RUST_SHA256_ARM64
+ARG RUST_SHA256_AMD64
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
-# BOOP-9: arm64 only. The build-runner.yaml workflow builds
-# linux/arm64 only. Each case statement below fails loudly on
-# amd64 (and any other arch) so a future matrix change that
-# adds amd64 fails the build until the sha256 pins are filled
-# in. The fall-through is a hard `exit 1`, not a silent
-# mismatch.
+# BOOP-9: the toolchain pins started arm64-only, with each RUN
+# failing loudly (`exit 1`) on any other arch so a matrix change
+# could never silently build a half-tooled image. BOOP-384 filled
+# in the amd64 pins (the ReviewBench agent contract's platform),
+# so every block below now cases on TARGETARCH: same
+# verify-then-unpack on both arches, and the fall-through stays a
+# hard `exit 1` for anything else. The arm64 branch keeps the
+# exact asset names and pins it always had.
 
 # Python 3.12 (install_only prebuilt from python-build-standalone).
 # The standalone build ships a clean /usr/local-style layout that
@@ -311,14 +360,15 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # and add 5+ minutes to the build for a binary the runner never
 # invokes directly.
 RUN set -eux; \
-    if [ "${TARGETARCH:-arm64}" != "arm64" ]; then \
-        echo "BOOP-9: arm64-only toolchains (TARGETARCH=${TARGETARCH} not supported)" >&2; \
-        exit 1; \
-    fi; \
-    PY_ASSET="cpython-${PYTHON_VERSION}+${PYTHON_DATE}-aarch64-unknown-linux-gnu-install_only.tar.gz"; \
+    case "${TARGETARCH:-arm64}" in \
+      arm64) PY_ARCH="aarch64"; PY_SHA="${PYTHON_SHA256_ARM64}" ;; \
+      amd64) PY_ARCH="x86_64"; PY_SHA="${PYTHON_SHA256_AMD64}" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    PY_ASSET="cpython-${PYTHON_VERSION}+${PYTHON_DATE}-${PY_ARCH}-unknown-linux-gnu-install_only.tar.gz"; \
     curl -fsSL "https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_DATE}/${PY_ASSET}" \
          -o /tmp/python.tar.gz; \
-    echo "${PYTHON_SHA256_ARM64}  /tmp/python.tar.gz" | sha256sum -c -; \
+    echo "${PY_SHA}  /tmp/python.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/toolchains/python; \
     tar -xzf /tmp/python.tar.gz -C /opt/toolchains/python --strip-components=1; \
     /opt/toolchains/python/bin/python3 --version; \
@@ -329,13 +379,14 @@ RUN set -eux; \
 # with the canonical /opt/toolchains/go/bin/go path so the symlink
 # is one entry, not three.
 RUN set -eux; \
-    if [ "${TARGETARCH:-arm64}" != "arm64" ]; then \
-        echo "BOOP-9: arm64-only toolchains (TARGETARCH=${TARGETARCH} not supported)" >&2; \
-        exit 1; \
-    fi; \
-    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-arm64.tar.gz" \
+    case "${TARGETARCH:-arm64}" in \
+      arm64) GO_ARCH="arm64"; GO_SHA="${GO_SHA256_ARM64}" ;; \
+      amd64) GO_ARCH="amd64"; GO_SHA="${GO_SHA256_AMD64}" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" \
          -o /tmp/go.tar.gz; \
-    echo "${GO_SHA256_ARM64}  /tmp/go.tar.gz" | sha256sum -c -; \
+    echo "${GO_SHA}  /tmp/go.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/toolchains/go; \
     tar -xzf /tmp/go.tar.gz -C /opt/toolchains/go --strip-components=1; \
     /opt/toolchains/go/bin/go version; \
@@ -352,15 +403,17 @@ RUN set -eux; \
 # OpenJDK 21 (Temurin prebuilt from adoptium/temurin21-binaries).
 # The prebuilt ships a self-contained JDK tree; the tarball
 # unpacks into /opt/toolchains/jdk with the canonical
-# /opt/toolchains/jdk/bin/java path.
+# /opt/toolchains/jdk/bin/java path. Temurin names the amd64
+# architecture `x64` in its asset names (not `amd64`).
 RUN set -eux; \
-    if [ "${TARGETARCH:-arm64}" != "arm64" ]; then \
-        echo "BOOP-9: arm64-only toolchains (TARGETARCH=${TARGETARCH} not supported)" >&2; \
-        exit 1; \
-    fi; \
-    curl -fsSL "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${JDK_VERSION}%2B11/OpenJDK21U-jdk_aarch64_linux_hotspot_${JDK_VERSION}_11.tar.gz" \
+    case "${TARGETARCH:-arm64}" in \
+      arm64) JDK_ARCH="aarch64"; JDK_SHA="${JDK_SHA256_ARM64}" ;; \
+      amd64) JDK_ARCH="x64"; JDK_SHA="${JDK_SHA256_AMD64}" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${JDK_VERSION}%2B11/OpenJDK21U-jdk_${JDK_ARCH}_linux_hotspot_${JDK_VERSION}_11.tar.gz" \
          -o /tmp/jdk.tar.gz; \
-    echo "${JDK_SHA256_ARM64}  /tmp/jdk.tar.gz" | sha256sum -c -; \
+    echo "${JDK_SHA}  /tmp/jdk.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/toolchains/jdk; \
     tar -xzf /tmp/jdk.tar.gz -C /opt/toolchains/jdk --strip-components=1; \
     /opt/toolchains/jdk/bin/java --version; \
@@ -376,13 +429,14 @@ RUN set -eux; \
 # path (not `/opt/toolchains/rust/bin/rustc`) and the symlink
 # block further down must follow the same layout.
 RUN set -eux; \
-    if [ "${TARGETARCH:-arm64}" != "arm64" ]; then \
-        echo "BOOP-9: arm64-only toolchains (TARGETARCH=${TARGETARCH} not supported)" >&2; \
-        exit 1; \
-    fi; \
-    curl -fsSL "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-aarch64-unknown-linux-gnu.tar.gz" \
+    case "${TARGETARCH:-arm64}" in \
+      arm64) RUST_ARCH="aarch64"; RUST_SHA="${RUST_SHA256_ARM64}" ;; \
+      amd64) RUST_ARCH="x86_64"; RUST_SHA="${RUST_SHA256_AMD64}" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-${RUST_ARCH}-unknown-linux-gnu.tar.gz" \
          -o /tmp/rust.tar.gz; \
-    echo "${RUST_SHA256_ARM64}  /tmp/rust.tar.gz" | sha256sum -c -; \
+    echo "${RUST_SHA}  /tmp/rust.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/toolchains/rust; \
     tar -xzf /tmp/rust.tar.gz -C /opt/toolchains/rust --strip-components=1; \
     /opt/toolchains/rust/rustc/bin/rustc --version; \
@@ -468,7 +522,14 @@ RUN mkdir -p /home/runner/.local/share/rtk \
 # Stage 4: minimal runtime. ubuntu base + git + ca-certificates + the
 # stripped node tarball + the rtk binary + the app + the rtk trust
 # store + the rtk config dir + the toolchains.
-FROM mirror.gcr.io/library/ubuntu:24.04
+#
+# BOOP-384: the stage is NAMED (`runtime-base`) and carries no CMD —
+# the two stages after it inherit everything here and each mounts its
+# own entry point. The LAST stage is what a default `docker build`
+# builds (and build-runner.yaml passes no `target:`), so production
+# stays last and the default build is byte-for-byte what it always
+# was.
+FROM mirror.gcr.io/library/ubuntu:24.04 AS runtime-base
 ENV DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -610,4 +671,47 @@ RUN codegraph --version \
  && test "${CODEGRAPH_WAL_VALVE_MB}" = "64" \
  && test "${CODEGRAPH_WAL_HEAL_MB}" = "64"
 
-CMD ["node", "dist/index.js"]  
+# Stage 5: the ReviewBench bench image (BOOP-384). The agent contract
+# (review-bench/ReviewBench AGENT_CONTRACT.md) starts one container per
+# pull request on linux/amd64, with no arguments:
+#
+#   -v <checkout at head>:/work/repo   -v <pr metadata>:/work/pr:ro
+#   -v <output dir>:/work/out          -e RB_NWO RB_PR_NUMBER RB_BASE
+#                                      -e RB_HEAD RB_AGENT RB_OUT ...
+#
+# and reads one findings JSON file at $RB_OUT. The stage inherits the
+# whole production runtime (node, rtk, codegraph, toolchains, the
+# compiled dist/) and adds exactly two things the cluster otherwise
+# provides:
+#
+#   - the skill catalog. Production mounts the boop-runner-config
+#     ConfigMap at /home/runner/.config/runner; the bench container
+#     has no ConfigMap, so the catalog is baked at the same path and
+#     BOOP_CONFIG_SRC is pinned to it. The catalog lives under
+#     apps/k8s/ — outside this file's build context — so
+#     `scripts/build-bench-image.sh` stages it into the context as
+#     `.bench-skills/` first; a `--target bench` build without that
+#     staging fails here with "not found", which is the honest
+#     failure.
+#   - the entry point. The contract runs the image with no arguments,
+#     so CMD starts the adapter; it runs the same review pipeline and
+#     serializes the narrator's inline comments into $RB_OUT.
+#
+# The contract's platform is linux/amd64 only — build it through
+# scripts/build-bench-image.sh, which pins --platform; the amd64
+# toolchain pins are ARG defaults in this file. The amd64 build needs
+# a build host that can run bun under amd64 emulation (BOOP-410);
+# until then this target cannot be built end to end.
+FROM runtime-base AS bench
+COPY --chown=ubuntu:ubuntu .bench-skills/ /home/runner/.config/runner/skills/
+ENV BOOP_CONFIG_SRC=/home/runner/.config/runner
+CMD ["node", "dist/bench-adapter.js"]
+
+# Stage 6: the production entry point — deliberately the LAST stage,
+# so a default `docker build` (and build-runner.yaml, which passes no
+# `target:`) produces the production image and never the bench one.
+# The CMD moved here from runtime-base so the bench stage can carry
+# its own; the image contents are unchanged from the pre-BOOP-384
+# production image.
+FROM runtime-base AS production
+CMD ["node", "dist/index.js"]
