@@ -20,7 +20,7 @@ echo "ok: a configured destination passes"
 
 # --- 2. An empty destination fails with the named error ---------------
 rc=0
-out="$(SONAR_HOST_URL= bash "$SCRIPT" 2>&1)" || rc=$?
+out="$(SONAR_HOST_URL='' bash "$SCRIPT" 2>&1)" || rc=$?
 [ "${rc}" -eq 1 ] || fail "an empty URL should exit 1, got ${rc}: ${out}"
 echo "${out}" | grep -q "SONAR_HOST_URL is empty" \
   || fail "the empty case was not named: ${out}"
