@@ -989,6 +989,8 @@ apps/runner/
 │       ├── walkthrough_verify.ts   # BOOP-327 drop walkthrough file pointers that do not resolve (fail-open)
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
+│       ├── workflow_status.ts      # checklist row mapping + stage-completion verdict
+│       ├── workflow_*_stages.ts    # phase implementations (macro, context, dispatch, findings, narrate, end)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
 │       ├── learnings.ts            # BOOP-299 the repo-learnings read adapter, heading-TOC renderer, seed + line-boundary cap (pure — no agent SDK)
 │       ├── learnings_tools.ts      # BOOP-299 the read/write tool PAIR (shared reader + reflection-only writer)
@@ -2763,8 +2765,11 @@ notable ones:
   `postStatus`, `postReview` (markers, badge, inline-only
   placement check), `postInlineComments` (dedup + partial
   failures), `cleanupPriorReview`, `renderInitialStatusBody`.
-- `workflow.test.ts` — the macro + sub-stage executor: gates,
-  bounded retry, resume/abort semantics, checklist transitions.
+- `workflow-review-executor.test.ts` — the macro + sub-stage
+  executor: gates and bounded retry.
+- `workflow-end-depth.test.ts` — resume/abort semantics and the
+  retrigger cascade.
+- `workflow-review-checklist.test.ts` — checklist transitions.
 - `streams.test.ts` — BOOP-65 sinks (JSONL, summary digest cap,
   meta.json).
 - `artifacts.test.ts` — BOOP-19 presign → PUT → index, circuit
@@ -2773,8 +2778,8 @@ notable ones:
   `rule_escalate.test.ts`, `summary_reconcile.test.ts` — the
   mechanical gates + summary reconciliation.
 - `chunking.test.ts`, `chunk_merge.test.ts` — BOOP-300's pure chunk
-  planner and conservative merge reducer; `workflow.test.ts` carries
-  the wiring (the split, the per-chunk scope, the failed chunk, the
+  planner and conservative merge reducer; `workflow-end-chunking.test.ts`
+  carries the wiring (the split, the per-chunk scope, the failed chunk, the
   coverage block).
 - `model_routing.test.ts` — BOOP-309's pure router: the band order,
   the ceiling, the table parser, and the routing lens row.

@@ -1,0 +1,609 @@
+import {
+  pickExperts,
+  runExperts,
+} from "./experts.ts";
+import {
+  SKILLS,
+  configureDispatchCeiling,
+  dispatchCeiling,
+} from "./experts/registry.ts";
+import {
+  COMPLEXITY_CEILINGS,
+  decideComplexityTier,
+  isBotBump,
+} from "./decisions/new.ts";
+import { isDecisionEnabled } from "./decisions/policy.ts";
+import { readDiffFingerprint } from "./classify.ts";
+import { depthExpertBudget } from "./review_depth.ts";
+import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
+import {
+  chunkOptionsFromEnv,
+  chunkTimeBudgetMs,
+  planChunks,
+  type ChunkableFile,
+  type ChunkPlan,
+  type ReviewChunk,
+} from "./chunking.ts";
+import { mergeChunkOutcomes, type ChunkOutcome } from "./chunk_merge.ts";
+import {
+  FLAG_CHUNKING,
+  isEnabled,
+} from "./flags.ts";
+import type {
+  Ctx,
+  Deps,
+  Finding,
+  LensTelemetry,
+  Overrides,
+  State,
+  ExpertShared,
+} from "../types.ts";
+
+function applyTenantSkillSet(ctx: Ctx, deps: Deps, names: string[]): string[] {
+  // BOOP-30: the tenant's default skill set, when the admin
+  // configured one, IS the panel — it replaces the classifier's
+  // pick. Unknown names are dropped with a log line (a renamed
+  // catalog entry must not fail the run). Tenant-authored lenses
+  // ({name, prompt} docs parsed at boot into ctx.customLenses)
+  // join the panel after the defaults.
+  // Empty/absent doc → the classifier pick, unchanged.
+  const skillSetRaw = ctx.defaultSkillSetJson;
+  const customNames = Object.keys(ctx.customLenses || {});
+  if (typeof skillSetRaw !== "string" || skillSetRaw.trim() === "") {
+    // No tenant default set, but custom lenses exist: append
+    // them to the classifier's panel.
+    return customNames.length > 0
+      ? [...names, ...customNames.filter((n) => !names.includes(n))]
+      : names;
+  }
+  let requested: unknown;
+  try {
+    requested = JSON.parse(skillSetRaw);
+  } catch {
+    requested = null;
+  }
+  if (!Array.isArray(requested)) {
+    deps.errlog("dispatch", "tenant default skill set unreadable", {
+      source: "BOOP_DEFAULT_SKILL_SET_JSON",
+      reason: "not a JSON array",
+    });
+    return names;
+  }
+  const known = (n: string) => Boolean(SKILLS[n]) || customNames.includes(n);
+  const requestedNames = (requested as unknown[])
+    .filter((n): n is string => typeof n === "string" && n.trim() !== "")
+    .map((n) => n.trim());
+  const tenantSet = requestedNames.filter((n) => {
+    if (known(n)) return true;
+    deps.errlog("dispatch", "unknown skill in tenant default set", { skill: n });
+    return false;
+  });
+  const deduped = [...new Set(tenantSet)];
+  if (deduped.length > 0) {
+    const panel = [...deduped, ...customNames.filter((n) => !deduped.includes(n))];
+    deps.log("dispatch", "tenant default skill set applied", {
+      names: panel,
+      dropped: requestedNames.length - tenantSet.length,
+    });
+    return panel;
+  }
+  if (requestedNames.length > 0) {
+    deps.errlog(
+      "dispatch",
+      "tenant default skill set resolved to zero known skills; classifier panel applies",
+      {
+        source: "BOOP_DEFAULT_SKILL_SET_JSON",
+        requested: requestedNames,
+      },
+    );
+  }
+  return names;
+}
+
+async function applyDispatchDecisions(
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+): Promise<boolean> {
+  // BOOP-94 decisions 1 and 2. Both read the diff fingerprint, so
+  // the read is behind the switches — a run with the decisions off
+  // pays nothing.
+  const env = deps.env ?? {};
+  if (!isDecisionEnabled("bot_bump", env) && !isDecisionEnabled("complexity", env)) {
+    return false;
+  }
+  const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+  const fingerprint = scope ? await readDiffFingerprint(ctx, deps, scope) : null;
+  if (!fingerprint) return false;
+  // Decision 1: complexity → ceiling. A tenant quota still wins;
+  // `dispatchCeiling` enforces that ordering, so this only sets
+  // the ceiling when nothing else has.
+  const tier = await decideComplexityTier(fingerprint, ctx, deps);
+  if (tier !== null) {
+    configureDispatchCeiling(COMPLEXITY_CEILINGS[tier]);
+    deps.log("dispatch", "complexity ceiling applied", {
+      tier,
+      ceiling: dispatchCeiling(),
+    });
+  }
+  // Decision 2: a purely mechanical change (lockfile, generated
+  // code, version bump) does not need the expert panel at all.
+  // The largest cost lever in the pipeline and the largest
+  // quality risk, so the answer must clear a high threshold.
+  if ((await isBotBump(fingerprint, ctx, deps)) !== true) return false;
+  deps.log("dispatch", "mechanical change; walkthrough-only review", {
+    names: [],
+  });
+  state.dispatchedExperts = [];
+  state.findings = [];
+  state.lensTelemetry = [];
+  return true;
+}
+
+function capPanelAtQuota(deps: Deps, names: string[]): string[] {
+  // BOOP-341: authored lenses count against the tenant's tier
+  // quota. Before this, every lens the tenant had ever written
+  // was appended after pickExperts — which is where the ceiling
+  // is applied — so a Solo tenant (quota 3) who authored 10
+  // lenses paid for 13 sequential expert calls per review, and
+  // the only bound on the document was the 64 KB request body.
+  // The whole panel is capped here, catalog and authored
+  // together, so one review costs one predictable number of
+  // expert calls.
+  const quota = dispatchCeiling();
+  if (names.length <= quota) return names;
+  const dropped = names.slice(quota);
+  const capped = names.slice(0, quota);
+  deps.log("dispatch", "panel capped at the tier quota", {
+    ceiling: quota,
+    dispatched: capped,
+    dropped,
+  });
+  return capped;
+}
+
+function capPanelAtReviewDepth(deps: Deps, state: State, names: string[]): string[] {
+  // BOOP-329: the depth tier's own budget. The tier quota says
+  // how many lenses a tenant may pay for; the depth says how many
+  // this change set earns. The effective panel is the smaller of
+  // the two — the quota cap above already ran, so a depth budget
+  // below it narrows further and never widens.
+  if (!state.reviewDepth || state.reviewDepth.panelNarrowed === false) return names;
+  const budget = depthExpertBudget(state.reviewDepth.depth);
+  if (names.length <= budget) return names;
+  const dropped = names.slice(budget);
+  const capped = names.slice(0, budget);
+  deps.log("dispatch", "panel capped at the review depth budget", {
+    depth: state.reviewDepth.depth,
+    budget,
+    dispatched: capped,
+    dropped,
+  });
+  return capped;
+}
+
+function failEmptyDispatch(deps: Deps, state: State): void {
+  // BOOP-342: an empty dispatch is not a clean pass. Before the
+  // narrate placeholder can read it as "0 findings → approval",
+  // synthesize a failed entry so the partial-failure narrative
+  // fires (explicit, confidence low). The deliberate zero-expert
+  // path (BOOP-94 mechanical/bot-bump) returns above; reaching
+  // here with no names means the resolved menu was empty or every
+  // candidate was filtered out.
+  deps.errlog("dispatch", "dispatch resolved to zero skills; partial-failure review", {});
+  state.dispatchedExperts = [];
+  state.findings = [];
+  state.lensTelemetry = [];
+  state.failedExperts = [
+    {
+      name: "(no skill dispatched)",
+      err: new Error(
+        "dispatch resolved to zero skills; the resolved menu was empty or all candidates were filtered",
+      ),
+    },
+  ];
+}
+
+function recordSkippedChunkCoverage(
+  state: State,
+  chunkOptions: { maxFilesPerChunk: number; maxChangedLinesPerChunk: number },
+): void {
+  // The selector did not run, so there was nothing to pack and
+  // the change set was not chunked. The summary says so: a
+  // review that did not chunk must not read like one that did.
+  //
+  // A measured change set that fits one pass needs no statement:
+  // the run did not need chunks, and there is nothing to say.
+  // The dispatch carries on either way — the experts still run.
+  const budget = chunkBudgetState(state.runStatsDraft, chunkOptions);
+  if (!budget.needed) return;
+  state.chunkCoverage = {
+    skipped: {
+      reason: budget.measured
+        ? "the change set was too large for one review pass, and the file selection did not run"
+        : "the file selection did not run, and the change set's size was never measured",
+      filesInScope: budget.measured ? budget.files : null,
+    },
+  };
+}
+
+export async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  const pick = overrides.pickExperts || pickExperts;
+  const run = overrides.runExperts || runExperts;
+  let names = pick(state.classification || { type: "unknown", confidence: "low" });
+  names = applyTenantSkillSet(ctx, deps, names);
+  if (await applyDispatchDecisions(ctx, deps, state)) return;
+  // BOOP-341: the cap is applied after the BOOP-94 block above on
+  // purpose: that block sets the ceiling, so capping first would let
+  // a complexity decision narrow the ceiling with no second pass to
+  // apply it.
+  names = capPanelAtQuota(deps, names);
+  names = capPanelAtReviewDepth(deps, state, names);
+  if (names.length === 0) {
+    failEmptyDispatch(deps, state);
+    return;
+  }
+  deps.log("dispatch", "picked experts", { names });
+  // Pin the panel on state before dispatch. The run-index row
+  // (scripts/review.ts) derives expertsCompleted/expertsFailed
+  // from this list — the pre-2026-09-16-fix rows all recorded
+  // 0/0 because the row builder read a State field that never
+  // existed.
+  state.dispatchedExperts = names;
+  const shared = {
+    classification: state.classification,
+    ranked: state.classification?.ranked,
+    walkthrough: state.walkthrough,
+    findings: [],
+  };
+  // BOOP-300: an oversized change set is reviewed in chunks. The
+  // plan needs the per-file diff sizes, which the selection stage
+  // measured; a run without a selection has no file sizes to pack
+  // and takes the single-pass path.
+  const chunking = isEnabled(ctx.featureFlags ?? {}, FLAG_CHUNKING);
+  const chunkOptions = chunkOptionsFromEnv(deps.env ?? {});
+  const chunkPlan = chunking
+    ? planChunks(chunkableFromSelection(state.selection), chunkOptions)
+    : null;
+  if (chunkPlan && chunkPlan.chunks.length > 1) {
+    await dispatchChunked(
+      names,
+      ctxWithAdjudications(ctx, state),
+      deps,
+      run,
+      shared,
+      chunkPlan,
+      state,
+    );
+    return;
+  }
+  if (chunking && state.selectionDegradedReason) {
+    recordSkippedChunkCoverage(state, chunkOptions);
+  }
+  // runExperts is a partial-failure-tolerant dispatch: a single
+  // expert throwing (missing lens file, LLM 5xx, parse failure)
+  // does NOT abort the run. Successful experts contribute their
+  // findings; failed ones are surfaced via the `failed` field and
+  // the workflow continues with a (smaller) expert pool. The
+  // narrator sees zero findings when every expert failed, which
+  // its placeholder path handles cleanly.
+  const result = await run(names, ctxWithAdjudications(ctx, state), deps, shared);
+  const { findings, lensTelemetry, failed: expertFailed } = normalizeDispatchResult(result);
+  state.findings = findings;
+  state.lensTelemetry = lensTelemetry;
+  state.failedExperts = expertFailed;
+  deps.log("dispatch", "experts returned", {
+    count: findings.length,
+    names,
+    lensRows: lensTelemetry.length,
+    failed_experts: expertFailed.length,
+  });
+}
+
+// ctxWithAdjudications returns the ctx copy the expert prompt builder
+// reads the prior adjudications from (BOOP-68). Ctx is shared across
+// stages, so this is a copy, not a mutation — the same contract the
+// narrate stage's ctx copy states. An empty block returns the shared
+// ctx untouched: a run with no seeded prior findings renders the
+// expert prompt byte-identical to the pre-BOOP-68 shape.
+//
+// Exported for the contract tests that pin each dispatch surface
+// (single-pass, chunked, and both meta-review re-dispatch sites)
+// handing the block through.
+export function ctxWithAdjudications(ctx: Ctx, state: State): Ctx {
+  const block = state.priorAdjudicationsBlock || "";
+  if (!block) return ctx;
+  return { ...ctx, priorAdjudicationsBlock: block };
+}
+
+/**
+ * normalizeDispatchResult reads the dispatch result into one shape.
+ *
+ * `runExperts` returns the rich result; an override may return the
+ * bare findings array. Both paths — the single-pass dispatch and the
+ * chunked one — read the result through here, so the two cannot
+ * drift on what a result means.
+ */
+function normalizeDispatchResult(result: unknown): {
+  findings: Finding[];
+  lensTelemetry: LensTelemetry[];
+  failed: Array<{ name: string; err: unknown }>;
+} {
+  if (Array.isArray(result)) {
+    return { findings: result, lensTelemetry: [], failed: [] };
+  }
+  const rich = (result || {}) as {
+    findings?: Finding[];
+    lensTelemetry?: LensTelemetry[];
+    failed?: Array<{ name: string; err: unknown }>;
+  };
+  return {
+    findings: rich.findings || [],
+    lensTelemetry: rich.lensTelemetry || [],
+    failed: rich.failed || [],
+  };
+}
+
+/**
+ * chunkBudgetState reads the diff against one chunk's budget.
+ *
+ * An unmeasured size is NOT a small one: the diff shape is
+ * measured in the fetch stage, but a run whose range was unknown
+ * has no shape either, and the runner cannot claim the change set
+ * was small when it does not know how big it was. So an
+ * unmeasured size counts as "the chunking was needed, or cannot
+ * be ruled out", and the summary says the change set's size was
+ * never measured rather than that it did not need to be.
+ */
+function chunkBudgetState(
+  draft: State["runStatsDraft"],
+  options: { maxFilesPerChunk: number; maxChangedLinesPerChunk: number },
+): { files: number; measured: boolean; needed: boolean } {
+  const files = draft?.diffFiles;
+  const insertions = draft?.diffInsertions;
+  const deletions = draft?.diffDeletions;
+  if (files === undefined || insertions === undefined || deletions === undefined) {
+    return { files: 0, measured: false, needed: true };
+  }
+  const changedLines = insertions + deletions;
+  return {
+    files,
+    measured: true,
+    needed:
+      files > options.maxFilesPerChunk || changedLines > options.maxChangedLinesPerChunk,
+  };
+}
+
+/**
+ * chunkableFromSelection reads the per-file diff sizes the chunk
+ * planner packs by. The selection stage measured them; a run
+ * without a selection has none, and the planner is not used.
+ *
+ * A degraded selection (the collector failed) therefore skips the
+ * chunking entirely: without the per-file sizes there is nothing
+ * to pack, and without the paths there is nothing to scope a
+ * chunk to. The run says so — the summary carries the selection's
+ * degraded note — and the diff shape is still measured, so the
+ * model routing (BOOP-309) and the review depth (BOOP-329) still
+ * have a size to work from.
+ */
+function chunkableFromSelection(
+  selection: State["selection"],
+): ChunkableFile[] {
+  if (!selection) return [];
+  return selection.decisions
+    .filter((d) => d.willReview)
+    .map((d) => ({ path: d.path, changedLines: d.changedLines }));
+}
+
+/**
+ * chunkDispatchDeps gives each chunk its own dispatch snapshot.
+ *
+ * The snapshot records which experts already finished so a retried
+ * run resumes instead of re-running them. With one snapshot for
+ * the whole dispatch, the second chunk would find every expert
+ * "already completed" and skip the review entirely — so the
+ * snapshot is per chunk.
+ */
+function chunkDispatchDeps(deps: Deps, index: number): Deps {
+  if (!deps.dispatchSnapshotPath) return deps;
+  return { ...deps, dispatchSnapshotPath: `${deps.dispatchSnapshotPath}.chunk-${index}` };
+}
+
+/**
+ * dispatchChunked reviews the change set one chunk at a time and
+ * merges the results.
+ *
+ * A chunk that fails is reported, never dropped: its files are
+ * uncovered, its failed experts are surfaced, and the summary
+ * states the gap. The merge is the conservative reducer in
+ * `chunk_merge.ts` — the review is never less alarming than its
+ * worst chunk.
+ */
+function projectedChunkMs(observed: number[]): number {
+  // The projection is the *observed* cost of the chunks that ran,
+  // not the per-expert timeout. The timeout is a worst case (15
+  // minutes per expert), and a budget measured against it would
+  // skip every chunk before the first one started.
+  if (observed.length === 0) return 0;
+  return observed.reduce((a, b) => a + b, 0) / observed.length;
+}
+
+type ChunkRun = {
+  outcome: ChunkOutcome;
+  durationMs: number;
+  observeDuration: boolean;
+};
+
+async function runChunk(
+  chunk: ReviewChunk,
+  names: string[],
+  ctx: Ctx,
+  deps: Deps,
+  run: NonNullable<Overrides["runExperts"]>,
+  shared: ExpertShared,
+  plan: ChunkPlan,
+): Promise<ChunkRun> {
+  const chunkStartedAt = Date.now();
+  let chunkResult: {
+    findings: Finding[];
+    lensTelemetry: LensTelemetry[];
+    failed: Array<{ name: string; err: unknown }>;
+  };
+  try {
+    chunkResult = normalizeDispatchResult(
+      await run(names, ctx, chunkDispatchDeps(deps, chunk.index), {
+        ...shared,
+        chunkPaths: chunk.paths,
+        chunkIndex: chunk.index,
+        chunkCount: plan.chunks.length,
+      }),
+    );
+  } catch (err) {
+    const durationMs = Date.now() - chunkStartedAt;
+    deps.errlog("dispatch", "chunk review failed", {
+      chunk: chunk.index + 1,
+      files: chunk.paths.length,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    // B2: a chunk that threw produced no review. Its experts
+    // are recorded as failed so the narrator takes the
+    // partial-failure path instead of the clean "no findings
+    // means approval" one.
+    return {
+      // The chunk took the time it took, failed or not: the
+      // projection for the next chunk must not run on a stale
+      // estimate.
+      observeDuration: true,
+      durationMs,
+      outcome: {
+        ok: false,
+        chunk,
+        error: err instanceof Error ? err.message : String(err),
+        failedExperts: [...names],
+      },
+    };
+  }
+  const durationMs = Date.now() - chunkStartedAt;
+  const failedNames = chunkResult.failed.map((f) => f.name);
+  if (chunkResult.failed.length > 0 && chunkResult.failed.length >= names.length) {
+    // Every expert in the chunk failed: the chunk produced no
+    // review at all, and its files are uncovered.
+    return {
+      observeDuration: false,
+      durationMs,
+      outcome: {
+        ok: false,
+        chunk,
+        error: describeFailedExperts(chunkResult.failed),
+        failedExperts: failedNames,
+      },
+    };
+  }
+  return {
+    observeDuration: true,
+    durationMs,
+    outcome: {
+      ok: true,
+      chunk,
+      findings: chunkResult.findings,
+      confidence: chunkResult.failed.length > 0 ? "low" : "high",
+      telemetry: chunkResult.lensTelemetry,
+      failedExperts: failedNames,
+      durationMs,
+    },
+  };
+}
+
+async function dispatchChunked(
+  names: string[],
+  ctx: Ctx,
+  deps: Deps,
+  run: NonNullable<Overrides["runExperts"]>,
+  shared: ExpertShared,
+  plan: ChunkPlan,
+  state: State,
+): Promise<void> {
+  deps.log("dispatch", "change set split into chunks", {
+    chunks: plan.chunks.length,
+    files: plan.totalFiles,
+    uncovered: plan.uncovered.length,
+  });
+  const outcomes: ChunkOutcome[] = [];
+  // F5: the chunks run in series, and each one runs the whole
+  // panel. A change set that needs six chunks can outlast the
+  // Job's deadline, and a killed Job posts no review at all —
+  // worse than a partial one. The budget bounds the dispatch: a
+  // chunk that does not fit in what is left is not started, and
+  // its files are reported as unreached.
+  const budgetMs = chunkTimeBudgetMs(deps.env ?? {});
+  const dispatchStartedAt = Date.now();
+  const observedChunkMs: number[] = [];
+  let unreached: ReviewChunk[] = [];
+  for (const chunk of plan.chunks) {
+    const elapsed = Date.now() - dispatchStartedAt;
+    const projected = projectedChunkMs(observedChunkMs);
+    if (observedChunkMs.length > 0 && elapsed + projected > budgetMs) {
+      unreached = plan.chunks.slice(plan.chunks.indexOf(chunk));
+      deps.log("dispatch", "chunk time budget spent; the remaining chunks are not reviewed", {
+        budget_ms: budgetMs,
+        elapsed_ms: elapsed,
+        projected_chunk_ms: Math.round(projected),
+        unreached: unreached.length,
+      });
+      break;
+    }
+    const result = await runChunk(chunk, names, ctx, deps, run, shared, plan);
+    outcomes.push(result.outcome);
+    if (result.observeDuration) observedChunkMs.push(result.durationMs);
+  }
+  const merged = mergeChunkOutcomes(outcomes);
+  state.findings = merged.findings;
+  state.lensTelemetry = merged.telemetry;
+  state.failedExperts = merged.failedExperts.map((f) => ({
+    name: f.name,
+    err: new Error(f.error),
+  }));
+  state.chunkCoverage = {
+    chunkCount: plan.chunks.length,
+    chunksRun: merged.chunksRun,
+    chunksFailed: merged.chunksFailed,
+    filesInScope: plan.totalFiles,
+    filesCovered: merged.coveredPaths.length,
+    // F1: the two kinds of gap stay apart. A file whose chunk
+    // failed and a file the chunk budget never reached are
+    // different facts, and the summary states them under their
+    // own reason.
+    failedChunkPaths: merged.failedChunkPaths,
+    uncoveredPaths: plan.uncovered,
+    unreachedChunks: unreached.map((c) => ({ index: c.index, paths: c.paths })),
+    failedChunks: merged.failedChunks.map((f) => ({
+      index: f.index,
+      paths: f.paths,
+      error: f.error,
+    })),
+  };
+  deps.log("dispatch", "chunks merged", {
+    findings: merged.findings.length,
+    chunks_run: merged.chunksRun,
+    chunks_failed: merged.chunksFailed,
+    covered_files: merged.coveredPaths.length,
+    lens_rows: merged.telemetry.length,
+    duration_ms: merged.durationMs,
+  });
+}
+
+function errorDetail(detail: unknown): string {
+  if (detail instanceof Error) return detail.message;
+  return detail ? String(detail) : "";
+}
+
+/** describeFailedExperts renders a chunk's expert failures in one line. */
+function describeFailedExperts(failed: Array<{ name: string; err: unknown }>): string {
+  const names = failed.map((f) => f.name).filter(Boolean);
+  const reason = errorDetail(failed[0]?.err);
+  const who = names.length > 0 ? names.join(", ") : "every expert";
+  return reason ? `${who} failed: ${reason}` : `${who} failed`;
+}
+
+

@@ -143,7 +143,7 @@ The exit criterion is where the two documents meet. Write it as:
 3. The validation that proves it — taken from the
    [validation matrix](./change-discipline.md#validation-matrix),
    not invented: "pinned by the existing suite
-   (`summary_reconcile.test.ts`, `workflow.test.ts`)" or
+   (`summary_reconcile.test.ts`, `workflow-stages.test.ts`)" or
    "`make -C apps/runner test` plus `make -C apps/receiver
 api-drift`".
 

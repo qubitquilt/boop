@@ -1,0 +1,707 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  STAGES,
+  REVIEW_SUB_STAGES,
+  runStages,
+  runSubWorkflow,
+  checklistUpdatesForStage,
+  checklistStartUpdatesForStage,
+  ctxWithAdjudications,
+  priorAdjudicationsSubStage,
+  adversaryTrapsSubStage,
+  DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_BACKOFF_BASE_MS,
+  DEFAULT_BACKOFF_MAX_MS,
+} from "./workflow.ts";
+import { applyVerdicts } from "./validate.ts";
+import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
+import { parseReviewOutput, isPermanent402 } from "./openrouter.ts";
+import type { Ctx, Deps, Finding, State } from "../types.ts";
+import { statusPostCall, recordingDeps, fakeOctokit, fakeCtx, fakeReview, testGapFinding, canon5Findings, canon5Telemetry, prNarrativeDeps, PRIOR_SUMMARY_OK, runFraming, FIX_STAGE, runNarrateFixture, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, assertRowsJoinFindings, runNarrateStage } from "./workflow_test_helpers.ts";
+
+// BOOP-293: the OpenRouter key arrives as a mounted file and
+// nothing else. The receiver picks which file — the tenant's
+// BYOK Secret or the platform one — and BOOP_OPENROUTER_API_KEY_PATH
+// is the pointer. A BOOP_OPENROUTER_API_KEY env shortcut used to
+// win over the file; it is gone, because a plaintext key in the
+// Job spec is stored unencrypted in etcd.
+//
+// Setting it here is the point: the handshake must ignore it and
+// read the mount, so a receiver that regressed to the env shape
+// would fail loudly here rather than quietly use the platform key.
+
+// --- QUB-130: placeholder narrate on 0 findings -----------------------
+//
+// The narrator can refuse to produce a review on small PRs
+// when the multi-expert dispatch returns 0 findings AND the
+// walkthrough is short (PR #180's bug report: 417-byte refusal
+// with `summary empty` parse failure). The narrate sub-stage
+// now bypasses the LLM and uses a deterministic placeholder
+// when findings is empty. The placeholder produces a clean
+// "no issues found" review that passes the parser's shape
+// check and posts to the PR.
+
+test("QUB-130: narrate uses placeholder when findings is empty and no override is provided", async () => {
+  // The narrate sub-stage's fourth precedence is the
+  // placeholder. When state.findings is empty AND no override
+  // (runNarrator or narrate) is provided, the LLM is
+  // bypassed and the placeholder review is used. The test
+  // does NOT pass runNarrator or narrate overrides so
+  // the placeholder path is the only one that can run.
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+    },
+    state,
+  );
+  // The placeholder was applied.
+  assert.match(state.review.summary, /No blocking issues found/);
+  // The review shape passes the parser's looksLikeReviewShape
+  // gate (heading + ≥ 200 bytes + no refusal patterns).
+  assert.match(state.review.summary, /## TL;DR/);
+  assert.match(state.review.summary, /## Findings/);
+  assert.equal(state.review.confidence, "high");
+  assert.equal(state.review.inlineComments.length, 0);
+  // The placeholder telemetry stamps stepCount: 0 so the
+  // dashboard can distinguish a placeholder review from a
+  // successful LLM review.
+  assert.equal(state.review.telemetry.stepCount, 0);
+  // The placeholder path was logged so operators can see
+  // why the LLM was bypassed.
+  const placeholderLog = deps.calls.log.find(
+    (c) => c.stage === "narrate" && c.msg === "placeholder used (0 findings)",
+  );
+  assert.ok(placeholderLog, "expected a placeholder log entry");
+  assert.equal(placeholderLog.extra.walkthrough_is_placeholder, true);
+});
+
+test("QUB-130: narrate uses placeholder even when walkthrough is real but findings is empty", async () => {
+  // The walkthrough is real (a self-review LLM produced a
+  // 10-sentence summary) but the experts found nothing to
+  // flag. The placeholder is used regardless of the
+  // walkthrough's substance — the LLM is bypassed when the
+  // experts concluded nothing to flag.
+  const deps = recordingDeps();
+  const realWalkthrough =
+    "This PR fixes an authentication bug in the OAuth callback handler. " +
+    "It tightens the session validation to reject expired tokens earlier, " +
+    "adds a unit test for the new validation path, and updates the changelog.";
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: realWalkthrough,
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "bug-fix", confidence: "high" }),
+      // Override generateWalkthrough so the walkthrough
+      // sub-stage does not overwrite state.walkthrough with
+      // the real-LLM placeholder. The workflow reads
+      // overrides.generateWalkthrough directly (the
+      // recordingDeps's generateWalkthrough is a no-op for
+      // the workflow's read path).
+      generateWalkthrough: async () => ({
+        walkthrough: realWalkthrough,
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  assert.match(state.review.summary, /No blocking issues found/);
+  // The walkthrough is real, so the placeholder log flags
+  // this as a non-placeholder walkthrough (operators can
+  // tell the difference between a healthy "no findings" run
+  // and a walkthrough failure).
+  const placeholderLog = deps.calls.log.find(
+    (c) => c.stage === "narrate" && c.msg === "placeholder used (0 findings)",
+  );
+  assert.ok(placeholderLog);
+  assert.equal(placeholderLog.extra.walkthrough_is_placeholder, false);
+  assert.ok(placeholderLog.extra.walkthrough_chars > 200);
+});
+
+// --- BOOP-342: degraded routing is visible, empty dispatch is not a pass ---
+
+test("BOOP-342: a degraded classification adds a visible footer to the summary", async () => {
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "unknown", confidence: "low", degraded: true }),
+      // Stub the experts: the point here is the footer, not a
+      // real LLM dispatch.
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    },
+    state,
+  );
+  assert.match(
+    state.review.summary,
+    /Classification was unavailable for this run/,
+    "the posted summary must state that routing was unavailable",
+  );
+  // The clean placeholder's "high" is capped to "medium" on a
+  // degraded run.
+  assert.equal(state.review.confidence, "medium");
+});
+
+test("BOOP-342: an empty dispatch posts the partial-failure narrative, not a clean pass", async () => {
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      // No skill can be dispatched.
+      pickExperts: () => [],
+    },
+    state,
+  );
+  // The dispatch stage recorded a synthetic failure so the
+  // narrate placeholder takes the partial-failure variant.
+  assert.ok(
+    (state.failedExperts || []).length > 0,
+    "expected a synthetic failed expert for the empty dispatch",
+  );
+  const placeholderLog = deps.calls.log.find(
+    (c) => c.stage === "narrate" && c.msg === "placeholder used (0 findings)",
+  );
+  assert.ok(placeholderLog, "expected the placeholder log");
+  assert.equal(placeholderLog.extra.placeholder_variant, "partial-failure");
+  assert.equal(placeholderLog.extra.failed_experts > 0, true);
+  // The partial-failure path is confidence low, never a pass.
+  assert.equal(state.review.confidence, "low");
+});
+
+test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {
+  // The lib-split hook (overrides.runNarrator) is the
+  // highest precedence. A test or legacy caller that
+  // injects a canned review still wins even when the
+  // findings are empty — the placeholder is the fallback
+  // for the production path, not a hard override.
+  let skillCalled = false;
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      runNarrator: async () => {
+        skillCalled = true;
+        return fakeReview();
+      },
+    },
+    state,
+  );
+  assert.equal(skillCalled, true, "overrides.runNarrator wins over the placeholder");
+  assert.match(state.review.summary, /Looks good/);
+});
+
+test("QUB-130: overrides.narrate wins over the placeholder when findings is empty", async () => {
+  // Precedence 2: overrides.narrate beats the placeholder.
+  // A test that injects a real (or canned) narrator still
+  // wins even when the findings are empty.
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      narrate: async () => ({
+        summary: "## TL;DR\nnarrate override",
+        inlineComments: [],
+        confidence: "medium",
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  assert.equal(state.review.summary, "## TL;DR\nnarrate override");
+});
+
+test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", async () => {
+  // Placeholder is the fallback for the empty-findings case.
+  // When the experts returned findings, the LLM is called
+  // with the walkthrough + findings in the prompt. The
+  // runNarrator hook is the test seam; the assertion
+  // is that the hook was called.
+  let skillCalled = false;
+  const deps = recordingDeps();
+  const realWalkthrough = "real walkthrough body";
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: realWalkthrough,
+    findings: [
+      {
+        id: "f1",
+        expert: "test-quality",
+        severity: "info",
+        title: "T",
+        body: "b",
+        path: "src/x.ts",
+        line: 1,
+      },
+    ],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      // The narrate sub-stage reads runNarrator off
+      // overrides, not off deps. The recordingDeps-level
+      // override is the no-op for the sub-stage's read path.
+      runNarrator: async () => {
+        skillCalled = true;
+        return fakeReview();
+      },
+      // Override generateWalkthrough so the walkthrough
+      // sub-stage does not overwrite state.walkthrough.
+      generateWalkthrough: async () => ({
+        walkthrough: realWalkthrough,
+        telemetry: null,
+      }),
+    },
+    state,
+  );
+  assert.equal(skillCalled, true, "LLM is called when findings is non-empty");
+  // The placeholder log was NOT emitted.
+  const placeholderLog = deps.calls.log.find(
+    (c) => c.stage === "narrate" && c.msg === "placeholder used (0 findings)",
+  );
+  assert.equal(placeholderLog, undefined);
+});
+
+test("Q3 2026: narrate synthesises a partial-failure review when defaultRunNarrator returns with parseError set (durable-review path)", async () => {
+  // The boop-214-v2-9 incident: minimax/minimax-m3 emitted a
+  // think-aloud sentence and stopped at step 2. The orchestrator
+  // returned cleanly (code 0, killed=false) with a Review whose
+  // parseError was set and summary was empty. Pre-fix, the
+  // narrate stage assigned that empty Review to state.review,
+  // the macro summaryGate rejected it, and the run aborted
+  // before the inlines stage could post the 8 valid findings
+  // to GitHub. Post-fix: the narrate stage detects the
+  // parseError / empty-summary return and routes it into the
+  // same buildNarratorFailureReview catch that handles thrown
+  // SDK errors. The 8 findings ship to GitHub as inline
+  // comments + a partial-failure summary body.
+  //
+  // The test exercises the production path: NO runNarrator
+  // override, NO narrate override. The narrate stage falls
+  // through to defaultRunNarrator, which reads
+  // deps.callOpenRouter (stubbed here) and returns the parse-
+  // failed Review.
+  //
+  // Bodies are ≥5 words so the kill-filter (apps/runner/src/lib/
+  // kill_filter.ts) does not reject them on the
+  // "body under 5 words" rule — the narrator must receive them
+  // for buildNarratorFailureReview to project them into
+  // inlineComments.
+  const findings = [
+    { id: "F-1", expert: "error-handling", severity: "follow-up", title: "BuildNarratorFailureReview posts raw SDK error", body: "Sanitize the error before it reaches the PR surface.", path: "apps/runner/src/lib/experts.ts", line: 779 },
+    { id: "F-2", expert: "error-handling", severity: "follow-up", title: "Retry-loop backoff sleep is not abortable", body: "Race the sleep against the AbortSignal so the call fails promptly on timeout.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 195 },
+    { id: "F-3", expert: "error-handling", severity: "follow-up", title: "classify.ts git diff calls have no timeout", body: "Add a bounded timeout consistent with the classifier's LLM call budget.", path: "apps/runner/src/lib/classify.ts", line: 232 },
+    { id: "O-1", expert: "error-handling", severity: "optional", title: "lastErr in retry loop is assigned but never read", body: "Remove the dead variable so the surface stays clear about which error surfaces on retry exhaustion.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 186 },
+  ];
+  const parseFailedText =
+    "I have enough context to write the review. Let me now look at a couple more critical pieces:";
+  const deps = recordingDeps({
+    // The narrate stage reads callOpenRouter off deps. Stub
+    // it to return the 92-byte mid-thought output the real
+    // M3 call produced.
+    callOpenRouter: async () => ({
+      text: parseFailedText,
+      usage: { prompt_tokens: 22769, completion_tokens: 5760, cost: 0.0276 },
+      model: "minimax/minimax-m3",
+      stepCount: 2,
+      durationMs: 0,
+      reasoning: ["x".repeat(6000)],
+    }),
+  });
+  const ctx = { ...fakeCtx, skipSkill: true, openrouterModel: "minimax/minimax-m3" };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    ctx,
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["error-handling"],
+      runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
+      // NO runNarrator override. NO narrate override.
+      // The defaultRunNarrator path runs.
+    },
+    state,
+  );
+  // parseFailed must be false — the synthesis succeeded.
+  assert.equal(state.parseFailed, undefined, "synthesised review must NOT set parseFailed");
+  // state.review is the partial-failure Review, not the
+  // empty Review the orchestrator returned.
+  assert.ok(state.review, "state.review must be set after synthesis");
+  assert.notEqual(state.review.summary, "", "summary must be non-empty after synthesis");
+  assert.match(
+    state.review.summary,
+    /Narrator error|partial-failure|findings below are valid/i,
+    "summary body must name the partial-failure mode",
+  );
+  // All 4 findings with path:line land as inline comments.
+  assert.equal(state.review.inlineComments.length, 4);
+  assert.equal(state.review.inlineComments[0].path, "apps/runner/src/lib/experts.ts");
+  assert.equal(state.review.inlineComments[0].line, 779);
+  // Confidence is low (QUB-1 contract for partial-failure).
+  assert.equal(state.review.confidence, "low");
+  // The synthesis path's errlog line was emitted.
+  const synthLog = deps.calls.errlog.find(
+    (c) => c.stage === "narrate" && c.msg === "narrator failed; synthesising partial-failure review",
+  );
+  assert.ok(synthLog, "expected the partial-failure synthesis errlog");
+  // The errlog carries the synthesised error name so the
+  // operator can grep for the new failure mode.
+  assert.equal(synthLog.extra.errorName, "NarratorParseError");
+  assert.match(synthLog.extra.error, /stdout=92 bytes|stdout=\d+ bytes/);
+  // parseError carries the orchestrator's "narrator stopped mid-thought"
+  // annotation, since the test input matches the low-stdout/high-reasoning
+  // signature.
+  assert.match(state.review.parseError || "", /narrator stopped mid-thought/);
+});
+
+test("Q3 2026: narrate's partial-failure synthesis projects findings with path:line into inline comments and surfaces orphans in the summary", async () => {
+  // Mixed-shape findings: three with path:line (land as inline
+  // comments) and one orphan (no path:line, lands in the
+  // summary's "Findings without an inline anchor" section).
+  // The kill-filter drops orphans before the narrator sees
+  // them, so this test injects survivors with both shapes —
+  // the orphan entry here uses a synthetic path:line of ""/0
+  // that the kill-filter still passes through... actually
+  // the kill-filter rejects missing path:line entries, so
+  // the realistic contract is: every finding that reaches
+  // buildNarratorFailureReview has a path:line, and
+  // buildNarratorFailureReview projects them all into
+  // inlineComments. This test pins THAT contract by
+  // asserting all 4 findings with valid path:line land as
+  // inline comments, regardless of expert or severity.
+  const findings = [
+    { id: "F-1", expert: "error-handling", severity: "follow-up", title: "BuildNarratorFailureReview posts raw SDK error", body: "Sanitize the error before it reaches the PR surface.", path: "apps/runner/src/lib/experts.ts", line: 779 },
+    { id: "F-2", expert: "error-handling", severity: "follow-up", title: "Retry-loop backoff sleep is not abortable", body: "Race the sleep against the AbortSignal so the call fails promptly on timeout.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 195 },
+    { id: "F-3", expert: "error-handling", severity: "follow-up", title: "classify.ts git diff calls have no timeout", body: "Add a bounded timeout consistent with the classifier's LLM call budget.", path: "apps/runner/src/lib/classify.ts", line: 232 },
+    { id: "O-1", expert: "error-handling", severity: "optional", title: "lastErr in retry loop is assigned but never read", body: "Remove the dead variable so the surface stays clear about which error surfaces on retry exhaustion.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 186 },
+  ];
+  const deps = recordingDeps({
+    callOpenRouter: async () => ({
+      text: "I have enough context to write the review.",
+      usage: { prompt_tokens: 100, completion_tokens: 1, cost: 0 },
+      model: "minimax/minimax-m3",
+      stepCount: 1,
+      durationMs: 0,
+    }),
+  });
+  const ctx = { ...fakeCtx, skipSkill: true, openrouterModel: "minimax/minimax-m3" };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    ctx,
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["error-handling"],
+      runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
+    },
+    state,
+  );
+  assert.equal(state.parseFailed, undefined);
+  // All 4 findings with valid path:line → inline comments.
+  assert.equal(state.review.inlineComments.length, 4);
+  // The summary body's findings table lists all 4 with
+  // severity + location so a maintainer scanning the table
+  // sees the same set the inlines stage posts.
+  assert.match(state.review.summary, /apps\/runner\/src\/lib\/experts\.ts:779/);
+  assert.match(state.review.summary, /apps\/runner\/src\/lib\/openrouter\/sdk\.ts:195/);
+  assert.equal(state.review.confidence, "low");
+});
+
+test("Q3 2026: narrate's existing override path is unchanged when runNarrator is provided (parse-failure stays parse-failure)", async () => {
+  // The new parse-failure guard fires only on the
+  // defaultRunNarrator path. Tests / future narrators
+  // that inject overrides.runNarrator get the existing
+  // behavior: the override's parseError / empty summary is
+  // returned verbatim, the macro summaryGate rejects it,
+  // and the run fails. This pins that contract — a future
+  // refactor that accidentally runs the synthesis on
+  // overridden Reviews would silently change the contract.
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["x"],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+      runNarrator: async () => ({
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: "no structured block",
+      }),
+    },
+    state,
+  );
+  // The override is taken at face value — no synthesis.
+  assert.equal(state.review.summary, "");
+  assert.equal(state.review.parseError, "no structured block");
+});
+
+// --- STE lint sub-stages (mechanical + polisher) ----------------------
+//
+// The mechanical stage runs lintReview against the narrator's
+// review and records state.steDriftReport + state.steDriftCount.
+// The polisher stage drives the dedicated agent in an adaptive
+// loop. Both stages are silent on the status thread (QUB-93)
+// and resume-safe (QUB-92 — already covered by the existing
+// onPass machinery; this section pins the stage-specific
+// behavior).
+
+test("ste-lint-mechanical sub-stage records the lint report + drift count", async () => {
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      // A review that fails the STE rules: 1 contraction,
+      // 1 semicolon (from TL;DR heading — the lint flags
+      // headings as part of the text), 1 marketing adj.
+      summary:
+        "## TL;DR\n\n" +
+        "This is a seamless fix. It's a small change.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [{ path: "src/foo.ts", line: 1, body: "Don't do this." }],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+  }, state);
+  // Both new sub-stages passed in order.
+  assert.ok(state.sub.sniff.includes("ste-lint-mechanical"));
+  assert.ok(state.sub.sniff.includes("ste-lint-polisher"));
+  // The mechanical stage recorded the report + count.
+  assert.ok(Array.isArray(state.steDriftReport));
+  assert.equal(typeof state.steDriftCount, "number");
+  assert.ok(state.steDriftCount > 0, "expected drift count > 0 on the dirty review");
+});
+
+test("ste-lint-polisher sub-stage uses overrides.runSteLint when provided", async () => {
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  let runSteLintCalled = false;
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      summary:
+        "## Summary\n\nThe runner parses output and lints prose.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+    runSteLint: async (review) => {
+      runSteLintCalled = true;
+      return {
+        review,
+        iterations: 0,
+        finalDrift: 0,
+        telemetry: [],
+      };
+    },
+  }, state);
+  assert.equal(runSteLintCalled, true, "overrides.runSteLint must be wired into the polisher stage");
+});
+
+test("ste-lint-polisher sub-stage passes silently when ctx.steLintEnabled is false (no run failure)", async () => {
+  // Disabling the polisher with BOOP_STE_LINT_ENABLED=0 is a
+  // no-op, NOT a failure. The gate returns ok:true so the
+  // stage runs, the run function short-circuits inside
+  // runSteLint (iterations=0, drift unchanged), and the
+  // stage records as "passed" in state.sub. An earlier
+  // version of the gate returned ok:false on disabled,
+  // which routed through onGateFailure and marked the
+  // whole run as failed — the wrong contract for "skip
+  // this stage silently."
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: false,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  let runSteLintCalled = false;
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      summary:
+        "## Summary\n\nThe runner parses output and lints prose.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+    runSteLint: async (review) => {
+      runSteLintCalled = true;
+      // Simulate the production default: when disabled, the
+      // real runSteLint returns iterations=0 and leaves the
+      // review unchanged.
+      return { review, iterations: 0, finalDrift: 0, telemetry: [] };
+    },
+  }, state);
+  // The disabled path MUST call runSteLint so the stage
+  // records as "passed" and the run doesn't fail.
+  assert.equal(runSteLintCalled, true, "runSteLint must be called when polisher is disabled");
+  // The whole run must not be marked as failed. The initial
+  // state doesn't set parseFailed, so an unset value
+  // counts as "no failure" — assert either explicitly
+  // false or undefined.
+  assert.notEqual(state.parseFailed, true, "disabled polisher must not fail the run");
+  assert.equal(state.failureReason, undefined);
+  // The stage records as passed so resume (QUB-92) skips it.
+  assert.ok(
+    state.sub.sniff.includes("ste-lint-polisher"),
+    "ste-lint-polisher must record as passed even when disabled",
+  );
+});
+
+test("ste-lint-mechanical sub-stage records zero drift on a clean review", async () => {
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      summary:
+        "## Summary\n\nThe runner parses output and lints prose.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [{ path: "src/foo.ts", line: 1, body: "A short note." }],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+  }, state);
+  assert.equal(state.steDriftCount, 0, "clean review must produce zero drift");
+  // The polisher loop was still called but returned 0
+  // iterations (drift already under threshold).
+  assert.equal(state.stePolisherIterations, 0);
+});

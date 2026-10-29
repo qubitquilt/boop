@@ -89,6 +89,14 @@ describe("runner feature-flag keys", () => {
     // BOOP-320 / BOOP-321: the expert output spec's two optional
     // blocks, each behind its own flag.
     "./experts.ts",
+    // The workflow split moved the gate call sites out of the
+    // orchestrator. The stage modules carry them now.
+    "./workflow_macro_stages.ts",
+    "./workflow_context_stages.ts",
+    "./workflow_dispatch_stages.ts",
+    "./workflow_findings_stages.ts",
+    "./workflow_narrate_stages.ts",
+    "./workflow_end_stages.ts",
   ];
 
   /**
