@@ -71,6 +71,15 @@ jobs:
       - name: Ensure Sonar scanner prerequisites
         run: bash .github/scripts/sonarqube-prereqs.sh
 
+      # The JS/TS analyzers shell out to Node. The boop-ci-runner image
+      # deliberately keeps its bundled Node off PATH (the Actions runner
+      # manages its own), and Node 26 via setup-node is what the rest of
+      # boop's CI uses; the image bakes libatomic1 for exactly this
+      # runtime. Same pin as e2e.yaml.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
       - uses: SonarSource/sonarqube-scan-action@7006c4492b2e0ee0f816d36501671557c97f5995 # v8.1.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
