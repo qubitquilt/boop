@@ -12,8 +12,11 @@ import { join } from "node:path";
 
 import {
   BENCH_DEFAULT_WALL_CLOCK_MS,
+  BENCH_KEY_ENV_VARS,
+  BENCH_OWNED_SEAMS,
   BenchContractError,
   buildBenchRunnerEnv,
+  canonicalRepoUrl,
   makeBenchOctokit,
   parseBenchInputs,
   parseBenchWallClockMs,
@@ -23,6 +26,7 @@ import {
   stageOpenRouterKey,
 } from "./bench-adapter.ts";
 import { run } from "./index.ts";
+import { serializeBenchFindings } from "./bench-findings.ts";
 import { validateBenchFindingsFile } from "./bench-findings.ts";
 import type { State } from "./types.ts";
 
@@ -239,7 +243,12 @@ test("the soft wall-clock bound tightens the per-call knobs only where the calle
 
 // --- B1: the staged key leaves the pipeline env -------------------------------
 
-test("B1: the accepted key variables are removed from the pipeline env after staging", () => {
+test("B1: every accepted credential source is removed from the pipeline env after staging", () => {
+  // The base env carries a value under EVERY accepted source name, so
+  // a source added to BENCH_KEY_ENV_VARS without a scrub is caught by
+  // this loop, not by a hand-synced enumeration.
+  const baseEnvWithKeys: NodeJS.ProcessEnv = {};
+  for (const name of BENCH_KEY_ENV_VARS) baseEnvWithKeys[name] = `staged-key-${name}`;
   const env = buildBenchRunnerEnv({
     nwo: "owner/repo",
     prNumber: 1,
@@ -249,17 +258,15 @@ test("B1: the accepted key variables are removed from the pipeline env after sta
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
-    baseEnv: {
-      RB_CONFIG_OPENROUTER_API_KEY: "staged-key",
-      OPENROUTER_API_KEY: "ambient-key",
-    },
+    baseEnv: baseEnvWithKeys,
   });
   // The pipeline env carries the key only through its file path.
   assert.equal(env.BOOP_OPENROUTER_API_KEY_PATH, "/tmp/key");
-  assert.equal(env.OPENROUTER_API_KEY, undefined);
-  assert.equal(env.RB_CONFIG_OPENROUTER_API_KEY, undefined);
+  for (const name of BENCH_KEY_ENV_VARS) {
+    assert.equal(env[name], undefined, `${name} must be scrubbed from the pipeline env`);
+  }
   // The caller's own env object is not mutated.
-  const caller = { OPENROUTER_API_KEY: "ambient-key" };
+  const caller: NodeJS.ProcessEnv = { OPENROUTER_API_KEY: "ambient-key" };
   buildBenchRunnerEnv({
     nwo: "owner/repo",
     prNumber: 1,
@@ -274,6 +281,22 @@ test("B1: the accepted key variables are removed from the pipeline env after sta
   assert.equal(caller.OPENROUTER_API_KEY, "ambient-key");
 });
 
+test("B1: the stager and the scrub draw on one source list", async () => {
+  // stageOpenRouterKey must accept exactly the names the scrub
+  // removes: stage from the LAST name in the list (lowest priority)
+  // and confirm the stager found it there.
+  const dir = await mkdtemp(join(tmpdir(), "boop384-"));
+  try {
+    const keyPath = join(dir, "key");
+    const last = BENCH_KEY_ENV_VARS[BENCH_KEY_ENV_VARS.length - 1] as string;
+    const staged = await stageOpenRouterKey({ [last]: "list-driven-key", BOOP_BENCH_KEY_PATH: keyPath }, await import("node:fs/promises"));
+    assert.equal(staged, keyPath);
+    assert.equal((await readFile(keyPath, "utf8")).trim(), "list-driven-key");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // --- B2: pr.json's repository attribution -------------------------------------
 
 test("B2: repoUrlMatchesNwo accepts the corpus's URL shapes and nothing else", () => {
@@ -286,6 +309,19 @@ test("B2: repoUrlMatchesNwo accepts the corpus's URL shapes and nothing else", (
   assert.equal(repoUrlMatchesNwo("https://gitlab.com/owner/repo", "owner/repo"), false);
   assert.equal(repoUrlMatchesNwo("https://github.com/owner/repo/pull/1", "owner/repo"), false);
   assert.equal(repoUrlMatchesNwo("owner/repo", "owner/repo"), false);
+  // O3: a nwo that is not an owner/repo pair must refuse, never
+  // degenerate into a partial comparison that accepts in the wrong
+  // direction.
+  assert.equal(repoUrlMatchesNwo("https://github.com/ownerre/ownerrepo", "ownerrepo"), false);
+  assert.equal(repoUrlMatchesNwo("https://github.com/a/b", "/leading"), false);
+  assert.equal(repoUrlMatchesNwo("https://github.com/a/b", "trailing/"), false);
+});
+
+test("B2: canonicalRepoUrl reduces the tolerated shapes to the corpus's canonical form", () => {
+  assert.equal(canonicalRepoUrl("https://github.com/owner/repo"), "https://github.com/owner/repo");
+  assert.equal(canonicalRepoUrl("https://github.com/Owner/Repo.git/"), "https://github.com/Owner/Repo");
+  assert.equal(canonicalRepoUrl("https://github.com/owner/repo/"), "https://github.com/owner/repo");
+  assert.equal(canonicalRepoUrl("https://gitlab.com/owner/repo"), null);
 });
 
 test("B2: a pr.json whose repo or nwo disagrees with RB_NWO fails the PR", async () => {
@@ -303,10 +339,15 @@ test("B2: a pr.json whose repo or nwo disagrees with RB_NWO fails the PR", async
     await assert.rejects(readBenchPrJson(prJsonPath, inputs, fsImpl), /does not equal RB_NWO/);
 
     // The corpus's exact shape still passes, and case differences do
-    // not (GitHub names are case-insensitive).
+    // not (GitHub names are case-insensitive). The URL enters
+    // identity CANONICALIZED — no .git suffix, no trailing slash —
+    // so an intake-tolerated shape cannot fail the findings
+    // validator's pr.repo rule only after the whole review has run.
     await write({ repo: "https://github.com/Owner/Repo.git/", nwo: "owner/repo" });
-    const ok = await readBenchPrJson(prJsonPath, inputs, fsImpl);
-    assert.equal(ok.identity.repo, "https://github.com/Owner/Repo.git/");
+    const parsed = await readBenchPrJson(prJsonPath, inputs, fsImpl);
+    assert.equal(parsed.identity.repo, "https://github.com/Owner/Repo");
+    const serialized = serializeBenchFindings({ identity: parsed.identity, agent: "boop", inlineComments: [] });
+    assert.deepEqual(validateBenchFindingsFile(serialized.file), []);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -457,6 +498,37 @@ test("runBenchAdapter writes a validated findings file from the narrator's inlin
   }
 });
 
+test("O2: every bench-owned seam is applied last — a caller value can never win", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop384-"));
+  try {
+    const env = envFor(dir);
+    env.RB_CONFIG_OPENROUTER_API_KEY = "bench-test-key";
+    const sentinels: Record<string, unknown> = {};
+    for (const seam of BENCH_OWNED_SEAMS) {
+      sentinels[seam] = () => {
+        throw new Error(`caller override for ${seam} must never be applied`);
+      };
+    }
+    const { runImpl, capture } = fakeRun(stateWith([]));
+    await runBenchAdapter(env, {
+      runImpl,
+      // The sentinel values ride past the type-level Omit on purpose:
+      // this test is the runtime guard that the adapter re-assigns
+      // every seam the list names. A seam added to BENCH_OWNED_SEAMS
+      // without a matching application fails right here, because the
+      // caller's sentinel would win.
+      runnerOverrides: sentinels as unknown as Parameters<typeof runBenchAdapter>[1]["runnerOverrides"],
+    });
+    for (const seam of BENCH_OWNED_SEAMS) {
+      const applied = (capture.overrides as Record<string, unknown> | undefined)?.[seam];
+      assert.notEqual(applied, sentinels[seam], `${seam} must be re-assigned by the adapter`);
+      assert.equal(typeof applied, "function", `${seam} must still be a function the pipeline can call`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("runBenchAdapter fails the PR when the pipeline reports a parse failure", async () => {
   const dir = await mkdtemp(join(tmpdir(), "boop384-"));
   try {
@@ -506,11 +578,17 @@ test("the hard wall-clock bound fires mid-run and invokes the deadline hook", as
 
 // The review's F1: the tests above stub `run` at the seam, so nothing
 // proved the REAL pipeline consumes the adapter's mapping and ends at
-// a valid findings file. This test runs the real `run()` — every LLM
-// seam stubbed the way src/index.test.ts stubs them, no network — and
-// asserts the mapping end to end: the pipeline is configured from the
-// mapped env, its working key arrives through the staged 0400 file,
-// and the narrator's inline comments become the findings file.
+// a valid findings file. This test runs the real `run()` and asserts
+// the mapping end to end: the pipeline is configured from the mapped
+// env, its working key arrives through the staged 0400 file, and the
+// narrator's inline comments become the findings file.
+//
+// No call leaves the process. The LLM stages the run drives directly
+// (walkthrough, classify, experts, narrator) are stubbed above
+// callOpenRouter; the passes that run THROUGH the SDK wrapper
+// (validator, polisher, adversary) hit the stubbed `callModel`
+// transport below it and fail forward locally. `fetchImpl` covers
+// the direct-fetch paths (dashboard, token mint) the same way.
 
 const POLISHER_STUB =
   "---\nname: ste-polisher\n---\n\n# STE polisher (test stub)\n\nRewrite only the offending spans.";
@@ -560,7 +638,10 @@ const STUB_REVIEW = {
 };
 
 function benchIntegrationOverrides(keyPath: string) {
-  const captured: { depsEnv: Record<string, string | undefined> | null } = { depsEnv: null };
+  const captured: { depsEnv: Record<string, string | undefined> | null; transportCalls: number } = {
+    depsEnv: null,
+    transportCalls: 0,
+  };
   const runnerOverrides = {
     fs: {
       readFile: async (p: string) => {
@@ -586,6 +667,15 @@ function benchIntegrationOverrides(keyPath: string) {
     },
     jwt: { sign: () => "fake-jwt" },
     fetchImpl: async () => {
+      throw new Error("no network in the bench integration test");
+    },
+    // F2 (review #2): the fetch stub above does not reach the SDK's
+    // transport — the wrapper's `callModel` seam does. Stubbing HERE
+    // is what makes the no-network claim true: every pass that runs
+    // through callOpenRouter (validator, polisher, adversary) fails
+    // locally instead of dialing OpenRouter and coming back 401.
+    callModel: async () => {
+      captured.transportCalls += 1;
       throw new Error("no network in the bench integration test");
     },
     execFile: async () => ({ stdout: "", stderr: "" }),
@@ -637,6 +727,14 @@ test("F1: the real pipeline consumes the adapter mapping and ends at a valid fin
     });
     const { runnerOverrides, captured } = benchIntegrationOverrides(keyPath);
     const result = await runBenchAdapter(env, { runImpl: run, runnerOverrides });
+    // The transport stub sits IN the call path: at least one pass
+    // routed through callOpenRouter and failed locally — the
+    // pre-F2 version dialed OpenRouter live here and returned 401.
+    assert.ok(captured.transportCalls > 0, "the SDK transport stub was never reached — LLM calls would have gone live");
+    // The transport stub sits IN the call path: at least one pass
+    // routed through callOpenRouter and failed locally — the
+    // pre-F2 version dialed OpenRouter live here and returned 401.
+    assert.ok(captured.transportCalls > 0, "the SDK transport stub was never reached — LLM calls would have gone live");
 
     // B1, end to end: the pipeline's configured env never carried the
     // credential's source variable, and the working key arrived

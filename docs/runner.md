@@ -2909,6 +2909,10 @@ is `pr.json`'s, cross-checked against `RB_HEAD`/`RB_PR_NUMBER`/
 were produced against — its `repo` URL and `nwo` must name the same
 owner/repository as `RB_NWO`: any disagreement fails the pull
 request rather than attributing findings to the wrong repository.
+The URL enters identity in its canonical
+`https://github.com/<owner>/<repo>` shape, so an intake-tolerated
+form (`.git`, a trailing slash) cannot fail the findings validator's
+`pr.repo` rule only after the whole review has run.
 Inlines the anchor resolver folded to the line-0 sentinel
 (BOOP-438) are not serialized — the contract needs a line at
 `pr.head` and the runner never guesses one; the run log counts them.

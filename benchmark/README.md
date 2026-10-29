@@ -40,8 +40,11 @@ The `pr` block (`repo`, `pr_number`, `base`, `head`) comes from the
 contract's `pr.json`, cross-checked against the `RB_*` env — head,
 PR number, base, and the repository itself (`repo` and `nwo` must
 name the same owner/repository as `RB_NWO`) — and any mismatch fails
-the pull request, as the contract requires. `agent` and `producer`
-are `RB_AGENT`. `usage.time_in_ms` is the adapter's wall clock.
+the pull request, as the contract requires. The URL is canonicalized
+to `https://github.com/<owner>/<repo>` before it enters the file, so
+a tolerated intake shape can never fail output validation after the
+review has run. `agent` and `producer` are `RB_AGENT`.
+`usage.time_in_ms` is the adapter's wall clock.
 
 The OpenRouter credential is staged to a 0400 file and both accepted
 env names (`RB_CONFIG_OPENROUTER_API_KEY`, `OPENROUTER_API_KEY`) are

@@ -75,6 +75,26 @@ import type { InlineComment, OctokitLike } from "./types.ts";
 /** A contract breach in the adapter's inputs — the PR fails, loudly. */
 export class BenchContractError extends Error {}
 
+/**
+ * The env variables the adapter accepts the OpenRouter credential
+ * from, in priority order. ONE list drives both halves of the
+ * handling: `stageOpenRouterKey` reads the first present name, and
+ * `buildBenchRunnerEnv` deletes every name from the pipeline env —
+ * a new source added here is staged AND scrubbed, never one without
+ * the other.
+ */
+export const BENCH_KEY_ENV_VARS = ["RB_CONFIG_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"] as const;
+
+/**
+ * The seams the bench contract owns. ONE list drives both halves:
+ * `BenchAdapterOptions.runnerOverrides` omits exactly these names,
+ * and `runBenchAdapter` applies its own implementations for exactly
+ * these names last. The owned-seams test turns the list into a
+ * runtime guard: a seam added here without a matching application
+ * fails the test, because the caller's sentinel value would win.
+ */
+export const BENCH_OWNED_SEAMS = ["cloneRepo", "makeOctokit"] as const;
+
 // --- the contract env ---------------------------------------------------------
 
 /**
@@ -226,15 +246,15 @@ export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessE
   delete env.GITHUB_APP_ID;
   delete env.GITHUB_APP_INSTALLATION_ID;
   delete env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH;
-  // The key was staged to its 0400 file above; the pipeline env must
-  // not also carry it. The runner's own rule is file-based keys
-  // (src/index.ts: env is visible to a prompt-injected agent), and
-  // deps.env is spread into SDK call sites — an env copy here would
-  // reintroduce exactly the plaintext-key-in-env shape the rule
-  // exists to prevent. Both accepted source names are removed; the
-  // pipeline sees the key only through BOOP_OPENROUTER_API_KEY_PATH.
-  delete env.OPENROUTER_API_KEY;
-  delete env.RB_CONFIG_OPENROUTER_API_KEY;
+  // The credential was staged to its 0400 file above; the env the
+  // pipeline is configured from must not also carry it in plaintext.
+  // Removing every accepted source name keeps the configured env
+  // clean; the working key then reaches the SDK the way every run's
+  // does — read from the file at the auth stage into deps.env. This
+  // does not (and cannot) retract the process's own exec-time
+  // environment; benchmark/README.md states that limit and prefers
+  // file-delivered credentials.
+  for (const name of BENCH_KEY_ENV_VARS) delete env[name];
   // Soft wall-clock bound. An explicitly set knob wins — an operator
   // who tightened a timeout meant it.
   if (input.wallClockMs && input.wallClockMs > 0) {
@@ -295,11 +315,13 @@ export type BenchAdapterOptions = {
    * Extra runner-level overrides — the same test seams `run` accepts
    * (stubbed LLM stages, a fake fs or execFile) so the assembled
    * adapter-to-pipeline path can be exercised without network. The
-   * adapter's own `cloneRepo` and `makeOctokit` are applied AFTER
-   * these and always win: the bench contract owns both (no re-clone
-   * over the mounted checkout; no GitHub side effects).
+   * seams in BENCH_OWNED_SEAMS are applied AFTER these and always
+   * win: the bench contract owns them (no re-clone over the mounted
+   * checkout; no GitHub side effects). The Omit derives from the
+   * same constant the application reads, and the owned-seams test
+   * holds the two halves together.
    */
-  runnerOverrides?: Omit<Parameters<typeof run>[1], "cloneRepo" | "makeOctokit">;
+  runnerOverrides?: Omit<Parameters<typeof run>[1], (typeof BENCH_OWNED_SEAMS)[number]>;
   /** Wall-clock clock for the usage report; tests inject a fixed clock. */
   now?: () => number;
   /** Fires when the hard wall-clock bound trips. Defaults to process.exit(1). */
@@ -329,16 +351,37 @@ type BenchPrJson = {
 const PR_JSON_REPO_RE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
 
 /**
+ * canonicalRepoUrl parses a GitHub repository URL into the corpus's
+ * canonical shape — `https://github.com/<owner>/<repo>`, case
+ * preserved from the URL, no `.git` suffix, no trailing slash. That
+ * is the shape the findings validator's `pr.repo` rule accepts, so
+ * intake tolerance (`.git`, a trailing slash) can never defer a
+ * validation failure until after the whole review has run. Returns
+ * null for anything that is not a two-segment github.com URL.
+ */
+export function canonicalRepoUrl(repoUrl: string): string | null {
+  const m = PR_JSON_REPO_RE.exec(repoUrl);
+  if (!m) return null;
+  return `https://github.com/${m[1]}/${m[2]}`;
+}
+
+/**
  * repoUrlMatchesNwo reports whether a `pr.json` repo URL names the
  * same owner/repository as the RB_NWO the harness passed. Comparison
  * is case-insensitive (GitHub owner and repository names are), and a
  * `.git` suffix or trailing slash is tolerated. Anything that is not
- * a github.com URL with exactly those two segments does not match.
+ * a github.com URL with exactly those two segments does not match —
+ * including a caller whose nwo is not an owner/repo pair, which must
+ * refuse rather than degenerate into a partial comparison.
  */
 export function repoUrlMatchesNwo(repoUrl: string, nwo: string): boolean {
+  const slash = nwo.indexOf("/");
+  // A slashless (or slash-led, or slash-trailed) nwo is not an
+  // owner/repo pair; no URL can match it. Comparing anyway would
+  // slice at -1 and accept in the wrong direction.
+  if (slash <= 0 || slash === nwo.length - 1) return false;
   const m = PR_JSON_REPO_RE.exec(repoUrl);
   if (!m) return false;
-  const slash = nwo.indexOf("/");
   const owner = nwo.slice(0, slash).toLowerCase();
   const repo = nwo.slice(slash + 1).toLowerCase();
   return (m[1] ?? "").toLowerCase() === owner && (m[2] ?? "").toLowerCase() === repo;
@@ -400,8 +443,13 @@ export async function readBenchPrJson(
       );
     }
   }
+  // The repo URL enters identity in its canonical shape: the
+  // intake check above has already required it to name RB_NWO, and
+  // canonicalizing here (no .git suffix, no trailing slash) is what
+  // keeps an accepted intake shape from failing the findings
+  // validator's pr.repo rule only after the whole review has run.
   const repo =
-    (typeof prJson?.repo === "string" && prJson.repo !== "" && prJson.repo) ||
+    (typeof prJson?.repo === "string" && prJson.repo !== "" && canonicalRepoUrl(prJson.repo)) ||
     `https://github.com/${inputs.nwo}`;
   const identity: BenchPrIdentity = {
     repo,
@@ -430,10 +478,17 @@ export async function stageOpenRouterKey(
   env: NodeJS.ProcessEnv,
   fsImpl: typeof fs,
 ): Promise<string> {
-  const key = env.RB_CONFIG_OPENROUTER_API_KEY || env.OPENROUTER_API_KEY;
-  if (!key || key.trim() === "") {
+  let key: string | null = null;
+  for (const name of BENCH_KEY_ENV_VARS) {
+    const value = env[name];
+    if (typeof value === "string" && value.trim() !== "") {
+      key = value;
+      break;
+    }
+  }
+  if (!key) {
     throw new BenchContractError(
-      "no OpenRouter credential: set RB_CONFIG_OPENROUTER_API_KEY or OPENROUTER_API_KEY",
+      `no OpenRouter credential: set one of ${BENCH_KEY_ENV_VARS.join(" or ")}`,
     );
   }
   const keyPath = env.BOOP_BENCH_KEY_PATH || path.join(os.tmpdir(), "boop-bench-openrouter-key");
@@ -500,14 +555,17 @@ export async function runBenchAdapter(
   try {
     state = await runImpl(runnerEnv, {
       ...opts.runnerOverrides,
-      // The repo is mounted (or worktree-staged) at RB_REPO already;
-      // the runner must not re-clone over it.
+      // BENCH_OWNED_SEAMS, applied last — the implementations for the
+      // names the runnerOverrides type omits. The owned-seams test
+      // fails if a name is added to that list without a matching
+      // application here. The repo is mounted (or worktree-staged) at
+      // RB_REPO already; the runner must not re-clone over it.
       cloneRepo: async (_token, _ctx, deps) => {
         await deps.postStatus("clone");
       },
       // Posts land on the no-op client — the findings file is the
-      // only output. Applied last: no caller override can give the
-      // bench run a live GitHub client.
+      // only output. No caller override can give the bench run a
+      // live GitHub client.
       makeOctokit: () => makeBenchOctokit(),
     });
   } finally {
