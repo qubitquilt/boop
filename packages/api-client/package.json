@@ -16,7 +16,8 @@
   "scripts": {
     "api-gen": "bun x openapi-typescript ../../apps/api/openapi.yaml -o src/types.gen.ts",
     "typecheck": "bun x tsc --noEmit",
-    "test": "bun test src/*.test.ts"
+    "test": "bun test src/*.test.ts",
+    "test:coverage": "bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src/*.test.ts"
   },
   "devDependencies": {
     "@redocly/cli": "^2.70.0",

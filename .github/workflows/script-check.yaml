@@ -35,6 +35,8 @@ jobs:
         run: bash .github/scripts/test-sonarqube-config.sh
       - name: sonarqube-prereqs contract test
         run: bash .github/scripts/test-sonarqube-prereqs.sh
+      - name: sonarqube-normalize-coverage contract test
+        run: bash .github/scripts/test-sonarqube-normalize-coverage.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
@@ -43,3 +45,4 @@ jobs:
           shellcheck .github/scripts/ci-stranded-stack-guard.sh .github/scripts/test-ci-stranded-stack-guard.sh
           shellcheck .github/scripts/sonarqube-config.sh .github/scripts/test-sonarqube-config.sh
           shellcheck .github/scripts/sonarqube-prereqs.sh .github/scripts/test-sonarqube-prereqs.sh
+          shellcheck .github/scripts/sonarqube-normalize-coverage.sh .github/scripts/test-sonarqube-normalize-coverage.sh

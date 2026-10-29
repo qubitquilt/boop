@@ -8,7 +8,8 @@
     "start": "next start -p 3002",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src/lib"
+    "test": "bun test src/lib",
+    "test:coverage": "bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src/lib"
   },
   "dependencies": {
     "@boop/api-client": "workspace:*",

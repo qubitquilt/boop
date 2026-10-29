@@ -1,13 +1,30 @@
 name: sonarqube
 
-# SonarQube/SonarCloud analysis of `main`. The project key lives in
+# SonarQube Server analysis of `main`. The project key lives in
 # `sonar-project.properties`; the server URL and token are repository
 # Actions secrets (`SONAR_HOST_URL`, `SONAR_TOKEN`).
+#
+# Sonar does not compute coverage — it imports reports a build hands
+# it. The three `coverage-*` jobs run the same suites the
+# per-component workflows already run, write the reports the
+# `sonar.*.coverage.reportPaths` entries in sonar-project.properties
+# name, and upload them as small artifacts. The scan job downloads
+# them and runs the scanner over the full history. Every report is
+# produced from inside its own package, so
+# .github/scripts/sonarqube-normalize-coverage.sh rewrites its paths
+# to repo-root-relative form — the Go profiles carry import-path-
+# qualified entries (module path from go.mod + package path; the
+# rewriter strips the module path and prefixes the module directory),
+# the lcov reports carry package-relative paths (which get the package
+# directory prefixed). The scanner matches report entries against
+# analyzed paths, and an unmatched entry imports nothing.
 #
 # The generated snippet used `ubuntu-latest`. This repo runs every
 # workflow on `boop-runner-set` — GitHub-hosted minutes are billed and
 # `ci-runner-guard.yaml` fails a PR that reintroduces one (BOOP-378).
-# Keep the self-hosted label unless the guard is changed deliberately.
+# Keep the self-hosted labels unless the guard is changed deliberately.
+# `coverage-go-receiver` runs on `boop-pg-runner-set`: the only scale
+# set with the postgres sidecar the store tests need (BOOP-378).
 
 on:
   push:
@@ -30,6 +47,7 @@ on:
       - '.github/workflows/sonarqube.yaml'
       - '.github/scripts/sonarqube-config.sh'
       - '.github/scripts/sonarqube-prereqs.sh'
+      - '.github/scripts/sonarqube-normalize-coverage.sh'
   # Manual dispatch becomes available once this workflow is on the
   # default branch; it is what lets an operator re-run the scan after
   # changing secrets or the Sonar project without an empty commit.
@@ -44,14 +62,235 @@ permissions:
   contents: read
 
 jobs:
+  # Mirrors build-receiver's test job — same runner set (postgres
+  # sidecar), same DSN, same wait — but without -race: the race
+  # detector needs cgo, which the runner image may not carry, and
+  # coverage does not need it (build-receiver runs the same suite
+  # CGO_ENABLED=0 as its fallback). `-coverpkg=./...` credits tests
+  # that exercise another package (the store suite hitting
+  # internal/api types, say) to that package instead of leaving its
+  # files at zero.
+  coverage-go-receiver:
+    name: Coverage — receiver (go)
+    runs-on: boop-pg-runner-set
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/receiver/go.mod
+          cache: true
+          cache-dependency-path: apps/receiver/go.sum
+      # Same wait as build-receiver.yaml: a sidecar has no GitHub
+      # service health check, so wait for it explicitly. Bash's
+      # /dev/tcp avoids a postgresql-client dependency.
+      - name: Wait for the postgres sidecar
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 30); do
+            if (echo > /dev/tcp/127.0.0.1/5432) 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::postgres sidecar did not accept connections within 30s"
+          exit 1
+      - name: go test with a coverage profile
+        working-directory: apps/receiver
+        env:
+          BOOP_TEST_DATABASE_URL: postgres://boop:boop@localhost:5432/boop_test?sslmode=disable
+        run: |
+          mkdir -p coverage
+          CGO_ENABLED=0 go test -count=1 -coverpkg=./... -coverprofile=coverage/coverage.out ./...
+      - name: Normalize the profile to repo-root-relative paths
+        run: bash .github/scripts/sonarqube-normalize-coverage.sh go-prefix apps/receiver apps/receiver/coverage/coverage.out
+      - name: Upload the coverage profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-go-receiver
+          path: apps/receiver/coverage/
+          retention-days: 3
+
+  coverage-go-cli:
+    name: Coverage — CLI (go)
+    runs-on: boop-runner-set
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/cli/go.mod
+          cache: true
+          cache-dependency-path: apps/cli/go.sum
+      - name: go test with a coverage profile
+        working-directory: apps/cli
+        run: |
+          mkdir -p coverage
+          go test -count=1 -coverpkg=./... -coverprofile=coverage/coverage.out ./...
+      - name: Normalize the profile to repo-root-relative paths
+        run: bash .github/scripts/sonarqube-normalize-coverage.sh go-prefix apps/cli apps/cli/coverage/coverage.out
+      - name: Upload the coverage profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-go-cli
+          path: apps/cli/coverage/
+          retention-days: 3
+
+  coverage-ts:
+    name: Coverage — TypeScript (node + bun)
+    runs-on: boop-runner-set
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runner's suite runs under node --test (the production
+      # runtime); bun runs the web + package suites. Same pins as
+      # build-runner and build-web-admin.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      # Same pnpm story as build-web-admin: pnpm/action-setup is not on
+      # the action allowlist, and Node 26 no longer ships Corepack, so
+      # install pnpm from npm at the pinned version.
+      - name: Install pnpm
+        run: npm install -g pnpm@12.5.1
+
+      # Same store cache as build-web-admin: setup-node's `cache: pnpm`
+      # shells out to `pnpm store path`, which does not exist until
+      # pnpm is installed, so cache the store directly, keyed on the
+      # lockfile (served from the LAN cache server, BOOP-347).
+      - name: Resolve the pnpm store path
+        id: pnpm-store
+        run: |
+          set -euo pipefail
+          path="$(pnpm store path --silent)"
+          if [ -z "$path" ]; then
+            echo "pnpm store path --silent produced no output" >&2
+            exit 1
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The runner is a standalone bun package outside the pnpm
+      # workspace. The rm -rf mirrors build-runner: setup-bun's
+      # post-cache can restore a stale node_modules that doesn't match
+      # the current bun.lock, which surfaces as
+      # ERR_UNSUPPORTED_ESM_URL_SCHEME in the test run.
+      - name: Install the runner's dependencies
+        working-directory: apps/runner
+        run: rm -rf node_modules && bun install --frozen-lockfile
+
+      # Same file list as `make test` — the test:coverage script in
+      # apps/runner/package.json must stay in sync with the Makefile's
+      # test target. The lcov reporter runs beside the spec reporter so
+      # the log keeps its human-readable suite output. The mkdir is
+      # load-bearing: node's lcov reporter does not create the
+      # destination directory (probed: ENOENT, exit 7), and
+      # apps/runner/coverage/ is gitignored, so a fresh checkout has
+      # to create it. The bun suites create their own --coverage-dir
+      # (probed on 1.3.14, the pinned version).
+      - name: runner — node:test suite with an lcov report
+        working-directory: apps/runner
+        run: |
+          mkdir -p coverage
+          npm run test:coverage
+
+      # The same test:coverage scripts the docs table names — one copy
+      # of the coverage flags per package, beside its test script.
+      # Each suite runs inside its own package; the lcov SF paths come
+      # out relative to that directory (probed on bun 1.3.14, the
+      # version setup-bun pins, and on 1.4.x) and are prefixed by the
+      # normalization step below.
+      - name: web apps + packages — bun test suites with lcov reports
+        run: |
+          set -euo pipefail
+          (cd apps/web-admin      && npm run test:coverage)
+          (cd apps/web-tenant     && npm run test:coverage)
+          (cd packages/ui         && npm run test:coverage)
+          (cd packages/api-client && npm run test:coverage)
+
+      - name: Normalize the reports to repo-root-relative paths
+        run: |
+          bash .github/scripts/sonarqube-normalize-coverage.sh lcov-prefix apps/runner apps/runner/coverage/lcov.info
+          bash .github/scripts/sonarqube-normalize-coverage.sh lcov-prefix apps/web-admin apps/web-admin/coverage/lcov.info
+          bash .github/scripts/sonarqube-normalize-coverage.sh lcov-prefix apps/web-tenant apps/web-tenant/coverage/lcov.info
+          bash .github/scripts/sonarqube-normalize-coverage.sh lcov-prefix packages/ui packages/ui/coverage/lcov.info
+          bash .github/scripts/sonarqube-normalize-coverage.sh lcov-prefix packages/api-client packages/api-client/coverage/lcov.info
+
+      # One artifact: the multi-path upload's least common ancestor is
+      # the workspace root, so the artifact preserves the full
+      # apps/... and packages/... structure. Its contents are bounded
+      # by construction — this job uploaded exactly the five lcov
+      # files listed below, and the scan job restores them onto the
+      # same relative paths.
+      - name: Upload the lcov reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-ts
+          path: |
+            apps/runner/coverage/lcov.info
+            apps/web-admin/coverage/lcov.info
+            apps/web-tenant/coverage/lcov.info
+            packages/ui/coverage/lcov.info
+            packages/api-client/coverage/lcov.info
+          retention-days: 3
+
   sonarqube:
     name: SonarQube analysis
+    # The gate is deliberate: a red coverage job means a suite is red
+    # on main, and scanning a red tree publishes coverage Sonar cannot
+    # trust. These are the same suites the per-component workflows gate
+    # merges with, so a red here is rare; staleness is the accepted
+    # cost while no quality gate is wired (the block below stays
+    # commented out).
+    needs: [coverage-go-receiver, coverage-go-cli, coverage-ts]
     runs-on: boop-runner-set
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # Shallow clones should be disabled for a better relevancy of analysis
+
+      # The Go artifacts carry a single file, so their root is that
+      # file's directory; the TS artifact carries full workspace
+      # structure and restores at the repository root.
+      - name: Download the coverage reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-go-receiver
+          path: apps/receiver/coverage
+      - name: Download the coverage reports (CLI)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-go-cli
+          path: apps/cli/coverage
+      - name: Download the coverage reports (TypeScript)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-ts
+          path: .
 
       # Fail before the scan with a named error rather than letting the
       # scanner report a bad endpoint. This runs before the prereqs

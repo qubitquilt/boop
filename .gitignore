@@ -33,9 +33,13 @@ next-env.d.ts
 .eslintcache
 pnpm-debug.log
 
+# Coverage reports (the sonar coverage jobs and local test:coverage
+# runs write one per package; sonar-project.properties reads them from
+# here, so nothing under a coverage/ dir is ever source)
+coverage/
+
 # Node.js extras (apps/runner)
 apps/runner/.npm/
-apps/runner/coverage/
 apps/runner/.nyc_output/
 apps/runner/dist/
 apps/runner/*.tsbuildinfo
