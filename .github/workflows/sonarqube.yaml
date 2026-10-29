@@ -1,0 +1,84 @@
+name: sonarqube
+
+# SonarQube/SonarCloud analysis of `main`. The project key lives in
+# `sonar-project.properties`; the server URL and token are repository
+# Actions secrets (`SONAR_HOST_URL`, `SONAR_TOKEN`).
+#
+# The generated snippet used `ubuntu-latest`. This repo runs every
+# workflow on `boop-runner-set` — GitHub-hosted minutes are billed and
+# `ci-runner-guard.yaml` fails a PR that reintroduces one (BOOP-378).
+# Keep the self-hosted label unless the guard is changed deliberately.
+
+on:
+  push:
+    branches:
+      - main
+    # Source-only paths. A digest-only commit changes apps/k8s and used
+    # to pay a full-history clone plus a full scan for nothing.
+    paths:
+      - 'apps/api/**'
+      - 'apps/cli/**'
+      - 'apps/receiver/**'
+      - 'apps/runner/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-site/**'
+      - 'apps/web-tenant/**'
+      - 'packages/**'
+      - 'chart/**'
+      - 'tools/**'
+      - 'sonar-project.properties'
+      - '.github/workflows/sonarqube.yaml'
+      - '.github/scripts/sonarqube-config.sh'
+      - '.github/scripts/sonarqube-prereqs.sh'
+  # Manual dispatch becomes available once this workflow is on the
+  # default branch; it is what lets an operator re-run the scan after
+  # changing secrets or the Sonar project without an empty commit.
+  workflow_dispatch:
+
+# BOOP-146: cancel superseded runs instead of queueing them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sonarqube:
+    name: SonarQube analysis
+    runs-on: boop-runner-set
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Shallow clones should be disabled for a better relevancy of analysis
+
+      # Fail before the scan with a named error rather than letting the
+      # scanner report a bad endpoint. This runs before the prereqs
+      # install, and the check itself lives in .github/scripts/ so
+      # script-check can pin both outcomes. SONAR_HOST_URL is a secret;
+      # the script reads it only to test emptiness.
+      - name: Validate Sonar configuration
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: bash .github/scripts/sonarqube-config.sh
+
+      # v8.1.0 bundles its own JRE and selects linux-x64 or
+      # linux-aarch64 from `process.arch`, so no setup-java step and no
+      # architecture probe are needed. A self-hosted runner still needs
+      # curl/wget, unzip, and gpg + dirmngr (the action verifies the
+      # scanner download's OpenPGP signature by default).
+      - name: Ensure Sonar scanner prerequisites
+        run: bash .github/scripts/sonarqube-prereqs.sh
+
+      - uses: SonarSource/sonarqube-scan-action@7006c4492b2e0ee0f816d36501671557c97f5995 # v8.1.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      # If you wish to fail your job when the Quality Gate is red, uncomment the
+      # following lines. This would typically be used to fail a deployment.
+      # - uses: SonarSource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
+      #   timeout-minutes: 5
+      #   env:
+      #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

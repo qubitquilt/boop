@@ -31,9 +31,15 @@ jobs:
         run: bash .github/scripts/test-ci-workflow-guard.sh
       - name: stranded-stack-guard contract test
         run: bash .github/scripts/test-ci-stranded-stack-guard.sh
+      - name: sonarqube-config contract test
+        run: bash .github/scripts/test-sonarqube-config.sh
+      - name: sonarqube-prereqs contract test
+        run: bash .github/scripts/test-sonarqube-prereqs.sh
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
           shellcheck .github/scripts/gh-with-retry.sh .github/scripts/test-gh-with-retry.sh
           shellcheck .github/scripts/ci-workflow-guard.sh .github/scripts/test-ci-workflow-guard.sh
           shellcheck .github/scripts/ci-stranded-stack-guard.sh .github/scripts/test-ci-stranded-stack-guard.sh
+          shellcheck .github/scripts/sonarqube-config.sh .github/scripts/test-sonarqube-config.sh
+          shellcheck .github/scripts/sonarqube-prereqs.sh .github/scripts/test-sonarqube-prereqs.sh
