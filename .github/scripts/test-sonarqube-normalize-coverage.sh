@@ -32,8 +32,11 @@ assert_line() {
 }
 refute_line() {
   # refute_line <file> <regex> <what>
-  # A real if, not `grep && fail || true` — shellcheck 0.9.0 (the
-  # version script-check installs) flags that idiom as SC2015.
+  # A real if, not `grep && fail || true`: script-check installs its
+  # linter through apt with no version pin, and the version that
+  # resolves there (0.9.0 when this was written) flags that idiom as
+  # SC2015 while some newer versions accept it — the exact version
+  # must never be assumed, so the lint-stable form stands.
   if grep -qE -- "$2" "$1"; then
     fail "$3: unexpected line found in $1: $2"
   fi
