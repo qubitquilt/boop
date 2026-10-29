@@ -440,7 +440,7 @@ export type CustomLens = {
  *
  * Two flavours in practice: a full production deps (built in
  * makeDeps in index.ts) and a minimal test deps (a recording
- * object in workflow.test.ts). The shared fields are listed
+ * object in workflow_test_helpers.ts). The shared fields are listed
  * first; the conditional fields below are null in tests.
  */
 export type Deps = {

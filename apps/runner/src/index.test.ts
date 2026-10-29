@@ -189,7 +189,7 @@ function fakeReview() {
 //
 // QUB-91 collapsed the retry policy: stageMaxAttempts = 1 means
 // "no retry" so the existing failure tests don't sit on the
-// backoff timer. The QUB-91 unit tests in workflow.test.ts
+// backoff timer. The QUB-91 unit tests in workflow-review-executor.test.ts
 // exercise the retry path explicitly with stageMaxAttempts = 3
 // + a no-op sleep.
 function standardOverrides(extra = {}) {
@@ -1621,7 +1621,7 @@ test("run: state-PATCH-502 + pod-2-starts -> no duplicate posts (QUB-103)", asyn
   // The state.passed in the boop-state marker grew to the
   // full set (pod 2 ran every stage — no abort because
   // state.passed was empty). The state-pinned tests in
-  // workflow.test.ts cover the full passed shape; here
+  // workflow-review-executor.test.ts cover the full passed shape; here
   // we just assert the state line is present and now
   // non-empty.
   const lastStateUpdate = [...octokit.calls.updateComment]

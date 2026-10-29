@@ -21,7 +21,7 @@
 // Tests can construct a slot, set a value, and assert on
 // the getter — the pattern is unit-testable in isolation.
 // The runner's existing tests inject deps via a stub
-// (`recordingDeps` in workflow.test.ts) and never
+// (`recordingDeps` in workflow_test_helpers.ts) and never
 // construct a slot directly; the slot class is the
 // production wiring.
 

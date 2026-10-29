@@ -2,7 +2,7 @@
 // parsing, the runner-env mapping, the no-op GitHub client, the key
 // staging, and the sink behavior over an injected pipeline run. The
 // pipeline itself is never invoked for real — the runImpl seam stands
-// in for it, the same way workflow.test.ts overrides stages.
+// in for it, the same way workflow-review-executor.test.ts overrides stages.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

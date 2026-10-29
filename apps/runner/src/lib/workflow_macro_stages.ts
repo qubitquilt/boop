@@ -1,0 +1,678 @@
+import path from "node:path";
+import { stat as fsStat } from "node:fs/promises";
+import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
+import { runAutoFixStage } from "./autofix.ts";
+import { codeGraphIndexPresent } from "./codegraph.ts";
+import { collectRepoShape, collectDiffShape } from "./run-stats.ts";
+import {
+  FLAG_AUTO_FIX,
+  FLAG_CODE_GRAPH,
+  FLAG_DIFF_SIZE_ROUTING,
+  isEnabled,
+} from "./flags.ts";
+import {
+  routeByDiffSize,
+  routingLensRow,
+} from "./model_routing.ts";
+import { routingBandsFromEnv } from "./agents_config.ts";
+import { countDiffHunks } from "./git.ts";
+import {
+  loadSetupManifest,
+  runSetup,
+} from "./setup.ts";
+import { buildCheckpointMarker } from "./checkpoint.ts";
+import {
+  cleanupPriorReview as defaultCleanupPriorReview,
+  makeOctokit,
+  mintInstallationToken,
+  postInlineComments,
+  postReview,
+  type ReviewArtifacts,
+} from "./github.ts";
+import { readSecretFile, reviewRange } from "./security.ts";
+import { formatReviewAndVerdict } from "./summary_format.ts";
+import {
+  CI_ARTIFACT_GAP_MARKER,
+  renderCiArtifactGapNote,
+} from "./ci_artifact.ts";
+import {
+  hasSelectionFooter,
+  renderSelectionDegradedNote,
+  renderSelectionFooter,
+  SELECTION_FOOTER_MARKER,
+} from "./selection.ts";
+import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
+import { withStreamSink } from "./streams.ts";
+import { scanForSecrets } from "./decisions/new.ts";
+import { attachFindingCommentIds, computeInlineKeySet } from "./workflow_narrate_stages.ts";
+import type {
+  Ctx,
+  Deps,
+  Overrides,
+  State,
+  GateResult,
+} from "../types.ts";
+
+// --- macro-stage gates --------------------------------------------------
+
+// A stage with no precondition gates open. Optional work is decided in
+// run: a failing gate marks the whole run parseFailed rather than
+// skipping the stage, so "nothing to do" is never a gate failure.
+export async function openGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+export async function fetchGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.octokit) {
+    return { ok: false, reason: "handshake did not populate state.octokit" };
+  }
+  return { ok: true };
+}
+
+
+export async function summaryGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.review) {
+    return { ok: false, reason: "no review produced" };
+  }
+  if (!state.review.summary) {
+    const reason = state.review.parseError || "summary empty";
+    return { ok: false, reason: `summary parse failed: ${reason}` };
+  }
+  return { ok: true };
+}
+
+export async function inlinesGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.review || !state.review.summary) {
+    return { ok: false, reason: "no review summary; nothing to post" };
+  }
+  return { ok: true };
+}
+
+export async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.review || !state.review.summary) {
+    return { ok: false, reason: "no review landed; nothing to clean up" };
+  }
+  return { ok: true };
+}
+
+// --- fix macro-stage (BOOP-157/BOOP-160) -------------------------------------
+
+// "Skip" is a normal outcome for this stage, not a failure: flag off
+// and an empty selection are both silent no-ops, and routing either
+// through a gate failure would post "failed" on a healthy review.
+// The run() body owns every short-circuit.
+
+export async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_AUTO_FIX)) {
+    deps.log("fix", "auto_fix flag off; stage skipped");
+    return;
+  }
+  deps.log("fix", "auto_fix enabled; running fix stage", {
+    findings: (state.findings ?? []).length,
+  });
+  // BOOP-65: the loop's SDK calls append to streams/<runId>/autofix/
+  // (production leaves streamsDir unset → the sinks disable
+  // themselves).
+  const runAutoFixFn = overrides.runAutoFix ?? runAutoFixStage;
+  await runAutoFixFn(ctx, withStreamSink(deps, "autofix"), state);
+}
+
+// --- macro-stage functions ----------------------------------------------
+
+export async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // Local-review mode: skip the App credential mint entirely.
+  // The runner is invoked from `bun run review`, the caller's
+  // makeOctokit override returns a recording fake Octokit, and
+  // the OpenRouter key comes from a file just like production.
+  // The handshake still loads the OpenRouter key (so the
+  // walker / walkthrough / expert calls have a working key) but
+  // skips mintInstallationToken because there's no App.
+  const localMode = !ctx.githubAppId;
+  let installationToken = "local";
+  if (!localMode) {
+    const GITHUB_APP_PRIVATE_KEY = await readSecretFile(
+      "GITHUB_APP_PRIVATE_KEY",
+      ctx.privateKeyPath,
+      deps.fs,
+    );
+    installationToken = await mintInstallationToken(
+      ctx.githubAppId,
+      GITHUB_APP_PRIVATE_KEY,
+      ctx.githubAppInstallationId,
+      deps,
+    );
+  } else {
+    // review.ts --mode=runner-clone: the local-review path
+    // normally writes installationToken = "local" because
+    // there's no App to mint a real token. cloneRepo would
+    // treat that string as the literal credential
+    // ("https://x-access-token:local@github.com") and git
+    // would fail with "could not read Username" — the very
+    // bug fix/runner-clone-credential-format prevents. When
+    // BOOP_LOCAL_INSTALLATION_TOKEN is set, use it verbatim so
+    // the operator can drive a real cloneRepo() call from
+    // `bun run review --mode=runner-clone` with their `gh
+    // auth token`. Production never sets this var, so the
+    // App-mint path is untouched.
+    const localToken = deps.env.BOOP_LOCAL_INSTALLATION_TOKEN;
+    if (localToken) {
+      installationToken = localToken;
+      deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
+    }
+  }
+  // BOOP-40 / BOOP-293: the OpenRouter key always arrives
+  // as a mounted file. The receiver picks WHICH file —
+  // the tenant's own BYOK Secret or the platform one — and
+  // BOOP_OPENROUTER_API_KEY_PATH carries that pointer. There
+  // is deliberately no env-var shortcut: a plaintext key in
+  // the Job spec lands in etcd and is readable by anyone who
+  // can `kubectl get job -o yaml`.
+  const OPENROUTER_API_KEY = await readSecretFile(
+    "OPENROUTER_API_KEY",
+    ctx.openrouterKeyPath,
+    deps.fs,
+  );
+  state.installationToken = installationToken;
+  state.openrouterApiKey = OPENROUTER_API_KEY;
+  deps.env.OPENROUTER_API_KEY = OPENROUTER_API_KEY;
+  state.octokit = overrides.makeOctokit
+    ? overrides.makeOctokit(installationToken)
+    : makeOctokit(installationToken);
+  if (typeof deps.setOctokit === "function") {
+    deps.setOctokit(state.octokit);
+  }
+  if (localMode) {
+    deps.log("auth", "local-review mode (no App mint)");
+  } else {
+    deps.log("auth", "minted installation token");
+  }
+  await deps.postStatus("auth");
+}
+
+export async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
+  await deps.cloneRepo(state.installationToken as string, ctx, deps);
+  deps.log("clone", "repo cloned", {
+    dir: deps.paths.repoDir,
+    sha: ctx.prHeadSha,
+  });
+  // BOOP-8: read .boop/setup.yaml at clone time, then run the
+  // declared setup steps with cache invalidation on
+  // cache_key_files mtime+size. The manifest (and its test[]
+  // list) is attached to state so the narrate sub-stage can
+  // render the <available-tests> block the model picks from.
+  state.setupManifest = await loadSetupManifest(
+    deps.paths.repoDir,
+    deps.fs,
+    deps.errlog,
+  );
+  await runSetup(state.setupManifest, {
+    fs: deps.fs,
+    execFile: deps.execFile,
+    stat: deps.fs.stat ?? fsStat,
+    repoDir: deps.paths.repoDir,
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  // BOOP-156: prepare + prune the per-language toolchain caches the
+  // image pins under /work/.boop-cache/. The toolchains are on PATH
+  // for run_command; without this pass the first `go test` /
+  // `cargo test` can hit a cache dir that does not exist yet (cargo
+  // refuses a missing home), and an over-full PVC is a dead review
+  // — the cap is the part that keeps a Solo PVC alive. Cheap by
+  // design: a stat walk, not a scan. Fails soft per dir.
+  await prepareToolchainCaches({
+    fs: deps.fs as unknown as CacheFs,
+    env: deps.env,
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  // BOOP-109: resolve whether this repo has a code graph, once,
+  // right after the checkout. Only the runner can answer it —
+  // the receiver cannot know whether this particular repo was
+  // onboarded after BOOP-107 — and buildAgentTools is sync, so
+  // the answer has to be a value rather than a probe.
+  //
+  // The flag gate is applied here too, so the tool stays off for
+  // a tenant outside the rollout even if an index exists. Absent
+  // flag = absent index = the three tools from before.
+  deps.codeGraphAvailable =
+    isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH) &&
+    (await codeGraphIndexPresent(deps.fs, deps.paths.repoDir));
+  // BOOP-111: mirror the flags onto deps so the prompt builder can
+  // describe `git_log` under `code_history` without re-deriving
+  // them from ctx. One source, two readers.
+  deps.featureFlags = ctx.featureFlags ?? {};
+  if (deps.codeGraphAvailable) {
+    deps.log("clone", "code graph available; code_graph tool enabled", {
+      dir: deps.paths.repoDir,
+    });
+  }
+  // BOOP-135: collect the repo-shape figures in this stage —
+  // the clone already ran, so `git ls-files` and `du -sk` are
+  // two cheap execs, not a background scan. Best-effort: any
+  // failure leaves the field unset (absence is information).
+  const repoShape = await collectRepoShape(deps.execFile, deps.paths.repoDir, {
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...repoShape };
+  // Diff shape rides the same stage: one numstat exec over the
+  // range the run already reviews. BOOP-358: the scope sub-stage
+  // resolves the review scope later, in the review sub-workflow, and
+  // it honours the checkpoint gate's narrowing decision. This stage
+  // runs before both, so what it measures here is the PR's full
+  // diff — the same range the scope will resolve unless the gate
+  // narrows a re-review to the delta. When the range is unknown (no
+  // base ref) the field stays unset.
+  const statsRange = reviewRange(ctx);
+  if (statsRange) {
+    const diffShape = await collectDiffShape(deps.execFile, deps.paths.repoDir, statsRange, {
+      log: deps.log,
+      errlog: deps.errlog,
+    });
+    // The shape carries the range it measured, so the scope
+    // sub-stage can tell whether the numbers describe the scope's
+    // range and re-measure when they do not.
+    state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
+  }
+  // BOOP-309: pick the model for this run from the size of the
+  // diff. It happens here, in the fetch stage, for two reasons:
+  // the diff shape was just measured, and the routing has to land
+  // before the checkpoint gate (the first sub-stage of the review
+  // sub-workflow) — the gate's config fingerprint includes the
+  // model, so a model that changed after the gate would make every
+  // re-review a full review.
+  await routeModelByDiffSize(ctx, deps, state);
+}
+
+/**
+ * routeModelByDiffSize picks the run's model from the diff size.
+ *
+ * The decision is deterministic and cheap: the file and line counts
+ * come from the diff shape the fetch stage measured, and the hunk
+ * count comes from one local `git diff --unified=0`. No tokenizer
+ * runs over the diff, and no model is asked anything.
+ *
+ * Fail-soft in every direction: no bands configured, no range, an
+ * empty diff, a git failure, or a malformed table all leave the run
+ * with the model it was configured with.
+ */
+async function routeModelByDiffSize(ctx: Ctx, deps: Deps, state: State): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_DIFF_SIZE_ROUTING)) return;
+  const table = routingBandsFromEnv(deps.env ?? {});
+  if (!table) return;
+  // A dropped band is not a detail: the survivor becomes the
+  // ceiling for every oversized diff, so the operator has to see
+  // that the cap they wrote is not the one in effect. A table
+  // whose every band was dropped is the same story with a
+  // louder ending: nothing routes, and the operator has to know
+  // that their table is the reason.
+  for (const dropped of table.dropped) {
+    deps.errlog("clone", "routing band dropped", {
+      index: dropped.index,
+      reason: dropped.reason,
+    });
+  }
+  if (table.error) {
+    deps.errlog("clone", "the routing table could not be read", {
+      reason: table.error,
+    });
+  }
+  if (table.bands.length === 0) {
+    deps.errlog("clone", "no usable routing band; the model is not routed by size", {
+      dropped: table.dropped.length,
+    });
+    return;
+  }
+  const range = reviewRange(ctx);
+  if (!range) return;
+  const draft = state.runStatsDraft ?? {};
+  // The raw fields, not a coalesced zero: a measurement that was
+  // never taken must reach the router as "unmeasured" and be
+  // rejected there, not as a zero that fits the cheapest band.
+  const files = draft.diffFiles;
+  const insertions = draft.diffInsertions;
+  const deletions = draft.diffDeletions;
+  const changedLines =
+    insertions === undefined || deletions === undefined ? undefined : insertions + deletions;
+  if ((files ?? 0) === 0 && (changedLines ?? 0) === 0) {
+    // An empty diff has no size to route on. The log line says so:
+    // a measurement that failed and a diff with nothing in it are
+    // the same input to the router, and an operator chasing "why
+    // did nothing route" has to see which one it was.
+    deps.log("clone", "the diff is empty; the model is not routed by size", {
+      files: files ?? 0,
+      changed_lines: changedLines ?? 0,
+    });
+    return;
+  }
+  const hunks = await countDiffHunks(deps.execFile, deps.paths.repoDir, range);
+  if (hunks === null) {
+    // The hunk count failed. Zero would satisfy every band's
+    // hunk limit and route a large diff to the cheapest band, so
+    // an unmeasured size routes nowhere: the run keeps the model
+    // it was configured with.
+    deps.errlog("clone", "hunk count failed; the model is not routed by size", {
+      range,
+    });
+    return;
+  }
+  const decision = routeByDiffSize({ files, hunks, changedLines }, table.bands);
+  if (!decision) {
+    // The size was not fully measured. The router rejects it
+    // rather than routing on a fiction.
+    deps.errlog("clone", "the diff size was not fully measured; the model is not routed by size", {
+      files: files ?? null,
+      changed_lines: changedLines ?? null,
+    });
+    return;
+  }
+  if (decision.model === ctx.openrouterModel) {
+    // The band names the model the run already uses. There is no
+    // routing to report — the choice is the deployment's default,
+    // and the run carries no routing decision.
+    deps.log("clone", "model routing matched the configured model", {
+      band: decision.band,
+      model: decision.model,
+    });
+    return;
+  }
+  const previousModel = ctx.openrouterModel;
+  ctx.openrouterModel = decision.model;
+  state.routingDecision = {
+    model: decision.model,
+    band: decision.band,
+    reason: decision.reason,
+    files: files ?? 0,
+    hunks,
+    changedLines: changedLines ?? 0,
+  };
+  deps.log("clone", "model routed by diff size", {
+    band: decision.band,
+    model: decision.model,
+    previous_model: previousModel,
+    files,
+    hunks,
+    changedLines,
+  });
+  // The choice is a lens row, on the same channel the Decisions API
+  // rows use: a routing decision is not a lens that ran.
+  deps.decideLensTelemetry?.push(routingLensRow(decision));
+}
+
+
+function appendSummaryBlock(state: State, block: string): void {
+  const summary = state.review?.summary ?? "";
+  state.review = { ...state.review!, summary: `${summary}\n\n${block}` };
+}
+
+function appendSelectionCoverage(deps: Deps, state: State): void {
+  if (!state.review?.summary) return;
+  // BOOP-307: the CI-artifact gap is mechanical, not narrator-owned:
+  // a zero-finding run takes the placeholder path and never sees the
+  // prompt that carries the coverage gap.
+  const ciNote = renderCiArtifactGapNote(state.ciArtifactUnavailableReason);
+  if (ciNote && !state.review.summary.includes(CI_ARTIFACT_GAP_MARKER)) {
+    appendSummaryBlock(state, ciNote);
+  }
+  const appendCoverage = (block: string): void => {
+    if (hasSelectionFooter(state.review!.summary)) {
+      deps.log("summary", "coverage footer already present; append skipped", {
+        marker: SELECTION_FOOTER_MARKER,
+      });
+      return;
+    }
+    appendSummaryBlock(state, block);
+  };
+  if (state.selection) {
+    const footer = renderSelectionFooter(state.selection);
+    if (footer) appendCoverage(footer);
+    return;
+  }
+  if (state.selectionDegradedReason) {
+    appendCoverage(renderSelectionDegradedNote(state.selectionDegradedReason));
+  }
+}
+
+function applyChunkCoverage(state: State): void {
+  if (!state.review?.summary || !state.chunkCoverage) return;
+  // BOOP-300: a chunked review states its chunk coverage. The
+  // block has its own marker, so it can sit next to the
+  // selection footer: the two answer different questions (which
+  // files the selector skipped vs which files the chunking did
+  // not reach).
+  const chunkBlock = renderChunkCoverage(state.chunkCoverage);
+  if (chunkBlock && !hasChunkCoverage(state.review.summary)) {
+    appendSummaryBlock(state, chunkBlock);
+  }
+  const review = state.review;
+  if ("skipped" in state.chunkCoverage) {
+    // The change set was not chunked, so the review did not
+    // get the coverage a chunked review would have had. It
+    // must not claim the highest confidence.
+    if (review.confidence === "high") {
+      state.review = { ...review, confidence: "medium" };
+    }
+    return;
+  }
+  // A chunk that failed entirely means part of the change set
+  // was never reviewed. The review must not claim the highest
+  // confidence with a hole in it — and when no chunk ran at
+  // all, the review is the partial-failure case: confidence
+  // low, the same contract the QUB-1 placeholder uses for a
+  // panel that failed outright.
+  if (state.chunkCoverage.chunksRun === 0) {
+    if (review.confidence !== "low") {
+      state.review = { ...review, confidence: "low" };
+    }
+    return;
+  }
+  if (state.chunkCoverage.chunksFailed > 0 && review.confidence === "high") {
+    state.review = { ...review, confidence: "medium" };
+  }
+}
+
+function applyCoverageFooter(deps: Deps, state: State): void {
+  // BOOP-297: append the deterministic coverage footer (what was not
+  // reviewed and why) mechanically, after the narrator and the STE
+  // polisher have both run. Doing it here — rather than asking the
+  // narrator to write it — makes the footer deterministic and
+  // available on every path, including the placeholder summary.
+  // A degraded selection run (collector failed, no derivable range)
+  // gets the degraded note instead, so a full-diff run can never
+  // masquerade as a full-coverage one. The dedupe match
+  // is anchored to the rendered blockquote line (hasSelectionFooter), so
+  // narrator prose containing the bare marker cannot suppress the real
+  // footer.
+  if (!state.review?.summary) return;
+  appendSelectionCoverage(deps, state);
+  applyChunkCoverage(state);
+}
+
+function applyPresentedSummary(state: State): ReturnType<typeof formatReviewAndVerdict> {
+  // BOOP-<badges>: format the presented summary AFTER every upstream
+  // reader (reconciler, attribution check, STE polish) has run on
+  // the table form, and derive the merge-signal verdict from the
+  // final findings. The table becomes the badge list here, the
+  // verdict token is stripped (the badge replaces it), and emoji is
+  // scrubbed.
+  const presented = formatReviewAndVerdict(
+    state.review!.summary,
+    state.findings || [],
+    state.review!.confidence,
+  );
+  if (presented.summary !== state.review!.summary) {
+    state.review = { ...state.review!, summary: presented.summary };
+  }
+  return presented;
+}
+
+function buildReviewArtifacts(ctx: Ctx, deps: Deps, state: State): { artifacts: ReviewArtifacts; localMode: boolean } {
+  // Artifact surfacing (2026-09-16 retro, action item 2): the
+  // comment used to end at the git-hash footer with no pointer
+  // to the run's evidence — per-lens stream digests, the
+  // findings ledger, coverage, timing. Assemble what this run
+  // can honestly reference; postReview renders it above the
+  // footer hash. In K8s mode the bundle dir is pod-local and
+  // stays null — the block then carries review id, lenses, and
+  // the dashboard link only.
+  const localMode = !ctx.githubAppId;
+  // The K8s-safety guarantee is a code guard, not an env
+  // accident (2026-09-16 review, O2): gate both filesystem
+  // fields on localMode. The env stays unset in production today,
+  // but a deployment that wires stream sinks would otherwise
+  // publish pod-internal absolute paths in a public PR comment —
+  // the same unresolvable-pointer shape retro item 2 fixed.
+  const bundleDir =
+    localMode && deps.streamsDir
+      ? path.dirname(path.dirname(deps.streamsDir))
+      : null;
+  return {
+    localMode,
+    artifacts: {
+      reviewId: ctx.reviewId || null,
+      bundleDir,
+      streamsDir: localMode ? (deps.streamsDir || null) : null,
+      lenses: (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
+      dashboardUrl: ctx.dashboardUrl || null,
+    },
+  };
+}
+
+export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
+  if (!state.review || !state.octokit) {
+    throw new Error("summaryStage: missing review or octokit (gate should have caught this)");
+  }
+  applyCoverageFooter(deps, state);
+  const presented = applyPresentedSummary(state);
+  // Compute the inline keys here so postReview can enforce
+  // "summary may only reference inline findings" before
+  // the inlines stage actually posts. The keys come from
+  // the same source postInlineComments uses (the review's
+  // inlineComments), so this is a synchronous preview of
+  // what the inlines stage will land. The summary is
+  // posted before the inlines (so the author sees the
+  // summary first), but the placement check is local.
+  const inlineKeys = computeInlineKeySet(state.review.inlineComments);
+  const { artifacts, localMode } = buildReviewArtifacts(ctx, deps, state);
+  // BOOP-301: stamp the facts the next re-review's gate reads. Best-
+  // effort by construction: a repo/ref failure yields null, the comment
+  // still posts, and the next re-review reviews full.
+  const checkpointMarker = await buildCheckpointMarker(ctx, deps);
+  const summaryCommentId = await postReview(
+    state.octokit,
+    state.review.summary,
+    ctx.reviewNumber,
+    state.review.confidence,
+    ctx,
+    { log: deps.log, errlog: deps.errlog } as { log: Deps["log"]; errlog: Deps["errlog"] },
+    inlineKeys,
+    artifacts,
+    checkpointMarker,
+    presented.verdict,
+  );
+  // The cleanup stage reads this to exclude the current summary
+  // from "prior artifact" retirement.
+  state.summaryCommentId = summaryCommentId;
+  deps.log("done", localMode
+    ? "summary comment recorded (local mode; not posted to GitHub)"
+    : "summary comment posted", {
+    review_number: ctx.reviewNumber,
+    confidence: state.review.confidence,
+  });
+}
+
+export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
+  if (!state.review || !state.octokit) {
+    throw new Error("inlinesStage: missing review or octokit (gate should have caught this)");
+  }
+  // BOOP-94 decision 3: nothing today stops an expert from
+  // copying a credential it read out of the diff into a posted
+  // inline comment. The review still posts — bodies are redacted,
+  // not the run failed — and the coverage gap is recorded.
+  const scan = await scanForSecrets(
+    (state.review.inlineComments || []).map((c, i) => ({
+      id: c.narratorId || `inline-${i}`,
+      expert: "inline",
+      body: c.body,
+    })),
+    ctx,
+    deps,
+  );
+  const inlineComments = state.review.inlineComments.map((c, i) => {
+    const redacted = scan.findings.find((f) => f.id === (c.narratorId || `inline-${i}`));
+    return redacted && redacted.body !== c.body ? { ...c, body: redacted.body } : c;
+  });
+  if (scan.redacted.length > 0) {
+    state.coverageGaps = [...(state.coverageGaps || []), scan.gap!];
+    deps.log("inlines", "redacted credential-shaped finding bodies", {
+      count: scan.redacted.length,
+    });
+  }
+  const result = await postInlineComments(state.octokit, inlineComments, ctx, {
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  // The checklist's "Post inline findings" row renders from what
+  // actually landed, not the attempted count — duplicates are
+  // skipped and individual posts can fail without failing the run.
+  state.inlinePostCounts = {
+    posted: result.posted,
+    skipped: result.skipped,
+    attempted: result.attempted,
+    unanchored: state.unanchoredInlineCount ?? result.unanchored,
+  };
+  // BOOP-437: stamp each finding whose inline landed with its GitHub
+  // review-comment id (fresh or dedup-skipped). The end-of-run findings
+  // batch ships it as `posted_comment_id`; the receiver's thread map
+  // joins it against the GraphQL thread listing's databaseId and caches
+  // the pr_findings row's thread node id — the mapping a later run's
+  // fixed verdict resolves the thread with. attachFindingCommentIds
+  // never invents an id: findings with no landed inline keep none, and
+  // the receiver's map skips them exactly as before.
+  state.findings = attachFindingCommentIds(
+    state.findings || [],
+    result.commentIds,
+  );
+}
+
+export async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // The live ctx carries the status comment id the run created. The
+  // raw ctx still has 0 there, so passing it to cleanup let the run
+  // minimize its own status comment (the #668 regression).
+  const liveCtx =
+    typeof deps.currentCtx === "function" ? deps.currentCtx() : ctx;
+  if (liveCtx.reviewNumber <= 1 || !liveCtx.botLogin) {
+    state.cleanup = null;
+    return;
+  }
+  if (!state.installationToken) {
+    state.cleanup = null;
+    return;
+  }
+  try {
+    const cleanupFn =
+      overrides.cleanupPriorReview || defaultCleanupPriorReview;
+    const cleaned = await cleanupFn(state.installationToken, liveCtx, deps, {
+      excludeCommentIds: [
+        ...(liveCtx.statusCommentId ? [liveCtx.statusCommentId] : []),
+        ...(state.summaryCommentId ? [state.summaryCommentId] : []),
+        ...(state.fixCommentIds || []),
+      ],
+      excludeReviewId: liveCtx.reviewId || null,
+      excludeHeadSha: liveCtx.prHeadSha || null,
+    });
+    state.cleanup = cleaned;
+    if (cleaned.resolved > 0 || cleaned.minimized > 0) {
+      deps.log("cleanup", "retired prior review artifacts", cleaned);
+    } else {
+      deps.log("cleanup", "no prior artifacts to retire");
+    }
+  } catch (err) {
+    deps.log("cleanup", "prior-review cleanup failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    state.cleanup = { resolved: 0, minimized: 0, errors: 1 };
+  }
+}
+
