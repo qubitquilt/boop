@@ -731,10 +731,6 @@ test("F1: the real pipeline consumes the adapter mapping and ends at a valid fin
     // routed through callOpenRouter and failed locally — the
     // pre-F2 version dialed OpenRouter live here and returned 401.
     assert.ok(captured.transportCalls > 0, "the SDK transport stub was never reached — LLM calls would have gone live");
-    // The transport stub sits IN the call path: at least one pass
-    // routed through callOpenRouter and failed locally — the
-    // pre-F2 version dialed OpenRouter live here and returned 401.
-    assert.ok(captured.transportCalls > 0, "the SDK transport stub was never reached — LLM calls would have gone live");
 
     // B1, end to end: the pipeline's configured env never carried the
     // credential's source variable, and the working key arrived
