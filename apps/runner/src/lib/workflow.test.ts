@@ -12,7 +12,6 @@ import {
   checkpointSubStage,
   ctxWithAdjudications,
   priorAdjudicationsSubStage,
-  priorFindingsSubStage,
   adversaryTrapsSubStage,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_BACKOFF_BASE_MS,
@@ -30,7 +29,12 @@ import { pickModel } from "./agents_config.ts";
 import { parseNarratorTag } from "./summary_reconcile.ts";
 import { makeArtifactRecorder } from "../../scripts/artifact-octokit.ts";
 import { writeArtifact } from "../../scripts/artifact-writer.ts";
-import type { Ctx, Deps, Finding, State } from "../types.ts";
+import type { Ctx, Deps, Finding, State, Stage } from "../types.ts";
+
+/** Render one status post the way the recorded sequence expects it. */
+function statusPostCall(stage: string, detail?: string): string {
+  return detail ? `postStatus(${stage}: ${detail})` : `postStatus(${stage})`;
+}
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -1191,7 +1195,7 @@ async function runLearnings(
   const ctx = {
     ...fakeCtx,
     learningsFile: "/work/.boop/learnings.md",
-    dashboardUrl: "http://boop-receiver:8080",
+    dashboardUrl: "https://boop-receiver:8080",
     dashboardToken: "secret",
     jobName: "boop-qubitquilt-boop-1-aaaaaaa",
     featureFlags: { learnings: true },
@@ -1215,7 +1219,7 @@ async function runReflectionStage(stateOverrides = {}, resultOverrides = {}) {
   const ctx = {
     ...fakeCtx,
     learningsFile: "/work/.boop/learnings.md",
-    dashboardUrl: "http://boop-receiver:8080",
+    dashboardUrl: "https://boop-receiver:8080",
     dashboardToken: "secret",
     jobName: "boop-qubitquilt-boop-1-aaaaaaa",
   };
@@ -1255,7 +1259,7 @@ test("learnings injects a TOC and never the body", async () => {
     { body: LEARNINGS_DOC, revision: 4 },
   );
   assert.match(ctx.learningsBlock, /- Build & test \(L1-L7\)/);
-  assert.match(ctx.learningsBlock, /  - TypeScript \(L5-L7\)/);
+  assert.match(ctx.learningsBlock, / {2}- TypeScript \(L5-L7\)/);
   // The load-bearing assertion for the whole feature.
   assert.doesNotMatch(ctx.learningsBlock, /BOOP_TEST_DATABASE_URL/);
   assert.doesNotMatch(ctx.learningsBlock, /bun test src/);
@@ -1386,7 +1390,7 @@ async function runMinedRulesMinerStage(
 	};
 	const ctx = {
 		...fakeCtx,
-		dashboardUrl: "http://boop-receiver:8080",
+		dashboardUrl: "https://boop-receiver:8080",
 		dashboardToken: "secret",
 		jobName: "boop-qubitquilt-boop-1-aaaaaaa",
 		openrouterModel: "some/model",
@@ -1490,7 +1494,7 @@ test("reflection survives a 409 from a concurrent run's curation", async () => {
   const ctx = {
     ...fakeCtx,
     learningsFile: "/work/.boop/learnings.md",
-    dashboardUrl: "http://boop-receiver:8080",
+    dashboardUrl: "https://boop-receiver:8080",
     dashboardToken: "secret",
     jobName: "boop-qubitquilt-boop-1-aaaaaaa",
   };
@@ -1535,7 +1539,7 @@ test("the reflection POST payload matches the receiver's request struct (BOOP-29
     "# Build\n",
     7,
     {
-      dashboardUrl: "http://boop-receiver:8080",
+      dashboardUrl: "https://boop-receiver:8080",
       dashboardToken: "secret",
       jobName: "boop-qubitquilt-boop-1-aaaaaaa",
     } as never,
@@ -1564,7 +1568,7 @@ test("an empty document is written through, not swallowed (BOOP-299)", async () 
     "",
     9,
     {
-      dashboardUrl: "http://boop-receiver:8080",
+      dashboardUrl: "https://boop-receiver:8080",
       dashboardToken: "secret",
       jobName: "boop-qubitquilt-boop-1-aaaaaaa",
     } as never,
@@ -1594,7 +1598,7 @@ test("an oversize document is refused before it reaches the receiver (BOOP-299)"
     huge,
     1,
     {
-      dashboardUrl: "http://boop-receiver:8080",
+      dashboardUrl: "https://boop-receiver:8080",
       dashboardToken: "secret",
       jobName: "boop-qubitquilt-boop-1-aaaaaaa",
     } as never,
@@ -1620,7 +1624,7 @@ test("a failed write is reported, not logged as written (BOOP-299)", async () =>
   const ctx = {
     ...fakeCtx,
     learningsFile: "/work/.boop/learnings.md",
-    dashboardUrl: "http://boop-receiver:8080",
+    dashboardUrl: "https://boop-receiver:8080",
     dashboardToken: "secret",
     jobName: "boop-qubitquilt-boop-1-aaaaaaa",
   };
@@ -1661,7 +1665,7 @@ test("reflection writes the document back only when the turn changed it", async 
   assert.equal(posts.length, 1);
   assert.equal(
     posts[0].url,
-    "http://boop-receiver:8080/api/runs/boop-qubitquilt-boop-1-aaaaaaa/learnings",
+    "https://boop-receiver:8080/api/runs/boop-qubitquilt-boop-1-aaaaaaa/learnings",
   );
   assert.equal(posts[0].init.headers["X-BOOP-Runner-Token"], "secret");
   // The revision the READ was taken at, so a concurrent run's
@@ -2552,6 +2556,37 @@ const fakeReview = () => ({
   telemetry: null,
 });
 
+/** A sibling test-gap finding, shared by the BOOP-73 cluster tests. */
+function testGapFinding(id: string, path: string, line: number): Finding {
+  return {
+    id,
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Route registration table has no coverage test",
+    body: "The sibling surface's coverage is unverified end to end.",
+    path,
+    line,
+  };
+}
+
+/** A minimal stage whose run records the id, for the retrigger tests. */
+function retriggerStage(ran: string[], id: string): Stage {
+  return {
+    id,
+    statusStage: null,
+    description: id,
+    input: "",
+    output: "",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: async () => ({ ok: true }),
+    run: async () => {
+      ran.push(id);
+    },
+  };
+}
+
 // BOOP-293: the OpenRouter key arrives as a mounted file and
 // nothing else. The receiver picks which file — the tenant's
 // BYOK Secret or the platform one — and BOOP_OPENROUTER_API_KEY_PATH
@@ -2683,7 +2718,7 @@ test("runStages skips summary + inlines when review has no summary", async () =>
   const sequence = [];
   const deps = recordingDeps({
     postStatus: async (stage, detail) =>
-      sequence.push(`postStatus(${stage}${detail ? `: ${detail}` : ""})`),
+      sequence.push(statusPostCall(stage, detail)),
     setOctokit: () => sequence.push("setOctokit"),
     cloneRepo: async (_token, _ctx, d) => {
       sequence.push("cloneRepo");
@@ -2812,7 +2847,7 @@ test("runStages passes the runNarrator override through to the narrate stage", a
   let called = false;
   overrides.runNarrator = async (...args) => {
     called = true;
-    return fakeReview(...args);
+    return fakeReview();
   };
   await runStages({ ...fakeCtx }, deps, overrides, {});
   assert.equal(called, true, "overrides.runNarrator must be honored");
@@ -2932,7 +2967,7 @@ test("a failed gate sets state.parseFailed and short-circuits the run (QUB-90)",
   const sequence = [];
   const deps = recordingDeps({
     postStatus: async (stage, detail) =>
-      sequence.push(`postStatus(${stage}${detail ? `: ${detail}` : ""})`),
+      sequence.push(statusPostCall(stage, detail)),
     setOctokit: () => sequence.push("setOctokit"),
     cloneRepo: async (_token, _ctx, d) => {
       sequence.push("cloneRepo");
@@ -3846,7 +3881,7 @@ test("runStages aborts when state.passed already has a macro stage (QUB-102)", a
   const deps = recordingDeps({
     postStatus: async (stage, detail) => {
       sequence.push(
-        `postStatus(${stage}${detail ? `: ${detail}` : ""})`,
+        statusPostCall(stage, detail),
       );
       deps.calls.postStatus.push({ stage, detail });
     },
@@ -3922,7 +3957,7 @@ test("runStages aborts even when state.passed only has the summary stage (QUB-10
   const deps = recordingDeps({
     postStatus: async (stage, detail) => {
       sequence.push(
-        `postStatus(${stage}${detail ? `: ${detail}` : ""})`,
+        statusPostCall(stage, detail),
       );
       deps.calls.postStatus.push({ stage, detail });
     },
@@ -4757,7 +4792,6 @@ test("ste-lint-polisher sub-stage passes silently when ctx.steLintEnabled is fal
     steMaxIterations: 3,
   };
   let runSteLintCalled = false;
-  let returnedIterations = -1;
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -5759,7 +5793,7 @@ test("the receiver-fed re-review branch hands the experts the adjudication block
     {
       ...fakeCtx,
       reviewNumber: 2,
-      dashboardUrl: "http://boop-receiver:8080",
+      dashboardUrl: "https://boop-receiver:8080",
       dashboardToken: "secret",
     },
     deps,
@@ -5793,7 +5827,7 @@ test("receiver-fed non-issues alone build an expert block without defect triage 
   });
   const state: Record<string, unknown> = {};
   await priorAdjudicationsSubStage(
-    { ...fakeCtx, reviewNumber: 2, dashboardUrl: "http://receiver", dashboardToken: "test" },
+    { ...fakeCtx, reviewNumber: 2, dashboardUrl: "https://receiver", dashboardToken: "test" },
     deps, {} as never, state as never,
   );
   assert.match(String(state.priorAdjudicationsBlock), /N1 · already verified · Verified — Checked/);
@@ -6357,15 +6391,7 @@ test("kill-filter flags sibling test-gap findings as one cluster for the narrato
   // whose Summary lists the surfaces — no rejection, no merge,
   // presentation only.
   const deps = recordingDeps();
-  const testGap = (id: string, path: string, line: number) => ({
-    id,
-    expert: "scenario-walk",
-    severity: "follow-up",
-    title: "Route registration table has no coverage test",
-    body: "The sibling surface's coverage is unverified end to end.",
-    path,
-    line,
-  });
+  const testGap = testGapFinding;
   const narratedCtx: { testGapClusters?: unknown } = {};
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
@@ -6418,15 +6444,7 @@ test("two test-gap siblings do not cluster (BOOP-73)", async () => {
   // Three is the mechanical bar; two siblings is noise, not a
   // theme — no log line, no narrator marking.
   const deps = recordingDeps();
-  const testGap = (id: string, path: string, line: number) => ({
-    id,
-    expert: "scenario-walk",
-    severity: "follow-up",
-    title: "Route registration table has no coverage test",
-    body: "The sibling surface's coverage is unverified end to end.",
-    path,
-    line,
-  });
+  const testGap = testGapFinding;
   const overrides = {
     generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
     classify: async () => ({ type: "bug-fix", confidence: "high" }),
@@ -6661,7 +6679,7 @@ async function runFraming(ctx: unknown, deps: unknown, state: unknown) {
 
 test("pr-narrative production branch reuses the prior summary when the head SHA is unchanged (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
-  const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
+  const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };
   const state: Record<string, unknown> = {};
   await stage.run(ctx, prNarrativeDeps(async () => PRIOR_SUMMARY_OK), {}, state);
   const narrative = state.prNarrative as { text: string; authoredAgainstSha: string; classification?: unknown } | undefined;
@@ -6678,7 +6696,7 @@ test("pr-narrative production branch reuses the prior summary when the head SHA 
 
 test("pr-narrative production branch proceeds without narrative when the PR has no summary (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
-  const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
+  const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };
   const state: Record<string, unknown> = {};
   await stage.run(
     ctx,
@@ -6700,7 +6718,7 @@ test("pr-narrative production branch proceeds without narrative when the PR has 
 
 test("pr-narrative production branch degrades cleanly when the receiver is unreachable (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
-  const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
+  const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };
   const state: Record<string, unknown> = {};
   await stage.run(ctx, prNarrativeDeps(async () => { throw new Error("boom"); }), {}, state);
   assert.equal(state.prNarrative, undefined);
@@ -6755,7 +6773,7 @@ test("fix stage: flag on with a stubbed fixer calls the seam once", async () => 
     { ...fakeCtx, featureFlags: { auto_fix: true }, autofixDeadlineMs: 1200000,
       autofixMaxIterations: 4, autofixMaxFiles: 10, autofixMaxLines: 200 },
     deps,
-    { runAutoFix: async (ctx, d, st) => { seen.push({ state: st }); void ctx; void d; } },
+    { runAutoFix: async (_ctx, _d, st) => { seen.push({ state: st }); } },
     state,
   );
   assert.equal(seen.length, 1);
@@ -8101,7 +8119,7 @@ test("narrate-produced unanchored rows survive into findings.json (BOOP-356)", a
       null,
       null,
       [],
-      "/tmp/repo",
+      "/work/repo",
       fakeCtx.prHeadSha,
       [],
       { parseError: null, rawLlmOutput: null },
@@ -8290,7 +8308,7 @@ test("the document-written log's byte count is bytes, not UTF-16 units (BOOP-299
   const ctx = {
     ...fakeCtx,
     learningsFile: "/work/.boop/learnings.md",
-    dashboardUrl: "http://boop-receiver:8080",
+    dashboardUrl: "https://boop-receiver:8080",
     dashboardToken: "secret",
     jobName: "boop-qubitquilt-boop-1-aaaaaaa",
   };
@@ -8365,7 +8383,7 @@ test("the reflection stage drives the REAL turn, not just the stub (BOOP-299)", 
   const ctx = {
     ...fakeCtx,
     learningsFile: "/work/.boop/learnings.md",
-    dashboardUrl: "http://boop-receiver:8080",
+    dashboardUrl: "https://boop-receiver:8080",
     dashboardToken: "secret",
     jobName: "boop-qubitquilt-boop-1-aaaaaaa",
     openrouterModel: "test/model",
@@ -8417,7 +8435,7 @@ test("every receiver read addresses a non-empty run segment without BOOP_JOB_NAM
   const ctx = {
     ...fakeCtx,
     jobName: null,
-    dashboardUrl: "http://boop-receiver:8080",
+    dashboardUrl: "https://boop-receiver:8080",
     dashboardToken: "secret",
     reviewNumber: 2,
   };
@@ -8453,7 +8471,7 @@ test("fetchRunJson keeps its never-throws contract and its abort bound (BOOP-299
   let sawAbortSignal = false;
   const started = Date.now();
   const out = await fetchRunJson(
-    { dashboardUrl: "http://x", dashboardToken: "t", jobName: "j", prOwner: "a", prRepo: "b", prNumber: 1, prHeadSha: "s" } as never,
+    { dashboardUrl: "https://x", dashboardToken: "t", jobName: "j", prOwner: "a", prRepo: "b", prNumber: 1, prHeadSha: "s" } as never,
     "learnings",
     { fallback: true } as never,
     {
@@ -8981,7 +8999,7 @@ test("each chunk gets its own dispatch snapshot (BOOP-300)", async () => {
     featureFlags: { chunking: true },
   };
   const deps = recordingDeps({ env: { BOOP_CHUNK_MAX_FILES: "2" } });
-  deps.dispatchSnapshotPath = "/tmp/expert-progress.json";
+  deps.dispatchSnapshotPath = "/work/expert-progress.json";
   const state: any = { selection: chunkSelection(["a.ts", "b.ts", "c.ts", "d.ts"]) };
   const snapshotPaths: string[] = [];
   await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch")!.run(
@@ -8999,8 +9017,8 @@ test("each chunk gets its own dispatch snapshot (BOOP-300)", async () => {
   assert.equal(snapshotPaths.length, 2);
   assert.notEqual(snapshotPaths[0], snapshotPaths[1], "the chunks must not share a snapshot");
   // The documented shape: the base path plus the chunk index.
-  assert.equal(snapshotPaths[0], "/tmp/expert-progress.json.chunk-0");
-  assert.equal(snapshotPaths[1], "/tmp/expert-progress.json.chunk-1");
+  assert.equal(snapshotPaths[0], "/work/expert-progress.json.chunk-0");
+  assert.equal(snapshotPaths[1], "/work/expert-progress.json.chunk-1");
 });
 
 test("every chunk failing reads as a failed review, not a clean one (BOOP-300)", async () => {
@@ -9868,7 +9886,7 @@ test("a gate failure spends an attempt too, before the backoff (BOOP-373)", asyn
   // scopes the attempt count.
   const state: any = { stageAttempts: {}, _subWorkflowOf: "sniff" };
   // The durable write needs a receiver to talk to.
-  const ctx = { ...fakeCtx, dashboardUrl: "http://receiver:8080", dashboardToken: "tok" };
+  const ctx = { ...fakeCtx, dashboardUrl: "https://receiver:8080", dashboardToken: "tok" };
 
   await runSubWorkflow([stage] as never, ctx, deps, {} as never, state);
 
@@ -10052,24 +10070,14 @@ test("a macro retrigger keeps the stages before it that the pipeline does not ne
 
 test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (BOOP-369)", async () => {
   const ran = [];
-  const stage = (id: string) => ({
-    id,
-    statusStage: null,
-    description: id,
-    input: "",
-    output: "",
-    idempotent: true,
-    retryable: false,
-    failureMode: "forward" as const,
-    gate: async () => ({ ok: true }),
-    run: async () => {
-      ran.push(id);
-    },
-  });
   // The ids are the runner's real sub-stage ids: the retrigger is
   // resolved against the real list, so a name the runner does not
   // know starts no cascade.
-  const stages = [stage("classify"), stage("dispatch"), stage("gather")];
+  const stages = [
+    retriggerStage(ran, "classify"),
+    retriggerStage(ran, "dispatch"),
+    retriggerStage(ran, "gather"),
+  ];
   const deps = recordingDeps();
   // A prior pod passed the first two sub-stages. The retrigger names
   // the second one, so the second and the third run again and the
@@ -10090,21 +10098,11 @@ test("a sub-stage retrigger re-runs the named sub-stage and the ones after it (B
 
 test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-369)", async () => {
   const ran = [];
-  const stage = (id: string) => ({
-    id,
-    statusStage: null,
-    description: id,
-    input: "",
-    output: "",
-    idempotent: true,
-    retryable: false,
-    failureMode: "forward" as const,
-    gate: async () => ({ ok: true }),
-    run: async () => {
-      ran.push(id);
-    },
-  });
-  const stages = [stage("classify"), stage("dispatch"), stage("gather")];
+  const stages = [
+    retriggerStage(ran, "classify"),
+    retriggerStage(ran, "dispatch"),
+    retriggerStage(ran, "gather"),
+  ];
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -10122,21 +10120,7 @@ test("without a retrigger the sub-stages a prior pod passed stay skipped (BOOP-3
 
 test("a retrigger that names a stage the runner does not know fails the run (BOOP-368)", async () => {
   const ran = [];
-  const stage = (id: string) => ({
-    id,
-    statusStage: null,
-    description: id,
-    input: "",
-    output: "",
-    idempotent: true,
-    retryable: false,
-    failureMode: "forward" as const,
-    gate: async () => ({ ok: true }),
-    run: async () => {
-      ran.push(id);
-    },
-  });
-  const stages = [stage("classify"), stage("dispatch")];
+  const stages = [retriggerStage(ran, "classify"), retriggerStage(ran, "dispatch")];
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -10164,21 +10148,7 @@ test("a retrigger whose scope the runner does not know fails the run (BOOP-368)"
   // escalate a sub-stage retrigger into a macro one: the cascade
   // would move in the opposite direction from the request.
   const ran = [];
-  const stage = (id: string) => ({
-    id,
-    statusStage: null,
-    description: id,
-    input: "",
-    output: "",
-    idempotent: true,
-    retryable: false,
-    failureMode: "forward" as const,
-    gate: async () => ({ ok: true }),
-    run: async () => {
-      ran.push(id);
-    },
-  });
-  const stages = [stage("classify"), stage("dispatch")];
+  const stages = [retriggerStage(ran, "classify"), retriggerStage(ran, "dispatch")];
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -10358,7 +10328,6 @@ test("the checkpoint's own answer is what the decision reads (BOOP-371)", async 
   const deps = recordingDeps({
     env: { OPENROUTER_API_KEY: "test-key", BOOP_DECISION_STAGE_VERDICT: "1" },
     decide: async (req) => {
-      const questions = (req as { questions: Record<string, unknown> }).questions;
       states.push((req as { state?: { stage?: string; outcome?: string } }).state!);
       return {
         answers: {
@@ -10436,7 +10405,7 @@ test("the stage row carries the attempts the stage spent (BOOP-373)", async () =
   // The sub-workflow runs under its host, and the host is what
   // scopes the attempt count.
   const state: any = { stageAttempts: {}, _subWorkflowOf: "sniff" };
-  const ctx = { ...fakeCtx, dashboardUrl: "http://receiver:8080", dashboardToken: "tok" };
+  const ctx = { ...fakeCtx, dashboardUrl: "https://receiver:8080", dashboardToken: "tok" };
 
   await runSubWorkflow([stage] as never, ctx, deps, {} as never, state);
 
@@ -10537,13 +10506,6 @@ test("a hostless sub-stage's artifacts carry the unscoped scope (BOOP-372)", asy
   // that says "unscoped" and artifacts that say "" leave the timeline
   // with no artifacts for the row.
   const setStageCalls: Array<{ stage: string | null; scope?: string }> = [];
-  const deps = recordingDeps({
-    artifacts: {
-      setStage: (stage: string | null, scope?: string) => {
-        setStageCalls.push({ stage, scope });
-      },
-    } as never,
-  });
   const stage = {
     id: "orphan",
     statusStage: null,
@@ -10715,9 +10677,8 @@ test("walkthroughSubStage falls back to the scope's files when selection degrade
   });
   const ctx: any = { ...fakeCtx };
   const state: any = { passed: [], sub: {} };
-  const seen: any[] = [];
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "walkthrough")!;
-  await stage.run(ctx, deps as never, { generateWalkthrough: async (c: any) => { seen.push(c); return { walkthrough: "w", telemetry: null }; } } as never, state);
+  await stage.run(ctx, deps as never, { generateWalkthrough: async () => ({ walkthrough: "w", telemetry: null }) } as never, state);
   assert.deepEqual(ctx.changedPaths, ["src/fallback.ts"]);
   assert.ok(ctx.scope, "the fallback must resolve the run's scope");
   // One diff name-only read, by the scope: a stage that derived its
@@ -10835,8 +10796,11 @@ test("the replay shape: 13 posted findings → 8 table rows + 5 overflow rows (B
   const inlinedLine: Record<string, number> = {
     b1: 1, b2: 2, f1: 3, f2: 4, f3: 5, f4: 6, f5: 7, f6: 8,
   };
-  const narratorTag = (id: string): string =>
-    id.startsWith("b") ? `B${inlinedLine[id] === 1 ? 1 : 2}` : `F${Number(id.slice(1))}`;
+  const narratorTag = (id: string): string => {
+    const line = inlinedLine[id] ?? 0;
+    if (!id.startsWith("b")) return `F${Number(id.slice(1))}`;
+    return line === 1 ? "B1" : "B2";
+  };
   const rows = inlined.map((id) => {
     const tag = narratorTag(id);
     const tier = id.startsWith("b") ? "🔴 Blocking" : "🟡 Follow-up";
