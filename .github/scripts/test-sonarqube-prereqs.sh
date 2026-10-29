@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Contract test for sonarqube-prereqs.sh.
+#
+# The install branch runs apt-get, so the test drives it with a fake
+# PATH: one case where every tool exists (no install) and one where
+# dirmngr is missing (sudo installs exactly that package). Both fakes
+# use an absolute bash shebang because PATH is narrowed.
+set -euo pipefail
+SCRIPT=".github/scripts/sonarqube-prereqs.sh"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() {
+  echo "FAIL: $1"
+  exit 1
+}
+
+make_tool() {
+  local path="$1"
+  cat > "${path}" <<'SH'
+#!/bin/bash
+exit 0
+SH
+  chmod +x "${path}"
+}
+
+# --- 1. Every tool present: no install --------------------------------
+present="${work}/present"
+mkdir -p "${present}"
+for tool in curl unzip gpg dirmngr; do
+  make_tool "${present}/${tool}"
+done
+out="$(PATH="${present}" /bin/bash "$SCRIPT" 2>&1)" || fail "present tools should pass: ${out}"
+echo "${out}" | grep -q "All Sonar scanner prerequisites are present" \
+  || fail "the present path was not reported: ${out}"
+echo "ok: a complete runner installs nothing"
+
+# --- 2. One tool missing: install exactly it through sudo ------------
+missing="${work}/missing"
+mkdir -p "${missing}"
+for tool in curl unzip gpg; do
+  make_tool "${missing}/${tool}"
+done
+cat > "${missing}/id" <<'SH'
+#!/bin/bash
+echo 1000
+SH
+chmod +x "${missing}/id"
+cat > "${missing}/sudo" <<'SH'
+#!/bin/bash
+printf '%s\n' "$*" >> "${SUDO_LOG:?}"
+exit 0
+SH
+chmod +x "${missing}/sudo"
+export SUDO_LOG="${work}/sudo.log"
+out="$(PATH="${missing}" /bin/bash "$SCRIPT" 2>&1)" || fail "the install path should pass with a fake sudo: ${out}"
+echo "${out}" | grep -q "Installing missing prerequisites: dirmngr" \
+  || fail "dirmngr was not named as missing: ${out}"
+grep -q "apt-get install -y --no-install-recommends dirmngr" "${SUDO_LOG}" \
+  || fail "dirmngr was not installed through sudo: $(cat "${SUDO_LOG}")"
+echo "ok: a missing tool is installed through sudo"

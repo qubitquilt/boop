@@ -13,6 +13,26 @@ on:
   push:
     branches:
       - main
+    # Source-only paths. A digest-only commit changes apps/k8s and used
+    # to pay a full-history clone plus a full scan for nothing.
+    paths:
+      - 'apps/api/**'
+      - 'apps/cli/**'
+      - 'apps/receiver/**'
+      - 'apps/runner/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-site/**'
+      - 'apps/web-tenant/**'
+      - 'packages/**'
+      - 'chart/**'
+      - 'tools/**'
+      - 'sonar-project.properties'
+      - '.github/workflows/sonarqube.yaml'
+      - '.github/scripts/sonarqube-prereqs.sh'
+  # Manual dispatch becomes available once this workflow is on the
+  # default branch; it is what lets an operator re-run the scan after
+  # changing secrets or the Sonar project without an empty commit.
+  workflow_dispatch:
 
 # BOOP-146: cancel superseded runs instead of queueing them.
 concurrency:
@@ -28,32 +48,28 @@ jobs:
     runs-on: boop-runner-set
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # Shallow clones should be disabled for a better relevancy of analysis
 
-      # v8.1.0 bundles its own JRE, so no setup-java step is needed.
-      # A self-hosted runner still needs curl/wget, unzip, and gpg +
-      # dirmngr (the action verifies the scanner download's OpenPGP
-      # signature by default). Install only what is missing so a
-      # runner image that already carries them pays no apt cost.
+      # v8.1.0 bundles its own JRE and selects linux-x64 or
+      # linux-aarch64 from `process.arch`, so no setup-java step and no
+      # architecture probe are needed. A self-hosted runner still needs
+      # curl/wget, unzip, and gpg + dirmngr (the action verifies the
+      # scanner download's OpenPGP signature by default).
       - name: Ensure Sonar scanner prerequisites
+        run: bash .github/scripts/sonarqube-prereqs.sh
+
+      # Fail before the scan with a named error rather than letting the
+      # scanner report a bad endpoint. SONAR_HOST_URL is a secret, so
+      # this is the only check the workflow can make about the target.
+      - name: Validate Sonar configuration
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         run: |
-          missing=()
-          for tool in curl unzip gpg dirmngr; do
-            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
-          done
-          if [ ${#missing[@]} -eq 0 ]; then
-            echo "All Sonar scanner prerequisites are present."
-            exit 0
-          fi
-          echo "Installing missing prerequisites: ${missing[*]}"
-          if [ "$(id -u)" -eq 0 ]; then
-            apt-get update
-            apt-get install -y --no-install-recommends "${missing[@]}"
-          else
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          if [ -z "${SONAR_HOST_URL}" ]; then
+            echo "::error::SONAR_HOST_URL is empty. Set the repository secret to the SonarQube server URL (use https://sonarcloud.io for SonarCloud)."
+            exit 1
           fi
 
       - uses: SonarSource/sonarqube-scan-action@7006c4492b2e0ee0f816d36501671557c97f5995 # v8.1.0
