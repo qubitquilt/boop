@@ -18,9 +18,11 @@ import {
   parseBenchInputs,
   parseBenchWallClockMs,
   readBenchPrJson,
+  repoUrlMatchesNwo,
   runBenchAdapter,
   stageOpenRouterKey,
 } from "./bench-adapter.ts";
+import { run } from "./index.ts";
 import { validateBenchFindingsFile } from "./bench-findings.ts";
 import type { State } from "./types.ts";
 
@@ -235,6 +237,81 @@ test("the soft wall-clock bound tightens the per-call knobs only where the calle
   assert.equal(respected.BOOP_RUNNER_CALL_TIMEOUT_MS, "300000");
 });
 
+// --- B1: the staged key leaves the pipeline env -------------------------------
+
+test("B1: the accepted key variables are removed from the pipeline env after staging", () => {
+  const env = buildBenchRunnerEnv({
+    nwo: "owner/repo",
+    prNumber: 1,
+    base: BASE,
+    head: HEAD,
+    repoDir: "/work/repo",
+    configSrc: "/cfg",
+    keyPath: "/tmp/key",
+    model: null,
+    baseEnv: {
+      RB_CONFIG_OPENROUTER_API_KEY: "staged-key",
+      OPENROUTER_API_KEY: "ambient-key",
+    },
+  });
+  // The pipeline env carries the key only through its file path.
+  assert.equal(env.BOOP_OPENROUTER_API_KEY_PATH, "/tmp/key");
+  assert.equal(env.OPENROUTER_API_KEY, undefined);
+  assert.equal(env.RB_CONFIG_OPENROUTER_API_KEY, undefined);
+  // The caller's own env object is not mutated.
+  const caller = { OPENROUTER_API_KEY: "ambient-key" };
+  buildBenchRunnerEnv({
+    nwo: "owner/repo",
+    prNumber: 1,
+    base: BASE,
+    head: HEAD,
+    repoDir: "/work/repo",
+    configSrc: "/cfg",
+    keyPath: "/tmp/key",
+    model: null,
+    baseEnv: caller,
+  });
+  assert.equal(caller.OPENROUTER_API_KEY, "ambient-key");
+});
+
+// --- B2: pr.json's repository attribution -------------------------------------
+
+test("B2: repoUrlMatchesNwo accepts the corpus's URL shapes and nothing else", () => {
+  assert.equal(repoUrlMatchesNwo("https://github.com/owner/repo", "owner/repo"), true);
+  assert.equal(repoUrlMatchesNwo("https://github.com/Owner/Repo", "owner/repo"), true);
+  assert.equal(repoUrlMatchesNwo("https://github.com/owner/repo.git", "owner/repo"), true);
+  assert.equal(repoUrlMatchesNwo("https://github.com/owner/repo/", "owner/repo"), true);
+  assert.equal(repoUrlMatchesNwo("https://github.com/other/repo", "owner/repo"), false);
+  assert.equal(repoUrlMatchesNwo("https://github.com/owner/other", "owner/repo"), false);
+  assert.equal(repoUrlMatchesNwo("https://gitlab.com/owner/repo", "owner/repo"), false);
+  assert.equal(repoUrlMatchesNwo("https://github.com/owner/repo/pull/1", "owner/repo"), false);
+  assert.equal(repoUrlMatchesNwo("owner/repo", "owner/repo"), false);
+});
+
+test("B2: a pr.json whose repo or nwo disagrees with RB_NWO fails the PR", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop384-"));
+  try {
+    const fsImpl = await import("node:fs/promises");
+    const prJsonPath = join(dir, "pr.json");
+    const inputs = { nwo: "owner/repo", prNumber: 1938, base: BASE, head: HEAD };
+    const write = (body: Record<string, unknown>) => writeFile(prJsonPath, JSON.stringify(body));
+
+    await write({ repo: "https://github.com/other/repo", nwo: "owner/repo" });
+    await assert.rejects(readBenchPrJson(prJsonPath, inputs, fsImpl), /does not name RB_NWO/);
+
+    await write({ repo: "https://github.com/owner/repo", nwo: "other/repo" });
+    await assert.rejects(readBenchPrJson(prJsonPath, inputs, fsImpl), /does not equal RB_NWO/);
+
+    // The corpus's exact shape still passes, and case differences do
+    // not (GitHub names are case-insensitive).
+    await write({ repo: "https://github.com/Owner/Repo.git/", nwo: "owner/repo" });
+    const ok = await readBenchPrJson(prJsonPath, inputs, fsImpl);
+    assert.equal(ok.identity.repo, "https://github.com/Owner/Repo.git/");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // --- makeBenchOctokit ------------------------------------------------------------
 
 test("the bench Octokit has no GitHub API: the two PR reads throw, the posts land nowhere", async () => {
@@ -420,6 +497,179 @@ test("the hard wall-clock bound fires mid-run and invokes the deadline hook", as
     ]);
     assert.equal(deadlineFired, true);
     assert.ok(result.wallMs >= 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// --- F1: the assembled adapter-to-pipeline path -----------------------------------
+
+// The review's F1: the tests above stub `run` at the seam, so nothing
+// proved the REAL pipeline consumes the adapter's mapping and ends at
+// a valid findings file. This test runs the real `run()` — every LLM
+// seam stubbed the way src/index.test.ts stubs them, no network — and
+// asserts the mapping end to end: the pipeline is configured from the
+// mapped env, its working key arrives through the staged 0400 file,
+// and the narrator's inline comments become the findings file.
+
+const POLISHER_STUB =
+  "---\nname: ste-polisher\n---\n\n# STE polisher (test stub)\n\nRewrite only the offending spans.";
+
+function enoent(p: string): Error {
+  return Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+}
+
+const STUB_FINDINGS = [
+  {
+    id: "B1",
+    expert: "regression-hunter",
+    severity: "follow-up",
+    title: "Cache write races reads",
+    body: "The cache is written without holding the mutex, so concurrent reads can observe stale entries.",
+    path: "src/pool.ts",
+    line: 42,
+  },
+  {
+    id: "F1",
+    expert: "regression-hunter",
+    severity: "optional",
+    title: "Lock acquired after the check",
+    body: "The lock is acquired after the emptiness check, so the guard does not hold between the two.",
+    path: "src/lock.ts",
+    line: 7,
+  },
+];
+
+const STUB_REVIEW = {
+  summary: "## TL;DR\nTwo findings, both anchored.",
+  inlineComments: [
+    {
+      path: "src/pool.ts",
+      line: 42,
+      body: "The cache is written without holding the mutex, so concurrent reads can observe stale entries.",
+      narratorId: "B1",
+    },
+    {
+      path: "src/lock.ts",
+      line: 7,
+      body: "The lock is acquired after the emptiness check, so the guard does not hold between the two.",
+      narratorId: "F1",
+    },
+  ],
+  confidence: "high",
+};
+
+function benchIntegrationOverrides(keyPath: string) {
+  const captured: { depsEnv: Record<string, string | undefined> | null } = { depsEnv: null };
+  const runnerOverrides = {
+    fs: {
+      readFile: async (p: string) => {
+        // The adapter staged the credential to this real 0400 file;
+        // the pipeline reads it through its own file seam.
+        if (p === keyPath) return readFile(p, "utf8");
+        if (p.endsWith("/agents/ste-polisher.md")) return POLISHER_STUB;
+        if (p.includes("/skills/boop/review/") && p.endsWith(".md")) {
+          return "---\nname: skill-stub\n---\nSkill stub body.";
+        }
+        if (p.endsWith("/SKILL.md")) return "---\nname: boop\n---\nSkill stub body.";
+        if (p.endsWith("/.boop/setup.yaml")) throw enoent(p);
+        if (p.endsWith("/agents.yaml")) throw enoent(p);
+        throw new Error(`unexpected read: ${p}`);
+      },
+      rm: async () => {},
+      mkdir: async () => {},
+      writeFile: async () => {},
+      unlink: async () => {},
+      stat: async (_p: string) => {
+        throw enoent(_p);
+      },
+    },
+    jwt: { sign: () => "fake-jwt" },
+    fetchImpl: async () => {
+      throw new Error("no network in the bench integration test");
+    },
+    execFile: async () => ({ stdout: "", stderr: "" }),
+    spawnFn: () => ({
+      stdout: { on: () => {} },
+      stderr: { on: () => {} },
+      on: () => {},
+      kill: () => {},
+    }),
+    stageMaxAttempts: 1,
+    sleep: async () => {},
+    generateWalkthrough: async () => ({
+      walkthrough: "(bench integration walkthrough)",
+      telemetry: null,
+    }),
+    // Capture the env the pipeline is configured with, mid-run.
+    classify: async (_ctx: unknown, deps: { env: Record<string, string | undefined> }) => {
+      captured.depsEnv = deps.env;
+      return {
+        type: "bug-fix",
+        confidence: "high",
+        ranked: ["regression-hunter", "test-quality", "api-design"],
+      };
+    },
+    expertOverrides: {
+      "regression-hunter": async () => ({ findings: STUB_FINDINGS, telemetry: null }),
+      "test-quality": async () => ({ findings: [], telemetry: null }),
+      "api-design": async () => ({ findings: [], telemetry: null }),
+    },
+    runNarrator: async (_apiKey: unknown, _ctx: unknown, deps: { postStatus: (s: string) => Promise<void> }) => {
+      await deps.postStatus("review");
+      return STUB_REVIEW;
+    },
+    cleanupPriorReview: async () => ({ resolved: 0, minimized: 0, errors: 0 }),
+  };
+  return { runnerOverrides, captured };
+}
+
+test("F1: the real pipeline consumes the adapter mapping and ends at a valid findings file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop384int-"));
+  try {
+    const keyPath = join(dir, "key");
+    const env = baseEnv({
+      RB_OUT: join(dir, "out", "findings.json"),
+      RB_CONFIG_OPENROUTER_API_KEY: "bench-integration-staged-key",
+      BOOP_BENCH_KEY_PATH: keyPath,
+      BOOP_CONFIG_SRC: "/test/config",
+      RB_CONFIG_MODEL: "vendor/model",
+    });
+    const { runnerOverrides, captured } = benchIntegrationOverrides(keyPath);
+    const result = await runBenchAdapter(env, { runImpl: run, runnerOverrides });
+
+    // B1, end to end: the pipeline's configured env never carried the
+    // credential's source variable, and the working key arrived
+    // through the staged 0400 file (the runner's own file-seam rule).
+    assert.notEqual(captured.depsEnv, null, "the classify stub never ran — the pipeline did not reach dispatch");
+    assert.equal(captured.depsEnv?.RB_CONFIG_OPENROUTER_API_KEY, undefined);
+    assert.equal(captured.depsEnv?.OPENROUTER_API_KEY, "bench-integration-staged-key");
+    assert.equal(captured.depsEnv?.BOOP_OPENROUTER_API_KEY_PATH, keyPath);
+    assert.equal(captured.depsEnv?.BOOP_LOCAL_REVIEW, "1");
+    assert.equal((await stat(keyPath)).mode & 0o777, 0o400);
+
+    // The findings file is the narrator's inline comments, serialized
+    // and contract-valid, on disk at RB_OUT.
+    assert.deepEqual(validateBenchFindingsFile(result.file), []);
+    assert.equal(result.file.findings.length, 2);
+    assert.deepEqual(result.file.findings[0], {
+      file: "src/pool.ts",
+      start_line: 42,
+      end_line: 42,
+      message: STUB_REVIEW.inlineComments[0]?.body,
+      producer: "my-reviewer",
+    });
+    assert.deepEqual(result.file.findings[1], {
+      file: "src/lock.ts",
+      start_line: 7,
+      end_line: 7,
+      message: STUB_REVIEW.inlineComments[1]?.body,
+      producer: "my-reviewer",
+    });
+    const onDisk = JSON.parse(await readFile(env.RB_OUT ?? "", "utf8"));
+    assert.deepEqual(onDisk, result.file);
+    // No pr.json was staged, so the identity derives from RB_NWO.
+    assert.deepEqual(result.file.pr, { repo: "https://github.com/owner/repo", pr_number: 1938, base: BASE, head: HEAD });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

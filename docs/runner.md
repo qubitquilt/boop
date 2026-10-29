@@ -2870,8 +2870,11 @@ mapping the local review uses: `RB_NWO`/`RB_PR_NUMBER`/`RB_BASE`/
 `GITHUB_APP_*` are stripped so the handshake's local-mode branch
 fires; the OpenRouter key goes through the usual file path
 (`BOOP_OPENROUTER_API_KEY_PATH`), staged 0400 by the adapter from
-`RB_CONFIG_OPENROUTER_API_KEY` or `OPENROUTER_API_KEY` — never env,
-never logged (a custom path: `BOOP_BENCH_KEY_PATH`).
+`RB_CONFIG_OPENROUTER_API_KEY` or `OPENROUTER_API_KEY` — never
+logged (a custom path: `BOOP_BENCH_KEY_PATH`) — and both source
+variables are then deleted from the pipeline's environment, so the
+pipeline sees the key only through the file, the rule every
+production run runs under.
 
 **GitHub is absent in the container.** The adapter injects a no-op
 Octokit whose `pulls.get` and `pulls.listFiles` throw: those two
@@ -2902,8 +2905,11 @@ leading `./`), `line` → `start_line`, the snippet window's `endLine`
 → `end_line` (same value when it is not wider), `body` → `message`,
 and `RB_AGENT` → `agent` and every row's `producer`. The `pr` block
 is `pr.json`'s, cross-checked against `RB_HEAD`/`RB_PR_NUMBER`/
-`RB_BASE` — a mismatch fails the pull request, as the contract
-requires. Inlines the anchor resolver folded to the line-0 sentinel
+`RB_BASE` and — because the file names the repository the findings
+were produced against — its `repo` URL and `nwo` must name the same
+owner/repository as `RB_NWO`: any disagreement fails the pull
+request rather than attributing findings to the wrong repository.
+Inlines the anchor resolver folded to the line-0 sentinel
 (BOOP-438) are not serialized — the contract needs a line at
 `pr.head` and the runner never guesses one; the run log counts them.
 The adapter validates its own output against

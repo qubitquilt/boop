@@ -193,7 +193,7 @@ export type BenchRunnerEnvInput = {
  * status/reaction comment ids unset (no GitHub side effects), and the
  * PR coordinates from the contract. GITHUB_APP_* are deleted even if
  * the caller's env carries them — the handshake's local-mode branch
- keys off `!ctx.githubAppId`, and a stray App id would route the run
+ * keys off `!ctx.githubAppId`, and a stray App id would route the run
  * into the mint path and fail on the missing key.
  */
 export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessEnv {
@@ -226,6 +226,15 @@ export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessE
   delete env.GITHUB_APP_ID;
   delete env.GITHUB_APP_INSTALLATION_ID;
   delete env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH;
+  // The key was staged to its 0400 file above; the pipeline env must
+  // not also carry it. The runner's own rule is file-based keys
+  // (src/index.ts: env is visible to a prompt-injected agent), and
+  // deps.env is spread into SDK call sites — an env copy here would
+  // reintroduce exactly the plaintext-key-in-env shape the rule
+  // exists to prevent. Both accepted source names are removed; the
+  // pipeline sees the key only through BOOP_OPENROUTER_API_KEY_PATH.
+  delete env.OPENROUTER_API_KEY;
+  delete env.RB_CONFIG_OPENROUTER_API_KEY;
   // Soft wall-clock bound. An explicitly set knob wins — an operator
   // who tightened a timeout meant it.
   if (input.wallClockMs && input.wallClockMs > 0) {
@@ -282,6 +291,15 @@ export function makeBenchOctokit(): OctokitLike {
 export type BenchAdapterOptions = {
   /** The pipeline entry point; tests inject a stub. Defaults to the real run. */
   runImpl?: typeof run;
+  /**
+   * Extra runner-level overrides — the same test seams `run` accepts
+   * (stubbed LLM stages, a fake fs or execFile) so the assembled
+   * adapter-to-pipeline path can be exercised without network. The
+   * adapter's own `cloneRepo` and `makeOctokit` are applied AFTER
+   * these and always win: the bench contract owns both (no re-clone
+   * over the mounted checkout; no GitHub side effects).
+   */
+  runnerOverrides?: Omit<Parameters<typeof run>[1], "cloneRepo" | "makeOctokit">;
   /** Wall-clock clock for the usage report; tests inject a fixed clock. */
   now?: () => number;
   /** Fires when the hard wall-clock bound trips. Defaults to process.exit(1). */
@@ -308,11 +326,30 @@ type BenchPrJson = {
   body?: string;
 };
 
+const PR_JSON_REPO_RE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
+
+/**
+ * repoUrlMatchesNwo reports whether a `pr.json` repo URL names the
+ * same owner/repository as the RB_NWO the harness passed. Comparison
+ * is case-insensitive (GitHub owner and repository names are), and a
+ * `.git` suffix or trailing slash is tolerated. Anything that is not
+ * a github.com URL with exactly those two segments does not match.
+ */
+export function repoUrlMatchesNwo(repoUrl: string, nwo: string): boolean {
+  const m = PR_JSON_REPO_RE.exec(repoUrl);
+  if (!m) return false;
+  const slash = nwo.indexOf("/");
+  const owner = nwo.slice(0, slash).toLowerCase();
+  const repo = nwo.slice(slash + 1).toLowerCase();
+  return (m[1] ?? "").toLowerCase() === owner && (m[2] ?? "").toLowerCase() === repo;
+}
+
 /**
  * readBenchPrJson loads the contract's pr.json, tolerating absence
  * (the identity then derives from RB_NWO) but not disagreement: a
- * pr.json whose head or PR number differs from the RB_* env is the
- * contract's "wrong head or PR number" case and fails the PR.
+ * pr.json whose head, PR number, base, or repository differs from
+ * the RB_* env is the contract's "wrong head or PR number" case —
+ * or a wrong-repository attribution — and fails the PR.
  */
 export async function readBenchPrJson(
   prJsonPath: string | null,
@@ -344,6 +381,22 @@ export async function readBenchPrJson(
     if (typeof prJson.base === "string" && prJson.base !== "" && prJson.base !== inputs.base) {
       throw new BenchContractError(
         `pr.json base ${prJson.base} does not equal RB_BASE ${inputs.base} — the contract fails this pull request`,
+      );
+    }
+    // Repository attribution: the findings file names the repository
+    // the findings were produced against, so a pr.json that claims a
+    // different repo than the checkout the harness mounted would
+    // attribute this run's findings to someone else's repository.
+    // The same fact rides pr.json's `nwo`; both are checked when
+    // present.
+    if (typeof prJson.repo === "string" && prJson.repo !== "" && !repoUrlMatchesNwo(prJson.repo, inputs.nwo)) {
+      throw new BenchContractError(
+        `pr.json repo ${prJson.repo} does not name RB_NWO ${inputs.nwo} — refusing to attribute the findings to the wrong repository`,
+      );
+    }
+    if (typeof prJson.nwo === "string" && prJson.nwo !== "" && prJson.nwo.toLowerCase() !== inputs.nwo.toLowerCase()) {
+      throw new BenchContractError(
+        `pr.json nwo ${prJson.nwo} does not equal RB_NWO ${inputs.nwo} — refusing to attribute the findings to the wrong repository`,
       );
     }
   }
@@ -446,13 +499,15 @@ export async function runBenchAdapter(
   let state: Awaited<ReturnType<typeof run>> | null = null;
   try {
     state = await runImpl(runnerEnv, {
+      ...opts.runnerOverrides,
       // The repo is mounted (or worktree-staged) at RB_REPO already;
       // the runner must not re-clone over it.
       cloneRepo: async (_token, _ctx, deps) => {
         await deps.postStatus("clone");
       },
       // Posts land on the no-op client — the findings file is the
-      // only output.
+      // only output. Applied last: no caller override can give the
+      // bench run a live GitHub client.
       makeOctokit: () => makeBenchOctokit(),
     });
   } finally {

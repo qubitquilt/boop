@@ -37,10 +37,20 @@ contract (its `docs/JUDGING_INPUT.md` is the strict statement):
 | `body`                                 | `message` — what is wrong and why                                                    |
 
 The `pr` block (`repo`, `pr_number`, `base`, `head`) comes from the
-contract's `pr.json`, cross-checked against the `RB_*` env — a
-mismatch fails the pull request, as the contract requires. `agent`
-and `producer` are `RB_AGENT`. `usage.time_in_ms` is the adapter's
-wall clock.
+contract's `pr.json`, cross-checked against the `RB_*` env — head,
+PR number, base, and the repository itself (`repo` and `nwo` must
+name the same owner/repository as `RB_NWO`) — and any mismatch fails
+the pull request, as the contract requires. `agent` and `producer`
+are `RB_AGENT`. `usage.time_in_ms` is the adapter's wall clock.
+
+The OpenRouter credential is staged to a 0400 file and both accepted
+env names (`RB_CONFIG_OPENROUTER_API_KEY`, `OPENROUTER_API_KEY`) are
+removed from the pipeline's environment, so the pipeline sees the key
+only through its file seam. Declaring the credential as a **file** in
+the portal's manifest is the stronger form: a credential delivered as
+an environment variable remains in the process's exec-time
+environment for the container's lifetime, which no in-process
+scrubbing can retract.
 
 Inlines the anchor resolver could not pin to a line (the BOOP-438
 line-0 sentinel) are **not** serialized — the contract needs line
