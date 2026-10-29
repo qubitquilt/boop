@@ -1,0 +1,69 @@
+name: sonarqube
+
+# SonarQube/SonarCloud analysis of `main`. The project key lives in
+# `sonar-project.properties`; the server URL and token are repository
+# Actions secrets (`SONAR_HOST_URL`, `SONAR_TOKEN`).
+#
+# The generated snippet used `ubuntu-latest`. This repo runs every
+# workflow on `boop-runner-set` — GitHub-hosted minutes are billed and
+# `ci-runner-guard.yaml` fails a PR that reintroduces one (BOOP-378).
+# Keep the self-hosted label unless the guard is changed deliberately.
+
+on:
+  push:
+    branches:
+      - main
+
+# BOOP-146: cancel superseded runs instead of queueing them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and analyze
+    runs-on: boop-runner-set
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0 # Shallow clones should be disabled for a better relevancy of analysis
+
+      # v8.1.0 bundles its own JRE, so no setup-java step is needed.
+      # A self-hosted runner still needs curl/wget, unzip, and gpg +
+      # dirmngr (the action verifies the scanner download's OpenPGP
+      # signature by default). Install only what is missing so a
+      # runner image that already carries them pays no apt cost.
+      - name: Ensure Sonar scanner prerequisites
+        run: |
+          missing=()
+          for tool in curl unzip gpg dirmngr; do
+            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+          done
+          if [ ${#missing[@]} -eq 0 ]; then
+            echo "All Sonar scanner prerequisites are present."
+            exit 0
+          fi
+          echo "Installing missing prerequisites: ${missing[*]}"
+          if [ "$(id -u)" -eq 0 ]; then
+            apt-get update
+            apt-get install -y --no-install-recommends "${missing[@]}"
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
+
+      - uses: SonarSource/sonarqube-scan-action@7006c4492b2e0ee0f816d36501671557c97f5995 # v8.1.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      # If you wish to fail your job when the Quality Gate is red, uncomment the
+      # following lines. This would typically be used to fail a deployment.
+      # - uses: SonarSource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
+      #   timeout-minutes: 5
+      #   env:
+      #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

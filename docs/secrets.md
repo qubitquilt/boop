@@ -422,6 +422,16 @@ The receiver needs `secrets: create` and `secrets: delete` in its own
 namespace for this (`apps/k8s/base/role.yaml`). It cannot `list`
 Secrets, and cleanup never runs through it.
 
+## CI-only secrets
+
+These live in GitHub Actions repository secrets, not in OpenBao or the
+cluster, so they are not part of the `boop-secrets` path:
+
+| Secret           | Where consumed                     | Notes                                                                                                                              |
+| ---------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `SONAR_TOKEN`    | `.github/workflows/sonarqube.yaml` | SonarQube/SonarCloud analysis token. Rotate in the Sonar console and update the repo secret.                                       |
+| `SONAR_HOST_URL` | `.github/workflows/sonarqube.yaml` | Base URL of the SonarQube server. Not secret in the credential sense, but kept alongside the token so the workflow has one source. |
+
 ## Audit
 
 Receiver logs every job creation with `pr`, `sha`, `reason`,
