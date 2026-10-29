@@ -20,6 +20,8 @@
 // means "skip" (formatter) or "drop" (reconciler).
 
 export type FindingsRowCells = {
+  /** The id cell as written (`F1`). */
+  id: string;
   /** Letters of the id cell (`F` in `F1`). */
   idPrefix: string;
   /** Digits of the id cell (`1` in `F1`). */
@@ -43,7 +45,24 @@ export type AlsoFlaggedRowCells = {
 
 const FINDINGS_ID_RE = /^([A-Za-z]+)(\d+)$/;
 const DIGITS_RE = /^\d+$/;
-const ALSO_FLAGGED_TIERS = new Set(["Blocking", "Follow-up", "Optional", "Info"]);
+
+/**
+ * TIER_WORD is the tier vocabulary the also-flagged section's writer
+ * uses (`summary_reconcile.ts` renders it into the raw tier cell), and
+ * this module's reader accepts exactly these spellings. One constant,
+ * both sides: a fifth tier added to the writer cannot drift past the
+ * reader. The Findings table's narrator-facing reader
+ * (`summary_format.ts` `tierFromCell`) is deliberately wider — it
+ * reads narrator prose, not runner-written cells.
+ */
+export const TIER_WORD: Record<string, string> = {
+  blocking: "Blocking",
+  "follow-up": "Follow-up",
+  optional: "Optional",
+  info: "Info",
+};
+
+const ALSO_FLAGGED_TIERS = new Set(Object.values(TIER_WORD));
 
 /**
  * splitRowCells returns the cells of one table row, borders excluded,
@@ -67,7 +86,10 @@ function splitRowCells(line: string): string[] | null {
   const last = trimmed.length - 1;
   for (let i = 1; i < last; i += 1) {
     const ch = trimmed[i]!;
-    if (ch === "\\" && trimmed[i + 1] === "|") {
+    // An escaped pipe is cell content, never a boundary — but only
+    // while more row follows: a `\` sitting against the closing border
+    // is a literal backslash, not an escape of the border itself.
+    if (ch === "\\" && i + 1 < last && trimmed[i + 1] === "|") {
       current += "\\|";
       i += 1;
       continue;
@@ -113,8 +135,9 @@ function splitPathCell(cell: string): { path: string; line: string } | null {
  *
  *   | F1 | 🟡 Follow-up | `src/x.ts:10` | nit on naming |
  *
- * The id cell is exactly letters-then-digits; the tier cell is any
- * non-empty text; the location cell is the path cell above; the
+ * The id cell is exactly letters-then-digits; the tier cell must not
+ * be empty (a whitespace-only cell is accepted, as the old lazy
+ * capture allowed); the location cell is the path cell above; the
  * summary is the rest of the row (raw pipes rejoin, matching the old
  * greedy capture).
  */
@@ -125,6 +148,9 @@ export function parseFindingsRow(line: string): FindingsRowCells | null {
   const id = FINDINGS_ID_RE.exec(idCell);
   if (!id) return null;
   const tierCell = cells[1]!.trim();
+  // `[^|]+?` required at least one character in the cell: a truly
+  // empty tier cell (`||`) did not match the old grammar.
+  if (cells[1] === "") return null;
   const rawSummary = cells.slice(3).join("|");
   // `(.+?)` required at least one character; a fully empty cell did
   // not match, while a whitespace-only one did (trimmed by callers).
@@ -132,6 +158,7 @@ export function parseFindingsRow(line: string): FindingsRowCells | null {
   const pathCell = splitPathCell(cells[2]!.trim());
   if (!pathCell) return null;
   return {
+    id: idCell,
     idPrefix: id[1]!,
     idNumber: id[2]!,
     tierCell,

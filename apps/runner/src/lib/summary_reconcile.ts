@@ -79,7 +79,7 @@
 //     them as PR review comments); they don't carry severity tags.
 
 import type { DedupeRecordEntry, Finding } from "../types.ts";
-import { parseFindingsRow } from "./table_row.ts";
+import { parseFindingsRow, TIER_WORD } from "./table_row.ts";
 
 // Inline-comment shape that the reconciler reads. The
 // narrate sub-stage's `state.review.inlineComments` is the
@@ -784,15 +784,10 @@ export type OverflowEntry = {
   title: string;
 };
 
-// The tier word map — the plain spelling the section's raw tier cell
-// carries. postReview strips emoji, so the raw cell uses the word and
-// the presented-form rewrite badges the row from it.
-const TIER_WORD: Record<string, string> = {
-  blocking: "Blocking",
-  "follow-up": "Follow-up",
-  optional: "Optional",
-  info: "Info",
-};
+// The tier word map lives in table_row.ts, beside the row grammar:
+// the writer (alsoFlaggedRow below) and the reader
+// (parseAlsoFlaggedRow) must not be able to drift apart on the four
+// spellings.
 
 // escapeCellText keeps assembled text from breaking the table: a pipe
 // would split the cell, a newline would split the row.
@@ -1604,7 +1599,7 @@ export function reconcileSummary(
         keptThisTable += 1;
         continue;
       }
-      const rowNarratorId = `${row.idPrefix}${row.idNumber}`;
+      const rowNarratorId = row.id;
       const pathLine: string = row.line ? `${row.path}:${row.line}` : row.path;
       const matched = row.idPrefix && row.idNumber
         ? lookupById(index, row.idPrefix, Number(row.idNumber), inlineById)

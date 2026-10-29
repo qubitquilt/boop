@@ -1758,15 +1758,25 @@ test("stripMarkdownForMd keeps a footer-shaped line that is not trailing", () =>
 
 test("stripMarkdownForMd strips a footer that spans many </sub> fragments", () => {
   // The lazy capture crossed every earlier `</sub>` until the body
-  // ended; a linear scan does the same walk without rescanning.
+  // ended; the scan reaches the last one directly.
   const body =
     "x".repeat(1_000_000) +
     "<sub>Posted by BoopPr " +
     "</sub>y".repeat(100_000) +
     "</sub>\n";
+  const out = stripMarkdownForMd(body);
+  assert.doesNotMatch(out, /Posted by BoopPr/);
+});
+
+test("stripMarkdownForMd answers an unterminated footer without backtracking", { timeout: 30_000 }, () => {
+  // Revert tripwire: the old `\n*<sub>Posted by BoopPr[\s\S]*?</sub>\s*$`
+  // re-ran its leading `\n*` from every start position when the footer
+  // never closes, and measured 23 s on 128 KB of this shape
+  // (quadratic). The scan returns after one lastIndexOf.
+  const body = "\n".repeat(262_144) + "<sub>Posted by BoopPr";
   const start = process.hrtime.bigint();
   const out = stripMarkdownForMd(body);
   const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
-  assert.doesNotMatch(out, /Posted by BoopPr/);
+  assert.match(out, /Posted by BoopPr/);
   assert.ok(elapsedMs < 2_000, `strip took ${elapsedMs.toFixed(0)}ms`);
 });

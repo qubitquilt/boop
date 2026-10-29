@@ -210,13 +210,17 @@ describe("static_analysis", () => {
       assert.equal(finding.severity, "blocking");
     });
 
-    it("a marker-dense 1 MB tsc line does not stall the pass", async () => {
-      // The old tsc regex anchored a lazy `(.+?)` at every `(` it
-      // could not settle; a hostile line is this repo's own code
-      // compiled, so it can be arbitrarily long. 500k unterminated
-      // parens on one line must not stall the next line's real
-      // diagnostic.
+    it("a marker-dense 1 MB tsc line does not stall the pass", { timeout: 30_000 }, async () => {
+      // A hostile line is this repo's own code compiled, so it can be
+      // arbitrarily long. The leading `x` matters: the scanner skips a
+      // `(` at index 0 by construction, and the review round caught the
+      // first fixture sitting exactly there, exercising nothing. 500k
+      // unterminated parens on one line must not stall the next line's
+      // real diagnostic. The old regex measured linear at 1 MB on five
+      // shapes, so this pins bounded work and correctness rather than
+      // detecting a revert — see the PR reply.
       const tscOutput =
+        "x" +
         "(".repeat(500_000) +
         "\n" +
         "src/foo.ts(10,5): error TS2345: Argument of type 'string' is not assignable to type 'number'.";

@@ -9,6 +9,7 @@ import { parseAlsoFlaggedRow, parseFindingsRow } from "./table_row.ts";
 
 test("parseFindingsRow reads a canonical backticked row", () => {
   assert.deepEqual(parseFindingsRow("| F1 | 🟡 Follow-up | `src/x.ts:10` | nit on naming |"), {
+    id: "F1",
     idPrefix: "F",
     idNumber: "1",
     tierCell: "🟡 Follow-up",
@@ -41,6 +42,45 @@ test("parseFindingsRow rejoins raw pipes into the summary", () => {
   assert.equal(row?.summary, "a | b");
 });
 
+test("parseFindingsRow keeps an escaped pipe inside the path cell", () => {
+  // Drift from the old regex, pinned on purpose: the old `[^|`]*?`
+  // capture stopped at the raw pipe and shifted every later cell; the
+  // split treats `\|` as content, so the row parses as one row with
+  // the pipe inside the path.
+  const row = parseFindingsRow("| F1 | Follow-up | `apps/x/a\\|b.go:184` | nit |");
+  assert.equal(row?.path, "apps/x/a\\|b.go");
+  assert.equal(row?.line, "184");
+  assert.equal(row?.summary, "nit");
+});
+
+test("parseFindingsRow keeps an escaped pipe inside the tier cell", () => {
+  // The old grammar ended the tier cell at the raw pipe and read the
+  // rest as the location; the split keeps the cell whole.
+  const row = parseFindingsRow("| F1 | a\\|b | `p:1` | nit |");
+  assert.equal(row?.tierCell, "a\\|b");
+  assert.equal(row?.path, "p");
+  assert.equal(row?.line, "1");
+});
+
+test("parseFindingsRow keeps a backslash that leans on the closing border", () => {
+  // A `\` immediately before the row's closing pipe is a literal
+  // backslash, not an escape of the border.
+  const row = parseFindingsRow("| F1 | Follow-up | `p:1` | ends with \\ |");
+  assert.equal(row?.summary, "ends with \\");
+});
+
+test("parseFindingsRow refuses an empty tier cell", () => {
+  // `[^|]+?` required one character: adjacent pipes made the line a
+  // non-row.
+  assert.equal(parseFindingsRow("| F1 || `p:1` | nit |"), null);
+});
+
+test("parseFindingsRow accepts a whitespace-only tier cell as the old capture did", () => {
+  const row = parseFindingsRow("| F1 |   | `p:1` | nit |");
+  assert.equal(row?.tierCell, "");
+  assert.equal(row?.path, "p");
+});
+
 test("parseFindingsRow rejects headers, separators, and non-rows", () => {
   assert.equal(parseFindingsRow("| ID | Tier | File : Line | Summary |"), null);
   assert.equal(parseFindingsRow("|----|------|-------------|---------|"), null);
@@ -67,9 +107,13 @@ test("parseAlsoFlaggedRow keeps an escaped pipe in the title", () => {
   assert.equal(row?.title, "a \\| b");
 });
 
-test("parsing a 1 MB row stays linear", () => {
-  // Six cells, one of them a megabyte long: the old `(.+?)` capture
-  // rescanned from every pipe boundary it could not settle.
+test("parsing a 1 MB row stays linear", { timeout: 30_000 }, () => {
+  // Four cells, one of them a megabyte long. This is a guard against
+  // future super-linear edits to the parser, not a revert tripwire:
+  // the old regex measured 8 ms on this exact input (its `$`-anchored
+  // tails fail fast, so it never backtracked here). No input was found
+  // where the old regex is super-linear — see the PR reply for the
+  // five measured shapes.
   const row = `| F1 | Follow-up | \`src/x.ts:10\` | ${"a".repeat(1_000_000)} |`;
   const start = process.hrtime.bigint();
   const parsed = parseFindingsRow(row);

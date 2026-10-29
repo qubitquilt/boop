@@ -191,18 +191,25 @@ function indexOfAsciiCI(haystack: string, needle: string, from: number): number 
   const start = Math.max(0, from);
   const last = haystack.length - needle.length;
   for (let i = start; i <= last; i += 1) {
-    let ok = true;
-    for (let j = 0; j < needle.length; j += 1) {
-      const a = haystack.charCodeAt(i + j);
-      const b = needle.charCodeAt(j);
-      if (a !== b && (a | 32) !== (b | 32)) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return i;
+    if (startsWithAsciiCI(haystack, needle, i)) return i;
   }
   return -1;
+}
+
+/**
+ * startsWithAsciiCI is `indexOfAsciiCI(...) === at` in O(name) — a
+ * bounded check. The marker scanners test a name at a known position
+ * once per candidate; routing that through a full search would make
+ * every candidate cost a scan of the remaining output.
+ */
+function startsWithAsciiCI(s: string, name: string, at: number): boolean {
+  if (at < 0 || at + name.length > s.length) return false;
+  for (let j = 0; j < name.length; j += 1) {
+    const a = s.charCodeAt(at + j);
+    const b = name.charCodeAt(j);
+    if (a !== b && (a | 32) !== (b | 32)) return false;
+  }
+  return true;
 }
 
 /** First index at or after `from` that is not whitespace. */
@@ -239,7 +246,7 @@ function findNamedMarker(
   let at = s.indexOf("===", from);
   while (at >= 0) {
     const afterOpen = skipSpace(s, at + 3);
-    if (indexOfAsciiCI(s, name, afterOpen) === afterOpen) {
+    if (startsWithAsciiCI(s, name, afterOpen)) {
       const afterName = skipSpace(s, afterOpen + name.length);
       if (isTripleAt(s, afterName)) return { start: at, end: afterName + 3 };
     }
@@ -253,7 +260,7 @@ function findNamedMarker(
  * `===` directly before the name when there is one (`start` is -1
  * otherwise). The strict and missing-END matchers allow arbitrary
  * text between a section boundary and "INLINE COMMENTS", so their
- * inline marker is found this way.
+ * inline marker is found this way; they only read `end`.
  */
 function findLooseMarker(
   s: string,
@@ -276,32 +283,60 @@ function findLooseMarker(
 }
 
 /**
+ * findBoundedMarker locates a marker that is bracketed by `===` on
+ * both sides — `=== <name> ===` with the opening fence immediately
+ * before the name — walking past name occurrences that only have the
+ * closing fence. The no-opener matcher's summary ends at the opening
+ * fence, so a bare name occurrence in prose cannot serve: the old
+ * regex kept scanning for a well-formed marker and so does this.
+ */
+function findBoundedMarker(
+  s: string,
+  name: string,
+  from: number,
+): { start: number; end: number } | null {
+  let nameAt = indexOfAsciiCI(s, name, from);
+  while (nameAt >= 0) {
+    const afterName = skipSpace(s, nameAt + name.length);
+    if (isTripleAt(s, afterName)) {
+      const openAt = skipSpaceBack(s, nameAt);
+      if (isTripleAt(s, openAt - 3)) {
+        return { start: openAt - 3, end: afterName + 3 };
+      }
+    }
+    nameAt = indexOfAsciiCI(s, name, nameAt + 1);
+  }
+  return null;
+}
+
+/**
  * readTail reads the tail of a block whose inline section ends at the
  * `===` it returns: an optional `=== CONFIDENCE === <raw> ===`
  * followed by the required `=== END ===`. A `===` inside the inline
  * body that opens neither marker is body text, as the lazy captures
  * treated it.
+ *
+ * The first END marker after `from` is found once, up front. Every
+ * CONFIDENCE candidate before it reaches that same END — no marker
+ * text can hide a `===`, so no body can jump past it — which is what
+ * keeps this scan linear where the regex it replaced re-searched the
+ * whole remainder from every CONFIDENCE candidate.
  */
 function readTail(s: string, from: number): { inlineEnd: number; confidenceRaw: string } | null {
+  const endMarker = findNamedMarker(s, END_NAME, from);
+  if (!endMarker) return null;
   let at = s.indexOf("===", from);
-  while (at >= 0) {
+  while (at >= 0 && at < endMarker.start) {
     const afterOpen = skipSpace(s, at + 3);
-    if (indexOfAsciiCI(s, END_NAME, afterOpen) === afterOpen) {
-      const afterName = skipSpace(s, afterOpen + END_NAME.length);
-      if (isTripleAt(s, afterName)) return { inlineEnd: at, confidenceRaw: "" };
-    }
-    if (indexOfAsciiCI(s, CONFIDENCE_NAME, afterOpen) === afterOpen) {
+    if (startsWithAsciiCI(s, CONFIDENCE_NAME, afterOpen)) {
       const afterName = skipSpace(s, afterOpen + CONFIDENCE_NAME.length);
       if (isTripleAt(s, afterName)) {
-        const end = findNamedMarker(s, END_NAME, afterName + 3);
-        if (end) {
-          return { inlineEnd: at, confidenceRaw: s.slice(afterName + 3, end.start) };
-        }
+        return { inlineEnd: at, confidenceRaw: s.slice(afterName + 3, endMarker.start) };
       }
     }
     at = s.indexOf("===", at + 1);
   }
-  return null;
+  return { inlineEnd: endMarker.start, confidenceRaw: "" };
 }
 
 /**
@@ -347,8 +382,8 @@ function matchNoOpenerBlock(output: string): {
   inlineBlock: string;
   confidenceRaw: string;
 } | null {
-  const inline = findLooseMarker(output, INLINE_NAME, 0);
-  if (!inline || inline.start < 0) return null;
+  const inline = findBoundedMarker(output, INLINE_NAME, 0);
+  if (!inline) return null;
   const tail = readTail(output, inline.end);
   if (!tail) return null;
   const inlineBlock = output.slice(inline.end, tail.inlineEnd);

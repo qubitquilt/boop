@@ -94,7 +94,58 @@ test("parseReviewOutput refuses output with no structured block", () => {
   assert.equal(r.parseError, "no structured block");
 });
 
-test("parseReviewOutput parses 1 MB of marker-degenerate input without backtracking", () => {
+// --- legacy inline lines -------------------------------------------------
+//
+// The rewrite also replaced the two legacy inline-line regexes with a
+// hand scan. These pin the refusal boundaries: a drift there silently
+// drops posted inline comments.
+
+function inlineCommentsOf(output: string) {
+  return parseReviewOutput(
+    [
+      "=== SUMMARY ===",
+      BODY,
+      "=== INLINE COMMENTS ===",
+      output,
+      "=== CONFIDENCE ===",
+      "high",
+      "=== END ===",
+    ].join("\n"),
+  ).inlineComments;
+}
+
+test("legacy inline: reads the id form and the bare form", () => {
+  assert.deepEqual(inlineCommentsOf("B1: src/a.ts:3: first\nsrc/b.ts:7: second"), [
+    { path: "src/a.ts", line: 3, body: "first", narratorId: "B1" },
+    { path: "src/b.ts", line: 7, body: "second" },
+  ]);
+});
+
+test("legacy inline: drops a non-numeric line anchor", () => {
+  assert.deepEqual(inlineCommentsOf("src/a.ts:x: not a number"), []);
+});
+
+test("legacy inline: drops a zero line anchor", () => {
+  assert.deepEqual(inlineCommentsOf("src/a.ts:0: zero is the unanchorable sentinel"), []);
+});
+
+test("legacy inline: drops a line with no :digits: boundary", () => {
+  assert.deepEqual(inlineCommentsOf("src/a.ts: just prose"), []);
+});
+
+test("legacy inline: drops a line with no space after the anchor", () => {
+  // The grammar requires `:digits:` then whitespace before the body.
+  assert.deepEqual(inlineCommentsOf("src/a.ts:12:no space"), []);
+});
+
+test("legacy inline: a path may contain a colon before the anchor", () => {
+  // The first `:digits:` boundary after a whitespace-free path wins.
+  assert.deepEqual(inlineCommentsOf("weird:path.ts:12: body"), [
+    { path: "weird:path.ts", line: 12, body: "body" },
+  ]);
+});
+
+test("parseReviewOutput parses 1 MB of marker-degenerate input without backtracking", { timeout: 30_000 }, () => {
   // The old strict matcher retried its summary cut at every `===` and
   // rescanned for INLINE COMMENTS each time: quadratic, so this input
   // hung the run until the Job deadline. Linear scans finish in
@@ -108,7 +159,49 @@ test("parseReviewOutput parses 1 MB of marker-degenerate input without backtrack
   assert.ok(elapsedMs < 2_000, `parse took ${elapsedMs.toFixed(0)}ms`);
 });
 
-test("parseReviewOutput parses 1 MB of stray triple-equals inside a partial block", () => {
+test("parseReviewOutput parses CONFIDENCE-dense output with no END marker in linear time", { timeout: 30_000 }, () => {
+  // Revert tripwire for readTail: the old tail scan re-searched for
+  // END from every CONFIDENCE candidate, and with no END anywhere the
+  // search ran to the end of the output each time — a measured 2.4 s
+  // at 400 markers, growing ~5x per doubling. The scan finds the first
+  // END once (here: never) and checks the candidates in one pass.
+  // The missing-END recovery lands the block, as it always did.
+  const dense =
+    "=== SUMMARY ===\n" +
+    BODY +
+    "=== INLINE COMMENTS ===\n" +
+    "src/x.ts:10: heads up\n" +
+    "=== CONFIDENCE ===\n".repeat(50_000);
+  const start = process.hrtime.bigint();
+  const r = parseReviewOutput(dense);
+  const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.equal(r.parseError, null);
+  assert.equal(r.confidence, "medium");
+  assert.deepEqual(r.inlineComments, [{ path: "src/x.ts", line: 10, body: "heads up" }]);
+  assert.ok(elapsedMs < 2_000, `parse took ${elapsedMs.toFixed(0)}ms`);
+});
+
+test("parseReviewOutput recovers a no-opener review after a bare INLINE COMMENTS mention in prose", () => {
+  // A prose sentence can name "INLINE COMMENTS" without a fence. The
+  // old regex kept scanning for a well-formed marker; the recovery
+  // must do the same instead of giving up at the bare mention.
+  const out = [
+    "The model wrote INLINE COMMENTS in prose here.",
+    BODY,
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: heads up",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.match(r.summary, /INLINE COMMENTS in prose/);
+  assert.deepEqual(r.inlineComments, [{ path: "src/x.ts", line: 10, body: "heads up" }]);
+});
+
+test("parseReviewOutput parses 1 MB of stray triple-equals inside a partial block", { timeout: 30_000 }, () => {
   // A real SUMMARY opener, a huge marker-dense body with no INLINE
   // COMMENTS: the old matcher rescanned the remainder from every
   // candidate cut.

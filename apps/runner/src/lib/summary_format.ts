@@ -334,7 +334,7 @@ function rewriteFindingsSection(
     const cells = parseFindingsRow(line);
     if (!cells) continue;
     rowsSeen++;
-    const id = `${cells.idPrefix}${cells.idNumber}`;
+    const id = cells.id;
     const tier = tierFromCell(cells.tierCell);
     const pathLine = `${cells.path}${cells.line ? `:${cells.line}` : ""}`.trim();
     const summaryCell = cells.summary.trim();
