@@ -57,8 +57,11 @@ export SUDO_LOG="${work}/sudo.log"
 out="$(PATH="${missing}" /bin/bash "$SCRIPT" 2>&1)" || fail "the install path should pass with a fake sudo: ${out}"
 echo "${out}" | grep -q "Installing missing prerequisites: dirmngr" \
   || fail "dirmngr was not named as missing: ${out}"
-[ "$(sed -n '1p' "${SUDO_LOG}")" = "apt-get update" ] \
+mapfile -t sudo_calls < "${SUDO_LOG}"
+[ "${#sudo_calls[@]}" -eq 2 ] \
+  || fail "expected exactly two sudo calls: $(cat "${SUDO_LOG}")"
+[ "${sudo_calls[0]}" = "apt-get update" ] \
   || fail "the package lists were not updated first: $(cat "${SUDO_LOG}")"
-[ "$(sed -n '2p' "${SUDO_LOG}")" = "apt-get install -y --no-install-recommends dirmngr" ] \
+[ "${sudo_calls[1]}" = "apt-get install -y --no-install-recommends dirmngr" ] \
   || fail "dirmngr was not installed after the update: $(cat "${SUDO_LOG}")"
 echo "ok: a missing tool updates the package lists, then installs it through sudo"
