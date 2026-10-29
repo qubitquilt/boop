@@ -1,0 +1,420 @@
+// `bun run bench` — the local ReviewBench loop (BOOP-384).
+//
+// Runs the real review pipeline over the ReviewBench corpus the way
+// the benchmark's own `scripts/try-agent.sh` does — one checkout per
+// pull request, one findings file per PR, the harness's acceptance
+// rules checked on every file — without the container. The container
+// path (the bench image, `scripts/build-bench-image.sh`) runs the
+// same adapter (`src/bench-adapter.ts`) inside linux/amd64; this loop
+// runs it in-process against locally cached clones, so a findings/
+// directory from either path is judged the same way.
+//
+//   bun run bench                          # the 25-PR test set
+//   bun run bench --set full               # all 219
+//   bun run bench --pr 3                   # one entry of the set
+//   bun run bench --out ~/runs/a --model vendor/model
+//
+// What it does per pull request:
+//   1. Reads the corpus entry (repo, pr_number, base, head, nwo,
+//      title, body) from the ReviewBench checkout.
+//   2. Fetches base + head into a shared per-repo store from the
+//      review-bench mirror (the source of truth the judge also
+//      uses), falling back to the upstream repository when the
+//      mirror lacks the head — try-agent's exact order.
+//   3. Materializes the head as a worktree of that store.
+//   4. Runs src/bench-adapter.ts in-process: the full pipeline, with
+//      GitHub side effects landing on a no-op client and the
+//      narrator's inline comments serialized to <out>/<pr key>.json.
+//   5. Re-validates the file against the contract (the validator the
+//      adapter self-checks with) AND against the corpus entry's own
+//      identity — the judge rejects a file whose pr block disagrees
+//      with corpus/manifest.json.
+//
+// Findings land in --out (default $BOOP_HOME/bench/findings/<run
+// stamp>) — a FRESH directory per run, because a reused directory
+// can hold stale findings from an earlier set or configuration and
+// the judge scores whatever it finds there (OFFLINE_EVAL, "Limits of
+// offline results").
+//
+// Judging happens in a ReviewBench checkout, not here:
+//   npm run judge -- --candidate <findings dir> --provider <p> ...
+// See benchmark/README.md for the runbook.
+//
+// Required env: OPENROUTER_API_KEY. Needs git on PATH.
+
+import fs from "node:fs/promises";
+import path from "node:path";
+import { execFile as execFileCb } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+import { runBenchAdapter } from "../src/bench-adapter.ts";
+import { findingsKey, validateBenchFindingsFile } from "../src/bench-findings.ts";
+import {
+  addWorktree,
+  ensureSharedRepo,
+  gitEnvNoLfs,
+  hasSha,
+} from "./repo-cache.ts";
+import { boopHome } from "./paths.ts";
+
+const execFile = promisify(execFileCb);
+
+// --- pure helpers (unit-tested) -----------------------------------------------
+
+export const CORPUS_FILES = {
+  test: "corpus/test/test.json",
+  full: "corpus/manifest.json",
+} as const;
+
+export type CorpusEntry = {
+  repo: string;
+  pr_number: number;
+  base: string;
+  head: string;
+  title?: string;
+  body?: string;
+  nwo: string;
+};
+
+export type BenchArgs = {
+  set: keyof typeof CORPUS_FILES;
+  prIndices: number[];
+  out: string | null;
+  model: string | null;
+  force: boolean;
+  help: boolean;
+};
+
+export function parseBenchArgs(argv: string[]): BenchArgs {
+  const args: BenchArgs = { set: "test", prIndices: [], out: null, model: null, force: false, help: false };
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--help" || a === "-h") {
+      args.help = true;
+    } else if (a === "--force") {
+      args.force = true;
+    } else if (a === "--out") {
+      args.out = argv[++i] || null;
+    } else if (a === "--model") {
+      args.model = argv[++i] || null;
+    } else if (a === "--set") {
+      const v = argv[++i];
+      if (v !== "test" && v !== "full") {
+        throw new Error(`unknown --set '${v}'; expected 'test' or 'full'`);
+      }
+      args.set = v;
+    } else if (a === "--pr") {
+      const raw = argv[++i];
+      const v = Number(raw);
+      if (raw === undefined || !Number.isInteger(v) || v < 0) {
+        throw new Error(`--pr expects a corpus index (got '${raw ?? ""}')`);
+      }
+      args.prIndices.push(v);
+    } else if (a && a.startsWith("-")) {
+      throw new Error(`unknown flag: ${a}`);
+    }
+  }
+  return args;
+}
+
+export function selectEntries(entries: CorpusEntry[], prIndices: number[]): CorpusEntry[] {
+  if (prIndices.length === 0) return entries;
+  const missing = prIndices.filter((i) => !entries[i]);
+  if (missing.length > 0) {
+    throw new Error(
+      `--pr ${missing.join(", ")} out of range: the set holds ${entries.length} pull request(s) (0-based)`,
+    );
+  }
+  return prIndices.map((i) => entries[i] as CorpusEntry);
+}
+
+/** The review-bench mirror's repo URL for one corpus entry. */
+export function mirrorRemote(org: string, nwo: string): string {
+  return `https://github.com/${org}/${nwo.replace(/\//g, "_")}.git`;
+}
+
+export function upstreamRemote(nwo: string): string {
+  return `https://github.com/${nwo}.git`;
+}
+
+export type BenchLoopPaths = {
+  corpusDir: string;
+  reposDir: string;
+  workDir: string;
+  skillsMount: string;
+  outDir: string;
+};
+
+/** The loop's directory layout under $BOOP_HOME (or an explicit --out). */
+export function benchLoopPaths(
+  env: NodeJS.ProcessEnv,
+  out: string | null,
+  runStamp: string,
+  home: string = boopHome(env),
+): BenchLoopPaths {
+  const bench = path.join(home, "bench");
+  return {
+    corpusDir: path.join(bench, "corpus"),
+    reposDir: path.join(bench, "repos"),
+    workDir: path.join(bench, "work"),
+    skillsMount: path.join(bench, "skills-mnt"),
+    outDir: out
+      ? out.startsWith("~/")
+        ? path.join(home, out.slice(2))
+        : out
+      : path.join(bench, "findings", runStamp),
+  };
+}
+
+/**
+ * buildBenchEnvForEntry synthesizes the adapter's RB_* env for one
+ * corpus entry — the same env the container path receives from the
+ * harness, with RB_REPO pointed at the local worktree and
+ * BOOP_CONFIG_SRC at the run's staged skill mount.
+ */
+export function buildBenchEnvForEntry(args: {
+  entry: CorpusEntry;
+  worktreeDir: string;
+  prJsonPath: string;
+  outPath: string;
+  skillsMount: string;
+  model: string | null;
+  baseEnv: NodeJS.ProcessEnv;
+}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...args.baseEnv };
+  env.RB_NWO = args.entry.nwo;
+  env.RB_PR_NUMBER = String(args.entry.pr_number);
+  env.RB_BASE = args.entry.base;
+  env.RB_HEAD = args.entry.head;
+  env.RB_AGENT = "boop";
+  env.RB_OUT = args.outPath;
+  env.RB_REPO = args.worktreeDir;
+  env.RB_PR_JSON = args.prJsonPath;
+  env.BOOP_CONFIG_SRC = args.skillsMount;
+  if (args.model) env.RB_CONFIG_MODEL = args.model;
+  return env;
+}
+
+// --- git orchestration ---------------------------------------------------------
+
+const MIRROR_ORG = process.env.MIRROR_ORG || "review-bench";
+const CORPUS_CLONE_URL = "https://github.com/review-bench/ReviewBench.git";
+// The skill catalog, staged once per run and read by every review.
+const SKILL_SOURCE = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../k8s/base/runner-config/skills",
+);
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await execFile("git", args, { cwd, maxBuffer: 1 << 22, env: gitEnvNoLfs() });
+  return stdout;
+}
+
+/**
+ * ensureCorpus returns the ReviewBench checkout, cloning it on first
+ * use. The corpus commit is logged per run — the judge scores
+ * against a golden set that moves with this checkout.
+ */
+async function ensureCorpus(corpusDir: string): Promise<string> {
+  try {
+    await fs.access(path.join(corpusDir, "corpus", "manifest.json"));
+  } catch {
+    console.log(`[bench] cloning the ReviewBench corpus into ${corpusDir}`);
+    await fs.mkdir(path.dirname(corpusDir), { recursive: true });
+    await git(process.cwd(), ["clone", "--depth=1", CORPUS_CLONE_URL, corpusDir]);
+  }
+  return (await git(corpusDir, ["rev-parse", "HEAD"])).trim();
+}
+
+/**
+ * ensureCommits fetches base + head into the store, mirror first,
+ * upstream second — try-agent's order and fallback (the mirror is
+ * the source of truth; upstream repos can be deleted or
+ * force-pushed). Unlike the review cache's fetches these carry no
+ * depth: the merge base between base and head must be reachable for
+ * the pipeline's diff to be the PR's diff.
+ */
+async function ensureCommits(storeDir: string, entry: CorpusEntry): Promise<void> {
+  const mirror = mirrorRemote(MIRROR_ORG, entry.nwo);
+  const upstream = upstreamRemote(entry.nwo);
+  if (!(await hasSha(storeDir, entry.base))) {
+    await git(storeDir, ["fetch", "--filter=blob:none", mirror, entry.base]);
+  }
+  if (!(await hasSha(storeDir, entry.head))) {
+    await git(storeDir, ["fetch", "--filter=blob:none", mirror, entry.head]).catch(() => {});
+  }
+  if (await hasSha(storeDir, entry.head)) return;
+  // Fork PR or a mirror gap: the head may exist only upstream,
+  // reachable through the PR ref. Same two attempts try-agent makes.
+  console.log(`[bench] mirror lacks ${entry.head.slice(0, 12)}; trying upstream`);
+  await git(storeDir, ["fetch", "--filter=blob:none", upstream, entry.base, `pull/${entry.pr_number}/head`]).catch(() => {});
+  if (!(await hasSha(storeDir, entry.head))) {
+    await git(storeDir, ["fetch", "--filter=blob:none", upstream, entry.base, entry.head]).catch(() => {});
+  }
+  if (!(await hasSha(storeDir, entry.head)) || !(await hasSha(storeDir, entry.base))) {
+    throw new Error(
+      `could not fetch base ${entry.base.slice(0, 12)} / head ${entry.head.slice(0, 12)} for ${entry.nwo}#${entry.pr_number}`,
+    );
+  }
+}
+
+// --- main ------------------------------------------------------------------------
+
+const HELP = `Usage: bun run bench [options]
+
+Options:
+  --set <test|full>  which corpus set to run (default: test — the 25-PR set;
+                     full is the 219-PR manifest)
+  --pr <index>       run one 0-based entry of the set (repeatable)
+  --out <dir>        findings directory (default:
+                     $BOOP_HOME/bench/findings/<run stamp> — fresh per run)
+  --model <id>       OpenRouter model for this run (becomes RB_CONFIG_MODEL)
+  --force            re-run PRs whose findings file already exists
+  --help, -h         show this help
+
+Prerequisites:
+  OPENROUTER_API_KEY in the environment; git on PATH; the review-bench
+  mirror reachable (it is public).
+
+Afterwards:
+  Judge the findings in a ReviewBench checkout — see benchmark/README.md.
+`;
+
+async function main() {
+  let args: BenchArgs;
+  try {
+    args = parseBenchArgs(process.argv);
+  } catch (err) {
+    console.error(`[bench] ${err instanceof Error ? err.message : err}`);
+    process.exit(2);
+  }
+  if (args.help) {
+    process.stdout.write(HELP);
+    process.exit(0);
+  }
+  if (!process.env.OPENROUTER_API_KEY) {
+    console.error("[bench] OPENROUTER_API_KEY is not set.");
+    process.exit(2);
+  }
+
+  const now = new Date();
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  const runStamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const paths = benchLoopPaths(process.env, args.out, runStamp);
+  const corpusHead = await ensureCorpus(paths.corpusDir);
+  const corpusFile = path.join(paths.corpusDir, CORPUS_FILES[args.set]);
+  const entries = selectEntries(
+    JSON.parse(await fs.readFile(corpusFile, "utf8")) as CorpusEntry[],
+    args.prIndices,
+  );
+
+  console.log(`[bench] corpus:   ${corpusFile} @ ${corpusHead.slice(0, 12)}`);
+  console.log(`[bench] set:      ${args.set} (${entries.length} pull request(s))`);
+  console.log(`[bench] model:    ${args.model || process.env.OPENROUTER_MODEL || "(runner default)"}`);
+  console.log(`[bench] findings: ${paths.outDir}`);
+  console.log("");
+
+  // One staged skill mount for the whole run; the adapter points
+  // BOOP_CONFIG_SRC at it. A re-run refreshes it in place.
+  const skillDst = path.join(paths.skillsMount, "skills");
+  await fs.mkdir(skillDst, { recursive: true });
+  await fs.cp(SKILL_SOURCE, skillDst, { recursive: true });
+
+  await fs.mkdir(paths.reposDir, { recursive: true });
+  await fs.mkdir(paths.workDir, { recursive: true });
+  await fs.mkdir(paths.outDir, { recursive: true });
+
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  const startedAll = Date.now();
+
+  for (const [index, entry] of entries.entries()) {
+    const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
+    const outPath = path.join(paths.outDir, `${key}.json`);
+    console.log(`== [${index}] ${entry.nwo}#${entry.pr_number} (${key})`);
+    try {
+      const exists = await fs
+        .access(outPath)
+        .then(() => true, () => false);
+      if (!args.force && exists) {
+        console.log("   skip: findings file already exists (--force re-runs)");
+        skipped += 1;
+        continue;
+      }
+      const slug = entry.nwo.replace(/\//g, "_");
+      const storeDir = path.join(paths.reposDir, slug);
+      await ensureSharedRepo(mirrorRemote(MIRROR_ORG, entry.nwo), storeDir);
+      await ensureCommits(storeDir, entry);
+      const worktreeDir = path.join(paths.workDir, key, "repo");
+      await addWorktree(storeDir, entry.head, worktreeDir);
+      const headOut = (await git(worktreeDir, ["rev-parse", "HEAD"])).trim();
+      if (headOut !== entry.head) {
+        throw new Error(`worktree HEAD ${headOut.slice(0, 12)} is not the entry head ${entry.head.slice(0, 12)}`);
+      }
+      // The PR metadata, the same shape the container path mounts.
+      const prJsonPath = path.join(paths.workDir, key, "pr.json");
+      await fs.writeFile(
+        prJsonPath,
+        JSON.stringify({
+          repo: entry.repo,
+          pr_number: entry.pr_number,
+          base: entry.base,
+          head: entry.head,
+          nwo: entry.nwo,
+          title: entry.title ?? "",
+          body: entry.body ?? "",
+        }),
+      );
+
+      await runBenchAdapter(
+        buildBenchEnvForEntry({
+          entry,
+          worktreeDir,
+          prJsonPath,
+          outPath,
+          skillsMount: paths.skillsMount,
+          model: args.model,
+          baseEnv: process.env,
+        }),
+      );
+
+      // Acceptance: the file the adapter just wrote must satisfy the
+      // contract AND name the corpus entry's own PR and commits —
+      // the judge rejects a file whose identity disagrees with
+      // corpus/manifest.json.
+      const written = JSON.parse(await fs.readFile(outPath, "utf8")) as { pr?: { head?: string; pr_number?: number; base?: string }; findings?: unknown[] };
+      const violations = validateBenchFindingsFile(written);
+      const identityOk =
+        written?.pr?.head === entry.head &&
+        Number(written?.pr?.pr_number) === entry.pr_number &&
+        written?.pr?.base === entry.base;
+      if (violations.length > 0 || !identityOk) {
+        throw new Error(
+          `findings file failed the contract check${violations.length > 0 ? `: ${violations.join("; ")}` : ": identity does not match the corpus entry"}`,
+        );
+      }
+      passed += 1;
+      console.log(`   ok: ${written.findings?.length ?? 0} finding(s)`);
+    } catch (err) {
+      failed += 1;
+      console.error(`   FAIL: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  console.log("");
+  console.log(
+    `[bench] passed ${passed}, failed ${failed}${skipped > 0 ? `, skipped ${skipped}` : ""}; findings in ${paths.outDir}` +
+      ` (${((Date.now() - startedAll) / 1000).toFixed(0)}s)`,
+  );
+  if (failed > 0) {
+    // try-agent's contract: the loop exits non-zero when any pull
+    // request failed, because the judge scores only what landed.
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await main();
+}

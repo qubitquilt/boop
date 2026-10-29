@@ -2849,6 +2849,85 @@ on the `X-BOOP-Runner-Token` header. Best-effort: a failed upload
 never blocks the review; a per-run circuit breaker opens after
 three consecutive presign failures and skips the rest.
 
+## ReviewBench bench mode (BOOP-384)
+
+The ReviewBench agent contract
+(review-bench/ReviewBench `AGENT_CONTRACT.md`) runs a reviewer
+container once per pull request on `linux/amd64` and reads a single
+findings file. The findings shape it wants — a file, a line range, a
+message — is what the narrator already produces, so bench mode
+changes no pipeline behavior: `src/bench-adapter.ts` is a sink that
+runs the same review and serializes the narrator's inline comments
+into the findings file instead of posting them to GitHub. The
+runbook is [benchmark/README.md](../benchmark/README.md).
+
+**Inputs.** The contract's env maps onto the runner's own, the same
+mapping the local review uses: `RB_NWO`/`RB_PR_NUMBER`/`RB_BASE`/
+`RB_HEAD` become the `PR_*` coordinates (the base arrives as a
+40-char SHA, which `reviewRange` accepts), `RB_PR_JSON` supplies
+`PR_TITLE`/`PR_BODY` and the `pr` block's repo URL, `RB_REPO` (default
+`/work/repo`) is the checkout, and `RB_CONFIG_MODEL` picks the model.
+`GITHUB_APP_*` are stripped so the handshake's local-mode branch
+fires; the OpenRouter key goes through the usual file path
+(`BOOP_OPENROUTER_API_KEY_PATH`), staged 0400 by the adapter from
+`RB_CONFIG_OPENROUTER_API_KEY` or `OPENROUTER_API_KEY` — never env,
+never logged (a custom path: `BOOP_BENCH_KEY_PATH`).
+
+**GitHub is absent in the container.** The adapter injects a no-op
+Octokit whose `pulls.get` and `pulls.listFiles` throw: those two
+consumers treat a throw as "the check is skipped, never failed"
+(the scope cross-check in `lib/diff_scope.ts` and
+`fetchCurrentPRHead`), which is the truthful answer for a container
+with no GitHub API. An empty-list answer from `listFiles` would
+instead read as a trusted list and refuse the run at the scope gate.
+Every post lands nowhere.
+
+**Wall-clock bound.** The contract allows 30 minutes per pull
+request by default. The adapter bounds the run two ways: a soft
+bound sets the runner's per-call timeout knobs
+(`BOOP_RUNNER_CALL_TIMEOUT_MS`, `BOOP_EXPERT_TIMEOUT_MS`,
+`BOOP_WALKTHROUGH_TIMEOUT_MS`) to a quarter of the budget when the
+caller did not set them, so one hung model call cannot eat the
+container's budget while the pipeline's fail-forward paths keep
+findings from the calls that finished; and a hard timer exits
+non-zero just before the budget ends — the contract reads that as a
+failed pull request, the same outcome the harness's own kill would
+produce, but with the bound named in the log. The budget is
+`BOOP_BENCH_WALL_CLOCK_MS`, default 25 minutes (the margin under the
+contract's 30 for checkout, clone setup and the findings write).
+
+**Output.** `src/bench-findings.ts` serializes the narrator's inline
+comments: `path` → `file` (repository-relative, forward slashes, no
+leading `./`), `line` → `start_line`, the snippet window's `endLine`
+→ `end_line` (same value when it is not wider), `body` → `message`,
+and `RB_AGENT` → `agent` and every row's `producer`. The `pr` block
+is `pr.json`'s, cross-checked against `RB_HEAD`/`RB_PR_NUMBER`/
+`RB_BASE` — a mismatch fails the pull request, as the contract
+requires. Inlines the anchor resolver folded to the line-0 sentinel
+(BOOP-438) are not serialized — the contract needs a line at
+`pr.head` and the runner never guesses one; the run log counts them.
+The adapter validates its own output against
+`docs/JUDGING_INPUT.md`'s rules (a superset of the container path's
+`try-agent.sh` check, which never inspects `pr.repo` or `pr.base`)
+and refuses to write a file that breaks them. Files are named the
+way the benchmark names them: `<nwo>_<pr>-<head8>.json`.
+
+**Exit codes** follow the contract: exit 0 with a valid file,
+`"findings": []` accepted, non-zero exit or a missing/malformed file
+or a wrong head/PR number fails the pull request.
+
+**The bench image** is the Dockerfile's `bench` target: the
+production runtime stage plus the skill catalog baked in (the
+container has no ConfigMap mount, so `scripts/build-bench-image.sh`
+stages the catalog into the build context) and
+`node dist/bench-adapter.js` as the entry point. Its platform is
+`linux/amd64`; the four amd64 toolchain pins are ARG defaults in the
+Dockerfile. The production image stays arm64-only, and the amd64
+image itself is not buildable yet — no build host (BOOP-410).
+`scripts/bench-local.ts` (`bun run bench`) runs the same adapter
+in-process against locally cached clones of the corpus, so both
+paths write findings a single judge reads.
+
 ## Build
 
 ```
@@ -2856,13 +2935,15 @@ make docker-build IMAGE=ghcr.io/qubitquilt/boop-runner:dev
 make docker-push
 ```
 
-The build is effectively arm64-only. The rtk stage still carries
-per-arch tarball pins, but the BOOP-9 toolchains stage pins only
-arm64 SHAs (`Dockerfile:54-58`) and every toolchain `case` statement
-fails loudly (`exit 1`) on amd64, so the workflow pins
-`platforms: linux/arm64`. To add amd64, fill in the per-arch toolchain
-pins and the bom.json entries, then set
-`platforms: linux/amd64,linux/arm64`.
+The build is effectively arm64-only. The rtk, node and codegraph
+stages carry per-arch pins, and since BOOP-384 the toolchains stage
+does too — but the workflow still pins `platforms: linux/arm64`
+(the cluster is arm64), so the arm64 image is the one that ships.
+The `bench` target (above) is the one amd64 consumer; building it is
+`scripts/build-bench-image.sh`, and the build host it waits for is
+BOOP-410. To publish an amd64 production image, set
+`platforms: linux/amd64,linux/arm64` — the pins are already in
+place.
 
 The build stage runs `bun install --frozen-lockfile` (the
 `bun.lock` file is the pin contract), then
@@ -2952,3 +3033,5 @@ onboarding path and `artifacts` when artifact uploads run).
   `=== SUMMARY ===` / `=== INLINE COMMENTS ===` / `=== END ===` block
   the runner parses.
 - [architecture.md](./architecture.md) — system-level flow.
+- [../benchmark/README.md](../benchmark/README.md) — the ReviewBench
+  runbook: the local bench loop, the bench image, and judging.
