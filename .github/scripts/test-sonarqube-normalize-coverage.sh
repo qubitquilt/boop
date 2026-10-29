@@ -22,7 +22,11 @@ assert_line() {
 }
 refute_line() {
   # refute_line <file> <regex> <what>
-  grep -qE -- "$2" "$1" && fail "$3: unexpected line found in $1: $2" || true
+  # A real if, not `grep && fail || true` — shellcheck 0.9.0 (the
+  # version script-check installs) flags that idiom as SC2015.
+  if grep -qE -- "$2" "$1"; then
+    fail "$3: unexpected line found in $1: $2"
+  fi
 }
 
 # --- go-prefix ---------------------------------------------------------
