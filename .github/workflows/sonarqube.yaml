@@ -28,6 +28,7 @@ on:
       - 'tools/**'
       - 'sonar-project.properties'
       - '.github/workflows/sonarqube.yaml'
+      - '.github/scripts/sonarqube-config.sh'
       - '.github/scripts/sonarqube-prereqs.sh'
   # Manual dispatch becomes available once this workflow is on the
   # default branch; it is what lets an operator re-run the scan after
@@ -43,14 +44,24 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build and analyze
+  sonarqube:
+    name: SonarQube analysis
     runs-on: boop-runner-set
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # Shallow clones should be disabled for a better relevancy of analysis
+
+      # Fail before the scan with a named error rather than letting the
+      # scanner report a bad endpoint. This runs before the prereqs
+      # install, and the check itself lives in .github/scripts/ so
+      # script-check can pin both outcomes. SONAR_HOST_URL is a secret;
+      # the script reads it only to test emptiness.
+      - name: Validate Sonar configuration
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: bash .github/scripts/sonarqube-config.sh
 
       # v8.1.0 bundles its own JRE and selects linux-x64 or
       # linux-aarch64 from `process.arch`, so no setup-java step and no
@@ -59,18 +70,6 @@ jobs:
       # scanner download's OpenPGP signature by default).
       - name: Ensure Sonar scanner prerequisites
         run: bash .github/scripts/sonarqube-prereqs.sh
-
-      # Fail before the scan with a named error rather than letting the
-      # scanner report a bad endpoint. SONAR_HOST_URL is a secret, so
-      # this is the only check the workflow can make about the target.
-      - name: Validate Sonar configuration
-        env:
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-        run: |
-          if [ -z "${SONAR_HOST_URL}" ]; then
-            echo "::error::SONAR_HOST_URL is empty. Set the repository secret to the SonarQube server URL (use https://sonarcloud.io for SonarCloud)."
-            exit 1
-          fi
 
       - uses: SonarSource/sonarqube-scan-action@7006c4492b2e0ee0f816d36501671557c97f5995 # v8.1.0
         env:
