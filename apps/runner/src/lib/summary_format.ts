@@ -30,6 +30,7 @@ import {
   type ReviewVerdict,
 } from "./badges.ts";
 import { ALSO_FLAGGED_HEADING } from "./summary_reconcile.ts";
+import { parseAlsoFlaggedRow, parseFindingsRow } from "./table_row.ts";
 import type { Finding } from "../types.ts";
 
 export type { ReviewVerdict };
@@ -78,9 +79,6 @@ export function stripEmojiFromProse(text: string): string {
 // guarantees the shape for rows it kept.
 const ROW_HEADER_RE =
   /^\|\s*(?:ID|Id|id)\s*\|\s*(?:Tier|tier)\s*\|\s*(?:File|file)\s*[:：]\s*(?:Line|line)\s*\|\s*(?:Summary|summary|Issue|issue)\s*\|/;
-
-const ROW_RE =
-  /^\|\s*([A-Za-z]+)(\d+)\s*\|\s*([^|]+?)\s*\|\s*`?([^|`]*?)(?::(\d+))?`?\s*\|\s*(.+?)\s*\|\s*$/;
 
 // The presented table has two columns: the joined id+tier badge,
 // and the finding (with the location as its sub line).
@@ -333,13 +331,13 @@ function rewriteFindingsSection(
   for (const line of section.lines) {
     if (ROW_HEADER_RE.test(line)) continue;
     if (/^\|[\s-:|]+\|\s*$/.test(line)) continue;
-    const m = ROW_RE.exec(line);
-    if (!m) continue;
+    const cells = parseFindingsRow(line);
+    if (!cells) continue;
     rowsSeen++;
-    const id = `${m[1]}${m[2]}`;
-    const tier = tierFromCell(m[3] || "");
-    const pathLine = `${m[4] || ""}${m[5] ? `:${m[5]}` : ""}`.trim();
-    const summaryCell = (m[6] || "").trim();
+    const id = `${cells.idPrefix}${cells.idNumber}`;
+    const tier = tierFromCell(cells.tierCell);
+    const pathLine = `${cells.path}${cells.line ? `:${cells.line}` : ""}`.trim();
+    const summaryCell = cells.summary.trim();
     if (!summaryCell || summaryCell === "—") continue;
     const fallback = canonical.get(id.toUpperCase());
     const loc = pathLine || (fallback ? `${fallback.path}:${fallback.line}` : "");
@@ -482,9 +480,6 @@ const ALSO_FLAGGED_HEADING_RE = new RegExp(
 // runner wrote it; postReview strips emoji anyway). The location cell
 // is the backticked path:line, or the `no anchor` token when the
 // finding has none.
-const ALSO_FLAGGED_ROW_RE =
-  /^\|\s*([^|]+?)\s*\|\s*(Blocking|Follow-up|Optional|Info)\s*\|\s*`?([^`|]*?)`?\s*\|\s*(.+?)\s*\|\s*$/;
-
 // rewriteAlsoFlaggedSection renders the overflow rows in the same
 // presented shape as the Findings and unanchored tables (two columns:
 // joined badge, finding with the location sub line). The identity cell
@@ -522,21 +517,21 @@ function rewriteAlsoFlaggedSection(body: string): string {
   for (const line of section.lines.slice(firstTableAt, lastTableAt + 1)) {
     if (/^\|\s*ID\s*\|/i.test(line)) continue;
     if (/^\|[\s-:|]+\|\s*$/.test(line)) continue;
-    const m = ALSO_FLAGGED_ROW_RE.exec(line);
+    const cells = parseAlsoFlaggedRow(line);
     // The runner owns every row and the section exists to make
     // invisible findings visible: a row the grammar cannot read means
     // a builder/grammar drift, and skipping it would silently drop a
     // finding from the presented table. Bail the whole rewrite and
     // ship the raw section instead.
-    if (!m) return body;
+    if (!cells) return body;
     rowsSeen++;
-    const id = (m[1] || "").trim();
-    const tier = (m[2] || "").toLowerCase();
-    const loc = (m[3] || "").trim();
+    const id = cells.id;
+    const tier = cells.tier.toLowerCase();
+    const loc = cells.location;
     // The raw builder escaped pipes for the table; unescape before the
     // presented row re-escapes, so a title carrying `a | b` does not
     // ship a doubled backslash.
-    const title = (m[4] || "").trim().replace(/\\\|/g, "|");
+    const title = cells.title.replace(/\\\|/g, "|");
     const badge = inlineTierBadge(id);
     const identity = badge || (id ? escapeCell(id) : "(no id)");
     const row = renderPresentedRow(identity, title, loc, "placeholder");

@@ -129,3 +129,39 @@ test("safeJsonParse: returns defaultValue on null / empty input", () => {
   assert.equal(safeJsonParse(undefined, fallback), fallback);
   assert.equal(safeJsonParse("", fallback), fallback);
 });
+
+// --- linear fence parsing ----------------------------------------------
+//
+// The fence strip used to be `\s*([\s\S]*?)\s*` sandwiches, which
+// backtrack super-linearly on whitespace-heavy input (SonarQube
+// typescript:S8786). These pin the parse and the linear-time promise.
+
+test("stripJsonFence: whole fence with a json tag", () => {
+  assert.equal(stripJsonFence('```json\n{"a":1}\n```'), '{"a":1}');
+  assert.equal(stripJsonFence("```JSON\n[]\n```"), "[]");
+  assert.equal(stripJsonFence("```\n{}\n```"), "{}");
+});
+
+test("stripJsonFence: prose-prefixed fence takes the first block", () => {
+  assert.equal(
+    stripJsonFence('Based on my analysis: ```json\n{"a":1}\n``` trailing prose'),
+    '{"a":1}',
+  );
+});
+
+test("stripJsonFence: a whole fence with trailing prose falls back to the inner block", () => {
+  assert.equal(stripJsonFence('```json\n{}\n```\nmore'), "{}");
+});
+
+test("stripJsonFence: an empty fence yields an empty body", () => {
+  assert.equal(stripJsonFence("``````"), "");
+});
+
+test("stripJsonFence: 1 MB of whitespace-heavy fenced input stays linear", () => {
+  const pathological = "```json " + " ".repeat(1_000_000) + "{}" + " ".repeat(1_000_000) + "```";
+  const start = process.hrtime.bigint();
+  const body = stripJsonFence(pathological);
+  const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.equal(body, "{}");
+  assert.ok(elapsedMs < 2_000, `strip took ${elapsedMs.toFixed(0)}ms`);
+});

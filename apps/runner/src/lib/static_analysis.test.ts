@@ -210,6 +210,33 @@ describe("static_analysis", () => {
       assert.equal(finding.severity, "blocking");
     });
 
+    it("a marker-dense 1 MB tsc line does not stall the pass", async () => {
+      // The old tsc regex anchored a lazy `(.+?)` at every `(` it
+      // could not settle; a hostile line is this repo's own code
+      // compiled, so it can be arbitrarily long. 500k unterminated
+      // parens on one line must not stall the next line's real
+      // diagnostic.
+      const tscOutput =
+        "(".repeat(500_000) +
+        "\n" +
+        "src/foo.ts(10,5): error TS2345: Argument of type 'string' is not assignable to type 'number'.";
+      const execFile = async (cmd: string, args: string[]) => {
+        if (args[0] === "--no-install") return { exitCode: 0 };
+        if (cmd === "npx" && args[0] === "tsc") {
+          return { exitCode: 1, stdout: tscOutput, stderr: "" };
+        }
+        return { exitCode: 127 };
+      };
+      const ctx = makeCtx({ scope: { changedFiles: ["src/foo.ts"] } });
+      const deps = makeDeps(execFile);
+      const state = makeState();
+      const start = process.hrtime.bigint();
+      const result = await runStaticAnalysis(ctx, deps, state);
+      const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+      assert.equal(result.emitted, 1);
+      assert.ok(elapsedMs < 2_000, `pass took ${elapsedMs.toFixed(0)}ms`);
+    });
+
     it("tool exits non-zero: the rejected execFile still yields findings", async () => {
       // Production seam: promisify(execFile) resolves {stdout, stderr}
       // (no exitCode) on exit 0 and REJECTS with {code, stdout, stderr}

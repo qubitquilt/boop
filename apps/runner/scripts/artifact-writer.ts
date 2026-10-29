@@ -991,13 +991,34 @@ async function writeText(filePath: string, body: string): Promise<void> {
 // and post-footer divider so a Markdown viewer renders
 // the summary nicely. The full body still lives in
 // summary.body.html for byte-perfect re-publication.
-function stripMarkdownForMd(body: string): string {
+export function stripMarkdownForMd(body: string): string {
   // Drop HTML comments (boop-head-sha, boop-review-id).
   let out = body.replace(/<!--\s*boop-[a-z-]+:[^>]*-->\s*/g, "");
   // Drop the trailing "<sub>Posted by BoopPr ...</sub>" footer.
-  out = out.replace(/\n*<sub>Posted by BoopPr[\s\S]*?<\/sub>\s*$/, "");
+  out = stripPostedByFooter(out);
   // Trim trailing whitespace.
   return out.trimEnd() + "\n";
+}
+
+// stripPostedByFooter removes a trailing "<sub>Posted by BoopPr …</sub>"
+// footer plus the newlines before it. Hand-scanned: the old
+// `\n*<sub>Posted by BoopPr[\s\S]*?</sub>\s*$` backtracked
+// super-linearly when the body carried several `</sub>` fragments
+// (SonarQube typescript:S8786). The footer is the last `</sub>` in the
+// body, and only when nothing follows it but whitespace.
+function stripPostedByFooter(body: string): string {
+  let end = body.length;
+  while (end > 0 && /\s/.test(body[end - 1]!)) end -= 1;
+  const close = body.lastIndexOf("</sub>", end);
+  if (close < 0 || close + "</sub>".length !== end) return body;
+  // The lazy capture could span intervening `</sub>` fragments — the
+  // only requirement is that the LAST one ends the body — so the
+  // leftmost footer opener is the one that matched.
+  const open = body.indexOf("<sub>Posted by BoopPr");
+  if (open < 0 || open >= close) return body;
+  let start = open;
+  while (start > 0 && body[start - 1] === "\n") start -= 1;
+  return body.slice(0, start);
 }
 
 // renderPrometheusSnapshot is a plain-text dump of the

@@ -262,22 +262,95 @@ type RawToolOutput = {
 // tsc emits lines like:
 //   src/foo.ts(10,5): error TS2345: Argument of type 'string' is not assignable to type 'number'.
 //   src/bar.ts: error TS6133: 'unused' is declared but never used.
-const TSC_LINE_RE =
-  /^(.+?)\((\d+)(?:,(\d+))?\):\s+(error|warning)\s+TS(\d+):\s+(.+)$/gm;
+//
+// Parsed by hand: the old `^(.+?)\((\d+)(?:,(\d+))?\):\s+…` regex
+// backtracked super-linearly on a long path (SonarQube
+// typescript:S8786), and the input is the PR's own code compiled, so
+// a hostile line can be as long as the attacker likes.
+type TscDiagnostic = {
+  path: string;
+  line: number;
+  severity: "error" | "warning";
+  code: string;
+  body: string;
+};
+
+function readDigits(s: string, from: number): { count: number; end: number } {
+  let i = from;
+  while (i < s.length) {
+    const code = s.charCodeAt(i);
+    if (code < 48 || code > 57) break;
+    i += 1;
+  }
+  return { count: i - from, end: i };
+}
+
+function skipWhitespace(s: string, from: number): number {
+  let i = from;
+  while (i < s.length && /\s/.test(s[i]!)) i += 1;
+  return i;
+}
+
+// parseTscLine reads one tsc diagnostic. The location is the first `(`
+// whose suffix completes the grammar — the same position the lazy
+// capture chose — and every candidate check is bounded by the run it
+// reads, so a line costs O(length).
+function parseTscLine(line: string): TscDiagnostic | null {
+  for (let open = line.indexOf("("); open > 0; open = line.indexOf("(", open + 1)) {
+    let i = open + 1;
+    const lineDigits = readDigits(line, i);
+    if (lineDigits.count === 0) continue;
+    i = lineDigits.end;
+    if (line[i] === ",") {
+      const col = readDigits(line, i + 1);
+      if (col.count === 0) continue;
+      i = col.end;
+    }
+    if (line[i] !== ")") continue;
+    if (line[i + 1] !== ":") continue;
+    const afterColon = skipWhitespace(line, i + 2);
+    if (afterColon === i + 2) continue;
+    let severity: "error" | "warning";
+    let at = afterColon;
+    if (line.startsWith("error", at)) {
+      severity = "error";
+      at += "error".length;
+    } else if (line.startsWith("warning", at)) {
+      severity = "warning";
+      at += "warning".length;
+    } else {
+      continue;
+    }
+    const afterSeverity = skipWhitespace(line, at);
+    if (afterSeverity === at) continue;
+    if (!line.startsWith("TS", afterSeverity)) continue;
+    const codeDigits = readDigits(line, afterSeverity + 2);
+    if (codeDigits.count === 0) continue;
+    at = codeDigits.end;
+    if (line[at] !== ":") continue;
+    const afterCode = skipWhitespace(line, at + 1);
+    if (afterCode === at + 1) continue;
+    const body = line.slice(afterCode);
+    if (!body) continue;
+    return {
+      path: line.slice(0, open),
+      line: Number(line.slice(open + 1, lineDigits.end)),
+      severity,
+      code: line.slice(afterSeverity + 2, codeDigits.end),
+      body,
+    };
+  }
+  return null;
+}
 
 function parseTsc(stdout: string, rebase?: (p: string) => string): Finding[] {
   const findings: Finding[] = [];
-  let m: RegExpExecArray | null;
-  TSC_LINE_RE.lastIndex = 0;
-  while ((m = TSC_LINE_RE.exec(stdout)) !== null) {
-    const [, rawPath, lineStr, , severity, code, body] = m;
-    const line = parseInt(lineStr ?? "", 10);
-    // A group the match cannot have filled (noUncheckedIndexedAccess
-    // types every capture as `string | undefined`) is skipped: a
-    // malformed line is not a finding.
-    if (!rawPath || !severity || !code || !body || !Number.isInteger(line) || line <= 0) {
-      continue;
-    }
+  for (const diagLine of stdout.split("\n")) {
+    const diag = parseTscLine(diagLine);
+    if (!diag) continue;
+    const { path: rawPath, severity, code, body } = diag;
+    const line = diag.line;
+    if (!rawPath || !Number.isInteger(line) || line <= 0) continue;
     // The id and the path are both built from the FINAL repo-relative
     // location: the kill filter, the evidence pack, and the verdict
     // map key on the id, and a config-relative path in the id would

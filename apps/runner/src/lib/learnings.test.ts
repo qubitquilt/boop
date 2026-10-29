@@ -293,3 +293,34 @@ test("fetchRepoLearnings needs dashboard credentials", async () => {
   );
   assert.equal(calls.length, 0);
 });
+
+// --- heading decoration -------------------------------------------------
+//
+// parseHeadings' heading grammar moved from a lazy capture with a
+// `[ \t]*#*[ \t]*$` tail into a linear scan (SonarQube
+// typescript:S8786). These pin the decoration rules and the
+// linear-time promise on a long decorated line.
+
+test("parseHeadings strips a closing # decoration", () => {
+  const body = "## Title ##\n\n### Sub#tag\n";
+  assert.deepEqual(
+    parseHeadings(body).map((e) => e.text),
+    ["Title", "Sub#tag"],
+  );
+});
+
+test("parseHeadings keeps one character of an all-decoration heading", () => {
+  assert.deepEqual(
+    parseHeadings("## #\n").map((e) => e.text),
+    ["#"],
+  );
+});
+
+test("parseHeadings parses a 1 MB decorated heading without backtracking", () => {
+  const body = "## " + "a".repeat(1_000_000) + " ".repeat(500_000) + "#".repeat(500_000) + "\n";
+  const start = process.hrtime.bigint();
+  const heads = parseHeadings(body);
+  const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.equal(heads.length, 1);
+  assert.ok(elapsedMs < 2_000, `parse took ${elapsedMs.toFixed(0)}ms`);
+});
