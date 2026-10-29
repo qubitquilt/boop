@@ -111,8 +111,6 @@ refute_line "$profile" 'apps/receiver/apps/receiver' "go-prefix idempotency"
 # Still under $WORK: the failure section below resolves its fixture
 # directories the same way the script does in CI — relative to cwd.
 
-# --- lcov-prefix -------------------------------------------------------
-
 cat > "$WORK/lcov.info" <<'EOF'
 TN:util
 SF:src/lib/util.ts
@@ -152,12 +150,15 @@ bash "$SCRIPT" lcov-prefix apps/web-admin "$WORK/lcov.info"
 assert_line "$WORK/lcov.info" '^SF:apps/web-admin/src/lib/util\.ts$' "lcov-prefix idempotency"
 refute_line "$WORK/lcov.info" 'apps/web-admin/apps/web-admin' "lcov-prefix idempotency"
 
-# Absolute SF entries are left alone — and warned about.
+# Absolute SF entries are left alone — and warned about, naming the
+# offending path like the Go case above.
 printf 'SF:/abs/src/x.ts\nDA:1,1\nend_of_record\n' > "$WORK/abs.info"
 stderr="$(bash "$SCRIPT" lcov-prefix apps/web-admin "$WORK/abs.info" 2>&1 >/dev/null)"
 assert_line "$WORK/abs.info" '^SF:/abs/src/x\.ts$' "lcov-prefix absolute"
 printf '%s' "$stderr" | grep -qF -- "::warning::" \
   || fail "an absolute-path passthrough must emit a ::warning:: (O1)"
+printf '%s' "$stderr" | grep -qF -- "/abs/src/x.ts" \
+  || fail "the ::warning:: should name the passthrough path (O1)"
 
 # --- failures: every guard pinned by its own message -------------------
 

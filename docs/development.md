@@ -571,7 +571,10 @@ node 26 and bun 1.3.14), which it prefixes. The scanner matches
 report entries against analyzed paths — an unmatched entry imports
 nothing and reads 0%. The script's contract test (`script-check.yaml`)
 pins the transformation, and the config contract test pins the
-report-path list against the workflow in both directions.
+report-path join — properties entries ↔ normalize calls ↔ upload
+paths, in both directions — plus the runner's test-file list across
+its three hand-maintained copies (the Makefile's `test` target,
+package.json's `test`, and `test:coverage`).
 
 Scope facts that live in `sonar-project.properties`:
 `sonar.test.inclusions` classifies the colocated tests as test code
