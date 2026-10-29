@@ -16,6 +16,7 @@
     "typecheck": "bun x tsc --noEmit",
     "build": "bun x tsc",
     "test": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",
+    "test:coverage": "node --test --experimental-strip-types --no-warnings --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",
     "test:node": "npm test"
   },
   "engines": {

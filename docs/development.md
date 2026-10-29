@@ -537,6 +537,45 @@ The CI workflows run on push to `main`, on `v*` tags, and on
 - `rebuild-runner-nightly.yaml` (nightly rebuild + digest sync)
 - `pinact.yaml` (fails PRs with unpinned `uses:` SHAs)
 
+`sonarqube.yaml` is not an image workflow: push to `main` (source
+paths) plus `workflow_dispatch` only. Its `coverage-*` jobs run the
+same suites the per-component workflows run, and the final job scans
+the repo with the SonarQube Server scanner.
+
+### Sonar coverage
+
+SonarQube does not compute coverage — it imports reports a build
+hands it, via the `sonar.go.coverage.reportPaths` and
+`sonar.javascript.lcov.reportPaths` entries in
+`sonar-project.properties`. The workflow's `coverage-*` jobs produce
+exactly those files:
+
+| Report                                        | Produced by                                                       |
+| --------------------------------------------- | ----------------------------------------------------------------- |
+| `apps/receiver/coverage/coverage.out`         | `CGO_ENABLED=0 go test -coverpkg=./... -coverprofile` (pg runner) |
+| `apps/cli/coverage/coverage.out`              | same, no database                                                 |
+| `apps/runner/coverage/lcov.info`              | `npm run test:coverage` (node --test lcov reporter)               |
+| `apps/web-{admin,tenant}/coverage/lcov.info`  | `npm run test:coverage` (bun lcov reporter)                       |
+| `packages/{ui,api-client}/coverage/lcov.info` | `npm run test:coverage` (bun lcov reporter)                       |
+
+Each package carries a `test:coverage` script beside its `test`
+script; `apps/runner`'s file list must stay in sync with its
+Makefile's `test` target. Every report is generated from inside its
+own package, so `.github/scripts/sonarqube-normalize-coverage.sh`
+rewrites its paths to repo-root-relative form before the scan — the
+scanner matches report entries against analyzed paths, and a
+package-relative entry matches nothing. The script's contract test
+(`script-check.yaml`) pins the transformation.
+
+Scope facts that live in `sonar-project.properties`:
+`sonar.test.inclusions` classifies the colocated tests as test code
+(they are inside the source roots), `sonar.coverage.exclusions`
+removes `apps/web-site` and `tools/` from the coverage metric only
+(issues still analyzed), and `sonar.exclusions` keeps the generated
+files out of the scan entirely. If a surface's coverage reads 0%
+after this lands, check the scanner log's coverage-import lines
+first — a renamed or missing report shows up there.
+
 To trigger a new image build without a tag push:
 
 ```

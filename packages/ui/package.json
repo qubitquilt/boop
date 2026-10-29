@@ -23,6 +23,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src scripts",
     "test": "bun test src",
+    "test:coverage": "bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src",
     "gen:theme": "bun scripts/gen-theme.ts",
     "check:theme": "bun scripts/check-theme.ts"
   },
