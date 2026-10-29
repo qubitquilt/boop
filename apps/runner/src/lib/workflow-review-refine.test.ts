@@ -680,6 +680,69 @@ test("pr-narrative production branch reuses the prior summary when the head SHA 
   assert.match((ctx as { prNarrativeBlock?: string }).prNarrativeBlock || "", /BOOP_UNTRUSTED/);
 });
 
+test("pr-narrative production branch treats a string-typed prior classification as absent (BOOP-456)", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
+  const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };
+  const state: Record<string, unknown> = {};
+  // The receiver served classification as a quoted JSON string
+  // (BOOP-456): the runner read it as
+  // `{ type: undefined, confidence: undefined }`, carried it into
+  // state.classification, and the status thread rendered
+  // "Classify the change — undefined (undefined confidence)".
+  // The carried value must read as absent instead.
+  await stage.run(
+    ctx,
+    prNarrativeDeps(async () => ({
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          summary: {
+            head_sha: fakeCtx.prHeadSha,
+            verdict: "high",
+            narrative: "## Prior narrative\nGrounded.",
+            classification: "{\"type\":\"bug_fix\",\"confidence\":\"high\"}",
+          },
+        }),
+    })),
+    {},
+    state,
+  );
+  const narrative = state.prNarrative as { text: string; classification?: unknown } | undefined;
+  assert.ok(narrative, "expected the prior narrative to be reused");
+  assert.equal(narrative.text, "## Prior narrative\nGrounded.");
+  assert.equal(
+    narrative.classification,
+    undefined,
+    "an unreadable carried classification must be absent, not undefined-fielded",
+  );
+});
+
+test("pr-narrative production branch treats a field-missing prior classification as absent (BOOP-456)", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
+  const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };
+  const state: Record<string, unknown> = {};
+  await stage.run(
+    ctx,
+    prNarrativeDeps(async () => ({
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          summary: {
+            head_sha: fakeCtx.prHeadSha,
+            verdict: "high",
+            narrative: "## Prior narrative\nGrounded.",
+            classification: { type: "bug_fix" },
+          },
+        }),
+    })),
+    {},
+    state,
+  );
+  const narrative = state.prNarrative as { classification?: unknown } | undefined;
+  assert.ok(narrative, "expected the prior narrative to be reused");
+  assert.equal(narrative.classification, undefined, "a field-missing carried classification must be absent");
+});
+
 test("pr-narrative production branch proceeds without narrative when the PR has no summary (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
   const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };

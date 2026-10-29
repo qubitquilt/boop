@@ -104,7 +104,7 @@ func TestBOOP375_SummaryArtifactPersists(t *testing.T) {
 	if su.Narrative != "## Review\nThe table." {
 		t.Errorf("narrative missing: %+v", su)
 	}
-	if su.Classification == "" || su.Lenses == "" || su.FindingsBySeverity == "" {
+	if len(su.Classification) == 0 || su.Lenses == "" || su.FindingsBySeverity == "" {
 		t.Errorf("structured columns missing: %+v", su)
 	}
 	if su.S3Key != "acme/acme-boop/run-2/summary/summary.json" {
@@ -133,10 +133,13 @@ func TestBOOP375_PriorSummaryRead(t *testing.T) {
 		t.Errorf("expected a null summary on an unseeded PR: %+v", body.Summary)
 	}
 
-	// Run-1 posts a summary; run-2 reads it back.
+	// Run-1 posts a summary; run-2 reads it back. The seed writes
+	// the classification the way persistPRSummary stores it: the
+	// object's raw JSON in the TEXT column.
 	if _, err := st.UpsertPRSummary(ctx, store.PRSummary{
 		RunID: "run-1", TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
 		HeadSHA: "abc1234", Verdict: "medium", Narrative: "prior context",
+		Classification: json.RawMessage(`{"type":"bug_fix","confidence":"high"}`),
 	}); err != nil {
 		t.Fatalf("seed summary: %v", err)
 	}
@@ -151,7 +154,21 @@ func TestBOOP375_PriorSummaryRead(t *testing.T) {
 	}
 	res.Body.Close()
 	if body.Summary == nil || body.Summary.Narrative != "prior context" || body.Summary.RunID != "run-1" {
-		t.Errorf("prior summary wrong: %+v", body.Summary)
+		t.Fatalf("prior summary wrong: %+v", body.Summary)
+	}
+	// BOOP-456: the classification must serve as an OBJECT. The
+	// TEXT column marshaled back out as a quoted string before the
+	// fix, and the runner read `{ type: undefined, confidence:
+	// undefined }` off it — the failure this pins.
+	var cls struct {
+		Type       string `json:"type"`
+		Confidence string `json:"confidence"`
+	}
+	if err := json.Unmarshal(body.Summary.Classification, &cls); err != nil {
+		t.Fatalf("classification must serve as an object, got %q: %v", body.Summary.Classification, err)
+	}
+	if cls.Type != "bug_fix" || cls.Confidence != "high" {
+		t.Errorf("classification = %+v, want bug_fix/high", cls)
 	}
 
 	// The run's own summary is excluded: run-1 reading back must

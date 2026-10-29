@@ -32,6 +32,7 @@ import {
   narrativeUntrustedText,
   readNarrative,
   renderNarrativeBlock,
+  usableClassification,
   writeNarrative,
 } from "./pr_narrative.ts";
 import { fetchPriorSummary } from "./dashboard.ts";
@@ -542,12 +543,19 @@ async function loadProductionNarrative(ctx: Ctx, deps: Deps, state: State): Prom
   // production.
   const prior = await fetchPriorSummary(ctx, deps);
   if (!prior?.narrative) return;
+  // BOOP-456: a prior classification that does not read as an
+  // object (a double-encoded JSON string from a receiver that
+  // predates the round-trip fix, or an object missing its
+  // fields) is absent, not `{ type: undefined, ... }` garbage —
+  // the run classifies fresh instead of routing off undefined.
+  const carried = usableClassification(prior.classification);
+  if (prior.classification && !carried) {
+    deps.log(TAG_PR_NARRATIVE, "prior summary classification unreadable; the run classifies fresh");
+  }
   const priorNarrative = {
     text: prior.narrative,
     authoredAgainstSha: prior.head_sha || "",
-    classification: prior.classification
-      ? { type: prior.classification.type, confidence: prior.classification.confidence }
-      : undefined,
+    classification: carried,
   };
   if (priorNarrative.authoredAgainstSha === ctx.prHeadSha) {
     reuseNarrative(deps, state, priorNarrative, "reused prior summary narrative (head unchanged)");
@@ -1041,19 +1049,22 @@ export async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Override
   // expert panel between reviews of identical code. "Classify
   // only once" per head SHA.
   const narrative = state.prNarrative;
-  if (
-    narrative?.classification &&
-    narrative.authoredAgainstSha === ctx.prHeadSha
-  ) {
-    const classification = narrative.classification;
-    state.classification = classification;
+  // BOOP-456: the short-circuit key is a USABLE carried
+  // classification, not a truthy one. A string-typed (or
+  // field-missing) carried value must not be trusted as the
+  // routing decision — it falls through to the fresh classify
+  // below, which sets state.classification and the degraded
+  // flag from its own honest result.
+  const carried = usableClassification(narrative?.classification);
+  if (narrative && carried && narrative.authoredAgainstSha === ctx.prHeadSha) {
+    state.classification = carried;
     state.classifierDegraded =
-      classification.degraded === true ||
-      classification.type === "unknown" ||
-      classification.confidence === "low";
+      carried.degraded === true ||
+      carried.type === "unknown" ||
+      carried.confidence === "low";
     deps.log("classify", "reused classification from narrative", {
-      type: classification.type,
-      confidence: classification.confidence,
+      type: carried.type,
+      confidence: carried.confidence,
       degraded: state.classifierDegraded,
     });
     return;
@@ -1063,10 +1074,11 @@ export async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Override
   const classification = await classifyFn(ctx, withStreamSink(deps, "classify"));
   state.classification = classification;
   // Persist the classification into the narrative's frontmatter
-  // when the narrative exists but predates it (authored earlier
-  // this run, or a legacy narrative). Next review at this head
-  // short-circuits off the stored value.
-  if (narrative && !narrative.classification && ctx.prMetaDir) {
+  // when the narrative predates it (authored earlier this run,
+  // a legacy narrative, or BOOP-456: a carried value that was
+  // unusable and has just been replaced). Next review at this
+  // head short-circuits off the stored value.
+  if (narrative && !carried && ctx.prMetaDir) {
     narrative.classification = classification;
     try {
       await writeNarrative(ctx.prMetaDir, narrative);

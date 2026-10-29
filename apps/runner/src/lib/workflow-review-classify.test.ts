@@ -129,6 +129,130 @@ test("classify sub-stage runs first, before dispatch (QUB-94/95)", async () => {
   ]);
 });
 
+// --- BOOP-456: the carried-classification short-circuit ------------------
+//
+// The pr-narrative stage carries the prior run's classification
+// into state.prNarrative; classify short-circuits off it when the
+// head SHA is unchanged. A carried value that does not read as an
+// object (the receiver served classification double-encoded before
+// the round-trip fix) must not be trusted as the routing decision:
+// the fresh classify runs, and the flag/render it produces is
+// honest.
+
+test("classify sub-stage does not short-circuit off an unusable carried classification (BOOP-456)", async () => {
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    prNarrative: {
+      text: "the narrative",
+      authoredAgainstSha: fakeCtx.prHeadSha,
+      // A JSON string, the shape the pre-fix receiver served.
+      classification: "{\"type\":\"bug-fix\",\"confidence\":\"high\"}",
+    },
+  };
+  let classifyCalls = 0;
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => {
+        classifyCalls += 1;
+        return { type: "bug-fix", confidence: "high" };
+      },
+      pickExperts: () => [],
+      gather: (f) => f,
+      metaReview: async () => ({ reDispatch: [] }),
+      narrate: async () => fakeReview(),
+    },
+    state,
+  );
+  assert.equal(classifyCalls, 1, "the fresh classify must run when the carried value is unusable");
+  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high" });
+  assert.equal(state.classifierDegraded, false);
+});
+
+test("classify sub-stage still short-circuits off a usable carried classification (BOOP-456)", async () => {
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    prNarrative: {
+      text: "the narrative",
+      authoredAgainstSha: fakeCtx.prHeadSha,
+      classification: { type: "bug-fix", confidence: "high" },
+    },
+  };
+  let classifyCalls = 0;
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => {
+        classifyCalls += 1;
+        return { type: "feature", confidence: "high" };
+      },
+      pickExperts: () => [],
+      gather: (f) => f,
+      metaReview: async () => ({ reDispatch: [] }),
+      narrate: async () => fakeReview(),
+    },
+    state,
+  );
+  assert.equal(classifyCalls, 0, "a usable carried classification must still short-circuit");
+  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high" });
+  assert.equal(state.classifierDegraded, false);
+});
+
+test("an unreadable prior classification degrades honestly instead of rendering undefined (BOOP-456)", async () => {
+  // The exit criterion: when the stored classification cannot be
+  // read as an object and the fresh classify fails too, the run
+  // is marked degraded (coverage gap + confidence cap) and the
+  // status thread renders the real classification — never
+  // "undefined (undefined confidence)".
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    prNarrative: {
+      text: "the narrative",
+      authoredAgainstSha: fakeCtx.prHeadSha,
+      classification: "{\"type\":\"bug-fix\",\"confidence\":\"high\"}",
+    },
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    // No classify override: defaultClassify returns the
+    // unknown/low/degraded stub when deps lack repoDir/execFile.
+    {
+      pickExperts: () => [],
+      gather: (f) => f,
+      metaReview: async () => ({ reDispatch: [] }),
+      narrate: async () => fakeReview(),
+    },
+    state,
+  );
+  assert.deepEqual(state.classification, {
+    type: "unknown",
+    confidence: "low",
+    degraded: true,
+  });
+  assert.equal(state.classifierDegraded, true, "the degraded-coverage flag must fire");
+  const updates = checklistUpdatesForStage({ ...fakeCtx } as never, state as never, "classify");
+  assert.equal(updates.classify?.detail, "unknown (low confidence)");
+  assert.doesNotMatch(updates.classify?.detail ?? "", /undefined/);
+});
+
 // --- meta-review (QUB-96) -----------------------------------------------
 
 test("meta-review sub-stage with no re-dispatch leaves findings unchanged (QUB-96)", async () => {

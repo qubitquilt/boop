@@ -9,6 +9,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -213,6 +214,7 @@ func TestPRSummary_RoundTripAndLatest(t *testing.T) {
 	if _, err := s.UpsertPRSummary(ctx, PRSummary{
 		RunID: "run-1", TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
 		HeadSHA: "aaaaaaa", Verdict: "approve", Narrative: "first pass",
+		Classification:     json.RawMessage(`{"type":"bug_fix","confidence":"high"}`),
 		FindingsBySeverity: `{"high":1}`, CreatedAt: older,
 	}); err != nil {
 		t.Fatalf("summary 1: %v", err)
@@ -231,6 +233,26 @@ func TestPRSummary_RoundTripAndLatest(t *testing.T) {
 	}
 	if latest.RunID != "run-2" || latest.Verdict != "request_changes" || latest.Lenses != `["correctness"]` {
 		t.Errorf("latest = %+v, want run-2", latest)
+	}
+
+	// BOOP-456: the classification round-trips as an object. The
+	// TEXT column carries the raw JSON; the scanner re-types it
+	// (a driver string cannot scan straight into RawMessage) and
+	// the field marshals back out as an object, not a quoted
+	// string.
+	olderSummary, err := s.GetPRSummary(ctx, "run-1")
+	if err != nil {
+		t.Fatalf("get run-1: %v", err)
+	}
+	var cls struct {
+		Type       string `json:"type"`
+		Confidence string `json:"confidence"`
+	}
+	if err := json.Unmarshal(olderSummary.Classification, &cls); err != nil {
+		t.Fatalf("classification must marshal as an object, got %q: %v", olderSummary.Classification, err)
+	}
+	if cls.Type != "bug_fix" || cls.Confidence != "high" {
+		t.Errorf("classification = %+v, want bug_fix/high", cls)
 	}
 
 	// A retried POST with fuller content overwrites.

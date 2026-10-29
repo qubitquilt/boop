@@ -91,9 +91,14 @@ dir (`BOOP_PR_META_DIR`). Production runs (BOOP-124) read the
 PR's latest `pr_summaries` row back from the receiver's
 `GET /api/runs/{id}/prior_summary`: the narrative is reused
 verbatim when the head SHA is unchanged, amended when the head
-moved, and skipped when the PR has no summary yet. The local
-path stays for local runs; this is the production replacement
-for a loop that previously never ran outside a laptop. At
+moved, and skipped when the PR has no summary yet. A carried
+classification that does not read as an object (the receiver
+served it as a JSON string before the BOOP-456 round-trip fix)
+is treated as absent: the run classifies fresh instead of
+routing off `{ type: undefined, confidence: undefined }`. The
+local path stays for local runs; this is the production
+replacement for a loop that previously never ran outside a
+laptop. At
 end-of-run the runner emits the structured summary artifact
 (kind `summary`, `summary.json`) whose parsed payload the
 receiver persists into `pr_summaries` off the artifact-index

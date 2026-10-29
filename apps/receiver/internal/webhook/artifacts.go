@@ -365,9 +365,11 @@ func (h *Handler) persistPRSummary(ctx context.Context, runID, s3Key string, raw
 	}
 	if payload.Classification != nil {
 		// classification is one object; store it as its own JSON
-		// so the column keeps the structured shape.
+		// so the column keeps the structured shape. RawMessage, not
+		// string: the field marshals back out as an object when
+		// PriorSummaryGet serves it, not as a double-encoded string.
 		b, _ := json.Marshal(payload.Classification)
-		su.Classification = string(b)
+		su.Classification = b
 	}
 	if b := rawJSON(payload.Lenses); b != "" {
 		su.Lenses = b
