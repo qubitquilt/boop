@@ -562,10 +562,16 @@ Each package carries a `test:coverage` script beside its `test`
 script; `apps/runner`'s file list must stay in sync with its
 Makefile's `test` target. Every report is generated from inside its
 own package, so `.github/scripts/sonarqube-normalize-coverage.sh`
-rewrites its paths to repo-root-relative form before the scan — the
-scanner matches report entries against analyzed paths, and a
-package-relative entry matches nothing. The script's contract test
-(`script-check.yaml`) pins the transformation.
+rewrites its paths before the scan: the Go profiles carry
+import-path-qualified entries (the module path from `go.mod` plus the
+package path — real `go test -coverprofile` output, probed on
+go1.26.10), which the script strips and replaces with the module
+directory; the lcov reports carry package-relative paths (probed on
+node 26 and bun 1.3.14), which it prefixes. The scanner matches
+report entries against analyzed paths — an unmatched entry imports
+nothing and reads 0%. The script's contract test (`script-check.yaml`)
+pins the transformation, and the config contract test pins the
+report-path list against the workflow in both directions.
 
 Scope facts that live in `sonar-project.properties`:
 `sonar.test.inclusions` classifies the colocated tests as test code

@@ -12,8 +12,12 @@ name: sonarqube
 # them and runs the scanner over the full history. Every report is
 # produced from inside its own package, so
 # .github/scripts/sonarqube-normalize-coverage.sh rewrites its paths
-# to repo-root-relative form — the scanner matches report entries
-# against analyzed paths, and package-relative entries match nothing.
+# to repo-root-relative form — the Go profiles carry import-path-
+# qualified entries (module path from go.mod + package path; the
+# rewriter strips the module path and prefixes the module directory),
+# the lcov reports carry package-relative paths (which get the package
+# directory prefixed). The scanner matches report entries against
+# analyzed paths, and an unmatched entry imports nothing.
 #
 # The generated snippet used `ubuntu-latest`. This repo runs every
 # workflow on `boop-runner-set` — GitHub-hosted minutes are billed and
@@ -199,24 +203,31 @@ jobs:
       # Same file list as `make test` — the test:coverage script in
       # apps/runner/package.json must stay in sync with the Makefile's
       # test target. The lcov reporter runs beside the spec reporter so
-      # the log keeps its human-readable suite output.
+      # the log keeps its human-readable suite output. The mkdir is
+      # load-bearing: node's lcov reporter does not create the
+      # destination directory (probed: ENOENT, exit 7), and
+      # apps/runner/coverage/ is gitignored, so a fresh checkout has
+      # to create it. The bun suites create their own --coverage-dir
+      # (probed on 1.3.14, the pinned version).
       - name: runner — node:test suite with an lcov report
         working-directory: apps/runner
-        run: npm run test:coverage
+        run: |
+          mkdir -p coverage
+          npm run test:coverage
 
+      # The same test:coverage scripts the docs table names — one copy
+      # of the coverage flags per package, beside its test script.
       # Each suite runs inside its own package; the lcov SF paths come
-      # out relative to that directory (probed on bun 1.4.x) and are
-      # prefixed by the normalization step below. These mirror the
-      # `test` scripts of each package — the test:coverage scripts
-      # carry the coverage flags so this list stays one line per
-      # package.
+      # out relative to that directory (probed on bun 1.3.14, the
+      # version setup-bun pins, and on 1.4.x) and are prefixed by the
+      # normalization step below.
       - name: web apps + packages — bun test suites with lcov reports
         run: |
           set -euo pipefail
-          (cd apps/web-admin      && bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src/lib)
-          (cd apps/web-tenant     && bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src/lib)
-          (cd packages/ui         && bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src)
-          (cd packages/api-client && bun test --coverage --coverage-reporter=lcov --coverage-dir coverage src/*.test.ts)
+          (cd apps/web-admin      && npm run test:coverage)
+          (cd apps/web-tenant     && npm run test:coverage)
+          (cd packages/ui         && npm run test:coverage)
+          (cd packages/api-client && npm run test:coverage)
 
       - name: Normalize the reports to repo-root-relative paths
         run: |
@@ -228,7 +239,10 @@ jobs:
 
       # One artifact: the multi-path upload's least common ancestor is
       # the workspace root, so the artifact preserves the full
-      # apps/... and packages/... structure.
+      # apps/... and packages/... structure. Its contents are bounded
+      # by construction — this job uploaded exactly the five lcov
+      # files listed below, and the scan job restores them onto the
+      # same relative paths.
       - name: Upload the lcov reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -243,6 +257,12 @@ jobs:
 
   sonarqube:
     name: SonarQube analysis
+    # The gate is deliberate: a red coverage job means a suite is red
+    # on main, and scanning a red tree publishes coverage Sonar cannot
+    # trust. These are the same suites the per-component workflows gate
+    # merges with, so a red here is rare; staleness is the accepted
+    # cost while no quality gate is wired (the block below stays
+    # commented out).
     needs: [coverage-go-receiver, coverage-go-cli, coverage-ts]
     runs-on: boop-runner-set
     timeout-minutes: 30
