@@ -21,9 +21,9 @@ package webhook
 // mechanism against a server with WriteTimeout set.
 //
 // The stream is bounded: a context deadline at the run's Job
-// deadline (the review-kind default — 30 min for a first review,
-// 45 min for a re-review — or the tenant's active_deadline_seconds
-// override; BOOP-455) closes it with an end event. No unbounded
+// deadline (runStreamDeadlineSecs — the review-kind default, or the
+// tenant's active_deadline_seconds override; BOOP-455) closes it
+// with an end event. No unbounded
 // relay. No
 // persistence here — stdout is canonical and BOOP-136 owns the
 // persisted copy; a pod disappearing mid-stream hands off to
@@ -111,24 +111,10 @@ func (h *Handler) AdminRunLogStream(w http.ResponseWriter, r *http.Request) {
 
 	streamCap := h.cfg.RunLogStreamMax
 	if streamCap <= 0 {
-		// The fallback must cover the Job it watches, not the
-		// review-kind default: a re-review's Job gets 45 min
-		// (resolveJobDeadlineSecs), so the stream would otherwise
-		// end 15 minutes before the summary posts. The tenant's
-		// active_deadline_seconds override moves the cap with the
-		// Job in both directions — a stretched Job keeps its
-		// stream, a shortened one stops being overwatched after
-		// the Job is gone. A failed tenant lookup degrades to the
-		// review-kind default: the stream is a diagnostic, so a
-		// store hiccup shortens the relay rather than failing the
-		// request.
-		tenantDeadline := int64(0)
-		if run.TenantID != "" {
-			if cfg, err := h.store.GetTenantConfig(r.Context(), run.TenantID); err == nil {
-				_, _, tenantDeadline = tenantRunnerResources(string(cfg.RunnerResources))
-			}
-		}
-		streamCap = time.Duration(resolveJobDeadlineSecs(tenantDeadline, int64(run.ReviewNumber))) * time.Second
+		// No explicit cap: the fallback deadline is the Job's own
+		// activeDeadlineSeconds (runStreamDeadlineSecs), so the
+		// relay cannot end before the summary posts (BOOP-455).
+		streamCap = h.runStreamDeadlineSecs(r.Context(), run)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), streamCap)
 	defer cancel()

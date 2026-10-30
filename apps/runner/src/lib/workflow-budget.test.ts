@@ -10,8 +10,9 @@ import {
   tightenCallCeiling,
 } from "./workflow.ts";
 import { steLintPolisherSubStage } from "./workflow_end_stages.ts";
-import { MIN_CALL_CEILING_MS } from "./budget.ts";
 import {
+  BOOT_AT_MS,
+  MIN_CALL_CEILING_MS,
   REVIEW_BUDGET_RESERVE_MS,
   computeRunBudget,
   remainingBudgetMs,
@@ -52,6 +53,15 @@ test("computeRunBudget returns null when there is no usable budget signal", () =
   // A deadline inside the reserve leaves nothing to review with —
   // no budget is a more honest signal than a negative one.
   assert.equal(computeRunBudget(100), null);
+});
+
+test("computeRunBudget's default clock anchors at boot, not at the call site", () => {
+  // The default now is BOOT_AT_MS (module load), the closest anchor
+  // to the Job's activeDeadlineSeconds origin the runner can observe.
+  // Every other computeRunBudget test passes an explicit now, so a
+  // revert to Date.now() would pass the suite and quietly restore
+  // the runStages-anchored clock — this pins it.
+  assert.equal(computeRunBudget(1800)?.startedAt, BOOT_AT_MS);
 });
 
 test("remainingBudgetMs counts down from the budget", () => {

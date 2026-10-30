@@ -781,10 +781,11 @@ export async function adversaryTrapsSubStage(
   };
   // A test override replaces the pass wholesale, mirroring the
   // adversaryPass seam. Without one, the pass shares the adversary
-  // pass's switches. This check sits before the budget gate so a
-  // run with the pass switched off records "disabled" as its skip
-  // reason — the switch is the real reason nothing ran, and the
-  // budget state would only ever be a coincidental second fact.
+  // pass's switches. This check sits before the budget gate so the
+  // switch — not a spent budget — is the reason nothing ran when
+  // both could apply. The switch-off skip logs "disabled" but
+  // records no summary reason: only the budget skip does, because
+  // a switch is standing config, not a budget-pressure skip.
   if (!overrides.adversaryTrapPass && !adversaryEnabled(env)) {
     deps.log(TAG_ADVERSARY_TRAPS, "disabled; nothing generated", { findings: findings.length });
     record(false, 0, 0, 0);

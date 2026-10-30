@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -860,6 +861,31 @@ func effectiveJobDeadlineSecs(v templateVars) int64 {
 	reviewNumber, _ := strconv.ParseInt(v.ReviewNumber, 10, 64)
 	_, _, tenantDeadline := tenantRunnerResources(v.RunnerResources)
 	return resolveJobDeadlineSecs(tenantDeadline, reviewNumber)
+}
+
+// runStreamDeadlineSecs is the admin run-log stream's spelling of
+// resolveJobDeadlineSecs (BOOP-455). The stream's context deadline
+// must cover the Job it watches: the tenant's override moves the
+// cap with the Job in both directions — a stretched Job keeps its
+// stream, a shortened one stops being overwatched after the Job is
+// gone — and a re-review's 45-min Job keeps its stream until the
+// summary posts. A failed tenant lookup degrades to the
+// review-kind default: the stream is a diagnostic, so a store
+// hiccup shortens the relay rather than failing the request. The
+// failure Warns so a truncated stream is attributable in a
+// retrospective — a store error and a tenant with no override
+// otherwise look identical.
+func (h *Handler) runStreamDeadlineSecs(ctx context.Context, run store.Run) time.Duration {
+	tenantDeadline := int64(0)
+	if run.TenantID != "" {
+		cfg, err := h.store.GetTenantConfig(ctx, run.TenantID)
+		if err != nil {
+			h.logger.Warn("admin run stream tenant deadline lookup", "tenant", run.TenantID, "err", err)
+		} else {
+			_, _, tenantDeadline = tenantRunnerResources(string(cfg.RunnerResources))
+		}
+	}
+	return time.Duration(resolveJobDeadlineSecs(tenantDeadline, int64(run.ReviewNumber))) * time.Second
 }
 
 // tenantRunnerResources parses the tenant's runner_resources
