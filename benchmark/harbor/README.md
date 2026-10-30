@@ -99,8 +99,47 @@ review-bench/reviewbench-public@v1` gates the corpus copy itself.
 
 ## The model matrix and the ladder
 
-BOOP-459 varies `OPENROUTER_MODEL` (via `-m`) across the same frozen corpus;
-BOOP-460 runs the ladder (`-l 50 -n 10`, then `-k 1 -n 10` full corpus) on
-amd64 compute, checker-gated, archived under `results/`. The judge is the
-plugin's Claude Opus 5 — a different series from the local loop's Sonnet 5
-judge; never compare across judges (BOOP-464 records the split).
+BOOP-459 varies the model across the same frozen corpus by passing the
+OpenRouter slug to `harbor run -m` — the wrapper maps it to
+`RB_CONFIG_MODEL` byte for byte, a behavior pinned by
+`test_boop_agent.py` (`test_model_matrix_slug_passthrough`), and Harbor
+records the model in the trial metadata. Scope: at least two models on
+the 25–50 PR subset first (`-l 50` covers it); full corpus only for a
+model the maintainer promotes. Round repeats (`-k`) come from the
+plugin's mean/σ reporting. BOOP-460 runs the ladder (`-l 50 -n 10`,
+then the full corpus `-k 1 -n 10`) on amd64 compute, checker-gated
+(`complete=1`, `scored_trials` = expected PRs × attempts), archived
+under `results/`.
+
+Both slices run inside the Harbor judge series (Claude Opus 5) — see
+`benchmark/README.md`'s "The two judge series"; the local loop's Sonnet
+5 series is never compared against these numbers.
+
+## Baseline agents (BOOP-463)
+
+Any Harbor-compatible agent runs the same frozen tasks under the same
+network policy and the same plugin verifier — that is the competitive
+half of this epic, and the numbers land beside Boop's own under
+`results/` (and later in `docs/competitive-landscape.md`'s G6 row).
+
+One constraint the frozen task imposes, recorded here before any
+baseline spends: the frozen task's allowlist covers model-provider
+hosts (`openrouter.ai`, `api.anthropic.com`, …) but **not** package
+registries or CLI download hosts. Harbor's pre-integrated agents
+install their CLI _inside_ the sandbox during agent setup
+(`harbor.agents.installed.*` — e.g. Claude Code curls
+`downloads.claude.ai` or `npm install`s from the registry), so a
+baseline run must either:
+
+- pass `--allow-agent-host <install host>` — the runtime's own
+  mechanism; it extends the agent phase's allowlist only, leaving the
+  verifier's frozen `api.anthropic.com`-only policy intact — or
+- provision the CLI host-side into the payload, the way
+  `build-payload.sh` does for Boop's own runtime.
+
+Record the choice and the extra hosts with the run's evidence: the
+allowlist is part of what "same rules" means, and a baseline that
+silently needed a wider policy is not a like-for-like comparison.
+Each baseline also declares its credential split the way Boop's does
+— the reviewer sees only its own key; the judge key stays with the
+verifier.

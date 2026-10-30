@@ -160,6 +160,37 @@ class WiringTest(unittest.TestCase):
             self.assertIn("RB_HEAD", validate_cmd)
             self.assertIn("RB_BASE", validate_cmd)
 
+    def test_model_matrix_slug_passthrough(self) -> None:
+        """BOOP-459's pin: Harbor's `-m` reaches the adapter as
+        RB_CONFIG_MODEL untouched — OpenRouter ids pass through byte for
+        byte; the wrapper invents neither prefix nor default."""
+        slugs = [
+            "minimax/minimax-m2",
+            "anthropic/claude-opus-5",
+            "openai/gpt-5.2",
+            "vendor/model:with-special.chars",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for slug in slugs:
+                agent = _make_agent(Path(tmp), model_name=slug)
+                env = RecordingEnvironment(
+                    [
+                        {"stdout": "isolation guard passed", "return_code": 0},
+                        {"stdout": "", "return_code": 0},
+                        {"stdout": "findings ok: 1 finding(s)\n", "return_code": 0},
+                    ]
+                )
+                asyncio.run(agent.run("instruction", env, None))
+                adapter_env = env.calls[1][2]
+                self.assertEqual(
+                    adapter_env["RB_CONFIG_MODEL"],
+                    slug,
+                    f"-m {slug} must pass through unchanged",
+                )
+                # No invented alternate key: RB_CONFIG_MODEL is the only
+                # model seam the wrapper sets.
+                self.assertNotIn("RB_CONFIG_OPENROUTER_MODEL", adapter_env)
+
 
 def agent_options():
     """Parse the default options so the payload path is resolved the same

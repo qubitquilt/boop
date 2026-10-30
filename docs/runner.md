@@ -2948,6 +2948,16 @@ image itself is not buildable yet — no build host (BOOP-410).
 in-process against locally cached clones of the corpus, so both
 paths write findings a single judge reads.
 
+**Judge series** (BOOP-464): the local loop's judge is Claude
+Sonnet 5 — the leaderboard's documented judge — while the Harbor
+loop's judge is Claude Opus 5, frozen into every published task
+package (`task.toml`) and enforced by the runtime's
+`reviewbench-check-job`. The two series are never compared: every
+recorded score names its judge, and a delta between the series is a
+judge effect, not a review effect. See
+[benchmark/README.md](../benchmark/README.md) ("The two judge
+series") and [benchmark/harbor/README.md](../benchmark/harbor/README.md).
+
 ## Build
 
 ```

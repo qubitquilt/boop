@@ -105,6 +105,26 @@ surfaces as "matcher returned invalid JSON response"
 leaderboard's judge is Claude Sonnet 5 — record the judge provider
 and model with every result, since the model changes the scores.
 
+## The two judge series
+
+There are two, and they are never comparable:
+
+- **Sonnet 5** — the local loop's judge above, and the leaderboard's
+  documented judge (the ReviewBench checkout's `npm run judge`).
+- **Opus 5** — the Harbor loop's judge, frozen into every published
+  task package (`task.toml`: `judge_model = "claude-opus-5"`) and
+  enforced by the runtime's own `reviewbench-check-job` gate.
+
+Same pull requests, different judge, different numbers. Every
+recorded score names its judge: the local loop's records carry the
+judge invocation, the Harbor records carry the task package's judge
+fields, and every record in `benchmark/results/` states the judge per
+column. A delta between the two series is a judge effect, not a
+review effect — the parity record (BOOP-464) measures that split
+instead of folding the series together. The ladder and model-matrix
+slices each stay inside one series; cross-series comparisons are a
+documentation error.
+
 ## The Harbor loop
 
 `harbor/` runs the adapter through ReviewBench's official Harbor runtime:
@@ -119,10 +139,9 @@ only, and the frozen task layout matches the adapter's RB_* surface).
 
 This loop needs no bench image: the sandbox-side runtime travels in as a
 payload tarball (`harbor/build-payload.sh`), pinned to the same node/rtk
-versions as the production image. The judge here is the plugin's
-Claude Opus 5 — a different series from the local loop's Sonnet 5 judge;
-never compare numbers across the two series, and record the judge with
-every result. Run records land under `benchmark/results/` (BOOP-460).
+versions as the production image. Run records land under
+`benchmark/results/` (BOOP-460); the judge is the plugin's Opus 5, the
+second of the two judge series above.
 
 ## The container image
 
