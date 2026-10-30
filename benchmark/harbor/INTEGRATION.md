@@ -76,10 +76,41 @@ Ubuntu, Docker Desktop's VM, or WSL2. Docs record the WSL2 caveat: kernels
 older than the validated 6.18.x WSL kernel fail the `CONFIG_NFT_FIB_INET`
 requirement. **Status at writing: this repo's dev environment has no Docker
 daemon, so the check is a per-host gate to run on the compute chosen for
-BOOP-460 (a `ubuntu-latest` GitHub Actions runner is amd64 with Docker; a
-local amd64 host is the alternative). It passes on hosts meeting the
-documented kernel requirement, and BOOP-460's runbook repeats it as step one
-of the ladder.**
+BOOP-460. It passes on hosts meeting the documented kernel requirement, and
+BOOP-460's runbook repeats it as step one of the ladder.**
+
+### The compute choice has one more constraint: this repo's CI guard
+
+The ticket names `ubuntu-latest` as an option, but this repo has a settled
+policy against GitHub-hosted runners: BOOP-378 moved every job onto the
+self-hosted ARC `boop-runner-set` (GitHub bills hosted minutes and not
+self-hosted minutes), and `ci-runner-guard.yaml` fails any workflow change
+that reintroduces a hosted `runs-on:` — the required check "no GitHub-hosted
+runners" scans for exactly `runs-on: (ubuntu|windows|macos)-(latest|N)`.
+A ladder workflow on `ubuntu-latest` would fail that guard, so the hosted
+route would need an explicit policy reversal, not just a new workflow.
+
+The self-hosted route does not fit either, as built today: the homelab
+cluster nodes and `boop-runner-set` runners are arm64 (docs/deployment.md),
+which is the BOOP-410 failure mode — the Harbor sandbox and its payload are
+x86-64-only. So the realistic compute options for the ladder are:
+
+- **a local amd64 host** running `harbor` operator-side — no workflow, no
+  guard interaction, keys stay operator-supplied per-run env (the epic's
+  stated surface), and the smoke (BOOP-461) plus the ladder (BOOP-460) both
+  run there unchanged;
+- **an amd64 self-hosted runner** added to the ARC scale set — still free of
+  hosted minutes, but the scale set is owned by `homelab-infra`
+  (`apps/dev-tools/github-runner/overlays/pugquilt/`), so it is upstream
+  infra work, and it needs amd64 hardware;
+- **`ubuntu-latest`** — amd64 with Docker preinstalled, but billed minutes,
+  off-policy per BOOP-378, blocked by the required guard, and the full
+  219-PR ladder (~2,190 trials × the wall clock) would be a large bill on
+  the small runners' disk/CPU anyway.
+
+Nothing in this epic requires CI: the wrapper, payload and checker all run
+from a shell. BOOP-460 records the compute choice when the ladder actually
+runs; until then this note's job is to keep the constraint visible.
 
 ## x86-64: the sandbox is amd64-only, and the payload respects that
 
