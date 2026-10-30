@@ -98,6 +98,29 @@ test("reconcileSummary: patches path:line when narrator misroutes a row (boop-21
   assert.equal(report.rowsDropped, 0);
 });
 
+test("reconcileSummary: reads a row whose path cell carries an escaped pipe", () => {
+  // The narrator escaped a literal pipe inside the path cell (`\|`).
+  // The old regex ended the cell at the raw pipe and shifted every
+  // later cell; the row grammar's split keeps the row whole, so the
+  // reconciler sees one well-formed row and reconciles it like any
+  // other misrouted one.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `apps/x/a\\|b.go:184` | magic number |",
+    "",
+  ].join("\n");
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings());
+  assert.equal(report.rowsSeen, 1);
+  assert.equal(report.rowsDropped, 0);
+  // The drifted path:line does not match canonical F-1, so the row is
+  // patched to the canonical location — proof the row parsed.
+  assert.equal(report.rowsPatched, 1);
+  assert.match(out, /apps\/receiver\/internal\/store\/installations\.go:184/);
+  assert.doesNotMatch(out, /a\\\|b\.go/);
+});
+
 test("reconcileSummary: swaps severity tag when narrator mis-tagged a tier", () => {
   // The narrator put a Blocking tag on what is actually a
   // Follow-up (canonical F-2 at rate_limit.go:98).

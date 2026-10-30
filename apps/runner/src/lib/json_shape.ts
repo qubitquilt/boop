@@ -8,6 +8,32 @@
 // one edit per call site.
 
 /**
+ * jsonFenceBody returns the body of a JSON code fence (``` or
+ * ```json, ASCII-case-insensitive tag) or null when the text is not
+ * one. `whole` requires the fence to span the entire input, with only
+ * whitespace after the closing fence; otherwise the first fenced
+ * block anywhere is returned (the prose-prefixed shape, boop-214-v2-11).
+ *
+ * Hand-scanned rather than matched: the old regexes sandwiched a lazy
+ * `[\s\S]*?` between two `\s*` groups, which backtracks super-linearly
+ * on whitespace-heavy input (SonarQube typescript:S8786). Here the
+ * fences are found with indexOf and the body is sliced, so the work is
+ * linear in the input length.
+ */
+export function jsonFenceBody(text: string, whole: boolean): string | null {
+  const s = text ?? "";
+  if (!s) return null;
+  const open = whole ? (s.startsWith("```") ? 0 : -1) : s.indexOf("```");
+  if (open < 0) return null;
+  let bodyStart = open + 3;
+  if (s.slice(bodyStart, bodyStart + 4).toLowerCase() === "json") bodyStart += 4;
+  const close = whole ? s.lastIndexOf("```") : s.indexOf("```", bodyStart);
+  if (close < bodyStart) return null;
+  if (whole && s.slice(close + 3).trim() !== "") return null;
+  return s.slice(bodyStart, close).trim();
+}
+
+/**
  * Strip a leading ` ```json ` (or ` ``` `) fence and a trailing
  * ` ``` ` from a string, returning the trimmed result. The LLM
  * is asked to return raw JSON but sometimes wraps it in a code
@@ -27,8 +53,8 @@ export function stripJsonFence(text: string | null | undefined): string {
   // Strategy 1: the text *starts* with a JSON fence and ends
   // with one. Pure-form wrap, what the original implementation
   // handled.
-  const wholeFence = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```\s*$/i);
-  if (wholeFence && wholeFence[1] !== undefined) return wholeFence[1].trim();
+  const wholeFence = jsonFenceBody(s, true);
+  if (wholeFence !== null) return wholeFence;
   // Strategy 2: prose-prefixed fenced block. The text contains
   // a ```json ... ``` block surrounded by other content
   // (analysis prose before, sometimes prose after). Extract
@@ -37,8 +63,8 @@ export function stripJsonFence(text: string | null | undefined): string {
   // findings: ```json { ... } ```" parses as JSON failure
   // and the runner emits the unparsed-fallback finding with
   // the entire response as its body.
-  const innerFence = s.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  if (innerFence && innerFence[1] !== undefined) return innerFence[1].trim();
+  const innerFence = jsonFenceBody(s, false);
+  if (innerFence !== null) return innerFence;
   // Strategy 3: a bare JSON object or array sitting in prose.
   // Walk the string for the first `{` (object) or `[` (array)
   // and the matching closer, and return that span. Handles

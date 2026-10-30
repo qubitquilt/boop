@@ -111,7 +111,25 @@ export type TocEntry = {
 // deliberately: it is rare in generated knowledge, and a false
 // positive here puts a line range in front of a model that does
 // not exist, which is worse than a heading the TOC misses.
-const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
+const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.+)$/;
+
+/**
+ * headingText strips a heading's closing `###` decoration and
+ * surrounding spaces. The old single regex encoded this in a lazy
+ * capture plus `[ \t]*#*[ \t]*$`, which backtracked super-linearly on
+ * a long decorated heading (SonarQube typescript:S8786); the scan is
+ * linear and keeps the lazy capture's one-character floor.
+ */
+function headingText(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && (raw[end - 1] === " " || raw[end - 1] === "\t")) end -= 1;
+  while (end > 0 && raw[end - 1] === "#") end -= 1;
+  while (end > 0 && (raw[end - 1] === " " || raw[end - 1] === "\t")) end -= 1;
+  // The lazy capture kept at least one character, so an all-decoration
+  // heading keeps its first one.
+  return raw.slice(0, end === 0 ? 1 : end);
+}
+
 // A fence opener is 3+ backticks or 3+ tildes at the start of a
 // line (optionally indented). A closer uses the same character and
 // is at least as long.
@@ -149,7 +167,7 @@ export function parseHeadings(body: string): TocEntry[] {
     if (!match) continue;
     heads.push({
       level: match[1]!.length,
-      text: match[2]!.trim(),
+      text: headingText(match[2]!).trim(),
       startLine: i + 1,
     });
   }

@@ -293,3 +293,44 @@ test("fetchRepoLearnings needs dashboard credentials", async () => {
   );
   assert.equal(calls.length, 0);
 });
+
+// --- heading decoration -------------------------------------------------
+//
+// parseHeadings' heading grammar moved from a lazy capture with a
+// `[ \t]*#*[ \t]*$` tail into a linear scan (SonarQube
+// typescript:S8786). These pin the decoration rules and the
+// linear-time promise on a long decorated line.
+
+test("parseHeadings strips a closing # decoration", () => {
+  const body = "## Title ##\n\n### Sub#tag\n";
+  assert.deepEqual(
+    parseHeadings(body).map((e) => e.text),
+    ["Title", "Sub#tag"],
+  );
+});
+
+test("parseHeadings keeps one character of an all-decoration heading", () => {
+  assert.deepEqual(
+    parseHeadings("## #\n").map((e) => e.text),
+    ["#"],
+  );
+});
+
+test("parseHeadings parses a whitespace-run heading without backtracking", { timeout: 30_000 }, () => {
+  // Revert tripwire: the old `(.+?)[ \t]*#*[ \t]*$` re-scanned the
+  // trailing whitespace run from every capture length and measured
+  // 255 s on 8 KB of this shape — the heading text never settles, so
+  // the tail keeps failing until the last character. The linear scan
+  // answers in under a millisecond.
+  const body = "## " + "a".repeat(8_192) + " ".repeat(8_192) + "x\n";
+  const start = process.hrtime.bigint();
+  const heads = parseHeadings(body);
+  const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.equal(heads.length, 1);
+  // The heading text keeps the internal whitespace run — the old lazy
+  // capture produced the same shape.
+  assert.ok(heads[0]!.text.startsWith("aaaa"));
+  assert.ok(heads[0]!.text.endsWith("x"));
+  assert.equal(heads[0]!.text.length, 8_192 + 8_192 + 1);
+  assert.ok(elapsedMs < 2_000, `parse took ${elapsedMs.toFixed(0)}ms`);
+});

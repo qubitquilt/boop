@@ -10,6 +10,7 @@ import {
   writeArtifact,
   verifyArtifact,
   renderPrometheusSnapshot,
+  stripMarkdownForMd,
   isSnippetScoped,
   SNIPPET_CAP,
   ZERO_FINDING_TOTALS,
@@ -1737,4 +1738,45 @@ test("writeArtifact: findings.json omits `overflow` when nothing rendered (BOOP-
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }
+});
+
+// --- stripMarkdownForMd footer ------------------------------------------
+//
+// The footer strip moved from `\n*<sub>Posted by BoopPr[\s\S]*?</sub>
+// \s*$` into a lastIndexOf scan (SonarQube typescript:S8786). These
+// pin what counts as the footer and the linear-time promise.
+
+test("stripMarkdownForMd drops a trailing Posted-by footer", () => {
+  const body = "## TL;DR\n\nbody text\n\n<sub>Posted by BoopPr · [run](x)</sub>\n";
+  assert.equal(stripMarkdownForMd(body), "## TL;DR\n\nbody text\n");
+});
+
+test("stripMarkdownForMd keeps a footer-shaped line that is not trailing", () => {
+  const body = "<sub>Posted by BoopPr</sub>\n\nafter\n";
+  assert.equal(stripMarkdownForMd(body), "<sub>Posted by BoopPr</sub>\n\nafter\n");
+});
+
+test("stripMarkdownForMd strips a footer that spans many </sub> fragments", () => {
+  // The lazy capture crossed every earlier `</sub>` until the body
+  // ended; the scan reaches the last one directly.
+  const body =
+    "x".repeat(1_000_000) +
+    "<sub>Posted by BoopPr " +
+    "</sub>y".repeat(100_000) +
+    "</sub>\n";
+  const out = stripMarkdownForMd(body);
+  assert.doesNotMatch(out, /Posted by BoopPr/);
+});
+
+test("stripMarkdownForMd answers an unterminated footer without backtracking", { timeout: 30_000 }, () => {
+  // Revert tripwire: the old `\n*<sub>Posted by BoopPr[\s\S]*?</sub>\s*$`
+  // re-ran its leading `\n*` from every start position when the footer
+  // never closes, and measured 23 s on 128 KB of this shape
+  // (quadratic). The scan returns after one lastIndexOf.
+  const body = "\n".repeat(262_144) + "<sub>Posted by BoopPr";
+  const start = process.hrtime.bigint();
+  const out = stripMarkdownForMd(body);
+  const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.match(out, /Posted by BoopPr/);
+  assert.ok(elapsedMs < 2_000, `strip took ${elapsedMs.toFixed(0)}ms`);
 });

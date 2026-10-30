@@ -6,6 +6,7 @@
 // Approved rules are injected as lenses in subsequent reviews.
 
 import { fetchRunJson, postRunJson } from "./dashboard.ts";
+import { jsonFenceBody } from "./json_shape.ts";
 import { callOpenRouter } from "./openrouter/sdk.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { buildMinedRulesPrompt } from "./mined_rules_prompt.ts";
@@ -202,8 +203,7 @@ export function parseMinedRuleCandidates(answer: string): MinedRuleCandidate[] {
 	const trimmed = (answer || "").trim();
 	if (!trimmed) return [];
 	// The model may wrap the JSON in a fenced block.
-	const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(trimmed);
-	const body = fenced ? fenced[1]! : trimmed;
+	const body = jsonFenceBody(trimmed, true) ?? trimmed;
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(body);

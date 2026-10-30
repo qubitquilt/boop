@@ -161,26 +161,218 @@ export function parseReviewOutput(output: string): Review {
   };
 }
 
+// --- marker scanning ----------------------------------------------------
+//
+// The structured block is a sequence of `=== NAME ===` markers. The
+// three matchers below used to be single regexes whose lazy
+// `[\s\S]*?` captures competed for the same markers: on a long
+// completion the engine backtracks super-linearly (SonarQube
+// typescript:S8786), so a pathological narrator reply could burn the
+// Job's whole time budget before the deadline killed it. The helpers
+// read the markers once, left to right, and every matcher below is
+// linear in the output length.
+//
+// The match semantics are the ones the incidents pinned: which marker
+// wins, what counts as a section body, and the three recovery paths'
+// shapes. The per-matcher comments say which regex each reproduces.
+
+const SUMMARY_NAME = "SUMMARY";
+const INLINE_NAME = "INLINE COMMENTS";
+const CONFIDENCE_NAME = "CONFIDENCE";
+const END_NAME = "END";
+
+/**
+ * indexOfAsciiCI is the first `needle` at or after `from`, folding
+ * ASCII case only. The marker names are ASCII; a full Unicode fold
+ * (toLowerCase) can change string length, so it would make the
+ * returned index lie.
+ */
+function indexOfAsciiCI(haystack: string, needle: string, from: number): number {
+  const start = Math.max(0, from);
+  const last = haystack.length - needle.length;
+  for (let i = start; i <= last; i += 1) {
+    if (startsWithAsciiCI(haystack, needle, i)) return i;
+  }
+  return -1;
+}
+
+/**
+ * startsWithAsciiCI is `indexOfAsciiCI(...) === at` in O(name) — a
+ * bounded check. The marker scanners test a name at a known position
+ * once per candidate; routing that through a full search would make
+ * every candidate cost a scan of the remaining output.
+ */
+function startsWithAsciiCI(s: string, name: string, at: number): boolean {
+  if (at < 0 || at + name.length > s.length) return false;
+  for (let j = 0; j < name.length; j += 1) {
+    const a = s.charCodeAt(at + j);
+    const b = name.charCodeAt(j);
+    if (a !== b && (a | 32) !== (b | 32)) return false;
+  }
+  return true;
+}
+
+/** First index at or after `from` that is not whitespace. */
+function skipSpace(s: string, from: number): number {
+  let i = from;
+  while (i < s.length && isWhitespace(s[i]!)) i += 1;
+  return i;
+}
+
+/** First index at or before `from` whose next character is not whitespace. */
+function skipSpaceBack(s: string, from: number): number {
+  let i = from;
+  while (i > 0 && isWhitespace(s[i - 1]!)) i -= 1;
+  return i;
+}
+
+function isWhitespace(ch: string | undefined): boolean {
+  return ch !== undefined && /\s/.test(ch);
+}
+
+function isTripleAt(s: string, at: number): boolean {
+  return at >= 0 && s.startsWith("===", at);
+}
+
+/**
+ * findNamedMarker locates `=== <name> ===` at or after `from`,
+ * whitespace-tolerant around the name and ASCII case-insensitive.
+ */
+function findNamedMarker(
+  s: string,
+  name: string,
+  from: number,
+): { start: number; end: number } | null {
+  let at = s.indexOf("===", from);
+  while (at >= 0) {
+    const afterOpen = skipSpace(s, at + 3);
+    if (startsWithAsciiCI(s, name, afterOpen)) {
+      const afterName = skipSpace(s, afterOpen + name.length);
+      if (isTripleAt(s, afterName)) return { start: at, end: afterName + 3 };
+    }
+    at = s.indexOf("===", at + 1);
+  }
+  return null;
+}
+
+/**
+ * findLooseMarker locates a marker by name alone and reports the
+ * `===` directly before the name when there is one (`start` is -1
+ * otherwise). The strict and missing-END matchers allow arbitrary
+ * text between a section boundary and "INLINE COMMENTS", so their
+ * inline marker is found this way; they only read `end`.
+ */
+function findLooseMarker(
+  s: string,
+  name: string,
+  from: number,
+): { start: number; end: number } | null {
+  let nameAt = indexOfAsciiCI(s, name, from);
+  while (nameAt >= 0) {
+    const afterName = skipSpace(s, nameAt + name.length);
+    if (isTripleAt(s, afterName)) {
+      const openAt = skipSpaceBack(s, nameAt);
+      return {
+        start: isTripleAt(s, openAt - 3) ? openAt - 3 : -1,
+        end: afterName + 3,
+      };
+    }
+    nameAt = indexOfAsciiCI(s, name, nameAt + 1);
+  }
+  return null;
+}
+
+/**
+ * findBoundedMarker locates a marker that is bracketed by `===` on
+ * both sides — `=== <name> ===` with the opening fence immediately
+ * before the name — walking past name occurrences that only have the
+ * closing fence. The no-opener matcher's summary ends at the opening
+ * fence, so a bare name occurrence in prose cannot serve: the old
+ * regex kept scanning for a well-formed marker and so does this.
+ */
+function findBoundedMarker(
+  s: string,
+  name: string,
+  from: number,
+): { start: number; end: number } | null {
+  let nameAt = indexOfAsciiCI(s, name, from);
+  while (nameAt >= 0) {
+    const afterName = skipSpace(s, nameAt + name.length);
+    if (isTripleAt(s, afterName)) {
+      const openAt = skipSpaceBack(s, nameAt);
+      if (isTripleAt(s, openAt - 3)) {
+        return { start: openAt - 3, end: afterName + 3 };
+      }
+    }
+    nameAt = indexOfAsciiCI(s, name, nameAt + 1);
+  }
+  return null;
+}
+
+/**
+ * readTail reads the tail of a block whose inline section ends at the
+ * `===` it returns: an optional `=== CONFIDENCE === <raw> ===`
+ * followed by the required `=== END ===`. A `===` inside the inline
+ * body that opens neither marker is body text, as the lazy captures
+ * treated it.
+ *
+ * The first END marker after `from` is found once, up front. Every
+ * CONFIDENCE candidate before it reaches that same END — no marker
+ * text can hide a `===`, so no body can jump past it — which is what
+ * keeps this scan linear where the regex it replaced re-searched the
+ * whole remainder from every CONFIDENCE candidate.
+ */
+function readTail(s: string, from: number): { inlineEnd: number; confidenceRaw: string } | null {
+  const endMarker = findNamedMarker(s, END_NAME, from);
+  if (!endMarker) return null;
+  let at = s.indexOf("===", from);
+  while (at >= 0 && at < endMarker.start) {
+    const afterOpen = skipSpace(s, at + 3);
+    if (startsWithAsciiCI(s, CONFIDENCE_NAME, afterOpen)) {
+      const afterName = skipSpace(s, afterOpen + CONFIDENCE_NAME.length);
+      if (isTripleAt(s, afterName)) {
+        return { inlineEnd: at, confidenceRaw: s.slice(afterName + 3, endMarker.start) };
+      }
+    }
+    at = s.indexOf("===", at + 1);
+  }
+  return { inlineEnd: endMarker.start, confidenceRaw: "" };
+}
+
+/**
+ * matchStrictBlock reproduces
+ *
+ *   === SUMMARY === <summary> === [anything] INLINE COMMENTS ===
+ *   <inline> === [CONFIDENCE === <raw> ===] END ===
+ *
+ * The summary ends at the first `===` after the opener — a stray
+ * `===` in the body truncates it, exactly as the old lazy capture
+ * did — and the inline marker may follow arbitrary text.
+ */
 function matchStrictBlock(output: string): {
   summary: string;
   inlineBlock: string;
   confidenceRaw: string;
 } | null {
-  const m = output.match(
-    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
-  );
-  if (!m) return null;
+  const opener = findNamedMarker(output, SUMMARY_NAME, 0);
+  if (!opener) return null;
+  const cut = output.indexOf("===", opener.end);
+  if (cut < 0) return null;
+  const inline = findLooseMarker(output, INLINE_NAME, cut + 3);
+  if (!inline) return null;
+  const tail = readTail(output, inline.end);
+  if (!tail) return null;
   return {
-    summary: m[1] || "",
-    inlineBlock: m[2] || "",
-    confidenceRaw: m[3] || "",
+    summary: output.slice(opener.end, cut),
+    inlineBlock: output.slice(inline.end, tail.inlineEnd),
+    confidenceRaw: tail.confidenceRaw,
   };
 }
 
 // matchNoOpenerBlock is the recovery path for the 2026-08-28
 // incident: a model emitted a "parseError: ..." preamble + the
 // review body + INLINE COMMENTS / CONFIDENCE / END markers with
-// no "=== SUMMARY ===" opener. The strict regex rejects this; the
+// no "=== SUMMARY ===" opener. The strict matcher rejects this; the
 // recovery path treats everything before "=== INLINE COMMENTS ==="
 // as the summary. The shape guard (`looksLikeReviewShape`) is
 // what actually decides whether to land the recovered body, so a
@@ -190,20 +382,21 @@ function matchNoOpenerBlock(output: string): {
   inlineBlock: string;
   confidenceRaw: string;
 } | null {
-  const m = output.match(
-    /([\s\S]*?)\s*===\s*INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
-  );
-  if (!m) return null;
+  const inline = findBoundedMarker(output, INLINE_NAME, 0);
+  if (!inline) return null;
+  const tail = readTail(output, inline.end);
+  if (!tail) return null;
+  const inlineBlock = output.slice(inline.end, tail.inlineEnd);
   // Require at least one of the post-INLINE markers to be present,
-  // otherwise this regex matches almost any text with "=== END ==="
-  // anywhere in it.
-  const hasConfidence = (m[3] || "").trim().length > 0;
-  const hasInlineBlock = (m[2] || "").trim().length > 0;
+  // otherwise this matcher matches almost any text with
+  // "=== END ===" anywhere in it.
+  const hasConfidence = tail.confidenceRaw.trim().length > 0;
+  const hasInlineBlock = inlineBlock.trim().length > 0;
   if (!hasConfidence && !hasInlineBlock) return null;
   return {
-    summary: m[1] || "",
-    inlineBlock: m[2] || "",
-    confidenceRaw: m[3] || "",
+    summary: output.slice(0, inline.start),
+    inlineBlock,
+    confidenceRaw: tail.confidenceRaw,
   };
 }
 
@@ -214,21 +407,39 @@ function matchNoOpenerBlock(output: string): {
 // `=== CONFIDENCE ===` so we know the model got past the
 // inline-comments section (a model that stopped before CONFIDENCE
 // has not produced a block worth recovering — the SUMMARY may be a
-// half-formed sentence).
+// half-formed sentence). The block ends at the end of the output,
+// with up to three closing `=` tolerated.
 function matchMissingEndBlock(output: string): {
   summary: string;
   inlineBlock: string;
   confidenceRaw: string;
 } | null {
-  const m = output.match(
-    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*CONFIDENCE\s*===\s*([\s\S]*?)\s*={0,3}\s*$/i,
-  );
-  if (!m) return null;
+  const opener = findNamedMarker(output, SUMMARY_NAME, 0);
+  if (!opener) return null;
+  const cut = output.indexOf("===", opener.end);
+  if (cut < 0) return null;
+  const inline = findLooseMarker(output, INLINE_NAME, cut + 3);
+  if (!inline) return null;
+  const confidence = findNamedMarker(output, CONFIDENCE_NAME, inline.end);
+  if (!confidence) return null;
   return {
-    summary: m[1] || "",
-    inlineBlock: m[2] || "",
-    confidenceRaw: m[3] || "",
+    summary: output.slice(opener.end, cut),
+    inlineBlock: output.slice(inline.end, confidence.start),
+    confidenceRaw: stripTrailingEquals(output.slice(confidence.end)),
   };
+}
+
+/**
+ * stripTrailingEquals removes the `={0,3}\s*$` the missing-END block
+ * tolerates as a truncated closing marker.
+ */
+function stripTrailingEquals(body: string): string {
+  let end = body.length;
+  while (end > 0 && isWhitespace(body[end - 1]!)) end -= 1;
+  for (let eq = 0; eq < 3 && end > 0 && body[end - 1] === "="; eq += 1) {
+    end -= 1;
+  }
+  return body.slice(0, end);
 }
 
 // stripRecoveryPreamble trims the noise that some models emit before
@@ -297,37 +508,14 @@ function finalizeReview(
       inlineComments.push(json);
       continue;
     }
-    let refPath = "";
-    let lineStr = "";
-    let body = "";
-    let narratorId: string | undefined;
-    const idMatch = line.match(/^([A-Za-z]+\d+):\s+(\S+?):(\d+):\s+(.*)$/);
-    if (idMatch) {
-      narratorId = idMatch[1];
-      refPath = idMatch[2] || "";
-      lineStr = idMatch[3] || "";
-      body = idMatch[4] || "";
-    } else {
-      const m = line.match(/^(\S+?):(\d+):\s+(.*)$/);
-      if (!m) continue;
-      refPath = m[1] || "";
-      lineStr = m[2] || "";
-      body = m[3] || "";
-    }
-    if (!refPath || !lineStr || body == null) continue;
-    const lineNum = Number(lineStr);
-    if (!Number.isInteger(lineNum) || lineNum < 1) continue;
+    const legacy = parseLegacyInlineLine(line);
+    if (!legacy) continue;
     // Attach `narratorId` so the reconciler can match by id
     // first and fall back to position. The downstream
     // pipeline (inlinesStage, postInlineComments) reads only
     // path/line/body, so the extra field is invisible to
     // production but useful for the reconciler + audit.
-    inlineComments.push({
-      path: refPath,
-      line: lineNum,
-      body,
-      ...(narratorId ? { narratorId } : {}),
-    });
+    inlineComments.push(legacy);
   }
 
   const confidence: Review["confidence"] = ["high", "medium", "low"].includes(
@@ -337,6 +525,66 @@ function finalizeReview(
     : "medium";
 
   return { summary, inlineComments, confidence, parseError: null, ...baseFields };
+}
+
+// parseLegacyInlineLine reads one pre-438 inline line:
+//
+//   id: path:line: body   — id is the narrator's finding label
+//   path:line: body       — the oldest form
+//
+// Hand-scanned rather than matched: the old pair of regexes chained
+// lazy `\S+?` groups whose backtracking grew with the line length
+// (typescript:S8786). The grammar is unchanged — the path is
+// whitespace-free, the line anchor is the first `:digits:` boundary
+// after it, and the body is the rest of the line.
+function parseLegacyInlineLine(line: string): {
+  path: string;
+  line: number;
+  body: string;
+  narratorId?: string;
+} | null {
+  let rest = line;
+  let narratorId: string | undefined;
+  const id = /^([A-Za-z]+\d+):\s+/.exec(rest);
+  if (id) {
+    narratorId = id[1];
+    rest = rest.slice(id[0].length);
+  }
+  // The path cannot contain whitespace (the old `\S+?`), so only
+  // colons before the first whitespace can end it.
+  const ws = rest.search(/\s/);
+  const limit = ws < 0 ? rest.length : ws;
+  let colon = rest.indexOf(":");
+  while (colon > 0 && colon < limit) {
+    const tail = rest.slice(colon + 1);
+    const digits = digitPrefix(tail);
+    if (digits > 0 && tail[digits] === ":" && isWhitespace(tail[digits + 1])) {
+      let bodyStart = digits + 1;
+      while (bodyStart < tail.length && isWhitespace(tail[bodyStart]!)) bodyStart += 1;
+      const lineNum = Number(tail.slice(0, digits));
+      if (Number.isInteger(lineNum) && lineNum >= 1) {
+        return {
+          path: rest.slice(0, colon),
+          line: lineNum,
+          body: tail.slice(bodyStart),
+          ...(narratorId ? { narratorId } : {}),
+        };
+      }
+    }
+    colon = rest.indexOf(":", colon + 1);
+  }
+  return null;
+}
+
+/** Number of leading ASCII digits in `s`. */
+function digitPrefix(s: string): number {
+  let n = 0;
+  while (n < s.length) {
+    const code = s.charCodeAt(n);
+    if (code < 48 || code > 57) break;
+    n += 1;
+  }
+  return n;
 }
 
 // parseInlineJsonLine parses the BOOP-438 JSON inline shape:

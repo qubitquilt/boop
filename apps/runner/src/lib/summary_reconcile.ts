@@ -79,6 +79,7 @@
 //     them as PR review comments); they don't carry severity tags.
 
 import type { DedupeRecordEntry, Finding } from "../types.ts";
+import { parseFindingsRow, TIER_WORD } from "./table_row.ts";
 
 // Inline-comment shape that the reconciler reads. The
 // narrate sub-stage's `state.review.inlineComments` is the
@@ -131,14 +132,13 @@ const ID_PREFIX_TO_TIER: Record<string, Severity> = {
 const ROW_HEADER_RE =
   /^\|\s*(?:ID|Id|id)\s*\|\s*(?:Tier|tier)\s*\|\s*(?:File|file)\s*[:：]\s*(?:Line|line)\s*\|\s*(?:Summary|summary|Issue|issue)\s*\|/;
 
-// The path cell can be empty (`| |`), backticked
-// (`\`path:line\``), bare (`path:line`), or just backticks
-// (`\`\`` — what the narrator emits when it forgets to fill
-// the cell). Match all four shapes so the reconciler can
-// patch the row instead of letting the empty cell ship to
-// the PR (boop-210-5).
-const ROW_RE =
-  /^\|\s*([A-Za-z]+)(\d+)\s*\|\s*([^|]+?)\s*\|\s*`?([^|`]*?)(?::(\d+))?`?\s*\|\s*(.+?)\s*\|\s*$/;
+// The row grammar lives in table_row.ts: the formatter reads the same
+// rows, and the two used to carry byte-identical regexes. The parser
+// is linear in the row length (the regex backtracked super-linearly
+// on long summary cells, SonarQube typescript:S8786). The path cell
+// shapes — empty, backticked, bare, or bare backticks — are handled
+// there, so a narrator's empty File : Line cell can still be patched
+// instead of shipping (boop-210-5).
 
 export type ReconcileReport = {
   rowsSeen: number;
@@ -784,15 +784,10 @@ export type OverflowEntry = {
   title: string;
 };
 
-// The tier word map — the plain spelling the section's raw tier cell
-// carries. postReview strips emoji, so the raw cell uses the word and
-// the presented-form rewrite badges the row from it.
-const TIER_WORD: Record<string, string> = {
-  blocking: "Blocking",
-  "follow-up": "Follow-up",
-  optional: "Optional",
-  info: "Info",
-};
+// The tier word map lives in table_row.ts, beside the row grammar:
+// the writer (alsoFlaggedRow below) and the reader
+// (parseAlsoFlaggedRow) must not be able to drift apart on the four
+// spellings.
 
 // escapeCellText keeps assembled text from breaking the table: a pipe
 // would split the cell, a newline would split the row.
@@ -1273,9 +1268,9 @@ export function dropFindingsRows(
   }
   const kept = lines.filter((line, index) => {
     if (!droppable.has(index)) return true;
-    const m = ROW_RE.exec(line);
-    if (!m) return true;
-    return !ids.has(`${m[1] ?? ""}${m[2] ?? ""}`);
+    const row = parseFindingsRow(line);
+    if (!row) return true;
+    return !ids.has(`${row.idPrefix}${row.idNumber}`);
   });
   return { summary: kept.join("\n"), rowsDropped: lines.length - kept.length };
 }
@@ -1598,19 +1593,16 @@ export function reconcileSummary(
     for (let j = span.rowStartIndex; j < span.rowEndIndex; j += 1) {
       const dataLine = lines[j] ?? "";
       rowsSeen += 1;
-      const rowMatch = ROW_RE.exec(dataLine);
-      if (!rowMatch) {
+      const row = parseFindingsRow(dataLine);
+      if (!row) {
         out.push(dataLine);
         keptThisTable += 1;
         continue;
       }
-      const [, idPrefix, idNum, tierText, pathText, lineText, summaryText] = rowMatch;
-      const rowNarratorId = `${idPrefix ?? ""}${idNum ?? ""}`;
-      const pathLine: string = lineText
-        ? `${pathText ?? ""}:${lineText}`
-        : (pathText ?? "");
-      const matched = idPrefix && idNum
-        ? lookupById(index, idPrefix, Number(idNum), inlineById)
+      const rowNarratorId = row.id;
+      const pathLine: string = row.line ? `${row.path}:${row.line}` : row.path;
+      const matched = row.idPrefix && row.idNumber
+        ? lookupById(index, row.idPrefix, Number(row.idNumber), inlineById)
         : undefined;
       if (!matched) {
         rowsDropped += 1;
@@ -1677,7 +1669,7 @@ export function reconcileSummary(
         continue;
       }
       const expectedNarratorId = matched.narratorId;
-      const tierOk = (tierText ?? "").trim() === expectedTier;
+      const tierOk = row.tierCell.trim() === expectedTier;
       const pathLineOk = pathLine === expectedPathLine;
       const idOk = rowNarratorId === expectedNarratorId;
       if (idOk && pathLineOk && tierOk) {
@@ -1698,7 +1690,7 @@ export function reconcileSummary(
       }
       const newRow =
         `| ${expectedNarratorId} | ${expectedTier} | ` +
-        `\`${expectedPathLine}\` | ${(summaryText ?? "").trim()} |`;
+        `\`${expectedPathLine}\` | ${row.summary.trim()} |`;
       out.push(newRow);
       keptThisTable += 1;
       recordKept(ledger, expectedNarratorId, matched.finding);

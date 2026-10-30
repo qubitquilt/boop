@@ -129,3 +129,46 @@ test("safeJsonParse: returns defaultValue on null / empty input", () => {
   assert.equal(safeJsonParse(undefined, fallback), fallback);
   assert.equal(safeJsonParse("", fallback), fallback);
 });
+
+// --- linear fence parsing ----------------------------------------------
+//
+// The fence strip used to be `\s*([\s\S]*?)\s*` sandwiches, which
+// backtrack super-linearly on whitespace-heavy input (SonarQube
+// typescript:S8786). These pin the parse and the linear-time promise.
+
+test("stripJsonFence: whole fence with a json tag", () => {
+  assert.equal(stripJsonFence('```json\n{"a":1}\n```'), '{"a":1}');
+  assert.equal(stripJsonFence("```JSON\n[]\n```"), "[]");
+  assert.equal(stripJsonFence("```\n{}\n```"), "{}");
+});
+
+test("stripJsonFence: prose-prefixed fence takes the first block", () => {
+  assert.equal(
+    stripJsonFence('Based on my analysis: ```json\n{"a":1}\n``` trailing prose'),
+    '{"a":1}',
+  );
+});
+
+test("stripJsonFence: a whole fence with trailing prose falls back to the inner block", () => {
+  assert.equal(stripJsonFence('```json\n{}\n```\nmore'), "{}");
+});
+
+test("stripJsonFence: an empty fence yields an empty body", () => {
+  assert.equal(stripJsonFence("``````"), "");
+});
+
+test("stripJsonFence: an unterminated fence with a long whitespace tail stays linear", { timeout: 30_000 }, () => {
+  // This is the revert tripwire: the old `^```(?:json)?\s*([\s\S]*?)\s*```\s*$`
+  // regex retried its lazy capture at every position of the trailing
+  // whitespace run and measured 4.9 s on 32 KB of this shape
+  // (quadratic), so reverting fails this test. The scan answers with
+  // two indexOf calls.
+  const pathological = "```json a" + " ".repeat(262_144);
+  const start = process.hrtime.bigint();
+  const body = stripJsonFence(pathological);
+  const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+  // No fence pair, no bare object: the trimmed text is returned as-is,
+  // matching the old strategy-3 fallback.
+  assert.equal(body, "```json a");
+  assert.ok(elapsedMs < 2_000, `strip took ${elapsedMs.toFixed(0)}ms`);
+});
