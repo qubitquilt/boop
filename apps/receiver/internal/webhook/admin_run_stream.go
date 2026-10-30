@@ -23,13 +23,11 @@ package webhook
 // The stream is bounded: a context deadline at the run's Job
 // deadline (runStreamDeadlineSecs — the review-kind default, or the
 // tenant's active_deadline_seconds override; BOOP-455) closes it
-// with an end event. No unbounded
-// relay. No
-// persistence here — stdout is canonical and BOOP-136 owns the
-// persisted copy; a pod disappearing mid-stream hands off to
-// BOOP-137's artifact path with a final end event carrying the
-// fresh store status (EventSource reconnects while the run is
-// still in flight).
+// with an end event. No unbounded relay. No persistence here —
+// stdout is canonical and BOOP-136 owns the persisted copy; a pod
+// disappearing mid-stream hands off to BOOP-137's artifact path
+// with a final end event carrying the fresh store status
+// (EventSource reconnects while the run is still in flight).
 
 import (
 	"bufio"

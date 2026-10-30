@@ -55,12 +55,17 @@ test("computeRunBudget returns null when there is no usable budget signal", () =
   assert.equal(computeRunBudget(100), null);
 });
 
-test("computeRunBudget's default clock anchors at boot, not at the call site", () => {
+test("computeRunBudget's default clock anchors at boot, not at the call site", async () => {
   // The default now is BOOT_AT_MS (module load), the closest anchor
   // to the Job's activeDeadlineSeconds origin the runner can observe.
   // Every other computeRunBudget test passes an explicit now, so a
   // revert to Date.now() would pass the suite and quietly restore
-  // the runStages-anchored clock — this pins it.
+  // the runStages-anchored clock — this pins it. The short timer
+  // makes the equality a real discriminator, not a lucky one: a
+  // reverted Date.now() reads one clock, so a call landing in the
+  // module-load millisecond would still pass; a few milliseconds of
+  // drift cannot.
+  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(computeRunBudget(1800)?.startedAt, BOOT_AT_MS);
 });
 
@@ -264,6 +269,104 @@ test("the ste polisher runs with budget remaining (BOOP-455)", async () => {
   );
   assert.equal(state.stePolisherIterations, 1);
   assert.equal(state.stePolisherFinalDrift, 1);
+});
+
+// --- the gates' specific constants (BOOP-455 review) ------------------------
+//
+// The fixtures above bracket the gates only from both ends — spent
+// → skip, 10 min → run — so a gate pointed at the wrong constant
+// (the reserve, the other gate's worst case, the spent boundary)
+// would still pass. These fixtures sit just inside and just outside
+// each gate's own worst case, so the gate is pinned to its constant
+// rather than to the shared endpoints.
+
+test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", async () => {
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "1" },
+  } as unknown as Deps;
+  let called = false;
+  const runPass = async () => {
+    called = true;
+    return { traps: [], suppressed: 0, ran: true };
+  };
+  // 121s remaining clears the 120s worst case — the pass runs.
+  await adversaryTrapsSubStage(
+    { ...fakeCtx } as Ctx,
+    deps,
+    { adversaryTrapPass: runPass },
+    {
+      findings: [],
+      rejectedFindings: [],
+      runBudget: { startedAt: Date.now(), budgetMs: 121_000 },
+    } as never,
+  );
+  assert.equal(called, true, "121s remaining clears the 120s worst case — the pass must run");
+  // 119s remaining is under the worst case — the pass skips.
+  called = false;
+  await adversaryTrapsSubStage(
+    { ...fakeCtx } as Ctx,
+    deps,
+    { adversaryTrapPass: runPass },
+    {
+      findings: [],
+      rejectedFindings: [],
+      runBudget: { startedAt: Date.now(), budgetMs: 119_000 },
+    } as never,
+  );
+  assert.equal(called, false, "119s remaining is under the 120s worst case — the pass must skip");
+});
+
+test("the polisher gate's threshold is steMaxIterations × the 60s per-iteration worst case (BOOP-455)", async () => {
+  // One iteration makes the loop's worst case itself one minute,
+  // so a remaining budget near one minute brackets the gate's
+  // constant directly: just over 60s runs, just under skips. This
+  // pins the multiplication — a gate that compared against
+  // STE_POLISHER_TIMEOUT_MS alone, TRAPS_TIMEOUT_MS, or the spent
+  // boundary would fail here.
+  const ctx = { ...fakeCtx, steMaxIterations: 1 } as Ctx;
+  const calls: string[] = [];
+  const deps = {
+    log: (stage: string, msg: string) => calls.push(`${stage}: ${msg}`),
+    errlog: () => {},
+    env: {},
+  } as unknown as Deps;
+  let called = false;
+  const runSteLint = async (review: never) => {
+    called = true;
+    return { review, iterations: 0, finalDrift: 0, telemetry: [] };
+  };
+  // 61s remaining clears the 1 × 60s worst case — the loop runs.
+  await steLintPolisherSubStage(
+    ctx,
+    deps,
+    { runSteLint },
+    {
+      review: fakeReview(),
+      steDriftCount: 3,
+      runBudget: { startedAt: Date.now(), budgetMs: 61_000 },
+    } as never,
+  );
+  assert.equal(called, true, "61s remaining clears the 1 × 60s worst case — the loop must run");
+  // 59s remaining is under the worst case — the loop skips.
+  calls.length = 0;
+  called = false;
+  await steLintPolisherSubStage(
+    ctx,
+    deps,
+    { runSteLint },
+    {
+      review: fakeReview(),
+      steDriftCount: 3,
+      runBudget: { startedAt: Date.now(), budgetMs: 59_000 },
+    } as never,
+  );
+  assert.equal(called, false, "59s remaining is under the 1 × 60s worst case — the loop must skip");
+  assert.ok(
+    calls.includes("ste-lint-polisher: skipped: review time budget low"),
+    `expected the skip log line, got ${JSON.stringify(calls)}`,
+  );
 });
 
 // --- the per-call SDK ceiling tightens to the budget ------------------------

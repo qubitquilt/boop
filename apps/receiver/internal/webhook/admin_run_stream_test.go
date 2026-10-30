@@ -7,6 +7,7 @@ package webhook
 // local server to pin the write-timeout exemption).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -204,6 +205,137 @@ func TestAdminRunLogStream_FallbackFollowsTenantDeadlineOverride(t *testing.T) {
 	if !strings.Contains(body, "event: end\n") {
 		t.Errorf("the tenant override must bound the stream with an end event: %q", body)
 	}
+}
+
+// TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades pins
+// the Warn branch in runStreamDeadlineSecs with a buffer logger
+// (BOOP-455 review). That branch is the only behavior the receiver
+// side of the delta adds, so a reverted Warn would pass the suite
+// silently. A tenant with no saved settings row reaches it too —
+// GetTenantConfig reports the unknown-config sentinel for that
+// steady state — and the Warn is what keeps a degraded stream
+// attributable in a retrospective instead of indistinguishable
+// from a tenant with no override. The table pins the Warn and the
+// degrade together.
+func TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		tenantID     string
+		reviewNumber int
+		seed         func(t *testing.T, st *store.Store)
+		wantDeadline time.Duration
+		wantWarn     string // substring the Warn must carry; "" = no Warn
+	}{
+		{
+			name:         "unknown-config (no saved settings row) warns and degrades to the 30-min default",
+			tenantID:     "acme",
+			reviewNumber: 1,
+			seed: func(t *testing.T, st *store.Store) {
+				// The tenant exists but has never saved settings —
+				// the unknown-config steady state, not a failure.
+				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+					t.Fatalf("seed tenant: %v", err)
+				}
+			},
+			wantDeadline: 1800 * time.Second,
+			wantWarn:     "admin run stream tenant deadline lookup",
+		},
+		{
+			name:         "a re-review degrades to the 45-min default",
+			tenantID:     "acme",
+			reviewNumber: 2,
+			seed: func(t *testing.T, st *store.Store) {
+				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+					t.Fatalf("seed tenant: %v", err)
+				}
+			},
+			wantDeadline: 2700 * time.Second,
+			wantWarn:     "admin run stream tenant deadline lookup",
+		},
+		{
+			name:         "a generic store failure warns and degrades too",
+			tenantID:     "acme",
+			reviewNumber: 1,
+			seed: func(t *testing.T, st *store.Store) {
+				// A closed pool turns the next lookup into a
+				// generic store failure — the Warn branch's
+				// other arm, and the case the unknown-config
+				// sentinel must not mask.
+				if err := st.Close(); err != nil {
+					t.Fatalf("close store: %v", err)
+				}
+			},
+			wantDeadline: 1800 * time.Second,
+			wantWarn:     "admin run stream tenant deadline lookup",
+		},
+		{
+			name:         "a tenant override does not warn",
+			tenantID:     "acme",
+			reviewNumber: 1,
+			seed: func(t *testing.T, st *store.Store) {
+				// tenant_config has an FK on the tenant row, so the
+				// override needs its tenant to exist first.
+				if _, err := st.UpsertTenant(context.Background(), store.Tenant{ID: "acme", DisplayName: "Acme Corp", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+					t.Fatalf("seed tenant: %v", err)
+				}
+				cfg := store.DefaultTenantConfig("acme")
+				cfg.RunnerResources = json.RawMessage(`{"active_deadline_seconds": 120}`)
+				if _, err := st.UpsertTenantConfig(context.Background(), cfg); err != nil {
+					t.Fatalf("seed tenant config: %v", err)
+				}
+			},
+			wantDeadline: 120 * time.Second,
+			wantWarn:     "",
+		},
+		{
+			name:         "a run with no tenant skips the lookup entirely",
+			tenantID:     "",
+			reviewNumber: 1,
+			seed:         func(t *testing.T, st *store.Store) {},
+			wantDeadline: 1800 * time.Second,
+			wantWarn:     "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := storetest.Open(t)
+			t.Cleanup(func() { _ = st.Close() })
+			tc.seed(t, st)
+			var logBuf bytes.Buffer
+			h := &Handler{
+				cfg:    Config{JobTokenSecret: "test-job-token-secret", TargetNamespace: "dev-tools", RunLogStreamMax: 0},
+				store:  st,
+				logger: slog.New(slog.NewJSONHandler(&logBuf, nil)),
+			}
+			got := h.runStreamDeadlineSecs(context.Background(), store.Run{
+				ID: "boop-acme-live-aaaaaaa", TenantID: tc.tenantID, ReviewNumber: tc.reviewNumber,
+			})
+			if got != tc.wantDeadline {
+				t.Errorf("deadline = %v, want the degraded %v", got, tc.wantDeadline)
+			}
+			logs := logBuf.String()
+			// strings.Contains(haystack, "") is always true, so the
+			// no-warn cases must be asserted against the level, not
+			// the message.
+			if tc.wantWarn != "" {
+				if !strings.Contains(logs, tc.wantWarn) {
+					t.Errorf("Warn %q missing, logs = %s", tc.wantWarn, logs)
+				}
+			} else if strings.Contains(logs, `"level":"WARN"`) {
+				t.Errorf("no Warn expected, logs = %s", logs)
+			}
+			if tc.tenantID != "" && tc.wantWarn != "" {
+				if !strings.Contains(logs, `"tenant":"`+tc.tenantID+`"`) {
+					t.Errorf("Warn must carry the tenant id, logs = %s", logs)
+				}
+				if !strings.Contains(logs, `"err":`) {
+					t.Errorf("Warn must carry the lookup error, logs = %s", logs)
+				}
+			}
+		})
+	}
+	// The unknown-config case's log line pins the sentinel itself:
+	// a store that reports a bare missing row for the steady state
+	// would change the Warn text and the check above must catch it.
 }
 
 // TestAdminRunLogStream_SurvivesWriteTimeout pins the
