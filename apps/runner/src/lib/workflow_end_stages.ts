@@ -23,6 +23,7 @@ import {
 } from "./relevance_provenance.ts";
 import { changedLineRanges } from "./git.ts";
 import { repoDirFor } from "./workflow_context_stages.ts";
+import { remainingBudgetMs } from "./budget.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import { buildLearningsToc } from "./learnings.ts";
 import { postRepoLearnings } from "./dashboard.ts";
@@ -152,6 +153,18 @@ export async function steLintPolisherSubStage(
 ): Promise<void> {
   const review = state.review;
   if (!review) return;
+  // BOOP-455: the budget gate. The polish loop is LLM iteration over
+  // prose the narrator already wrote — under budget pressure it is
+  // the first optional work to go. The mechanical pass has already
+  // recorded drift telemetry (the row the checklist closes comes
+  // from that stage, not this one), so skipping here is silent to
+  // the user-visible surface and logged for the retrospective.
+  if (state.runBudget && remainingBudgetMs(state.runBudget) <= 0) {
+    deps.log("ste-lint-polisher", "skipped: review time budget low", {
+      driftCount: state.steDriftCount ?? 0,
+    });
+    return;
+  }
   const runSteLintFn =
     typeof overrides.runSteLint === "function"
       ? overrides.runSteLint

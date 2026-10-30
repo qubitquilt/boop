@@ -160,6 +160,13 @@ export type Ctx = {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // BOOP-455: the review Job's activeDeadlineSeconds, forwarded
+  // by the receiver as BOOP_JOB_DEADLINE_SECS. Zero/unset = no
+  // budget signal — every stage runs. Positive = the wall clock
+  // the run must finish inside; the workflow computes the
+  // remaining budget from it and skips optional stages
+  // (adversary-traps, the STE polisher loop) when it runs low.
+  jobDeadlineSecs: number;
   // BOOP-157: the auto-fix budget slice (parsed in loadConfig).
   // The fix stage reads these; 409's diff bounds and 411's loop are
   // the consumers.
@@ -780,11 +787,17 @@ export type State = {
   // BOOP-380: the adversary trap pass's audit trail. `ran` is false on
   // the fail-open / disabled paths, so a retrospective can tell "the
   // pass ran and surfaced nothing" from "the pass never ran".
+  // `reason` names the skip when the pass was skipped deliberately —
+  // "skipped: review time budget low (BOOP-455)" on a re-review that
+  // spent its wall clock on the dispatch adjudication — so the
+  // telemetry records WHICH stages were skipped under budget
+  // pressure, not just that they didn't run.
   adversaryTrapSummary?: {
     ran: boolean;
     generated: number;
     suppressed: number;
     rejected: number;
+    reason?: string;
   };
   // True when the classifier fell back (LLM failure, empty
   // reply, unknown type). Set by the classify sub-stage; the
@@ -1010,6 +1023,17 @@ export type State = {
   // no endedAt is the marker for a thrown/hung stage).
   stageTiming?: StageTimingRow[];
 
+  // BOOP-455: the run's wall-clock budget, computed once in
+  // runStages from ctx.jobDeadlineSecs (the receiver forwards the
+  // Job's activeDeadlineSeconds). Absent when the deadline was not
+  // forwarded (local runs, an older receiver) — stages then always
+  // run. Optional stages (adversary-traps, the STE polisher loop)
+  // read it via remainingBudgetMs and skip when the remaining time
+  // falls into the end-of-run reserve, so a budget-pressured
+  // re-review still reaches narrate + the summary POST before the
+  // Job's deadline kills the pod.
+  runBudget?: RunBudget;
+
   // Accumulated run log (one JSON-encoded line per call to
   // deps.log/deps.errlog). The local-run CLI wires a []
   // here so the artifact writer can serialize it as
@@ -1039,6 +1063,16 @@ export type StageTimingRow = {
   durationMs: number | null;
   ok: boolean | null;
   error?: string;
+};
+
+// BOOP-455: the run's wall-clock budget. `startedAt` is the epoch
+// ms the run began; `budgetMs` is the total wall time the stages
+// may spend before the end-of-run reserve must be protected. The
+// helpers live in lib/budget.ts (computeRunBudget /
+// remainingBudgetMs); the stage modules import from there.
+export type RunBudget = {
+  startedAt: number;
+  budgetMs: number;
 };
 
 // --- Overrides ----------------------------------------------------------

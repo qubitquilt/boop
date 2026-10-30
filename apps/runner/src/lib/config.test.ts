@@ -590,6 +590,20 @@ test("autoFixWorstCaseMs = review ceiling + fixer slice + posting headroom", () 
   assert.equal(autoFixWorstCaseMs(600_000, 25 * 60 * 1000), 40 * 60 * 1000);
 });
 
+// --- BOOP-455: the Job deadline the receiver forwards ----------------------
+
+test("loadConfig parses BOOP_JOB_DEADLINE_SECS; unset and malformed read as no budget", () => {
+  // The receiver stamps the Job's activeDeadlineSeconds so the runner
+  // can budget its remaining wall time.
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "2700" }).jobDeadlineSecs, 2700);
+  // Unset (local runs, an older receiver) and garbage both mean "no
+  // budget signal": every stage runs.
+  assert.equal(loadConfig(validEnv).jobDeadlineSecs, 0);
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "abc" }).jobDeadlineSecs, 0);
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "0" }).jobDeadlineSecs, 0);
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "-5" }).jobDeadlineSecs, 0);
+});
+
 // --- F3: env-name contract for footer links ----------------------------
 
 // The receiver stamps BOOP_RUN_URL and BOOP_PR_URL; a typo in

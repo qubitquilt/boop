@@ -38,6 +38,7 @@ import {
 } from "./adversary_traps.ts";
 import { ctxWithAdjudications } from "./workflow_dispatch_stages.ts";
 import { withStreamSink } from "./streams.ts";
+import { remainingBudgetMs } from "./budget.ts";
 import type {
   Ctx,
   Deps,
@@ -762,9 +763,35 @@ export async function adversaryTrapsSubStage(
 ): Promise<void> {
   const findings = state.findings || [];
   const env = deps.env ?? {};
-  const record = (ran: boolean, generated: number, suppressed: number, rejected: number) => {
-    state.adversaryTrapSummary = { ran, generated, suppressed, rejected };
+  const record = (
+    ran: boolean,
+    generated: number,
+    suppressed: number,
+    rejected: number,
+    reason?: string,
+  ) => {
+    state.adversaryTrapSummary = {
+      ran,
+      generated,
+      suppressed,
+      rejected,
+      ...(reason ? { reason } : {}),
+    };
   };
+  // BOOP-455: the budget gate. The trap pass is one bounded LLM
+  // call whose result is additive polish on the finding list; a
+  // re-review that spent its wall clock adjudicating prior findings
+  // must spend what is left on narrate + the summary POST, not on
+  // the last polish stage. Skipping is deliberate and recorded (the
+  // reason lands on the summary) — it is the same contract as the
+  // flag-off skip above, not a failure.
+  if (state.runBudget && remainingBudgetMs(state.runBudget) <= 0) {
+    deps.log(TAG_ADVERSARY_TRAPS, "skipped: review time budget low", {
+      findings: findings.length,
+    });
+    record(false, 0, 0, 0, "skipped: review time budget low (BOOP-455)");
+    return;
+  }
   // A test override replaces the pass wholesale, mirroring the
   // adversaryPass seam. Without one, the pass shares the adversary
   // pass's switches.

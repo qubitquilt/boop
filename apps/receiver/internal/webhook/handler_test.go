@@ -812,8 +812,12 @@ func TestBuildJob(t *testing.T) {
 	if got := job.Spec.TTLSecondsAfterFinished; got == nil || *got != 3600 {
 		t.Errorf("TTLSecondsAfterFinished = %v", got)
 	}
-	if got := job.Spec.ActiveDeadlineSeconds; got == nil || *got != 1800 {
-		t.Errorf("ActiveDeadlineSeconds = %v, want 1800", got)
+	if got := job.Spec.ActiveDeadlineSeconds; got == nil || *got != 2700 {
+		// BOOP-455: this fixture is a re-review (ReviewNumber "2"),
+		// so the re-review ceiling applies, not the first-review
+		// default. TestBuildJobDeadlineFollowsReviewKind pins the
+		// full decision.
+		t.Errorf("ActiveDeadlineSeconds = %v, want 2700 (re-review)", got)
 	}
 	// QUB-102: BackoffLimit is 0. A pod failure surfaces as a
 	// failed Job instead of auto-restarting with a fresh pod
@@ -927,6 +931,63 @@ func TestBuildJob(t *testing.T) {
 	// for debugging without grepping the env.
 	if got := job.Annotations["boop/previous-head-sha"]; got != "20cd521abcdef0123456789abcdef0123456789" {
 		t.Errorf("boop/previous-head-sha annotation = %q, want prior SHA", got)
+	}
+}
+
+func TestBuildJobDeadlineFollowsReviewKind(t *testing.T) {
+	// BOOP-455: a first review gets 30 min, a re-review 45 min
+	// (re-adjudicating prior findings stretches dispatch), and the
+	// tenant's runner_resources override wins over both. The same
+	// value must reach the runner as BOOP_JOB_DEADLINE_SECS so it
+	// can budget its remaining wall time.
+	base := templateVars{
+		Owner:          "o",
+		Repo:           "r",
+		Number:         "1",
+		SHA:            "abc1234567890",
+		SHA7:           "abc1234",
+		BaseRef:        "main",
+		Image:          "img",
+		InstallationID: "1",
+		BotLogin:       "booppr[bot]",
+		JobTokenSecret: "test-job-token-secret",
+	}
+	cases := []struct {
+		name           string
+		reviewNumber   string
+		runnerResources string
+		want           int64
+		wantEnv        string
+	}{
+		{"first review", "1", "", 1800, "1800"},
+		{"empty review number reads as first review", "", "", 1800, "1800"},
+		{"re-review", "2", "", 2700, "2700"},
+		{"re-review r5", "5", "", 2700, "2700"},
+		{"tenant override wins", "1", `{"active_deadline_seconds":3600}`, 3600, "3600"},
+		{"tenant override wins on re-review", "2", `{"active_deadline_seconds":3600}`, 3600, "3600"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := base
+			v.ReviewNumber = c.reviewNumber
+			v.RunnerResources = c.runnerResources
+			job, err := buildJob(v, "dev-tools")
+			if err != nil {
+				t.Fatalf("buildJob: %v", err)
+			}
+			if got := job.Spec.ActiveDeadlineSeconds; got == nil || *got != c.want {
+				t.Errorf("ActiveDeadlineSeconds = %v, want %d", got, c.want)
+			}
+			var gotEnv string
+			for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+				if e.Name == "BOOP_JOB_DEADLINE_SECS" {
+					gotEnv = e.Value
+				}
+			}
+			if gotEnv != c.wantEnv {
+				t.Errorf("BOOP_JOB_DEADLINE_SECS = %q, want %q", gotEnv, c.wantEnv)
+			}
+		})
 	}
 }
 

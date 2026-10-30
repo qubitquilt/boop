@@ -113,8 +113,9 @@ type Config struct {
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
 	// RunLogStreamMax bounds the SSE pod-log relay on
 	// /api/admin/runs/{id}/logs/stream (BOOP-138). Zero falls
-	// back to the review Job's activeDeadlineSeconds (30 min)
-	// — the stream can never outlive the Job it watches.
+	// back to the run's Job deadline (30 min for a first
+	// review, 45 min for a re-review — BOOP-455) — the stream
+	// can never outlive the Job it watches.
 	// Tests shorten it; production leaves it unset.
 	RunLogStreamMax time.Duration
 	// KMSProvider is the envelope-encryption provider used

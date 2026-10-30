@@ -127,6 +127,13 @@ import {
 } from "./workflow_status.ts";
 import { setTimeout as defaultSleep } from "node:timers/promises";
 import { postStage as defaultPostStage } from "./dashboard.ts";
+import {
+  computeRunBudget,
+  MIN_CALL_CEILING_MS,
+  remainingBudgetMs,
+  REVIEW_BUDGET_RESERVE_MS,
+} from "./budget.ts";
+import { RUNNER_CALL_TIMEOUT_MS } from "./config.ts";
 import { stageKey, writeDurableStageState } from "./workflow_state.ts";
 import type {
   Ctx,
@@ -731,7 +738,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "adversary-traps",
     statusStage: null,
     description:
-      "BOOP-380: the adversary pass's additive half. One bounded LLM call looks for a hidden trap the first pass missed and may emit at most TRAPS_MAX_FINDINGS findings. Candidates are deduped against the kept findings without model calls (same path AND overlapping normalized snippet OR equal normalized title — the maintainer-settled rule) and re-enter the pipeline through the mechanical kill filter re-gate, so a trap meets the same gates every finding meets. Survivors carry their recorded source (the adversary-trap lens, an in-run stamp, and a body note). Fail-open: a failed, disabled, or empty pass changes nothing. Shares the adversary pass's switches (BOOP_ADVERSARY_ENABLED, BOOP_DECISION_ADVERSARY, BOOP_DECISIONS_ENABLED).",
+      "BOOP-380: the adversary pass's additive half. One bounded LLM call looks for a hidden trap the first pass missed and may emit at most TRAPS_MAX_FINDINGS findings. Candidates are deduped against the kept findings without model calls (same path AND overlapping normalized snippet OR equal normalized title — the maintainer-settled rule) and re-enter the pipeline through the mechanical kill filter re-gate, so a trap meets the same gates every finding meets. Survivors carry their recorded source (the adversary-trap lens, an in-run stamp, and a body note). Fail-open: a failed, disabled, or empty pass changes nothing. Shares the adversary pass's switches (BOOP_ADVERSARY_ENABLED, BOOP_DECISION_ADVERSARY, BOOP_DECISIONS_ENABLED). Skipped when the run's wall-clock budget is spent (BOOP-455).",
     input: "state.findings, ctx (range/repo), deps.env (adversary switches)",
     output:
       "state.findings (traps appended), state.rejectedFindings (re-gate deaths), state.adversaryTrapSummary",
@@ -771,7 +778,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "ste-lint-polisher",
     statusStage: null,
     description:
-      "Drive the dedicated STE polisher agent (apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md) in an adaptive loop until the drift count is at or below ctx.steMaxDrift, the loop plateaus (no improvement across two iterations), or the iteration budget is exhausted. On budget exhaustion the runner keeps the best draft seen so far. Skipped entirely when steLintEnabled=false or the mechanical report is already under the threshold.",
+      "Drive the dedicated STE polisher agent (apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md) in an adaptive loop until the drift count is at or below ctx.steMaxDrift, the loop plateaus (no improvement across two iterations), or the iteration budget is exhausted. On budget exhaustion the runner keeps the best draft seen so far. Skipped entirely when steLintEnabled=false, the mechanical report is already under the threshold, or the run's wall-clock budget is spent (BOOP-455).",
     input: "state.review, state.steDriftReport, ctx.steMaxDrift, ctx.steMaxIterations",
     output: "state.review (replaced when the polisher improves it), state.stePolisherIterations, state.stePolisherFinalDrift",
     idempotent: false,
@@ -942,6 +949,39 @@ async function skipCompletedStage(
   return { kind: "skipped" };
 }
 
+/**
+ * tightenCallCeiling lowers the shared per-call SDK ceiling to what
+ * the budget can still cover.
+ *
+ * The narrator (and the validator, adversary, and meta-review calls)
+ * spread deps into their SDK call and inherit `deps.timeoutMs` —
+ * pinned at boot to ctx.runnerCallTimeoutMs, 25 min. A stage that
+ * starts late with a 25-min ceiling gets killed by the kubelet
+ * mid-call with nothing posted (run 777-8dda045 died mid-narrate);
+ * with the ceiling tightened to the remaining budget the runner's
+ * OWN timeout fires first, the narrate stage's failure path
+ * synthesizes the partial-failure review from the experts' findings,
+ * and the summary still posts before the deadline.
+ *
+ * Never raises an operator's tighter setting, and leaves the budget's
+ * remaining value as the bound: the reserve is already excluded by
+ * computeRunBudget, so a ceiling-terminated call leaves the reserve
+ * for the POST work.
+ */
+export function tightenCallCeiling(state: State, ctx: Ctx, deps: Deps): void {
+  const budget = state.runBudget;
+  if (!budget) return;
+  const remaining = remainingBudgetMs(budget);
+  const defaultCeiling = ctx.runnerCallTimeoutMs ?? RUNNER_CALL_TIMEOUT_MS;
+  const ceiling = Math.max(
+    MIN_CALL_CEILING_MS,
+    Math.min(remaining, defaultCeiling),
+  );
+  if (deps.timeoutMs === undefined || deps.timeoutMs > ceiling) {
+    deps.timeoutMs = ceiling;
+  }
+}
+
 async function walkStages(
   stages: readonly Stage[],
   ctx: Ctx,
@@ -985,6 +1025,11 @@ async function walkStages(
     );
     if (skip.kind === "aborted") return skip.result;
     if (skip.kind === "skipped") continue;
+    // BOOP-455: before the stage starts, tighten the shared per-call
+    // SDK ceiling to what the budget can still cover — the narrator
+    // inherits it and a budget-pressured narrate times out on our
+    // clock instead of dying to the kubelet mid-call.
+    tightenCallCeiling(state, ctx, deps);
     await onStart(stage);
     // The run's parseFailed flag is sticky: it stays set for the rest
     // of the run. The stage's own outcome is whether THIS stage
@@ -1031,6 +1076,20 @@ export async function runStages(
   // timing.json (materialized from this array by the
   // artifact writer) gives a per-stage wall-time breakdown.
   state.stageTiming = [];
+  // BOOP-455: the review's wall-clock budget, when the receiver
+  // forwarded the Job's activeDeadlineSeconds. Optional stages
+  // (adversary-traps, the STE polisher loop) read state.runBudget
+  // and skip when the remaining time falls into the end-of-run
+  // reserve, so a budget-pressured re-review still reaches narrate
+  // and the summary POST before the Job's deadline kills the pod.
+  state.runBudget = computeRunBudget(ctx.jobDeadlineSecs ?? 0) ?? undefined;
+  if (state.runBudget) {
+    deps.log("runner-budget", "review wall-clock budget", {
+      deadlineSecs: ctx.jobDeadlineSecs,
+      budgetMs: state.runBudget.budgetMs,
+      reserveMs: REVIEW_BUDGET_RESERVE_MS,
+    });
+  }
   // BOOP-372: a macro stage's scope is empty — the scope is what
   // tells a sub-stage apart from a macro stage, and a macro stage
   // has no host. A sub-stage's scope names the macro stage it lives

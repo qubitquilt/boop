@@ -20,13 +20,14 @@ package webhook
 // not the exit criterion; the write-timeout test pins the
 // mechanism against a server with WriteTimeout set.
 //
-// The stream is bounded: a context deadline at the review
-// Job's activeDeadlineSeconds (30 min) closes it with an end
-// event. No unbounded relay. No persistence here — stdout is
-// canonical and BOOP-136 owns the persisted copy; a pod
-// disappearing mid-stream hands off to BOOP-137's artifact
-// path with a final end event carrying the fresh store status
-// (EventSource reconnects while the run is still in flight).
+// The stream is bounded: a context deadline at the run's Job
+// deadline (30 min for a first review, 45 min for a re-review —
+// BOOP-455) closes it with an end event. No unbounded relay. No
+// persistence here — stdout is canonical and BOOP-136 owns the
+// persisted copy; a pod disappearing mid-stream hands off to
+// BOOP-137's artifact path with a final end event carrying the
+// fresh store status (EventSource reconnects while the run is
+// still in flight).
 
 import (
 	"bufio"
@@ -88,14 +89,10 @@ func (h *Handler) AdminRunLogStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	streamCap := h.cfg.RunLogStreamMax
-	if streamCap <= 0 {
-		streamCap = time.Duration(jobActiveDeadlineSecs) * time.Second
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), streamCap)
-	defer cancel()
-
-	run, err := h.store.GetRun(ctx, runID)
+	// The run lookup is unconditional: not-found and terminal
+	// refusal must hold even when RunLogStreamMax is set (tests
+	// shorten it; production leaves it unset).
+	run, err := h.store.GetRun(r.Context(), runID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			http.Error(w, "run not found", http.StatusNotFound)
@@ -109,6 +106,17 @@ func (h *Handler) AdminRunLogStream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"reason": "run_already_terminal"})
 		return
 	}
+
+	streamCap := h.cfg.RunLogStreamMax
+	if streamCap <= 0 {
+		// The fallback must cover the Job it watches, not the
+		// first-review default: a re-review's Job gets 45 min
+		// (resolveJobDeadlineSecs), so the stream would otherwise
+		// end 15 minutes before the summary posts.
+		streamCap = time.Duration(resolveJobDeadlineSecs(0, int64(run.ReviewNumber))) * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), streamCap)
+	defer cancel()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")

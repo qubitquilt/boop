@@ -396,6 +396,10 @@ export function checklistUpdatesForStage(
     case "static-analysis":
       // These stages can change the kept/rejected counts after the
       // kill filter ran; refresh the counts, never regress the row.
+      // BOOP-455: a budget-skipped stage never fires onPass, so the
+      // row keeps the detail of whichever stage counted last —
+      // honest, not stale. The skip is visible in the stage's
+      // summary + the runner-budget log lines, not here.
       return { verify: { state: "done", detail: findingCounts(state) } };
     case "prior-findings":
       return priorFindingsChecklistUpdate(ctx, state);

@@ -273,6 +273,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // BOOP-455: the review Job's activeDeadlineSeconds (BOOP_JOB_DEADLINE_SECS).
+  // Zero/unset = no budget signal (local runs, an older receiver):
+  // every stage runs. Positive = the wall clock the run must finish
+  // inside; the workflow computes the remaining budget from it and
+  // skips optional stages (adversary-traps, the STE polisher loop)
+  // when it runs low. The receiver mirrors the deadline the Job
+  // spec carries, so the runner never reads a stale copy of the
+  // tenant/plan constants.
+  jobDeadlineSecs: number;
   // BOOP-157: the auto-fix budget slice. The fix stage reads these
   // off ctx (never re-parsing env); 409's bounds and 411's loop are
   // the consumers.
@@ -529,6 +538,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
     ),
+    // BOOP-455: the Job's activeDeadlineSeconds, forwarded by the
+    // receiver as BOOP_JOB_DEADLINE_SECS. Zero/unset = no budget
+    // signal (local runs, an older receiver) — every stage runs.
+    // Positive = the wall clock the run must finish inside; the
+    // workflow computes the remaining budget from it and skips the
+    // optional stages (adversary-traps, the STE polisher loop) when
+    // it runs low. The receiver mirrors the deadline the Job spec
+    // carries, so the runner never reads a stale copy of the
+    // tenant/plan constants.
+    jobDeadlineSecs: parsePositiveInt(env.BOOP_JOB_DEADLINE_SECS) ?? 0,
     // BOOP-157: the auto-fix budget slice. Unset → defaults; garbage
     // → defaults (the same parse helpers every other knob uses).
     autofixDeadlineMs: parsePositiveIntWithDefault(
