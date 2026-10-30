@@ -64,8 +64,11 @@ test("parseFindingsRow keeps an escaped pipe inside the tier cell", () => {
 
 test("parseFindingsRow keeps a backslash that leans on the closing border", () => {
   // A `\` immediately before the row's closing pipe is a literal
-  // backslash, not an escape of the border.
-  const row = parseFindingsRow("| F1 | Follow-up | `p:1` | ends with \\ |");
+  // backslash, not an escape of the border: the pipe still closes the
+  // cell instead of leaking into it. The backslash must touch the
+  // pipe — a space between them never reaches the `i + 1 < last`
+  // guard, so the reverted escape branch passed that shape too.
+  const row = parseFindingsRow("| F1 | Follow-up | `p:1` | ends with \\|");
   assert.equal(row?.summary, "ends with \\");
 });
 

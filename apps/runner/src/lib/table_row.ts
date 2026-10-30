@@ -54,13 +54,17 @@ const DIGITS_RE = /^\d+$/;
  * reader. The Findings table's narrator-facing reader
  * (`summary_format.ts` `tierFromCell`) is deliberately wider — it
  * reads narrator prose, not runner-written cells.
+ *
+ * Readonly and frozen: `ALSO_FLAGGED_TIERS` below snapshots the
+ * values at module load, so a runtime write to the exported map
+ * could make the writer emit a tier spelling the reader refuses.
  */
-export const TIER_WORD: Record<string, string> = {
+export const TIER_WORD: Readonly<Record<string, string>> = Object.freeze({
   blocking: "Blocking",
   "follow-up": "Follow-up",
   optional: "Optional",
   info: "Info",
-};
+} satisfies Record<string, string>);
 
 const ALSO_FLAGGED_TIERS = new Set(Object.values(TIER_WORD));
 
