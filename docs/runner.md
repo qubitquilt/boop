@@ -1353,8 +1353,11 @@ Job's resolved `activeDeadlineSeconds` onto the env as
 `BOOP_JOB_DEADLINE_SECS`; `computeRunBudget` (`lib/budget.ts`, called
 once at `runStages` start) subtracts the end-of-run reserve
 (`REVIEW_BUDGET_RESERVE_MS` = 150 s — the summary POST, the inlines,
-the status PATCH, the telemetry flush) and caps the rest at
-`REVIEW_BUDGET_MAX_MS` = 30 min; the result rides `state.runBudget`.
+the status PATCH, the telemetry flush) and budgets the rest; the
+result rides `state.runBudget`. There is no runner-side cap — the
+receiver's `resolveJobDeadlineSecs` is the one deadline decision, so
+a 45-min re-review or a tenant override budgets the time the
+receiver actually granted.
 
 Three behaviors hang off it:
 

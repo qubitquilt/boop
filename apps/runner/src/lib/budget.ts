@@ -26,13 +26,6 @@ import type { RunBudget } from "../types.ts";
 // with a completed pipeline and one POST to go.
 export const REVIEW_BUDGET_RESERVE_MS = 150_000;
 
-// The ceiling on the computed budget. The receiver-side deadline is
-// the hard kill, but a tenant override of 3600s must not let a run
-// sprawl for an hour — the reserve bounds what "room for the
-// pipeline" means; above the ceiling the extra time rides through
-// as slack, not as permission for optional stages to run long.
-export const REVIEW_BUDGET_MAX_MS = 1_800_000;
-
 // The floor for a budget-tightened per-call SDK ceiling. A remaining
 // budget smaller than this cannot fit a useful call; the floor just
 // keeps the ceiling from collapsing to milliseconds and aborting a
@@ -46,17 +39,19 @@ export const MIN_CALL_CEILING_MS = 10_000;
  * forwarded (local runs, an older receiver) — stages then always
  * run. The reserve is already subtracted: a stage compares
  * remainingBudgetMs against its own worst case, not against the
- * full deadline.
+ * full deadline. There is no runner-side cap: the receiver's
+ * resolveJobDeadlineSecs is the one deadline decision (review kind,
+ * tenant override) and the runner budgets what the receiver
+ * granted — capping here would re-impose the 30-min first-review
+ * default on the 45-min re-review Jobs the fix created and starve
+ * narrate of time the Job still had.
  */
 export function computeRunBudget(
   deadlineSecs: number,
   now: number = Date.now(),
 ): RunBudget | null {
   if (!Number.isFinite(deadlineSecs) || deadlineSecs <= 0) return null;
-  const budgetMs = Math.min(
-    deadlineSecs * 1000 - REVIEW_BUDGET_RESERVE_MS,
-    REVIEW_BUDGET_MAX_MS,
-  );
+  const budgetMs = deadlineSecs * 1000 - REVIEW_BUDGET_RESERVE_MS;
   if (budgetMs <= 0) {
     // A deadline inside the reserve leaves nothing to review with —
     // no budget is a more honest signal than a negative one, and

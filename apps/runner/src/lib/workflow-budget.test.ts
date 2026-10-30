@@ -12,7 +12,6 @@ import {
 import { steLintPolisherSubStage } from "./workflow_end_stages.ts";
 import { MIN_CALL_CEILING_MS } from "./budget.ts";
 import {
-  REVIEW_BUDGET_MAX_MS,
   REVIEW_BUDGET_RESERVE_MS,
   computeRunBudget,
   remainingBudgetMs,
@@ -30,16 +29,18 @@ import { fakeCtx, fakeReview, recordingDeps } from "./workflow_test_helpers.ts";
 
 // --- computeRunBudget -----------------------------------------------------
 
-test("computeRunBudget turns the Job deadline into the stage budget, capped", () => {
+test("computeRunBudget turns the Job deadline into the stage budget, no runner cap", () => {
   // 1800s (the first-review default) → 1800*1000 - the reserve.
   const first = computeRunBudget(1800, 1000);
   assert.equal(first?.budgetMs, 1800_000 - REVIEW_BUDGET_RESERVE_MS);
   assert.equal(first?.startedAt, 1000);
-  // 2700s (the re-review ceiling) and 3600s (a tenant override) both
-  // cap at REVIEW_BUDGET_MAX_MS: the extra time rides through as
-  // slack, not as permission for optional stages to run long.
-  assert.equal(computeRunBudget(2700, 1000)?.budgetMs, REVIEW_BUDGET_MAX_MS);
-  assert.equal(computeRunBudget(3600, 1000)?.budgetMs, REVIEW_BUDGET_MAX_MS);
+  // No runner-side cap: the receiver's resolveJobDeadlineSecs is the
+  // one deadline decision, so the 2700s re-review ceiling and a
+  // 3600s tenant override budget the time the receiver actually
+  // granted — capping here would starve narrate on the 45-min
+  // re-review Jobs the fix created (BOOP-455 review follow-up).
+  assert.equal(computeRunBudget(2700, 1000)?.budgetMs, 2700_000 - REVIEW_BUDGET_RESERVE_MS);
+  assert.equal(computeRunBudget(3600, 1000)?.budgetMs, 3600_000 - REVIEW_BUDGET_RESERVE_MS);
 });
 
 test("computeRunBudget returns null when there is no usable budget signal", () => {
