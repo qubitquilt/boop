@@ -5,10 +5,13 @@ Run with the runtime's Python (the harbor package must be importable):
     "$(uv tool dir)/reviewbench-harbor/bin/python" \
         benchmark/harbor/test_boop_agent.py
 
-or with the tool environment on PATH (`python3 test_boop_agent.py`).
+or with the tool environment on PATH (`python3 benchmark/harbor/test_boop_agent.py`).
 They record the env/exec calls the agent would issue against a stub
 environment, so the adapter-exec wiring (the RB_* overlay, the isolation
 guard, the findings validation) is pinned without spending anything.
+The payload build runs once if the tarball is absent (the same host-side
+step `harbor run` performs at preflight); with a payload present the
+suite completes in milliseconds.
 """
 
 import asyncio
