@@ -1,0 +1,139 @@
+# The Harbor runtime fits Boop — integration note (BOOP-462)
+
+The readiness note the ticket asks for: recorded before any trial runs and
+before any model spend. Zero trials ran while this note was written; the only
+spend so far is the downloads `build-payload.sh` makes from nodejs.org,
+GitHub releases, and deb.debian.org (no model API calls).
+
+## What was installed
+
+Per the pinned upstream ref (`benchmark/harbor/install.sh`, ReviewBench PR #51
+`docs/HARBOR.md` §2):
+
+| Component                  | Resolved                                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reviewbench-harbor`       | `0.1.0rc10` @ `refs/pull/51/head` = `d15d84fa991dab914b3cf4e1c3e0c9b3ed909b53`                                                                             |
+| `harbor` (Harbor fork pin) | `0.24.0` (the fork commit is resolved by uv at install time; record it per run)                                                                            |
+| Dataset                    | `review-bench/reviewbench-public@v1`, 219 task packages, `reviewbench-check-dataset` passes (`Harbor schemas and content digests validated for 219 tasks`) |
+| Profile                    | `source_commit` `ab385e76c48ef17f67d43ccbc25cdbe4a45b47a2` — see the dataset's `profile.json` for the full identity                                        |
+
+The PR ref is a temporary pre-release source, not an immutable release;
+`install.sh` prints the resolved SHAs so every run's evidence can record them.
+
+## The allowlist verdict: covered, no upstream ask needed
+
+Every frozen `task.toml` (all 219, machine-checked) declares:
+
+```toml
+[agent]
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com","api.anthropic.com","generativelanguage.googleapis.com",
+  "api.github.com","api.githubcopilot.com","api.individual.githubcopilot.com",
+  "api.business.githubcopilot.com","api.enterprise.githubcopilot.com",
+  "api.deepseek.com","openrouter.ai"]
+```
+
+Hosts Boop's bench pipeline reaches inside the sandbox, against that list:
+
+| Egress                                          | Host                                                                                                      | Verdict                                                                                 |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Chat API (`@openrouter/sdk` default server)     | `https://openrouter.ai/api/v1` → `openrouter.ai`                                                          | on the list                                                                             |
+| Decisions module (Jev)                          | `https://openrouter.ai/api/alpha/decisions` → `openrouter.ai` (`apps/runner/src/lib/decisions/client.ts`) | on the list, same host                                                                  |
+| GitHub reads                                    | none by construction in bench mode (`apps/runner` GitHub reads are absent from the adapter)               | nothing to allow                                                                        |
+| Judge (the plugin's verifier, not the reviewer) | `api.anthropic.com`                                                                                       | on the agent list and the verifier's own list, which is exactly `["api.anthropic.com"]` |
+
+The Decisions module is on/off at the gate (`BOOP_DECISIONS_ENABLED`,
+`BOOP_DECISION_MODEL`, read per-decision by policy); both states egress only
+`openrouter.ai`. **Verdict: the frozen allowlist covers Boop's provider, and
+the decisions module is a no-op for egress.** No `--allow-agent-host` is
+passed by the wrapper — "an adapter cannot override the dataset's network
+policy", and the wrapper adds none.
+
+One caveat recorded for the record: the allowlist entry is the apex
+`openrouter.ai`, not `api.openrouter.ai`. The SDK's and the decisions module's
+URLs both use the apex, so the match holds; if either ever moved to the
+`api.` subdomain the gap would be an upstream ask (ReviewBench owns
+`profile.json` / the task export), not a local bypass.
+
+## The Docker kernel check
+
+Harbor's egress control needs the daemon host kernel to support nftables fib
+inet rules. The gate is `DockerEnvironment._egress_control_kernel_support()`,
+run exactly as `docs/HARBOR.md` §3 prescribes:
+
+```bash
+"$(uv tool dir)/reviewbench-harbor/bin/python" - <<'PY'
+from harbor.environments.docker.docker import DockerEnvironment
+
+if not DockerEnvironment._egress_control_kernel_support():
+    raise SystemExit("Docker kernel lacks Harbor's required network-isolation support.")
+print("Docker kernel check passed.")
+PY
+```
+
+The probe runs a container, so it measures the Docker daemon's kernel — on
+Ubuntu, Docker Desktop's VM, or WSL2. Docs record the WSL2 caveat: kernels
+older than the validated 6.18.x WSL kernel fail the `CONFIG_NFT_FIB_INET`
+requirement. **Status at writing: this repo's dev environment has no Docker
+daemon, so the check is a per-host gate to run on the compute chosen for
+BOOP-460 (a `ubuntu-latest` GitHub Actions runner is amd64 with Docker; a
+local amd64 host is the alternative). It passes on hosts meeting the
+documented kernel requirement, and BOOP-460's runbook repeats it as step one
+of the ladder.**
+
+## x86-64: the sandbox is amd64-only, and the payload respects that
+
+The frozen base is `node:22-bookworm-slim@sha256:efd0ab5780...` — a linux
+amd64 image; docs/HARBOR.md states the sandboxes are "CPU-only Linux x86-64".
+Boop's repo builders are arm64 and bun's x86_64 binary SIGILLs under QEMU
+(the BOOP-410 failure mode). Consequences, implemented in
+`build-payload.sh`:
+
+- The sandbox-side binaries (node 26 x86_64 from the nodejs.org tarball, rtk
+  x86_64 musl from the release) are **downloaded prebuilt, not built** — with
+  SHA pins parsed from `apps/runner/Dockerfile`'s ARGs, so the payload cannot
+  drift from the production image's node/rtk versions.
+- The adapter itself is compiled JS (`bun x tsc`) — arch-independent, so the
+  payload build works on any host with bun; only _running_ the payload
+  requires amd64. Verified on the writing host (arm64): downloads, pins,
+  extraction, and the adapter's stage-0 contract validation all work; the
+  x86_64 binaries cannot execute here, which is exactly the constraint
+  BOOP-410's ticket names.
+- `node` 26 links `libatomic.so.1`, which the frozen sandbox's node:22 base
+  does not ship. The payload carries the Debian bookworm `libatomic1` build
+  (extracted from the distro `.deb`, SHA-pinned) and the adapter exec gets
+  `LD_LIBRARY_PATH` pointed at it.
+
+## The frozen task layout vs the adapter's RB_* surface
+
+Each task package's `environment/Dockerfile` stamps the adapter's whole
+contract (verified against `apps/runner/src/bench-adapter.ts`'s `BenchInput`):
+
+| Frozen env (stamped by the image)                  | Adapter reads it as                                                            |
+| -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `RB_NWO=<owner>/<repo>`                            | required                                                                       |
+| `RB_PR_NUMBER=<n>`                                 | required, positive integer                                                     |
+| `RB_BASE=<40 hex>`                                 | required                                                                       |
+| `RB_HEAD=<40 hex>`                                 | required; `pr.head` must equal it exactly                                      |
+| `RB_AGENT=harbor`                                  | optional; becomes `agent`/`producer`                                           |
+| `RB_OUT=/work/out/findings.json`                   | required output path                                                           |
+| `RB_PR_JSON=/work/pr/pr.json`                      | optional; identity cross-check                                                 |
+| `RB_REPO` (not stamped — defaults to `/work/repo`) | the checked-out repo (image `WORKDIR /work/repo`, head detached)               |
+| `RB_DIFF=/work/pr/diff.patch` (stamped, not read)  | the adapter reads the diff from git inside `RB_REPO`, not this path — harmless |
+| `RB_CONFIG_MODEL` (not stamped — Harbor's `-m`)    | the wrapper maps it from Harbor's `-m`, untouched                              |
+
+The wrapper overlays only what the image cannot know: `BOOP_CONFIG_SRC`
+(the payload's skill catalog at `/work/boop-runtime`), the OpenRouter key
+(staged 0400 by the adapter), the wall-clock bound, and `LD_LIBRARY_PATH` for
+libatomic. The RB_* seam itself is untouched.
+
+## Where this leaves the epic
+
+- Allowlist: **fits**, nothing to ask upstream.
+- Kernel check: **defined and scriptable**, runs on the BOOP-460 host.
+- x86-64: **payload designed around the constraint**; smoke runs need the
+  amd64 sandbox (BOOP-461 runs it on the BOOP-460/CI host).
+- Frozen paths: **match the adapter's surface exactly**; the wrapper is a
+  pure overlay.
+
+Next: BOOP-461's one-PR smoke (`benchmark/harbor/README.md`).

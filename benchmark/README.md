@@ -3,7 +3,10 @@
 Measuring Boop's review quality against public review benchmarks
 (BOOP-402). The first standard is [ReviewBench](https://github.com/review-bench/ReviewBench);
 the adapter, the serializer and the local loop this directory's
-runbook describes were landed by BOOP-384.
+runbook describes were landed by BOOP-384. The same adapter also runs
+under ReviewBench's official Harbor runtime (`harbor/`, BOOP-461) —
+the frozen dataset, the separate verifier and the enforced network
+isolation come from the runtime, not from a Boop pipeline change.
 
 This directory sits at the repo root on purpose: `build-runner.yaml`
 triggers on `apps/runner/**`, so results under the runner would
@@ -102,6 +105,25 @@ surfaces as "matcher returned invalid JSON response"
 leaderboard's judge is Claude Sonnet 5 — record the judge provider
 and model with every result, since the model changes the scores.
 
+## The Harbor loop
+
+`harbor/` runs the adapter through ReviewBench's official Harbor runtime:
+the frozen `review-bench/reviewbench-public@v1` dataset (219 PRs, pinned
+base/HEAD commits), the plugin's separate verifier scoring with Claude
+Opus 5, and the runtime's own integrity checker (`reviewbench-check-job`).
+`harbor/README.md` is the runbook — install (`install.sh`, pinned to
+ReviewBench PR #51), the payload build, credential staging, and the
+one-PR smoke. `harbor/INTEGRATION.md` records the readiness verdict
+(the dataset's allowlist covers `openrouter.ai`, the sandbox is x86-64
+only, and the frozen task layout matches the adapter's RB_* surface).
+
+This loop needs no bench image: the sandbox-side runtime travels in as a
+payload tarball (`harbor/build-payload.sh`), pinned to the same node/rtk
+versions as the production image. The judge here is the plugin's
+Claude Opus 5 — a different series from the local loop's Sonnet 5 judge;
+never compare numbers across the two series, and record the judge with
+every result. Run records land under `benchmark/results/` (BOOP-460).
+
 ## The container image
 
 `apps/runner/scripts/build-bench-image.sh` builds the `bench` Docker
@@ -115,11 +137,13 @@ Dockerfile.
 **The image is not buildable yet.** The contract's platform is
 amd64 and every builder this repo runs is arm64 — bun's x86_64
 binary SIGILLs under QEMU emulation. The build host is BOOP-410;
-until it exists, measure with the local loop, which needs no image.
+until it exists, measure with the local loop or the Harbor loop,
+neither of which needs the image (the Harbor payload ships prebuilt
+amd64 binaries instead of building on arm64).
 
 ## Later slices
 
 The result envelope (`boop-benchmark/v1`), the coverage and leakage
 gates, the scheduled run, and the second standard extend this
-runbook — see the BOOP-402 slices. Nothing here yet writes into
-`benchmark/results/`.
+runbook — see the BOOP-402 slices. The Harbor loop's run ladder
+(BOOP-460) is what first writes run records into `benchmark/results/`.

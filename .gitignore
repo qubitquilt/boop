@@ -76,3 +76,14 @@ apps/cli/*.test
 *.dump
 .worktrees/
 .openchamber/
+
+# BOOP-461/462: Harbor bench payload (a ~67 MB build artifact — the pinned
+# node + rtk binaries, the compiled adapter and the production dep tree),
+# plus per-run job directories from `harbor run`. The payload is rebuilt by
+# benchmark/harbor/build-payload.sh and cannot be reproduced from a diff;
+# benchmark/results/ is NOT ignored — archived run evidence (checker output,
+# parity records) is committed deliberately per benchmark/README.md.
+benchmark/harbor/payload/
+benchmark/harbor/jobs/
+__pycache__/
+
