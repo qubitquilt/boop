@@ -58,7 +58,7 @@ func TestBOOP375_SummaryArtifactPersists(t *testing.T) {
 		"head_sha": "abc1234",
 		"verdict":  "high",
 		"classification": map[string]any{
-			"type": "bug_fix", "confidence": "high",
+			"type": "bug_fix", "confidence": "high", "degraded": true,
 		},
 		"narrative":            "## Review\nThe table.",
 		"lenses":               map[string]any{"run": []string{"economy"}, "failed": []string{}, "skipped": []string{}},
@@ -106,6 +106,25 @@ func TestBOOP375_SummaryArtifactPersists(t *testing.T) {
 	}
 	if len(su.Classification) == 0 || su.Lenses == "" || su.FindingsBySeverity == "" {
 		t.Errorf("structured columns missing: %+v", su)
+	}
+	// BOOP-456: presence is not shape. Unmarshal what persistPRSummary
+	// stored — the seam between the runner's artifact POST, the
+	// ingest struct, and the column — so a regression that stores a
+	// quoted string (or drops a field) fails here, not on a runner
+	// three surfaces away.
+	var storedCls struct {
+		Type       string `json:"type"`
+		Confidence string `json:"confidence"`
+		Degraded   *bool  `json:"degraded,omitempty"`
+	}
+	if err := json.Unmarshal(su.Classification, &storedCls); err != nil {
+		t.Fatalf("stored classification must read as an object, got %q: %v", su.Classification, err)
+	}
+	if storedCls.Type != "bug_fix" || storedCls.Confidence != "high" {
+		t.Errorf("stored classification = %+v, want bug_fix/high", storedCls)
+	}
+	if storedCls.Degraded == nil || !*storedCls.Degraded {
+		t.Errorf("stored classification lost degraded: %+v", storedCls)
 	}
 	if su.S3Key != "acme/acme-boop/run-2/summary/summary.json" {
 		t.Errorf("s3_key = %q", su.S3Key)

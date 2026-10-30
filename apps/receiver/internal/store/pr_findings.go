@@ -686,6 +686,11 @@ type PRSummary struct {
 	Classification json.RawMessage `json:"classification,omitempty"`
 	Narrative      string          `json:"narrative,omitempty"`
 
+	// These five hold raw JSON in their TEXT/JSONB columns but are
+	// typed string, so — unlike Classification above — they serve
+	// double-encoded off the summary read. Nothing reads them
+	// today; a future consumer must read them as objects (or
+	// re-type them like Classification) before trusting fields.
 	Lenses             string `json:"lenses,omitempty"`
 	FindingsBySeverity string `json:"findings_by_severity,omitempty"`
 	FilesTouched       string `json:"files_touched,omitempty"`

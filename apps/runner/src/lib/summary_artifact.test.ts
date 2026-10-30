@@ -33,6 +33,26 @@ function makeCtx(over: Record<string, unknown> = {}) {
   } as unknown as Parameters<typeof buildSummaryArtifact>[1];
 }
 
+test("buildSummaryArtifact serializes a degraded classification (BOOP-456)", async () => {
+  // degraded rides the round-trip: presence is the signal, absence
+  // means healthy. The short-circuit's `degraded === true` disjunct
+  // is dead without this field surviving the artifact POST.
+  const su = await buildSummaryArtifact(
+    { classification: { type: "bug_fix", confidence: "high", degraded: true } } as never,
+    makeCtx(),
+    makeDeps(),
+  );
+  assert.deepEqual(su.classification, { type: "bug_fix", confidence: "high", degraded: true });
+  // A healthy classification carries no degraded field.
+  const healthy = await buildSummaryArtifact(
+    { classification: { type: "bug_fix", confidence: "high" } } as never,
+    makeCtx(),
+    makeDeps(),
+  );
+  assert.deepEqual(healthy.classification, { type: "bug_fix", confidence: "high" });
+  assert.equal("degraded" in (healthy.classification ?? {}), false, "healthy must not carry a degraded field");
+});
+
 test("buildSummaryArtifact assembles the run's computed facts", async () => {
   const state = {
     review: {

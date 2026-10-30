@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 import {
   STAGES,
@@ -19,6 +22,7 @@ import { applyVerdicts } from "./validate.ts";
 import { SKILL_NAMES, configureResolvedSkills } from "./experts/registry.ts";
 import { parseReviewOutput, isPermanent402 } from "./openrouter.ts";
 import type { Ctx, Deps, Finding, State } from "../types.ts";
+import { NARRATIVE_FILENAME, readNarrative } from "./pr_narrative.ts";
 import { statusPostCall, recordingDeps, fakeOctokit, fakeCtx, fakeReview, testGapFinding, canon5Findings, canon5Telemetry, prNarrativeDeps, PRIOR_SUMMARY_OK, runFraming, FIX_STAGE, runNarrateFixture, ANCHOR_DIFF, DELETION_ONLY_DIFF, anchorBlock, reviewAfterNarrate, assertRowsJoinFindings, runNarrateStage } from "./workflow_test_helpers.ts";
 
 // BOOP-293: the OpenRouter key arrives as a mounted file and
@@ -251,6 +255,133 @@ test("an unreadable prior classification degrades honestly instead of rendering 
   const updates = checklistUpdatesForStage({ ...fakeCtx } as never, state as never, "classify");
   assert.equal(updates.classify?.detail, "unknown (low confidence)");
   assert.doesNotMatch(updates.classify?.detail ?? "", /undefined/);
+});
+
+test("classify sub-stage does not short-circuit off an undefined-fielded carried classification (BOOP-456)", async () => {
+  // The REAL pre-fix carry: the old runner built
+  // `{ type: prior.classification.type, confidence: … }` off the
+  // double-encoded string, so state.prNarrative held a truthy
+  // object with undefined fields. A guard that rejects
+  // strings-only would pass every string fixture and still
+  // short-circuit off this — pin the object shape too.
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    prNarrative: {
+      text: "the narrative",
+      authoredAgainstSha: fakeCtx.prHeadSha,
+      classification: { type: undefined, confidence: undefined },
+    },
+  };
+  let classifyCalls = 0;
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => {
+        classifyCalls += 1;
+        return { type: "bug-fix", confidence: "high" };
+      },
+      pickExperts: () => [],
+      gather: (f) => f,
+      metaReview: async () => ({ reDispatch: [] }),
+      narrate: async () => fakeReview(),
+    },
+    state,
+  );
+  assert.equal(classifyCalls, 1, "the fresh classify must run when the carried value has no fields");
+  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high" });
+  assert.equal(state.classifierDegraded, false);
+});
+
+test("classify sub-stage honors a carried degraded flag (BOOP-456)", async () => {
+  // The disjunct is live for carried values: degraded survives the
+  // round-trip now, and a local frontmatter always held it. The
+  // flag must fire even when type/confidence look healthy — that
+  // contradiction is what the flag exists to catch.
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    prNarrative: {
+      text: "the narrative",
+      authoredAgainstSha: fakeCtx.prHeadSha,
+      classification: { type: "bug-fix", confidence: "high", degraded: true },
+    },
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx },
+    deps,
+    {
+      classify: async () => {
+        throw new Error("the short-circuit must fire; classify must not run");
+      },
+      pickExperts: () => [],
+      gather: (f) => f,
+      metaReview: async () => ({ reDispatch: [] }),
+      narrate: async () => fakeReview(),
+    },
+    state,
+  );
+  assert.deepEqual(state.classification, { type: "bug-fix", confidence: "high", degraded: true });
+  assert.equal(state.classifierDegraded, true, "a carried degraded flag must mark the run degraded");
+});
+
+test("the classify write-back repairs a corrupt carried classification on disk (BOOP-456)", async () => {
+  // The repair loop the write-back condition owns, composed end to
+  // end: a stored frontmatter classification that does not read as
+  // an object (the pre-fix receiver served it double-encoded), the
+  // pr-narrative stage reusing the narrative sanitized, the fresh
+  // classify replacing it, and the file healing on write-back —
+  // so the NEXT review at this head short-circuits off a real
+  // classification.
+  const meta = await fs.mkdtemp(path.join(os.tmpdir(), "boop-narrative-"));
+  try {
+    await fs.writeFile(
+      path.join(meta, NARRATIVE_FILENAME),
+      `---\n${JSON.stringify({
+        authoredAgainstSha: fakeCtx.prHeadSha,
+        classification: "{\"type\":\"bug-fix\",\"confidence\":\"high\"}",
+      })}\n---\nthe narrative\n`,
+    );
+    const ctx = { ...fakeCtx, prMetaDir: meta };
+    const state = {
+      passed: [],
+      sub: {},
+      _subWorkflowOf: "sniff",
+      openrouterApiKey: "fake",
+    };
+    await runSubWorkflow(
+      REVIEW_SUB_STAGES,
+      ctx,
+      recordingDeps(),
+      {
+        classify: async () => ({ type: "feature", confidence: "medium" }),
+        pickExperts: () => [],
+        gather: (f) => f,
+        metaReview: async () => ({ reDispatch: [] }),
+        narrate: async () => fakeReview(),
+      },
+      state,
+    );
+    const healed = await readNarrative(meta);
+    assert.ok(healed, "the narrative file must survive the run");
+    assert.equal(healed.authoredAgainstSha, fakeCtx.prHeadSha);
+    assert.deepEqual(
+      healed.classification,
+      { type: "feature", confidence: "medium" },
+      "the fresh classification must replace the corrupt carried value on disk",
+    );
+  } finally {
+    await fs.rm(meta, { recursive: true, force: true });
+  }
 });
 
 // --- meta-review (QUB-96) -----------------------------------------------

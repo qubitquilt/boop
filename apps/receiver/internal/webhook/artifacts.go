@@ -334,6 +334,12 @@ func (h *Handler) persistPRSummary(ctx context.Context, runID, s3Key string, raw
 		Classification *struct {
 			Type       string `json:"type"`
 			Confidence string `json:"confidence"`
+			// Degraded rides the round-trip (BOOP-456): a carried
+			// classification that the classifier marked degraded
+			// must come back degraded, or the next run's
+			// classifierDegraded flag reads healthy off a lost
+			// signal. Pointer + omitempty keep absence absent.
+			Degraded *bool `json:"degraded,omitempty"`
 		} `json:"classification"`
 		Narrative          string           `json:"narrative"`
 		Lenses             *json.RawMessage `json:"lenses"`
