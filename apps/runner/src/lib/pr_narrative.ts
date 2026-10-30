@@ -67,6 +67,26 @@ export type StoredNarrative = {
   reviewId?: string;
 };
 
+// usableClassification narrows a stored classification to the
+// shape the pipeline can act on: an object carrying non-empty
+// string `type` and `confidence`. Anything else — a JSON string
+// (the receiver served classification double-encoded before
+// BOOP-456 fixed the prior_summary round-trip), an object
+// missing its fields, an empty type — reads as absent, so the
+// caller falls through to a fresh classify instead of carrying
+// `{ type: undefined, confidence: undefined }` into
+// state.classification and rendering "undefined (undefined
+// confidence)" on the status thread. The original object is
+// returned rather than a stripped copy so `ranked`/`degraded`
+// survive the round-trip.
+export function usableClassification(value: unknown): Classification | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const c = value as Partial<Classification>;
+  if (typeof c.type !== "string" || c.type === "") return undefined;
+  if (typeof c.confidence !== "string" || c.confidence === "") return undefined;
+  return c as Classification;
+}
+
 // --- Frontmatter --------------------------------------------------------
 
 type Frontmatter = {
@@ -116,7 +136,11 @@ export async function readNarrative(
   return {
     text,
     authoredAgainstSha: sha,
-    classification: parsed.fm.classification,
+    // A stored classification that does not read as an object is
+    // absent, not `undefined`-fielded garbage: the classify
+    // sub-stage then classifies fresh and the fresh value writes
+    // back over the corrupt one on the next save.
+    classification: usableClassification(parsed.fm.classification),
     updatedAt: parsed.fm.updatedAt,
     reviewId: parsed.fm.reviewId,
   };

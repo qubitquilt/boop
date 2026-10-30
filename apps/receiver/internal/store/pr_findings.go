@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -668,17 +669,28 @@ func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner
 // JSONB columns carry the artifact's parsed shape (what
 // BOOP-124 defines) as marshaled JSON; s3_key points at the
 // full artifact in object storage.
+//
+// Classification keeps the TEXT column's raw JSON as a
+// json.RawMessage, so the field marshals back out as an object:
+// the runner's SummaryArtifact.classification is an object, and
+// a string here would round-trip double-encoded, which the
+// runner cannot read as fields.
 type PRSummary struct {
-	RunID          string `json:"run_id"`
-	TenantID       string `json:"tenant_id"`
-	Owner          string `json:"owner"`
-	Repo           string `json:"repo"`
-	PRNumber       int    `json:"pr_number"`
-	HeadSHA        string `json:"head_sha,omitempty"`
-	Verdict        string `json:"verdict,omitempty"`
-	Classification string `json:"classification,omitempty"`
-	Narrative      string `json:"narrative,omitempty"`
+	RunID          string          `json:"run_id"`
+	TenantID       string          `json:"tenant_id"`
+	Owner          string          `json:"owner"`
+	Repo           string          `json:"repo"`
+	PRNumber       int             `json:"pr_number"`
+	HeadSHA        string          `json:"head_sha,omitempty"`
+	Verdict        string          `json:"verdict,omitempty"`
+	Classification json.RawMessage `json:"classification,omitempty"`
+	Narrative      string          `json:"narrative,omitempty"`
 
+	// These five hold raw JSON in their TEXT/JSONB columns but are
+	// typed string, so — unlike Classification above — they serve
+	// double-encoded off the summary read. Nothing reads them
+	// today; a future consumer must read them as objects (or
+	// re-type them like Classification) before trusting fields.
 	Lenses             string `json:"lenses,omitempty"`
 	FindingsBySeverity string `json:"findings_by_severity,omitempty"`
 	FilesTouched       string `json:"files_touched,omitempty"`
@@ -738,7 +750,7 @@ func (s *Store) UpsertPRSummary(ctx context.Context, su PRSummary) (PRSummary, e
 			created_at           = excluded.created_at
 	`,
 		su.RunID, su.TenantID, su.Owner, su.Repo, su.PRNumber,
-		nullString(su.HeadSHA), nullString(su.Verdict), nullString(su.Classification), nullString(su.Narrative),
+		nullString(su.HeadSHA), nullString(su.Verdict), nullString(string(su.Classification)), nullString(su.Narrative),
 		nullString(su.Lenses), nullString(su.FindingsBySeverity), nullString(su.FilesTouched),
 		nullString(su.CoverageGaps), nullString(su.FailedExperts),
 		nullString(su.S3Key), created.UTC().Format(time.RFC3339Nano),
@@ -782,10 +794,11 @@ func scanPRSummary(row rowScanner) (PRSummary, error) {
 	var (
 		su      PRSummary
 		created string
+		cls     string
 	)
 	if err := row.Scan(
 		&su.RunID, &su.TenantID, &su.Owner, &su.Repo, &su.PRNumber,
-		&su.HeadSHA, &su.Verdict, &su.Classification, &su.Narrative,
+		&su.HeadSHA, &su.Verdict, &cls, &su.Narrative,
 		&su.Lenses, &su.FindingsBySeverity, &su.FilesTouched,
 		&su.CoverageGaps, &su.FailedExperts,
 		&su.S3Key, &created,
@@ -795,6 +808,11 @@ func scanPRSummary(row rowScanner) (PRSummary, error) {
 		}
 		return PRSummary{}, fmt.Errorf("store: scan pr_summary: %w", err)
 	}
+	// classification is a TEXT column read into a string and
+	// re-typed as RawMessage: database/sql cannot scan a driver
+	// string into a named []byte (the RawMessage field would fail
+	// with "unsupported Scan").
+	su.Classification = json.RawMessage(cls)
 	if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
 		su.CreatedAt = t
 	} else {
@@ -821,6 +839,7 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 	}
 	var su PRSummary
 	var created string
+	var cls string
 	err = s.db.QueryRowContext(ctx, `
 		SELECT run_id, tenant_id, owner, repo, pr_number,
 			COALESCE(head_sha, ''), COALESCE(verdict, ''), COALESCE(classification, ''), COALESCE(narrative, ''),
@@ -833,7 +852,7 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 		LIMIT 1
 	`, coord.TenantID, coord.Owner, coord.Repo, coord.PRNumber, runID).Scan(
 		&su.RunID, &su.TenantID, &su.Owner, &su.Repo, &su.PRNumber,
-		&su.HeadSHA, &su.Verdict, &su.Classification, &su.Narrative,
+		&su.HeadSHA, &su.Verdict, &cls, &su.Narrative,
 		&su.Lenses, &su.FindingsBySeverity, &su.FilesTouched,
 		&su.CoverageGaps, &su.FailedExperts,
 		&su.S3Key, &created,
@@ -844,6 +863,10 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 		}
 		return PRSummary{}, fmt.Errorf("store: prior summary: %w", err)
 	}
+	// classification is a TEXT column read into a string and
+	// re-typed as RawMessage (see scanPRSummary): database/sql
+	// cannot scan a driver string into a named []byte.
+	su.Classification = json.RawMessage(cls)
 	if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
 		su.CreatedAt = t
 	} else {

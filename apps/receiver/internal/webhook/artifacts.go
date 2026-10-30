@@ -334,6 +334,12 @@ func (h *Handler) persistPRSummary(ctx context.Context, runID, s3Key string, raw
 		Classification *struct {
 			Type       string `json:"type"`
 			Confidence string `json:"confidence"`
+			// Degraded rides the round-trip (BOOP-456): a carried
+			// classification that the classifier marked degraded
+			// must come back degraded, or the next run's
+			// classifierDegraded flag reads healthy off a lost
+			// signal. Pointer + omitempty keep absence absent.
+			Degraded *bool `json:"degraded,omitempty"`
 		} `json:"classification"`
 		Narrative          string           `json:"narrative"`
 		Lenses             *json.RawMessage `json:"lenses"`
@@ -365,9 +371,11 @@ func (h *Handler) persistPRSummary(ctx context.Context, runID, s3Key string, raw
 	}
 	if payload.Classification != nil {
 		// classification is one object; store it as its own JSON
-		// so the column keeps the structured shape.
+		// so the column keeps the structured shape. RawMessage, not
+		// string: the field marshals back out as an object when
+		// PriorSummaryGet serves it, not as a double-encoded string.
 		b, _ := json.Marshal(payload.Classification)
-		su.Classification = string(b)
+		su.Classification = b
 	}
 	if b := rawJSON(payload.Lenses); b != "" {
 		su.Lenses = b

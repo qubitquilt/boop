@@ -22,7 +22,11 @@ export type SummaryArtifact = {
   // the run computed for "verdict". No policy is invented here:
   // an absent review (a failed narrate) leaves it absent.
   verdict: string;
-  classification?: { type: string; confidence: string } | null;
+  // degraded rides the round-trip (BOOP-456): a classification the
+  // classifier marked degraded must come back degraded, or the
+  // next run's classifierDegraded flag reads healthy off a lost
+  // signal. Absent when healthy — presence is the signal.
+  classification?: { type: string; confidence: string; degraded?: boolean } | null;
   narrative?: string;
   lenses: { run: string[]; failed: string[]; skipped: string[] };
   findings_by_severity: Record<string, number>;
@@ -88,7 +92,11 @@ export async function buildSummaryArtifact(
     head_sha: ctx.prHeadSha || "",
     verdict: state.review?.confidence || "",
     classification: classification
-      ? { type: classification.type, confidence: classification.confidence }
+      ? {
+          type: classification.type,
+          confidence: classification.confidence,
+          ...(classification.degraded === true ? { degraded: true } : {}),
+        }
       : null,
     narrative: state.review?.summary || "",
     lenses: { run, failed, skipped },
