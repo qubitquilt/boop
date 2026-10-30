@@ -384,6 +384,140 @@ test("the classify write-back repairs a corrupt carried classification on disk (
   }
 });
 
+const SHA_OLD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+test("a degraded prior summary survives the production load and short-circuits degraded (BOOP-456)", async () => {
+  // The composed seam: the degraded flag is injected nowhere — it
+  // rides the prior-summary response, through the load
+  // (fetchPriorSummary → the reuse path), into the short-circuit.
+  // A load that stripped the field would pass the injected test
+  // above and re-open the round-trip here.
+  const deps = recordingDeps({
+    fetchImpl: async () => ({
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          summary: {
+            head_sha: fakeCtx.prHeadSha,
+            verdict: "high",
+            narrative: "## Prior narrative\nGrounded.",
+            classification: { type: "bug-fix", confidence: "high", degraded: true },
+          },
+        }),
+    }),
+  });
+  const ctx = { ...fakeCtx, dashboardUrl: "https://boop-receiver:8080", dashboardToken: "tok" };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+  };
+  await REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!.run(ctx, deps, {}, state);
+  await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+    ctx,
+    deps,
+    {
+      classify: async () => {
+        throw new Error("the short-circuit must fire; classify must not run");
+      },
+    },
+    state,
+  );
+  const narrative = state.prNarrative as { text: string; classification?: { degraded?: boolean } } | undefined;
+  assert.ok(narrative, "the prior summary must seed the narrative");
+  assert.equal(narrative.text, "## Prior narrative\nGrounded.");
+  assert.equal(
+    narrative.classification?.degraded,
+    true,
+    "the load must preserve the degraded flag",
+  );
+  assert.equal(state.classifierDegraded, true, "the carried degraded flag must mark the run degraded");
+});
+
+test("a degraded classification meets a moved head: the carry policy, pinned (BOOP-456)", async () => {
+  // Current policy, pinned explicitly so the maintainer can flip it
+  // as a decision rather than an accident: the amend carries the
+  // prior classification forward — INCLUDING its degraded flag —
+  // and stamps the new head, so the freshness check passes and the
+  // classifier never re-runs. The routing decision (and its
+  // degraded state) belongs to the PR as a whole; a clear-on-amend
+  // policy would re-classify every amend instead. The carried
+  // degraded flag stays honest for the run that reuses it: its
+  // dispatch runs off the carried type, and the narrate coverage
+  // note names the panel that actually ran.
+  const meta = await fs.mkdtemp(path.join(os.tmpdir(), "boop-narrative-"));
+  try {
+    await fs.writeFile(
+      path.join(meta, NARRATIVE_FILENAME),
+      `---\n${JSON.stringify({
+        authoredAgainstSha: SHA_OLD,
+        classification: { type: "bug-fix", confidence: "low", degraded: true },
+      })}\n---\nthe prior narrative\n`,
+    );
+    const deps = recordingDeps({
+      execFile: (async (_bin: string, args: string[]) => {
+        if (args.includes("--name-only")) {
+          return { stdout: "src/lib/a.ts\n", stderr: "", exitCode: 0 };
+        }
+        if (args.includes("--shortstat")) {
+          return { stdout: " 2 files changed, 10 insertions(+)\n", stderr: "", exitCode: 0 };
+        }
+        throw new Error(`unexpected git call: ${args.join(" ")}`);
+      }) as never,
+      callOpenRouter: async (_prompt: string, opts: { stage?: string }) => {
+        if (opts?.stage === "adversary-traps") {
+          return { text: JSON.stringify({ traps: [] }), model: "test-model" };
+        }
+        return { text: "## Intent\nAmended body.", model: "test-model" };
+      },
+      walkthroughModel: "test-model",
+    });
+    const ctx = {
+      ...fakeCtx,
+      prMetaDir: meta,
+      previousHeadSha: SHA_OLD,
+      diffRange: "main...abc",
+      repoDir: "/work/repo",
+      prTitle: "the title",
+      prBody: "the body",
+    };
+    const state = {
+      passed: [],
+      sub: {},
+      _subWorkflowOf: "sniff",
+      openrouterApiKey: "fake",
+    };
+    await REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!.run(ctx, deps, {}, state);
+    await REVIEW_SUB_STAGES.find((s) => s.id === "classify")!.run(
+      ctx,
+      deps,
+      {
+        classify: async () => {
+          throw new Error("the classifier must not re-run while the carry policy holds");
+        },
+      },
+      state,
+    );
+    assert.deepEqual(state.classification, { type: "bug-fix", confidence: "low", degraded: true });
+    assert.equal(state.classifierDegraded, true, "the carried degraded flag must mark the run degraded");
+    const stored = await readNarrative(meta);
+    assert.ok(stored, "the amended narrative must survive on disk");
+    assert.equal(
+      stored.authoredAgainstSha,
+      fakeCtx.prHeadSha,
+      "the amended narrative must be stamped with the new head",
+    );
+    assert.deepEqual(
+      stored.classification,
+      { type: "bug-fix", confidence: "low", degraded: true },
+      "the amend must carry the prior classification forward, degraded flag included",
+    );
+  } finally {
+    await fs.rm(meta, { recursive: true, force: true });
+  }
+});
+
 // --- meta-review (QUB-96) -----------------------------------------------
 
 test("meta-review sub-stage with no re-dispatch leaves findings unchanged (QUB-96)", async () => {

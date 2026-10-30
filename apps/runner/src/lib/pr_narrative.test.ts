@@ -128,6 +128,30 @@ test("readNarrative treats a non-usable stored classification as absent (BOOP-45
       undefined,
       "a field-missing stored classification must read as absent",
     );
+
+    // An array — a frontmatter type confusion.
+    await fs.writeFile(
+      path.join(meta, NARRATIVE_FILENAME),
+      `---\n${JSON.stringify({
+        authoredAgainstSha: SHA_A,
+        classification: ["feature"],
+      })}\n---\nbody`,
+    );
+    const arrayCls = await readNarrative(meta);
+    assert.ok(arrayCls);
+    assert.equal(arrayCls.classification, undefined, "an array stored classification must read as absent");
+
+    // Null — JSON.parse of a hand-edited "null".
+    await fs.writeFile(
+      path.join(meta, NARRATIVE_FILENAME),
+      `---\n${JSON.stringify({
+        authoredAgainstSha: SHA_A,
+        classification: null,
+      })}\n---\nbody`,
+    );
+    const nullCls = await readNarrative(meta);
+    assert.ok(nullCls);
+    assert.equal(nullCls.classification, undefined, "a null stored classification must read as absent");
   } finally {
     await fs.rm(meta, { recursive: true, force: true });
   }
