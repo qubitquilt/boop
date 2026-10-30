@@ -32,6 +32,16 @@ export const REVIEW_BUDGET_RESERVE_MS = 150_000;
 // call before its request was even sent.
 export const MIN_CALL_CEILING_MS = 10_000;
 
+// The budget clock's origin. The Job's activeDeadlineSeconds counts
+// from the Job's start — pod scheduling, image pull, token minting,
+// and the repo clone all sit ahead of runStages — so a budget
+// anchored at runStages entry would start counting after the boot
+// work had already spent real wall time, and a slow boot would eat
+// the reserve that narrate + the summary POST need. Module load is
+// the first instant the runner process controls, so it is the
+// closest anchor to the Job's own origin the runner can observe.
+export const BOOT_AT_MS = Date.now();
+
 /**
  * computeRunBudget turns the Job's activeDeadlineSeconds (the
  * receiver forwards it as ctx.jobDeadlineSecs) into the budget the
@@ -39,7 +49,10 @@ export const MIN_CALL_CEILING_MS = 10_000;
  * forwarded (local runs, an older receiver) — stages then always
  * run. The reserve is already subtracted: a stage compares
  * remainingBudgetMs against its own worst case, not against the
- * full deadline. There is no runner-side cap: the receiver's
+ * full deadline. The clock anchors at boot (module load), not at
+ * the call site — the Job's deadline counts from pod start, and
+ * the boot work between the two must spend the same budget the
+ * stages do. There is no runner-side cap: the receiver's
  * resolveJobDeadlineSecs is the one deadline decision (review kind,
  * tenant override) and the runner budgets what the receiver
  * granted — capping here would re-impose the 30-min first-review
@@ -48,7 +61,7 @@ export const MIN_CALL_CEILING_MS = 10_000;
  */
 export function computeRunBudget(
   deadlineSecs: number,
-  now: number = Date.now(),
+  now: number = BOOT_AT_MS,
 ): RunBudget | null {
   if (!Number.isFinite(deadlineSecs) || deadlineSecs <= 0) return null;
   const budgetMs = deadlineSecs * 1000 - REVIEW_BUDGET_RESERVE_MS;

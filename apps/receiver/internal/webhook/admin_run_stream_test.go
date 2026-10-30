@@ -177,6 +177,35 @@ func TestAdminRunLogStream_WaitingForPod(t *testing.T) {
 	}
 }
 
+// TestAdminRunLogStream_FallbackFollowsTenantDeadlineOverride
+// pins the fallback branch: RunLogStreamMax unset, so the cap
+// comes from resolveJobDeadlineSecs — and the tenant's
+// active_deadline_seconds override must reach it, not the
+// review-kind default. The override is shortened to 2s, so a
+// correct handler closes the stream at ~2s with an end event;
+// the pre-BOOP-455 fallback hardcoded the tenant deadline to 0,
+// leaving the cap at the 30-min review-kind default, which the
+// bounded read would hit as a truncated body with no end event.
+func TestAdminRunLogStream_FallbackFollowsTenantDeadlineOverride(t *testing.T) {
+	srv, st := newRunStreamFixture(t, fake.NewSimpleClientset(), 0)
+	pa := adminRunsFixtureToken(t)
+	cfg := store.DefaultTenantConfig("acme")
+	cfg.RunnerResources = json.RawMessage(`{"active_deadline_seconds": 2}`)
+	if _, err := st.UpsertTenantConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("seed tenant config: %v", err)
+	}
+	code, body := readSSE(t, srv.URL+"/api/admin/runs/boop-acme-live-aaaaaaa/logs/stream", pa, 15*time.Second)
+	if code != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200; body=%s", code, body)
+	}
+	if !strings.Contains(body, "event: waiting\n") {
+		t.Errorf("no-pod stream must emit waiting events: %q", body)
+	}
+	if !strings.Contains(body, "event: end\n") {
+		t.Errorf("the tenant override must bound the stream with an end event: %q", body)
+	}
+}
+
 // TestAdminRunLogStream_SurvivesWriteTimeout pins the
 // write-timeout exemption. A real clientset streams from a
 // slow local log source (one line every 500 ms for 4 s) while

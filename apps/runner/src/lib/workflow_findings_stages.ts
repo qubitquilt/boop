@@ -34,6 +34,7 @@ import {
 } from "./adversary.ts";
 import {
   runTrapsPass,
+  TRAPS_TIMEOUT_MS,
   type AdversaryTrapResult,
 } from "./adversary_traps.ts";
 import { ctxWithAdjudications } from "./workflow_dispatch_stages.ts";
@@ -778,26 +779,34 @@ export async function adversaryTrapsSubStage(
       ...(reason ? { reason } : {}),
     };
   };
+  // A test override replaces the pass wholesale, mirroring the
+  // adversaryPass seam. Without one, the pass shares the adversary
+  // pass's switches. This check sits before the budget gate so a
+  // run with the pass switched off records "disabled" as its skip
+  // reason — the switch is the real reason nothing ran, and the
+  // budget state would only ever be a coincidental second fact.
+  if (!overrides.adversaryTrapPass && !adversaryEnabled(env)) {
+    deps.log(TAG_ADVERSARY_TRAPS, "disabled; nothing generated", { findings: findings.length });
+    record(false, 0, 0, 0);
+    return;
+  }
   // BOOP-455: the budget gate. The trap pass is one bounded LLM
   // call whose result is additive polish on the finding list; a
   // re-review that spent its wall clock adjudicating prior findings
   // must spend what is left on narrate + the summary POST, not on
-  // the last polish stage. Skipping is deliberate and recorded (the
-  // reason lands on the summary) — it is the same contract as the
-  // flag-off skip above, not a failure.
-  if (state.runBudget && remainingBudgetMs(state.runBudget) <= 0) {
+  // the last polish stage. The gate compares the remaining budget
+  // against the pass's own worst case — runTrapsPass hard-sets a
+  // 120s call timeout, so a stage that starts with, say, 45s left
+  // would spend the whole remaining budget on one call and burn
+  // into the reserve that narrate + the summary POST still need.
+  // Skipping is deliberate and recorded (the reason lands on the
+  // summary) — it is the same contract as the flag-off skip above,
+  // not a failure.
+  if (state.runBudget && remainingBudgetMs(state.runBudget) < TRAPS_TIMEOUT_MS) {
     deps.log(TAG_ADVERSARY_TRAPS, "skipped: review time budget low", {
       findings: findings.length,
     });
     record(false, 0, 0, 0, "skipped: review time budget low (BOOP-455)");
-    return;
-  }
-  // A test override replaces the pass wholesale, mirroring the
-  // adversaryPass seam. Without one, the pass shares the adversary
-  // pass's switches.
-  if (!overrides.adversaryTrapPass && !adversaryEnabled(env)) {
-    deps.log(TAG_ADVERSARY_TRAPS, "disabled; nothing generated", { findings: findings.length });
-    record(false, 0, 0, 0);
     return;
   }
   let result: AdversaryTrapResult;

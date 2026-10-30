@@ -24,6 +24,7 @@ import {
 import { changedLineRanges } from "./git.ts";
 import { repoDirFor } from "./workflow_context_stages.ts";
 import { remainingBudgetMs } from "./budget.ts";
+import { STE_POLISHER_TIMEOUT_MS } from "./config.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import { buildLearningsToc } from "./learnings.ts";
 import { postRepoLearnings } from "./dashboard.ts";
@@ -159,7 +160,15 @@ export async function steLintPolisherSubStage(
   // recorded drift telemetry (the row the checklist closes comes
   // from that stage, not this one), so skipping here is silent to
   // the user-visible surface and logged for the retrospective.
-  if (state.runBudget && remainingBudgetMs(state.runBudget) <= 0) {
+  // The gate compares the remaining budget against the loop's own
+  // worst case — steMaxIterations × STE_POLISHER_TIMEOUT_MS (5 ×
+  // 60s = 300s by default) — so a stage that starts with, say, 45s
+  // left does not burn the whole remaining budget into the reserve
+  // that narrate + the summary POST still need.
+  if (
+    state.runBudget &&
+    remainingBudgetMs(state.runBudget) < ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS
+  ) {
     deps.log("ste-lint-polisher", "skipped: review time budget low", {
       driftCount: state.steDriftCount ?? 0,
     });

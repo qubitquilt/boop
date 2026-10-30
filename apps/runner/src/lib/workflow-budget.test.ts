@@ -98,6 +98,40 @@ test("the trap sub-stage skips when the run's wall-clock budget is spent (BOOP-4
   assert.deepEqual(state.findings, []);
 });
 
+test("the switch-off skip wins over the budget skip (BOOP-455)", async () => {
+  // The switch check runs before the budget gate: when the adversary
+  // pass is switched off, the switch — not the budget — is the real
+  // reason nothing ran, and a spent budget must never mask it. The
+  // pass defaults to on (adversaryEnabled falls through to
+  // isDecisionEnabled), so the switch must be explicitly set to "0".
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_ADVERSARY_ENABLED: "0" },
+  } as unknown as Deps;
+  const state: Record<string, unknown> = {
+    findings: [],
+    rejectedFindings: [],
+    // Budget fully spent — irrelevant, because the switch is off.
+    runBudget: { startedAt: Date.now() - 1000, budgetMs: 1000 },
+  };
+  // No override: the switch check (`!overrides.adversaryTrapPass &&
+  // !adversaryEnabled(env)`) can only fire when the override is
+  // absent, so an override here would bypass the path under test.
+  await adversaryTrapsSubStage(
+    { ...fakeCtx } as Ctx,
+    deps,
+    {} as never,
+    state as never,
+  );
+  assert.deepEqual(state.adversaryTrapSummary, {
+    ran: false,
+    generated: 0,
+    suppressed: 0,
+    rejected: 0,
+  });
+});
+
 test("the trap sub-stage runs with budget remaining, and the skip reason is absent (BOOP-455)", async () => {
   const deps = {
     log: () => {},
@@ -117,7 +151,9 @@ test("the trap sub-stage runs with budget remaining, and the skip reason is abse
   const state: Record<string, unknown> = {
     findings: [],
     rejectedFindings: [],
-    runBudget: { startedAt: Date.now(), budgetMs: 100_000 },
+    // 10 min clears the 2-min traps worst case — this test pins the
+    // ran path, not the skip path.
+    runBudget: { startedAt: Date.now(), budgetMs: 10 * 60_000 },
   };
   await adversaryTrapsSubStage(
     { ...fakeCtx } as Ctx,
@@ -199,7 +235,9 @@ test("the ste polisher runs with budget remaining (BOOP-455)", async () => {
   const state: Record<string, unknown> = {
     review: fakeReview(),
     steDriftCount: 3,
-    runBudget: { startedAt: Date.now(), budgetMs: 100_000 },
+    // 10 min clears the 5-iteration × 60s polisher worst case — this
+    // test pins the ran path, not the skip path.
+    runBudget: { startedAt: Date.now(), budgetMs: 10 * 60_000 },
   };
   await steLintPolisherSubStage(
     { ...fakeCtx } as Ctx,
@@ -384,7 +422,7 @@ test("the review sub-workflow passes the polisher stage with budget remaining", 
     _subWorkflowOf: "sniff",
     openrouterApiKey: "fake",
     steDriftCount: 3,
-    runBudget: { startedAt: Date.now(), budgetMs: 100_000 },
+    runBudget: { startedAt: Date.now(), budgetMs: 10 * 60_000 },
     review: {
       summary: "## Summary\n\nThe runner lints prose.\n",
       inlineComments: [],
@@ -406,13 +444,13 @@ test("the review sub-workflow passes the polisher stage with budget remaining", 
     "the polisher stage must pass when the budget has room",
   );
   // The walk tightened the shared SDK ceiling to the budget (the
-  // fixture ctx carries the 25-min default, the budget has 100s
+  // fixture ctx carries the 25-min default, the budget has 10 min
   // remaining; a ms of clock drift between the fixture's Date.now()
-  // and the walk's tightening makes the exact value 100_000 or 1 less).
+  // and the walk's tightening makes the exact value 600_000 or 1 less).
   assert.ok(
     typeof deps.timeoutMs === "number" &&
-      deps.timeoutMs <= 100_000 &&
-      deps.timeoutMs > 99_000,
-    `expected the ceiling tightened to ~100_000, got ${deps.timeoutMs}`,
+      deps.timeoutMs <= 600_000 &&
+      deps.timeoutMs > 599_000,
+    `expected the ceiling tightened to ~600_000, got ${deps.timeoutMs}`,
   );
 });
