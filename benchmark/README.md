@@ -71,18 +71,31 @@ bun run bench                        # the 25-PR test set
 bun run bench --set full             # all 219 pull requests
 bun run bench --pr 3                 # one 0-based entry
 bun run bench --out ~/runs/a --model vendor/model
+bun run bench --concurrency 5        # up to 5 pull requests at once
 ```
 
 Requires `OPENROUTER_API_KEY` and `git`. Per pull request the loop
 fetches base and head into a shared per-repo store (from the
 `review-bench` mirror, falling back to the upstream repository the
 way the benchmark's `scripts/try-agent.sh` does), checks the head out
-as a worktree, runs the adapter in-process, and writes
+as a worktree, runs the adapter in its own process, and writes
 `<nwo>_<pr>-<head8>.json` — the harness's own file naming — into the
 findings directory. Each written file is re-validated against the
 contract and the corpus entry's identity; the loop exits non-zero
 when any pull request failed, because the judge scores only what
 landed.
+
+`--concurrency <n>` runs up to `n` pull requests at once (default 1).
+Each review is its own process — the container path's
+one-container-per-pull-request model — so a pull request that trips
+the adapter's hard wall-clock bound exits alone instead of taking its
+in-flight siblings with it, and no state is shared between concurrent
+runs (each pull request stages its OpenRouter key to its own file
+beside its `pr.json`). The git phase against a repository's shared
+clone is serialized behind a per-repo lock — `git fetch` and
+`worktree add` lock the store — while the reviews themselves run
+fully parallel. The ceiling is the model provider's rate limit, not
+this loop.
 
 Give every run its own `--out` (the default already stamps one per
 run): a reused directory can hold stale findings from an earlier set

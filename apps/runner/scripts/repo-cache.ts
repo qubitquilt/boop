@@ -37,10 +37,13 @@
 // retuning one side cannot silently diverge from the other.
 //
 // Concurrency: `git worktree add` and `git fetch` take locks in
-// the shared store. The review-all batch runs sequentially, so
-// this is safe today; parallelizing reviews of the SAME repo
-// needs a per-store lock (not implemented — fail loudly instead
-// of racing git's index.lock).
+// the shared store. The review-all batch runs sequentially. The
+// bench loop (scripts/bench-local.ts) runs reviews concurrently and
+// holds this module's store under a keyed per-store lock
+// (scripts/concurrency.ts) for its whole git phase, so parallel
+// reviews of the SAME repo queue there instead of racing git's
+// index.lock; review-all stays sequential, and parallelizing it
+// needs the same lock around its git phase.
 
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";

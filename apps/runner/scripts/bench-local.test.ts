@@ -7,14 +7,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 import {
   benchLoopPaths,
   buildBenchEnvForEntry,
   CORPUS_FILES,
+  dedupeEntries,
   mirrorRemote,
   parseBenchArgs,
   selectEntries,
+  spawnAdapter,
   upstreamRemote,
   type CorpusEntry,
 } from "./bench-local.ts";
@@ -37,25 +42,40 @@ test("parseBenchArgs defaults to the test set with no flags", () => {
     prIndices: [],
     out: null,
     model: null,
+    concurrency: 1,
     force: false,
     help: false,
   });
 });
 
-test("parseBenchArgs reads --set, --pr (repeatable), --out, --model and --force", () => {
+test("parseBenchArgs reads --set, --pr (repeatable), --out, --model, --concurrency and --force", () => {
   const args = parseBenchArgs([
     "node", "bench-local.ts",
     "--set", "full",
     "--pr", "3", "--pr", "7",
     "--out", "/tmp/runs/a",
     "--model", "vendor/model",
+    "--concurrency", "5",
     "--force",
   ]);
   assert.equal(args.set, "full");
   assert.deepEqual(args.prIndices, [3, 7]);
   assert.equal(args.out, "/tmp/runs/a");
   assert.equal(args.model, "vendor/model");
+  assert.equal(args.concurrency, 5);
   assert.equal(args.force, true);
+});
+
+test("parseBenchArgs dedupes repeated --pr indices in first-occurrence order", () => {
+  assert.deepEqual(parseBenchArgs(["node", "x", "--pr", "3", "--pr", "7", "--pr", "3"]).prIndices, [3, 7]);
+});
+
+test("parseBenchArgs rejects a bad --concurrency", () => {
+  assert.throws(() => parseBenchArgs(["node", "x", "--concurrency", "0"]), /--concurrency expects a positive integer/);
+  assert.throws(() => parseBenchArgs(["node", "x", "--concurrency", "-3"]), /--concurrency expects a positive integer/);
+  assert.throws(() => parseBenchArgs(["node", "x", "--concurrency", "2.5"]), /--concurrency expects a positive integer/);
+  assert.throws(() => parseBenchArgs(["node", "x", "--concurrency", "lots"]), /--concurrency expects a positive integer/);
+  assert.throws(() => parseBenchArgs(["node", "x", "--concurrency"]), /--concurrency expects a positive integer/);
 });
 
 test("parseBenchArgs rejects an unknown set, an unknown flag, and a bad --pr", () => {
@@ -124,6 +144,9 @@ test("buildBenchEnvForEntry synthesizes the adapter's RB_* env for one entry", (
   assert.equal(env.RB_PR_JSON, "/work/pr/pr.json");
   assert.equal(env.BOOP_CONFIG_SRC, "/boop/bench/skills-mnt");
   assert.equal(env.RB_CONFIG_MODEL, "vendor/model");
+  // The staged key file is per pull request — concurrent runs must
+  // not share the adapter's default fixed temp path.
+  assert.equal(env.BOOP_BENCH_KEY_PATH, "/work/pr/openrouter-key");
   // The operator's env rides along — the adapter stages the key from
   // it; proxy vars reach the model call.
   assert.equal(env.OPENROUTER_API_KEY, "bench-test-key");
@@ -140,4 +163,36 @@ test("buildBenchEnvForEntry leaves the model unset when none was chosen", () => 
     baseEnv: {},
   });
   assert.equal(env.RB_CONFIG_MODEL, undefined);
+});
+
+// --- dedupeEntries ----------------------------------------------------------------
+
+test("dedupeEntries keeps one entry per findings key, first occurrence first", () => {
+  const duplicate: CorpusEntry = { ...ENTRY, title: "same PR listed twice" };
+  const other: CorpusEntry = { ...ENTRY, pr_number: 136, head: "b".repeat(40) };
+  const deduped = dedupeEntries([ENTRY, duplicate, other, ENTRY]);
+  assert.deepEqual(deduped, [ENTRY, other]);
+});
+
+test("dedupeEntries keeps entries that differ only by head (force-pushed updates)", () => {
+  const a: CorpusEntry = { ...ENTRY, head: "a".repeat(40) };
+  const b: CorpusEntry = { ...ENTRY, head: "b".repeat(40) };
+  assert.deepEqual(dedupeEntries([a, b]), [a, b]);
+});
+
+// --- spawnAdapter -------------------------------------------------------------------
+
+test("spawnAdapter resolves when the child exits 0 and rejects with the code otherwise", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-spawn-"));
+  try {
+    const okScript = path.join(dir, "ok.js");
+    await fs.writeFile(okScript, "process.exit(0)\n");
+    await spawnAdapter(process.env, okScript);
+
+    const failScript = path.join(dir, "fail.js");
+    await fs.writeFile(failScript, "console.error('child says why');\nprocess.exit(3);\n");
+    await assert.rejects(spawnAdapter(process.env, failScript), /bench-adapter exited 3/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

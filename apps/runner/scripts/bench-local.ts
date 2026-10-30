@@ -13,6 +13,7 @@
 //   bun run bench --set full               # all 219
 //   bun run bench --pr 3                   # one entry of the set
 //   bun run bench --out ~/runs/a --model vendor/model
+//   bun run bench --concurrency 5          # up to 5 pull requests at once
 //
 // What it does per pull request:
 //   1. Reads the corpus entry (repo, pr_number, base, head, nwo,
@@ -20,11 +21,19 @@
 //   2. Fetches base + head into a shared per-repo store from the
 //      review-bench mirror (the source of truth the judge also
 //      uses), falling back to the upstream repository when the
-//      mirror lacks the head — try-agent's exact order.
+//      mirror lacks the head — try-agent's exact order. This git
+//      phase holds the store's keyed lock: fetch and worktree add
+//      lock the shared clone, so concurrent pull requests of the
+//      same repository queue here and nowhere else.
 //   3. Materializes the head as a worktree of that store.
-//   4. Runs src/bench-adapter.ts in-process: the full pipeline, with
+//   4. Runs src/bench-adapter.ts as its own process — the contract's
+//      one-container-per-pull-request model: the full pipeline, with
 //      GitHub side effects landing on a no-op client and the
 //      narrator's inline comments serialized to <out>/<pr key>.json.
+//      The isolation is what makes --concurrency safe: a pull
+//      request that trips the adapter's hard wall-clock bound exits
+//      alone, never its in-flight siblings, and no module state is
+//      shared between concurrent runs.
 //   5. Re-validates the file against the contract (the validator the
 //      adapter self-checks with) AND against the corpus entry's own
 //      identity — the judge rejects a file whose pr block disagrees
@@ -44,11 +53,10 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execFile as execFileCb } from "node:child_process";
+import { execFile as execFileCb, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { runBenchAdapter } from "../src/bench-adapter.ts";
 import { findingsKey, validateBenchFindingsFile } from "../src/bench-findings.ts";
 import {
   addWorktree,
@@ -57,6 +65,7 @@ import {
   hasSha,
 } from "./repo-cache.ts";
 import { boopHome } from "./paths.ts";
+import { createKeyedLock, runPool } from "./concurrency.ts";
 
 const execFile = promisify(execFileCb);
 
@@ -82,12 +91,21 @@ export type BenchArgs = {
   prIndices: number[];
   out: string | null;
   model: string | null;
+  concurrency: number;
   force: boolean;
   help: boolean;
 };
 
 export function parseBenchArgs(argv: string[]): BenchArgs {
-  const args: BenchArgs = { set: "test", prIndices: [], out: null, model: null, force: false, help: false };
+  const args: BenchArgs = {
+    set: "test",
+    prIndices: [],
+    out: null,
+    model: null,
+    concurrency: 1,
+    force: false,
+    help: false,
+  };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") {
@@ -98,6 +116,13 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       args.out = argv[++i] || null;
     } else if (a === "--model") {
       args.model = argv[++i] || null;
+    } else if (a === "--concurrency") {
+      const raw = argv[++i];
+      const v = Number(raw);
+      if (raw === undefined || !Number.isInteger(v) || v < 1) {
+        throw new Error(`--concurrency expects a positive integer (got '${raw ?? ""}')`);
+      }
+      args.concurrency = v;
     } else if (a === "--set") {
       const v = argv[++i];
       if (v !== "test" && v !== "full") {
@@ -115,7 +140,26 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       throw new Error(`unknown flag: ${a}`);
     }
   }
+  // A repeated index under concurrency means two workers on the same
+  // worktree and findings file; sequential it was merely redundant.
+  // One entry per index, in first-occurrence order.
+  args.prIndices = [...new Set(args.prIndices)];
   return args;
+}
+
+/**
+ * dedupeEntries drops corpus entries whose findings key was already
+ * seen — a manifest that lists the same pull request twice would put
+ * two workers on the same worktree and findings file.
+ */
+export function dedupeEntries(entries: CorpusEntry[]): CorpusEntry[] {
+  const seen = new Set<string>();
+  return entries.filter((entry) => {
+    const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function selectEntries(entries: CorpusEntry[], prIndices: number[]): CorpusEntry[] {
@@ -192,6 +236,11 @@ export function buildBenchEnvForEntry(args: {
   env.RB_REPO = args.worktreeDir;
   env.RB_PR_JSON = args.prJsonPath;
   env.BOOP_CONFIG_SRC = args.skillsMount;
+  // The adapter's default key path is one fixed file in the OS temp
+  // dir; concurrent runs staging the same file would race a 0400
+  // rewrite against a reader. One file per pull request removes the
+  // sharing — it sits beside pr.json in the run's own work dir.
+  env.BOOP_BENCH_KEY_PATH = path.join(path.dirname(args.prJsonPath), "openrouter-key");
   if (args.model) env.RB_CONFIG_MODEL = args.model;
   return env;
 }
@@ -259,6 +308,45 @@ async function ensureCommits(storeDir: string, entry: CorpusEntry): Promise<void
   }
 }
 
+// --- the adapter subprocess ------------------------------------------------------
+
+// The adapter's entry point, spawned once per pull request.
+const ADAPTER_SCRIPT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../src/bench-adapter.ts",
+);
+
+/**
+ * spawnAdapter runs src/bench-adapter.ts as its own process — the
+ * contract's one-container-per-pull-request model, minus the
+ * container. The child's logs stream through (every line carries
+ * `[bench]` and the pull request, so interleaved output stays
+ * attributable), and a non-zero exit — including the adapter's hard
+ * wall-clock bound, which exits cleanly — fails exactly this pull
+ * request and never its in-flight siblings. In-process concurrency
+ * would give a wall-clock trip no smaller blast radius than
+ * `process.exit` and shared module state besides.
+ */
+export async function spawnAdapter(
+  env: NodeJS.ProcessEnv,
+  scriptPath: string = ADAPTER_SCRIPT,
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, [scriptPath], {
+      env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      reject(new Error(`bench-adapter exited ${code ?? `on ${signal}`}`));
+    });
+  });
+}
+
 // --- main ------------------------------------------------------------------------
 
 const HELP = `Usage: bun run bench [options]
@@ -270,6 +358,9 @@ Options:
   --out <dir>        findings directory (default:
                      $BOOP_HOME/bench/findings/<run stamp> — fresh per run)
   --model <id>       OpenRouter model for this run (becomes RB_CONFIG_MODEL)
+  --concurrency <n>  run up to <n> pull requests at once (default: 1). Each
+                     runs in its own process; git against a repository's
+                     shared clone is serialized behind a per-repo lock
   --force            re-run PRs whose findings file already exists
   --help, -h         show this help
 
@@ -304,14 +395,17 @@ async function main() {
   const paths = benchLoopPaths(process.env, args.out, runStamp);
   const corpusHead = await ensureCorpus(paths.corpusDir);
   const corpusFile = path.join(paths.corpusDir, CORPUS_FILES[args.set]);
-  const entries = selectEntries(
-    JSON.parse(await fs.readFile(corpusFile, "utf8")) as CorpusEntry[],
-    args.prIndices,
+  const entries = dedupeEntries(
+    selectEntries(
+      JSON.parse(await fs.readFile(corpusFile, "utf8")) as CorpusEntry[],
+      args.prIndices,
+    ),
   );
 
   console.log(`[bench] corpus:   ${corpusFile} @ ${corpusHead.slice(0, 12)}`);
   console.log(`[bench] set:      ${args.set} (${entries.length} pull request(s))`);
   console.log(`[bench] model:    ${args.model || process.env.OPENROUTER_MODEL || "(runner default)"}`);
+  console.log(`[bench] workers:  ${args.concurrency}`);
   console.log(`[bench] findings: ${paths.outDir}`);
   console.log("");
 
@@ -330,29 +424,39 @@ async function main() {
   let skipped = 0;
   const startedAll = Date.now();
 
-  for (const [index, entry] of entries.entries()) {
+  // The per-repo store lock: git fetch and worktree add lock the
+  // shared clone (repo-cache.ts's header), so the whole git phase for
+  // one store runs under that store's key. Different repositories
+  // never wait for each other, and the review itself — the slow part —
+  // runs outside every lock.
+  const lockStore = createKeyedLock();
+
+  await runPool(entries, args.concurrency, async (entry, index) => {
     const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
     const outPath = path.join(paths.outDir, `${key}.json`);
-    console.log(`== [${index}] ${entry.nwo}#${entry.pr_number} (${key})`);
+    const label = `[${index}] ${entry.nwo}#${entry.pr_number}`;
+    console.log(`== ${label} (${key})`);
     try {
       const exists = await fs
         .access(outPath)
         .then(() => true, () => false);
       if (!args.force && exists) {
-        console.log("   skip: findings file already exists (--force re-runs)");
+        console.log(`   ${label}: skip — findings file already exists (--force re-runs)`);
         skipped += 1;
-        continue;
+        return;
       }
       const slug = entry.nwo.replace(/\//g, "_");
       const storeDir = path.join(paths.reposDir, slug);
-      await ensureSharedRepo(mirrorRemote(MIRROR_ORG, entry.nwo), storeDir);
-      await ensureCommits(storeDir, entry);
       const worktreeDir = path.join(paths.workDir, key, "repo");
-      await addWorktree(storeDir, entry.head, worktreeDir);
-      const headOut = (await git(worktreeDir, ["rev-parse", "HEAD"])).trim();
-      if (headOut !== entry.head) {
-        throw new Error(`worktree HEAD ${headOut.slice(0, 12)} is not the entry head ${entry.head.slice(0, 12)}`);
-      }
+      await lockStore(storeDir, async () => {
+        await ensureSharedRepo(mirrorRemote(MIRROR_ORG, entry.nwo), storeDir);
+        await ensureCommits(storeDir, entry);
+        await addWorktree(storeDir, entry.head, worktreeDir);
+        const headOut = (await git(worktreeDir, ["rev-parse", "HEAD"])).trim();
+        if (headOut !== entry.head) {
+          throw new Error(`worktree HEAD ${headOut.slice(0, 12)} is not the entry head ${entry.head.slice(0, 12)}`);
+        }
+      });
       // The PR metadata, the same shape the container path mounts.
       const prJsonPath = path.join(paths.workDir, key, "pr.json");
       await fs.writeFile(
@@ -368,7 +472,7 @@ async function main() {
         }),
       );
 
-      await runBenchAdapter(
+      await spawnAdapter(
         buildBenchEnvForEntry({
           entry,
           worktreeDir,
@@ -396,17 +500,17 @@ async function main() {
         );
       }
       passed += 1;
-      console.log(`   ok: ${written.findings?.length ?? 0} finding(s)`);
+      console.log(`   ${label}: ok — ${written.findings?.length ?? 0} finding(s)`);
     } catch (err) {
       failed += 1;
-      console.error(`   FAIL: ${err instanceof Error ? err.message : err}`);
+      console.error(`   ${label}: FAIL — ${err instanceof Error ? err.message : err}`);
     }
-  }
+  });
 
   console.log("");
   console.log(
     `[bench] passed ${passed}, failed ${failed}${skipped > 0 ? `, skipped ${skipped}` : ""}; findings in ${paths.outDir}` +
-      ` (${((Date.now() - startedAll) / 1000).toFixed(0)}s)`,
+      ` (${((Date.now() - startedAll) / 1000).toFixed(0)}s${args.concurrency > 1 ? `, ${args.concurrency} workers` : ""})`,
   );
   if (failed > 0) {
     // try-agent's contract: the loop exits non-zero when any pull
