@@ -112,6 +112,36 @@ Nothing in this epic requires CI: the wrapper, payload and checker all run
 from a shell. BOOP-460 records the compute choice when the ladder actually
 runs; until then this note's job is to keep the constraint visible.
 
+### An Intel Mac mini is the right architecture, with one open question
+
+An Intel Mac mini is an amd64 host, which is the decisive requirement: its
+Docker daemon runs Linux containers natively (no QEMU), so the sandbox, the
+payload's node/rtk binaries, and BOOP-410's `--platform linux/amd64` image
+build all run at native speed. It is a local host, so no workflow, no
+runner-guard interaction and no hosted minutes.
+
+The open question is the container kernel. On macOS the containers run in
+Docker Desktop's Linux VM, and ReviewBench's validated list is "Linux Docker
+runner or WSL2 Ubuntu" — macOS is not in it (Harbor's code does anticipate
+Docker Desktop VMs: the kernel probe is deliberately daemon-side, not
+host-platform-side). The probe itself only fails a kernel that _exposes_
+`/proc/config.gz` without `CONFIG_NFT_FIB_INET`; Docker Desktop's linuxkit
+kernel usually hides that file, so the probe passes optimistically and the
+real test is whether the egress sidecar's nftables rules work — the one-PR
+smoke (BOOP-461) answers it, fail-closed, before any ladder spend. So: try
+the smoke on the mini as-is; if the egress side matches fail, install Ubuntu
+on it and the host becomes exactly the documented Linux amd64 runner.
+
+Practical sizing for a 2018 Intel mini (the last model; older minis cannot
+run a current Docker Desktop): raise the Docker Desktop VM to 8–12 GB RAM
+and resize its disk image (the default is too small for 219 task builds plus
+build cache), and run the ladder at `-n 2`–`-n 3` rather than the ticket's
+`-n 10` — each trial requests 2 CPUs / 4 GB, so a 6-core machine sustains
+two or three. That makes the 50-PR subset a few hours and the full 219-PR
+ladder an overnight-to-day job, which is acceptable for a self-funded run.
+Keep the machine awake for the duration (macOS `caffeinate`, Ubuntu
+`systemd-inhibit`), and prefer a wired network.
+
 ## x86-64: the sandbox is amd64-only, and the payload respects that
 
 The frozen base is `node:22-bookworm-slim@sha256:efd0ab5780...` — a linux
