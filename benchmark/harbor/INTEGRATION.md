@@ -120,6 +120,17 @@ payload's node/rtk binaries, and BOOP-410's `--platform linux/amd64` image
 build all run at native speed. It is a local host, so no workflow, no
 runner-guard interaction and no hosted minutes.
 
+Apple Silicon (an M-series mini) is **not** suitable: it is arm64, the exact
+BOOP-410 failure mode (bun's x86_64 binary SIGILLs under QEMU), and Harbor
+passes no `--platform`, so the frozen task image — pinned by a
+single-platform amd64 digest (`node:22-bookworm-slim@sha256:efd0ab…`, verified
+against the registry) — would run only under emulation, with the payload's
+amd64 node binary alongside it. 8 GB of RAM is also below one trial's
+request (2 CPUs / 4 GB), leaving no room for concurrency. An Apple Silicon
+Mac can still drive the run against a remote amd64 daemon
+(`DOCKER_HOST=ssh://…`, which Harbor supports), but it cannot be the run
+host.
+
 The open question is the container kernel. On macOS the containers run in
 Docker Desktop's Linux VM, and ReviewBench's validated list is "Linux Docker
 runner or WSL2 Ubuntu" — macOS is not in it (Harbor's code does anticipate
