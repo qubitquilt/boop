@@ -47,10 +47,12 @@ const DECISION_TIMEOUT_MS = 5_000;
  * 5xx burst burns it in one or two tries and the caller takes its
  * fallback; a lone 429 gets its backoff.
  *
- * Exported because it is also the worst-case cost of ONE decision
- * call, which the STE polisher's budget gate counts: the meaning
- * check follows every successful rewrite, so an armed check adds
- * this much to each attempt (BOOP-455).
+ * It is a ceiling: the loop stops when the budget is spent, and a
+ * request that would start with none of it left is not started
+ * (BOOP-455). Exported because it is also the worst-case cost of
+ * ONE decision call, which the STE polisher's budget gate counts:
+ * the meaning check follows every successful rewrite, so an armed
+ * check adds this much to each attempt.
  */
 export const DECISION_RETRY_BUDGET_MS = 20_000;
 
@@ -336,13 +338,29 @@ export async function callDecisions(
   // reads elsewhere in the runner. Only retries are budget-bounded.
   for (;;) {
     const elapsed = Date.now() - startedAt;
-    const remaining = Math.max(budgetMs - elapsed, 0);
+    const remaining = budgetMs - elapsed;
+
+    // The budget is a CEILING: a retry that would start with no
+    // budget left is not started at all. The first attempt always
+    // runs (`retryBudgetMs: 0` means "one attempt, no retries",
+    // matching how BOOP_OPENROUTER_RETRY_WINDOW_MS reads elsewhere
+    // in the runner), so the guard skips it.
+    if (attempt > 0 && remaining <= 0) {
+      recordFailure();
+      throw lastError;
+    }
 
     // One attempt. Every failure — HTTP status, transport error,
     // malformed body — lands in `outcome` with a retry decision
     // already made, so there is exactly one place that decides
     // whether to try again.
-    const outcome = await attemptOnce(fetchImpl, headers, body, timeoutMs, remaining || timeoutMs);
+    const outcome = await attemptOnce(
+      fetchImpl,
+      headers,
+      body,
+      timeoutMs,
+      remaining > 0 ? remaining : timeoutMs,
+    );
     if (outcome.ok) {
       recordSuccess();
       // Stamp the id that actually went out. A response names the
@@ -356,7 +374,14 @@ export async function callDecisions(
 
     lastError = outcome.error;
     const delay = attempt === 0 ? 0 : backoffDelay(attempt - 1);
-    if (!outcome.retryable || elapsed + delay >= budgetMs) {
+    // The clock is read AFTER the attempt, not before it. The
+    // elapsed measured at the top of the loop is stale: a request
+    // that consumed the rest of the budget would otherwise buy one
+    // more attempt with the full timeout, and the call would run a
+    // whole request past the budget it promised (BOOP-455 — the STE
+    // polisher's budget gate counts this budget per attempt).
+    const spentMs = Date.now() - startedAt;
+    if (!outcome.retryable || spentMs + delay >= budgetMs) {
       recordFailure();
       throw lastError;
     }
