@@ -311,19 +311,54 @@ test("a valid budget above Node's timer cap does not fire immediately", async ()
   }
 });
 
-test("armAdapterDeadline re-arms long delays in capped slices", async () => {
-  const started = Date.now();
+test("armAdapterDeadline re-arms long delays in capped slices", () => {
+  type TimerCallback = Parameters<typeof setTimeout>[0];
+  const timers: { callback: TimerCallback; delay: number }[] = [];
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const originalNow = Date.now;
+  let now = 1_000;
+  Date.now = () => now;
+  globalThis.setTimeout = ((callback: TimerCallback, delay?: number) => {
+    timers.push({ callback, delay: delay ?? 0 });
+    return {} as NodeJS.Timeout;
+  }) as typeof globalThis.setTimeout;
+  globalThis.clearTimeout = (() => {}) as typeof globalThis.clearTimeout;
+
   const firedAt: number[] = [];
-  const cancel = armAdapterDeadline(120, () => firedAt.push(Date.now() - started), 20);
+  let cancel: (() => void) | undefined;
   try {
-    await sleep(300);
-    assert.equal(firedAt.length, 1, "must fire once");
-    assert.ok(
-      (firedAt[0] ?? 0) >= 100,
-      `fired on the first capped slice instead of the full delay: ${firedAt[0]}ms`,
-    );
+    cancel = armAdapterDeadline(120, () => firedAt.push(now - 1_000), 20);
+    assert.deepEqual(timers.map((timer) => timer.delay), [20]);
+
+    for (let elapsed = 0; elapsed < 120; elapsed += 20) {
+      const timer = timers.shift();
+      assert.ok(timer, `expected a timer for the ${elapsed}ms slice`);
+      assert.equal(timer.delay, 20, "each timer must respect the slice cap");
+      now += timer.delay;
+      timer.callback();
+
+      if (elapsed < 100) {
+        assert.deepEqual(firedAt, [], "must not fire before the full delay");
+        assert.equal(timers.length, 1, "the next capped slice must be armed");
+      }
+    }
+
+    assert.deepEqual(firedAt, [120], "must fire once after the full delay");
   } finally {
-    cancel();
+    cancel?.();
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    Date.now = originalNow;
+  }
+});
+
+test("armAdapterDeadline rejects invalid timer slice sizes", () => {
+  for (const maxDelayMs of [0, -1, NaN, Infinity, -Infinity]) {
+    assert.throws(
+      () => armAdapterDeadline(120, () => {}, maxDelayMs),
+      { name: "RangeError" },
+    );
   }
 });
 
@@ -398,8 +433,15 @@ if (process.env.REAP_MODE === "signal") {
         parent.once("close", (code) => resolve(code));
       });
       assert.equal(parentCode, reapMode.code);
+      let adapterFailure: string | null;
+      try {
+        adapterFailure = await fs.readFile(failureFile, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        adapterFailure = null;
+      }
       assert.equal(
-        await fs.readFile(failureFile, "utf8").catch(() => null),
+        adapterFailure,
         null,
         "spawnAdapter failed before the parent exit was tested",
       );
