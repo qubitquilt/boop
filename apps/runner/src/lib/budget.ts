@@ -14,7 +14,7 @@
 // (workflow_findings_stages.ts, workflow_end_stages.ts) cannot
 // import workflow.ts (the orchestrator imports them), so the
 // constants and the helpers live here. workflow.ts owns the
-// compute-once-at-boot step (state.runBudget) and the log line.
+// compute-once-at-runStages step (state.runBudget) and the log line.
 
 import type { RunBudget } from "../types.ts";
 
@@ -40,7 +40,12 @@ export const MIN_CALL_CEILING_MS = 10_000;
 // the reserve that narrate + the summary POST need. Module load is
 // the first instant the runner process controls, so it is the
 // closest anchor to the Job's own origin the runner can observe.
-export const BOOT_AT_MS = Date.now();
+//
+// The name says what the value is: the instant this module was
+// evaluated. It is not the process's own start — the runtime boots
+// first, then loads the runner's module graph — and calling it
+// BOOT claimed a precision the value never had.
+export const MODULE_LOAD_AT_MS = Date.now();
 
 /**
  * computeRunBudget turns the Job's activeDeadlineSeconds (the
@@ -49,19 +54,19 @@ export const BOOT_AT_MS = Date.now();
  * forwarded (local runs, an older receiver) — stages then always
  * run. The reserve is already subtracted: a stage compares
  * remainingBudgetMs against its own worst case, not against the
- * full deadline. The clock anchors at boot (module load), not at
- * the call site — the Job's deadline counts from pod start, and
- * the boot work between the two must spend the same budget the
- * stages do. There is no runner-side cap: the receiver's
- * resolveJobDeadlineSecs is the one deadline decision (review kind,
- * tenant override) and the runner budgets what the receiver
- * granted — capping here would re-impose the 30-min first-review
- * default on the 45-min re-review Jobs the fix created and starve
- * narrate of time the Job still had.
+ * full deadline. The clock anchors at module load, not at the call
+ * site — the Job's deadline counts from pod start, and the boot work
+ * between the two must spend the same budget the stages do. There is
+ * no runner-side cap: the receiver's resolveJobDeadlineSecs is the
+ * one deadline decision (review kind, tenant override) and the
+ * runner budgets what the receiver granted — capping here would
+ * re-impose the 30-min first-review default on the 45-min re-review
+ * Jobs the fix created and starve narrate of time the Job still
+ * had.
  */
 export function computeRunBudget(
   deadlineSecs: number,
-  now: number = BOOT_AT_MS,
+  now: number = MODULE_LOAD_AT_MS,
 ): RunBudget | null {
   if (!Number.isFinite(deadlineSecs) || deadlineSecs <= 0) return null;
   const budgetMs = deadlineSecs * 1000 - REVIEW_BUDGET_RESERVE_MS;

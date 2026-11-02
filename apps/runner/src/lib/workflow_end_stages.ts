@@ -164,11 +164,11 @@ export async function steLintPolisherSubStage(
   // worst case — steMaxIterations × STE_POLISHER_TIMEOUT_MS (5 ×
   // 60s = 300s by default) — so a stage that starts with, say, 45s
   // left does not burn the whole remaining budget into the reserve
-  // that narrate + the summary POST still need.
-  if (
-    state.runBudget &&
-    remainingBudgetMs(state.runBudget) < ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS
-  ) {
+  // that narrate + the summary POST still need. The product is the
+  // same one the boot line logs as worstCaseMs (index.ts), named
+  // here so the two spellings cannot drift apart.
+  const worstCaseMs = ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+  if (state.runBudget && remainingBudgetMs(state.runBudget) < worstCaseMs) {
     deps.log("ste-lint-polisher", "skipped: review time budget low", {
       driftCount: state.steDriftCount ?? 0,
     });

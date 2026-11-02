@@ -11,8 +11,8 @@ import {
 } from "./workflow.ts";
 import { steLintPolisherSubStage } from "./workflow_end_stages.ts";
 import {
-  BOOT_AT_MS,
   MIN_CALL_CEILING_MS,
+  MODULE_LOAD_AT_MS,
   REVIEW_BUDGET_RESERVE_MS,
   computeRunBudget,
   remainingBudgetMs,
@@ -27,6 +27,16 @@ import { fakeCtx, fakeReview, recordingDeps } from "./workflow_test_helpers.ts";
 // optional polish stages — adversary-traps, the STE polisher loop —
 // when the remaining budget runs low, so narrate + the summary POST
 // always land.
+
+// The instant the mocked clock stands still on. A fixture and the
+// code under test read the clock at two different instants, so the
+// remaining budget one of them computes is a little under the
+// other's number — milliseconds on a healthy machine, a whole second
+// on a stalled CI runner. Mocking the Date makes that gap zero, so a
+// fixture can assert an exact budget and a gate can be bracketed
+// tightly. Any fixed value works: these tests only compare the
+// budget the code computes against the number the fixture states.
+const FROZEN_NOW_MS = 1_700_000_000_000;
 
 // --- computeRunBudget -----------------------------------------------------
 
@@ -55,18 +65,18 @@ test("computeRunBudget returns null when there is no usable budget signal", () =
   assert.equal(computeRunBudget(100), null);
 });
 
-test("computeRunBudget's default clock anchors at boot, not at the call site", async () => {
-  // The default now is BOOT_AT_MS (module load), the closest anchor
-  // to the Job's activeDeadlineSeconds origin the runner can observe.
-  // Every other computeRunBudget test passes an explicit now, so a
-  // revert to Date.now() would pass the suite and quietly restore
-  // the runStages-anchored clock — this pins it. The short timer
-  // makes the equality a real discriminator, not a lucky one: a
+test("computeRunBudget's default clock anchors at module load, not at the call site", async () => {
+  // The default now is MODULE_LOAD_AT_MS (module load), the closest
+  // anchor to the Job's activeDeadlineSeconds origin the runner can
+  // observe. Every other computeRunBudget test passes an explicit
+  // now, so a revert to Date.now() would pass the suite and quietly
+  // restore the runStages-anchored clock — this pins it. The short
+  // timer makes the equality a real discriminator, not a lucky one: a
   // reverted Date.now() reads one clock, so a call landing in the
   // module-load millisecond would still pass; a few milliseconds of
   // drift cannot.
   await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(computeRunBudget(1800)?.startedAt, BOOT_AT_MS);
+  assert.equal(computeRunBudget(1800)?.startedAt, MODULE_LOAD_AT_MS);
 });
 
 test("remainingBudgetMs counts down from the budget", () => {
@@ -277,28 +287,30 @@ test("the ste polisher runs with budget remaining (BOOP-455)", async () => {
 // → skip, 10 min → run — so a gate pointed at the wrong constant
 // (the reserve, the other gate's worst case, the spent boundary)
 // would still pass. These fixtures bracket each gate against its OWN
-// threshold: the skip arm sits just under it, the run arm clears it.
+// threshold: the skip arm sits one second under it, the run arm
+// exactly on it. The gate skips when the remaining budget is
+// strictly under its worst case, so the pair pins the threshold to
+// a one-second window — a materially different constant (the bare
+// per-iteration timeout, the other stage's worst case, the spent
+// boundary, or a threshold a minute too high) fails one of the two
+// arms.
 //
-// The two arms are deliberately asymmetric. The fixture's clock read
-// and the gate's own read are two different instants, so the gate
-// sees a remaining budget slightly SMALLER than the fixture's
-// number. A run arm that clears the threshold by one second
-// therefore false-fails whenever the two reads are more than a
-// second apart, and a stalled CI runner is enough to do that. The
-// run arm clears the threshold by 30 s instead — more than two
-// adjacent statements can stall for — while the skip arm sits just
-// under the threshold, where no slack is needed: a clock that only
-// moves forward makes the remaining budget smaller, so the skip arm
-// gets stricter, never looser.
-//
-// The pair pins the threshold to a 30 s window above it. A gate
-// whose own constant is at or below the skip arm's remaining runs
-// when it must skip, and a gate whose constant is above the run
-// arm's remaining skips when it must run — so every wrong constant
-// in the codebase (the other gate's worst case, the bare
-// per-iteration timeout, the spent boundary) falls outside it.
+// The clock is FROZEN in these fixtures, and that is what makes the
+// bracket exact. The gate reads the clock at its own moment, so an
+// unfrozen fixture left the remaining budget the gate sees a little
+// under the fixture's number — the gap between two clock reads:
+// milliseconds on a healthy machine, a whole second on a stalled CI
+// runner. That gap WAS the bracket's tolerance. A run arm a second
+// over the threshold false-failed whenever the two reads were more
+// than a second apart, and the slack needed to absorb that left a
+// threshold anywhere inside it unnoticed. Mocking the Date makes the
+// remaining budget exactly the fixture's number, so the arms can sit
+// a second from the threshold and the pin is exact.
 
-test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", async () => {
+test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", async (t) => {
+  // The frozen clock makes the remaining budget the gate reads
+  // exactly the fixture's number (see the section header).
+  t.mock.timers.enable({ apis: ["Date"], now: FROZEN_NOW_MS });
   const deps = {
     log: () => {},
     errlog: () => {},
@@ -309,9 +321,7 @@ test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", a
     called = true;
     return { traps: [], suppressed: 0, ran: true };
   };
-  // 150s remaining clears the 120s worst case — the pass runs. The
-  // 30s of slack absorbs the gap between the fixture's clock read and
-  // the gate's own (see the section header).
+  // 120s remaining is the 120s worst case itself — the pass runs.
   await adversaryTrapsSubStage(
     { ...fakeCtx } as Ctx,
     deps,
@@ -319,10 +329,10 @@ test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", a
     {
       findings: [],
       rejectedFindings: [],
-      runBudget: { startedAt: Date.now(), budgetMs: 150_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 120_000 },
     } as never,
   );
-  assert.equal(called, true, "150s remaining clears the 120s worst case — the pass must run");
+  assert.equal(called, true, "120s remaining is the 120s worst case — the pass must run");
   // 119s remaining is under the worst case — the pass skips.
   called = false;
   await adversaryTrapsSubStage(
@@ -338,13 +348,14 @@ test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", a
   assert.equal(called, false, "119s remaining is under the 120s worst case — the pass must skip");
 });
 
-test("the polisher gate's threshold is the 60s per-iteration worst case at one iteration (BOOP-455)", async () => {
+test("the polisher gate's threshold is the 60s per-iteration worst case at one iteration (BOOP-455)", async (t) => {
   // One iteration makes the loop's worst case itself one minute, so
   // a remaining budget near one minute brackets the gate's constant
-  // directly: just over 60s runs, just under skips. At one iteration
-  // the product equals the bare constant, so this fixture pins the
+  // directly: 60s runs, just under skips. At one iteration the
+  // product equals the bare constant, so this fixture pins the
   // per-iteration timeout — the fixture below is the one that pins
   // the multiplication.
+  t.mock.timers.enable({ apis: ["Date"], now: FROZEN_NOW_MS });
   const ctx = { ...fakeCtx, steMaxIterations: 1 } as Ctx;
   const calls: string[] = [];
   const deps = {
@@ -357,9 +368,7 @@ test("the polisher gate's threshold is the 60s per-iteration worst case at one i
     called = true;
     return { review, iterations: 0, finalDrift: 0, telemetry: [] };
   };
-  // 90s remaining clears the 1 × 60s worst case — the loop runs. The
-  // 30s of slack absorbs the gap between the fixture's clock read and
-  // the gate's own (see the section header).
+  // 60s remaining is the 1 × 60s worst case itself — the loop runs.
   await steLintPolisherSubStage(
     ctx,
     deps,
@@ -367,10 +376,10 @@ test("the polisher gate's threshold is the 60s per-iteration worst case at one i
     {
       review: fakeReview(),
       steDriftCount: 3,
-      runBudget: { startedAt: Date.now(), budgetMs: 90_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 60_000 },
     } as never,
   );
-  assert.equal(called, true, "90s remaining clears the 1 × 60s worst case — the loop must run");
+  assert.equal(called, true, "60s remaining is the 1 × 60s worst case — the loop must run");
   // 59s remaining is under the worst case — the loop skips.
   calls.length = 0;
   called = false;
@@ -391,7 +400,7 @@ test("the polisher gate's threshold is the 60s per-iteration worst case at one i
   );
 });
 
-test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", async () => {
+test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", async (t) => {
   // At the default five iterations the loop's worst case is five
   // minutes, not one. A gate that compared against
   // STE_POLISHER_TIMEOUT_MS alone would let a five-iteration loop
@@ -400,7 +409,9 @@ test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", as
   // fixture above, where the product equals the bare constant. This
   // bracket is the one that catches it: the skip arm's 299s
   // remaining clears a 60s gate and a 120s gate alike, so both would
-  // run the loop and fail here.
+  // run the loop and fail here. A threshold materially ABOVE the
+  // 300s product fails the run arm for the same reason.
+  t.mock.timers.enable({ apis: ["Date"], now: FROZEN_NOW_MS });
   const ctx = { ...fakeCtx, steMaxIterations: 5 } as Ctx;
   const calls: string[] = [];
   const deps = {
@@ -413,7 +424,7 @@ test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", as
     called = true;
     return { review, iterations: 0, finalDrift: 0, telemetry: [] };
   };
-  // 330s remaining clears the 5 × 60s worst case — the loop runs.
+  // 300s remaining is the 5 × 60s worst case itself — the loop runs.
   await steLintPolisherSubStage(
     ctx,
     deps,
@@ -421,10 +432,10 @@ test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", as
     {
       review: fakeReview(),
       steDriftCount: 3,
-      runBudget: { startedAt: Date.now(), budgetMs: 330_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 300_000 },
     } as never,
   );
-  assert.equal(called, true, "330s remaining clears the 5 × 60s worst case — the loop must run");
+  assert.equal(called, true, "300s remaining is the 5 × 60s worst case — the loop must run");
   // 299s remaining is under the worst case — the loop skips.
   calls.length = 0;
   called = false;
@@ -447,10 +458,16 @@ test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", as
 
 // --- the per-call SDK ceiling tightens to the budget ------------------------
 
-test("tightenCallCeiling lowers the shared SDK ceiling to the remaining budget", () => {
+test("tightenCallCeiling lowers the shared SDK ceiling to the remaining budget", (t) => {
   // A stage starting late with the 25-min default ceiling would be
   // killed by the kubelet mid-call; the runner's own timeout must
   // fire first (run 777-8dda045 died mid-narrate).
+  //
+  // The frozen clock makes the remaining budget exact. The fixture
+  // and the ceiling read the clock at two different instants, and a
+  // millisecond between them moved the ceiling off the 3-minute mark
+  // — a flake in an exact assertion.
+  t.mock.timers.enable({ apis: ["Date"], now: FROZEN_NOW_MS });
   const ctx = { ...fakeCtx, runnerCallTimeoutMs: 25 * 60_000 } as Ctx;
   const deps = {} as Deps;
   tightenCallCeiling(

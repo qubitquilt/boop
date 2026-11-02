@@ -128,9 +128,9 @@ import {
 import { setTimeout as defaultSleep } from "node:timers/promises";
 import { postStage as defaultPostStage } from "./dashboard.ts";
 import {
-  BOOT_AT_MS,
   computeRunBudget,
   MIN_CALL_CEILING_MS,
+  MODULE_LOAD_AT_MS,
   remainingBudgetMs,
   REVIEW_BUDGET_RESERVE_MS,
 } from "./budget.ts";
@@ -1087,12 +1087,12 @@ export async function runStages(
   if (state.runBudget) {
     deps.log("runner-budget", "review wall-clock budget", {
       deadlineSecs: ctx.jobDeadlineSecs,
-      // The budget clock starts at process boot, not here — the
+      // The budget clock starts at module load, not here — the
       // Job's deadline counts from pod start and the boot work
       // (scheduling, image pull, clone) spends the same budget.
-      // bootAtMs is logged so a retrospective can reconcile this
-      // clock against the Job's own start.
-      bootAtMs: BOOT_AT_MS,
+      // moduleLoadAtMs is logged so a retrospective can reconcile
+      // this clock against the Job's own start.
+      moduleLoadAtMs: MODULE_LOAD_AT_MS,
       budgetMs: state.runBudget.budgetMs,
       reserveMs: REVIEW_BUDGET_RESERVE_MS,
     });

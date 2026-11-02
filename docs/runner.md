@@ -1361,11 +1361,16 @@ receiver actually granted.
 
 Three behaviors hang off it:
 
-1. **Optional polish stages skip when the reserve is spent.**
-   `remainingBudgetMs(state.runBudget) <= 0` means the run is inside
-   the reserve, so the adversary-traps pass (`adversary-traps`
-   sub-stage) and the STE polisher loop (`ste-lint-polisher`
-   sub-stage) skip deliberately — logged with
+1. **Optional polish stages skip when the remaining budget is under
+   their own worst case.** `remainingBudgetMs(state.runBudget)` is
+   compared against each stage's own worst case — the traps pass's
+   120 s call timeout, the polisher loop's iteration budget times
+   the 60 s per-iteration timeout (300 s at the default five
+   iterations) — and not only against the spent reserve, so a stage
+   that starts with, say, 45 s left does not burn the reserve
+   narrate + the summary POST need. The adversary-traps pass
+   (`adversary-traps` sub-stage) and the STE polisher loop
+   (`ste-lint-polisher` sub-stage) skip deliberately — logged with
    `msg: "skipped: review time budget low"`, and the trap summary
    records `reason: "skipped: review time budget low (BOOP-455)"`.
    The checklist stays honest: the `write` row is closed by
