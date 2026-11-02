@@ -143,15 +143,26 @@ smoke (BOOP-461) answers it, fail-closed, before any ladder spend. So: try
 the smoke on the mini as-is; if the egress side matches fail, install Ubuntu
 on it and the host becomes exactly the documented Linux amd64 runner.
 
-Practical sizing for a 2018 Intel mini (the last model; older minis cannot
-run a current Docker Desktop): raise the Docker Desktop VM to 8–12 GB RAM
-and resize its disk image (the default is too small for 219 task builds plus
-build cache), and run the ladder at `-n 2`–`-n 3` rather than the ticket's
-`-n 10` — each trial requests 2 CPUs / 4 GB, so a 6-core machine sustains
-two or three. That makes the 50-PR subset a few hours and the full 219-PR
-ladder an overnight-to-day job, which is acceptable for a self-funded run.
-Keep the machine awake for the duration (macOS `caffeinate`, Ubuntu
+Practical sizing for a 2018 Intel mini (the last model that runs a current
+Docker Desktop; older minis cannot): raise the Docker Desktop VM to 8–12 GB
+RAM and resize its disk image (the default is too small for 219 task builds
+plus build cache), and run the ladder at `-n 2`–`-n 3` rather than the
+ticket's `-n 10` — each trial requests 2 CPUs / 4 GB, so a 6-core machine
+sustains two or three. That makes the 50-PR subset a few hours and the full
+219-PR ladder an overnight-to-day job, which is acceptable for a self-funded
+run. Keep the machine awake for the duration (macOS `caffeinate`, Ubuntu
 `systemd-inhibit`), and prefer a wired network.
+
+An older Intel mini (2012 and similar) is the **better** choice once it runs
+Linux rather than macOS: a 2012 quad-core i7 with 16 GB is amd64, its Ubuntu
+kernel ships `CONFIG_NFT_FIB_INET` natively (so the egress check is a real
+pass, not the Docker Desktop optimistic one), and 16 GB sustains `-n 2`–`-n
+3`. It cannot run a current Docker Desktop — 2012 hardware stops at macOS
+Catalina, below Docker Desktop's minimum — so install Ubuntu on the 256 GB
+SSD and keep Docker's data-root there (the 1.5 TB HDD is too slow for 219
+task builds; use it for archived evidence). Expect slower builds and a
+longer ladder than a 2018 mini; run the 50-PR subset first, and it also
+serves BOOP-410's native amd64 image build.
 
 ## x86-64: the sandbox is amd64-only, and the payload respects that
 
