@@ -167,17 +167,19 @@ export function autoFixWorstCaseMs(
 export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 
 /**
- * BOOP-455: the polish loop's worst-case wall clock — the iteration
- * budget times the per-call timeout (5 × 60s = 300s by default).
+ * BOOP-455: the polish loop's worst-case wall clock — N attempts at
+ * the per-call timeout.
  *
- * Two places need this number and they must agree: the budget gate
- * that skips the loop when the remaining wall clock is under it
- * (steLintPolisherSubStage) and the boot diagnostic that prints it
- * (index.ts). Both read it from here, so a change to either side
- * cannot leave them disagreeing about how long the loop may run.
+ * Two places need it and they must agree on what an attempt costs:
+ * the boot diagnostic that prints the ceiling an operator checks
+ * against the tenant's deadline (index.ts, over the full iteration
+ * budget) and the budget gate that skips the loop when the remaining
+ * wall clock is under it (steLintPolisherSubStage, over the attempts
+ * THIS draft would actually make — polisherIterationBudget). Both
+ * turn attempts into wall time here.
  */
-export function stePolisherWorstCaseMs(steMaxIterations: number): number {
-  return steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+export function stePolisherWorstCaseMs(iterations: number): number {
+  return iterations * STE_POLISHER_TIMEOUT_MS;
 }
 
 // Per-call max output tokens. The ResponsesRequest surfaces this

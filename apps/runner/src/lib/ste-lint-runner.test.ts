@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 
 import {
   POLISHER_NO_IMPROVEMENT_MARKER,
+  POLISHER_SMALL_DRIFT,
+  POLISHER_SMALL_DRIFT_MAX_ITERATIONS,
+  polisherIterationBudget,
   runSteLint,
 } from "./ste-lint-runner.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
@@ -43,6 +46,26 @@ const countDriftOfInput = summarize(lintReview(
 // calls. Tests drive the loop with canned `deps.callOpenRouter`
 // responses so they exercise the loop logic without touching
 // the SDK.
+
+// --- the iteration budget the loop and the budget gate share --------------
+
+test("polisherIterationBudget caps a small-drift draft and keeps the operator's budget otherwise", () => {
+  // The rule the loop runs on, and the rule the BOOP-455 budget gate
+  // reads before it skips the loop — one function, so the gate cannot
+  // skip a polish the loop would have finished inside the remaining
+  // time.
+  assert.equal(
+    polisherIterationBudget(5, POLISHER_SMALL_DRIFT),
+    POLISHER_SMALL_DRIFT_MAX_ITERATIONS,
+    "a small-drift draft gets the two-attempt cap",
+  );
+  assert.equal(polisherIterationBudget(5, POLISHER_SMALL_DRIFT + 1), 5, "a normal draft keeps the operator's budget");
+  // The operator's budget can be smaller than the cap.
+  assert.equal(polisherIterationBudget(1, 0), 1, "the cap never raises the operator's budget");
+  // An unknown drift count falls back to the full budget — the
+  // conservative bound.
+  assert.equal(polisherIterationBudget(5, undefined), 5);
+});
 
 // --- helpers ----------------------------------------------------------
 

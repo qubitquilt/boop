@@ -87,6 +87,30 @@ export const POLISHER_MAX_CONSECUTIVE_FAILURES = 2;
 export const POLISHER_SMALL_DRIFT = 2;
 export const POLISHER_SMALL_DRIFT_MAX_ITERATIONS = 2;
 
+/**
+ * BOOP-455: how many attempts the loop may make on a draft that
+ * starts at driftCount violations. A near-clean draft (≤
+ * POLISHER_SMALL_DRIFT) gets at most POLISHER_SMALL_DRIFT_MAX_ITERATIONS
+ * attempts; every other draft gets the operator's steMaxIterations.
+ *
+ * The budget gate that skips the loop reads the same number, so it
+ * compares the remaining wall clock against the loop's OWN worst
+ * case: a draft the loop would finish in two minutes is not skipped
+ * because a five-iteration budget exists. An unknown drift count (no
+ * mechanical report yet) falls back to the full budget — the
+ * conservative bound.
+ */
+export function polisherIterationBudget(
+  steMaxIterations: number,
+  driftCount: number | undefined,
+): number {
+  const maxIterations = Math.max(1, steMaxIterations);
+  if (driftCount === undefined) return maxIterations;
+  return driftCount <= POLISHER_SMALL_DRIFT
+    ? Math.min(POLISHER_SMALL_DRIFT_MAX_ITERATIONS, maxIterations)
+    : maxIterations;
+}
+
 export type SteLintRunResult = {
   // The best review seen across the loop. Always populated
   // when the loop ran at least once; when the loop skipped
@@ -267,7 +291,6 @@ export async function runSteLint(
   }
 
   const threshold = ctx.steMaxDrift;
-  const maxIterations = Math.max(1, ctx.steMaxIterations);
 
   let current = review;
   let bestReview = review;
@@ -275,11 +298,11 @@ export async function runSteLint(
   // BOOP-66: the loop budget. Small-drift drafts (≤ 2 violations)
   // get at most POLISHER_SMALL_DRIFT_MAX_ITERATIONS attempts —
   // see the constant's comment for the measured evidence. Normal
-  // drift keeps the operator's steMaxIterations.
-  const loopBudget =
-    bestDrift <= POLISHER_SMALL_DRIFT
-      ? Math.min(POLISHER_SMALL_DRIFT_MAX_ITERATIONS, maxIterations)
-      : maxIterations;
+  // drift keeps the operator's steMaxIterations. The budget gate
+  // that skips this loop reads the same number
+  // (polisherIterationBudget), so the gate and the loop cannot
+  // disagree about how long this draft's polish may run.
+  const loopBudget = polisherIterationBudget(ctx.steMaxIterations, bestDrift);
   // BOOP-72: in the small-drift regime (≤ 2 violations) one
   // no-improvement iteration is already the strongest signal the
   // model cannot fix the draft (the canon#5 run burned both

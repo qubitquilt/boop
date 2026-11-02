@@ -456,6 +456,72 @@ test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", as
   );
 });
 
+test("the polisher gate follows the loop's small-drift budget (BOOP-455)", async (t) => {
+  // A draft with ≤ 2 violations gets at most two attempts (BOOP-66),
+  // so the loop's worst case for it is two minutes — not the
+  // operator's five-iteration budget. The gate reads the loop's own
+  // rule: with 120s left the two attempts fit, so the polish runs and
+  // the reserve narrate + the summary POST need survives (the gate
+  // compares the loop's worst case against the non-reserve budget,
+  // and the reserve is already excluded from it). The same 120s on a
+  // normal-drift draft — five attempts, five minutes — skips.
+  t.mock.timers.enable({ apis: ["Date"], now: FROZEN_NOW_MS });
+  const ctx = { ...fakeCtx, steMaxIterations: 5 } as Ctx;
+  const calls: string[] = [];
+  const deps = {
+    log: (stage: string, msg: string) => calls.push(`${stage}: ${msg}`),
+    errlog: () => {},
+    env: {},
+  } as unknown as Deps;
+  let called = false;
+  const runSteLint = async (review: never) => {
+    called = true;
+    return { review, iterations: 0, finalDrift: 0, telemetry: [] };
+  };
+  // 120s remaining is the 2 × 60s worst case of a small-drift draft
+  // — the loop runs.
+  await steLintPolisherSubStage(
+    ctx,
+    deps,
+    { runSteLint },
+    {
+      review: fakeReview(),
+      steDriftCount: 1,
+      runBudget: { startedAt: Date.now(), budgetMs: 120_000 },
+    } as never,
+  );
+  assert.equal(called, true, "120s remaining covers a small-drift draft's two attempts — the loop must run");
+  // 119s remaining is under it — the loop skips.
+  calls.length = 0;
+  called = false;
+  await steLintPolisherSubStage(
+    ctx,
+    deps,
+    { runSteLint },
+    {
+      review: fakeReview(),
+      steDriftCount: 1,
+      runBudget: { startedAt: Date.now(), budgetMs: 119_000 },
+    } as never,
+  );
+  assert.equal(called, false, "119s remaining is under a small-drift draft's two attempts — the loop must skip");
+  // The same 119s on a normal-drift draft: five attempts, five
+  // minutes — skips for the same reason, so the gate is not just
+  // reading a smaller number for every draft.
+  called = false;
+  await steLintPolisherSubStage(
+    ctx,
+    deps,
+    { runSteLint },
+    {
+      review: fakeReview(),
+      steDriftCount: 3,
+      runBudget: { startedAt: Date.now(), budgetMs: 119_000 },
+    } as never,
+  );
+  assert.equal(called, false, "119s remaining is under a normal-drift draft's five attempts — the loop must skip");
+});
+
 // --- the per-call SDK ceiling tightens to the budget ------------------------
 
 test("tightenCallCeiling lowers the shared SDK ceiling to the remaining budget", (t) => {

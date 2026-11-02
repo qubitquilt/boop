@@ -500,7 +500,9 @@ export async function run(
   // logging the numbers (rather than the literal constants)
   // makes the contract greppable and turns an operator's
   // "did this fit in activeDeadlineSeconds?" check into a
-  // single dashboard query.
+  // single dashboard query. This is the ceiling over ANY draft — a
+  // near-clean draft's loop is bounded lower (BOOP-66's small-drift
+  // cap), and the budget gate uses that lower bound.
   if (ctx.steLintEnabled) {
     const worstCaseMs = stePolisherWorstCaseMs(ctx.steMaxIterations);
     log.log("runner-budget", "ste polisher loop ceiling", {
