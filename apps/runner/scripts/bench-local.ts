@@ -342,6 +342,35 @@ export function adapterKillDeadlineMs(env: NodeJS.ProcessEnv): number {
   return budget + ADAPTER_KILL_MARGIN_MS;
 }
 
+/**
+ * armAdapterDeadline schedules onDeadline after killAfterMs, re-arming
+ * in slices no longer than maxDelayMs so Node's timer cap cannot turn
+ * a long budget into an immediate fire. Returns a cancel function.
+ */
+export function armAdapterDeadline(
+  killAfterMs: number,
+  onDeadline: () => void,
+  maxDelayMs: number = MAX_TIMER_DELAY_MS,
+): () => void {
+  const deadlineAt = Date.now() + killAfterMs;
+  let timer: NodeJS.Timeout | undefined;
+  let cancelled = false;
+  const arm = (): void => {
+    if (cancelled) return;
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) {
+      onDeadline();
+      return;
+    }
+    timer = setTimeout(arm, Math.min(remaining, maxDelayMs));
+  };
+  arm();
+  return () => {
+    cancelled = true;
+    if (timer) clearTimeout(timer);
+  };
+}
+
 // Adapter children still running. A programmatic parent exit
 // (process.exit) or a termination signal reaps them, so a stuck review
 // cannot keep burning model budget after its parent is gone.
@@ -398,31 +427,24 @@ export async function spawnAdapter(
     installReaper();
 
     let settled = false;
-    let timer: NodeJS.Timeout | undefined;
+    let cancelDeadline = (): void => {};
     const finish = (settle: () => void): void => {
       if (settled) return;
       settled = true;
-      if (timer) clearTimeout(timer);
+      cancelDeadline();
       inFlightAdapters.delete(child);
       settle();
     };
 
-    const deadlineAt = Date.now() + killAfterMs;
-    const armDeadline = (): void => {
-      const remaining = deadlineAt - Date.now();
-      if (remaining <= 0) {
-        console.error(`[bench] adapter exceeded its ${killAfterMs}ms deadline; killing it`);
-        // SIGKILL, not SIGTERM: a wedged event loop may never handle a
-        // term signal, and the parent has already waited past the budget.
-        child.kill("SIGKILL");
-        finish(() =>
-          reject(new Error(`bench-adapter exceeded its ${killAfterMs}ms deadline; killed`)),
-        );
-        return;
-      }
-      timer = setTimeout(armDeadline, Math.min(remaining, MAX_TIMER_DELAY_MS));
-    };
-    armDeadline();
+    cancelDeadline = armAdapterDeadline(killAfterMs, () => {
+      console.error(`[bench] adapter exceeded its ${killAfterMs}ms deadline; killing it`);
+      // SIGKILL, not SIGTERM: a wedged event loop may never handle a
+      // term signal, and the parent has already waited past the budget.
+      child.kill("SIGKILL");
+      finish(() =>
+        reject(new Error(`bench-adapter exceeded its ${killAfterMs}ms deadline; killed`)),
+      );
+    });
 
     child.on("error", (err) => finish(() => reject(err)));
     child.on("close", (code, signal) => {

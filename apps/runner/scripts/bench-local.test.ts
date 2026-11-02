@@ -15,6 +15,7 @@ import path from "node:path";
 import { findingsKey } from "../src/bench-findings.ts";
 import {
   adapterKillDeadlineMs,
+  armAdapterDeadline,
   benchLoopPaths,
   buildBenchEnvForEntry,
   CORPUS_FILES,
@@ -213,6 +214,18 @@ function isRunning(pid: number): boolean {
   }
 }
 
+async function waitForText(file: string, timeoutMs: number): Promise<string> {
+  const deadlineAt = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      return await fs.readFile(file, "utf8");
+    } catch (err) {
+      if (Date.now() >= deadlineAt) throw err;
+      await sleep(10);
+    }
+  }
+}
+
 test("adapterKillDeadlineMs sits above the adapter's wall-clock budget", () => {
   assert.equal(adapterKillDeadlineMs({ BOOP_BENCH_WALL_CLOCK_MS: "60000" }), 120_000);
   assert.equal(adapterKillDeadlineMs({}), 26 * 60 * 1000);
@@ -235,15 +248,38 @@ const until = Date.now() + 60_000;
 while (Date.now() < until) {}
 `,
     );
-    await assert.rejects(
-      spawnAdapter({ ...process.env, CHILD_PID_FILE: pidFile }, wedgedScript, 100),
-      /deadline/,
+    const outcome = spawnAdapter(
+      { ...process.env, CHILD_PID_FILE: pidFile },
+      wedgedScript,
+      100,
+    ).then(
+      () => "resolved" as const,
+      (error: unknown) => error,
     );
-
-    pid = Number(await fs.readFile(pidFile, "utf8"));
+    // The child reports its PID before it blocks, so the failure path
+    // can stop a wedged fixture instead of waiting out its busy loop.
+    pid = Number(await waitForText(pidFile, 5000));
     assert.ok(Number.isInteger(pid) && pid > 0, "the child must report its pid");
-    for (let i = 0; i < 100 && isRunning(pid); i += 1) await sleep(20);
-    assert.equal(isRunning(pid), false, "the blocked child must be killed");
+    try {
+      const result = await Promise.race([
+        outcome,
+        sleep(2000).then(() => "timeout" as const),
+      ]);
+      assert.notEqual(result, "timeout", "the deadline did not stop the child");
+      assert.ok(result instanceof Error, "the child must fail on the deadline");
+      assert.match(result.message, /deadline/);
+      for (let i = 0; i < 100 && isRunning(pid); i += 1) await sleep(20);
+      assert.equal(isRunning(pid), false, "the blocked child must be killed");
+    } finally {
+      if (isRunning(pid)) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+      await outcome;
+    }
   } finally {
     if (pid > 0 && isRunning(pid)) {
       try {
@@ -275,6 +311,22 @@ test("a valid budget above Node's timer cap does not fire immediately", async ()
   }
 });
 
+test("armAdapterDeadline re-arms long delays in capped slices", async () => {
+  const started = Date.now();
+  const firedAt: number[] = [];
+  const cancel = armAdapterDeadline(120, () => firedAt.push(Date.now() - started), 20);
+  try {
+    await sleep(300);
+    assert.equal(firedAt.length, 1, "must fire once");
+    assert.ok(
+      (firedAt[0] ?? 0) >= 100,
+      `fired on the first capped slice instead of the full delay: ${firedAt[0]}ms`,
+    );
+  } finally {
+    cancel();
+  }
+});
+
 const REAP_MODES = [
   { label: "exit", code: 0, mode: "exit", signal: "" },
   { label: "SIGINT", code: 130, mode: "signal", signal: "SIGINT" },
@@ -289,6 +341,7 @@ for (const reapMode of REAP_MODES) {
       const childScript = path.join(dir, "child.cjs");
       const pidFile = path.join(dir, "child.pid");
       const heartbeatFile = path.join(dir, "child.heartbeat");
+      const failureFile = path.join(dir, "adapter.failure");
       await fs.writeFile(
         childScript,
         `const fs = require("node:fs");
@@ -306,10 +359,16 @@ setInterval(writeBeat, 25);
         parentScript,
         `import fs from "node:fs";
 import { spawnAdapter } from ${JSON.stringify(benchLocal)};
-spawnAdapter({ ...process.env }, process.env.CHILD_SCRIPT, 60_000).catch(() => {});
-for (let i = 0; i < 200 && !fs.existsSync(process.env.CHILD_PID_FILE); i += 1) {
+let failed = false;
+spawnAdapter({ ...process.env }, process.env.CHILD_SCRIPT, 60_000).catch((err) => {
+  failed = true;
+  fs.writeFileSync(process.env.ADAPTER_FAILURE_FILE, String(err));
+});
+for (let i = 0; i < 200 && !failed && !fs.existsSync(process.env.CHILD_PID_FILE); i += 1) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
+await new Promise((resolve) => setTimeout(resolve, 50));
+if (failed) process.exit(2);
 if (process.env.REAP_MODE === "signal") {
   process.kill(process.pid, process.env.REAP_SIGNAL);
 } else {
@@ -327,6 +386,7 @@ if (process.env.REAP_MODE === "signal") {
             CHILD_SCRIPT: childScript,
             CHILD_PID_FILE: pidFile,
             CHILD_HEARTBEAT_FILE: heartbeatFile,
+            ADAPTER_FAILURE_FILE: failureFile,
             REAP_MODE: reapMode.mode,
             REAP_SIGNAL: reapMode.signal,
           },
@@ -338,6 +398,11 @@ if (process.env.REAP_MODE === "signal") {
         parent.once("close", (code) => resolve(code));
       });
       assert.equal(parentCode, reapMode.code);
+      assert.equal(
+        await fs.readFile(failureFile, "utf8").catch(() => null),
+        null,
+        "spawnAdapter failed before the parent exit was tested",
+      );
 
       pid = Number(await fs.readFile(pidFile, "utf8"));
       assert.ok(Number.isInteger(pid) && pid > 0, "the child must report its pid");
