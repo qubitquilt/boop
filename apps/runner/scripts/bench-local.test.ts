@@ -1,26 +1,31 @@
-// Tests for the local bench loop's pure helpers (BOOP-384): the arg
-// parser, the corpus selection, the directory layout, and the
-// per-entry RB_* env synthesis. The git orchestration and the
-// pipeline itself are not exercised here — the loop needs network and
-// an API key; the unit surface is everything a wrong value could
-// silently corrupt.
+// Tests for the local bench loop (BOOP-384): the pure helpers (arg
+// parser, corpus selection, directory layout, per-entry RB_* env), the
+// adapter subprocess boundary, and the pool-plus-per-store-lock
+// composition with injected git steps and a stubbed adapter script.
+// Real git, network, and the pipeline itself are not exercised here —
+// those need a corpus checkout and an API key.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { findingsKey } from "../src/bench-findings.ts";
 import {
+  adapterKillDeadlineMs,
   benchLoopPaths,
   buildBenchEnvForEntry,
   CORPUS_FILES,
   dedupeEntries,
   mirrorRemote,
   parseBenchArgs,
+  runBenchEntries,
   selectEntries,
   spawnAdapter,
   upstreamRemote,
+  type BenchGitDeps,
   type CorpusEntry,
 } from "./bench-local.ts";
 
@@ -195,4 +200,235 @@ test("spawnAdapter resolves when the child exits 0 and rejects with the code oth
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("adapterKillDeadlineMs sits above the adapter's wall-clock budget", () => {
+  assert.equal(adapterKillDeadlineMs({ BOOP_BENCH_WALL_CLOCK_MS: "60000" }), 120_000);
+  assert.equal(adapterKillDeadlineMs({}), 26 * 60 * 1000);
+  // An unparseable budget is the child's own error; the parent still
+  // holds a bound rather than disabling the backstop.
+  assert.equal(adapterKillDeadlineMs({ BOOP_BENCH_WALL_CLOCK_MS: "nope" }), 26 * 60 * 1000);
+});
+
+test("spawnAdapter kills a child that outlives its deadline", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-deadline-"));
+  try {
+    const hangScript = path.join(dir, "hang.js");
+    await fs.writeFile(hangScript, "setInterval(() => {}, 1000);\n");
+    await assert.rejects(spawnAdapter(process.env, hangScript, 100), /deadline/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a parent exit reaps an in-flight adapter child", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-reap-"));
+  let pid = 0;
+  try {
+    const childScript = path.join(dir, "child.cjs");
+    const pidFile = path.join(dir, "child.pid");
+    const heartbeatFile = path.join(dir, "child.heartbeat");
+    await fs.writeFile(
+      childScript,
+      `const fs = require("node:fs");
+let beat = 0;
+const writeBeat = () => fs.writeFileSync(process.env.CHILD_HEARTBEAT_FILE, String(beat++));
+writeBeat();
+fs.writeFileSync(process.env.CHILD_PID_FILE, String(process.pid));
+setInterval(writeBeat, 25);
+`,
+    );
+
+    const benchLocal = new URL("./bench-local.ts", import.meta.url).href;
+    const parentScript = path.join(dir, "parent.mjs");
+    await fs.writeFile(
+      parentScript,
+      `import fs from "node:fs";
+import { spawnAdapter } from ${JSON.stringify(benchLocal)};
+spawnAdapter({ ...process.env }, process.env.CHILD_SCRIPT, 60_000).catch(() => {});
+for (let i = 0; i < 200 && !fs.existsSync(process.env.CHILD_PID_FILE); i += 1) {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+process.exit(0);
+`,
+    );
+
+    const parent = spawn(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings", parentScript],
+      {
+        env: {
+          ...process.env,
+          CHILD_SCRIPT: childScript,
+          CHILD_PID_FILE: pidFile,
+          CHILD_HEARTBEAT_FILE: heartbeatFile,
+        },
+        stdio: ["ignore", "ignore", "ignore"],
+      },
+    );
+    const parentCode = await new Promise<number | null>((resolve, reject) => {
+      parent.once("error", reject);
+      parent.once("close", (code) => resolve(code));
+    });
+    assert.equal(parentCode, 0);
+
+    pid = Number(await fs.readFile(pidFile, "utf8"));
+    assert.ok(Number.isInteger(pid) && pid > 0, "the child must report its pid");
+    // A killed child can sit as a zombie until PID 1 reaps it; a
+    // heartbeat that stops advancing proves it is no longer running.
+    const beatAtExit = await fs.readFile(heartbeatFile, "utf8");
+    await sleep(250);
+    assert.equal(
+      await fs.readFile(heartbeatFile, "utf8"),
+      beatAtExit,
+      "the adapter child must not keep running after its parent exits",
+    );
+  } finally {
+    if (pid > 0 && isRunning(pid)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runBenchEntries serializes each store's git phase and lets another store proceed", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-pool-"));
+  try {
+    const reposDir = path.join(dir, "repos");
+    const workDir = path.join(dir, "work");
+    const outDir = path.join(dir, "out");
+    const skillsMount = path.join(dir, "skills");
+    await fs.mkdir(workDir, { recursive: true });
+    await fs.mkdir(outDir, { recursive: true });
+
+    const entries: CorpusEntry[] = [
+      { ...ENTRY, nwo: "org/shared", repo: "https://github.com/org/shared", pr_number: 1, head: "a".repeat(40) },
+      { ...ENTRY, nwo: "org/shared", repo: "https://github.com/org/shared", pr_number: 2, head: "b".repeat(40) },
+      { ...ENTRY, nwo: "org/other", repo: "https://github.com/org/other", pr_number: 3, head: "c".repeat(40) },
+    ];
+    const sharedStore = path.join(reposDir, "org_shared");
+    const otherStore = path.join(reposDir, "org_other");
+
+    const storeState = new Map<string, { inFlight: number; peak: number }>();
+    const inFlightStores = new Set<string>();
+    let crossStoreOverlap = false;
+    const track = async (storeDir: string, body: () => Promise<void>): Promise<void> => {
+      let state = storeState.get(storeDir);
+      if (!state) {
+        state = { inFlight: 0, peak: 0 };
+        storeState.set(storeDir, state);
+      }
+      state.inFlight += 1;
+      state.peak = Math.max(state.peak, state.inFlight);
+      inFlightStores.add(storeDir);
+      if (inFlightStores.size > 1) crossStoreOverlap = true;
+      try {
+        await body();
+      } finally {
+        state.inFlight -= 1;
+        inFlightStores.delete(storeDir);
+      }
+    };
+
+    const headByWorktree = new Map<string, string>();
+    const git: BenchGitDeps = {
+      ensureSharedRepo: (_remote, storeDir) => track(storeDir, () => sleep(10)),
+      ensureCommits: (storeDir) => track(storeDir, () => sleep(10)),
+      addWorktree: async (storeDir, head, worktreeDir) => {
+        headByWorktree.set(worktreeDir, head);
+        await fs.mkdir(path.dirname(worktreeDir), { recursive: true });
+        await track(storeDir, () => sleep(10));
+      },
+      headOf: async (worktreeDir) => headByWorktree.get(worktreeDir) ?? "",
+    };
+
+    const adapterScript = path.join(dir, "adapter.cjs");
+    await fs.writeFile(
+      adapterScript,
+      `const fs = require("node:fs");
+const file = {
+  pr: {
+    repo: "https://github.com/" + process.env.RB_NWO,
+    pr_number: Number(process.env.RB_PR_NUMBER),
+    base: process.env.RB_BASE,
+    head: process.env.RB_HEAD,
+  },
+  agent: process.env.RB_AGENT,
+  findings: [],
+};
+fs.writeFileSync(process.env.RB_OUT, JSON.stringify(file) + "\\n");
+`,
+    );
+
+    const errors: string[] = [];
+    const summary = await runBenchEntries({
+      entries,
+      paths: { reposDir, workDir, outDir, skillsMount },
+      concurrency: 3,
+      force: false,
+      model: null,
+      baseEnv: {},
+      git,
+      adapterScriptPath: adapterScript,
+      log: () => {},
+      errorLog: (line) => errors.push(line),
+    });
+
+    assert.deepEqual(summary, { passed: 3, failed: 0, skipped: 0 }, errors.join("\n"));
+    assert.equal(
+      storeState.get(sharedStore)?.peak,
+      1,
+      "two entries of one repository must not overlap in its store",
+    );
+    assert.equal(storeState.get(otherStore)?.peak, 1);
+    assert.equal(
+      crossStoreOverlap,
+      true,
+      "a different repository must not wait for the shared store's lock",
+    );
+    for (const entry of entries) {
+      const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
+      await fs.access(path.join(outDir, `${key}.json`));
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runBenchEntries rejects two repositories whose cache slugs collide", async () => {
+  const entries: CorpusEntry[] = [
+    { ...ENTRY, nwo: "org/shared_repo", repo: "https://github.com/org/shared_repo" },
+    { ...ENTRY, nwo: "org_shared/repo", repo: "https://github.com/org_shared/repo" },
+  ];
+  await assert.rejects(
+    runBenchEntries({
+      entries,
+      paths: {
+        reposDir: "/cache/repos",
+        workDir: "/cache/work",
+        outDir: "/cache/out",
+        skillsMount: "/cache/skills",
+      },
+      concurrency: 2,
+      force: false,
+      model: null,
+      baseEnv: {},
+    }),
+    /repo cache collision/,
+  );
 });

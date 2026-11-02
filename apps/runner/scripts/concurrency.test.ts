@@ -63,6 +63,18 @@ test("runPool drains every item before re-throwing a worker's error", async () =
   assert.deepEqual([...processed].sort(), [1, 2, 3, 4]);
 });
 
+test("runPool drains every item even when every worker throws on its first item", async () => {
+  const processed: number[] = [];
+  await assert.rejects(
+    runPool([1, 2, 3, 4, 5, 6], 3, async (n) => {
+      processed.push(n);
+      throw new Error(`boom ${n}`);
+    }),
+    /boom 1/,
+  );
+  assert.deepEqual([...processed].sort(), [1, 2, 3, 4, 5, 6]);
+});
+
 test("runPool rejects a non-positive or non-integer concurrency", async () => {
   await assert.rejects(runPool([1], 0, async () => {}), /positive integer/);
   await assert.rejects(runPool([1], 1.5, async () => {}), /positive integer/);

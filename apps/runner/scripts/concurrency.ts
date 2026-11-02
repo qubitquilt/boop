@@ -10,7 +10,8 @@
 // store lock repo-cache.ts's header asks for is this lock: git fetch
 // and worktree add take locks inside the shared clone, so two
 // concurrent reviews of the same repository must hold the store's key
-// for their whole git phase and run only the review itself outside it.
+// for every store-mutating git step and run only the review itself
+// outside it.
 
 export type KeyedLock = <T>(key: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -42,8 +43,10 @@ export function createKeyedLock(): KeyedLock {
 /**
  * runPool processes items through at most `concurrency` workers. The
  * worker owns its own error handling for per-item failures; a throw
- * escaping it is a bug, and runPool drains every remaining item before
- * re-throwing the first one — a half-drained pool is never the outcome.
+ * escaping it is a bug the pool survives: the error is recorded, the
+ * worker keeps claiming, and the first error is re-thrown only after
+ * every item has been claimed — a half-drained pool is never the
+ * outcome.
  */
 export async function runPool<T>(
   items: readonly T[],
@@ -60,16 +63,25 @@ export async function runPool<T>(
     next += 1;
     return index;
   };
+  let firstError: unknown;
+  let hasError = false;
   const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
     for (;;) {
       const index = claimNext();
       if (index === null) return;
-      await worker(items[index] as T, index);
+      try {
+        await worker(items[index] as T, index);
+      } catch (err) {
+        // A throwing worker must not strand the items behind it: keep
+        // claiming and re-throw after the drain. Every worker can hit
+        // this path, so the pool still runs every item.
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+      }
     }
   });
-  const settled = await Promise.allSettled(workers);
-  const firstRejected = settled.find(
-    (outcome): outcome is PromiseRejectedResult => outcome.status === "rejected",
-  );
-  if (firstRejected) throw firstRejected.reason;
+  await Promise.all(workers);
+  if (hasError) throw firstError;
 }
