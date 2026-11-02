@@ -72,8 +72,11 @@ contract's container surface (`RB_NWO`, `RB_BASE`, `RB_HEAD`,
 are absent by construction and every post lands on a no-op client.
 The `bench` Docker target is that adapter as an amd64 entry point
 with the skill catalog baked in; `bun run bench`
-(`scripts/bench-local.ts`) runs the same adapter in-process against
-locally cached clones.
+(`scripts/bench-local.ts`) runs the adapter as one subprocess per
+pull request — the contract's one-container-per-PR model — against
+locally cached clones, with `--concurrency <n>` for parallel runs
+(git against a repository's shared clone is serialized behind a
+per-repo lock).
 
 The runbook — the local loop, the image build, and judging — lives in
 [../../benchmark/README.md](../../benchmark/README.md); the contract

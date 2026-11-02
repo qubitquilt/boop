@@ -13,6 +13,7 @@
 //   bun run bench --set full               # all 219
 //   bun run bench --pr 3                   # one entry of the set
 //   bun run bench --out ~/runs/a --model vendor/model
+//   bun run bench --concurrency 5          # up to 5 pull requests at once
 //
 // What it does per pull request:
 //   1. Reads the corpus entry (repo, pr_number, base, head, nwo,
@@ -20,11 +21,19 @@
 //   2. Fetches base + head into a shared per-repo store from the
 //      review-bench mirror (the source of truth the judge also
 //      uses), falling back to the upstream repository when the
-//      mirror lacks the head — try-agent's exact order.
+//      mirror lacks the head — try-agent's exact order. This git
+//      phase holds the store's keyed lock: fetch and worktree add
+//      lock the shared clone, so concurrent pull requests of the
+//      same repository queue here and nowhere else.
 //   3. Materializes the head as a worktree of that store.
-//   4. Runs src/bench-adapter.ts in-process: the full pipeline, with
+//   4. Runs src/bench-adapter.ts as its own process — the contract's
+//      one-container-per-pull-request model: the full pipeline, with
 //      GitHub side effects landing on a no-op client and the
 //      narrator's inline comments serialized to <out>/<pr key>.json.
+//      The isolation is what makes --concurrency safe: a pull
+//      request that trips the adapter's hard wall-clock bound exits
+//      alone, never its in-flight siblings, and no module state is
+//      shared between concurrent runs.
 //   5. Re-validates the file against the contract (the validator the
 //      adapter self-checks with) AND against the corpus entry's own
 //      identity — the judge rejects a file whose pr block disagrees
@@ -44,11 +53,10 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execFile as execFileCb } from "node:child_process";
+import { execFile as execFileCb, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { runBenchAdapter } from "../src/bench-adapter.ts";
 import { findingsKey, validateBenchFindingsFile } from "../src/bench-findings.ts";
 import {
   addWorktree,
@@ -57,6 +65,7 @@ import {
   hasSha,
 } from "./repo-cache.ts";
 import { boopHome } from "./paths.ts";
+import { createKeyedLock, runPool } from "./concurrency.ts";
 
 const execFile = promisify(execFileCb);
 
@@ -82,12 +91,21 @@ export type BenchArgs = {
   prIndices: number[];
   out: string | null;
   model: string | null;
+  concurrency: number;
   force: boolean;
   help: boolean;
 };
 
 export function parseBenchArgs(argv: string[]): BenchArgs {
-  const args: BenchArgs = { set: "test", prIndices: [], out: null, model: null, force: false, help: false };
+  const args: BenchArgs = {
+    set: "test",
+    prIndices: [],
+    out: null,
+    model: null,
+    concurrency: 1,
+    force: false,
+    help: false,
+  };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") {
@@ -98,6 +116,13 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       args.out = argv[++i] || null;
     } else if (a === "--model") {
       args.model = argv[++i] || null;
+    } else if (a === "--concurrency") {
+      const raw = argv[++i];
+      const v = Number(raw);
+      if (raw === undefined || !Number.isInteger(v) || v < 1) {
+        throw new Error(`--concurrency expects a positive integer (got '${raw ?? ""}')`);
+      }
+      args.concurrency = v;
     } else if (a === "--set") {
       const v = argv[++i];
       if (v !== "test" && v !== "full") {
@@ -115,7 +140,26 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       throw new Error(`unknown flag: ${a}`);
     }
   }
+  // A repeated index under concurrency means two workers on the same
+  // worktree and findings file; sequential it was merely redundant.
+  // One entry per index, in first-occurrence order.
+  args.prIndices = [...new Set(args.prIndices)];
   return args;
+}
+
+/**
+ * dedupeEntries drops corpus entries whose findings key was already
+ * seen — a manifest that lists the same pull request twice would put
+ * two workers on the same worktree and findings file.
+ */
+export function dedupeEntries(entries: CorpusEntry[]): CorpusEntry[] {
+  const seen = new Set<string>();
+  return entries.filter((entry) => {
+    const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function selectEntries(entries: CorpusEntry[], prIndices: number[]): CorpusEntry[] {
@@ -192,6 +236,11 @@ export function buildBenchEnvForEntry(args: {
   env.RB_REPO = args.worktreeDir;
   env.RB_PR_JSON = args.prJsonPath;
   env.BOOP_CONFIG_SRC = args.skillsMount;
+  // The adapter's default key path is one fixed file in the OS temp
+  // dir; concurrent runs staging the same file would race a 0400
+  // rewrite against a reader. One file per pull request removes the
+  // sharing — it sits beside pr.json in the run's own work dir.
+  env.BOOP_BENCH_KEY_PATH = path.join(path.dirname(args.prJsonPath), "openrouter-key");
   if (args.model) env.RB_CONFIG_MODEL = args.model;
   return env;
 }
@@ -259,6 +308,322 @@ async function ensureCommits(storeDir: string, entry: CorpusEntry): Promise<void
   }
 }
 
+// --- the adapter subprocess ------------------------------------------------------
+
+// The adapter's entry point, spawned once per pull request.
+const ADAPTER_SCRIPT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../src/bench-adapter.ts",
+);
+
+// The adapter's default wall-clock budget lives in src/bench-adapter.ts.
+// This script does not import that module (it pulls the whole pipeline
+// into the parent process), so the value is repeated here; keep it in
+// step with BENCH_DEFAULT_WALL_CLOCK_MS. The extra minute lets the
+// child's own deadline fire, log, and exit before the parent's kill.
+const DEFAULT_ADAPTER_WALL_CLOCK_MS = 25 * 60 * 1000;
+const ADAPTER_KILL_MARGIN_MS = 60 * 1000;
+// Node fires a setTimeout above this delay at ~1 ms instead of waiting.
+// Long deadlines are re-armed in capped slices so a valid multi-day
+// budget never collapses into an immediate kill.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/**
+ * adapterKillDeadlineMs is the parent-side backstop for one adapter
+ * child: the child's wall-clock budget plus a margin. The child's own
+ * timer cannot fire if its event loop is wedged, so the parent kills
+ * it shortly after the bound it was given.
+ */
+export function adapterKillDeadlineMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.BOOP_BENCH_WALL_CLOCK_MS;
+  const parsed = raw === undefined || raw === "" ? NaN : Number(raw);
+  const budget =
+    Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_ADAPTER_WALL_CLOCK_MS;
+  return budget + ADAPTER_KILL_MARGIN_MS;
+}
+
+/**
+ * armAdapterDeadline schedules onDeadline after killAfterMs, re-arming
+ * in slices no longer than maxDelayMs so Node's timer cap cannot turn
+ * a long budget into an immediate fire. Returns a cancel function.
+ */
+export function armAdapterDeadline(
+  killAfterMs: number,
+  onDeadline: () => void,
+  maxDelayMs: number = MAX_TIMER_DELAY_MS,
+): () => void {
+  if (
+    !Number.isFinite(maxDelayMs) ||
+    maxDelayMs <= 0 ||
+    maxDelayMs > MAX_TIMER_DELAY_MS
+  ) {
+    throw new RangeError(
+      `maxDelayMs must be positive and no greater than ${MAX_TIMER_DELAY_MS}`,
+    );
+  }
+
+  const deadlineAt = Date.now() + killAfterMs;
+  let timer: NodeJS.Timeout | undefined;
+  let cancelled = false;
+  const arm = (): void => {
+    if (cancelled) return;
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) {
+      onDeadline();
+      return;
+    }
+    timer = setTimeout(arm, Math.min(remaining, maxDelayMs));
+  };
+  arm();
+  return () => {
+    cancelled = true;
+    if (timer) clearTimeout(timer);
+  };
+}
+
+// Adapter children still running. A programmatic parent exit
+// (process.exit) or a termination signal reaps them, so a stuck review
+// cannot keep burning model budget after its parent is gone.
+const inFlightAdapters = new Set<ChildProcess>();
+let reaperInstalled = false;
+
+function reapAdapters(): void {
+  for (const child of inFlightAdapters) {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+  inFlightAdapters.clear();
+}
+
+function installReaper(): void {
+  if (reaperInstalled) return;
+  reaperInstalled = true;
+  process.once("exit", reapAdapters);
+  const exitOn = (code: number) => (): void => {
+    reapAdapters();
+    process.exit(code);
+  };
+  process.once("SIGINT", exitOn(130));
+  process.once("SIGTERM", exitOn(143));
+}
+
+/**
+ * spawnAdapter runs src/bench-adapter.ts as its own process — the
+ * contract's one-container-per-pull-request model, minus the
+ * container. The child's logs stream through (the adapter stamps its
+ * own lines with `[bench]`, and pipeline lines carry the pull request
+ * field, so interleaved output stays attributable), and a non-zero
+ * exit — including the adapter's hard wall-clock bound, which exits
+ * cleanly — fails exactly this pull request and never its in-flight
+ * siblings. The parent kills a child that outlives that bound by a
+ * margin, because a wedged event loop cannot run the child's timer.
+ * In-process concurrency would give a wall-clock trip no smaller blast
+ * radius than `process.exit` and shared module state besides.
+ */
+export async function spawnAdapter(
+  env: NodeJS.ProcessEnv,
+  scriptPath: string = ADAPTER_SCRIPT,
+  killAfterMs: number = adapterKillDeadlineMs(env),
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, [scriptPath], {
+      env,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    inFlightAdapters.add(child);
+    installReaper();
+
+    let settled = false;
+    let cancelDeadline = (): void => {};
+    const finish = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
+      cancelDeadline();
+      inFlightAdapters.delete(child);
+      settle();
+    };
+
+    cancelDeadline = armAdapterDeadline(killAfterMs, () => {
+      console.error(`[bench] adapter exceeded its ${killAfterMs}ms deadline; killing it`);
+      // SIGKILL, not SIGTERM: a wedged event loop may never handle a
+      // term signal, and the parent has already waited past the budget.
+      child.kill("SIGKILL");
+      finish(() =>
+        reject(new Error(`bench-adapter exceeded its ${killAfterMs}ms deadline; killed`)),
+      );
+    });
+
+    child.on("error", (err) => finish(() => reject(err)));
+    child.on("close", (code, signal) => {
+      if (code === 0) {
+        finish(resolve);
+        return;
+      }
+      finish(() => reject(new Error(`bench-adapter exited ${code ?? `on ${signal}`}`)));
+    });
+  });
+}
+
+// --- the pool over corpus entries ------------------------------------------------
+
+export type BenchRunPaths = Pick<
+  BenchLoopPaths,
+  "reposDir" | "workDir" | "outDir" | "skillsMount"
+>;
+
+/** The store-mutating git steps, injectable so the composition is testable. */
+export type BenchGitDeps = {
+  ensureSharedRepo: (remote: string, storeDir: string) => Promise<unknown>;
+  ensureCommits: (storeDir: string, entry: CorpusEntry) => Promise<void>;
+  addWorktree: (storeDir: string, head: string, worktreeDir: string) => Promise<unknown>;
+  headOf: (worktreeDir: string) => Promise<string>;
+};
+
+const REAL_GIT_DEPS: BenchGitDeps = {
+  ensureSharedRepo,
+  ensureCommits,
+  addWorktree,
+  headOf: async (worktreeDir) => (await git(worktreeDir, ["rev-parse", "HEAD"])).trim(),
+};
+
+export type BenchRunOptions = {
+  entries: readonly CorpusEntry[];
+  paths: BenchRunPaths;
+  concurrency: number;
+  force: boolean;
+  model: string | null;
+  baseEnv: NodeJS.ProcessEnv;
+  git?: BenchGitDeps;
+  adapterScriptPath?: string;
+  log?: (line: string) => void;
+  errorLog?: (line: string) => void;
+};
+
+export type BenchRunSummary = {
+  passed: number;
+  failed: number;
+  skipped: number;
+};
+
+/**
+ * runBenchEntries drains the corpus through the bounded pool and
+ * holds each store's keyed lock around that store's git phase. It is
+ * the composition the loop's concurrency claim rests on, so it is
+ * separate from main and takes its git steps and adapter script as
+ * parameters — a test can drive the real pool and lock without a
+ * network, a model key, or a second checkout layout.
+ */
+export async function runBenchEntries(options: BenchRunOptions): Promise<BenchRunSummary> {
+  const { entries, paths } = options;
+  const gitDeps = options.git ?? REAL_GIT_DEPS;
+  const log = options.log ?? ((line: string): void => console.log(line));
+  const errorLog = options.errorLog ?? ((line: string): void => console.error(line));
+
+  // The lock is keyed on the resolved store path, the resource every
+  // git step below touches. Entries of the same repo queue there;
+  // different stores never wait. A slug collision would still serialize
+  // under one key, but it would put two repos in one object store, so
+  // reject it before any worker runs.
+  const storeOwner = new Map<string, string>();
+  for (const entry of entries) {
+    const storeDir = path.join(paths.reposDir, entry.nwo.replace(/\//g, "_"));
+    const owner = storeOwner.get(storeDir);
+    if (owner !== undefined && owner !== entry.nwo) {
+      throw new Error(`repo cache collision: ${owner} and ${entry.nwo} both map to ${storeDir}`);
+    }
+    storeOwner.set(storeDir, entry.nwo);
+  }
+
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  const lockStore = createKeyedLock();
+
+  await runPool(entries, options.concurrency, async (entry, index) => {
+    const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
+    const outPath = path.join(paths.outDir, `${key}.json`);
+    const label = `[${index}] ${entry.nwo}#${entry.pr_number}`;
+    log(`== ${label} (${key})`);
+    try {
+      const exists = await fs
+        .access(outPath)
+        .then(() => true, () => false);
+      if (!options.force && exists) {
+        log(`   ${label}: skip — findings file already exists (--force re-runs)`);
+        skipped += 1;
+        return;
+      }
+      const storeDir = path.join(paths.reposDir, entry.nwo.replace(/\//g, "_"));
+      const worktreeDir = path.join(paths.workDir, key, "repo");
+      await lockStore(storeDir, async () => {
+        await gitDeps.ensureSharedRepo(mirrorRemote(MIRROR_ORG, entry.nwo), storeDir);
+        await gitDeps.ensureCommits(storeDir, entry);
+        await gitDeps.addWorktree(storeDir, entry.head, worktreeDir);
+        const headOut = await gitDeps.headOf(worktreeDir);
+        if (headOut !== entry.head) {
+          throw new Error(`worktree HEAD ${headOut.slice(0, 12)} is not the entry head ${entry.head.slice(0, 12)}`);
+        }
+      });
+      // The PR metadata, the same shape the container path mounts.
+      const prJsonPath = path.join(paths.workDir, key, "pr.json");
+      await fs.writeFile(
+        prJsonPath,
+        JSON.stringify({
+          repo: entry.repo,
+          pr_number: entry.pr_number,
+          base: entry.base,
+          head: entry.head,
+          nwo: entry.nwo,
+          title: entry.title ?? "",
+          body: entry.body ?? "",
+        }),
+      );
+
+      await spawnAdapter(
+        buildBenchEnvForEntry({
+          entry,
+          worktreeDir,
+          prJsonPath,
+          outPath,
+          skillsMount: paths.skillsMount,
+          model: options.model,
+          baseEnv: options.baseEnv,
+        }),
+        options.adapterScriptPath,
+      );
+
+      // Acceptance: the file the adapter just wrote must satisfy the
+      // contract AND name the corpus entry's own PR and commits —
+      // the judge rejects a file whose identity disagrees with
+      // corpus/manifest.json.
+      const written = JSON.parse(await fs.readFile(outPath, "utf8")) as {
+        pr?: { head?: string; pr_number?: number; base?: string };
+        findings?: unknown[];
+      };
+      const violations = validateBenchFindingsFile(written);
+      const identityOk =
+        written?.pr?.head === entry.head &&
+        Number(written?.pr?.pr_number) === entry.pr_number &&
+        written?.pr?.base === entry.base;
+      if (violations.length > 0 || !identityOk) {
+        throw new Error(
+          `findings file failed the contract check${violations.length > 0 ? `: ${violations.join("; ")}` : ": identity does not match the corpus entry"}`,
+        );
+      }
+      passed += 1;
+      log(`   ${label}: ok — ${written.findings?.length ?? 0} finding(s)`);
+    } catch (err) {
+      failed += 1;
+      errorLog(`   ${label}: FAIL — ${err instanceof Error ? err.message : err}`);
+    }
+  });
+
+  return { passed, failed, skipped };
+}
+
 // --- main ------------------------------------------------------------------------
 
 const HELP = `Usage: bun run bench [options]
@@ -270,6 +635,9 @@ Options:
   --out <dir>        findings directory (default:
                      $BOOP_HOME/bench/findings/<run stamp> — fresh per run)
   --model <id>       OpenRouter model for this run (becomes RB_CONFIG_MODEL)
+  --concurrency <n>  run up to <n> pull requests at once (default: 1). Each
+                     runs in its own process; git against a repository's
+                     shared clone is serialized behind a per-repo lock
   --force            re-run PRs whose findings file already exists
   --help, -h         show this help
 
@@ -304,14 +672,17 @@ async function main() {
   const paths = benchLoopPaths(process.env, args.out, runStamp);
   const corpusHead = await ensureCorpus(paths.corpusDir);
   const corpusFile = path.join(paths.corpusDir, CORPUS_FILES[args.set]);
-  const entries = selectEntries(
-    JSON.parse(await fs.readFile(corpusFile, "utf8")) as CorpusEntry[],
-    args.prIndices,
+  const entries = dedupeEntries(
+    selectEntries(
+      JSON.parse(await fs.readFile(corpusFile, "utf8")) as CorpusEntry[],
+      args.prIndices,
+    ),
   );
 
   console.log(`[bench] corpus:   ${corpusFile} @ ${corpusHead.slice(0, 12)}`);
   console.log(`[bench] set:      ${args.set} (${entries.length} pull request(s))`);
   console.log(`[bench] model:    ${args.model || process.env.OPENROUTER_MODEL || "(runner default)"}`);
+  console.log(`[bench] workers:  ${args.concurrency}`);
   console.log(`[bench] findings: ${paths.outDir}`);
   console.log("");
 
@@ -325,90 +696,22 @@ async function main() {
   await fs.mkdir(paths.workDir, { recursive: true });
   await fs.mkdir(paths.outDir, { recursive: true });
 
-  let passed = 0;
-  let failed = 0;
-  let skipped = 0;
   const startedAll = Date.now();
-
-  for (const [index, entry] of entries.entries()) {
-    const key = findingsKey(entry.nwo, entry.pr_number, entry.head);
-    const outPath = path.join(paths.outDir, `${key}.json`);
-    console.log(`== [${index}] ${entry.nwo}#${entry.pr_number} (${key})`);
-    try {
-      const exists = await fs
-        .access(outPath)
-        .then(() => true, () => false);
-      if (!args.force && exists) {
-        console.log("   skip: findings file already exists (--force re-runs)");
-        skipped += 1;
-        continue;
-      }
-      const slug = entry.nwo.replace(/\//g, "_");
-      const storeDir = path.join(paths.reposDir, slug);
-      await ensureSharedRepo(mirrorRemote(MIRROR_ORG, entry.nwo), storeDir);
-      await ensureCommits(storeDir, entry);
-      const worktreeDir = path.join(paths.workDir, key, "repo");
-      await addWorktree(storeDir, entry.head, worktreeDir);
-      const headOut = (await git(worktreeDir, ["rev-parse", "HEAD"])).trim();
-      if (headOut !== entry.head) {
-        throw new Error(`worktree HEAD ${headOut.slice(0, 12)} is not the entry head ${entry.head.slice(0, 12)}`);
-      }
-      // The PR metadata, the same shape the container path mounts.
-      const prJsonPath = path.join(paths.workDir, key, "pr.json");
-      await fs.writeFile(
-        prJsonPath,
-        JSON.stringify({
-          repo: entry.repo,
-          pr_number: entry.pr_number,
-          base: entry.base,
-          head: entry.head,
-          nwo: entry.nwo,
-          title: entry.title ?? "",
-          body: entry.body ?? "",
-        }),
-      );
-
-      await runBenchAdapter(
-        buildBenchEnvForEntry({
-          entry,
-          worktreeDir,
-          prJsonPath,
-          outPath,
-          skillsMount: paths.skillsMount,
-          model: args.model,
-          baseEnv: process.env,
-        }),
-      );
-
-      // Acceptance: the file the adapter just wrote must satisfy the
-      // contract AND name the corpus entry's own PR and commits —
-      // the judge rejects a file whose identity disagrees with
-      // corpus/manifest.json.
-      const written = JSON.parse(await fs.readFile(outPath, "utf8")) as { pr?: { head?: string; pr_number?: number; base?: string }; findings?: unknown[] };
-      const violations = validateBenchFindingsFile(written);
-      const identityOk =
-        written?.pr?.head === entry.head &&
-        Number(written?.pr?.pr_number) === entry.pr_number &&
-        written?.pr?.base === entry.base;
-      if (violations.length > 0 || !identityOk) {
-        throw new Error(
-          `findings file failed the contract check${violations.length > 0 ? `: ${violations.join("; ")}` : ": identity does not match the corpus entry"}`,
-        );
-      }
-      passed += 1;
-      console.log(`   ok: ${written.findings?.length ?? 0} finding(s)`);
-    } catch (err) {
-      failed += 1;
-      console.error(`   FAIL: ${err instanceof Error ? err.message : err}`);
-    }
-  }
+  const summary = await runBenchEntries({
+    entries,
+    paths,
+    concurrency: args.concurrency,
+    force: args.force,
+    model: args.model,
+    baseEnv: process.env,
+  });
 
   console.log("");
   console.log(
-    `[bench] passed ${passed}, failed ${failed}${skipped > 0 ? `, skipped ${skipped}` : ""}; findings in ${paths.outDir}` +
-      ` (${((Date.now() - startedAll) / 1000).toFixed(0)}s)`,
+    `[bench] passed ${summary.passed}, failed ${summary.failed}${summary.skipped > 0 ? `, skipped ${summary.skipped}` : ""}; findings in ${paths.outDir}` +
+      ` (${((Date.now() - startedAll) / 1000).toFixed(0)}s${args.concurrency > 1 ? `, ${args.concurrency} workers` : ""})`,
   );
-  if (failed > 0) {
+  if (summary.failed > 0) {
     // try-agent's contract: the loop exits non-zero when any pull
     // request failed, because the judge scores only what landed.
     process.exit(1);

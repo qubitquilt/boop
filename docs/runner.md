@@ -3016,9 +3016,20 @@ stages the catalog into the build context) and
 `linux/amd64`; the four amd64 toolchain pins are ARG defaults in the
 Dockerfile. The production image stays arm64-only, and the amd64
 image itself is not buildable yet — no build host (BOOP-410).
-`scripts/bench-local.ts` (`bun run bench`) runs the same adapter
-in-process against locally cached clones of the corpus, so both
-paths write findings a single judge reads.
+`scripts/bench-local.ts` (`bun run bench`) runs the adapter as one
+subprocess per pull request — the container path's
+one-container-per-PR model — against locally cached clones of the
+corpus, so both paths write findings a single judge reads.
+`--concurrency <n>` runs up to `n` pull requests at once (default 1):
+the subprocess boundary is what makes that safe — a pull request that
+trips the hard wall-clock bound exits alone, never its in-flight
+siblings, and each pull request stages its OpenRouter key to its own
+file (`BOOP_BENCH_KEY_PATH`, beside its `pr.json`) instead of the
+adapter's default fixed temp path. The git phase against a
+repository's shared clone — fetch and worktree add, which lock the
+store — is serialized behind a per-repo keyed lock
+(`scripts/concurrency.ts`); the reviews themselves run fully
+parallel.
 
 ## Build
 
