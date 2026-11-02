@@ -175,11 +175,10 @@ function renderDraft(review: Review): string {
 // runner, not the SDK.
 //
 // timeoutMs is passed explicitly so the polisher cannot
-// inherit the 25-min RUNNER_CALL_TIMEOUT_MS. Worst-case
-// wall time for the loop is bounded by
-// STE_MAX_ITERATIONS * STE_POLISHER_TIMEOUT_MS, which keeps
-// the polisher inside the Job's 30-min activeDeadlineSeconds
-// even on pathological OpenRouter latency.
+// inherit the 25-min RUNNER_CALL_TIMEOUT_MS. Worst-case wall
+// time for the loop is bounded by stePolisherWorstCaseMs
+// (config.ts), which keeps the polisher inside the Job's 30-min
+// activeDeadlineSeconds even on pathological OpenRouter latency.
 async function callPolisher(
   prompt: string,
   system: string,

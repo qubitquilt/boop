@@ -162,9 +162,23 @@ export function autoFixWorstCaseMs(
 // RUNNER_CALL_TIMEOUT_MS is 25 min — letting the polisher inherit
 // that would let 5 iterations × 25 min = 125 min blow past the
 // Job's 30-min activeDeadlineSeconds. The polisher's outer
-// loop is bounded by STE_MAX_ITERATIONS * this number, which
+// loop is bounded by stePolisherWorstCaseMs (below), which
 // keeps the worst-case wall time inside the Job budget.
 export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
+
+/**
+ * BOOP-455: the polish loop's worst-case wall clock — the iteration
+ * budget times the per-call timeout (5 × 60s = 300s by default).
+ *
+ * Two places need this number and they must agree: the budget gate
+ * that skips the loop when the remaining wall clock is under it
+ * (steLintPolisherSubStage) and the boot diagnostic that prints it
+ * (index.ts). Both read it from here, so a change to either side
+ * cannot leave them disagreeing about how long the loop may run.
+ */
+export function stePolisherWorstCaseMs(steMaxIterations: number): number {
+  return steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+}
 
 // Per-call max output tokens. The ResponsesRequest surfaces this
 // as `max_tokens` (older spec) or `max_output_tokens` (newer spec);

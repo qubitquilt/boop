@@ -50,6 +50,7 @@ import {
   AUTOFIX_POSTING_HEADROOM_MS,
   STE_POLISHER_TIMEOUT_MS,
   autoFixWorstCaseMs,
+  stePolisherWorstCaseMs,
 } from "./lib/config.ts";
 import { FLAG_AUTO_FIX, isEnabled } from "./lib/flags.ts";
 import { runInitMode } from "./lib/init_mode.ts";
@@ -501,7 +502,7 @@ export async function run(
   // "did this fit in activeDeadlineSeconds?" check into a
   // single dashboard query.
   if (ctx.steLintEnabled) {
-    const worstCaseMs = ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+    const worstCaseMs = stePolisherWorstCaseMs(ctx.steMaxIterations);
     log.log("runner-budget", "ste polisher loop ceiling", {
       steMaxIterations: ctx.steMaxIterations,
       perIterationTimeoutMs: STE_POLISHER_TIMEOUT_MS,

@@ -24,7 +24,7 @@ import {
 import { changedLineRanges } from "./git.ts";
 import { repoDirFor } from "./workflow_context_stages.ts";
 import { remainingBudgetMs } from "./budget.ts";
-import { STE_POLISHER_TIMEOUT_MS } from "./config.ts";
+import { stePolisherWorstCaseMs } from "./config.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import { buildLearningsToc } from "./learnings.ts";
 import { postRepoLearnings } from "./dashboard.ts";
@@ -161,13 +161,14 @@ export async function steLintPolisherSubStage(
   // from that stage, not this one), so skipping here is silent to
   // the user-visible surface and logged for the retrospective.
   // The gate compares the remaining budget against the loop's own
-  // worst case — steMaxIterations × STE_POLISHER_TIMEOUT_MS (5 ×
-  // 60s = 300s by default) — so a stage that starts with, say, 45s
-  // left does not burn the whole remaining budget into the reserve
-  // that narrate + the summary POST still need. The product is the
-  // same one the boot line logs as worstCaseMs (index.ts), named
-  // here so the two spellings cannot drift apart.
-  const worstCaseMs = ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+  // worst case — the iteration budget times the 60s per-iteration
+  // timeout (5 × 60s = 300s by default) — so a stage that starts
+  // with, say, 45s left does not burn the whole remaining budget
+  // into the reserve that narrate + the summary POST still need. The
+  // number comes from stePolisherWorstCaseMs (config.ts), the same
+  // helper the boot diagnostic reads, so the gate and the diagnostic
+  // cannot drift apart.
+  const worstCaseMs = stePolisherWorstCaseMs(ctx.steMaxIterations);
   if (state.runBudget && remainingBudgetMs(state.runBudget) < worstCaseMs) {
     deps.log("ste-lint-polisher", "skipped: review time budget low", {
       driftCount: state.steDriftCount ?? 0,
