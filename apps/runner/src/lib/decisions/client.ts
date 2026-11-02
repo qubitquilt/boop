@@ -46,8 +46,13 @@ const DECISION_TIMEOUT_MS = 5_000;
  * Wall-clock budget for the whole retry loop, not per attempt. A
  * 5xx burst burns it in one or two tries and the caller takes its
  * fallback; a lone 429 gets its backoff.
+ *
+ * Exported because it is also the worst-case cost of ONE decision
+ * call, which the STE polisher's budget gate counts: the meaning
+ * check follows every successful rewrite, so an armed check adds
+ * this much to each attempt (BOOP-455).
  */
-const DECISION_RETRY_BUDGET_MS = 20_000;
+export const DECISION_RETRY_BUDGET_MS = 20_000;
 
 const DECISION_RETRY_INITIAL_MS = 500;
 const DECISION_RETRY_MAX_MS = 4_000;

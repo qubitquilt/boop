@@ -1364,12 +1364,19 @@ Three behaviors hang off it:
 1. **Optional polish stages skip when the remaining budget is under
    their own worst case.** `remainingBudgetMs(state.runBudget)` is
    compared against each stage's own worst case — the traps pass's
-   120 s call timeout, the polisher loop's iteration budget times
-   the 60 s per-iteration timeout (300 s at the default five
-   iterations) — and not only against the spent reserve, so a stage
-   that starts with, say, 45 s left does not burn the reserve
-   narrate + the summary POST need. The adversary-traps pass
-   (`adversary-traps` sub-stage) and the STE polisher loop
+   120 s call timeout, and the polisher loop's attempts times the
+   cost of one attempt — and not only against the spent reserve, so
+   a stage that starts with, say, 45 s left does not burn the
+   reserve narrate + the summary POST need. One polisher attempt
+   costs the 60 s polisher call plus, when the meaning check is
+   armed (`BOOP_DECISION_STE_MEANING=1`), the 20 s decision budget
+   the check spends after every successful rewrite — 80 s per attempt
+   instead of 60 s. The attempts are the loop's own budget: two for a
+   near-clean draft (≤ 2 violations, BOOP-66), the operator's
+   `BOOP_STE_MAX_ITERATIONS` otherwise. So the bound is 300 s at the
+   default five iterations with the check off, 400 s with it armed,
+   and 160 s for a near-clean draft with it armed. The adversary-traps
+   pass (`adversary-traps` sub-stage) and the STE polisher loop
    (`ste-lint-polisher` sub-stage) skip deliberately — logged with
    `msg: "skipped: review time budget low"`, and the trap summary
    records `reason: "skipped: review time budget low (BOOP-455)"`.

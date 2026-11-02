@@ -168,18 +168,23 @@ export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 
 /**
  * BOOP-455: the polish loop's worst-case wall clock — N attempts at
- * the per-call timeout.
+ * the per-attempt cost.
  *
  * Two places need it and they must agree on what an attempt costs:
  * the boot diagnostic that prints the ceiling an operator checks
  * against the tenant's deadline (index.ts, over the full iteration
  * budget) and the budget gate that skips the loop when the remaining
  * wall clock is under it (steLintPolisherSubStage, over the attempts
- * THIS draft would actually make — polisherIterationBudget). Both
- * turn attempts into wall time here.
+ * THIS draft would actually make — polisherIterationBudget). The
+ * per-attempt cost is stePolisherAttemptMs (ste-lint-runner.ts): the
+ * polisher call plus, when the meaning check is armed, the decision
+ * call that follows every successful rewrite.
  */
-export function stePolisherWorstCaseMs(iterations: number): number {
-  return iterations * STE_POLISHER_TIMEOUT_MS;
+export function stePolisherWorstCaseMs(
+  iterations: number,
+  attemptMs: number,
+): number {
+  return iterations * attemptMs;
 }
 
 // Per-call max output tokens. The ResponsesRequest surfaces this

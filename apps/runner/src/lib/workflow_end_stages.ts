@@ -25,7 +25,7 @@ import { changedLineRanges } from "./git.ts";
 import { repoDirFor } from "./workflow_context_stages.ts";
 import { remainingBudgetMs } from "./budget.ts";
 import { stePolisherWorstCaseMs } from "./config.ts";
-import { polisherIterationBudget } from "./ste-lint-runner.ts";
+import { polisherIterationBudget, stePolisherAttemptMs } from "./ste-lint-runner.ts";
 import { scopeDepsFrom, scopeForRun } from "./diff_scope.ts";
 import { buildLearningsToc } from "./learnings.ts";
 import { postRepoLearnings } from "./dashboard.ts";
@@ -163,18 +163,21 @@ export async function steLintPolisherSubStage(
   // the user-visible surface and logged for the retrospective.
   // The gate compares the remaining budget against the loop's own
   // worst case for THIS draft — its attempts (the small-drift rule
-  // caps a near-clean draft at two, BOOP-66) times the 60s
-  // per-iteration timeout — so a stage that starts with, say, 45s
-  // left does not burn the whole remaining budget into the reserve
-  // that narrate + the summary POST still need. The rule is "the
-  // loop's worst case must fit in what is left of the non-reserve
-  // budget", so the reserve survives either way, and a polish the
-  // loop would have finished inside the remaining time is not
-  // skipped. The numbers come from polisherIterationBudget and
+  // caps a near-clean draft at two, BOOP-66) times the cost of one
+  // attempt (the polisher call plus, when the meaning check is
+  // armed, the decision call that follows every successful rewrite)
+  // — so a stage that starts with, say, 45s left does not burn the
+  // whole remaining budget into the reserve that narrate + the
+  // summary POST still need. The rule is "the loop's worst case
+  // must fit in what is left of the non-reserve budget", so the
+  // reserve survives either way, and a polish the loop would have
+  // finished inside the remaining time is not skipped. The numbers
+  // come from polisherIterationBudget, stePolisherAttemptMs, and
   // stePolisherWorstCaseMs — the same helpers the loop and the boot
   // diagnostic read, so the three cannot drift apart.
   const worstCaseMs = stePolisherWorstCaseMs(
     polisherIterationBudget(ctx.steMaxIterations, state.steDriftCount),
+    stePolisherAttemptMs(deps.env),
   );
   if (state.runBudget && remainingBudgetMs(state.runBudget) < worstCaseMs) {
     deps.log("ste-lint-polisher", "skipped: review time budget low", {

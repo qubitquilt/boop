@@ -61,6 +61,8 @@ import {
 import { parseReviewOutput } from "./openrouter/parser.ts";
 import { lintReview, summarize } from "./ste-lint.ts";
 import { STE_POLISHER_FILE, STE_POLISHER_TIMEOUT_MS } from "./config.ts";
+import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
+import { isDecisionEnabled } from "./decisions/policy.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
 import { readWithRetry } from "./openrouter/read.ts";
 import { buildPolisherPrompt } from "./ste-lint-agent.ts";
@@ -109,6 +111,29 @@ export function polisherIterationBudget(
   return driftCount <= POLISHER_SMALL_DRIFT
     ? Math.min(POLISHER_SMALL_DRIFT_MAX_ITERATIONS, maxIterations)
     : maxIterations;
+}
+
+/**
+ * BOOP-455: the worst-case wall clock of ONE polish attempt — the
+ * polisher call, plus the decision call that follows every
+ * successful rewrite when the meaning check is armed.
+ *
+ * The gate that skips the loop compares the remaining wall clock
+ * against attempts × this. Leaving the meaning check out
+ * under-counts each attempt by its decision budget, and the loop
+ * then overruns the time the gate reserved for narration and the
+ * summary POST — the thing the gate exists to prevent.
+ *
+ * The enablement check is the one hasSameClaims makes, so the gate
+ * and the loop cannot disagree about whether the check runs.
+ */
+export function stePolisherAttemptMs(
+  env: Record<string, string | undefined> | undefined,
+): number {
+  const meaningMs = isDecisionEnabled("ste_meaning", env ?? {})
+    ? DECISION_RETRY_BUDGET_MS
+    : 0;
+  return STE_POLISHER_TIMEOUT_MS + meaningMs;
 }
 
 export type SteLintRunResult = {
@@ -201,8 +226,11 @@ function renderDraft(review: Review): string {
 // timeoutMs is passed explicitly so the polisher cannot
 // inherit the 25-min RUNNER_CALL_TIMEOUT_MS. Worst-case wall
 // time for the loop is bounded by stePolisherWorstCaseMs
-// (config.ts), which keeps the polisher inside the Job's 30-min
-// activeDeadlineSeconds even on pathological OpenRouter latency.
+// (config.ts) over the cost of one attempt — this call plus, when
+// the meaning check is armed, the decision call that follows every
+// successful rewrite. That keeps the polisher inside the Job's
+// 30-min activeDeadlineSeconds even on pathological OpenRouter
+// latency.
 async function callPolisher(
   prompt: string,
   system: string,

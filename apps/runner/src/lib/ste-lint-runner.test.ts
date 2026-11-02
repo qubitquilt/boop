@@ -7,9 +7,12 @@ import {
   POLISHER_SMALL_DRIFT_MAX_ITERATIONS,
   polisherIterationBudget,
   runSteLint,
+  stePolisherAttemptMs,
 } from "./ste-lint-runner.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
 import { lintReview, summarize } from "./ste-lint.ts";
+import { STE_POLISHER_TIMEOUT_MS } from "./config.ts";
+import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 
 // The input draft's drift count, computed the same way the
 // runner computes it (the mechanical linter flattened to one
@@ -65,6 +68,30 @@ test("polisherIterationBudget caps a small-drift draft and keeps the operator's 
   // An unknown drift count falls back to the full budget — the
   // conservative bound.
   assert.equal(polisherIterationBudget(5, undefined), 5);
+});
+
+test("stePolisherAttemptMs counts the meaning check only when it is armed", () => {
+  // One attempt is the polisher call plus, when the meaning check is
+  // armed, the decision call that follows every successful rewrite.
+  // The budget gate compares the remaining wall clock against this,
+  // so an armed check must be counted — and an unarmed one must not
+  // shrink the polish budget for a check that never runs.
+  assert.equal(
+    stePolisherAttemptMs({}),
+    STE_POLISHER_TIMEOUT_MS,
+    "the check is off by default",
+  );
+  assert.equal(
+    stePolisherAttemptMs({ BOOP_DECISION_STE_MEANING: "1" }),
+    STE_POLISHER_TIMEOUT_MS + DECISION_RETRY_BUDGET_MS,
+    "an armed check adds its decision budget to every attempt",
+  );
+  // The module-wide brake wins over the per-decision switch.
+  assert.equal(
+    stePolisherAttemptMs({ BOOP_DECISION_STE_MEANING: "1", BOOP_DECISIONS_ENABLED: "0" }),
+    STE_POLISHER_TIMEOUT_MS,
+    "the global brake disarms the check",
+  );
 });
 
 // --- helpers ----------------------------------------------------------

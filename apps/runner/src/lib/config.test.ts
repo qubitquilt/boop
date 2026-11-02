@@ -592,14 +592,14 @@ test("autoFixWorstCaseMs = review ceiling + fixer slice + posting headroom", () 
   assert.equal(autoFixWorstCaseMs(600_000, 25 * 60 * 1000), 40 * 60 * 1000);
 });
 
-test("stePolisherWorstCaseMs = the iteration budget times the per-call timeout", () => {
+test("stePolisherWorstCaseMs = the attempts times the per-attempt cost", () => {
   // The budget gate that skips the loop and the boot diagnostic that
   // prints its ceiling both read this number, so the arithmetic is
-  // pinned once, here. At the default five iterations the loop's
-  // worst case is five minutes; at one iteration it is the bare
-  // per-call timeout.
-  assert.equal(stePolisherWorstCaseMs(5), 300_000);
-  assert.equal(stePolisherWorstCaseMs(1), STE_POLISHER_TIMEOUT_MS);
+  // pinned once, here. Five attempts at the bare polisher timeout
+  // are five minutes; the armed meaning check adds its decision
+  // budget to every attempt, so the same five attempts cost more.
+  assert.equal(stePolisherWorstCaseMs(5, STE_POLISHER_TIMEOUT_MS), 300_000);
+  assert.equal(stePolisherWorstCaseMs(5, 80_000), 400_000);
 });
 
 // --- BOOP-455: the Job deadline the receiver forwards ----------------------
