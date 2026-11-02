@@ -352,8 +352,14 @@ export function armAdapterDeadline(
   onDeadline: () => void,
   maxDelayMs: number = MAX_TIMER_DELAY_MS,
 ): () => void {
-  if (!Number.isFinite(maxDelayMs) || maxDelayMs <= 0) {
-    throw new RangeError("maxDelayMs must be a finite positive number");
+  if (
+    !Number.isFinite(maxDelayMs) ||
+    maxDelayMs <= 0 ||
+    maxDelayMs > MAX_TIMER_DELAY_MS
+  ) {
+    throw new RangeError(
+      `maxDelayMs must be positive and no greater than ${MAX_TIMER_DELAY_MS}`,
+    );
   }
 
   const deadlineAt = Date.now() + killAfterMs;

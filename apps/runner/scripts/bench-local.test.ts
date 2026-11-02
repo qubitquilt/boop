@@ -205,6 +205,15 @@ test("spawnAdapter resolves when the child exits 0 and rejects with the code oth
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function readFailureFileOrNull(readFile: () => Promise<string>): Promise<string | null> {
+  try {
+    return await readFile();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return null;
+  }
+}
+
 function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -345,6 +354,7 @@ test("armAdapterDeadline re-arms long delays in capped slices", () => {
     }
 
     assert.deepEqual(firedAt, [120], "must fire once after the full delay");
+    assert.equal(timers.length, 0, "no timer should remain queued after the deadline");
   } finally {
     cancel?.();
     globalThis.setTimeout = originalSetTimeout;
@@ -354,12 +364,22 @@ test("armAdapterDeadline re-arms long delays in capped slices", () => {
 });
 
 test("armAdapterDeadline rejects invalid timer slice sizes", () => {
-  for (const maxDelayMs of [0, -1, NaN, Infinity, -Infinity]) {
+  for (const maxDelayMs of [0, -1, NaN, Infinity, -Infinity, 2_147_483_648]) {
     assert.throws(
       () => armAdapterDeadline(120, () => {}, maxDelayMs),
       { name: "RangeError" },
     );
   }
+});
+
+test("failure-file reads rethrow errors other than ENOENT", async () => {
+  const readError = Object.assign(new Error("permission denied"), { code: "EIO" });
+  await assert.rejects(
+    readFailureFileOrNull(async () => {
+      throw readError;
+    }),
+    (error) => error === readError,
+  );
 });
 
 const REAP_MODES = [
@@ -433,13 +453,9 @@ if (process.env.REAP_MODE === "signal") {
         parent.once("close", (code) => resolve(code));
       });
       assert.equal(parentCode, reapMode.code);
-      let adapterFailure: string | null;
-      try {
-        adapterFailure = await fs.readFile(failureFile, "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        adapterFailure = null;
-      }
+      const adapterFailure = await readFailureFileOrNull(() =>
+        fs.readFile(failureFile, "utf8"),
+      );
       assert.equal(
         adapterFailure,
         null,
