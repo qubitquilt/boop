@@ -47,7 +47,7 @@ Scenario("the add form's temperature box holds a decimal too", async ({ I }) => 
   I.seeInField(newLensTemperature, "0.7");
 });
 
-Scenario("a failed load disables the editor", async ({ I }) => {
+Scenario("a failed load hides the editor", async ({ I }) => {
   await I.mockRoute("**/api/tenants/acme/config", (route) =>
     route.continue({
       headers: { ...route.request().headers(), "x-boop-fail-config": "1" },
@@ -61,12 +61,24 @@ Scenario("a failed load disables the editor", async ({ I }) => {
   I.waitForText("Saved review skills could not be loaded", 15);
   I.see("Editing is disabled");
 
-  await I.usePlaywrightTo("the write controls are disabled", async ({ page }) => {
-    const add = page.getByRole("button", { name: "Add" });
-    if (!(await add.isDisabled())) throw new Error("Add is enabled after a failed load");
-    const temp = page.locator('input[aria-label="temperature for the new lens"]');
-    if (!(await temp.isDisabled())) throw new Error("new-lens temperature is enabled");
-    const name = page.getByRole("textbox", { name: "lens name" });
-    if (!(await name.isDisabled())) throw new Error("lens name is enabled");
+  // The failed state owns the whole screen now: the form lives under
+  // `loadState === "ready"`, so a failed load removes the write controls
+  // instead of disabling them. Assert absence — a disabled box could be
+  // re-enabled by a future render, an absent one cannot overwrite the
+  // stored lenses.
+  await I.usePlaywrightTo("the write controls are absent", async ({ page }) => {
+    const writeControls = [
+      ["the Add button", page.getByRole("button", { name: "Add", exact: true })],
+      ["the new-lens name", page.getByRole("textbox", { name: "lens name" })],
+      [
+        "the new-lens temperature",
+        page.locator('input[aria-label="temperature for the new lens"]'),
+      ],
+    ];
+    for (const [label, locator] of writeControls) {
+      if ((await locator.count()) !== 0) {
+        throw new Error(`${label} is on the page after a failed load`);
+      }
+    }
   });
 });
