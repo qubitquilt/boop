@@ -201,6 +201,15 @@ test("the identity switch answers member and receiver-outage states", async () =
   assert.equal(member.status, 200);
   assert.equal((await member.json()).tenants[0].role, "member");
 
+  const multiWorkspace = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_multi=1" },
+  });
+  assert.equal(multiWorkspace.status, 200);
+  assert.deepEqual(
+    (await multiWorkspace.json()).tenants.map((tenant) => tenant.id),
+    ["acme", "other-workspace"],
+  );
+
   const down = await fetch(`${base}/api/me/tenants`, {
     headers: { cookie: "boop_test_receiver=down" },
   });

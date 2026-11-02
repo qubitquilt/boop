@@ -28,12 +28,12 @@ Feature("Tenant settings index");
 
 Scenario("every section is linked and a card routes into it", async ({ I }) => {
   await openTenant(I, { path: "/settings" });
-  await seeTextLoose(I, "Pick a section");
+  await seeTextLoose(I, "Configure this workspace");
   for (const slug of SETTINGS_SECTIONS) {
     I.seeElement(`a[href="/t/acme/settings/${slug}"]`);
   }
-  I.see("Voice + forbidden terms + addendum.");
-  I.see("Monthly USD cap + alert threshold + on-cap behavior.");
+  I.see("Voice, terms, and team-specific guidance.");
+  I.see("Set a monthly cap and over-cap behavior.");
 
   await clickUntilUrl(
     I,
@@ -50,7 +50,7 @@ Scenario("the sidebar marks the active settings section", async ({ I }) => {
     I.waitForElement("[data-boop-shell]", 30);
     // The colour is compared against the token, not a hex: the
     // palette moves, and a hex in the test goes stale with it.
-    await expectTokenColor(I, `[data-testid="boop-nav-${slug}"]`, "--boop-fg-strong");
+    await expectTokenColor(I, '[data-testid="boop-nav-settings"]', "--boop-fg-strong");
   }
 });
 
@@ -63,8 +63,8 @@ Scenario("the saved budget and the month's spend render", async ({ I }) => {
   // line proves both the KPI and the budget subtitle are rendered.
   await seeTextLoose(I, "$41.20 spent · 21% of the configured budget");
   I.see("Budget $200.00");
-  await seeTextLoose(I, "Monthly USD cap");
-  await seeTextLoose(I, "Alert threshold (%)");
+  await seeTextLoose(I, "Monthly spend limit");
+  await seeTextLoose(I, "Alert threshold");
 
   await I.usePlaywrightTo("the fields load the stored budget", async ({ page }) => {
     await page.waitForFunction(
@@ -78,8 +78,8 @@ Scenario("the saved budget and the month's spend render", async ({ I }) => {
       },
       { timeout: 15000 },
     );
-    const behavior = await page.locator("select").inputValue();
-    if (behavior !== "pause") throw new Error(`on-cap behavior is ${behavior}`);
+    const behavior = await page.getByRole("combobox", { name: "When the limit is reached" }).innerText();
+    if (!behavior.includes("Pause reviews")) throw new Error(`on-cap behavior is ${behavior}`);
   });
   I.seeNoConsoleErrors();
 });
@@ -90,7 +90,7 @@ Scenario("saving the budget reports the next-submit gate", async ({ I }) => {
   I.click({ role: "button", name: "Save budget", exact: true });
   await seeTextLoose(
     I,
-    "Saved — the cap gates the next submitJob (pause behavior rate-limits over-cap Jobs).",
+    "Budget saved. The new cap applies to incoming review requests.",
   );
   I.seeNoConsoleErrors();
 });
@@ -106,7 +106,7 @@ Scenario("an invalid cap is rejected before the PATCH", async ({ I }) => {
   I.fillField('input[type="number"] >> nth=0', "-1");
   I.click({ role: "button", name: "Save budget", exact: true });
   await seeTextLoose(I, "monthly_usd_cap");
-  I.dontSee("Saved — the cap gates");
+  I.dontSee("Budget saved.");
 });
 
 Feature("Models settings");
@@ -162,7 +162,7 @@ Scenario("saving the model document reports the next Job", async ({ I }) => {
   await openTenant(I, { path: "/settings/models" });
   await waitForModels(I);
   I.click({ role: "button", name: "Save models", exact: true });
-  await seeTextLoose(I, "Saved — the next Job runs with these.");
+  await seeTextLoose(I, "Saved. New review jobs will use these settings.");
   I.seeNoConsoleErrors();
 });
 
@@ -177,7 +177,7 @@ Scenario("an out-of-range temperature is rejected on save", async ({ I }) => {
       { timeout: 15000 },
     );
   });
-  I.dontSee("Saved — the next Job");
+  I.dontSee("Saved. New review jobs");
 });
 
 Feature("Persona settings");
@@ -195,7 +195,7 @@ async function waitForPersona(I) {
 Scenario("the picker and the addendum load the stored persona", async ({ I }) => {
   await openTenant(I, { path: "/settings/persona" });
   await waitForPersona(I);
-  await seeTextLoose(I, "Options are filtered to your team plan.");
+  await seeTextLoose(I, "Choose the review voice available on your team plan.");
   I.see("Plain spoken");
   I.see("Warm mentor");
   await I.usePlaywrightTo("the stored persona is selected", async ({ page }) => {
@@ -244,7 +244,7 @@ Scenario("saving the persona reports the next runner Job", async ({ I }) => {
   await openTenant(I, { path: "/settings/persona" });
   await waitForPersona(I);
   I.click({ role: "button", name: "Save persona", exact: true });
-  await seeTextLoose(I, "Saved — the next runner Job picks it up.");
+  await seeTextLoose(I, "Saved. New review jobs will use this persona.");
   I.seeNoConsoleErrors();
 });
 
@@ -293,9 +293,9 @@ Scenario("each runner section saves independently", async ({ I }) => {
   await openTenant(I, { path: "/settings/runner" });
   await waitForRunner(I);
   I.click({ role: "button", name: "Save image", exact: true });
-  await seeTextLoose(I, "Saved — the next Job pulls this image.");
+  await seeTextLoose(I, "Runner image saved. New review jobs will use it.");
   I.click({ role: "button", name: "Save resources", exact: true });
-  await seeTextLoose(I, "Saved — the next Job's pod spec carries these.");
+  await seeTextLoose(I, "Resource settings saved. New review jobs will use them.");
   I.seeNoConsoleErrors();
 });
 
@@ -375,7 +375,7 @@ Scenario("adding a repo requires both path halves", async ({ I }) => {
   await seeTextLoose(I, "2 onboarded");
   await seeTextLoose(I, "Add a repo");
   I.click({ role: "button", name: "Add repo", exact: true });
-  await seeTextLoose(I, "owner and name are required");
+  await seeTextLoose(I, "Enter both a GitHub owner and repository name.");
 });
 
 Scenario("a complete add hands off to provisioning", async ({ I }) => {
@@ -428,7 +428,7 @@ Scenario("inviting requires a login, then reports the invite", async ({ I }) => 
   await seeTextLoose(I, "2 on this workspace");
   await seeTextLoose(I, "Invite a member");
   I.click({ role: "button", name: "Invite as member", exact: true });
-  await seeTextLoose(I, "login is required");
+  await seeTextLoose(I, "Enter a GitHub login to invite.");
 
   I.fillField('input[placeholder="GitHub login to invite"]', "new-pug");
   I.click({ role: "button", name: "Invite as member", exact: true });

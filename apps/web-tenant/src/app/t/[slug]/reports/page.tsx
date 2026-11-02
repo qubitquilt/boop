@@ -17,7 +17,7 @@ import {
   ToggleGroupItem,
 } from "@boop/ui";
 
-import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
+import { fmtUSD, tenantActionError, tenantApi } from "@/lib/client-api";
 import { bucketLabel } from "@/lib/reports";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
@@ -50,7 +50,8 @@ const DIMENSIONS = [
 type Dimension = (typeof DIMENSIONS)[number][0];
 
 function bucketFor(from: string, to: string): "hour" | "day" | "week" {
-  const spanDays = (new Date(to).getTime() - new Date(from).getTime()) / 86400_000;
+  const spanDays =
+    (new Date(to).getTime() - new Date(from).getTime()) / 86400_000;
   if (spanDays <= 7) return "hour";
   if (spanDays <= 90) return "day";
   return "week";
@@ -119,9 +120,12 @@ function DimensionCard({
 }) {
   const [rows, setRows] = useState<ReportBucket[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let alive = true;
+    setRows(null);
+    setError(null);
     (async () => {
       try {
         const q = new URLSearchParams({
@@ -139,16 +143,13 @@ function DimensionCard({
           setError(null);
         }
       } catch (e) {
-        if (alive)
-          setError(
-            e instanceof BoopApiError ? `load failed (${e.status})` : String(e),
-          );
+        if (alive) setError(tenantActionError(e, "load this report"));
       }
     })();
     return () => {
       alive = false;
     };
-  }, [slug, dim, range]);
+  }, [slug, dim, range, retryCount]);
 
   const totalsByTs = new Map<string, number>();
   const totalsByKey = new Map<string, { runs: number; cost: number }>();
@@ -184,7 +185,11 @@ function DimensionCard({
       }
       actions={
         rows && rows.length > 0 ? (
-          <Button size="sm" variant="ghost" onClick={() => download(rows ?? [], dim, slug)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => download(rows ?? [], dim, slug)}
+          >
             Export CSV
           </Button>
         ) : null
@@ -192,7 +197,16 @@ function DimensionCard({
     >
       {error ? (
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {error}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setRetryCount((count) => count + 1)}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
         </Alert>
       ) : null}
       {!error && rows === null ? (
@@ -212,13 +226,13 @@ function DimensionCard({
           {/* A one-point line chart is a blank plot with a dot. Show the
               bars (which still carry the single value) and only draw the
               time series once there is a trend to draw. */}
-          {series.length > 1 ? <TimeSeriesChart label="runs" points={series} /> : null}
+          {series.length > 1 ? (
+            <TimeSeriesChart label="runs" points={series} />
+          ) : null}
           <BarSeriesChart label="runs by key (top 8)" entries={bars} />
           <span className="text-[length:var(--boop-font-size-2xs)] text-muted-foreground">
             cost across range:{" "}
-            {fmtUSD(
-              [...totalsByKey.values()].reduce((a, v) => a + v.cost, 0),
-            )}
+            {fmtUSD([...totalsByKey.values()].reduce((a, v) => a + v.cost, 0))}
           </span>
         </div>
       ) : null}

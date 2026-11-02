@@ -46,12 +46,17 @@ export type AppShellSection = {
 
 export type AppShellProps = {
   /**
-   * Workspace switcher — the brand mark + the tenant / org name.
+   * Workspace identity — the brand mark + tenant / org name.
    *
    * The mark is the vector pug. The raster `boop-mark.png` is gone:
    * it could not theme, and the vector is legible at 29px.
    */
-  workspace: { name: string; subtitle?: string };
+  workspace: {
+    name: string;
+    subtitle?: string;
+    /** An interactive switcher, only when the caller has destinations to switch to. */
+    switcher?: ReactNode;
+  };
   /** Top-level nav. */
   primary: AppShellNavItem[];
   /** Sections under the "Workspace" header (Members, Settings, etc.). */
@@ -141,10 +146,6 @@ function WorkspaceSwitcher({
     <button
       type="button"
       data-testid="boop-workspace-switcher"
-      // The switcher's text label carries data-boop-rail-hide, so at
-      // rail width the button's innerText is display:none and the
-      // accessible name would vanish with it. The aria-label is the
-      // name's owner; the visible text is the rail-width fallback.
       aria-label={`Workspace: ${name}`}
       style={{
         height: 48,
@@ -467,14 +468,21 @@ export function AppShell({
       }}
     >
       <aside style={sidebar}>
-        <WorkspaceSwitcher
-          name={workspace.name}
-          subtitle={workspace.subtitle}
-        />
+        {workspace.switcher ?? (
+          <WorkspaceSwitcher
+            name={workspace.name}
+            subtitle={workspace.subtitle}
+          />
+        )}
         <nav
           aria-label="Primary"
           data-boop-rail
-          style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 2 }}
+          style={{
+            marginTop: 16,
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+          }}
         >
           <NavList items={primary} activeKey={activeKey} />
         </nav>
@@ -482,7 +490,12 @@ export function AppShell({
           <div
             key={i}
             data-boop-rail
-            style={{ marginTop: 22, display: "flex", flexDirection: "column", gap: 2 }}
+            style={{
+              marginTop: 22,
+              display: "flex",
+              flexDirection: "column",
+              gap: 2,
+            }}
           >
             {s.label ? (
               <div data-boop-rail-hide style={navLabel}>

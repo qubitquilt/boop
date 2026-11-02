@@ -60,7 +60,7 @@ Scenario("replacing the key reports the new fingerprint and clears the box", asy
 
   I.fillField('input[type="password"]', "sk-or-v1-test-value");
   I.click({ role: "button", name: "Replace", exact: true });
-  await seeTextLoose(I, "Stored — fingerprint new1234567890.");
+  await seeTextLoose(I, "Key stored (fingerprint new1234567890).");
 
   const left = await I.grabValueFrom('input[type="password"]');
   if (left !== "") throw new Error(`secret box still holds "${left}"`);
@@ -86,23 +86,13 @@ Scenario("resync posts for the selected row", async ({ I }) => {
   }
 });
 
-Scenario("remove asks for confirmation and a dismissal keeps the row", async ({ I }) => {
+Scenario("remove explains its impact and cancel keeps the row", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
   await seeTextLoose(I, "2 onboarded");
-
-  let message = null;
-  await I.usePlaywrightTo("dismiss the remove confirm", async ({ page }) => {
-    page.once("dialog", (dialog) => {
-      message = dialog.message();
-      void dialog.dismiss();
-    });
-  });
-
   I.click({ role: "button", name: "Remove", exact: true });
-  await waitFor(I, () => message !== null, "the remove confirm");
-  if (!message.includes("Remove qubitquilt/boop from this tenant?")) {
-    throw new Error(`confirm said: ${message}`);
-  }
+  await seeTextLoose(I, "Remove qubitquilt/boop?");
+  await seeTextLoose(I, "New reviews will stop for this repository immediately.");
+  I.click({ role: "button", name: "Cancel", exact: true });
   I.see("qubitquilt/boop");
 });
 
@@ -117,13 +107,9 @@ Scenario("accepting the removal sends the DELETE", async ({ I }) => {
     }
     route.continue();
   });
-  await I.usePlaywrightTo("accept the remove confirm", async ({ page }) => {
-    page.once("dialog", (dialog) => {
-      void dialog.accept();
-    });
-  });
-
   I.click({ role: "button", name: "Remove", exact: true });
+  await seeTextLoose(I, "Remove qubitquilt/boop?");
+  I.click({ role: "button", name: "Remove repository", exact: true });
   await waitFor(I, () => removed !== null, "the repo DELETE");
   if (!removed.includes("qubitquilt/boop")) {
     throw new Error(`DELETE went to ${removed}`);
@@ -132,6 +118,16 @@ Scenario("accepting the removal sends the DELETE", async ({ I }) => {
 });
 
 Feature("Tenant member writes");
+
+Scenario("removing a member requires an explicit confirmation", async ({ I }) => {
+  await openTenant(I, { path: "/settings/members" });
+  await seeTextLoose(I, "2 on this workspace");
+  I.click("table tbody tr:nth-child(2) button");
+  await seeTextLoose(I, "Remove @pug-friend?");
+  await seeTextLoose(I, "They will lose access to this workspace.");
+  I.click({ role: "button", name: "Cancel", exact: true });
+  I.see("@pug-friend");
+});
 
 Scenario("changing a member's role PATCHes that member", async ({ I }) => {
   await openTenant(I, { path: "/settings/members" });

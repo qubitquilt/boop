@@ -31,14 +31,26 @@ Scenario("the workspace switcher shows the tenant name", async ({ I }) => {
   I.seeElement('[data-testid="boop-workspace-switcher"]');
 });
 
+Scenario("the workspace switcher lists memberships and switches to a safe home route", async ({ I }) => {
+  I.setCookie({ name: "boop_test_multi", value: "1", domain: "localhost", path: "/" });
+  await openTenant(I);
+  await I.usePlaywrightTo("open the workspace menu", async ({ page }) => {
+    await page.getByRole("button", { name: /Switch workspace/ }).click();
+    await page.getByRole("menuitem", { name: /other-workspace/ }).waitFor();
+  });
+  I.seeElement('a[href="/t/other-workspace/home"]');
+});
+
 Scenario("the sidebar carries the primary nav and the workspace section", async ({ I }) => {
   await openTenant(I);
   for (const key of ["home", "runs", "prs", "reports", "billing"]) {
     I.seeElement(`[data-testid="boop-nav-${key}"]`);
   }
-  for (const key of ["persona", "members", "audit"]) {
+  for (const key of ["settings", "audit"]) {
     I.seeElement(`[data-testid="boop-nav-${key}"]`);
   }
+  I.dontSeeElement('[data-testid="boop-nav-persona"]');
+  I.dontSeeElement('[data-testid="boop-nav-members"]');
 });
 
 Scenario("nav items are real anchors with slug-scoped hrefs", async ({ I }) => {

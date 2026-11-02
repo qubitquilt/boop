@@ -83,7 +83,10 @@ export function useReviewTrigger(slug: string) {
             });
           }
         } else {
-          setNotice({ kind: "err", text: String(e) });
+          setNotice({
+            kind: "err",
+            text: "We could not reach the review service. Check your connection and try again.",
+          });
         }
         return false;
       } finally {
@@ -112,7 +115,11 @@ export function ReviewTriggerNotice({
       variant={notice.kind === "err" ? "destructive" : "default"}
       className={className}
     >
-      <AlertDescription className={notice.kind === "err" ? undefined : "text-status-succeeded-fg"}>
+      <AlertDescription
+        className={
+          notice.kind === "err" ? undefined : "text-status-succeeded-fg"
+        }
+      >
         {notice.text}
         {notice.runID ? (
           <>

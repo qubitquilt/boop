@@ -5,28 +5,19 @@ import {
   ActivityIcon,
   AppShell,
   ChartLineIcon,
-  ContainerIcon,
   CreditCardIcon,
-  CpuIcon,
-  FileCode2Icon,
-  FolderGit2Icon,
   GitPullRequestIcon,
   HomeIcon,
-  KeyRoundIcon,
   ScrollTextIcon,
   SettingsIcon,
-  SparklesIcon,
-  UserRoundIcon,
-  UsersIcon,
-  WalletIcon,
 } from "@boop/ui";
+import type { MeTenantsResponse } from "@boop/api-client/tenant";
 import type { MouseEvent, ReactNode } from "react";
+import { WorkspaceSwitcher } from "./workspace-switcher";
 
 /**
- * The tenant AppShell. The 234px sidebar carries the primary
- * nav (Home / Runs / PRs / Reports / Billing / Settings) plus
- * the workspace switcher pinned to the top and the user row
- * pinned to the bottom. The active nav key is derived from
+ * The tenant AppShell. The sidebar carries the primary work destinations
+ * and a short workspace section. The active nav key is derived from
  * the current path so the sidebar stays in sync with the URL
  * without per-page wiring.
  *
@@ -41,33 +32,15 @@ type NavLink = { key: string; label: string; href: string };
 // The work queue comes before the history. A tenant opens the console
 // to see what Boop found on a PR; the runs feed is the operator view.
 const PRIMARY: NavLink[] = [
-  { key: "home", label: "Home", href: "/home" },
-  { key: "prs", label: "PRs", href: "/prs" },
+  { key: "home", label: "Overview", href: "/home" },
+  { key: "prs", label: "Pull requests", href: "/prs" },
   { key: "runs", label: "Runs", href: "/runs" },
   { key: "reports", label: "Reports", href: "/reports" },
   { key: "billing", label: "Billing", href: "/billing" },
 ];
 
 type SectionItem = { key: string; label: string; href: string };
-type SectionDef = { label: string; items: SectionItem[] };
-
-const SECTIONS: SectionDef[] = [
-  {
-    label: "Workspace",
-    items: [
-      { key: "persona", label: "Persona", href: "/settings/persona" },
-      { key: "models", label: "Models", href: "/settings/models" },
-      { key: "skills", label: "Skills", href: "/settings/skills" },
-      { key: "budget", label: "Budget", href: "/settings/budget" },
-      { key: "runner", label: "Runner", href: "/settings/runner" },
-      { key: "setup", label: "Setup", href: "/settings/setup" },
-      { key: "secrets", label: "Secrets", href: "/settings/secrets" },
-      { key: "repos", label: "Repos", href: "/settings/repos" },
-      { key: "members", label: "Members", href: "/settings/members" },
-      { key: "audit", label: "Audit", href: "/audit" },
-    ],
-  },
-];
+type Workspace = MeTenantsResponse["tenants"][number];
 
 function activeKeyFor(path: string): string {
   if (path.endsWith("/home") || path.endsWith("/home/")) return "home";
@@ -80,10 +53,7 @@ function activeKeyFor(path: string): string {
   if (path.endsWith("/prs") || path.endsWith("/prs/")) return "prs";
   if (path.endsWith("/reports") || path.endsWith("/reports/")) return "reports";
   if (path.endsWith("/billing") || path.endsWith("/billing/")) return "billing";
-  if (path.includes("/settings/")) {
-    const tail = path.split("/settings/")[1]?.split("/")[0] ?? "";
-    return tail || "settings";
-  }
+  if (path.includes("/settings")) return "settings";
   if (path.endsWith("/audit") || path.endsWith("/audit/")) return "audit";
   return "home";
 }
@@ -99,15 +69,6 @@ const NAV_ICONS: Record<string, typeof HomeIcon> = {
   runs: ActivityIcon,
   reports: ChartLineIcon,
   billing: CreditCardIcon,
-  persona: UserRoundIcon,
-  models: CpuIcon,
-  skills: SparklesIcon,
-  budget: WalletIcon,
-  runner: ContainerIcon,
-  setup: FileCode2Icon,
-  secrets: KeyRoundIcon,
-  repos: FolderGit2Icon,
-  members: UsersIcon,
   audit: ScrollTextIcon,
   settings: SettingsIcon,
 };
@@ -140,24 +101,38 @@ function buildItems(slug: string, router: ReturnType<typeof useRouter>) {
   }));
 }
 
-function buildSections(slug: string, router: ReturnType<typeof useRouter>) {
+function buildSections(
+  slug: string,
+  router: ReturnType<typeof useRouter>,
+  canManageWorkspace: boolean,
+) {
   const base = `/t/${encodeURIComponent(slug)}`;
-  return SECTIONS.map((s) => ({
-    label: s.label,
-    items: s.items.map((it) => ({
-      key: it.key,
-      label: it.label,
-      href: `${base}${it.href}`,
-      icon: <NavIcon name={it.key} />,
-      onClick: spaNav(router, `${base}${it.href}`),
-    })),
-  }));
+  const items: SectionItem[] = [
+    ...(canManageWorkspace
+      ? [{ key: "settings", label: "Settings", href: "/settings" }]
+      : []),
+    { key: "audit", label: "Audit log", href: "/audit" },
+  ];
+  return [
+    {
+      label: "Workspace",
+      items: items.map((it) => ({
+        key: it.key,
+        label: it.label,
+        href: `${base}${it.href}`,
+        icon: <NavIcon name={it.key} />,
+        onClick: spaNav(router, `${base}${it.href}`),
+      })),
+    },
+  ];
 }
 
 export function TenantShell({
   slug,
   workspaceName,
   workspaceSubtitle,
+  currentRole,
+  workspaces,
   monthlyUsagePct,
   monthlyUsageDetail,
   user,
@@ -166,6 +141,8 @@ export function TenantShell({
   slug: string;
   workspaceName: string;
   workspaceSubtitle?: string;
+  currentRole: string;
+  workspaces: Workspace[];
   monthlyUsagePct?: number;
   monthlyUsageDetail?: string;
   user?: { initials: string; name: string; subtitle?: string };
@@ -174,13 +151,22 @@ export function TenantShell({
   const pathname = usePathname() ?? "/";
   const router = useRouter();
   const activeKey = activeKeyFor(pathname);
+  const canManageWorkspace = currentRole === "admin";
   const items = buildItems(slug, router);
-  const sections = buildSections(slug, router);
+  const sections = buildSections(slug, router, canManageWorkspace);
   return (
     <AppShell
       workspace={{
         name: workspaceName,
         subtitle: workspaceSubtitle,
+        switcher: (
+          <WorkspaceSwitcher
+            currentID={slug}
+            currentName={workspaceName}
+            currentRole={currentRole}
+            workspaces={workspaces}
+          />
+        ),
       }}
       primary={items}
       sections={sections}

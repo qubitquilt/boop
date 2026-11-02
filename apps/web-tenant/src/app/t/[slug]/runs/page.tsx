@@ -41,11 +41,11 @@ import type { RunStatus, TenantRunsResponse } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 import { rowActivationProps } from "@boop/ui/lib/row-activation";
 import {
-  BoopApiError,
   fmtDateTime,
   fmtDuration,
   fmtUSD,
   runDurationMs,
+  tenantActionError,
   tenantApi,
 } from "@/lib/client-api";
 import { prTitleMap } from "@/lib/pr-titles";
@@ -118,9 +118,7 @@ export default function TenantRunsPage(props: {
         setRuns((prev) => (append ? [...prev, ...body.runs] : body.runs));
         setCursor(body.next_cursor ?? null);
       } catch (err) {
-        setError(
-          err instanceof BoopApiError ? `boop api ${err.status}` : String(err),
-        );
+        setError(tenantActionError(err, "load runs"));
       } finally {
         setLoading(false);
       }
@@ -141,14 +139,25 @@ export default function TenantRunsPage(props: {
   }
 
   function openRun(id: string) {
-    router.push(`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(id)}`);
+    router.push(
+      `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(id)}`,
+    );
   }
 
   return (
     <PageContainer gap="gap-4">
       {error ? (
         <Alert variant="destructive">
-          <AlertDescription>Failed to load runs: {error}</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {error}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void load(null, false)}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
         </Alert>
       ) : null}
 
@@ -181,7 +190,9 @@ export default function TenantRunsPage(props: {
           />
           <Select
             value={status || "all"}
-            onValueChange={(v) => setStatus(v === "all" ? "" : (v as RunStatus))}
+            onValueChange={(v) =>
+              setStatus(v === "all" ? "" : (v as RunStatus))
+            }
           >
             <SelectTrigger
               aria-label="Filter by status"
@@ -216,7 +227,10 @@ export default function TenantRunsPage(props: {
               checked={triggeredByMe}
               onCheckedChange={(v) => setTriggeredByMe(v === true)}
             />
-            <Label htmlFor="run-filter-triggered" className="text-sm font-normal">
+            <Label
+              htmlFor="run-filter-triggered"
+              className="text-sm font-normal"
+            >
               Triggered by me
             </Label>
           </div>
@@ -230,7 +244,9 @@ export default function TenantRunsPage(props: {
           </div>
         ) : runs.length === 0 ? (
           <EmptyState
-            title={hasFilters ? "No runs match these filters." : "No reviews yet."}
+            title={
+              hasFilters ? "No runs match these filters." : "No reviews yet."
+            }
             description={
               hasFilters
                 ? "Clear the filters to see every run."
@@ -258,10 +274,14 @@ export default function TenantRunsPage(props: {
                     role="link"
                     onClick={() => openRun(run.id)}
                     tabIndex={0}
-                    {...rowActivationProps(() => openRun(run.id), { space: false })}
+                    {...rowActivationProps(() => openRun(run.id), {
+                      space: false,
+                    })}
                   >
                     <CardHeader>
-                      <CardTitle className="text-sm leading-snug">{title}</CardTitle>
+                      <CardTitle className="text-sm leading-snug">
+                        {title}
+                      </CardTitle>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <RunStatusBadge status={run.status} />
                         <span className="font-mono text-[length:var(--boop-font-size-2xs)] text-muted-foreground">

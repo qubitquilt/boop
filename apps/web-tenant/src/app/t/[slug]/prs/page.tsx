@@ -44,7 +44,7 @@ import {
   ReviewTriggerNotice,
   useReviewTrigger,
 } from "@/app/_components/review-trigger";
-import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { fmtDateTime, tenantActionError, tenantApi } from "@/lib/client-api";
 import { PR_STATE_LABELS } from "@/lib/pr-state";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
@@ -100,9 +100,7 @@ export default function TenantPRsPage(props: {
         setPrs((prev) => (append ? [...prev, ...body.prs] : body.prs));
         setCursor(body.next_cursor ?? null);
       } catch (e) {
-        setError(
-          e instanceof BoopApiError ? `load failed (${e.status})` : String(e),
-        );
+        setError(tenantActionError(e, "load pull requests"));
       } finally {
         setLoading(false);
       }
@@ -132,7 +130,16 @@ export default function TenantPRsPage(props: {
       <ReviewTriggerNotice notice={notice} slug={slug} />
       {error ? (
         <Alert variant="destructive">
-          <AlertDescription>Could not load pull requests: {error}</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {error}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void load(null, false)}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
         </Alert>
       ) : null}
 
@@ -165,7 +172,9 @@ export default function TenantPRsPage(props: {
           />
           <Select
             value={status || "all"}
-            onValueChange={(v) => setStatus(v === "all" ? "" : (v as TrackedPRReviewStatus))}
+            onValueChange={(v) =>
+              setStatus(v === "all" ? "" : (v as TrackedPRReviewStatus))
+            }
           >
             <SelectTrigger
               aria-label="Filter by review status"
@@ -200,7 +209,10 @@ export default function TenantPRsPage(props: {
               checked={triggeredByMe}
               onCheckedChange={(v) => setTriggeredByMe(v === true)}
             />
-            <Label htmlFor="pr-filter-triggered" className="text-sm font-normal">
+            <Label
+              htmlFor="pr-filter-triggered"
+              className="text-sm font-normal"
+            >
               Triggered by me
             </Label>
           </div>
@@ -214,7 +226,9 @@ export default function TenantPRsPage(props: {
           </div>
         ) : prs.length === 0 ? (
           <EmptyState
-            title={hasFilters ? "No PRs match these filters." : "No PRs tracked yet."}
+            title={
+              hasFilters ? "No PRs match these filters." : "No PRs tracked yet."
+            }
             description={
               hasFilters
                 ? "Clear the filters to see every tracked PR."
@@ -259,7 +273,9 @@ export default function TenantPRsPage(props: {
                         {pr.owner}/{pr.repo}#{pr.pr_number}
                       </span>
                       <span className="text-muted-foreground">
-                        {pr.author_login ? `@${pr.author_login}` : "Unknown author"}
+                        {pr.author_login
+                          ? `@${pr.author_login}`
+                          : "Unknown author"}
                         {" · "}
                         Last seen {fmtDateTime(pr.last_seen_at)}
                       </span>
@@ -330,12 +346,16 @@ export default function TenantPRsPage(props: {
                             {fmtDateTime(pr.last_seen_at)}
                           </TableCell>
                           <TableCell>
-                            {pr.triggered_by_login ? `@${pr.triggered_by_login}` : "—"}
+                            {pr.triggered_by_login
+                              ? `@${pr.triggered_by_login}`
+                              : "—"}
                           </TableCell>
                           <TableCell className="text-right">
                             <Button
                               size="sm"
-                              disabled={pendingKey !== null || pr.state !== "open"}
+                              disabled={
+                                pendingKey !== null || pr.state !== "open"
+                              }
                               title={
                                 pr.state === "open"
                                   ? undefined

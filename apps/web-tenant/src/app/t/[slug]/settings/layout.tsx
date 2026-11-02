@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-import { notFound } from "next/navigation";
+import { Alert, AlertDescription, AlertTitle, PageContainer } from "@boop/ui";
 import { serverGetTyped } from "@/lib/server-api";
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
+import { SettingsSectionNav } from "../../../_components/settings-section-nav";
 
 /**
  * BOOP-39: the settings segment shell. The middleware
@@ -23,39 +23,13 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * the screen never masquerades as "member role".
  */
 
-const nav: React.CSSProperties = {
-  display: "flex",
-  gap: "0.9rem",
-  flexWrap: "wrap",
-  fontSize: "0.875rem",
-  padding: "0 1rem 0.75rem",
-  borderBottom: "1px solid var(--boop-border)",
-};
-const link: React.CSSProperties = { color: "var(--boop-fg)", textDecoration: "none" };
-
-const SECTIONS = [
-  ["persona", "Persona"],
-  ["models", "Models"],
-  ["skills", "Skills"],
-  ["budget", "Budget"],
-  ["runner", "Runner"],
-  ["setup", "Setup"],
-  ["secrets", "Secrets"],
-  ["repos", "Repos"],
-  ["members", "Members"],
-] as const;
-
-export default async function SettingsLayout(
-  props: {
-    children: ReactNode;
-    params: Promise<{ slug: string }>;
-  }
-) {
+export default async function SettingsLayout(props: {
+  children: ReactNode;
+  params: Promise<{ slug: string }>;
+}) {
   const params = await props.params;
 
-  const {
-    children
-  } = props;
+  const { children } = props;
 
   const slug = decodeUrlSegment(params.slug);
   // serverGetTyped never disagrees silently: 200 answers the
@@ -65,7 +39,8 @@ export default async function SettingsLayout(
   // fetch/receiver failure — propagates to the error
   // boundary rather than masquerading as "member role"
   // (review F3).
-  const { status, body } = await serverGetTyped<MeTenantsResponse>("/api/me/tenants");
+  const { status, body } =
+    await serverGetTyped<MeTenantsResponse>("/api/me/tenants");
   let role: string | null;
   if (status === 200 && body) {
     role = (body.tenants ?? []).find((t) => t.id === slug)?.role ?? null;
@@ -76,25 +51,34 @@ export default async function SettingsLayout(
   }
   if (role !== "admin") {
     return (
-      <div style={{ padding: "2rem" }}>
-        <h2 style={{ padding: 0 }}>Settings</h2>
-        <p>Admins only — your membership in {slug} is a member role.</p>
-      </div>
+      <PageContainer maxWidth={720}>
+        <Alert>
+          <AlertTitle>Workspace settings require an admin</AlertTitle>
+          <AlertDescription>
+            Your {slug} membership has the member role. You can still view the
+            workspace and its audit log.
+          </AlertDescription>
+          <div className="col-start-2 mt-2 flex flex-wrap gap-2">
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/home`}
+              className="inline-flex min-h-8 items-center rounded-sm border border-input px-3 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground"
+            >
+              Back to overview
+            </Link>
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/audit`}
+              className="inline-flex min-h-8 items-center rounded-sm px-3 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            >
+              Open audit log
+            </Link>
+          </div>
+        </Alert>
+      </PageContainer>
     );
   }
   return (
-    <div>
-      <h2 style={{ padding: "1rem 1rem 0.5rem", margin: 0 }}>Settings</h2>
-      <nav style={nav} aria-label="Settings sections">
-        {SECTIONS.map(([path, label]) => (
-          <Link key={path} href={`/t/${encodeURIComponent(slug)}/settings/${path}`} style={link}>
-            {label}
-          </Link>
-        ))}
-        <Link href={`/t/${encodeURIComponent(slug)}/audit`} style={{ ...link, color: "var(--boop-fg-muted)" }}>
-          Audit log →
-        </Link>
-      </nav>
+    <div className="flex flex-col">
+      <SettingsSectionNav slug={slug} />
       {children}
     </div>
   );

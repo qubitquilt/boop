@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { PageContainer, RunStatusBadge } from "@boop/ui";
+import {
+  PageContainer,
+  RunStatusBadge,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import type {
   FeedbackListResponse,
@@ -10,7 +15,12 @@ import type {
   TenantRunTelemetry,
   TenantRunsResponse,
 } from "@boop/api-client/tenant";
-import { fmtUSD } from "@/lib/client-api";
+import {
+  fmtDateTime,
+  fmtDuration,
+  fmtUSD,
+  runDurationMs,
+} from "@/lib/client-api";
 import { SummaryTab } from "./summary-tab";
 import { FindingsTab } from "./findings-tab";
 import { TelemetryTab } from "./telemetry-tab";
@@ -45,17 +55,16 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number];
 
-export default async function RunDetailPage(
-  props: {
-    params: Promise<{ slug: string; id: string }>;
-    searchParams: Promise<{ tab?: string }>;
-  }
-) {
+export default async function RunDetailPage(props: {
+  params: Promise<{ slug: string; id: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const searchParams = await props.searchParams;
   const params = await props.params;
   const slug = decodeUrlSegment(params.slug);
   const runID = decodeUrlSegment(params.id);
-  const tab: TabKey = TABS.find((t) => t === (searchParams.tab ?? "summary")) ?? "summary";
+  const tab: TabKey =
+    TABS.find((t) => t === (searchParams.tab ?? "summary")) ?? "summary";
 
   let run: TenantRun;
   try {
@@ -63,91 +72,83 @@ export default async function RunDetailPage(
       `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}`,
     );
   } catch (err) {
-    if (err instanceof ServerApiError && (err.status === 404 || err.status === 403))
+    if (
+      err instanceof ServerApiError &&
+      (err.status === 404 || err.status === 403)
+    )
       notFound();
     throw err;
   }
-  const [findings, telemetry, artifacts, feedback, recentRuns] = await Promise.all([
-    serverGet<TenantFindingsResponse>(
-      `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/findings`,
-    ),
-    serverGet<TenantRunTelemetry>(
-      `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/telemetry`,
-    ),
-    serverGet<TenantArtifactsResponse>(
-      `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts`,
-    ),
-    serverGet<FeedbackListResponse>(
-      `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/feedback`,
-    ),
-    serverGet<TenantRunsResponse>(
-      `/api/tenants/${encodeURIComponent(slug)}/runs?owner=${encodeURIComponent(run.owner)}&repo=${encodeURIComponent(run.repo)}&limit=200`,
-    ),
-  ]);
+  const [findings, telemetry, artifacts, feedback, recentRuns] =
+    await Promise.all([
+      serverGet<TenantFindingsResponse>(
+        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/findings`,
+      ),
+      serverGet<TenantRunTelemetry>(
+        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/telemetry`,
+      ),
+      serverGet<TenantArtifactsResponse>(
+        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts`,
+      ),
+      serverGet<FeedbackListResponse>(
+        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/feedback`,
+      ),
+      serverGet<TenantRunsResponse>(
+        `/api/tenants/${encodeURIComponent(slug)}/runs?owner=${encodeURIComponent(run.owner)}&repo=${encodeURIComponent(run.repo)}&limit=200`,
+      ),
+    ]);
 
   const prHistory = recentRuns.runs
     .filter((r) => r.pr_number === run.pr_number)
-    .sort((a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime());
-
-  // prURL computed but unused
+    .sort(
+      (a, b) =>
+        new Date(a.started_at).getTime() - new Date(b.started_at).getTime(),
+    );
+  const runDuration = runDurationMs(run);
 
   return (
     <PageContainer gap="gap-4">
-      <header
-        style={{
-          display: "flex",
-          gap: "var(--boop-spacing-md)",
-          flexWrap: "wrap",
-          alignItems: "center",
-        }}
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title={`${run.owner}/${run.repo}#${run.pr_number}`}
+            subtitle={`Review #${run.review_number}`}
+          />
+        }
+        actions={
+          <>
+            <RunStatusBadge status={run.status} />
+            <Link
+              href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}
+              className="inline-flex min-h-8 items-center rounded-sm border border-input px-2.5 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground"
+            >
+              View pull request
+            </Link>
+          </>
+        }
       >
-        <h2
-          style={{
-            margin: 0,
-            color: "var(--boop-fg-strong)",
-            fontSize: "var(--boop-font-size-2xl)",
-            fontWeight: 570,
-            letterSpacing: "-0.025em",
-          }}
-        >
-          {/* BOOP-129: the PR is the entity — the header lands on
-              the PR detail view; GitHub stays one click away. The
-              page's h1 is the topbar's title ("Run detail"). */}
-          <Link
-            href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}
-            style={{ color: "inherit" }}
-          >
-            {run.owner}/{run.repo}#{run.pr_number}
-          </Link>
-        </h2>
-        <RunStatusBadge status={run.status} />
-        <span
-          style={{
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          {run.model || "no model"} · {fmtUSD(run.cost_usd)} · started{" "}
-          {new Date(run.started_at).toLocaleString()}
-          {run.ended_at
-            ? ` · ended ${new Date(run.ended_at).toLocaleString()}`
-            : ""}
-        </span>
-      </header>
-      <p
-        style={{
-          color: "var(--boop-fg-faint)",
-          fontSize: "var(--boop-font-size-2xs)",
-          margin: 0,
-        }}
-      >
-        commit {run.commit_sha.slice(0, 7)} · review #{run.review_number}
-        {run.reason ? ` · ${run.reason}` : ""}
-      </p>
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5">
+          <RunFact label="Model" value={run.model || "Default model"} />
+          <RunFact label="Cost" value={fmtUSD(run.cost_usd)} mono />
+          <RunFact label="Started" value={fmtDateTime(run.started_at)} />
+          <RunFact
+            label="Duration"
+            value={
+              runDuration === null ? "In progress" : fmtDuration(runDuration)
+            }
+          />
+          <RunFact label="Commit" value={run.commit_sha.slice(0, 7)} mono />
+        </dl>
+        {run.reason ? (
+          <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">
+            Triggered by {run.reason}
+          </p>
+        ) : null}
+      </Surface>
 
       <RunTabsNav />
 
-      <div style={{ paddingTop: "var(--boop-spacing-md)" }}>
+      <div className="pt-2">
         {tab === "summary" ? (
           <SummaryTab
             slug={slug}
@@ -181,5 +182,30 @@ export default async function RunDetailPage(
         ) : null}
       </div>
     </PageContainer>
+  );
+}
+
+function RunFact({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd
+        className={
+          mono
+            ? "mt-1 truncate font-mono text-sm text-foreground"
+            : "mt-1 truncate text-sm text-foreground"
+        }
+      >
+        {value}
+      </dd>
+    </div>
   );
 }

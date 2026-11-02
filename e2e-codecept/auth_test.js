@@ -165,8 +165,8 @@ Scenario("a member role reaches the console but not settings", async ({ I }) => 
   await seeTextLoose(I, "Member");
 
   I.amOnPage(`${SURFACES.tenant}/t/acme/settings`);
-  await seeTextLoose(I, "Admins only — your membership in acme is a member role.");
-  I.dontSeeElement('nav[aria-label="Settings sections"]');
+  await seeTextLoose(I, "Workspace settings require an admin");
+  I.dontSeeElement('nav[aria-label="Workspace settings sections"]');
 });
 
 Scenario("a receiver outage during the live check fails closed with 503", async ({ I }) => {

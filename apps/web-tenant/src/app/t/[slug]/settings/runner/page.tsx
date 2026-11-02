@@ -1,9 +1,23 @@
 "use client";
 
 import { useEffect, useState, use } from "react";
-import { runnerImageSchema, runnerResourcesSchema, type RunnerImageDoc, type RunnerResourcesDoc } from "@/lib/config-schemas";
+import {
+  runnerImageSchema,
+  runnerResourcesSchema,
+  type RunnerImageDoc,
+  type RunnerResourcesDoc,
+} from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
-import { PageContainer } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Input,
+  PageContainer,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
@@ -16,43 +30,26 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * submit time; the screen never does a live digest lookup.
  */
 
-
-const label: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.25rem", fontSize: "0.875rem" };
-// auto-fit, not 1fr 1fr: two fixed tracks overflow a phone pane.
-// minmax(min(100%, …)) floors each track at its share of the
-// container, so the pair collapses to one column on its own.
-const grid2: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
-  gap: "0.75rem",
-};
-const input: React.CSSProperties = {
-  padding: "0.35rem 0.5rem",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-bg)",
-  color: "var(--boop-fg)",
-};
-const button: React.CSSProperties = {
-  padding: "0.4rem 0.9rem",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-fg)",
-  color: "var(--boop-bg)",
-  cursor: "pointer",
-};
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
-const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
-
-export default function RunnerSettingsPage(props: { params: Promise<{ slug: string }> }) {
+export default function RunnerSettingsPage(props: {
+  params: Promise<{ slug: string }>;
+}) {
   const params = use(props.params);
   const slug = decodeUrlSegment(params.slug);
   const [image, setImage] = useState<RunnerImageDoc>({});
   const [resources, setResources] = useState<RunnerResourcesDoc>({});
-  const [imageStatus, setImageStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [resStatus, setResStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [imageStatus, setImageStatus] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const [resStatus, setResStatus] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
+  const [saving, setSaving] = useState<"image" | "resources" | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -69,8 +66,14 @@ export default function RunnerSettingsPage(props: { params: Promise<{ slug: stri
             set(doc as unknown as Record<string, never>);
           }
         }
-      } catch (e) {
-        if (alive) setLoadError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
+        setLoadState("ready");
+      } catch {
+        if (alive) {
+          setLoadError(
+            "We could not load the saved runner settings. Reload before editing so existing values are not replaced.",
+          );
+          setLoadState("failed");
+        }
       }
     })();
     return () => {
@@ -84,125 +87,302 @@ export default function RunnerSettingsPage(props: { params: Promise<{ slug: stri
       ? `tag ${image.tag}`
       : "receiver default (stable)";
 
+  function updateImage(patch: Partial<RunnerImageDoc>) {
+    setImage((current) => ({ ...current, ...patch }));
+    setImageStatus(null);
+  }
+
+  function updateResources(patch: Partial<RunnerResourcesDoc>) {
+    setResources((current) => ({ ...current, ...patch }));
+    setResStatus(null);
+  }
+
   async function saveImage() {
+    if (loadState !== "ready" || saving !== null) return;
     setImageStatus(null);
     const parsed = runnerImageSchema.safeParse(image);
     if (!parsed.success) {
-      setImageStatus({ kind: "err", text: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      setImageStatus({
+        kind: "err",
+        text: parsed.error.issues
+          .map((i) => `${i.path.join(".")}: ${i.message}`)
+          .join("; "),
+      });
       return;
     }
+    setSaving("image");
     try {
-      await tenantApi().patchTenantConfigField(slug, "runner_image", parsed.data);
-      setImageStatus({ kind: "ok", text: "Saved — the next Job pulls this image." });
+      await tenantApi().patchTenantConfigField(
+        slug,
+        "runner_image",
+        parsed.data,
+      );
+      setImageStatus({
+        kind: "ok",
+        text: "Runner image saved. New review jobs will use it.",
+      });
     } catch (e) {
-      setImageStatus({ kind: "err", text: e instanceof BoopApiError ? (e.param ? `${e.param.field}: ${e.param.message}` : `save failed (${e.status})`) : String(e) });
+      setImageStatus({
+        kind: "err",
+        text:
+          e instanceof BoopApiError && e.param
+            ? `${e.param.field}: ${e.param.message}`
+            : "We could not save the runner image. Try again.",
+      });
+    } finally {
+      setSaving(null);
     }
   }
 
   async function saveResources() {
+    if (loadState !== "ready" || saving !== null) return;
     setResStatus(null);
     const parsed = runnerResourcesSchema.safeParse(resources);
     if (!parsed.success) {
-      setResStatus({ kind: "err", text: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      setResStatus({
+        kind: "err",
+        text: parsed.error.issues
+          .map((i) => `${i.path.join(".")}: ${i.message}`)
+          .join("; "),
+      });
       return;
     }
+    setSaving("resources");
     try {
-      await tenantApi().patchTenantConfigField(slug, "runner_resources", parsed.data);
-      setResStatus({ kind: "ok", text: "Saved — the next Job's pod spec carries these." });
+      await tenantApi().patchTenantConfigField(
+        slug,
+        "runner_resources",
+        parsed.data,
+      );
+      setResStatus({
+        kind: "ok",
+        text: "Resource settings saved. New review jobs will use them.",
+      });
     } catch (e) {
-      setResStatus({ kind: "err", text: e instanceof BoopApiError ? (e.param ? `${e.param.field}: ${e.param.message}` : `save failed (${e.status})`) : String(e) });
+      setResStatus({
+        kind: "err",
+        text:
+          e instanceof BoopApiError && e.param
+            ? `${e.param.field}: ${e.param.message}`
+            : "We could not save the resource settings. Try again.",
+      });
+    } finally {
+      setSaving(null);
     }
   }
 
   return (
-    <PageContainer gap="gap-8" maxWidth={640}>
-      {loadError ? <p role="alert">{loadError}</p> : null}
+    <PageContainer gap="gap-4" maxWidth={920}>
+      {loadError ? (
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {loadError}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => window.location.reload()}
+            >
+              Reload settings
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {loadState === "loading" ? <Skeleton className="h-72 w-full" /> : null}
+      {loadState === "ready" ? (
+        <>
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Runner image"
+                subtitle={`Current mode: ${sourceMode}`}
+              />
+            }
+          >
+            <div className="flex flex-col gap-4">
+              <p className="m-0 max-w-3xl text-sm text-muted-foreground">
+                Tags such as stable resolve when a review starts. A pinned
+                digest uses the exact image version you specify.
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                  Repository
+                  <Input
+                    aria-label="Runner image repository"
+                    value={image.repository ?? ""}
+                    placeholder="ghcr.io/qubitquilt/boop-runner"
+                    disabled={saving !== null}
+                    onChange={(e) =>
+                      updateImage({ repository: e.target.value || undefined })
+                    }
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                  Tag
+                  <Input
+                    aria-label="Runner image tag"
+                    value={image.tag ?? ""}
+                    placeholder="stable"
+                    disabled={saving !== null}
+                    onChange={(e) =>
+                      updateImage({ tag: e.target.value || undefined })
+                    }
+                  />
+                </label>
+              </div>
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                Pinned digest
+                <Input
+                  aria-label="Pinned runner image digest"
+                  value={image.digest ?? ""}
+                  placeholder="sha256:abcdef0123…"
+                  disabled={saving !== null}
+                  onChange={(e) =>
+                    updateImage({ digest: e.target.value || undefined })
+                  }
+                />
+                <span className="text-xs font-normal text-muted-foreground">
+                  Optional. When set, the digest takes precedence over the tag.
+                </span>
+              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  variant="primary"
+                  disabled={saving !== null}
+                  onClick={() => void saveImage()}
+                >
+                  {saving === "image" ? "Saving…" : "Save image"}
+                </Button>
+                {imageStatus ? (
+                  <span
+                    role={imageStatus.kind === "err" ? "alert" : "status"}
+                    className={
+                      imageStatus.kind === "ok"
+                        ? "text-sm text-status-succeeded-fg"
+                        : "text-sm text-destructive"
+                    }
+                  >
+                    {imageStatus.text}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </Surface>
 
-      <section style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-        <h3 style={{ margin: 0 }}>Runner image</h3>
-        <p style={{ ...muted, margin: 0 }}>
-          Current mode: <strong>{sourceMode}</strong>. stable/latest resolve receiver-side at submit time; a digest pins
-          the exact bytes the next Job pulls.
-        </p>
-        <div style={grid2}>
-          <label style={label}>
-            Repository
-            <input
-              style={input}
-              value={image.repository ?? ""}
-              placeholder="ghcr.io/qubitquilt/boop-runner"
-              onChange={(e) => setImage({ ...image, repository: e.target.value || undefined })}
-            />
-          </label>
-          <label style={label}>
-            Tag
-            <input
-              style={input}
-              value={image.tag ?? ""}
-              placeholder="stable"
-              onChange={(e) => setImage({ ...image, tag: e.target.value || undefined })}
-            />
-          </label>
-        </div>
-        <label style={label}>
-          Pinned digest (sha256:…)
-          <input
-            style={input}
-            value={image.digest ?? ""}
-            placeholder="sha256:abcdef0123…"
-            onChange={(e) => setImage({ ...image, digest: e.target.value || undefined })}
-          />
-        </label>
-        <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
-          <button style={button} onClick={() => void saveImage()}>
-            Save image
-          </button>
-          {imageStatus ? <span style={imageStatus.kind === "ok" ? ok : err}>{imageStatus.text}</span> : null}
-        </div>
-      </section>
-
-      <section style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-        <h3 style={{ margin: 0 }}>Resources</h3>
-        <div style={grid2}>
-          <label style={label}>
-            CPU request
-            <input style={input} value={resources.cpu_request ?? ""} placeholder="500m" onChange={(e) => setResources({ ...resources, cpu_request: e.target.value || undefined })} />
-          </label>
-          <label style={label}>
-            CPU limit
-            <input style={input} value={resources.cpu_limit ?? ""} placeholder="1000m" onChange={(e) => setResources({ ...resources, cpu_limit: e.target.value || undefined })} />
-          </label>
-          <label style={label}>
-            Memory request
-            <input style={input} value={resources.memory_request ?? ""} placeholder="512Mi" onChange={(e) => setResources({ ...resources, memory_request: e.target.value || undefined })} />
-          </label>
-          <label style={label}>
-            Memory limit
-            <input style={input} value={resources.memory_limit ?? ""} placeholder="2Gi" onChange={(e) => setResources({ ...resources, memory_limit: e.target.value || undefined })} />
-          </label>
-          <label style={label}>
-            Active deadline (seconds)
-            <input
-              style={input}
-              type="number"
-              min={1}
-              value={resources.active_deadline_seconds ?? ""}
-              placeholder="3600"
-              onChange={(e) => setResources({ ...resources, active_deadline_seconds: e.target.value === "" ? undefined : Number(e.target.value) })}
-            />
-          </label>
-        </div>
-        <p style={{ ...muted, margin: 0 }}>
-          Kubernetes quantity strings. Per-stage timeouts are stored-only today (no pod-spec mapping yet) — set them
-          through the API if you need them reserved.
-        </p>
-        <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
-          <button style={button} onClick={() => void saveResources()}>
-            Save resources
-          </button>
-          {resStatus ? <span style={resStatus.kind === "ok" ? ok : err}>{resStatus.text}</span> : null}
-        </div>
-      </section>
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Resources"
+                subtitle="CPU and memory limits for each review job"
+              />
+            }
+          >
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                  CPU request
+                  <Input
+                    aria-label="CPU request"
+                    value={resources.cpu_request ?? ""}
+                    placeholder="500m"
+                    disabled={saving !== null}
+                    onChange={(e) =>
+                      updateResources({
+                        cpu_request: e.target.value || undefined,
+                      })
+                    }
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                  CPU limit
+                  <Input
+                    aria-label="CPU limit"
+                    value={resources.cpu_limit ?? ""}
+                    placeholder="1000m"
+                    disabled={saving !== null}
+                    onChange={(e) =>
+                      updateResources({
+                        cpu_limit: e.target.value || undefined,
+                      })
+                    }
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                  Memory request
+                  <Input
+                    aria-label="Memory request"
+                    value={resources.memory_request ?? ""}
+                    placeholder="512Mi"
+                    disabled={saving !== null}
+                    onChange={(e) =>
+                      updateResources({
+                        memory_request: e.target.value || undefined,
+                      })
+                    }
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                  Memory limit
+                  <Input
+                    aria-label="Memory limit"
+                    value={resources.memory_limit ?? ""}
+                    placeholder="2Gi"
+                    disabled={saving !== null}
+                    onChange={(e) =>
+                      updateResources({
+                        memory_limit: e.target.value || undefined,
+                      })
+                    }
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+                  Maximum job time (seconds)
+                  <Input
+                    aria-label="Maximum job time in seconds"
+                    type="number"
+                    min={1}
+                    value={resources.active_deadline_seconds ?? ""}
+                    placeholder="3600"
+                    disabled={saving !== null}
+                    onChange={(e) =>
+                      updateResources({
+                        active_deadline_seconds:
+                          e.target.value === ""
+                            ? undefined
+                            : Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <p className="m-0 max-w-3xl text-sm text-muted-foreground">
+                CPU and memory use Kubernetes quantity values, such as 500m and
+                512Mi. These settings apply to new jobs.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  variant="primary"
+                  disabled={saving !== null}
+                  onClick={() => void saveResources()}
+                >
+                  {saving === "resources" ? "Saving…" : "Save resources"}
+                </Button>
+                {resStatus ? (
+                  <span
+                    role={resStatus.kind === "err" ? "alert" : "status"}
+                    className={
+                      resStatus.kind === "ok"
+                        ? "text-sm text-status-succeeded-fg"
+                        : "text-sm text-destructive"
+                    }
+                  >
+                    {resStatus.text}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </Surface>
+        </>
+      ) : null}
     </PageContainer>
   );
 }

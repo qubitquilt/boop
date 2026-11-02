@@ -57,6 +57,7 @@ export function SecretInput({
       >
         <input
           type="password"
+          aria-label="New secret value"
           placeholder="••••"
           autoComplete="off"
           value={value}
