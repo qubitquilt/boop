@@ -55,7 +55,10 @@ Scenario("a failed load disables the editor", async ({ I }) => {
   );
   await openTenant(I, { path: "/settings/skills" });
 
-  I.waitForText("load failed (500)", 15);
+  // The screen reports a user-facing message now, not the raw
+  // `load failed (500)`. Pin the alert title rather than the prose so a
+  // copy tweak to the explanation does not fail the gate.
+  I.waitForText("Saved review skills could not be loaded", 15);
   I.see("Editing is disabled");
 
   await I.usePlaywrightTo("the write controls are disabled", async ({ page }) => {

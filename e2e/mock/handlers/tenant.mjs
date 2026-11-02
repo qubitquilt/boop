@@ -197,7 +197,15 @@ export const tenantHandlers = [
     match: ({ pathname, req }) =>
       req.method === "DELETE" &&
       /^\/api\/tenants\/acme\/repos\/[^/]+\/[^/]+$/.test(pathname),
-    handle: ({ res }) => {
+    handle: ({ req, res }) => {
+      // Header-triggered like the config failure switch: the removal
+      // error belongs inside the still-open dialog, and the spec that
+      // pins that needs the DELETE to fail on demand without leaking
+      // state into the next scenario.
+      if (req.headers["x-boop-fail-delete"] === "1") {
+        sendJSON(res, 500, { error: "mock receiver: injected removal failure" });
+        return;
+      }
       res.writeHead(204, { "access-control-allow-origin": "*" });
       res.end();
     },
@@ -224,7 +232,11 @@ export const tenantHandlers = [
     match: ({ pathname, req }) =>
       req.method === "DELETE" &&
       /^\/api\/tenants\/acme\/members\/\d+$/.test(pathname),
-    handle: ({ res }) => {
+    handle: ({ req, res }) => {
+      if (req.headers["x-boop-fail-delete"] === "1") {
+        sendJSON(res, 500, { error: "mock receiver: injected removal failure" });
+        return;
+      }
       res.writeHead(204, { "access-control-allow-origin": "*" });
       res.end();
     },

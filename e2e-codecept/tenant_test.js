@@ -39,6 +39,21 @@ Scenario("the workspace switcher lists memberships and switches to a safe home r
     await page.getByRole("menuitem", { name: /other-workspace/ }).waitFor();
   });
   I.seeElement('a[href="/t/other-workspace/home"]');
+
+  // The href existing is not the same as the switch working — the
+  // review's F4. Click the menu item and let the browser prove the
+  // navigation commits and the target workspace's shell renders.
+  //
+  // A single click with a generous wait, not clickUntilUrl: the menu
+  // closes on click, so a retry has no link left to click. The wait is
+  // long because this is the first request for the route and the dev
+  // server compiles it on demand.
+  await I.usePlaywrightTo("switch to the other workspace", async ({ page }) => {
+    await page.getByRole("menuitem", { name: /other-workspace/ }).click();
+    await page.waitForURL(/\/t\/other-workspace\/home$/, { timeout: 30000 });
+  });
+  await seeUrl(I, /^\/t\/other-workspace\/home$/);
+  await seeElementVisible(I, "[data-boop-shell]");
 });
 
 Scenario("the sidebar carries the primary nav and the workspace section", async ({ I }) => {

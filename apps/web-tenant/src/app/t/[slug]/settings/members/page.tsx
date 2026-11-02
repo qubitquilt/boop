@@ -48,6 +48,10 @@ export default function MembersSettingsPage(props: {
   const [selectedMember, setSelectedMember] = useState<TenantMember | null>(
     null,
   );
+  // The removal error has to live in the dialog: it is the only thing
+  // on screen while the confirmation is open, so the page-level status
+  // would render behind the overlay and never be read.
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setLoadError(null);
@@ -117,24 +121,18 @@ export default function MembersSettingsPage(props: {
   }
 
   async function remove(m: TenantMember) {
-    setStatus(null);
+    setRemoveError(null);
     setBusy(m.user_id);
     try {
       await tenantApi().removeTenantMember(slug, m.user_id);
       setSelectedMember(null);
       await reload();
     } catch (e) {
-      if (e instanceof BoopApiError && e.status === 409) {
-        setStatus({
-          kind: "err",
-          text: "This member cannot be removed because the workspace needs at least one admin.",
-        });
-      } else {
-        setStatus({
-          kind: "err",
-          text: "We could not remove this member. Try again.",
-        });
-      }
+      setRemoveError(
+        e instanceof BoopApiError && e.status === 409
+          ? "This member cannot be removed because the workspace needs at least one admin."
+          : "We could not remove this member. Try again.",
+      );
     } finally {
       setBusy(null);
     }
@@ -249,7 +247,10 @@ export default function MembersSettingsPage(props: {
                           ? "The last admin cannot be removed (the tenant would have no admin)"
                           : undefined
                       }
-                      onClick={() => setSelectedMember(m)}
+                      onClick={() => {
+                        setRemoveError(null);
+                        setSelectedMember(m);
+                      }}
                     >
                       Remove
                     </Button>
@@ -322,6 +323,11 @@ export default function MembersSettingsPage(props: {
               pull requests will not change. The last admin cannot be removed.
             </DialogDescription>
           </DialogHeader>
+          {removeError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{removeError}</AlertDescription>
+            </Alert>
+          ) : null}
           <DialogFooter>
             <Button variant="secondary" onClick={() => setSelectedMember(null)}>
               Cancel

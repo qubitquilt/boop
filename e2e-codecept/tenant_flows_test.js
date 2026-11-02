@@ -89,11 +89,52 @@ Scenario("resync posts for the selected row", async ({ I }) => {
 Scenario("remove explains its impact and cancel keeps the row", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
   await seeTextLoose(I, "2 onboarded");
+
+  // The mock answers a DELETE with 204 without dropping the row, so
+  // "the row is still visible" would pass even if Cancel had written.
+  // Count the destructive call instead: confirmation is what permits it.
+  let deletes = 0;
+  I.mockRoute("**/api/tenants/acme/repos/**", (route) => {
+    if (route.request().method() === "DELETE") deletes += 1;
+    route.continue();
+  });
+
   I.click({ role: "button", name: "Remove", exact: true });
   await seeTextLoose(I, "Remove qubitquilt/boop?");
   await seeTextLoose(I, "New reviews will stop for this repository immediately.");
+  if (deletes !== 0) throw new Error(`DELETE sent before confirmation (${deletes})`);
+
   I.click({ role: "button", name: "Cancel", exact: true });
   I.see("qubitquilt/boop");
+  // A write racing the dismissal would land just after the click.
+  await I.usePlaywrightTo("settle after cancel", async ({ page }) => {
+    await page.waitForTimeout(750);
+  });
+  if (deletes !== 0) throw new Error(`DELETE sent after cancel (${deletes})`);
+});
+
+Scenario("a failed removal reports the error inside the open dialog", async ({ I }) => {
+  await openTenant(I, { path: "/settings/repos" });
+  await seeTextLoose(I, "2 onboarded");
+
+  I.mockRoute("**/api/tenants/acme/repos/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "x-boop-fail-delete": "1" },
+    }),
+  );
+  I.click({ role: "button", name: "Remove", exact: true });
+  await seeTextLoose(I, "Remove qubitquilt/boop?");
+  I.click({ role: "button", name: "Remove repository", exact: true });
+
+  // The review's F2: the failure used to render on the page behind the
+  // overlay. Scope the assertion to the dialog so "visible somewhere"
+  // cannot pass.
+  await I.usePlaywrightTo("the dialog shows the failure", async ({ page }) => {
+    await page
+      .getByRole("dialog")
+      .getByText("We could not remove this repository. Try again.")
+      .waitFor({ timeout: 10000 });
+  });
 });
 
 Scenario("accepting the removal sends the DELETE", async ({ I }) => {
@@ -122,11 +163,49 @@ Feature("Tenant member writes");
 Scenario("removing a member requires an explicit confirmation", async ({ I }) => {
   await openTenant(I, { path: "/settings/members" });
   await seeTextLoose(I, "2 on this workspace");
+
+  // Same gap as the repo row: the mock does not drop the row on a
+  // DELETE, so only the request count proves Cancel wrote nothing.
+  let deletes = 0;
+  I.mockRoute("**/api/tenants/acme/members/**", (route) => {
+    if (route.request().method() === "DELETE") deletes += 1;
+    route.continue();
+  });
+
   I.click("table tbody tr:nth-child(2) button");
   await seeTextLoose(I, "Remove @pug-friend?");
   await seeTextLoose(I, "They will lose access to this workspace.");
+  if (deletes !== 0) throw new Error(`DELETE sent before confirmation (${deletes})`);
+
   I.click({ role: "button", name: "Cancel", exact: true });
   I.see("@pug-friend");
+  await I.usePlaywrightTo("settle after cancel", async ({ page }) => {
+    await page.waitForTimeout(750);
+  });
+  if (deletes !== 0) throw new Error(`DELETE sent after cancel (${deletes})`);
+});
+
+Scenario("a failed member removal reports the error inside the open dialog", async ({ I }) => {
+  await openTenant(I, { path: "/settings/members" });
+  await seeTextLoose(I, "2 on this workspace");
+
+  I.mockRoute("**/api/tenants/acme/members/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "x-boop-fail-delete": "1" },
+    }),
+  );
+  I.click("table tbody tr:nth-child(2) button");
+  await seeTextLoose(I, "Remove @pug-friend?");
+  I.click({ role: "button", name: "Remove member", exact: true });
+
+  // The review's F1: the row removal took its error from the page-level
+  // status, which the overlay hides. It now belongs to the dialog.
+  await I.usePlaywrightTo("the dialog shows the failure", async ({ page }) => {
+    await page
+      .getByRole("dialog")
+      .getByText("We could not remove this member. Try again.")
+      .waitFor({ timeout: 10000 });
+  });
 });
 
 Scenario("changing a member's role PATCHes that member", async ({ I }) => {

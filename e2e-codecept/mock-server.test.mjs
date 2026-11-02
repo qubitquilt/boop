@@ -44,6 +44,7 @@ test("every surface's read routes stay addressable", () => {
   const required = [
     "/api/me/tenants",
     "/api/tenants/acme/config",
+    "/api/tenants/other-workspace",
     "/api/tenants/acme/runs/run-99",
     "/api/tenants/acme/prs/qubitquilt/boop/357",
     "/api/admin/tenants/acme",
@@ -263,6 +264,25 @@ test("the settings and settings-adjacent writes acknowledge their contracts", as
     method: "DELETE",
   });
   assert.equal(memberDelete.status, 204);
+});
+
+test("the removal failure switch fails both destructive writes", async () => {
+  const paths = [
+    "/api/tenants/acme/repos/qubitquilt/boop",
+    "/api/tenants/acme/members/5151",
+  ];
+  for (const path of paths) {
+    const failed = await fetch(`${base}${path}`, {
+      method: "DELETE",
+      headers: { "x-boop-fail-delete": "1" },
+    });
+    assert.equal(failed.status, 500, `${path} ignored the failure switch`);
+
+    // The same path still acknowledges without the header, so the switch
+    // cannot mask a broken handler.
+    const ok = await fetch(`${base}${path}`, { method: "DELETE" });
+    assert.equal(ok.status, 204, `${path} stopped acknowledging`);
+  }
 });
 
 test("a rejected write keeps its field-level error", async () => {

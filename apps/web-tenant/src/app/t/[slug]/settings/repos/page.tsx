@@ -57,6 +57,10 @@ export default function ReposSettingsPage(props: {
     "loading",
   );
   const [selectedRepo, setSelectedRepo] = useState<TenantRepo | null>(null);
+  // The removal error has to live in the dialog: it is the only thing
+  // on screen while the confirmation is open, so the page-level status
+  // would render behind the overlay and never be read.
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setLoadError(null);
@@ -126,16 +130,14 @@ export default function ReposSettingsPage(props: {
   }
 
   async function remove(repo: TenantRepo) {
+    setRemoveError(null);
     setBusy(`${repo.owner}/${repo.name}`);
     try {
       await tenantApi().removeTenantRepo(slug, repo.owner, repo.name);
       setSelectedRepo(null);
       await reload();
     } catch {
-      setStatus({
-        kind: "err",
-        text: "We could not remove this repository. Try again.",
-      });
+      setRemoveError("We could not remove this repository. Try again.");
     } finally {
       setBusy(null);
     }
@@ -247,7 +249,10 @@ export default function ReposSettingsPage(props: {
                       size="sm"
                       variant="danger"
                       disabled={busy !== null}
-                      onClick={() => setSelectedRepo(r)}
+                      onClick={() => {
+                        setRemoveError(null);
+                        setSelectedRepo(r);
+                      }}
                     >
                       Remove
                     </Button>
@@ -335,6 +340,11 @@ export default function ReposSettingsPage(props: {
               cleanup happens separately and is not triggered from this screen.
             </DialogDescription>
           </DialogHeader>
+          {removeError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{removeError}</AlertDescription>
+            </Alert>
+          ) : null}
           <DialogFooter>
             <Button variant="secondary" onClick={() => setSelectedRepo(null)}>
               Cancel
