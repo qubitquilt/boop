@@ -137,6 +137,53 @@ Scenario("a failed removal reports the error inside the open dialog", async ({ I
   });
 });
 
+Scenario("the repo dialog cannot be dismissed while a removal is in flight", async ({ I }) => {
+  await openTenant(I, { path: "/settings/repos" });
+  await seeTextLoose(I, "2 onboarded");
+
+  // Hold the DELETE until the assertions release it. A fixed delay races
+  // the busy-state wait: on a slow run the request can finish before
+  // Escape lands and the dialog closes for the right reason instead of
+  // the one being pinned.
+  let release = null;
+  I.mockRoute("**/api/tenants/acme/repos/**", async (route) => {
+    if (route.request().method() !== "DELETE") {
+      await route.continue();
+      return;
+    }
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+    await route.continue();
+  });
+
+  try {
+    I.click({ role: "button", name: "Remove", exact: true });
+    await seeTextLoose(I, "Remove qubitquilt/boop?");
+    I.click({ role: "button", name: "Remove repository", exact: true });
+
+    await I.usePlaywrightTo("escape does not close the busy dialog", async ({ page }) => {
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .getByRole("button", { name: "Removing…" })
+        .waitFor({ timeout: 5000 });
+      const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+      if (!(await cancel.isDisabled())) {
+        throw new Error("Cancel is enabled while the removal is in flight");
+      }
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      if (!(await dialog.isVisible())) {
+        throw new Error("Escape closed the dialog while the removal was in flight");
+      }
+    });
+  } finally {
+    // Let the removal finish so nothing stays pending into the next
+    // scenario.
+    release?.();
+  }
+});
+
 Scenario("accepting the removal sends the DELETE", async ({ I }) => {
   await openTenant(I, { path: "/settings/repos" });
   await seeTextLoose(I, "2 onboarded");
@@ -238,34 +285,46 @@ Scenario("the dialog cannot be dismissed while a removal is in flight", async ({
   await openTenant(I, { path: "/settings/members" });
   await seeTextLoose(I, "2 on this workspace");
 
-  // Hold the DELETE so the busy window is observable. Dismissing here
-  // used to close the only surface that can report a later failure.
+  // Hold the DELETE until the assertions release it, the way the repo
+  // twin does. Dismissing here used to close the only surface that can
+  // report a later failure.
+  let release = null;
   I.mockRoute("**/api/tenants/acme/members/**", async (route) => {
-    if (route.request().method() === "DELETE") {
-      await new Promise((resolve) => setTimeout(resolve, 5000));
+    if (route.request().method() !== "DELETE") {
+      await route.continue();
+      return;
     }
+    await new Promise((resolve) => {
+      release = resolve;
+    });
     await route.continue();
   });
 
-  I.click("table tbody tr:nth-child(2) button");
-  await seeTextLoose(I, "Remove @pug-friend?");
-  I.click({ role: "button", name: "Remove member", exact: true });
+  try {
+    I.click("table tbody tr:nth-child(2) button");
+    await seeTextLoose(I, "Remove @pug-friend?");
+    I.click({ role: "button", name: "Remove member", exact: true });
 
-  await I.usePlaywrightTo("escape does not close the busy dialog", async ({ page }) => {
-    const dialog = page.getByRole("dialog");
-    await dialog
-      .getByRole("button", { name: "Removing…" })
-      .waitFor({ timeout: 5000 });
-    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
-    if (!(await cancel.isDisabled())) {
-      throw new Error("Cancel is enabled while the removal is in flight");
-    }
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(300);
-    if (!(await dialog.isVisible())) {
-      throw new Error("Escape closed the dialog while the removal was in flight");
-    }
-  });
+    await I.usePlaywrightTo("escape does not close the busy dialog", async ({ page }) => {
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .getByRole("button", { name: "Removing…" })
+        .waitFor({ timeout: 5000 });
+      const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+      if (!(await cancel.isDisabled())) {
+        throw new Error("Cancel is enabled while the removal is in flight");
+      }
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      if (!(await dialog.isVisible())) {
+        throw new Error("Escape closed the dialog while the removal was in flight");
+      }
+    });
+  } finally {
+    // Let the removal finish so nothing stays pending into the next
+    // scenario.
+    release?.();
+  }
 });
 
 Scenario("changing a member's role PATCHes that member", async ({ I }) => {

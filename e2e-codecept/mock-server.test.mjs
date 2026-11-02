@@ -288,12 +288,20 @@ test("the removal failure switch carries the status it is given", async () => {
     assert.equal(ok.status, 204, `${path} stopped acknowledging`);
 
     // A value that is not a 4xx/5xx must not fail the write, so a typo in
-    // a spec cannot pass as an injected failure.
-    const ignored = await fetch(`${base}${path}`, {
-      method: "DELETE",
-      headers: { "x-boop-fail-delete": "banana" },
-    });
-    assert.equal(ignored.status, 204, `${path} failed on an invalid switch value`);
+    // a spec cannot pass as an injected failure. The parser accepts a
+    // three-digit decimal only, so `Number`'s exponential and hexadecimal
+    // forms cannot smuggle one through either.
+    for (const junk of ["banana", "5e2", "0x1f4"]) {
+      const ignored = await fetch(`${base}${path}`, {
+        method: "DELETE",
+        headers: { "x-boop-fail-delete": junk },
+      });
+      assert.equal(
+        ignored.status,
+        204,
+        `${path} failed on the invalid switch value ${junk}`,
+      );
+    }
   }
 });
 
