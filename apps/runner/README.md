@@ -109,6 +109,7 @@ per-arch rtk tarball is selected from the GitHub release via
 | `OPENROUTER_API_KEY` | `boop-secrets` |
 | `OPENROUTER_MODEL` | Job template (model id, e.g. `minimax/minimax-m3`) |
 | `BOOP_REACTION_COMMENT_ID` | issue_comment trigger; attribution/telemetry only |
+| `BOOP_JOB_DEADLINE_SECS` | Job template; the Job's `activeDeadlineSeconds` so the runner can budget its remaining wall time (BOOP-455). The adversary-traps pass and the STE polisher loop skip when the budget runs low and the pipeline goes straight to narrate + the summary POST. Unset/zero (local runs) = no budget signal, every stage runs |
 | `BOOP_RTK_DISABLED` | optional; `1` bypasses the rtk adapter (pre-QUB-85 reads) |
 | `BOOP_STE_LINT_ENABLED` | optional; `1` (default) runs the STE polisher loop, `0` bypasses it (the mechanical pass still records drift telemetry) |
 | `BOOP_DECISIONS_ENABLED` | optional; `1` (default) uses the OpenRouter Decisions API (Jev) for the pipeline's closed questions; `0` disables the module |

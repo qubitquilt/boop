@@ -20,13 +20,17 @@ package webhook
 // not the exit criterion; the write-timeout test pins the
 // mechanism against a server with WriteTimeout set.
 //
-// The stream is bounded: a context deadline at the review
-// Job's activeDeadlineSeconds (30 min) closes it with an end
-// event. No unbounded relay. No persistence here — stdout is
-// canonical and BOOP-136 owns the persisted copy; a pod
-// disappearing mid-stream hands off to BOOP-137's artifact
-// path with a final end event carrying the fresh store status
-// (EventSource reconnects while the run is still in flight).
+// The stream is bounded: a context deadline at the run's Job
+// deadline (runStreamDeadlineSecs — the review-kind default, or the
+// tenant's active_deadline_seconds override; BOOP-455) closes it
+// with an end event. The cap is re-derived from the tenant's live
+// config, while the Job's own activeDeadlineSeconds was frozen at
+// submit — the two agree unless the tenant changes the setting
+// mid-run. No unbounded relay. No persistence here — stdout is
+// canonical and BOOP-136 owns the persisted copy; a pod disappearing
+// mid-stream hands off to BOOP-137's artifact path with a final end
+// event carrying the fresh store status (EventSource reconnects
+// while the run is still in flight).
 
 import (
 	"bufio"
@@ -88,14 +92,10 @@ func (h *Handler) AdminRunLogStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	streamCap := h.cfg.RunLogStreamMax
-	if streamCap <= 0 {
-		streamCap = time.Duration(jobActiveDeadlineSecs) * time.Second
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), streamCap)
-	defer cancel()
-
-	run, err := h.store.GetRun(ctx, runID)
+	// The run lookup is unconditional: not-found and terminal
+	// refusal must hold even when RunLogStreamMax is set (tests
+	// shorten it; production leaves it unset).
+	run, err := h.store.GetRun(r.Context(), runID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			http.Error(w, "run not found", http.StatusNotFound)
@@ -109,6 +109,19 @@ func (h *Handler) AdminRunLogStream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"reason": "run_already_terminal"})
 		return
 	}
+
+	streamCap := h.cfg.RunLogStreamMax
+	if streamCap <= 0 {
+		// No explicit cap: the fallback deadline is the Job's own
+		// activeDeadlineSeconds (runStreamDeadlineSecs), so the
+		// relay cannot end before the summary posts (BOOP-455).
+		// The helper answers in seconds, like its sibling
+		// resolveJobDeadlineSecs — the conversion to a Duration
+		// happens here, once, where the deadline is set.
+		streamCap = time.Duration(h.runStreamDeadlineSecs(r.Context(), run)) * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), streamCap)
+	defer cancel()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")

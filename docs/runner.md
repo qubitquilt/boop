@@ -1177,6 +1177,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_REVIEW_INCLUDE` / `BOOP_REVIEW_EXCLUDE`                                                                                             | Job template (BOOP-297)                          | Comma- or newline-separated globs that override the repo's `.boop/review.yaml` include/exclude lists for this run. The include is a bypass (it re-admits a default-excluded or unsupported-extension file) but never re-admits a secret path. Set either to the empty string to clear the repo's list.                                                                                                                                                                                                                                                                                                                                                                  |
 | `BOOP_SELECT_MAX_LINES`                                                                                                                   | Job template (BOOP-297)                          | Per-file diff line-count ceiling for the `too_large` selection gate (default `1500`). A file whose added+deleted lines exceed it is skipped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_CHUNK_TIME_BUDGET_MS`                                                                                                               | Job template (BOOP-300)                          | Wall-clock budget for one chunked dispatch (default `1200000` = 20 min). The chunks run in series and each runs the whole panel; a chunk that does not fit in what is left of the budget is not started, and its files are reported as unreached in the summary's chunk-coverage block.                                                                                                                                                                                                                                                                                                                                                                                 |
+| `BOOP_JOB_DEADLINE_SECS`                                                                                                                  | Receiver (`reviewJobEnvVars`, BOOP-455)          | The Job's `activeDeadlineSeconds` so the runner can budget its remaining wall time — see [Wall-clock budget](#wall-clock-budget-boop-455). Unset/zero (local runs, an older receiver) means no budget signal and every stage runs.                                                                                                                                                                                                                                                                                                                                                                                                                                      |     |
 | `BOOP_CHUNK_MAX_FILES` / `BOOP_CHUNK_MAX_LINES` / `BOOP_CHUNK_MAX_CHUNKS`                                                                 | Job template (BOOP-300)                          | The chunk budgets for a large-PR review: files per chunk (default `20`), changed lines per chunk (default `800`), and chunks per run (default `6`). The chunk budget bounds the cost; the files it cannot cover are named in the summary's chunk-coverage block. Only read when the `chunking` feature flag is on.                                                                                                                                                                                                                                                                                                                                                      |
 | `BOOP_REVIEW_MAX_DEPTH`                                                                                                                   | Job template (BOOP-329)                          | The deepest review depth the tenant's plan buys (base, plus or apex), forwarded by the receiver from the pricing ladder. The runner holds its auto-selected depth at this tier. Empty or unrecognized = base, the tight end of the ladder: a cap that could not be read must tighten the review, not lift it.                                                                                                                                                                                                                                                                                                                                                           |
 | `BOOP_MODEL_ROUTING_JSON`                                                                                                                 | Job template (BOOP-309)                          | The diff-size routing bands: a JSON array of `{band, max_files, max_hunks, max_changed_lines, model}`. The bands are sorted smallest-first when the table is parsed, so the order in the JSON does not decide which model serves which diff. A band that cannot be read is dropped and logged — the survivor becomes the ceiling, so the operator has to see that the cap they wrote is not the one in effect. Forwarded by the receiver from its own optional env var of the same name; without it on the Job, turning the flag on routes nothing. Empty = no routing (the run keeps its configured model). Only read when the `diff_size_routing` feature flag is on. |
@@ -1337,8 +1338,79 @@ The old reaction-mode surface (a terminal 🎉/👎 on the trigger
 comment) is gone.
 
 On any error, `postStatus("failed", err.message)` runs and the runner
-exits 1. The Job's `activeDeadlineSeconds=1800` is the wall-clock
-ceiling; the runner's 25-min SDK timeout is a tighter inner ceiling.
+exits 1. The Job's `activeDeadlineSeconds` (30 min for a first review,
+45 min for a re-review — see the receiver's `resolveJobDeadlineSecs`)
+is the wall-clock ceiling; the runner's 25-min SDK timeout is a
+tighter inner ceiling that the budget tightens further when the run
+is late.
+
+### Wall-clock budget (BOOP-455)
+
+A re-review of a PR with prior findings re-adjudicates them, and the
+extra dispatch work can push the run against the Job's
+`activeDeadlineSeconds`. Two runs on 2026-10-29
+(`boop-qubitquilt-boop-776-9ade309`, `777-8dda045`) were killed at the
+deadline with a completed pipeline — one of them 8 seconds after its
+last artifact, the summary one POST away.
+
+The runner now budgets its own wall time. The receiver stamps the
+Job's resolved `activeDeadlineSeconds` onto the env as
+`BOOP_JOB_DEADLINE_SECS`; `computeRunBudget` (`lib/budget.ts`, called
+once at `runStages` start) subtracts the end-of-run reserve
+(`REVIEW_BUDGET_RESERVE_MS` = 150 s — the summary POST, the inlines,
+the status PATCH, the telemetry flush) and budgets the rest; the
+result rides `state.runBudget`. There is no runner-side cap — the
+receiver's `resolveJobDeadlineSecs` is the one deadline decision, so
+a 45-min re-review or a tenant override budgets the time the
+receiver actually granted.
+
+Three behaviors hang off it:
+
+1. **Optional polish stages skip when the remaining budget is under
+   their own worst case.** `remainingBudgetMs(state.runBudget)` is
+   compared against each stage's own worst case — the traps pass's
+   120 s call timeout, and the polisher loop's attempts times the
+   cost of one attempt — and not only against the spent reserve, so
+   a stage that starts with, say, 45 s left does not burn the
+   reserve narrate + the summary POST need. One polisher attempt
+   costs the 60 s polisher call plus, when the meaning check is
+   armed (`BOOP_DECISION_STE_MEANING=1`), the 20 s decision budget
+   the check spends after every successful rewrite — 80 s per attempt
+   instead of 60 s. The attempts are the loop's own budget: two for a
+   near-clean draft (≤ 2 violations, BOOP-66), the operator's
+   `BOOP_STE_MAX_ITERATIONS` otherwise. So the bound is 300 s at the
+   default five iterations with the check off, 400 s with it armed,
+   and 160 s for a near-clean draft with it armed. The adversary-traps
+   pass (`adversary-traps` sub-stage) and the STE polisher loop
+   (`ste-lint-polisher` sub-stage) skip deliberately — logged with
+   `msg: "skipped: review time budget low"`, and the trap summary
+   records `reason: "skipped: review time budget low (BOOP-455)"`.
+   The checklist stays honest: the `write` row is closed by
+   `ste-lint-mechanical`, which never skips, and the `verify` row
+   keeps the detail of whichever stage counted last (a skipped stage
+   never fires `onPass`).
+2. **The per-call SDK ceiling tightens to the remaining budget.**
+   Before every stage start, `tightenCallCeiling` lowers the shared
+   `deps.timeoutMs` (boot-pinned to the 25-min
+   `RUNNER_CALL_TIMEOUT_MS`) to `min(remaining, default)`, floored at
+   10 s, and never raises an operator's tighter setting. A late
+   narrator call therefore times out on the runner's own clock —
+   the narrate failure path synthesizes the partial-failure review
+   from the experts' findings and the summary posts — instead of the
+   kubelet killing the pod mid-call with nothing posted
+   (`777-8dda045` died mid-`narrate`).
+3. **The ceiling follows the review kind on the receiver.**
+   `resolveJobDeadlineSecs` (`jobbuilder.go`) gives a first review
+   1800 s, a re-review (`ReviewNumber > 1`, which covers the rerun
+   path too) 2700 s, and the tenant's
+   `runner_resources.active_deadline_seconds` wins over both. The
+   same resolver feeds the per-Job token's expiry and the admin
+   run-log stream's fallback cap, so all three agree on the Job's
+   wall clock.
+
+No budget signal (the env var unset — local runs, an older receiver)
+means every stage runs and the ceiling stays at the default: the
+pre-BOOP-455 behavior.
 
 ## GitHub App auth
 

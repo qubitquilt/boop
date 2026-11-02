@@ -162,9 +162,30 @@ export function autoFixWorstCaseMs(
 // RUNNER_CALL_TIMEOUT_MS is 25 min — letting the polisher inherit
 // that would let 5 iterations × 25 min = 125 min blow past the
 // Job's 30-min activeDeadlineSeconds. The polisher's outer
-// loop is bounded by STE_MAX_ITERATIONS * this number, which
+// loop is bounded by stePolisherWorstCaseMs (below), which
 // keeps the worst-case wall time inside the Job budget.
 export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
+
+/**
+ * BOOP-455: the polish loop's worst-case wall clock — N attempts at
+ * the per-attempt cost.
+ *
+ * Two places need it and they must agree on what an attempt costs:
+ * the boot diagnostic that prints the ceiling an operator checks
+ * against the tenant's deadline (index.ts, over the full iteration
+ * budget) and the budget gate that skips the loop when the remaining
+ * wall clock is under it (steLintPolisherSubStage, over the attempts
+ * THIS draft would actually make — polisherIterationBudget). The
+ * per-attempt cost is stePolisherAttemptMs (ste-lint-runner.ts): the
+ * polisher call plus, when the meaning check is armed, the decision
+ * call that follows every successful rewrite.
+ */
+export function stePolisherWorstCaseMs(
+  iterations: number,
+  attemptMs: number,
+): number {
+  return iterations * attemptMs;
+}
 
 // Per-call max output tokens. The ResponsesRequest surfaces this
 // as `max_tokens` (older spec) or `max_output_tokens` (newer spec);
@@ -273,6 +294,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // BOOP-455: the review Job's activeDeadlineSeconds (BOOP_JOB_DEADLINE_SECS).
+  // Zero/unset = no budget signal (local runs, an older receiver):
+  // every stage runs. Positive = the wall clock the run must finish
+  // inside; the workflow computes the remaining budget from it and
+  // skips optional stages (adversary-traps, the STE polisher loop)
+  // when it runs low. The receiver mirrors the deadline the Job
+  // spec carries, so the runner never reads a stale copy of the
+  // tenant/plan constants.
+  jobDeadlineSecs: number;
   // BOOP-157: the auto-fix budget slice. The fix stage reads these
   // off ctx (never re-parsing env); 409's bounds and 411's loop are
   // the consumers.
@@ -529,6 +559,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
     ),
+    // BOOP-455: the Job's activeDeadlineSeconds, forwarded by the
+    // receiver as BOOP_JOB_DEADLINE_SECS. Zero/unset = no budget
+    // signal (local runs, an older receiver) — every stage runs.
+    // Positive = the wall clock the run must finish inside; the
+    // workflow computes the remaining budget from it and skips the
+    // optional stages (adversary-traps, the STE polisher loop) when
+    // it runs low. The receiver mirrors the deadline the Job spec
+    // carries, so the runner never reads a stale copy of the
+    // tenant/plan constants.
+    jobDeadlineSecs: parsePositiveInt(env.BOOP_JOB_DEADLINE_SECS) ?? 0,
     // BOOP-157: the auto-fix budget slice. Unset → defaults; garbage
     // → defaults (the same parse helpers every other knob uses).
     autofixDeadlineMs: parsePositiveIntWithDefault(

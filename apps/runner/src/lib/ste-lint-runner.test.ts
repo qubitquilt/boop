@@ -3,10 +3,16 @@ import assert from "node:assert/strict";
 
 import {
   POLISHER_NO_IMPROVEMENT_MARKER,
+  POLISHER_SMALL_DRIFT,
+  POLISHER_SMALL_DRIFT_MAX_ITERATIONS,
+  polisherIterationBudget,
   runSteLint,
+  stePolisherAttemptMs,
 } from "./ste-lint-runner.ts";
 import { parseReviewOutput } from "./openrouter/parser.ts";
 import { lintReview, summarize } from "./ste-lint.ts";
+import { STE_POLISHER_TIMEOUT_MS } from "./config.ts";
+import { DECISION_RETRY_BUDGET_MS } from "./decisions/client.ts";
 
 // The input draft's drift count, computed the same way the
 // runner computes it (the mechanical linter flattened to one
@@ -43,6 +49,50 @@ const countDriftOfInput = summarize(lintReview(
 // calls. Tests drive the loop with canned `deps.callOpenRouter`
 // responses so they exercise the loop logic without touching
 // the SDK.
+
+// --- the iteration budget the loop and the budget gate share --------------
+
+test("polisherIterationBudget caps a small-drift draft and keeps the operator's budget otherwise", () => {
+  // The rule the loop runs on, and the rule the BOOP-455 budget gate
+  // reads before it skips the loop — one function, so the gate cannot
+  // skip a polish the loop would have finished inside the remaining
+  // time.
+  assert.equal(
+    polisherIterationBudget(5, POLISHER_SMALL_DRIFT),
+    POLISHER_SMALL_DRIFT_MAX_ITERATIONS,
+    "a small-drift draft gets the two-attempt cap",
+  );
+  assert.equal(polisherIterationBudget(5, POLISHER_SMALL_DRIFT + 1), 5, "a normal draft keeps the operator's budget");
+  // The operator's budget can be smaller than the cap.
+  assert.equal(polisherIterationBudget(1, 0), 1, "the cap never raises the operator's budget");
+  // An unknown drift count falls back to the full budget — the
+  // conservative bound.
+  assert.equal(polisherIterationBudget(5, undefined), 5);
+});
+
+test("stePolisherAttemptMs counts the meaning check only when it is armed", () => {
+  // One attempt is the polisher call plus, when the meaning check is
+  // armed, the decision call that follows every successful rewrite.
+  // The budget gate compares the remaining wall clock against this,
+  // so an armed check must be counted — and an unarmed one must not
+  // shrink the polish budget for a check that never runs.
+  assert.equal(
+    stePolisherAttemptMs({}),
+    STE_POLISHER_TIMEOUT_MS,
+    "the check is off by default",
+  );
+  assert.equal(
+    stePolisherAttemptMs({ BOOP_DECISION_STE_MEANING: "1" }),
+    STE_POLISHER_TIMEOUT_MS + DECISION_RETRY_BUDGET_MS,
+    "an armed check adds its decision budget to every attempt",
+  );
+  // The module-wide brake wins over the per-decision switch.
+  assert.equal(
+    stePolisherAttemptMs({ BOOP_DECISION_STE_MEANING: "1", BOOP_DECISIONS_ENABLED: "0" }),
+    STE_POLISHER_TIMEOUT_MS,
+    "the global brake disarms the check",
+  );
+});
 
 // --- helpers ----------------------------------------------------------
 

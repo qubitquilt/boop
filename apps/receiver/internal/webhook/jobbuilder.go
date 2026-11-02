@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -95,6 +96,17 @@ const (
 	// state.
 	jobBackoffLimit       = 0
 	jobActiveDeadlineSecs = 1800
+
+	// BOOP-455: the re-review ceiling. A re-review re-adjudicates the
+	// prior review's findings (prior-adjudications + the meta-review
+	// challenge/refine loop), which on qubitquilt/boop#776 stretched
+	// dispatch to ~20 min and pushed the run past the 30-min default —
+	// the Job died with a completed pipeline that never posted its
+	// summary. Re-reviews get 45 min; the runner also receives the
+	// deadline as BOOP_JOB_DEADLINE_SECS and skips optional polish
+	// stages when the remaining budget runs low (runner-side budget
+	// discipline lives in apps/runner/src/lib/workflow.ts).
+	jobReReviewActiveDeadlineSecs = 2700
 
 	// Resource requests and limits. Mirrored from the old
 	// job-template.yaml so capacity planning does not regress.
@@ -230,17 +242,21 @@ func buildJob(v templateVars, namespace string) (*batchv1.Job, error) {
 
 	ttl := int32(jobTTLSeconds)
 	backoff := int32(jobBackoffLimit)
-	deadline := int64(jobActiveDeadlineSecs)
+
+	// BOOP-455: the deadline follows the review kind. The re-review
+	// of a PR with prior findings re-adjudicates them and runs
+	// longer than a first review, so a single constant starved it.
+	// ReviewNumber 0 (a legacy path without a number) reads as
+	// "first review" — the tight end. The runner receives the same
+	// value as BOOP_JOB_DEADLINE_SECS.
+	deadline := effectiveJobDeadlineSecs(v)
 
 	// BOOP-30: the tenant's pod-spec overrides. The image and
 	// resource docs are parsed here (not inlined as env vars) —
 	// the pod spec is where their effect lives. Unusable docs
 	// fall back to the receiver defaults, never fail the submit.
 	jobImage := tenantRunnerImage(v.Image, v.RunnerImage)
-	tenantRequests, tenantLimits, tenantDeadline := tenantRunnerResources(v.RunnerResources)
-	if tenantDeadline > 0 {
-		deadline = tenantDeadline
-	}
+	tenantRequests, tenantLimits, _ := tenantRunnerResources(v.RunnerResources)
 	// Keep the Job token's lifetime in sync with the (possibly
 	// overridden) deadline — see mintJobToken below.
 	//
@@ -819,13 +835,74 @@ func tenantRunnerImage(defaultImage, doc string) string {
 	return image
 }
 
+// resolveJobDeadlineSecs returns the activeDeadlineSeconds a review
+// Job gets: the tenant's runner_resources override when it sets one,
+// otherwise the review-kind default — 30 min for a first review, 45
+// min for a re-review (BOOP-455). reviewNumber 1 means first review;
+// anything larger is a re-review. Shared with the admin run-log
+// stream, whose fallback deadline must cover the Job it watches.
+func resolveJobDeadlineSecs(tenantDeadline, reviewNumber int64) int64 {
+	if tenantDeadline > 0 {
+		return tenantDeadline
+	}
+	if reviewNumber > 1 {
+		return jobReReviewActiveDeadlineSecs
+	}
+	return int64(jobActiveDeadlineSecs)
+}
+
+// effectiveJobDeadlineSecs is the templateVars spelling of
+// resolveJobDeadlineSecs: it re-reads the tenant's deadline from
+// the runner_resources document and the review number from the
+// env block. Both buildJob (the pod spec) and reviewJobEnvVars
+// (BOOP_JOB_DEADLINE_SECS, so the runner can budget its remaining
+// wall time) resolve through it — one decision, two consumers.
+func effectiveJobDeadlineSecs(v templateVars) int64 {
+	reviewNumber, _ := strconv.ParseInt(v.ReviewNumber, 10, 64)
+	_, _, tenantDeadline := tenantRunnerResources(v.RunnerResources)
+	return resolveJobDeadlineSecs(tenantDeadline, reviewNumber)
+}
+
+// runStreamDeadlineSecs is the admin run-log stream's spelling of
+// resolveJobDeadlineSecs (BOOP-455): the same decision, in the same
+// unit — SECONDS, like its sibling. The caller converts to a
+// time.Duration once, where the stream's context deadline is set.
+//
+// The stream's context deadline must cover the Job it watches: the
+// tenant's override moves the cap with the Job in both directions —
+// a stretched Job keeps its stream, a shortened one stops being
+// overwatched after the Job is gone — and a re-review's 45-min Job
+// keeps its stream until the summary posts. The cap is re-derived
+// from the tenant's LIVE config, while the Job's own
+// activeDeadlineSeconds was frozen from that config when the Job was
+// submitted, so the two agree unless the tenant changes the setting
+// mid-run.
+//
+// A failed tenant lookup degrades to the review-kind default: the
+// stream is a diagnostic, so a store hiccup shortens the relay
+// rather than failing the request. The failure Warns so a truncated
+// stream is attributable in a retrospective — a store error and a
+// tenant with no override otherwise look identical.
+func (h *Handler) runStreamDeadlineSecs(ctx context.Context, run store.Run) int64 {
+	tenantDeadline := int64(0)
+	if run.TenantID != "" {
+		cfg, err := h.store.GetTenantConfig(ctx, run.TenantID)
+		if err != nil {
+			h.logger.Warn("admin run stream tenant deadline lookup", "tenant", run.TenantID, "err", err)
+		} else {
+			_, _, tenantDeadline = tenantRunnerResources(string(cfg.RunnerResources))
+		}
+	}
+	return resolveJobDeadlineSecs(tenantDeadline, int64(run.ReviewNumber))
+}
+
 // tenantRunnerResources parses the tenant's runner_resources
 // document into the pod overrides: container requests/limits
 // and the Job's activeDeadlineSeconds. Zero/empty fields keep
 // the receiver's defaults. per_stage_timeouts has no pod-spec
 // mapping (stage timeouts are runner-internal) and stays
 // stored-only. The returned deadline is 0 when the doc does not
-// set one (the caller keeps jobActiveDeadlineSecs).
+// set one (the caller keeps resolveJobDeadlineSecs's default).
 func tenantRunnerResources(doc string) (requests, limits corev1.ResourceList, deadline int64) {
 	requests = corev1.ResourceList{}
 	limits = corev1.ResourceList{}
@@ -946,6 +1023,13 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		{Name: "BOOP_STATUS_COMMENT_ID", Value: v.StatusCommentID},
 		{Name: "BOOP_REACTION_COMMENT_ID", Value: v.ReactionCommentID},
 		{Name: "BOOP_REVIEW_NUMBER", Value: v.ReviewNumber},
+		// BOOP-455: the Job's effective activeDeadlineSeconds, so the
+		// runner can budget its remaining wall time (skip optional
+		// polish stages when the budget runs low). Mirrors the
+		// deadline buildJob stamps on the spec: tenant override or
+		// the review-kind default. The runner treats an unset/zero
+		// value (local runs) as "no budget signal".
+		{Name: "BOOP_JOB_DEADLINE_SECS", Value: strconv.FormatInt(effectiveJobDeadlineSecs(v), 10)},
 		// BOOP-368 / BOOP-369: the retrigger. The stage to run
 		// again, and the scope it lives in (empty for a macro
 		// stage, the macro stage's id for a sub-stage). Both empty

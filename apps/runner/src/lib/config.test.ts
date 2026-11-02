@@ -2,10 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  STE_POLISHER_TIMEOUT_MS,
   autoFixWorstCaseMs,
   loadConfig,
   parseCsvList,
   parseProviderPreferences,
+  stePolisherWorstCaseMs,
 } from "./config.ts";
 import { isEnabled } from "./flags.ts";
 
@@ -588,6 +590,30 @@ test("autoFixWorstCaseMs = review ceiling + fixer slice + posting headroom", () 
   // runner_resources.active_deadline_seconds.
   assert.equal(autoFixWorstCaseMs(1_200_000), 50 * 60 * 1000);
   assert.equal(autoFixWorstCaseMs(600_000, 25 * 60 * 1000), 40 * 60 * 1000);
+});
+
+test("stePolisherWorstCaseMs = the attempts times the per-attempt cost", () => {
+  // The budget gate that skips the loop and the boot diagnostic that
+  // prints its ceiling both read this number, so the arithmetic is
+  // pinned once, here. Five attempts at the bare polisher timeout
+  // are five minutes; the armed meaning check adds its decision
+  // budget to every attempt, so the same five attempts cost more.
+  assert.equal(stePolisherWorstCaseMs(5, STE_POLISHER_TIMEOUT_MS), 300_000);
+  assert.equal(stePolisherWorstCaseMs(5, 80_000), 400_000);
+});
+
+// --- BOOP-455: the Job deadline the receiver forwards ----------------------
+
+test("loadConfig parses BOOP_JOB_DEADLINE_SECS; unset and malformed read as no budget", () => {
+  // The receiver stamps the Job's activeDeadlineSeconds so the runner
+  // can budget its remaining wall time.
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "2700" }).jobDeadlineSecs, 2700);
+  // Unset (local runs, an older receiver) and garbage both mean "no
+  // budget signal": every stage runs.
+  assert.equal(loadConfig(validEnv).jobDeadlineSecs, 0);
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "abc" }).jobDeadlineSecs, 0);
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "0" }).jobDeadlineSecs, 0);
+  assert.equal(loadConfig({ ...validEnv, BOOP_JOB_DEADLINE_SECS: "-5" }).jobDeadlineSecs, 0);
 });
 
 // --- F3: env-name contract for footer links ----------------------------

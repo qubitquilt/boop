@@ -50,7 +50,9 @@ import {
   AUTOFIX_POSTING_HEADROOM_MS,
   STE_POLISHER_TIMEOUT_MS,
   autoFixWorstCaseMs,
+  stePolisherWorstCaseMs,
 } from "./lib/config.ts";
+import { stePolisherAttemptMs } from "./lib/ste-lint-runner.ts";
 import { FLAG_AUTO_FIX, isEnabled } from "./lib/flags.ts";
 import { runInitMode } from "./lib/init_mode.ts";
 import { mintInstallationToken } from "./lib/github/auth.ts";
@@ -495,16 +497,22 @@ export async function run(
   }
 
   // Surface the worst-case STE polisher loop budget at boot.
-  // The loop is bounded by steMaxIterations * per-call timeout;
-  // logging the numbers (rather than the literal constants)
-  // makes the contract greppable and turns an operator's
-  // "did this fit in activeDeadlineSeconds?" check into a
-  // single dashboard query.
+  // The loop is bounded by steMaxIterations * the cost of one
+  // attempt; logging the numbers (rather than the literal
+  // constants) makes the contract greppable and turns an operator's
+  // "did this fit in activeDeadlineSeconds?" check into a single
+  // dashboard query. This is the ceiling over ANY draft — a
+  // near-clean draft's loop is bounded lower (BOOP-66's small-drift
+  // cap), and the budget gate uses that lower bound. The attempt
+  // cost includes the meaning check's decision call when that check
+  // is armed (BOOP-455).
   if (ctx.steLintEnabled) {
-    const worstCaseMs = ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+    const attemptMs = stePolisherAttemptMs(deps.env);
+    const worstCaseMs = stePolisherWorstCaseMs(ctx.steMaxIterations, attemptMs);
     log.log("runner-budget", "ste polisher loop ceiling", {
       steMaxIterations: ctx.steMaxIterations,
       perIterationTimeoutMs: STE_POLISHER_TIMEOUT_MS,
+      perAttemptMs: attemptMs,
       worstCaseLoopMs: worstCaseMs,
       worstCaseLoopMin: Math.ceil(worstCaseMs / 60000),
     });

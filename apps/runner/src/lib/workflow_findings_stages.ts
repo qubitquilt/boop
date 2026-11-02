@@ -34,10 +34,12 @@ import {
 } from "./adversary.ts";
 import {
   runTrapsPass,
+  TRAPS_TIMEOUT_MS,
   type AdversaryTrapResult,
 } from "./adversary_traps.ts";
 import { ctxWithAdjudications } from "./workflow_dispatch_stages.ts";
 import { withStreamSink } from "./streams.ts";
+import { remainingBudgetMs } from "./budget.ts";
 import type {
   Ctx,
   Deps,
@@ -762,15 +764,50 @@ export async function adversaryTrapsSubStage(
 ): Promise<void> {
   const findings = state.findings || [];
   const env = deps.env ?? {};
-  const record = (ran: boolean, generated: number, suppressed: number, rejected: number) => {
-    state.adversaryTrapSummary = { ran, generated, suppressed, rejected };
+  const record = (
+    ran: boolean,
+    generated: number,
+    suppressed: number,
+    rejected: number,
+    reason?: string,
+  ) => {
+    state.adversaryTrapSummary = {
+      ran,
+      generated,
+      suppressed,
+      rejected,
+      ...(reason ? { reason } : {}),
+    };
   };
   // A test override replaces the pass wholesale, mirroring the
   // adversaryPass seam. Without one, the pass shares the adversary
-  // pass's switches.
+  // pass's switches. This check sits before the budget gate so the
+  // switch — not a spent budget — is the reason nothing ran when
+  // both could apply. The switch-off skip logs "disabled" but
+  // records no summary reason: only the budget skip does, because
+  // a switch is standing config, not a budget-pressure skip.
   if (!overrides.adversaryTrapPass && !adversaryEnabled(env)) {
     deps.log(TAG_ADVERSARY_TRAPS, "disabled; nothing generated", { findings: findings.length });
     record(false, 0, 0, 0);
+    return;
+  }
+  // BOOP-455: the budget gate. The trap pass is one bounded LLM
+  // call whose result is additive polish on the finding list; a
+  // re-review that spent its wall clock adjudicating prior findings
+  // must spend what is left on narrate + the summary POST, not on
+  // the last polish stage. The gate compares the remaining budget
+  // against the pass's own worst case — runTrapsPass hard-sets a
+  // 120s call timeout, so a stage that starts with, say, 45s left
+  // would spend the whole remaining budget on one call and burn
+  // into the reserve that narrate + the summary POST still need.
+  // Skipping is deliberate and recorded (the reason lands on the
+  // summary) — it is the same contract as the flag-off skip above,
+  // not a failure.
+  if (state.runBudget && remainingBudgetMs(state.runBudget) < TRAPS_TIMEOUT_MS) {
+    deps.log(TAG_ADVERSARY_TRAPS, "skipped: review time budget low", {
+      findings: findings.length,
+    });
+    record(false, 0, 0, 0, "skipped: review time budget low (BOOP-455)");
     return;
   }
   let result: AdversaryTrapResult;

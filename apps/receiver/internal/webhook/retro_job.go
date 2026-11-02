@@ -33,7 +33,8 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// retroJobDeadlineSeconds is 600s, against a review Job's 1800s.
+// retroJobDeadlineSeconds is 600s, against a review Job's 1800s
+// (first review) / 2700s (re-review, BOOP-455).
 //
 // The review Job's deadline is sized for a single 25-minute OpenRouter call.
 // A retrospective is three bounded calls over an already-fetched packet: if

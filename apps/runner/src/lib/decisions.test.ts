@@ -48,10 +48,27 @@ function fakeFetch(
   return { fetch: fn, calls };
 }
 
+/**
+ * A fetch that never answers: only the abort signal ends it. The
+ * request therefore consumes its whole timeout, which is what makes
+ * the retry budget the only thing bounding the call.
+ */
+function hangingFetch(): { fetch: CallDecisionsDeps["fetch"]; calls: Captured[] } {
+  const calls: Captured[] = [];
+  const fn = (async (url: string, opts: Record<string, unknown>) => {
+    calls.push({ url, opts });
+    const signal = opts.signal as AbortSignal | undefined;
+    await new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+    throw new Error("unreachable");
+  }) as NonNullable<CallDecisionsDeps["fetch"]>;
+  return { fetch: fn, calls };
+}
+
 const CHOICE_Q: Record<string, DecisionQuestion> = {
   team: { type: "choice", instructions: "Which team owns this?", criteria: { a: "Team A", b: "Team B" } },
 };
-
 const NOUL_Q: Record<string, DecisionQuestion> = {
   is_bug: { type: "noul", instructions: "Is this a bug?" },
 };
@@ -325,6 +342,31 @@ test("retries are bounded by one wall-clock budget, not per attempt", async () =
     DecisionCallError,
   );
   assert.equal(calls.length, 1, "a zero budget permits exactly one attempt");
+});
+
+test("the retry budget is a ceiling — the call ends with it, not one timeout later", async () => {
+  // The budget is the wall-clock allowance for the WHOLE retry loop.
+  // The loop used to decide on the elapsed measured BEFORE the
+  // attempt and fell back to the full timeout when the remaining
+  // budget hit zero, so a request that consumed the budget could
+  // still buy one more attempt with the full timeout: the call ran
+  // a whole request past its budget (BOOP-455 — the STE polisher's
+  // budget gate counts this budget per attempt).
+  const { fetch, calls } = hangingFetch();
+  const startedAt = Date.now();
+  await assert.rejects(
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { retryBudgetMs: 10, timeoutMs: 500 }),
+    ),
+    DecisionCallError,
+  );
+  const elapsed = Date.now() - startedAt;
+  assert.ok(
+    elapsed < 200,
+    `the call must end with its 10ms budget, took ${elapsed}ms (a request ran past it)`,
+  );
+  assert.ok(calls.length >= 1, "the first attempt always runs");
 });
 
 // --- breaker -------------------------------------------------------------
