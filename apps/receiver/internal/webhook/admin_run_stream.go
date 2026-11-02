@@ -23,11 +23,14 @@ package webhook
 // The stream is bounded: a context deadline at the run's Job
 // deadline (runStreamDeadlineSecs — the review-kind default, or the
 // tenant's active_deadline_seconds override; BOOP-455) closes it
-// with an end event. No unbounded relay. No persistence here —
-// stdout is canonical and BOOP-136 owns the persisted copy; a pod
-// disappearing mid-stream hands off to BOOP-137's artifact path
-// with a final end event carrying the fresh store status
-// (EventSource reconnects while the run is still in flight).
+// with an end event. The cap is re-derived from the tenant's live
+// config, while the Job's own activeDeadlineSeconds was frozen at
+// submit — the two agree unless the tenant changes the setting
+// mid-run. No unbounded relay. No persistence here — stdout is
+// canonical and BOOP-136 owns the persisted copy; a pod disappearing
+// mid-stream hands off to BOOP-137's artifact path with a final end
+// event carrying the fresh store status (EventSource reconnects
+// while the run is still in flight).
 
 import (
 	"bufio"
@@ -112,7 +115,10 @@ func (h *Handler) AdminRunLogStream(w http.ResponseWriter, r *http.Request) {
 		// No explicit cap: the fallback deadline is the Job's own
 		// activeDeadlineSeconds (runStreamDeadlineSecs), so the
 		// relay cannot end before the summary posts (BOOP-455).
-		streamCap = h.runStreamDeadlineSecs(r.Context(), run)
+		// The helper answers in seconds, like its sibling
+		// resolveJobDeadlineSecs — the conversion to a Duration
+		// happens here, once, where the deadline is set.
+		streamCap = time.Duration(h.runStreamDeadlineSecs(r.Context(), run)) * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), streamCap)
 	defer cancel()

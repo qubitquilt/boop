@@ -864,18 +864,26 @@ func effectiveJobDeadlineSecs(v templateVars) int64 {
 }
 
 // runStreamDeadlineSecs is the admin run-log stream's spelling of
-// resolveJobDeadlineSecs (BOOP-455). The stream's context deadline
-// must cover the Job it watches: the tenant's override moves the
-// cap with the Job in both directions — a stretched Job keeps its
-// stream, a shortened one stops being overwatched after the Job is
-// gone — and a re-review's 45-min Job keeps its stream until the
-// summary posts. A failed tenant lookup degrades to the
-// review-kind default: the stream is a diagnostic, so a store
-// hiccup shortens the relay rather than failing the request. The
-// failure Warns so a truncated stream is attributable in a
-// retrospective — a store error and a tenant with no override
-// otherwise look identical.
-func (h *Handler) runStreamDeadlineSecs(ctx context.Context, run store.Run) time.Duration {
+// resolveJobDeadlineSecs (BOOP-455): the same decision, in the same
+// unit — SECONDS, like its sibling. The caller converts to a
+// time.Duration once, where the stream's context deadline is set.
+//
+// The stream's context deadline must cover the Job it watches: the
+// tenant's override moves the cap with the Job in both directions —
+// a stretched Job keeps its stream, a shortened one stops being
+// overwatched after the Job is gone — and a re-review's 45-min Job
+// keeps its stream until the summary posts. The cap is re-derived
+// from the tenant's LIVE config, while the Job's own
+// activeDeadlineSeconds was frozen from that config when the Job was
+// submitted, so the two agree unless the tenant changes the setting
+// mid-run.
+//
+// A failed tenant lookup degrades to the review-kind default: the
+// stream is a diagnostic, so a store hiccup shortens the relay
+// rather than failing the request. The failure Warns so a truncated
+// stream is attributable in a retrospective — a store error and a
+// tenant with no override otherwise look identical.
+func (h *Handler) runStreamDeadlineSecs(ctx context.Context, run store.Run) int64 {
 	tenantDeadline := int64(0)
 	if run.TenantID != "" {
 		cfg, err := h.store.GetTenantConfig(ctx, run.TenantID)
@@ -885,7 +893,7 @@ func (h *Handler) runStreamDeadlineSecs(ctx context.Context, run store.Run) time
 			_, _, tenantDeadline = tenantRunnerResources(string(cfg.RunnerResources))
 		}
 	}
-	return time.Duration(resolveJobDeadlineSecs(tenantDeadline, int64(run.ReviewNumber))) * time.Second
+	return resolveJobDeadlineSecs(tenantDeadline, int64(run.ReviewNumber))
 }
 
 // tenantRunnerResources parses the tenant's runner_resources

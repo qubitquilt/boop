@@ -276,9 +276,27 @@ test("the ste polisher runs with budget remaining (BOOP-455)", async () => {
 // The fixtures above bracket the gates only from both ends — spent
 // → skip, 10 min → run — so a gate pointed at the wrong constant
 // (the reserve, the other gate's worst case, the spent boundary)
-// would still pass. These fixtures sit just inside and just outside
-// each gate's own worst case, so the gate is pinned to its constant
-// rather than to the shared endpoints.
+// would still pass. These fixtures bracket each gate against its OWN
+// threshold: the skip arm sits just under it, the run arm clears it.
+//
+// The two arms are deliberately asymmetric. The fixture's clock read
+// and the gate's own read are two different instants, so the gate
+// sees a remaining budget slightly SMALLER than the fixture's
+// number. A run arm that clears the threshold by one second
+// therefore false-fails whenever the two reads are more than a
+// second apart, and a stalled CI runner is enough to do that. The
+// run arm clears the threshold by 30 s instead — more than two
+// adjacent statements can stall for — while the skip arm sits just
+// under the threshold, where no slack is needed: a clock that only
+// moves forward makes the remaining budget smaller, so the skip arm
+// gets stricter, never looser.
+//
+// The pair pins the threshold to a 30 s window above it. A gate
+// whose own constant is at or below the skip arm's remaining runs
+// when it must skip, and a gate whose constant is above the run
+// arm's remaining skips when it must run — so every wrong constant
+// in the codebase (the other gate's worst case, the bare
+// per-iteration timeout, the spent boundary) falls outside it.
 
 test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", async () => {
   const deps = {
@@ -291,7 +309,9 @@ test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", a
     called = true;
     return { traps: [], suppressed: 0, ran: true };
   };
-  // 121s remaining clears the 120s worst case — the pass runs.
+  // 150s remaining clears the 120s worst case — the pass runs. The
+  // 30s of slack absorbs the gap between the fixture's clock read and
+  // the gate's own (see the section header).
   await adversaryTrapsSubStage(
     { ...fakeCtx } as Ctx,
     deps,
@@ -299,10 +319,10 @@ test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", a
     {
       findings: [],
       rejectedFindings: [],
-      runBudget: { startedAt: Date.now(), budgetMs: 121_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 150_000 },
     } as never,
   );
-  assert.equal(called, true, "121s remaining clears the 120s worst case — the pass must run");
+  assert.equal(called, true, "150s remaining clears the 120s worst case — the pass must run");
   // 119s remaining is under the worst case — the pass skips.
   called = false;
   await adversaryTrapsSubStage(
@@ -318,13 +338,13 @@ test("the trap gate's threshold is the pass's own 120s worst case (BOOP-455)", a
   assert.equal(called, false, "119s remaining is under the 120s worst case — the pass must skip");
 });
 
-test("the polisher gate's threshold is steMaxIterations × the 60s per-iteration worst case (BOOP-455)", async () => {
-  // One iteration makes the loop's worst case itself one minute,
-  // so a remaining budget near one minute brackets the gate's
-  // constant directly: just over 60s runs, just under skips. This
-  // pins the multiplication — a gate that compared against
-  // STE_POLISHER_TIMEOUT_MS alone, TRAPS_TIMEOUT_MS, or the spent
-  // boundary would fail here.
+test("the polisher gate's threshold is the 60s per-iteration worst case at one iteration (BOOP-455)", async () => {
+  // One iteration makes the loop's worst case itself one minute, so
+  // a remaining budget near one minute brackets the gate's constant
+  // directly: just over 60s runs, just under skips. At one iteration
+  // the product equals the bare constant, so this fixture pins the
+  // per-iteration timeout — the fixture below is the one that pins
+  // the multiplication.
   const ctx = { ...fakeCtx, steMaxIterations: 1 } as Ctx;
   const calls: string[] = [];
   const deps = {
@@ -337,7 +357,9 @@ test("the polisher gate's threshold is steMaxIterations × the 60s per-iteration
     called = true;
     return { review, iterations: 0, finalDrift: 0, telemetry: [] };
   };
-  // 61s remaining clears the 1 × 60s worst case — the loop runs.
+  // 90s remaining clears the 1 × 60s worst case — the loop runs. The
+  // 30s of slack absorbs the gap between the fixture's clock read and
+  // the gate's own (see the section header).
   await steLintPolisherSubStage(
     ctx,
     deps,
@@ -345,10 +367,10 @@ test("the polisher gate's threshold is steMaxIterations × the 60s per-iteration
     {
       review: fakeReview(),
       steDriftCount: 3,
-      runBudget: { startedAt: Date.now(), budgetMs: 61_000 },
+      runBudget: { startedAt: Date.now(), budgetMs: 90_000 },
     } as never,
   );
-  assert.equal(called, true, "61s remaining clears the 1 × 60s worst case — the loop must run");
+  assert.equal(called, true, "90s remaining clears the 1 × 60s worst case — the loop must run");
   // 59s remaining is under the worst case — the loop skips.
   calls.length = 0;
   called = false;
@@ -363,6 +385,60 @@ test("the polisher gate's threshold is steMaxIterations × the 60s per-iteration
     } as never,
   );
   assert.equal(called, false, "59s remaining is under the 1 × 60s worst case — the loop must skip");
+  assert.ok(
+    calls.includes("ste-lint-polisher: skipped: review time budget low"),
+    `expected the skip log line, got ${JSON.stringify(calls)}`,
+  );
+});
+
+test("the polisher gate's threshold scales with steMaxIterations (BOOP-455)", async () => {
+  // At the default five iterations the loop's worst case is five
+  // minutes, not one. A gate that compared against
+  // STE_POLISHER_TIMEOUT_MS alone would let a five-iteration loop
+  // start with two minutes left and burn the reserve narrate + the
+  // summary POST need — and it would still pass the one-iteration
+  // fixture above, where the product equals the bare constant. This
+  // bracket is the one that catches it: the skip arm's 299s
+  // remaining clears a 60s gate and a 120s gate alike, so both would
+  // run the loop and fail here.
+  const ctx = { ...fakeCtx, steMaxIterations: 5 } as Ctx;
+  const calls: string[] = [];
+  const deps = {
+    log: (stage: string, msg: string) => calls.push(`${stage}: ${msg}`),
+    errlog: () => {},
+    env: {},
+  } as unknown as Deps;
+  let called = false;
+  const runSteLint = async (review: never) => {
+    called = true;
+    return { review, iterations: 0, finalDrift: 0, telemetry: [] };
+  };
+  // 330s remaining clears the 5 × 60s worst case — the loop runs.
+  await steLintPolisherSubStage(
+    ctx,
+    deps,
+    { runSteLint },
+    {
+      review: fakeReview(),
+      steDriftCount: 3,
+      runBudget: { startedAt: Date.now(), budgetMs: 330_000 },
+    } as never,
+  );
+  assert.equal(called, true, "330s remaining clears the 5 × 60s worst case — the loop must run");
+  // 299s remaining is under the worst case — the loop skips.
+  calls.length = 0;
+  called = false;
+  await steLintPolisherSubStage(
+    ctx,
+    deps,
+    { runSteLint },
+    {
+      review: fakeReview(),
+      steDriftCount: 3,
+      runBudget: { startedAt: Date.now(), budgetMs: 299_000 },
+    } as never,
+  );
+  assert.equal(called, false, "299s remaining is under the 5 × 60s worst case — the loop must skip");
   assert.ok(
     calls.includes("ste-lint-polisher: skipped: review time budget low"),
     `expected the skip log line, got ${JSON.stringify(calls)}`,

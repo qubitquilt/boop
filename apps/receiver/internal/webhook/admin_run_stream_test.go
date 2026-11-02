@@ -207,24 +207,74 @@ func TestAdminRunLogStream_FallbackFollowsTenantDeadlineOverride(t *testing.T) {
 	}
 }
 
-// TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades pins
-// the Warn branch in runStreamDeadlineSecs with a buffer logger
-// (BOOP-455 review). That branch is the only behavior the receiver
-// side of the delta adds, so a reverted Warn would pass the suite
-// silently. A tenant with no saved settings row reaches it too —
-// GetTenantConfig reports the unknown-config sentinel for that
-// steady state — and the Warn is what keeps a degraded stream
-// attributable in a retrospective instead of indistinguishable
-// from a tenant with no override. The table pins the Warn and the
-// degrade together.
-func TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades(t *testing.T) {
+// streamWarn is one decoded WARN line from the handler's buffer
+// logger. Decoding the JSON beats substring matching: the level, the
+// message, the tenant, and the error each get their own field, so a
+// no-Warn arm asserts "no WARN line" instead of a strings.Contains
+// against an empty needle.
+type streamWarn struct {
+	Level  string `json:"level"`
+	Msg    string `json:"msg"`
+	Tenant string `json:"tenant"`
+	Err    string `json:"err"`
+}
+
+// decodeStreamWarns returns the WARN records in a JSON log buffer.
+func decodeStreamWarns(t *testing.T, logs string) []streamWarn {
+	t.Helper()
+	var warns []streamWarn
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec streamWarn
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("decode log line %q: %v", line, err)
+		}
+		if rec.Level == "WARN" {
+			warns = append(warns, rec)
+		}
+	}
+	return warns
+}
+
+// TestRunStreamDeadlineSecs_UnknownConfigWarnsAndDegrades pins the
+// Warn branch in runStreamDeadlineSecs with a buffer logger
+// (BOOP-455 review). It drives the HELPER, not the SSE handler — the
+// handler-level fallback is covered by
+// TestAdminRunLogStream_FallbackFollowsTenantDeadlineOverride — so
+// the test is named for the helper it exercises.
+//
+// That branch is the only behavior the receiver side of the delta
+// adds, so a reverted Warn would pass the suite silently. A tenant
+// with no saved settings row reaches it too — GetTenantConfig
+// reports the unknown-config sentinel for that steady state — and
+// the Warn is what keeps a degraded stream attributable in a
+// retrospective instead of indistinguishable from a tenant with no
+// override. The table pins the Warn and the degrade together, and
+// the unknown-config arms pin the SENTINEL the Warn carries: a store
+// that reported a bare missing-row error instead would change the
+// err attribute and fail the table.
+func TestRunStreamDeadlineSecs_UnknownConfigWarnsAndDegrades(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		tenantID     string
 		reviewNumber int
 		seed         func(t *testing.T, st *store.Store)
-		wantDeadline time.Duration
-		wantWarn     string // substring the Warn must carry; "" = no Warn
+		// wantDeadlineSecs is the cap in seconds, like the
+		// helper's own unit.
+		wantDeadlineSecs int64
+		// wantWarn says whether a WARN line is expected. It is
+		// its own field: the empty string used to mean "no
+		// Warn" as well as "any message", and the no-Warn arms
+		// then had to assert the level instead of the message.
+		wantWarn bool
+		// wantErr is the error the Warn's err attribute must
+		// carry, wantErrNot the one it must NOT carry. Both
+		// compare against the error's own text, so a renamed
+		// sentinel does not break the table.
+		wantErr    error
+		wantErrNot error
 	}{
 		{
 			name:         "unknown-config (no saved settings row) warns and degrades to the 30-min default",
@@ -237,8 +287,9 @@ func TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades(t *testing.T) {
 					t.Fatalf("seed tenant: %v", err)
 				}
 			},
-			wantDeadline: 1800 * time.Second,
-			wantWarn:     "admin run stream tenant deadline lookup",
+			wantDeadlineSecs: 1800,
+			wantWarn:         true,
+			wantErr:          store.ErrUnknownTenantConfig,
 		},
 		{
 			name:         "a re-review degrades to the 45-min default",
@@ -249,8 +300,9 @@ func TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades(t *testing.T) {
 					t.Fatalf("seed tenant: %v", err)
 				}
 			},
-			wantDeadline: 2700 * time.Second,
-			wantWarn:     "admin run stream tenant deadline lookup",
+			wantDeadlineSecs: 2700,
+			wantWarn:         true,
+			wantErr:          store.ErrUnknownTenantConfig,
 		},
 		{
 			name:         "a generic store failure warns and degrades too",
@@ -265,8 +317,9 @@ func TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades(t *testing.T) {
 					t.Fatalf("close store: %v", err)
 				}
 			},
-			wantDeadline: 1800 * time.Second,
-			wantWarn:     "admin run stream tenant deadline lookup",
+			wantDeadlineSecs: 1800,
+			wantWarn:         true,
+			wantErrNot:       store.ErrUnknownTenantConfig,
 		},
 		{
 			name:         "a tenant override does not warn",
@@ -284,16 +337,16 @@ func TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades(t *testing.T) {
 					t.Fatalf("seed tenant config: %v", err)
 				}
 			},
-			wantDeadline: 120 * time.Second,
-			wantWarn:     "",
+			wantDeadlineSecs: 120,
+			wantWarn:         false,
 		},
 		{
-			name:         "a run with no tenant skips the lookup entirely",
-			tenantID:     "",
-			reviewNumber: 1,
-			seed:         func(t *testing.T, st *store.Store) {},
-			wantDeadline: 1800 * time.Second,
-			wantWarn:     "",
+			name:             "a run with no tenant skips the lookup entirely",
+			tenantID:         "",
+			reviewNumber:     1,
+			seed:             func(t *testing.T, st *store.Store) {},
+			wantDeadlineSecs: 1800,
+			wantWarn:         false,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -309,33 +362,37 @@ func TestAdminRunLogStream_FallbackUnknownConfigWarnsAndDegrades(t *testing.T) {
 			got := h.runStreamDeadlineSecs(context.Background(), store.Run{
 				ID: "boop-acme-live-aaaaaaa", TenantID: tc.tenantID, ReviewNumber: tc.reviewNumber,
 			})
-			if got != tc.wantDeadline {
-				t.Errorf("deadline = %v, want the degraded %v", got, tc.wantDeadline)
+			if got != tc.wantDeadlineSecs {
+				t.Errorf("deadline = %ds, want the degraded %ds", got, tc.wantDeadlineSecs)
 			}
-			logs := logBuf.String()
-			// strings.Contains(haystack, "") is always true, so the
-			// no-warn cases must be asserted against the level, not
-			// the message.
-			if tc.wantWarn != "" {
-				if !strings.Contains(logs, tc.wantWarn) {
-					t.Errorf("Warn %q missing, logs = %s", tc.wantWarn, logs)
+			warns := decodeStreamWarns(t, logBuf.String())
+			if !tc.wantWarn {
+				if len(warns) != 0 {
+					t.Errorf("no Warn expected, got %d: %+v", len(warns), warns)
 				}
-			} else if strings.Contains(logs, `"level":"WARN"`) {
-				t.Errorf("no Warn expected, logs = %s", logs)
+				return
 			}
-			if tc.tenantID != "" && tc.wantWarn != "" {
-				if !strings.Contains(logs, `"tenant":"`+tc.tenantID+`"`) {
-					t.Errorf("Warn must carry the tenant id, logs = %s", logs)
-				}
-				if !strings.Contains(logs, `"err":`) {
-					t.Errorf("Warn must carry the lookup error, logs = %s", logs)
-				}
+			if len(warns) != 1 {
+				t.Fatalf("want exactly one Warn, got %d: %+v", len(warns), warns)
+			}
+			w := warns[0]
+			if w.Msg != "admin run stream tenant deadline lookup" {
+				t.Errorf("Warn message = %q, want the tenant deadline lookup warning", w.Msg)
+			}
+			if tc.tenantID != "" && w.Tenant != tc.tenantID {
+				t.Errorf("Warn tenant = %q, want %q", w.Tenant, tc.tenantID)
+			}
+			if w.Err == "" {
+				t.Errorf("Warn must carry the lookup error, got %+v", w)
+			}
+			if tc.wantErr != nil && !strings.Contains(w.Err, tc.wantErr.Error()) {
+				t.Errorf("Warn err = %q, want it to carry %q", w.Err, tc.wantErr.Error())
+			}
+			if tc.wantErrNot != nil && strings.Contains(w.Err, tc.wantErrNot.Error()) {
+				t.Errorf("Warn err = %q, must not carry %q", w.Err, tc.wantErrNot.Error())
 			}
 		})
 	}
-	// The unknown-config case's log line pins the sentinel itself:
-	// a store that reports a bare missing row for the steady state
-	// would change the Warn text and the check above must catch it.
 }
 
 // TestAdminRunLogStream_SurvivesWriteTimeout pins the
