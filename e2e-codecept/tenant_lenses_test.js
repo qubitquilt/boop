@@ -62,23 +62,18 @@ Scenario("a failed load hides the editor", async ({ I }) => {
   I.see("Editing is disabled");
 
   // The failed state owns the whole screen now: the form lives under
-  // `loadState === "ready"`, so a failed load removes the write controls
-  // instead of disabling them. Assert absence — a disabled box could be
-  // re-enabled by a future render, an absent one cannot overwrite the
-  // stored lenses.
-  await I.usePlaywrightTo("the write controls are absent", async ({ page }) => {
-    const writeControls = [
-      ["the Add button", page.getByRole("button", { name: "Add", exact: true })],
-      ["the new-lens name", page.getByRole("textbox", { name: "lens name" })],
-      [
-        "the new-lens temperature",
-        page.locator('input[aria-label="temperature for the new lens"]'),
-      ],
-    ];
-    for (const [label, locator] of writeControls) {
-      if ((await locator.count()) !== 0) {
-        throw new Error(`${label} is on the page after a failed load`);
-      }
+  // `loadState === "ready"`, so a failed load removes the editor instead
+  // of disabling it. Assert the whole editor is gone, not a handful of
+  // named controls — a newly added prompt, model, or skill toggle would
+  // slip past a fixed list. The editor is composed of Surfaces, and its
+  // write controls are form fields; the alert that replaces it has
+  // neither.
+  await I.usePlaywrightTo("the whole editor is absent", async ({ page }) => {
+    if ((await page.locator('[data-testid="boop-surface"]').count()) !== 0) {
+      throw new Error("an editor surface is on the page after a failed load");
+    }
+    if ((await page.locator("input, select, textarea").count()) !== 0) {
+      throw new Error("a form field is on the page after a failed load");
     }
   });
 });

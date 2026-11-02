@@ -9,6 +9,22 @@ import { TENANT_CONFIG } from "../fixtures/tenant.mjs";
 
 const CONFIG_FIELD = /^\/api\/(?:admin\/)?tenants\/acme\/config\/([a-z_]+)$/;
 
+/**
+ * The header-triggered removal failure, carrying the status the spec
+ * wants. 500 pins the generic failure branch; 409 pins the last-admin
+ * refusal, which the page keeps as its own explanation. Anything that
+ * is not a 4xx/5xx is ignored rather than failing the write, so a typo
+ * in a spec cannot silently turn a sentinel into a false pass.
+ */
+function injectedDeleteStatus(req) {
+  const raw = req.headers["x-boop-fail-delete"];
+  if (raw === undefined) return null;
+  const status = Number(raw);
+  return Number.isInteger(status) && status >= 400 && status <= 599
+    ? status
+    : null;
+}
+
 export const tenantHandlers = [
   {
     // BOOP-341: a load-failure switch for the tenant config. The lens
@@ -202,8 +218,11 @@ export const tenantHandlers = [
       // error belongs inside the still-open dialog, and the spec that
       // pins that needs the DELETE to fail on demand without leaking
       // state into the next scenario.
-      if (req.headers["x-boop-fail-delete"] === "1") {
-        sendJSON(res, 500, { error: "mock receiver: injected removal failure" });
+      const failure = injectedDeleteStatus(req);
+      if (failure !== null) {
+        sendJSON(res, failure, {
+          error: `mock receiver: injected removal failure ${failure}`,
+        });
         return;
       }
       res.writeHead(204, { "access-control-allow-origin": "*" });
@@ -233,8 +252,11 @@ export const tenantHandlers = [
       req.method === "DELETE" &&
       /^\/api\/tenants\/acme\/members\/\d+$/.test(pathname),
     handle: ({ req, res }) => {
-      if (req.headers["x-boop-fail-delete"] === "1") {
-        sendJSON(res, 500, { error: "mock receiver: injected removal failure" });
+      const failure = injectedDeleteStatus(req);
+      if (failure !== null) {
+        sendJSON(res, failure, {
+          error: `mock receiver: injected removal failure ${failure}`,
+        });
         return;
       }
       res.writeHead(204, { "access-control-allow-origin": "*" });

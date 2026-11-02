@@ -119,7 +119,7 @@ Scenario("a failed removal reports the error inside the open dialog", async ({ I
 
   I.mockRoute("**/api/tenants/acme/repos/**", (route) =>
     route.continue({
-      headers: { ...route.request().headers(), "x-boop-fail-delete": "1" },
+      headers: { ...route.request().headers(), "x-boop-fail-delete": "500" },
     }),
   );
   I.click({ role: "button", name: "Remove", exact: true });
@@ -191,7 +191,7 @@ Scenario("a failed member removal reports the error inside the open dialog", asy
 
   I.mockRoute("**/api/tenants/acme/members/**", (route) =>
     route.continue({
-      headers: { ...route.request().headers(), "x-boop-fail-delete": "1" },
+      headers: { ...route.request().headers(), "x-boop-fail-delete": "500" },
     }),
   );
   I.click("table tbody tr:nth-child(2) button");
@@ -205,6 +205,66 @@ Scenario("a failed member removal reports the error inside the open dialog", asy
       .getByRole("dialog")
       .getByText("We could not remove this member. Try again.")
       .waitFor({ timeout: 10000 });
+  });
+});
+
+Scenario("a last-admin refusal keeps its explanation inside the dialog", async ({ I }) => {
+  await openTenant(I, { path: "/settings/members" });
+  await seeTextLoose(I, "2 on this workspace");
+
+  // The receiver's last-admin guard answers 409, and the page has a
+  // dedicated explanation for it. A 500 spec never reaches that branch,
+  // so pin it separately.
+  I.mockRoute("**/api/tenants/acme/members/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "x-boop-fail-delete": "409" },
+    }),
+  );
+  I.click("table tbody tr:nth-child(2) button");
+  await seeTextLoose(I, "Remove @pug-friend?");
+  I.click({ role: "button", name: "Remove member", exact: true });
+
+  await I.usePlaywrightTo("the dialog explains the refusal", async ({ page }) => {
+    await page
+      .getByRole("dialog")
+      .getByText(
+        "This member cannot be removed because the workspace needs at least one admin.",
+      )
+      .waitFor({ timeout: 10000 });
+  });
+});
+
+Scenario("the dialog cannot be dismissed while a removal is in flight", async ({ I }) => {
+  await openTenant(I, { path: "/settings/members" });
+  await seeTextLoose(I, "2 on this workspace");
+
+  // Hold the DELETE so the busy window is observable. Dismissing here
+  // used to close the only surface that can report a later failure.
+  I.mockRoute("**/api/tenants/acme/members/**", async (route) => {
+    if (route.request().method() === "DELETE") {
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+    await route.continue();
+  });
+
+  I.click("table tbody tr:nth-child(2) button");
+  await seeTextLoose(I, "Remove @pug-friend?");
+  I.click({ role: "button", name: "Remove member", exact: true });
+
+  await I.usePlaywrightTo("escape does not close the busy dialog", async ({ page }) => {
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByRole("button", { name: "Removing…" })
+      .waitFor({ timeout: 5000 });
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    if (!(await cancel.isDisabled())) {
+      throw new Error("Cancel is enabled while the removal is in flight");
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    if (!(await dialog.isVisible())) {
+      throw new Error("Escape closed the dialog while the removal was in flight");
+    }
   });
 });
 

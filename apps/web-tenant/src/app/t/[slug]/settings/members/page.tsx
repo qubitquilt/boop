@@ -73,6 +73,11 @@ export default function MembersSettingsPage(props: {
 
   const admins = members.filter((m) => m.role === "admin");
   const isLastAdminGuard = admins.length <= 1;
+  // True only while the removal behind the open dialog is in flight.
+  // Dismissal is blocked for that window alone, so an unrelated invite
+  // cannot trap the dialog.
+  const removing =
+    selectedMember !== null && busy === selectedMember.user_id;
 
   async function invite() {
     const name = login.trim();
@@ -311,7 +316,13 @@ export default function MembersSettingsPage(props: {
       </Surface>
       <Dialog
         open={selectedMember !== null}
-        onOpenChange={(open) => !open && setSelectedMember(null)}
+        onOpenChange={(open) => {
+          // A dismissal while the removal is in flight would close the
+          // only surface that reports a failure, and the admin would
+          // never learn the removal did not happen.
+          if (!open && removing) return;
+          if (!open) setSelectedMember(null);
+        }}
       >
         <DialogContent aria-label="Remove workspace member">
           <DialogHeader>
@@ -329,7 +340,11 @@ export default function MembersSettingsPage(props: {
             </Alert>
           ) : null}
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setSelectedMember(null)}>
+            <Button
+              variant="secondary"
+              disabled={removing}
+              onClick={() => setSelectedMember(null)}
+            >
               Cancel
             </Button>
             <Button

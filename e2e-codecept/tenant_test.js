@@ -54,6 +54,11 @@ Scenario("the workspace switcher lists memberships and switches to a safe home r
   });
   await seeUrl(I, /^\/t\/other-workspace\/home$/);
   await seeElementVisible(I, "[data-boop-shell]");
+  // The URL and the shell both survive a soft navigation that never
+  // swaps the layout, so name the target workspace. The switcher's
+  // current-workspace label comes from the target's own summary, which
+  // the Acme shell does not render.
+  await seeTextLoose(I, "Other Workspace");
 });
 
 Scenario("the sidebar carries the primary nav and the workspace section", async ({ I }) => {

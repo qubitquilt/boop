@@ -266,22 +266,34 @@ test("the settings and settings-adjacent writes acknowledge their contracts", as
   assert.equal(memberDelete.status, 204);
 });
 
-test("the removal failure switch fails both destructive writes", async () => {
+test("the removal failure switch carries the status it is given", async () => {
   const paths = [
     "/api/tenants/acme/repos/qubitquilt/boop",
     "/api/tenants/acme/members/5151",
   ];
   for (const path of paths) {
-    const failed = await fetch(`${base}${path}`, {
-      method: "DELETE",
-      headers: { "x-boop-fail-delete": "1" },
-    });
-    assert.equal(failed.status, 500, `${path} ignored the failure switch`);
+    // 500 is the generic failure branch; 409 is the last-admin refusal,
+    // which the members page answers with its own explanation.
+    for (const status of [500, 409]) {
+      const failed = await fetch(`${base}${path}`, {
+        method: "DELETE",
+        headers: { "x-boop-fail-delete": String(status) },
+      });
+      assert.equal(failed.status, status, `${path} ignored the ${status} switch`);
+    }
 
     // The same path still acknowledges without the header, so the switch
     // cannot mask a broken handler.
     const ok = await fetch(`${base}${path}`, { method: "DELETE" });
     assert.equal(ok.status, 204, `${path} stopped acknowledging`);
+
+    // A value that is not a 4xx/5xx must not fail the write, so a typo in
+    // a spec cannot pass as an injected failure.
+    const ignored = await fetch(`${base}${path}`, {
+      method: "DELETE",
+      headers: { "x-boop-fail-delete": "banana" },
+    });
+    assert.equal(ignored.status, 204, `${path} failed on an invalid switch value`);
   }
 });
 

@@ -80,6 +80,13 @@ export default function ReposSettingsPage(props: {
     void reload();
   }, [reload]);
 
+  // True only while the removal behind the open dialog is in flight.
+  // Dismissal is blocked for that window alone, so an unrelated add or
+  // resync cannot trap the dialog.
+  const removing =
+    selectedRepo !== null &&
+    busy === `${selectedRepo.owner}/${selectedRepo.name}`;
+
   async function addRepo() {
     if (loadState !== "ready" || busy !== null) return;
     if (!owner.trim() || !name.trim()) {
@@ -324,7 +331,13 @@ export default function ReposSettingsPage(props: {
       </Surface>
       <Dialog
         open={selectedRepo !== null}
-        onOpenChange={(open) => !open && setSelectedRepo(null)}
+        onOpenChange={(open) => {
+          // A dismissal while the removal is in flight would close the
+          // only surface that reports a failure, and the user would
+          // never learn the removal did not happen.
+          if (!open && removing) return;
+          if (!open) setSelectedRepo(null);
+        }}
       >
         <DialogContent aria-label="Remove repository">
           <DialogHeader>
@@ -346,7 +359,11 @@ export default function ReposSettingsPage(props: {
             </Alert>
           ) : null}
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setSelectedRepo(null)}>
+            <Button
+              variant="secondary"
+              disabled={removing}
+              onClick={() => setSelectedRepo(null)}
+            >
               Cancel
             </Button>
             <Button
