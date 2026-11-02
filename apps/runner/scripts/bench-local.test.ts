@@ -221,79 +221,29 @@ test("adapterKillDeadlineMs sits above the adapter's wall-clock budget", () => {
   assert.equal(adapterKillDeadlineMs({ BOOP_BENCH_WALL_CLOCK_MS: "nope" }), 26 * 60 * 1000);
 });
 
-test("spawnAdapter kills a child that outlives its deadline", async () => {
+test("spawnAdapter kills a wedged child past its deadline", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-deadline-"));
-  try {
-    const hangScript = path.join(dir, "hang.js");
-    await fs.writeFile(hangScript, "setInterval(() => {}, 1000);\n");
-    await assert.rejects(spawnAdapter(process.env, hangScript, 100), /deadline/);
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("a parent exit reaps an in-flight adapter child", async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-reap-"));
   let pid = 0;
   try {
-    const childScript = path.join(dir, "child.cjs");
-    const pidFile = path.join(dir, "child.pid");
-    const heartbeatFile = path.join(dir, "child.heartbeat");
+    const wedgedScript = path.join(dir, "wedged.cjs");
+    const pidFile = path.join(dir, "wedged.pid");
     await fs.writeFile(
-      childScript,
+      wedgedScript,
       `const fs = require("node:fs");
-let beat = 0;
-const writeBeat = () => fs.writeFileSync(process.env.CHILD_HEARTBEAT_FILE, String(beat++));
-writeBeat();
 fs.writeFileSync(process.env.CHILD_PID_FILE, String(process.pid));
-setInterval(writeBeat, 25);
+const until = Date.now() + 60_000;
+while (Date.now() < until) {}
 `,
     );
-
-    const benchLocal = new URL("./bench-local.ts", import.meta.url).href;
-    const parentScript = path.join(dir, "parent.mjs");
-    await fs.writeFile(
-      parentScript,
-      `import fs from "node:fs";
-import { spawnAdapter } from ${JSON.stringify(benchLocal)};
-spawnAdapter({ ...process.env }, process.env.CHILD_SCRIPT, 60_000).catch(() => {});
-for (let i = 0; i < 200 && !fs.existsSync(process.env.CHILD_PID_FILE); i += 1) {
-  await new Promise((resolve) => setTimeout(resolve, 10));
-}
-process.exit(0);
-`,
+    await assert.rejects(
+      spawnAdapter({ ...process.env, CHILD_PID_FILE: pidFile }, wedgedScript, 100),
+      /deadline/,
     );
-
-    const parent = spawn(
-      process.execPath,
-      ["--experimental-strip-types", "--no-warnings", parentScript],
-      {
-        env: {
-          ...process.env,
-          CHILD_SCRIPT: childScript,
-          CHILD_PID_FILE: pidFile,
-          CHILD_HEARTBEAT_FILE: heartbeatFile,
-        },
-        stdio: ["ignore", "ignore", "ignore"],
-      },
-    );
-    const parentCode = await new Promise<number | null>((resolve, reject) => {
-      parent.once("error", reject);
-      parent.once("close", (code) => resolve(code));
-    });
-    assert.equal(parentCode, 0);
 
     pid = Number(await fs.readFile(pidFile, "utf8"));
     assert.ok(Number.isInteger(pid) && pid > 0, "the child must report its pid");
-    // A killed child can sit as a zombie until PID 1 reaps it; a
-    // heartbeat that stops advancing proves it is no longer running.
-    const beatAtExit = await fs.readFile(heartbeatFile, "utf8");
-    await sleep(250);
-    assert.equal(
-      await fs.readFile(heartbeatFile, "utf8"),
-      beatAtExit,
-      "the adapter child must not keep running after its parent exits",
-    );
+    for (let i = 0; i < 100 && isRunning(pid); i += 1) await sleep(20);
+    assert.equal(isRunning(pid), false, "the blocked child must be killed");
   } finally {
     if (pid > 0 && isRunning(pid)) {
       try {
@@ -305,6 +255,113 @@ process.exit(0);
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a valid budget above Node's timer cap does not fire immediately", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-long-deadline-"));
+  try {
+    const quickScript = path.join(dir, "quick.cjs");
+    await fs.writeFile(
+      quickScript,
+      "setTimeout(() => process.exit(0), 300);\n",
+    );
+    const started = Date.now();
+    await spawnAdapter(
+      { ...process.env, BOOP_BENCH_WALL_CLOCK_MS: "3000000000" },
+      quickScript,
+    );
+    assert.ok(Date.now() - started >= 200, "the child was killed before its own exit");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+const REAP_MODES = [
+  { label: "exit", code: 0, mode: "exit", signal: "" },
+  { label: "SIGINT", code: 130, mode: "signal", signal: "SIGINT" },
+  { label: "SIGTERM", code: 143, mode: "signal", signal: "SIGTERM" },
+] as const;
+
+for (const reapMode of REAP_MODES) {
+  test(`a parent ${reapMode.label} reaps an in-flight adapter child`, async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-reap-"));
+    let pid = 0;
+    try {
+      const childScript = path.join(dir, "child.cjs");
+      const pidFile = path.join(dir, "child.pid");
+      const heartbeatFile = path.join(dir, "child.heartbeat");
+      await fs.writeFile(
+        childScript,
+        `const fs = require("node:fs");
+let beat = 0;
+const writeBeat = () => fs.writeFileSync(process.env.CHILD_HEARTBEAT_FILE, String(beat++));
+writeBeat();
+fs.writeFileSync(process.env.CHILD_PID_FILE, String(process.pid));
+setInterval(writeBeat, 25);
+`,
+      );
+
+      const benchLocal = new URL("./bench-local.ts", import.meta.url).href;
+      const parentScript = path.join(dir, "parent.mjs");
+      await fs.writeFile(
+        parentScript,
+        `import fs from "node:fs";
+import { spawnAdapter } from ${JSON.stringify(benchLocal)};
+spawnAdapter({ ...process.env }, process.env.CHILD_SCRIPT, 60_000).catch(() => {});
+for (let i = 0; i < 200 && !fs.existsSync(process.env.CHILD_PID_FILE); i += 1) {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+if (process.env.REAP_MODE === "signal") {
+  process.kill(process.pid, process.env.REAP_SIGNAL);
+} else {
+  process.exit(0);
+}
+`,
+      );
+
+      const parent = spawn(
+        process.execPath,
+        ["--experimental-strip-types", "--no-warnings", parentScript],
+        {
+          env: {
+            ...process.env,
+            CHILD_SCRIPT: childScript,
+            CHILD_PID_FILE: pidFile,
+            CHILD_HEARTBEAT_FILE: heartbeatFile,
+            REAP_MODE: reapMode.mode,
+            REAP_SIGNAL: reapMode.signal,
+          },
+          stdio: ["ignore", "ignore", "ignore"],
+        },
+      );
+      const parentCode = await new Promise<number | null>((resolve, reject) => {
+        parent.once("error", reject);
+        parent.once("close", (code) => resolve(code));
+      });
+      assert.equal(parentCode, reapMode.code);
+
+      pid = Number(await fs.readFile(pidFile, "utf8"));
+      assert.ok(Number.isInteger(pid) && pid > 0, "the child must report its pid");
+      // A killed child can sit as a zombie until PID 1 reaps it; a
+      // heartbeat that stops advancing proves it is no longer running.
+      const beatAtExit = await fs.readFile(heartbeatFile, "utf8");
+      await sleep(250);
+      assert.equal(
+        await fs.readFile(heartbeatFile, "utf8"),
+        beatAtExit,
+        "the adapter child must not keep running after its parent exits",
+      );
+    } finally {
+      if (pid > 0 && isRunning(pid)) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test("runBenchEntries serializes each store's git phase and lets another store proceed", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bench-pool-"));

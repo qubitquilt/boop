@@ -323,6 +323,10 @@ const ADAPTER_SCRIPT = path.resolve(
 // child's own deadline fire, log, and exit before the parent's kill.
 const DEFAULT_ADAPTER_WALL_CLOCK_MS = 25 * 60 * 1000;
 const ADAPTER_KILL_MARGIN_MS = 60 * 1000;
+// Node fires a setTimeout above this delay at ~1 ms instead of waiting.
+// Long deadlines are re-armed in capped slices so a valid multi-day
+// budget never collapses into an immediate kill.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 /**
  * adapterKillDeadlineMs is the parent-side backstop for one adapter
@@ -403,15 +407,22 @@ export async function spawnAdapter(
       settle();
     };
 
-    timer = setTimeout(() => {
-      console.error(`[bench] adapter exceeded its ${killAfterMs}ms deadline; killing it`);
-      // SIGKILL, not SIGTERM: a wedged event loop may never handle a
-      // term signal, and the parent has already waited past the budget.
-      child.kill("SIGKILL");
-      finish(() =>
-        reject(new Error(`bench-adapter exceeded its ${killAfterMs}ms deadline; killed`)),
-      );
-    }, killAfterMs);
+    const deadlineAt = Date.now() + killAfterMs;
+    const armDeadline = (): void => {
+      const remaining = deadlineAt - Date.now();
+      if (remaining <= 0) {
+        console.error(`[bench] adapter exceeded its ${killAfterMs}ms deadline; killing it`);
+        // SIGKILL, not SIGTERM: a wedged event loop may never handle a
+        // term signal, and the parent has already waited past the budget.
+        child.kill("SIGKILL");
+        finish(() =>
+          reject(new Error(`bench-adapter exceeded its ${killAfterMs}ms deadline; killed`)),
+        );
+        return;
+      }
+      timer = setTimeout(armDeadline, Math.min(remaining, MAX_TIMER_DELAY_MS));
+    };
+    armDeadline();
 
     child.on("error", (err) => finish(() => reject(err)));
     child.on("close", (code, signal) => {
