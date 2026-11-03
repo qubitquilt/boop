@@ -141,13 +141,17 @@ written or rendered — the committed JSONs cannot be silently regenerated
 from a changed or partial input, and analyzing a different run means
 passing that run's own fingerprint file.
 
-Every failure path has a fixture:
-`python3 analysis/test_evidence_guard.py` (stdlib unittest, no
-dependencies) covers each guard check with a small fixture, and its
-end-to-end cases run both `classify.py` and `make_tables.py` as processes
-against a synthetic run — one shaped like the real one, with the five
-zero-recall PR keys as zero-data PRs — to assert they exit non-zero before
-anything is written or rendered, with empty stdout.
+Every failure path has a fixture. The shared run builders live in
+`analysis/fixtures.py` (not a test module): a synthetic run shaped like the
+real one — one data-rich non-zero-recall PR, one zero-recall PR carrying a
+class-c row, and the remaining zero-recall PR keys as zero-data PRs.
+`python3 analysis/test_evidence_guard.py` covers each guard check with a
+small fixture and runs `classify.py` as a process to assert it exits
+non-zero before anything is written; `python3 analysis/test_make_tables.py`
+runs `make_tables.py` as a process with one rejection case per gate
+(aggregates, micro recall, changed-files identity, coverage totals, class
+reconciliation, missing derived evidence) plus the class-c row with and
+without its human call — each rejecting with empty stdout.
 
 **Cross-checks** — every total below is quoted from the recorded aggregates
 and matched by the join, not re-derived:

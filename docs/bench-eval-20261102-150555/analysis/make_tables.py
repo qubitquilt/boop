@@ -31,7 +31,6 @@ import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import derived_evidence
@@ -284,37 +283,66 @@ def missed_category_all25(records: dict, golden_tp_count: int) -> str:
     )
 
 
-class RenderableEvidence(NamedTuple):
+_EVIDENCE_TOKEN = object()
+
+
+class RenderableEvidence:
     """Evidence that has passed the full integrity gate.
 
-    Direct construction is unsupported: the only supported way to obtain a
-    RenderableEvidence is load_validated_evidence(), which runs the full
-    gate before returning. As a NamedTuple its constructor is technically
-    callable, but a hand-built value carries no validation guarantee, and
-    render_tables relies on one.
-
-    The typed accessors keep fingerprint string keys out of the renderer.
+    The constructor requires a module-private token, so a hand-built bundle
+    cannot reach render_tables: only load_validated_evidence() can create
+    one. The public accessors are the supported surface; the underscore
+    attributes are not.
     """
 
-    classification_records: dict
-    coverage_rows: list[dict]
-    changed_files_snapshot: evidence_guard.ChangedFiles
-    fingerprint: dict
+    __slots__ = (
+        "_classification_records",
+        "_coverage_rows",
+        "_changed_files_snapshot",
+        "_fingerprint",
+    )
+
+    def __init__(
+        self, token, *, classification_records: dict, coverage_rows: list[dict],
+        changed_files_snapshot: evidence_guard.ChangedFiles, fingerprint: dict,
+    ):
+        if token is not _EVIDENCE_TOKEN:
+            raise RuntimeError(
+                "RenderableEvidence is constructed only by "
+                "load_validated_evidence(); a hand-built bundle carries no "
+                "validation guarantee"
+            )
+        self._classification_records = classification_records
+        self._coverage_rows = coverage_rows
+        self._changed_files_snapshot = changed_files_snapshot
+        self._fingerprint = fingerprint
+
+    @property
+    def classification_records(self) -> dict:
+        return self._classification_records
+
+    @property
+    def coverage_rows(self) -> list[dict]:
+        return self._coverage_rows
+
+    @property
+    def changed_files_snapshot(self) -> evidence_guard.ChangedFiles:
+        return self._changed_files_snapshot
 
     @property
     def pr_count(self) -> int:
-        return self.fingerprint["aggregates"]["pr_count"]
+        return self._fingerprint["aggregates"]["pr_count"]
 
     @property
     def golden_tp_count(self) -> int:
-        return self.fingerprint["aggregates"]["golden_tp_count"]
+        return self._fingerprint["aggregates"]["golden_tp_count"]
 
     @property
     def micro_recall(self) -> float:
         # The recorded recall: check_micro_recall established that
         # results.json's value equals this fingerprint value before the
         # bundle was constructed.
-        return self.fingerprint["micro_grounded_recall"]
+        return self._fingerprint["micro_grounded_recall"]
 
 
 def load_validated_evidence(
@@ -381,6 +409,7 @@ def load_validated_evidence(
         raise SystemExit(1)
 
     return RenderableEvidence(
+        _EVIDENCE_TOKEN,
         classification_records=classification_records,
         coverage_rows=coverage_rows,
         changed_files_snapshot=changed_files_snapshot,
