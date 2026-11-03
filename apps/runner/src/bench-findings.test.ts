@@ -247,12 +247,15 @@ test("an inline the resolver corrected still dedupes its finding — the id matc
   // The narrator inlined B1 with a snippet the resolver pinned to line
   // 57; the canonical finding still carries the expert's line 42
   // (attachFindingSnippets copies the snippet, never the line). The id
-  // — not the drifted key — is what keeps the row counted once.
+  // — not the drifted key — is what keeps the row counted once. The
+  // inline carries the hyphenated spelling (`B-1`), so the tag only
+  // matches through parseNarratorTag's normalization: remove it and
+  // this fixture fails.
   const result = serializeBenchFindings({
     identity,
     agent: AGENT,
     inlineComments: [
-      inline({ path: "src/pool.ts", line: 57, body: "The narrator's prose.", narratorId: "B1" }),
+      inline({ path: "src/pool.ts", line: 57, body: "The narrator's prose.", narratorId: "B-1" }),
     ],
     keptFindings: [kept({ id: "B1", path: "src/pool.ts", line: 42, body: "The expert's body." })],
     mergePool: true,
@@ -263,6 +266,32 @@ test("an inline the resolver corrected still dedupes its finding — the id matc
   );
   assert.equal(result.pool.dedupedAgainstInline, 1);
   assert.equal(result.pool.mergedFromPool, 0);
+});
+
+test("a mis-tagged inline in another file does not suppress the pool finding it names", () => {
+  // The narrator's tag is its own claim: this inline says B1 but
+  // anchors in src/other.ts, while finding B1 anchors in src/pool.ts.
+  // The anchors disagree, so the id is not coverage — the pool row is
+  // retained. An over-serialized row costs the judge a duplicate; a
+  // suppressed row costs the finding.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [
+      inline({ path: "src/other.ts", line: 57, body: "The narrator's prose.", narratorId: "B1" }),
+    ],
+    keptFindings: [kept({ id: "B1", path: "src/pool.ts", line: 42, body: "The expert's body." })],
+    mergePool: true,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+    [
+      ["src/other.ts", 57, "The narrator's prose."],
+      ["src/pool.ts", 42, "The expert's body."],
+    ],
+  );
+  assert.equal(result.pool.dedupedAgainstInline, 0);
+  assert.equal(result.pool.mergedFromPool, 1);
 });
 
 test("two kept findings at the same anchor serialize as two rows — the pool does not dedupe itself", () => {
