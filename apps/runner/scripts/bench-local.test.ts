@@ -20,6 +20,7 @@ import {
   buildBenchEnvForEntry,
   CORPUS_FILES,
   dedupeEntries,
+  formatRunStamp,
   mirrorRemote,
   parseBenchArgs,
   runBenchEntries,
@@ -89,6 +90,13 @@ test("parseBenchArgs rejects an unknown set, an unknown flag, and a bad --pr", (
   assert.throws(() => parseBenchArgs(["node", "x", "--wat"]), /unknown flag/);
   assert.throws(() => parseBenchArgs(["node", "x", "--pr", "nope"]), /--pr expects a corpus index/);
   assert.throws(() => parseBenchArgs(["node", "x", "--pr", "-1"]), /--pr expects a corpus index/);
+});
+
+// --- formatRunStamp -------------------------------------------------------------
+
+test("formatRunStamp uses UTC and keeps the sortable timestamp shape", () => {
+  const date = new Date("2026-11-02T15:05:55-08:00");
+  assert.equal(formatRunStamp(date), "20261102-230555");
 });
 
 // --- selectEntries ------------------------------------------------------------
