@@ -30,7 +30,10 @@ file remains sortable.
 ## Benchmark evaluation
 
 The ReviewBench evaluation is a separate evidence bundle, not a BoopPr review
-retro: [2026-11-02 run and analysis](../bench-eval-20261102-150555/RETRO.md).
+retro. Each offline evaluation uses a sibling `bench-eval-<run-stamp>/` directory
+beside this `retros/` directory, with its own `RETRO.md` and run artifacts. The
+[2026-11-02 run and analysis](../bench-eval-20261102-150555/RETRO.md) is the first
+entry.
 
 ## When to write a retro
 

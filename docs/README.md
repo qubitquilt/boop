@@ -73,7 +73,9 @@ cross-component, end-to-end view.
 
 Retrospectives for past BoopPr runs live in [`retros/`](./retros/README.md).
 A retro captures what BoopPr saw, what got fixed, what slipped through,
-and any contract or process change implied.
+and any contract or process change implied. Offline benchmark evaluations are
+separate evidence bundles: each lives in `bench-eval-<run-stamp>/` beside
+`retros/`; see the [2026-11-02 ReviewBench evaluation](./bench-eval-20261102-150555/RETRO.md).
 
 ## Key concepts
 

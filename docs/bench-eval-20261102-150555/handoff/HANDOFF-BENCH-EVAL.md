@@ -21,13 +21,19 @@
 
 ## 2. Headline results (do not re-derive; here for reference)
 
-| Metric (25 PRs; grounded macro P averages 22) | Grounded                                                              | Augmented     |
-| --------------------------------------------- | --------------------------------------------------------------------- | ------------- |
-| Macro P / R                                   | 86.2% / 15.2%                                                         | 86.5% / 21.2% |
-| Micro P / R                                   | 90.2% / 14.5%                                                         | 88.0% / 19.1% |
-| By severity (macro)                           | high P=100% R=19.8% · med P=94.4% R=20.7% · low P=61.1% R=6.1%        |               |
-| Zero-recall categories                        | maintainability (44 gTP), documentation (21), performance (12)        |               |
-| Best categories                               | correctness GR=30.7%; api-architecture GR=14.6%; reliability GR=12.9% |               |
+| Metric (25 PRs; grounded macro P over 22) | Grounded (golden-matched)                                             | Augmented     |
+| ----------------------------------------- | --------------------------------------------------------------------- | ------------- |
+| Macro P / R                               | 86.2% / 15.2%                                                         | 86.5% / 21.2% |
+| Micro P / R                               | 90.2% / 14.5%                                                         | 88.0% / 19.1% |
+| By severity (macro)                       | high P=100% R=19.8% · med P=94.4% R=20.7% · low P=61.1% R=6.1%        |               |
+| Zero-recall categories                    | maintainability (44 gTP), documentation (21), performance (12)        |               |
+| Best categories                           | correctness GR=30.7%; api-architecture GR=14.6%; reliability GR=12.9% |               |
+
+"Grounded" means matched to the published golden set, not independently
+verified against outside evidence. Grounded precision is matched TP / matched
+findings (unmatched candidates are excluded); grounded recall is covered golden
+TPs / all golden TPs. Augmented metrics also credit unmatched candidates that
+the judge classifies as valid.
 
 Grounded macro precision averages 22 PRs: the three PRs whose candidates were
 all novel have null grounded precision and are skipped. Macro augmented
