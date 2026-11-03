@@ -20,7 +20,7 @@ import {
   buildBenchEnvForEntry,
   CORPUS_FILES,
   dedupeEntries,
-  formatRunStamp,
+  formatUtcRunStamp,
   mirrorRemote,
   parseBenchArgs,
   runBenchEntries,
@@ -92,11 +92,19 @@ test("parseBenchArgs rejects an unknown set, an unknown flag, and a bad --pr", (
   assert.throws(() => parseBenchArgs(["node", "x", "--pr", "-1"]), /--pr expects a corpus index/);
 });
 
-// --- formatRunStamp -------------------------------------------------------------
+// --- formatUtcRunStamp ----------------------------------------------------------
 
-test("formatRunStamp uses UTC and keeps the sortable timestamp shape", () => {
+test("formatUtcRunStamp uses UTC fields when local getters disagree", () => {
   const date = new Date("2026-11-02T15:05:55-08:00");
-  assert.equal(formatRunStamp(date), "20261102-230555");
+  // Simulate a host timezone with local fields different from UTC. This
+  // makes the regression detectable even when the test host itself is UTC.
+  date.getFullYear = () => 2025;
+  date.getMonth = () => 0;
+  date.getDate = () => 1;
+  date.getHours = () => 15;
+  date.getMinutes = () => 5;
+  date.getSeconds = () => 55;
+  assert.equal(formatUtcRunStamp(date), "20261102-230555");
 });
 
 // --- selectEntries ------------------------------------------------------------

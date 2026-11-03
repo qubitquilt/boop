@@ -76,8 +76,8 @@ export const CORPUS_FILES = {
   full: "corpus/manifest.json",
 } as const;
 
-/** Format a run timestamp in UTC so findings directories sort across timezones. */
-export function formatRunStamp(date: Date): string {
+/** Convert an instant to a sortable UTC `YYYYMMDD-HHMMSS` run stamp. */
+export function formatUtcRunStamp(date: Date): string {
   const pad = (n: number): string => String(n).padStart(2, "0");
   const datePart = `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}`;
   const timePart = [date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()].map(pad).join("");
@@ -675,7 +675,7 @@ async function main() {
   }
 
   const now = new Date();
-  const runStamp = formatRunStamp(now);
+  const runStamp = formatUtcRunStamp(now);
   const paths = benchLoopPaths(process.env, args.out, runStamp);
   const corpusHead = await ensureCorpus(paths.corpusDir);
   const corpusFile = path.join(paths.corpusDir, CORPUS_FILES[args.set]);
