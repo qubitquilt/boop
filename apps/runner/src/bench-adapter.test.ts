@@ -18,6 +18,7 @@ import {
   buildBenchRunnerEnv,
   canonicalRepoUrl,
   makeBenchOctokit,
+  parseBenchEmission,
   parseBenchInputs,
   parseBenchWallClockMs,
   readBenchPrJson,
@@ -158,6 +159,28 @@ test("parseBenchWallClockMs: default, override, and a loud refusal for garbage",
   assert.throws(() => parseBenchWallClockMs({ BOOP_BENCH_WALL_CLOCK_MS: "soon" }), BenchContractError);
 });
 
+// --- the emission profile (BOOP-465) ---------------------------------------------
+
+test("parseBenchEmission defaults to full when unset and passes every explicit value through", () => {
+  // The adapter's only callers are bench runs, so unset means full.
+  assert.equal(parseBenchEmission({}), "full");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "" }), "full");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "   " }), "full");
+  // A comparison run reproduces the old shape explicitly.
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "github" }), "github");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "full" }), "full");
+  // Anything else passes through: only the exact "full" activates the
+  // profile downstream, so a typo degrades to today's behavior —
+  // never a contract error the PR cannot recover from.
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "Full" }), "Full");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: " full" }), " full");
+});
+
+test("parseBenchInputs resolves the emission profile with the full default", () => {
+  assert.equal(parseBenchInputs(baseEnv()).emission, "full");
+  assert.equal(parseBenchInputs(baseEnv({ BOOP_BENCH_EMISSION: "github" })).emission, "github");
+});
+
 // --- buildBenchRunnerEnv --------------------------------------------------------
 
 test("the runner env carries the contract's PR identity and local-review switches", () => {
@@ -172,6 +195,7 @@ test("the runner env carries the contract's PR identity and local-review switche
     configSrc: "/home/runner/.config/runner",
     keyPath: "/tmp/key",
     model: "vendor/model",
+    emission: "full",
     baseEnv: {},
   });
   assert.equal(env.PR_OWNER, "owner");
@@ -185,6 +209,9 @@ test("the runner env carries the contract's PR identity and local-review switche
   assert.equal(env.BOOP_CONFIG_SRC, "/home/runner/.config/runner");
   assert.equal(env.BOOP_LOCAL_REVIEW, "1");
   assert.equal(env.BOOP_OPENROUTER_API_KEY_PATH, "/tmp/key");
+  // BOOP-465: the resolved emission profile rides explicitly, so the
+  // pipeline's loadConfig sees it even when the caller's env was unset.
+  assert.equal(env.BOOP_BENCH_EMISSION, "full");
   assert.equal(env.BOOP_REVIEW_NUMBER, "1");
   assert.equal(env.BOOP_JOB_NAME, "bench-owner-repo-1938");
   assert.equal(env.OPENROUTER_MODEL, "vendor/model");
@@ -202,6 +229,7 @@ test("App credentials are stripped: the local-mode branch must fire even on a po
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "github",
     baseEnv: {
       GITHUB_APP_ID: "4420607",
       GITHUB_APP_INSTALLATION_ID: "149974124",
@@ -226,6 +254,7 @@ test("the soft wall-clock bound tightens the per-call knobs only where the calle
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "full",
     wallClockMs: 1_200_000,
   } as const;
   const tightened = buildBenchRunnerEnv({ ...common, baseEnv: {} });
@@ -258,6 +287,7 @@ test("B1: every accepted credential source is removed from the pipeline env afte
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "full",
     baseEnv: baseEnvWithKeys,
   });
   // The pipeline env carries the key only through its file path.
@@ -276,6 +306,7 @@ test("B1: every accepted credential source is removed from the pipeline env afte
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "full",
     baseEnv: caller,
   });
   assert.equal(caller.OPENROUTER_API_KEY, "ambient-key");
@@ -493,6 +524,134 @@ test("runBenchAdapter writes a validated findings file from the narrator's inlin
     assert.equal(capture.env.OPENROUTER_MODEL, "vendor/model");
     assert.equal(typeof capture.overrides?.makeOctokit, "function");
     assert.equal(typeof capture.overrides?.cloneRepo, "function");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// --- the emission profile end to end (BOOP-465) -------------------------------
+
+import type { Finding } from "./types.ts";
+
+const PROFILE_INLINES = [
+  { path: "src/pool.ts", line: 42, body: "Narrator prose for B1." },
+  { path: "src/other.ts", line: 7, body: "Narrator prose for F2." },
+];
+
+// The kept pool as the pipeline's final state carries it: one finding
+// the narrator already inlined (same path:line), one anchored finding
+// the narrator folded, one with no line, one verified non-issue.
+const PROFILE_POOL: Finding[] = [
+  { id: "B1", expert: "x", severity: "follow-up", title: "t", body: "Expert body for B1.", path: "src/pool.ts", line: 42 },
+  { id: "F2", expert: "x", severity: "follow-up", title: "t", body: "Expert body for F2.", path: "src/lock.ts", line: 9 },
+  { id: "F3", expert: "x", severity: "optional", title: "t", body: "No anchor here.", path: "src/wide.ts" },
+  { id: "NI", expert: "x", severity: "info", title: "t", body: "Verified fine.", path: "src/ok.ts", line: 3, kind: "non-issue" },
+];
+
+function stateWithPool(): Partial<State> {
+  return {
+    review: { summary: "summary", inlineComments: PROFILE_INLINES, confidence: "medium" },
+    findings: PROFILE_POOL,
+    rejectedFindings: [
+      { id: "R1", expert: "x", severity: "info", title: "t", body: "short", rejected_reason: "orphan" },
+      { id: "R2", expert: "x", severity: "info", title: "t", body: "tiny", rejected_reason: "underweight" },
+    ],
+  };
+}
+
+test("the full emission profile (the unset default) merges the kept pool and reports the funnel", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (line: unknown): void => {
+    logs.push(String(line));
+  };
+  try {
+    const env = envFor(dir); // BOOP_BENCH_EMISSION unset -> the full default
+    let ticks = 0;
+    const { runImpl, capture } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, { runImpl, now: () => (ticks += 10) });
+
+    // The merged pool: inline rows first (B1 deduped — the narrator's
+    // prose wins), then the folded finding the narrator never inlined.
+    assert.deepEqual(
+      result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+      [
+        ["src/pool.ts", 42, "Narrator prose for B1."],
+        ["src/other.ts", 7, "Narrator prose for F2."],
+        ["src/lock.ts", 9, "Expert body for F2."],
+      ],
+    );
+    assert.deepEqual(validateBenchFindingsFile(result.file), []);
+    assert.deepEqual(JSON.parse(await readFile(env.RB_OUT ?? "", "utf8")), result.file);
+
+    // The funnel: raw 6 (4 kept + 2 recorded rejections) -> kept 4 ->
+    // anchored 2 -> inlined 2 -> serialized 3.
+    assert.equal(result.rawFindings, 6);
+    assert.equal(result.keptFindings, 4);
+    assert.equal(result.keptWithAnchor, 2);
+    assert.equal(result.serializedFindings, 3);
+    assert.equal(capture.env.BOOP_BENCH_EMISSION, "full");
+    assert.ok(
+      logs.some((l) => l.includes("funnel raw 6 -> kept 4 -> anchored 2 -> inlined 2 -> serialized 3")),
+      `the per-PR funnel line is missing from: ${JSON.stringify(logs)}`,
+    );
+    assert.ok(logs.some((l) => l.includes("1 kept finding(s) without a resolvable anchor (counted, never serialized)")));
+  } finally {
+    console.log = originalLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the github emission profile keeps the file inline-only while the funnel stays measured", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (line: unknown): void => {
+    logs.push(String(line));
+  };
+  try {
+    const env = envFor(dir);
+    env.BOOP_BENCH_EMISSION = "github";
+    let ticks = 0;
+    const { runImpl, capture } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, { runImpl, now: () => (ticks += 10) });
+
+    // Byte-identity with the pre-BOOP-465 shape: the file is exactly
+    // what the inline-only serializer writes.
+    const expected = serializeBenchFindings({
+      identity: { repo: "https://github.com/owner/repo", prNumber: 1938, base: BASE, head: HEAD },
+      agent: "my-reviewer",
+      inlineComments: PROFILE_INLINES,
+      timeInMs: 10,
+    }).file;
+    assert.deepEqual(result.file, expected);
+    assert.deepEqual(JSON.parse(await readFile(env.RB_OUT ?? "", "utf8")), result.file);
+
+    // The pool was still measured — the comparison run's funnel shows
+    // what the inline-only shape dropped.
+    assert.equal(result.keptFindings, 4);
+    assert.equal(result.keptWithAnchor, 2);
+    assert.equal(result.serializedFindings, 2);
+    assert.equal(capture.env.BOOP_BENCH_EMISSION, "github");
+    assert.ok(logs.some((l) => l.includes("pool not merged (profile github)")));
+  } finally {
+    console.log = originalLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an explicit BOOP_BENCH_EMISSION=full behaves exactly like the unset default", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = envFor(dir);
+    env.BOOP_BENCH_EMISSION = "full";
+    const { runImpl, capture } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
+    assert.equal(result.file.findings.length, 3);
+    assert.equal(result.serializedFindings, 3);
+    assert.equal(result.keptWithAnchor, 2);
+    assert.equal(capture.env.BOOP_BENCH_EMISSION, "full");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

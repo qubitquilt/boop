@@ -279,6 +279,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   cwd: string;
   localReview: boolean;
   rtkDisabled: boolean;
+  // BOOP-465: the bench emission profile (BOOP_BENCH_EMISSION). Only
+  // the exact value "full" activates the bench profile — the
+  // every-finding narrator instruction and the merged-finding-pool
+  // serializer. Unset or any other value, including "github" (the
+  // comparison run's explicit old-shape value), is today's behavior.
+  // Product review Jobs never carry this env; the bench adapter
+  // resolves and sets it for its own child runs.
+  benchEmission: string | null;
   dashboardUrl: string | null;
   dashboardToken: string | null;
   // Public tenant run-view URL (BOOP_RUN_URL); null = no link.
@@ -499,6 +507,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // reproduce a regression or to debug a poisoned rtk install
     // without rebuilding the image.
     rtkDisabled: env.BOOP_RTK_DISABLED === "1",
+    // BOOP-465: the bench emission profile. Only the exact "full"
+    // activates the bench profile (see the return-type comment);
+    // the bench adapter resolves the default and sets the variable
+    // for its own child runs, so a product Job never sees it.
+    benchEmission: env.BOOP_BENCH_EMISSION || null,
     // Dashboard data layer. Both must be set for the runner to
     // POST lifecycle + telemetry; if either is missing the
     // dashboard helpers are no-ops and the runner still posts the

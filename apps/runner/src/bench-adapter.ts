@@ -7,8 +7,16 @@
 // the narrator already produces, so this adapter changes no pipeline
 // behavior: it maps the contract's inputs onto the runner's env
 // contract, runs the same review pipeline end to end, and serializes
-// the narrator's inline comments into the findings file instead of
-// posting them to GitHub.
+// the review's findings into the findings file instead of posting
+// them to GitHub.
+//
+// The emission profile (BOOP-465, BOOP_BENCH_EMISSION): `full` — the
+// default, since this adapter's only callers are bench runs — tells
+// the narrator to emit every actionable finding (no 3-8 cap) and
+// serializes the post-kill-filter kept pool merged with the inlines.
+// `github` reproduces the pre-BOOP-465 shape (inline-only, the cap)
+// for a comparison run. Product review runs never execute this
+// adapter.
 //
 // Inputs (the contract's container surface):
 //   RB_NWO         "owner/repo"
@@ -118,6 +126,8 @@ export type BenchInputs = {
   prJsonPath: string | null;
   model: string | null;
   wallClockMs: number;
+  /** The resolved bench emission profile (BOOP_BENCH_EMISSION; "full" when unset). */
+  emission: string;
 };
 
 function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
@@ -129,9 +139,27 @@ function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
 }
 
 /**
+ * parseBenchEmission reads the bench emission profile (BOOP-465).
+ * The adapter's only callers are bench runs — bench-local's child
+ * processes and the container entrypoint — so an unset (or empty)
+ * env defaults to `full`: both get the emission profile without new
+ * wiring. A comparison run sets BOOP_BENCH_EMISSION=github explicitly
+ * to reproduce the pre-BOOP-465 shape; any other value passes through
+ * and only the exact `full` activates the profile downstream. Product
+ * review runs never execute the adapter, so they never see the
+ * variable.
+ */
+export function parseBenchEmission(env: NodeJS.ProcessEnv): string {
+  const raw = env.BOOP_BENCH_EMISSION;
+  if (typeof raw !== "string" || raw.trim() === "") return "full";
+  return raw;
+}
+
+/**
  * parseBenchInputs reads the contract's env. Required: RB_HEAD,
  * RB_BASE, RB_PR_NUMBER, RB_OUT, RB_NWO. Optional: RB_AGENT,
- * RB_REPO, RB_PR_JSON, RB_CONFIG_MODEL, BOOP_BENCH_WALL_CLOCK_MS.
+ * RB_REPO, RB_PR_JSON, RB_CONFIG_MODEL, BOOP_BENCH_WALL_CLOCK_MS,
+ * BOOP_BENCH_EMISSION (the emission profile; "full" when unset).
  */
 export function parseBenchInputs(env: NodeJS.ProcessEnv): BenchInputs {
   const head = requireEnv(env, "RB_HEAD");
@@ -169,6 +197,7 @@ export function parseBenchInputs(env: NodeJS.ProcessEnv): BenchInputs {
     prJsonPath: env.RB_PR_JSON || null,
     model: env.RB_CONFIG_MODEL || env.OPENROUTER_MODEL || null,
     wallClockMs: parseBenchWallClockMs(env),
+    emission: parseBenchEmission(env),
   };
 }
 
@@ -200,6 +229,13 @@ export type BenchRunnerEnvInput = {
   configSrc: string;
   keyPath: string;
   model: string | null;
+  /**
+   * The resolved bench emission profile (parseBenchEmission's output).
+   * Set explicitly on the runner env so the pipeline's loadConfig sees
+   * the resolved value — the default ("full") too, never just a
+   * passthrough of what the caller's shell happened to carry.
+   */
+  emission: string;
   /** The caller's env, copied through so BOOP_* / proxy vars ride along. */
   baseEnv: NodeJS.ProcessEnv;
   /** Soft wall-clock bound: per-call ceilings = floor(budget / 4). */
@@ -233,6 +269,10 @@ export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessE
   env.BOOP_CONFIG_SRC = input.configSrc;
   env.BOOP_LOCAL_REVIEW = "1";
   env.BOOP_OPENROUTER_API_KEY_PATH = input.keyPath;
+  // BOOP-465: the resolved emission profile, set explicitly — the
+  // pipeline's prompt gate reads it from loadConfig, so an unset
+  // caller env must resolve to the profile default here, not vanish.
+  env.BOOP_BENCH_EMISSION = input.emission;
   env.BOOP_JOB_NAME = `bench-${input.nwo.replace(/\//g, "-")}-${input.prNumber}`;
   env.BOOP_REVIEW_NUMBER = "1";
   if (input.model) env.OPENROUTER_MODEL = input.model;
@@ -335,6 +375,19 @@ export type BenchAdapterResult = {
   skippedInlines: number;
   /** Inlines the anchor resolver folded into the summary (never a guessed line). */
   unanchoredInlines: number;
+  // BOOP-465: the per-PR finding funnel (raw -> kept -> anchored ->
+  // serialized), the lightweight stand-in for the BOOP-403 run
+  // envelope. rawFindings is what the pipeline accounted for — the
+  // kept pool plus every recorded rejection (kill filter, adversary
+  // and re-gate deaths all land in state.rejectedFindings; the kill
+  // filter's own input count is not recoverable from final state).
+  // The pool-side counts are measured under every profile, so a
+  // comparison run shows what the inline-only shape dropped.
+  // serializedFindings mirrors file.findings.length.
+  rawFindings: number;
+  keptFindings: number;
+  keptWithAnchor: number;
+  serializedFindings: number;
   wallMs: number;
 };
 
@@ -537,6 +590,7 @@ export async function runBenchAdapter(
     configSrc: inputs.configSrc,
     keyPath,
     model: inputs.model,
+    emission: inputs.emission,
     baseEnv: env,
     wallClockMs: inputs.wallClockMs,
   });
@@ -581,12 +635,24 @@ export async function runBenchAdapter(
   const inlineComments: InlineComment[] = state.review.inlineComments ?? [];
   const unanchoredInlines = state.unanchoredInlines?.length ?? state.unanchoredInlineCount ?? 0;
 
-  const { file, skipped } = serializeBenchFindings({
+  // BOOP-465: the post-kill-filter kept pool (posted=true) and the
+  // emission profile. `full` — the default, since the adapter's only
+  // callers are bench runs — merges the pool into the file; the
+  // github comparison profile passes the pool for the funnel only and
+  // the file stays inline-only, today's shape.
+  const keptFindings = state.findings ?? [];
+  const rejectedCount = state.rejectedFindings?.length ?? 0;
+  const mergePool = inputs.emission === "full";
+
+  const { file, skipped, pool } = serializeBenchFindings({
     identity,
     agent: inputs.agent,
     inlineComments,
+    keptFindings,
+    mergePool,
     timeInMs: wallMs,
   });
+  const rawFindings = pool.kept + rejectedCount;
   const violations = validateBenchFindingsFile(file);
   if (violations.length > 0) {
     throw new BenchContractError(
@@ -597,18 +663,39 @@ export async function runBenchAdapter(
   await fs.mkdir(path.dirname(inputs.outPath), { recursive: true });
   await fs.writeFile(inputs.outPath, `${JSON.stringify(file, null, 2)}\n`);
 
+  // One funnel line per pull request (BOOP-465): raw -> kept ->
+  // anchored -> inlined -> serialized. The pool-side counts are
+  // measured under every profile, so the github comparison run shows
+  // exactly what the inline-only shape drops.
+  const inlineRows = file.findings.length - pool.mergedFromPool;
   console.log(
     `[bench] ${inputs.nwo}#${inputs.prNumber}: ${file.findings.length} finding(s)` +
+      ` (funnel raw ${rawFindings} -> kept ${pool.kept} -> anchored ${pool.keptWithAnchor}` +
+      ` -> inlined ${inlineRows} -> serialized ${file.findings.length})` +
+      `${pool.unanchoredKept > 0 ? `, ${pool.unanchoredKept} kept finding(s) without a resolvable anchor (counted, never serialized)` : ""}` +
       `${skipped > 0 ? `, ${skipped} inline(s) skipped` : ""}` +
       `${unanchoredInlines > 0 ? `, ${unanchoredInlines} unanchored (folded into the summary, no line guessed)` : ""}` +
+      `${!mergePool && pool.kept > 0 ? `, pool not merged (profile ${inputs.emission})` : ""}` +
       `, wall ${(wallMs / 1000).toFixed(1)}s -> ${inputs.outPath}`,
   );
   if (file.findings.length === 0 && (state.findings?.length ?? 0) > 0) {
     console.log(
-      `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary`,
+      mergePool
+        ? `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but none serialized — every kept finding lacked a resolvable anchor or message (no line guessed)`
+        : `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary`,
     );
   }
-  return { findingsPath: inputs.outPath, file, skippedInlines: skipped, unanchoredInlines, wallMs };
+  return {
+    findingsPath: inputs.outPath,
+    file,
+    skippedInlines: skipped,
+    unanchoredInlines,
+    rawFindings,
+    keptFindings: pool.kept,
+    keptWithAnchor: pool.keptWithAnchor,
+    serializedFindings: file.findings.length,
+    wallMs,
+  };
 }
 
 // The findings file name helper is re-exported so scripts import one

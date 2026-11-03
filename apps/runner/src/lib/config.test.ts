@@ -75,6 +75,21 @@ test("loadConfig parses BOOP_TENANT_REPO and BOOP_REPO_MOUNT_PATH", () => {
   assert.equal(ctx.repoMountPath, "/work");
 });
 
+test("loadConfig defaults the bench emission profile to null (BOOP-465)", () => {
+  // Product review Jobs never carry BOOP_BENCH_EMISSION, so the gate
+  // reads null and the prompt keeps today's shape.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.benchEmission, null);
+});
+
+test("loadConfig parses BOOP_BENCH_EMISSION verbatim (BOOP-465)", () => {
+  // Only the exact "full" activates the bench profile downstream;
+  // "github" (the comparison run's old-shape value) and any other
+  // value pass through untouched — the gate is the caller's.
+  assert.equal(loadConfig({ ...validEnv, BOOP_BENCH_EMISSION: "full" }).benchEmission, "full");
+  assert.equal(loadConfig({ ...validEnv, BOOP_BENCH_EMISSION: "github" }).benchEmission, "github");
+});
+
 test("loadConfig falls back to default secret paths", () => {
   const ctx = loadConfig(validEnv);
   assert.equal(ctx.privateKeyPath, "/secrets/github-app-private-key");
