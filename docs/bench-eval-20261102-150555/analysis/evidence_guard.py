@@ -3,13 +3,22 @@
 
 classify.py (classification + writes) and make_tables.py (rendering) both
 reconcile their inputs against a run-fingerprint.json before producing
-output. This module holds the loaders and the RUN-INPUT checks — results.json
-aggregates, the micro grounded recall, candidate statuses, covered entries,
-and changed_files.json — which change when the scoring schema changes. The
-checks over the DERIVED evidence the renderer reads (coverage-map.json,
-miss-classification.json) live in derived_evidence.py, because they change
-when the table layout or the derived-JSON schema changes; the two triggers
-are independent, so the two modules are.
+output. The checks over the DERIVED evidence the renderer reads
+(coverage-map.json, miss-classification.json) live in derived_evidence.py,
+because they change when the table layout or the derived-JSON schema
+changes; this module holds the run inputs.
+
+This module currently bundles three run-input groups that change for
+different reasons, kept together until one of them next changes:
+
+  fingerprint + results schema   load_fingerprint, recorded_aggregates,
+                                 check_aggregates, check_micro_recall
+  changed_files.json identity    ChangedFiles, load_changed_files,
+                                 check_changed_files
+  candidate vocabulary +         VALID_CANDIDATE_STATUSES,
+  covered entries                check_candidate_statuses,
+                                 covered_golden_tp_count,
+                                 check_covered_entries
 
 A fingerprint file describes exactly one run and must carry:
 
@@ -333,14 +342,15 @@ def check_candidate_statuses(
             f"{recorded_total}"
         )
     # Compared directly, like candidate_count above: a per-PR block missing
-    # the key must fail, never skip the check. results.json records the
-    # novel-FP candidate count under the name unmatched_fp_count — the
-    # different name is results.json's, not a different value.
+    # the key must fail, never skip the check.
     if novel_tp_count != recorded_metrics.get("novel_tp_count"):
         failures.append(
             f"{pr_key}: novel_tp candidates ({novel_tp_count}) != recorded "
             f"novel_tp_count ({recorded_metrics.get('novel_tp_count')})"
         )
+    # results.json records the novel-FP candidate count under the name
+    # unmatched_fp_count — the different name is results.json's, not a
+    # different value.
     if novel_fp_count != recorded_metrics.get("unmatched_fp_count"):
         failures.append(
             f"{pr_key}: novel_fp candidates ({novel_fp_count}) != recorded "

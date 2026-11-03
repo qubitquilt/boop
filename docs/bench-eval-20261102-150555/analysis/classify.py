@@ -21,8 +21,12 @@ scoring/results.details.json, findings/*.json), the ReviewBench golden
 directory (--golden-dir), and changed_files.json produced by
 fetch_changed_files.py (in --analysis-dir).
 
-Evidence integrity lives in evidence_guard.py, shared with make_tables.py:
-the run fingerprint (--fingerprint-file, defaulting to the
+Evidence integrity lives in two modules shared with make_tables.py:
+evidence_guard.py holds the loaders and the run-input checks (fingerprint
+schema, results.json aggregates, candidate statuses, covered entries,
+changed_files.json identity); derived_evidence.py holds the derived-evidence
+checks (coverage-map totals and row schema, miss-classification class
+counts). The run fingerprint (--fingerprint-file, defaulting to the
 run-fingerprint.json beside this script) records the run's quoted
 aggregates, the micro grounded recall, and the sha256 of the
 changed_files.json this analysis was derived from. The recorded values are
@@ -230,6 +234,12 @@ def build_coverage_row(
     }
     for class_key, column in derived_evidence.CLASS_TO_COVERAGE_COLUMN.items():
         row[column] = class_counts[class_key]
+    if set(row) != set(derived_evidence.COVERAGE_ROW_COLUMNS):
+        raise SystemExit(
+            "build_coverage_row produced a row whose columns do not match "
+            "derived_evidence.COVERAGE_ROW_COLUMNS — the row schema and its "
+            "declaration have drifted; update them together"
+        )
     return row
 
 

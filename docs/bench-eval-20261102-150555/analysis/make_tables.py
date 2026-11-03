@@ -285,15 +285,22 @@ def missed_category_all25(records: dict, golden_tp_count: int) -> str:
 
 def render_tables(
     classification_records: dict, coverage_rows: list[dict],
-    changed_files: dict, fingerprint: dict,
+    changed_files_snapshot: evidence_guard.ChangedFiles, fingerprint: dict,
 ) -> str:
     """Assemble the markdown tables from validated evidence. Rendering only:
     it never loads or checks a file, so a new table or column cannot change
-    the integrity gate. Every run-level value comes from the fingerprint in
-    one consistent form; check_micro_recall has already established that
-    the recorded recall equals the fingerprint's."""
+    the integrity gate.
+
+    Inputs, in one consistent form: the changed-files snapshot the guard
+    checked (its hash must already have reconciled with the fingerprint),
+    and the fingerprint as the single run-level input — pr_count,
+    golden_tp_count, and the micro recall the totals row quotes all come
+    from it. That recall is the recorded one because check_micro_recall
+    must have run first and established that results.json's recall equals
+    the fingerprint's; calling this without that gate is unsupported."""
     fingerprint_aggregates = fingerprint["aggregates"]
     micro_recall = fingerprint["micro_grounded_recall"]
+    changed_files = changed_files_snapshot.data
     out: list[str] = []
     out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
     for pk in ZERO_RECALL_PRS:
@@ -401,7 +408,7 @@ def main() -> None:
 
     print(
         render_tables(
-            classification_records, coverage_rows, changed_files_snapshot.data,
+            classification_records, coverage_rows, changed_files_snapshot,
             fingerprint,
         )
     )

@@ -419,6 +419,35 @@ class CheckTests(unittest.TestCase):
         )
 
 
+class BuildCoverageRowTests(unittest.TestCase):
+    """Tie the producer (classify.build_coverage_row) to the declared row
+    schema, so a dropped or renamed column fails here instead of only when
+    make_tables runs on real data."""
+
+    def built_row(self) -> dict:
+        sys.path.insert(0, str(HERE))
+        import classify
+
+        return classify.build_coverage_row(
+            PR_KEY,
+            classification_records()[PR_KEY],
+            candidates(),
+            recorded_metrics(),
+        )
+
+    def test_row_keys_match_the_declared_schema(self):
+        self.assertEqual(
+            set(self.built_row()),
+            set(derived_evidence.COVERAGE_ROW_COLUMNS),
+        )
+
+    def test_built_row_round_trips_through_check_coverage_map(self):
+        failures = derived_evidence.check_coverage_map(
+            [self.built_row()], complete_fingerprint()
+        )
+        self.assertEqual(failures, [])
+
+
 class ClassifyEndToEndTests(unittest.TestCase):
     def run_classify(self, base: Path, fingerprint_path: Path, analysis_dir: Path):
         return subprocess.run(
