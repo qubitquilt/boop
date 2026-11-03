@@ -3,21 +3,25 @@
 changed-file set (three-dot diff) per PR.
 
 Read-only inputs:
-- the run's scoring/results.json (to list the 25 PRs)
-- the ReviewBench checkout's corpus/manifest.json (base/head SHAs)
+- the run's scoring/results.json (to list the 25 PRs; --run-dir)
+- the ReviewBench checkout's corpus/manifest.json (--golden-dir)
 
-Writes (in this analysis directory):
+Writes (into --analysis-dir, which defaults to this script's directory):
 - changed_files.json  { pr_key: [changed file paths] }
 
-Scratch clones live at $SCRATCH_DIR (default
-/Users/michaelruelas/code/review-bench/repos-scratch/<owner>_<repo>), cloned
-blobless (commits+trees, no blobs) from the review-bench mirror
+Scratch clones live at --scratch (pass a directory OUTSIDE this repository),
+cloned blobless (commits+trees, no blobs) from the review-bench mirror
 https://github.com/review-bench/<owner>_<repo>.git, falling back to the
 upstream repository when the mirror lacks a required commit. Re-runnable:
 existing clones are reused and only missing commits are fetched.
 
 Usage:
-  python3 fetch_changed_files.py [--run-dir DIR] [--golden-dir DIR] [--out DIR]
+  python3 fetch_changed_files.py --golden-dir <ReviewBench>/corpus \
+      --scratch /path/outside/this/repo [--run-dir DIR] [--analysis-dir DIR]
+
+--run-dir defaults to this script's grandparent (the bench-eval directory,
+which holds scoring/ and findings/ once the artifacts land beside this note)
+and errors with directions when they are not there.
 """
 
 from __future__ import annotations
@@ -28,13 +32,21 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_RUN_DIR = (
-    "/Users/michaelruelas/.local/share/opencode/worktree/"
-    "dbcc922a14b2bc41e2523ede94b81057aa7300e7/gentle-chipmunk/docs/"
-    "bench-eval-20261102-150555"
-)
-DEFAULT_GOLDEN_DIR = "/Users/michaelruelas/code/review-bench/ReviewBench/corpus"
-DEFAULT_SCRATCH = "/Users/michaelruelas/code/review-bench/repos-scratch"
+MIRROR_BASE = "https://github.com/review-bench"
+
+
+def resolve_run_dir(path: str | None) -> Path:
+    """The run-artifacts directory: --run-dir, or the script's grandparent
+    (where the artifacts land beside this note)."""
+    run_dir = Path(path) if path else Path(__file__).resolve().parent.parent
+    if not (run_dir / "scoring" / "results.json").exists():
+        raise SystemExit(
+            f"no scoring/results.json under {run_dir}\n"
+            "  --run-dir must point at the run-artifacts directory (the one "
+            "holding scoring/ and findings/); the default is this script's "
+            "grandparent, correct once the artifacts land beside this note"
+        )
+    return run_dir
 
 
 def run_git(*args: str, cwd: str | None = None) -> str:
@@ -60,7 +72,7 @@ def ensure_clone(nwo: str, scratch: Path) -> str:
     """Return the git-dir path for nwo, cloning from the mirror if needed."""
     git_dir = str(scratch / nwo.replace("/", "_"))
     if not Path(git_dir).exists():
-        mirror = f"https://github.com/review-bench/{nwo.replace('/', '_')}.git"
+        mirror = f"{MIRROR_BASE}/{nwo.replace('/', '_')}.git"
         print(f"  cloning {mirror}")
         subprocess.run(
             [
@@ -79,10 +91,10 @@ def ensure_clone(nwo: str, scratch: Path) -> str:
     return git_dir
 
 
-def fetch_commit(git_dir: str, nwo: str, sha: str, scratch: Path) -> None:
+def fetch_commit(git_dir: str, nwo: str, sha: str) -> None:
     """Fetch a missing commit: mirror first, then upstream."""
     upstream = f"https://github.com/{nwo}.git"
-    for source in (f"https://github.com/review-bench/{nwo.replace('/', '_')}.git", upstream):
+    for source in (f"{MIRROR_BASE}/{nwo.replace('/', '_')}.git", upstream):
         print(f"  fetching {sha[:8]} from {source}")
         result = subprocess.run(
             ["git", "--git-dir", git_dir, "fetch", "--quiet", source, sha],
@@ -97,14 +109,27 @@ def fetch_commit(git_dir: str, nwo: str, sha: str, scratch: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--run-dir", default=DEFAULT_RUN_DIR)
-    parser.add_argument("--golden-dir", default=DEFAULT_GOLDEN_DIR)
-    parser.add_argument("--scratch", default=DEFAULT_SCRATCH)
-    parser.add_argument("--out", default=None, help="output dir (default: script dir)")
+    parser.add_argument(
+        "--golden-dir", required=True,
+        help="ReviewBench corpus/ directory (external checkout; required)",
+    )
+    parser.add_argument(
+        "--scratch", required=True,
+        help="directory for the bare clone cache; keep it outside this repo",
+    )
+    parser.add_argument(
+        "--run-dir", default=None,
+        help="run-artifacts directory (default: this script's grandparent)",
+    )
+    parser.add_argument(
+        "--analysis-dir", default=str(Path(__file__).resolve().parent),
+        help="directory to write changed_files.json into (default: this "
+        "script's directory)",
+    )
     args = parser.parse_args()
 
-    run_dir = Path(args.run_dir)
-    out_dir = Path(args.out) if args.out else Path(__file__).resolve().parent
+    run_dir = resolve_run_dir(args.run_dir)
+    out_dir = Path(args.analysis_dir)
     scratch = Path(args.scratch)
     scratch.mkdir(parents=True, exist_ok=True)
 
@@ -130,7 +155,7 @@ def main() -> int:
         git_dir = ensure_clone(nwo, scratch)
         for sha in (base, head):
             if not has_commit(git_dir, sha):
-                fetch_commit(git_dir, nwo, sha, scratch)
+                fetch_commit(git_dir, nwo, sha)
 
         files = run_git(
             "--git-dir", git_dir, "diff", "--name-only", f"{base}...{head}"

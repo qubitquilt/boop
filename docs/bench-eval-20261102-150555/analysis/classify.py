@@ -7,25 +7,38 @@ Classes (per golden TP finding that the run did not match):
                        (derived with `git diff --name-only base...head`; the
                        same range the runner's scope stage reviews)
   b  coverage miss   - the file IS changed, but no candidate targets the file
-                       or its directory
+                       (a candidate targeting only the same directory is
+                       recorded in the row's note and "nearest" column)
   c  matching miss   - an unmatched candidate (novel_tp / novel_fp) targets
                        the same file; the issue may or may not be the same
   d  on-file, other  - the file IS changed and carries a candidate, but every
-     issue             candidate on it matched a DIFFERENT golden finding
+     issue             candidate on it matched a DIFFERENT golden entry
   matched            - a candidate was judged to cover this golden finding
                        (index in some candidate's covered_golden_indices)
 
-Read-only inputs: the run artifacts (--run-dir: scoring/results.json,
+Inputs: the run artifacts (--run-dir: scoring/results.json,
 scoring/results.details.json, findings/*.json), the ReviewBench golden
 directory (--golden-dir), and changed_files.json produced by
-fetch_changed_files.py.
+fetch_changed_files.py (in --analysis-dir).
+
+The run fingerprint (results.json aggregates of 20261102-150555) and the
+per-PR covered-entry metrics are checked against the recorded values, and
+ANY mismatch exits non-zero BEFORE anything is written: these scripts
+produce the committed evidence, so a changed or partially-regenerated input
+must fail the run rather than overwrite the outputs with plausible-looking
+data.
 
 Writes, next to this script:
-  miss-classification.json - one record per golden TP, all 25 PRs
+  miss-classification.json - one record per golden finding, all 25 PRs
   coverage-map.json        - per-PR rollup for the 25-PR coverage map
 
 Usage:
-  python3 classify.py [--run-dir DIR] [--golden-dir DIR] [--analysis-dir DIR]
+  python3 classify.py --golden-dir <ReviewBench>/golden
+                      [--run-dir DIR] [--analysis-dir DIR]
+
+--run-dir defaults to this script's grandparent (the bench-eval directory,
+which holds scoring/ and findings/ once the artifacts land beside this note)
+and errors with directions when they are not there.
 """
 
 from __future__ import annotations
@@ -35,12 +48,31 @@ import json
 import sys
 from pathlib import Path
 
-DEFAULT_RUN_DIR = (
-    "/Users/michaelruelas/.local/share/opencode/worktree/"
-    "dbcc922a14b2bc41e2523ede94b81057aa7300e7/gentle-chipmunk/docs/"
-    "bench-eval-20261102-150555"
-)
-DEFAULT_GOLDEN_DIR = "/Users/michaelruelas/code/review-bench/ReviewBench/golden"
+# Recorded aggregate fingerprint of run 20261102-150555 (results.json macro
+# block, quoted in GOLDEN-MISS-ANALYSIS.md §2). Quoted, not re-derived: the
+# join must reconcile against the judge's own numbers or fail loudly.
+EXPECTED_RUN_20261102_150555 = {
+    "pr_count": 25,
+    "candidate_count": 75,
+    "novel_tp_count": 20,
+    "novel_fp_count": 4,
+    "golden_tp_count": 352,
+    "golden_covered_count": 51,
+}
+
+
+def resolve_run_dir(path: str | None) -> Path:
+    """The run-artifacts directory: --run-dir, or the script's grandparent
+    (where the artifacts land beside this note)."""
+    run_dir = Path(path) if path else Path(__file__).resolve().parent.parent
+    if not (run_dir / "scoring" / "results.json").exists():
+        raise SystemExit(
+            f"no scoring/results.json under {run_dir}\n"
+            "  --run-dir must point at the run-artifacts directory (the one "
+            "holding scoring/ and findings/); the default is this script's "
+            "grandparent, correct once the artifacts land beside this note"
+        )
+    return run_dir
 
 
 def parent_dir(path: str) -> str:
@@ -63,8 +95,8 @@ def related_to_changed(golden_file: str, changed: list[str]) -> str | None:
     ]
     if same_dir:
         return f"same directory as changed {same_dir[0]}"
-    base = golden_file.rsplit("/", 1)[-1]
-    same_name = [f for f in changed if f.rsplit("/", 1)[-1] == base]
+    name = golden_file.rsplit("/", 1)[-1]
+    same_name = [f for f in changed if f.rsplit("/", 1)[-1] == name]
     if same_name:
         return f"same basename as changed {same_name[0]}"
     return None
@@ -73,15 +105,16 @@ def related_to_changed(golden_file: str, changed: list[str]) -> str | None:
 def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
                 changed: list[str]) -> list[dict]:
     changed_set = set(changed)
+    tp_indices = {
+        i for i, g in enumerate(golden_doc["findings"]) if g.get("tp_fp") == "tp"
+    }
     covered = set()
     for c in candidates:
         covered.update(c.get("covered_golden_indices") or [])
 
     cand_same_file: dict[int, list[dict]] = {}
     cand_same_dir: dict[int, list[dict]] = {}
-    g_dir = {}
-    for i, g in enumerate(golden_doc["findings"]):
-        g_dir[i] = parent_dir(g["file"])
+    g_dir = {i: parent_dir(g["file"]) for i, g in enumerate(golden_doc["findings"])}
     for c in candidates:
         for i, g in enumerate(golden_doc["findings"]):
             if c["file"] == g["file"]:
@@ -95,7 +128,8 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
         in_scope = gf in changed_set
         cands_file = cand_same_file.get(i, [])
         cands_dir = cand_same_dir.get(i, [])
-        cand_cats = sorted({c.get("result_category") for c in cands_file + cands_dir})
+        pr_cand_cats = sorted({c.get("result_category") for c in candidates})
+
         if i in covered:
             cls = "matched"
             covering = [
@@ -119,8 +153,6 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
             cls = "b"
             note = ""
 
-        # category lens: did any candidate in this PR carry the golden category?
-        pr_cand_cats = sorted({c.get("result_category") for c in candidates})
         records.append({
             "golden_index": i,
             "file": gf,
@@ -129,13 +161,14 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
             "category": cat,
             "severity": sev,
             "tp_fp": g.get("tp_fp"),
+            "scope": g.get("scope"),
             "message": g.get("message"),
             "class": cls,
             "note": note,
             "in_changed_set": in_scope,
             "candidates_same_file": [
                 {
-                    "n": candidates.index(c),
+                    "candidate_index": candidates.index(c),
                     "file": c["file"],
                     "lines": [c.get("start_line"), c.get("end_line")],
                     "lines_overlap": lines_overlap(
@@ -165,15 +198,29 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--run-dir", default=DEFAULT_RUN_DIR)
-    parser.add_argument("--golden-dir", default=DEFAULT_GOLDEN_DIR)
     parser.add_argument(
-        "--analysis-dir", default=str(Path(__file__).resolve().parent)
+        "--golden-dir", required=True,
+        help="ReviewBench golden/ directory (external checkout; required)",
+    )
+    parser.add_argument(
+        "--run-dir", default=None,
+        help="run-artifacts directory (default: this script's grandparent)",
+    )
+    parser.add_argument(
+        "--analysis-dir", default=str(Path(__file__).resolve().parent),
+        help="directory holding changed_files.json; outputs land here too",
     )
     args = parser.parse_args()
 
-    run_dir = Path(args.run_dir)
+    run_dir = resolve_run_dir(args.run_dir)
     analysis = Path(args.analysis_dir)
+    changed_path = analysis / "changed_files.json"
+    if not changed_path.exists():
+        raise SystemExit(
+            f"no {changed_path}\n  run fetch_changed_files.py first (it writes "
+            "changed_files.json into --analysis-dir)"
+        )
+    changed = json.loads(changed_path.read_text())
 
     results = json.loads((run_dir / "scoring" / "results.json").read_text())
     details = {
@@ -182,32 +229,78 @@ def main() -> int:
             (run_dir / "scoring" / "results.details.json").read_text()
         )
     }
-    changed = json.loads((analysis / "changed_files.json").read_text())
+    golden_dir = Path(args.golden_dir)
 
+    failures: list[str] = []
+
+    # Fingerprint of the run under analysis (quoted, not re-derived).
     agg = results["macro"]["overall"]
-    checks = {
-        "pr_count": (results["pr_count"], 25),
-        "candidates": (agg["candidate_count"], 75),
-        "novel_tp": (agg["novel_tp_count"], 20),
-        "novel_fp": (agg["unmatched_fp_count"], 4),
-        "golden_tp": (agg["golden_tp_count"], 352),
+    got = {
+        "pr_count": results["pr_count"],
+        "candidate_count": agg["candidate_count"],
+        "novel_tp_count": agg["novel_tp_count"],
+        "novel_fp_count": agg["unmatched_fp_count"],
+        "golden_tp_count": agg["golden_tp_count"],
+        "golden_covered_count": agg["golden_covered_count"],
     }
-    for name, (got, want) in checks.items():
-        status = "ok" if got == want else f"MISMATCH (want {want})"
-        print(f"cross-check {name}: {got} {status}", file=sys.stderr)
+    for name, want in EXPECTED_RUN_20261102_150555.items():
+        if got[name] != want:
+            failures.append(
+                f"recorded {name} = {got[name]}, fingerprint says {want} — "
+                "these outputs describe run 20261102-150555; a different "
+                "input must not overwrite them"
+            )
 
     all_records: dict[str, list[dict]] = {}
     coverage: list[dict] = []
+    sum_covered_tp = 0
     for pr in results["per_pr"]:
         pr_key = pr["pr_key"]
         m = pr["metrics"]["overall"]
-        golden_doc = json.loads((Path(args.golden_dir) / f"{pr_key}.json").read_text())
+        golden_doc = json.loads((golden_dir / f"{pr_key}.json").read_text())
         golden_tps = [g for g in golden_doc["findings"] if g.get("tp_fp") == "tp"]
         golden_fps = [g for g in golden_doc["findings"] if g.get("tp_fp") == "fp"]
-        assert len(golden_tps) == m["golden_tp_count"], (
-            f"{pr_key}: golden file has {len(golden_tps)} TPs, results.json says "
-            f"{m['golden_tp_count']}"
-        )
+        if len(golden_tps) != m["golden_tp_count"]:
+            failures.append(
+                f"{pr_key}: golden file has {len(golden_tps)} TPs, "
+                f"results.json says {m['golden_tp_count']}"
+            )
+
+        # The covered-entry metric that drives the classification: matched
+        # candidates (any label) and the golden TP entries they cover must
+        # both reconcile with the recorded per-PR block. A matched candidate
+        # may cover two golden TP entries; matched_fp candidates cover only
+        # golden FP entries, which never count toward golden_covered_count.
+        matched_cands = [
+            c for c in details[pr_key] if str(c.get("status", "")).startswith("matched")
+        ]
+        covered_tp = {
+            i
+            for c in matched_cands
+            for i in (c.get("covered_golden_indices") or [])
+            if i in {
+                j for j, g in enumerate(golden_doc["findings"])
+                if g.get("tp_fp") == "tp"
+            }
+        }
+        if len(matched_cands) != m["matched_count"]:
+            failures.append(
+                f"{pr_key}: {len(matched_cands)} matched candidates, "
+                f"results.json says matched_count {m['matched_count']}"
+            )
+        if sum(1 for c in matched_cands if c.get("status") == "matched_tp") != m["matched_tp_count"]:
+            failures.append(
+                f"{pr_key}: matched_tp candidates != recorded "
+                f"matched_tp_count {m['matched_tp_count']}"
+            )
+        if len(covered_tp) != m["golden_covered_count"]:
+            failures.append(
+                f"{pr_key}: {len(covered_tp)} golden TP entries covered by "
+                f"matched candidates, results.json says golden_covered_count "
+                f"{m['golden_covered_count']}"
+            )
+        sum_covered_tp += len(covered_tp)
+
         records = classify_pr(
             pr_key, golden_doc, details[pr_key], changed[pr_key]
         )
@@ -238,13 +331,32 @@ def main() -> int:
             "matched": counts["matched"],
         })
 
+    if sum_covered_tp != agg["golden_covered_count"]:
+        failures.append(
+            f"golden TP entries covered across PRs: {sum_covered_tp}, "
+            f"results.json says {agg['golden_covered_count']}"
+        )
+
+    if failures:
+        for failure in failures:
+            print(f"MISMATCH: {failure}", file=sys.stderr)
+        print(
+            f"{len(failures)} check(s) failed; nothing written",
+            file=sys.stderr,
+        )
+        return 1
+
     (analysis / "miss-classification.json").write_text(
         json.dumps(all_records, indent=2) + "\n"
     )
     (analysis / "coverage-map.json").write_text(
         json.dumps(coverage, indent=2) + "\n"
     )
-    print(f"wrote miss-classification.json ({sum(len(v) for v in all_records.values())} golden findings classified)")
+    print(
+        f"wrote miss-classification.json "
+        f"({sum(len(v) for v in all_records.values())} golden findings "
+        "classified)"
+    )
     print("wrote coverage-map.json (25 PRs)")
     return 0
 

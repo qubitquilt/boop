@@ -81,8 +81,10 @@ themselves.
 - **a — scope miss:** the golden file is not in the changed-file set. The note
   field records whether the file is closely related to a changed file (same
   directory or same basename).
-- **b — coverage miss:** the file is changed but no candidate targets the file
-  or its directory.
+- **b — coverage miss:** the file is changed but no candidate targets the
+  file. When a candidate targets only the same directory, the row's
+  nearest-candidate column says so — the file itself was still never
+  flagged.
 - **c — matching miss:** an unmatched candidate (`novel_tp`/`novel_fp`) targets
   the same file. Each pair was read and judged: is the candidate arguably the
   same issue, or a different one? The calls are encoded in
@@ -97,27 +99,47 @@ and are excluded from the classification counts; they are listed per PR for
 the FP column. Golden `scope` labels (`introduced-by-pr` / `pre-existing` /
 `exacerbated-by-pr`) are quoted where they change the reading.
 
-**Scripts** (checked in under `analysis/`, each re-runnable):
+**Scripts** (checked in under `analysis/`, each re-runnable; `--run-dir`
+defaults to this directory and errors with directions until the artifacts
+land here via PR #830):
 
 ```sh
-python3 analysis/fetch_changed_files.py   # mirrors -> git diff --name-only -> changed_files.json
-python3 analysis/classify.py              # golden x candidates x changed files -> miss-classification.json, coverage-map.json
-python3 analysis/make_tables.py           # the tables below from those JSONs (same-issue calls encoded there)
+python3 analysis/fetch_changed_files.py --golden-dir <ReviewBench>/corpus \
+    --scratch <dir outside this repo>   # mirrors -> git diff --name-only -> changed_files.json
+python3 analysis/classify.py --golden-dir <ReviewBench>/golden
+#   golden x candidates x changed files -> miss-classification.json, coverage-map.json
+python3 analysis/make_tables.py --results-json scoring/results.json
+#   the tables below from those JSONs (same-issue calls encoded there)
 ```
+
+The checks are fatal: the script verifies the run's recorded aggregate
+fingerprint (the "Recorded" column below) and the per-PR covered-entry
+metrics before writing, and any mismatch exits non-zero with nothing
+written. The committed JSONs cannot be silently regenerated from a changed
+or partial input.
 
 **Cross-checks** — every total below is quoted from the recorded aggregates
 and matched by the join, not re-derived:
 
-| Quantity                                   | Recorded (results.json / RETRO) | Join produces                            |
-| ------------------------------------------ | ------------------------------: | ---------------------------------------- |
-| PRs                                        |                              25 | 25                                       |
-| Golden TPs                                 |                             352 | 352                                      |
-| Candidates                                 |                              75 | 75                                       |
-| Matched findings (matched TP + matched FP) |                       51 (46+5) | 51 golden entries covered, 51 candidates |
-| Novel TP / novel FP                        |                          20 / 4 | 20 / 4                                   |
-| FP total                                   |                               9 | 9 (5 matched + 4 novel)                  |
-| Golden TPs in the five zero-recall PRs     |                              56 | 6+9+10+25+6 = 56                         |
-| Micro grounded recall                      |                           0.145 | 51/352                                   |
+| Quantity                               |   Recorded (results.json / RETRO) | Join produces                                                          |
+| -------------------------------------- | --------------------------------: | ---------------------------------------------------------------------- |
+| PRs                                    |                                25 | 25                                                                     |
+| Golden TPs                             |                               352 | 352                                                                    |
+| Candidates                             |                                75 | 75                                                                     |
+| Matched candidates                     | 51 (46 matched_tp + 5 matched_fp) | 51 (46 + 5)                                                            |
+| Golden TP entries covered              |       51 (`golden_covered_count`) | 51 — covered by the 46 matched-TP candidates, 4 of which cover several |
+| Novel TP / novel FP                    |                            20 / 4 | 20 / 4                                                                 |
+| FP total                               |                                 9 | 9 (5 matched + 4 novel)                                                |
+| Golden TPs in the five zero-recall PRs |                                56 | 6+9+10+25+6 = 56                                                       |
+| Micro grounded recall                  |                             0.145 | 51 covered golden TP entries / 352                                     |
+
+Matched candidates and covered golden entries are different units — 46
+matched-TP candidates cover 51 golden TP entries because four of them cover
+more than one entry (three cover two, one covers three) — so the two rows
+are counted separately and both reconcile. The covered-entry counts are
+also validated per PR against `golden_covered_count`, and matched_fp
+candidates are checked to cover only golden FP entries (verified: no
+cross-label covering exists).
 
 Derived totals: a+b+c+d+matched = 5+144+58+94+51 = 352.
 
@@ -374,8 +396,9 @@ Reading the map:
   individually read.
 - **a (5, 1.4%)** is not a boop failure: 4 of 5 are golden entries labelled
   `pre-existing` on files the diff does not touch (AY2526S2-CS2103T-W14-3#152
-  ×3 on `DeleteNoteCommand.java`, brexhq/CrabTrap#15 ×1 on
-  `useAuditLog.ts`) — the golden reviewer reviewed beyond the diff. The fifth
+  ×2 on `DeleteNoteCommand.java` and ×1 on its test
+  `DeleteNoteCommandTest.java`; brexhq/CrabTrap#15 ×1 on `useAuditLog.ts`) —
+  the golden reviewer reviewed beyond the diff. The fifth
   (renedierking/LANdalf#88, `docker-compose.yaml`, labelled
   `introduced-by-pr`) is a cross-file consequence of a Dockerfile change;
   a diff-scoped reviewer cannot see it without dependency-graph reach.
@@ -438,10 +461,15 @@ tickets):
 Total missed: 301 of 352.
 
 maintainability (44) and documentation (21) match the retro's zero-candidate
-category counts exactly — every golden finding in those categories was missed,
-and none ever had a candidate. This join adds the per-file mechanism: in the
-zero-recall set they were missed on files the review either did not visit (b)
-or visited once for another category (d).
+category counts exactly, and the run-wide candidate categories confirm the
+stronger form: **no candidate in the entire run ever carried either
+category**. That is a statement about the emitted category labels, not about
+file visits — 20 of the 44 missed maintainability TPs and 17 of the 21
+missed documentation TPs are class b (no candidate on the file), while 24
+and 4 respectively are class c/d, where a candidate targeted the same file
+for a different issue. This join adds the per-file mechanism: in the
+zero-recall set they were missed on files the review either did not visit
+(b) or visited once for another category (d).
 
 ## 6. Feeding the tickets
 
@@ -453,9 +481,10 @@ or visited once for another category (d).
   and produced at least one finding on a golden file in 4 of the 5 (the
   exception is emdash#2, where none of the 3 findings touched a golden file).
 - **BOOP-468 (documentation-accuracy lens):** 8/8 documentation TPs missed in
-  the zero-recall set with the category absent; 21/21 across the run.
+  the zero-recall set with the category absent run-wide (no candidate ever
+  carried it); 21/21 across the run.
 - **BOOP-470 (maintainability dispatch slot):** 3/3 missed with the category
-  absent; 44/44 across the run.
+  absent run-wide; 44/44 across the run.
 - **BOOP-469 (performance lens):** no supporting evidence from the five
   zero-recall PRs (the only performance golden entry there is a golden FP);
   the 12 missed performance TPs across the other 20 PRs are the ticket's

@@ -6,14 +6,20 @@ The per-row judgments that are not mechanically derivable — whether an
 unmatched candidate is arguably the same issue as the golden finding it
 shares a file with — are encoded in SAME_ISSUE_CALLS below, one call per
 golden row, written after reading both messages. Everything else is read
-from the JSON.
+from the JSON. A class-c row without a SAME_ISSUE_CALLS entry is an error,
+not an empty cell: a regenerated classification must not render silently
+without its human judgments.
 
-Usage: python3 make_tables.py  (writes the markdown tables to stdout; the
-GOLDEN-MISS-ANALYSIS.md tables are this output, spliced in verbatim)
+Usage: python3 make_tables.py --results-json <run-dir>/scoring/results.json
+(writes the markdown tables to stdout; the GOLDEN-MISS-ANALYSIS.md tables
+are this output, spliced in verbatim. --results-json supplies only the
+recorded micro grounded recall quoted in the totals row — quoted, not
+re-derived.)
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 from collections import Counter, defaultdict
@@ -118,19 +124,19 @@ PR_TITLE = {
     "scotthamilton77_agents-config_1-1fc78970": "scotthamilton77/agents-config#1",
     "simnaut_emdash_2-41d75006": "simnaut/emdash#2",
 }
-FIVE = list(PR_TITLE)
+ZERO_RECALL_PRS = list(PR_TITLE)
 
 
 def esc(s: str) -> str:
     return s.replace("|", "\\|") if s else s
 
 
-def base(path: str) -> str:
+def basename_of(path: str) -> str:
     return path.rsplit("/", 1)[-1]
 
 
 def cand_label(c: dict) -> str:
-    return f"`{base(c['file'])}:{c['lines'][0]}` ({c['status']})"
+    return f"`{basename_of(c['file'])}:{c['lines'][0]}` ({c['status']})"
 
 
 def per_pr_table(pk: str, records: list[dict]) -> str:
@@ -141,19 +147,26 @@ def per_pr_table(pk: str, records: list[dict]) -> str:
             fp_entries.append(r)
             continue
         idx = r["golden_index"]
-        loc = f"`{base(r['file'])}:{r['start_line']}`"
+        loc = f"`{basename_of(r['file'])}:{r['start_line']}`"
         cls = CLASS_LABEL[r["class"]]
         if r["class"] == "c":
             cands = "; ".join(cand_label(c) for c in r["candidates_same_file"] if c["status"].startswith("novel"))
-            call, why = SAME_ISSUE_CALLS.get(f"{pk}#{idx}", ("", ""))
-            same = call
+            key = f"{pk}#{idx}"
+            if key not in SAME_ISSUE_CALLS:
+                raise RuntimeError(
+                    f"no SAME_ISSUE_CALLS entry for class-c golden row {key}; "
+                    "a regenerated classification must not render without "
+                    "its human judgment — add the call after reading both "
+                    "messages, then re-run"
+                )
+            same = SAME_ISSUE_CALLS[key][0]
         elif r["class"] == "d":
             cands = "; ".join(cand_label(c) for c in r["candidates_same_file"])
             same = "— (candidate matched a golden FP entry)"
         elif r["class"] == "b":
             if r["candidates_same_dir"]:
                 d = r["candidates_same_dir"][0]
-                cands = f"— (nearest: `{base(d['file'])}`, {d['status']})"
+                cands = f"— (nearest: `{basename_of(d['file'])}`, {d['status']})"
             else:
                 cands = "— none in file or directory"
             same = "—"
@@ -166,7 +179,7 @@ def per_pr_table(pk: str, records: list[dict]) -> str:
         )
     fp_line = ""
     if fp_entries:
-        parts = [f"#{r['golden_index']} ({r['category']}, `{base(r['file'])}`, class {r['class']})" for r in fp_entries]
+        parts = [f"#{r['golden_index']} ({r['category']}, `{basename_of(r['file'])}`, class {r['class']})" for r in fp_entries]
         fp_line = (
             "\n\nGolden FP entries in this PR (not recall misses; listed for the FP column): "
             + ", ".join(parts)
@@ -179,7 +192,7 @@ def per_pr_table(pk: str, records: list[dict]) -> str:
     return header + "\n" + "\n".join(rows) + fp_line
 
 
-def coverage_map(cov: list[dict], changed: dict) -> str:
+def coverage_map(cov: list[dict], changed: dict, micro_recall: float) -> str:
     header = (
         "| PR | Diff files | Golden TP | Cands | Matched TP | Novel TP | FP | Grounded R | a | b | c | d |"
         "\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
@@ -201,7 +214,7 @@ def coverage_map(cov: list[dict], changed: dict) -> str:
     files_total = sum(len(v) for v in changed.values())
     rows.append(
         f"| **25 PRs** | {files_total} | **{tot['golden_tp']}** | **{tot['candidates']}** | **{tot['matched_tp']}** | "
-        f"**{tot['novel_tp']}** | **{tot['matched_fp'] + tot['unmatched_fp']}** | 0.145 (micro, recorded) | "
+        f"**{tot['novel_tp']}** | **{tot['matched_fp'] + tot['unmatched_fp']}** | {micro_recall:.3f} (micro, recorded) | "
         f"**{tot['miss_a_scope']}** | **{tot['miss_b_coverage']}** | **{tot['miss_c_matching']}** | **{tot['miss_d_on_file_other_issue']}** |"
     )
     return header + "\n" + "\n".join(rows)
@@ -211,7 +224,7 @@ def category_rollup_five(recs: dict) -> str:
     """Golden categories of the five zero-recall PRs' TPs vs whether any
     candidate in the same PR carried that category."""
     stats: dict[str, dict[str, int]] = defaultdict(lambda: {"tp": 0, "missed": 0, "cat_absent": 0})
-    for pk in FIVE:
+    for pk in ZERO_RECALL_PRS:
         for r in recs[pk]:
             if r["tp_fp"] != "tp":
                 continue
@@ -247,13 +260,24 @@ def missed_category_all25(recs: dict) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--results-json", required=True,
+        help="the run's scoring/results.json; supplies the recorded micro "
+        "grounded recall quoted in the totals row (quoted, not re-derived)",
+    )
+    args = parser.parse_args()
+
     recs = json.loads((HERE / "miss-classification.json").read_text())
     cov = json.loads((HERE / "coverage-map.json").read_text())
     changed = json.loads((HERE / "changed_files.json").read_text())
+    micro_recall = json.loads(Path(args.results_json).read_text())["micro"][
+        "overall"
+    ]["grounded_recall"]
 
     out: list[str] = []
     out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
-    for pk in FIVE:
+    for pk in ZERO_RECALL_PRS:
         counts = Counter(r["class"] for r in recs[pk] if r["tp_fp"] == "tp")
         out.append(f"### {PR_TITLE[pk]}\n")
         out.append(
@@ -262,7 +286,7 @@ def main() -> None:
         )
         out.append(per_pr_table(pk, recs[pk]) + "\n")
     out.append("## Coverage map, all 25 PRs\n")
-    out.append(coverage_map(cov, changed) + "\n")
+    out.append(coverage_map(cov, changed, micro_recall) + "\n")
     out.append("## Golden-category join, the five zero-recall PRs\n")
     out.append(category_rollup_five(recs) + "\n")
     out.append("## Missed golden TPs by category, all 25 PRs\n")
