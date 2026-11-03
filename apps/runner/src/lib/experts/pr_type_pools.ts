@@ -29,8 +29,10 @@ export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
   // A non-functional restructuring: responsibilities, size and
   // branching, and how the next reader experiences the code.
   "refactor": ["mixed-responsibilities", "complexity-hotspots", "naming-clarity"],
-  // Prose changes: light passes only.
-  "docs": ["naming-clarity", "clarity-patterns", "magic-values"],
+  // Prose changes: docs-vs-code accuracy first (BOOP-468 — the
+  // 20261102-150555 bench run emitted zero documentation findings
+  // while the golden set carries 21), then the light passes.
+  "docs": ["doc-accuracy", "naming-clarity", "magic-values"],
   // Tests-only: are the assertions real, are the gaps
   // categorised, do skips hide unverified paths.
   "test-only": ["assertion-intent", "test-gap-taxonomy", "conditional-test-absence"],

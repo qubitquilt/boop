@@ -581,6 +581,14 @@ test("every default ranking resolves to registry skills, capped at 3", () => {
       assert.ok(SKILLS[name], `pool for ${t} contains ghost skill "${name}"`);
     }
   }
+  // BOOP-468: the docs pool must dispatch the doc-accuracy lens —
+  // the 20261102-150555 bench run emitted zero documentation findings
+  // while the golden set carries 21, because the docs pool mapped to
+  // code-style lenses only.
+  assert.deepEqual(
+    PR_TYPE_DEFAULT_POOLS["docs"],
+    ["doc-accuracy", "naming-clarity", "magic-values"],
+  );
 });
 
 test("parseClassifyReply extracts type + ranked skills from a JSON reply", () => {

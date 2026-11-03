@@ -331,8 +331,8 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(got.Skills) != 28 {
-		t.Errorf("skills = %d, want 28", len(got.Skills))
+	if len(got.Skills) != 29 {
+		t.Errorf("skills = %d, want 29", len(got.Skills))
 	}
 	ids := map[string]bool{}
 	for _, s := range got.Skills {
