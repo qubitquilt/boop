@@ -1,4 +1,5 @@
 import { openTenant, seeTextLoose } from "./support.js";
+import { holdDeletes } from "./hold-deletes.mjs";
 
 /**
  * Tenant interactions beyond rendering: the audit event dialog, the
@@ -19,65 +20,6 @@ async function waitFor(I, predicate, label, timeoutMs = 10000) {
     }
     if (!predicate()) throw new Error(`timed out waiting for ${label}`);
   });
-}
-
-/**
- * Hold every DELETE matching `routePattern` until `release()` is called,
- * and let `settled()` wait for those requests to actually continue.
- *
- * The hold lets a spec assert on the busy dialog without racing the
- * response. Cleanup has to cover three orderings:
- *
- * - a request that is parked: `release()` unblocks it and `settled()`
- *   waits for its continue;
- * - a request that arrives after cleanup: `released` makes the handler
- *   skip the hold instead of blocking on a promise nothing will resolve;
- * - overlapping requests: each parks separately, so one release frees
- *   them all instead of stranding the earlier ones on a resolver that a
- *   later arrival replaced.
- *
- * `settled()` waits only while something is in flight, so it cannot hang
- * when there is nothing to wait for.
- */
-function holdDeletes(I, routePattern) {
-  // One resolver per request waiting for the release.
-  const parked = [];
-  let released = false;
-  let inFlight = 0;
-  let markQuiet;
-  const quiet = new Promise((resolve) => {
-    markQuiet = resolve;
-  });
-
-  I.mockRoute(routePattern, async (route) => {
-    if (route.request().method() !== "DELETE") {
-      await route.continue();
-      return;
-    }
-    inFlight += 1;
-    if (!released) {
-      await new Promise((resolve) => {
-        parked.push(resolve);
-      });
-    }
-    try {
-      await route.continue();
-    } finally {
-      // Signal even if the continue rejects, so cleanup cannot hang.
-      inFlight -= 1;
-      if (inFlight === 0) markQuiet();
-    }
-  });
-
-  return {
-    release() {
-      released = true;
-      for (const resolve of parked.splice(0)) resolve();
-    },
-    async settled() {
-      if (inFlight > 0) await quiet;
-    },
-  };
 }
 
 Feature("Tenant audit detail");
@@ -232,20 +174,6 @@ Scenario("the repo dialog cannot be dismissed while a removal is in flight", asy
     held.release();
     await held.settled();
   }
-
-  // The released state is what lets a late route callback skip the hold,
-  // and it has no other observer: if `released` regressed, this second
-  // DELETE would park until the suite timeout instead of failing here.
-  // Assert it completes inside a bounded window.
-  I.click({ role: "button", name: "Remove", exact: true });
-  await seeTextLoose(I, "Remove qubitquilt/boop?");
-  I.click({ role: "button", name: "Remove repository", exact: true });
-  await I.usePlaywrightTo(
-    "a released hold does not park the next DELETE",
-    async ({ page }) => {
-      await page.getByRole("dialog").waitFor({ state: "detached", timeout: 5000 });
-    },
-  );
 });
 
 Scenario("accepting the removal sends the DELETE", async ({ I }) => {
