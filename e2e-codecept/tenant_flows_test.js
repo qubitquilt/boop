@@ -522,16 +522,24 @@ Scenario("a network failure reports the connection copy and never a save", async
     return route.abort("connectionfailed");
   });
 
-  // The record mirrors the noise filter the console helper applies
-  // (favicon URLs, aborted prefetches): a prefetch abort inside this
-  // window is the dev server's normal churn, not a failure the scenario
-  // introduced. Anything else that fails lands in the record.
+  // The record mirrors the console helper's favicon exemption, and
+  // exempts aborted requests only when they are identifiable router
+  // prefetches. ERR_ABORTED on its own also covers genuinely failed API
+  // and asset requests, and the count below has to see those. Next
+  // prefetches carry the next-router-prefetch header; Chrome document
+  // prefetches carry purpose: prefetch.
   const failedRequests = [];
   await I.usePlaywrightTo("watch for failed requests", async ({ page }) => {
     page.on("requestfailed", (request) => {
       const url = request.url();
       const text = request.failure()?.errorText ?? "";
-      if (text.includes("ERR_ABORTED") || /favicon/i.test(url)) return;
+      const headers = request.headers();
+      const isPrefetch =
+        headers["next-router-prefetch"] === "1" ||
+        headers["purpose"] === "prefetch";
+      if (/favicon/i.test(url) || (text.includes("ERR_ABORTED") && isPrefetch)) {
+        return;
+      }
       failedRequests.push({ url, text });
     });
   });
@@ -584,29 +592,42 @@ Scenario("a network failure reports the connection copy and never a save", async
         return [...hits].sort();
       };
 
-      // Negative control: the scan has to fire on a planted text leak
-      // and a planted attribute leak, and stay quiet on a string that
-      // exists only inside a script body. Without this, a walker that
-      // stopped matching would keep the scenario green. The probe is
+      // Negative control: the scan has to fire on a planted text leak and a
+      // planted attribute leak in <body>, on a planted attribute leak in
+      // <head> — a root regressed to document.body would miss that one —
+      // and stay quiet on a string that exists only inside a script
+      // body. Without this, a walker that stopped matching or a root
+      // that narrowed would keep the scenario green. The probes are
       // removed before anything else reads the page, and the probe
       // script carries type="text/plain" so the browser never runs it.
       const probe = document.createElement("p");
       probe.textContent = "TypeError";
       probe.setAttribute("title", "Failed to fetch");
+      const probeMeta = document.createElement("meta");
+      probeMeta.setAttribute("name", "boop-scan-probe");
+      probeMeta.setAttribute("content", "net::ERR_BLOCKED_BY_CLIENT");
       const probeScript = document.createElement("script");
       probeScript.type = "text/plain";
       probeScript.textContent = "Unexpected token";
       document.body.append(probe, probeScript);
-      const control = scan(["TypeError", "Failed to fetch", "Unexpected token"]);
+      document.head.append(probeMeta);
+      const control = scan([
+        "TypeError",
+        "Failed to fetch",
+        "Unexpected token",
+        "net::ERR_BLOCKED_BY_CLIENT",
+      ]);
       probe.remove();
       probeScript.remove();
+      probeMeta.remove();
 
-      // The two planted strings must be found; the script-only one must
+      // The three planted leaks must be found; the script-only one must
       // not be. No length check: a real page leak would also appear
       // here, and the real scan below reports it with its own message.
       const controlOk =
         control.includes("TypeError") &&
         control.includes("Failed to fetch") &&
+        control.includes("net::ERR_BLOCKED_BY_CLIENT") &&
         !control.includes("Unexpected token");
       if (!controlOk) {
         return { controlFailed: true, control };
