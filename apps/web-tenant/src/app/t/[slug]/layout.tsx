@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
-import { serverGet, serverGetTyped } from "@/lib/server-api";
+import { ServerApiError, serverGet, serverGetTyped } from "@/lib/server-api";
 import type { MeTenantsResponse, TenantSummary } from "@boop/api-client/tenant";
 import { TenantShell } from "../../_components/tenant-shell";
 import { TenantTopbar } from "../../_components/tenant-topbar";
@@ -19,10 +19,10 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  *
  * Review B2/F3: the role comes from the LIVE
  * /api/me/tenants (60s-cached, BOOP-78), not the
- * mint-time claim snapshot. 401/403 is an auth answer
- * (honest notFound on the shell); other failures rethrow
- * into the error boundary rather than folding into
- * not-a-member.
+ * mint-time claim snapshot. 404/403 is a "not found / not
+ * yours" answer (honest notFound on the shell); every
+ * other failure rethrows into the app error boundary
+ * rather than folding into not-a-member (BOOP-474).
  */
 
 async function resolveMemberships(): Promise<MeTenantsResponse["tenants"]> {
@@ -48,8 +48,18 @@ export default async function TenantLayout(props: {
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
       resolveMemberships(),
     ]);
-  } catch {
-    notFound();
+  } catch (err) {
+    // BOOP-474: 404/403 is the only answer that means "not found / not
+    // yours". Every other failure — a receiver 5xx, a store fault,
+    // resolveMemberships' own rethrow — goes to the app error boundary
+    // with its retry action instead of masquerading as not-a-member.
+    if (
+      err instanceof ServerApiError &&
+      (err.status === 404 || err.status === 403)
+    ) {
+      notFound();
+    }
+    throw err;
   }
   const role =
     memberships.find((tenant) => tenant.id === slug)?.role ?? "member";

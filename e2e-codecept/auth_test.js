@@ -5,6 +5,7 @@ import {
   TENANT_SECRET,
   NAVIGATION_TIMEOUT_MS,
   SURFACES,
+  dontSeeTextLoose,
   seeTextLoose,
 } from "./support.js";
 
@@ -194,4 +195,53 @@ Scenario("a receiver outage during the live check fails closed with 503", async 
     }
   });
   await seeTextLoose(I, "session check unavailable");
+});
+
+Feature("Tenant shell failure handling");
+
+Scenario("a receiver 5xx on the live membership read renders the error boundary", async ({ I }) => {
+  // BOOP-474: the shell's own /api/me/tenants read fails with 500. The
+  // claim carries acme, so the middleware's fast path passes and the
+  // outage lands in the layout, which must hand an authenticated member
+  // to the app error boundary — never to notFound().
+  const acme = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await I.setCookie({
+    name: "boop_test_receiver",
+    value: "down",
+    domain: "localhost",
+    path: "/",
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: acme,
+    domain: "localhost",
+    path: "/",
+  });
+
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+
+  await seeTextLoose(I, "Something went sideways loading this page");
+  await seeTextLoose(I, "Try again");
+  await dontSeeTextLoose(I, "This page could not be found");
+});
+
+Scenario("an unknown tenant still renders not-found", async ({ I }) => {
+  // The 404 branch the fix must preserve: a slug the receiver does not
+  // know is a not-found answer, not a receiver fault.
+  const missing = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "missing", role: "admin" }],
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: missing,
+    domain: "localhost",
+    path: "/",
+  });
+
+  I.amOnPage(`${SURFACES.tenant}/t/missing/home`);
+
+  await seeTextLoose(I, "This page could not be found");
+  await dontSeeTextLoose(I, "Something went sideways loading this page");
 });
