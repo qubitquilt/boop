@@ -28,10 +28,11 @@ import {
   anchorWindowTargets,
   gatePreExistingFindings,
   hasPreExistingSection,
+  idlessStampedFindings,
   isPreExistingInBase,
   preExistingStampedIds,
   stampedPreExistingFindings,
-  PRE_EXISTING_HEADING,
+  PREEXISTING_HEADING,
   PREEXISTING_MIN_WINDOW_CHARS,
   PREEXISTING_WINDOW_RADIUS,
   renderPreExistingSection,
@@ -303,6 +304,12 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   const ids = preExistingStampedIds(findings);
   assert.deepEqual([...ids], ["S-1"]);
   assert.deepEqual(stampedPreExistingFindings(findings).map((f) => f.id), ["S-1"]);
+  // The visibility half (PR #835 review sf-idless): the id-less stamp
+  // is exactly what the stages log.
+  assert.deepEqual(idlessStampedFindings(findings).map((f) => f.title), [
+    "path traversal via symlink",
+  ]);
+  assert.deepEqual(idlessStampedFindings([stampedIded]), []);
 });
 
 test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {
@@ -329,7 +336,7 @@ test("the pre-existing section renders the labeled note list (BOOP-471)", () => 
     finding({ id: "sec-2", path: "src/re.go", title: "", body: "first line of body\nsecond" }),
   ]);
   const headingRe = new RegExp(
-    `^## ${PRE_EXISTING_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+    `^## ${PREEXISTING_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
     "m",
   );
   assert.match(block, headingRe);
@@ -355,7 +362,7 @@ test("hasPreExistingSection matches the exact heading line (BOOP-471)", () => {
   assert.equal(hasPreExistingSection(`## TL;DR\n\n${block}`), true);
   // Narrator prose that merely mentions the phrase does not count —
   // the same anchored-marker rule the coverage footer applies.
-  assert.equal(hasPreExistingSection(`prose about ${PRE_EXISTING_HEADING.toLowerCase()}`), false);
+  assert.equal(hasPreExistingSection(`prose about ${PREEXISTING_HEADING.toLowerCase()}`), false);
   assert.equal(hasPreExistingSection(""), false);
 });
 

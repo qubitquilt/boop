@@ -136,6 +136,23 @@ export function preExistingStampedIds(
 }
 
 /**
+ * idlessStampedFindings is the visibility half of the id requirement
+ * (PR #835 review round 2 + 3, sf-idless): the gate never stamps an
+ * id-less finding, so one on the kept list means a writer outside the
+ * gate stamped it, and both consumers skip it — the finding keeps its
+ * row and posts its inline, the pre-BOOP-471 behavior, fail open. That
+ * fail-open is correct; it must not be silent. The summary stage and
+ * the inlines stage call this beside the stamped predicate and log the
+ * count when it is non-empty, so a divergence between "stamped" and
+ * "demotable" is a log line instead of a quiet gap.
+ */
+export function idlessStampedFindings(
+  findings: Finding[] | undefined,
+): Finding[] {
+  return (findings || []).filter((f) => f?.preExisting === true && !f?.id);
+}
+
+/**
  * isPreExistingInBase answers "is the flagged code present at base?"
  * for one finding: its window targets must match a contiguous run in
  * the base-side file text (matchFileContent — the shared matcher).
@@ -268,14 +285,14 @@ export async function gatePreExistingFindings(
 
 // --- the summary section ---------------------------------------------------
 
-// PRE_EXISTING_HEADING is the summary section's heading, and the dedupe
+// PREEXISTING_HEADING is the summary section's heading, and the dedupe
 // marker: the summary stage checks the exact heading line before it
 // appends, so a retried summary stage can never stack the section. The
 // wording states only what the mechanism knows — the flagged code is
 // unchanged at the base commit — and no causal claim: the gate cannot
 // tell a pre-existing defect from one the PR exacerbates (PR #832's
 // golden-miss analysis counts 14 `exacerbated-by-pr` golden TPs).
-export const PRE_EXISTING_HEADING =
+export const PREEXISTING_HEADING =
   "Pre-existing code (unchanged at the base commit; this PR may still worsen its behavior)";
 
 // The explainer under a created heading. Same discipline as the
@@ -313,7 +330,7 @@ function preExistingBullet(f: Finding): string {
 export function renderPreExistingSection(findings: Finding[]): string {
   if (!findings || findings.length === 0) return "";
   return [
-    `## ${PRE_EXISTING_HEADING}`,
+    `## ${PREEXISTING_HEADING}`,
     "",
     PRE_EXISTING_EXPLAINER,
     "",
@@ -330,5 +347,5 @@ export function hasPreExistingSection(summary: string | undefined): boolean {
   if (!summary) return false;
   return summary
     .split("\n")
-    .some((l) => l.trim() === `## ${PRE_EXISTING_HEADING}`);
+    .some((l) => l.trim() === `## ${PREEXISTING_HEADING}`);
 }

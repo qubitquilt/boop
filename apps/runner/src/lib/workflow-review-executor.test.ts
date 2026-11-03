@@ -936,3 +936,61 @@ test("the inlines stage does not post a stamped finding's inline, and leaves the
     ),
   );
 });
+
+// --- BOOP-471: the id-less stamp's inline posts, fail open, logged ------
+
+test("an id-less stamped finding's inline posts (fail open) and is logged (BOOP-471)", async () => {
+  // PR #835 review sf-idless: the stamp predicate requires an id, so a
+  // stamped finding without one is invisible to the posted-set filter —
+  // its inline posts, the pre-BOOP-471 behavior — and the inlines
+  // stage logs the skip instead of failing silently.
+  const posted: Array<{ path: string }> = [];
+  const octokit = {
+    rest: {
+      issues: { createComment: async () => ({ data: {} }) },
+      pulls: {
+        listReviewComments: async () => ({ data: [] }),
+        createReviewComment: async (args: { path: string }) => {
+          posted.push(args);
+          return { data: { id: posted.length } };
+        },
+      },
+    },
+  };
+  const state = {
+    octokit,
+    review: {
+      summary: "## TL;DR\nLooks good.",
+      inlineComments: [{ path: "src/a.ts", line: 10, body: "x", narratorId: "b1" }],
+      confidence: "high",
+      telemetry: null,
+    },
+    findings: [
+      {
+        id: undefined,
+        expert: "behavior",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: "src/a.ts",
+        line: 10,
+        preExisting: true,
+        preExistingReason: "flagged code present at base abc1234",
+      },
+    ],
+  } as unknown as State;
+  const inlines = STAGES.find((s) => s.id === "inlines");
+  assert.ok(inlines);
+  const deps = recordingDeps();
+  await inlines.run({ ...fakeCtx }, deps, {}, state);
+  // Fail open: the inline posts.
+  assert.deepEqual(posted.map((p) => p.path), ["src/a.ts"]);
+  // The fail-open is logged.
+  const errs = deps.calls.errlog as Array<{ stage: string; msg: string }>;
+  assert.ok(
+    errs.some(
+      (e) => e.stage === "inlines" && /carries no id/.test(e.msg) && /fail open/.test(e.msg),
+    ),
+    JSON.stringify(errs),
+  );
+});

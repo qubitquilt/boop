@@ -644,3 +644,55 @@ test("a stamped finding the resolver folded renders once, unlabeled (BOOP-471)",
   assert.match(body, /legacy defect/);
   assert.equal(body.split("legacy defect").length - 1, 1, "single render");
 });
+
+// --- BOOP-471: the id-less stamp fails open, visibly ----------------------
+
+// PR #835 review sf-idless: a stamped finding without an id is
+// invisible to both consumers — the finding keeps its table row and
+// posts its inline (the pre-BOOP-471 behavior, fail open) — and the
+// fail-open must not be silent. The summary stage logs it.
+test("an id-less stamped finding keeps its row, renders no section, and is logged (BOOP-471)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: `## TL;DR\nLooks good.\n\n${PRE471_TABLE}`,
+    },
+    findings: [
+      // Stamped, id-less: the gate never writes this shape; a writer
+      // outside the gate would. The predicate skips it, so the row
+      // stays and no section renders — and the skip is logged.
+      { ...pre471Finding(), id: undefined },
+      {
+        id: "kept-1",
+        expert: "security",
+        severity: "blocking",
+        title: "new defect",
+        body: "b",
+        path: "src/new.go",
+        line: 7,
+      },
+    ],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.ok(!body.includes("Pre-existing code"), body);
+  // The unattributable row is never dropped (doubt keeps).
+  assert.match(body, /\*\*old defect\*\*/);
+  const errs = deps.calls.errlog as Array<{ stage: string; msg: string }>;
+  assert.ok(
+    errs.some(
+      (e) =>
+        e.stage === "summary" &&
+        /carries no id/.test(e.msg) &&
+        /presentation demotion skips it/.test(e.msg),
+    ),
+    JSON.stringify(errs),
+  );
+});
