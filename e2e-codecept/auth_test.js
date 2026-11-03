@@ -6,6 +6,7 @@ import {
   NAVIGATION_TIMEOUT_MS,
   SURFACES,
   dontSeeTextLoose,
+  seeElementVisible,
   seeTextLoose,
 } from "./support.js";
 
@@ -307,6 +308,32 @@ Scenario("the error boundary's Try again requests a fresh render and recovers", 
 
   await seeTextLoose(I, "Open pull requests");
   await dontSeeTextLoose(I, "Something went sideways loading this page");
+});
+
+Scenario("an admin membership list shows the Settings nav item", async ({ I }) => {
+  // Positive control for the stale-list scenario below. Its absence
+  // check proves nothing if the selector never matches the Settings
+  // item, so render the same page with the live list saying admin and
+  // assert the same selector and the same switcher role line.
+  const acme = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: acme,
+    domain: "localhost",
+    path: "/",
+  });
+
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+
+  await seeElementVisible(I, 'a[href="/t/acme/settings"]');
+  await I.usePlaywrightTo("the workspace switcher shows the admin role", async ({ page }) => {
+    await page
+      .getByTestId("boop-workspace-switcher")
+      .getByText("admin", { exact: true })
+      .waitFor({ timeout: 15000 });
+  });
 });
 
 Scenario("a stale membership list keeps the shell at the member role", async ({ I }) => {
