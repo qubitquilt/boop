@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,6 +61,16 @@ func validPRFindingState(s PRFindingState) bool {
 	}
 	return false
 }
+
+// PRFindingSeverities is the canonical severity ladder — the
+// runner's SEVERITY_ORDER (apps/runner/src/types.ts), most severe
+// first. It is THE receiver-side list (review F2 on BOOP-481): the
+// filtered reads validate against it, the fix-prompt handler parses
+// its ?severity= filter against it, and the renderer orders by its
+// index. A rename lands here and reaches every consumer; the
+// generated OpenAPI enum is the one copy this package cannot reach
+// (the spec owns that one, and a rename there regenerates it).
+var PRFindingSeverities = []string{"blocking", "follow-up", "optional", "info"}
 
 // PRFindingIdentity chooses the stable identity for a row: the
 // line-independent BOOP-301 key when the runner supplied one, the v1
@@ -574,6 +585,97 @@ func (s *Store) listPRFindings(ctx context.Context, tenantID, owner, repo string
 func (s *Store) ListPRFindings(ctx context.Context, tenantID, owner, repo string, prNumber int, state PRFindingState, limit int) ([]PRFinding, error) {
 	return s.listPRFindings(ctx, tenantID, owner, repo, prNumber, state,
 		`ORDER BY last_seen_at DESC, fingerprint ASC`, limit)
+}
+
+// prFindingsFilteredWhere builds the WHERE clause the filtered
+// list and count share: the tenant key, then the lifecycle state
+// when set, then the severity subset when given. The severities
+// arrive from the handler's whitelist, but the store re-validates
+// — the same boundary discipline validPRFindingState applies —
+// and the clause is built from placeholders, never string
+// interpolation of caller values.
+func prFindingsFilteredWhere(tenantID, owner, repo string, prNumber int, state PRFindingState, severities []string) (string, []any, error) {
+	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {
+		return "", nil, errors.New("store: pr findings filter: empty key")
+	}
+	if state != "" && !validPRFindingState(state) {
+		return "", nil, fmt.Errorf("store: pr findings filter: invalid state %q", state)
+	}
+	for _, sev := range severities {
+		if !slices.Contains(PRFindingSeverities, sev) {
+			return "", nil, fmt.Errorf("store: pr findings filter: invalid severity %q", sev)
+		}
+	}
+	q := ` WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4`
+	args := []any{tenantID, owner, repo, prNumber}
+	if state != "" {
+		args = append(args, string(state))
+		q += fmt.Sprintf(` AND state = $%d`, len(args))
+	}
+	if len(severities) > 0 {
+		placeholders := make([]string, 0, len(severities))
+		for _, sev := range severities {
+			args = append(args, sev)
+			placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
+		}
+		q += ` AND severity IN (` + strings.Join(placeholders, ", ") + `)`
+	}
+	return q, args, nil
+}
+
+// ListPRFindingsFiltered returns a PR's findings matching the
+// lifecycle state and severity subset, newest-seen first — the
+// fix-prompt fetch (BOOP-481). The filters run IN the query so a
+// row cap lands on the matching set, never on a pre-filter
+// superset the caller would have to trim (and mis-count). An
+// empty state or nil severities means no constraint of that kind.
+// limit clamps to 1..200 (default 50), like ListPRFindings.
+func (s *Store) ListPRFindingsFiltered(ctx context.Context, tenantID, owner, repo string, prNumber int, state PRFindingState, severities []string, limit int) ([]PRFinding, error) {
+	where, args, err := prFindingsFilteredWhere(tenantID, owner, repo, prNumber, state, severities)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, prFindingSelect+where+
+		` ORDER BY last_seen_at DESC, fingerprint ASC`+
+		fmt.Sprintf(` LIMIT %d`, limit), args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: list pr_findings filtered: %w", err)
+	}
+	defer rows.Close()
+	var out []PRFinding
+	for rows.Next() {
+		f, err := scanPRFinding(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list pr_findings filtered rows: %w", err)
+	}
+	return out, nil
+}
+
+// CountPRFindingsFiltered counts the rows the same filters match —
+// the exact denominator for the fix prompt's truncation check when
+// the fetch caps at 200.
+func (s *Store) CountPRFindingsFiltered(ctx context.Context, tenantID, owner, repo string, prNumber int, state PRFindingState, severities []string) (int, error) {
+	where, args, err := prFindingsFilteredWhere(tenantID, owner, repo, prNumber, state, severities)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pr_findings`+where, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: count pr_findings filtered: %w", err)
+	}
+	return n, nil
 }
 
 // ListOpenPRFindings is the re-review flow's read: everything

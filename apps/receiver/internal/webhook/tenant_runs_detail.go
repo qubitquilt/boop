@@ -200,6 +200,256 @@ func (h *Handler) TenantRunFindings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, TenantFindingsResponse{RunID: runID, Findings: out})
 }
 
+// validFixPromptInclude is the run-scope include whitelist
+// (BOOP-481). Empty means the default (actionable); anything not
+// listed is a 400 naming the field.
+func validFixPromptInclude(s string) bool {
+	switch s {
+	case "", "actionable", "posted", "all":
+		return true
+	}
+	return false
+}
+
+// fixPromptRejectedFinding is THE rejected predicate (review F1 on
+// BOOP-481): a row the pipeline killed carries rejected_reason, and
+// a row the validator rejected carries the verdict — however the
+// row was written, both spell "not actionable". The actionable
+// filter and the include=all drop labeling read this one decision,
+// so the two can never disagree about which rows are rejected.
+func fixPromptRejectedFinding(f store.Finding) bool {
+	return f.RejectedReason != nil || f.ValidatorVerdict == store.ValidatorVerdictRejected
+}
+
+// TenantRunFixPrompt serves GET
+// /api/tenants/{id}/runs/{runID}/fix-prompt (BOOP-481). RBAC:
+// tenant member — the same gate as the run-detail reads above;
+// a run from another tenant is a 404 via assertRunInTenant,
+// never a 403.
+//
+// The body is the BOOP-481 prompt envelope: the findings from
+// this one review, the applied include filter, the coverage
+// counts, and the rendered prompt text. The renderer
+// (fix_prompt.go) is pure; this handler owns the store reads and
+// the include predicate:
+//
+//   - actionable (default): rows that survived the kill filter
+//     and the validator, whether or not they were posted inline —
+//     fixPromptRejectedFinding is false.
+//   - posted: rows the runner posted (inline or from the summary).
+//   - all: every row; the rejected ones ride along labeled with
+//     their drop reason and render in the prompt's dropped
+//     section.
+//
+// Verified non-issue rows (BOOP-439's kind=non-issue ledger) are
+// not findings and never render — skipped before the counts, so
+// every number here speaks about findings only (review F4). The
+// pr_findings seed skips them too, so the PR scope never sees
+// them.
+//
+// The pr_summaries block is part of the answer, not decoration: a
+// summary read that fails after the findings read succeeded is a
+// store failure like any other and 500s, the same treatment every
+// other read in this file gets.
+func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	runID := r.PathValue("runID")
+	include := r.URL.Query().Get("include")
+	if !validFixPromptInclude(include) {
+		writeListParamError(w, "include", "must be one of: actionable, posted, all")
+		return
+	}
+	if include == "" {
+		include = "actionable"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	if err := h.assertRunInTenant(ctx, runID, id); err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			http.Error(w, "unknown run", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant run fix prompt", "tenant", id, "run", runID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			http.Error(w, "unknown run", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant run fix prompt", "tenant", id, "run", runID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	rows, err := h.store.ListFindings(ctx, runID)
+	if err != nil {
+		h.logger.Warn("tenant run fix prompt findings", "tenant", id, "run", runID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	// Verified non-issues leave before the counts, so Total and
+	// Excluded speak about findings only.
+	findable := make([]store.Finding, 0, len(rows))
+	for _, f := range rows {
+		if f.Kind == "non-issue" {
+			continue
+		}
+		findable = append(findable, f)
+	}
+	kept := make([]store.Finding, 0, len(findable))
+	for _, f := range findable {
+		rejected := fixPromptRejectedFinding(f)
+		switch include {
+		case "actionable":
+			if rejected {
+				continue
+			}
+		case "posted":
+			if !f.Posted {
+				continue
+			}
+		}
+		kept = append(kept, f)
+	}
+	counts := FixPromptCounts{
+		Total:    len(findable),
+		Included: len(kept),
+		Excluded: len(findable) - len(kept),
+	}
+
+	// The structured summary this run produced (BOOP-124), when it
+	// produced one. A first review has no row yet — that is the
+	// expected ErrUnknownPRSummary miss, not an error.
+	var summary *FixPromptSummary
+	su, err := h.store.GetPRSummary(ctx, runID)
+	switch {
+	case err == nil:
+		summary = fixPromptSummaryFromStore(su)
+	case errors.Is(err, store.ErrUnknownPRSummary):
+		// No summary row yet — the prompt renders without it.
+	default:
+		h.logger.Warn("tenant run fix prompt summary", "tenant", id, "run", runID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+
+	findings := make([]FixPromptFinding, 0, len(kept))
+	for _, f := range kept {
+		dropped := fixPromptRejectedFinding(f)
+		row := FixPromptFinding{
+			PK:         f.PK,
+			ID:         f.ID,
+			Lens:       f.Lens,
+			Severity:   f.Severity,
+			Path:       f.Path,
+			Line:       f.Line,
+			Headline:   f.Headline,
+			Rationale:  f.Rationale,
+			Posted:     f.Posted,
+			Dropped:    dropped,
+			RecordedAt: f.RecordedAt,
+		}
+		if dropped {
+			// A killed row carries its stored reason; a
+			// verdict-rejected row written without one still
+			// gets a label, so the dropped section never shows
+			// an unexplained row.
+			if f.RejectedReason != nil {
+				row.DropReason = *f.RejectedReason
+			} else {
+				row.DropReason = "validator: rejected (no reason recorded)"
+			}
+		}
+		findings = append(findings, row)
+	}
+	now := time.Now().UTC()
+	prompt, ordered := renderFixPrompt(FixPromptHeader{
+		Scope:       FixPromptScopeRun,
+		Owner:       run.Owner,
+		Repo:        run.Repo,
+		PRNumber:    run.PRNumber,
+		HeadSHA:     run.CommitSHA,
+		RunID:       runID,
+		Include:     include,
+		Counts:      counts,
+		GeneratedAt: now,
+	}, summary, findings)
+
+	out := make([]openapi.TenantRunFixPromptFinding, 0, len(ordered))
+	for _, f := range ordered {
+		row := openapi.TenantRunFixPromptFinding{
+			Pk:         int(f.PK),
+			Id:         f.ID,
+			Lens:       f.Lens,
+			Severity:   f.Severity,
+			Path:       f.Path,
+			Line:       f.Line,
+			Headline:   f.Headline,
+			Rationale:  f.Rationale,
+			Posted:     f.Posted,
+			RecordedAt: f.RecordedAt,
+		}
+		if f.DropReason != "" {
+			reason := f.DropReason
+			row.RejectedReason = &reason
+		}
+		out = append(out, row)
+	}
+	resp := openapi.TenantRunFixPromptResponse{
+		RunId:       runID,
+		Owner:       run.Owner,
+		Repo:        run.Repo,
+		PrNumber:    run.PRNumber,
+		HeadSha:     run.CommitSHA,
+		Include:     openapi.TenantRunFixPromptResponseInclude(include),
+		Summary:     fixPromptSummaryOut(summary),
+		Findings:    out,
+		Counts:      openapi.FixPromptCounts{Total: counts.Total, Included: counts.Included, Excluded: counts.Excluded},
+		Prompt:      prompt,
+		GeneratedAt: now,
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// fixPromptSummaryFromStore projects a pr_summaries row onto the
+// renderer's summary shape — the one projection both handlers share
+// (review O5 on BOOP-481). nil stays reserved for "no row"; a row
+// with neither verdict nor narrative still carries its created_at
+// provenance.
+func fixPromptSummaryFromStore(su store.PRSummary) *FixPromptSummary {
+	return &FixPromptSummary{
+		RunID:     su.RunID,
+		Verdict:   su.Verdict,
+		Narrative: su.Narrative,
+		CreatedAt: su.CreatedAt,
+	}
+}
+
+// fixPromptSummaryOut projects the renderer's summary onto the
+// generated wire shape; nil stays absent (the spec's omitempty).
+func fixPromptSummaryOut(su *FixPromptSummary) *openapi.FixPromptSummary {
+	if su == nil {
+		return nil
+	}
+	out := &openapi.FixPromptSummary{
+		RunId:     su.RunID,
+		CreatedAt: su.CreatedAt,
+	}
+	if su.Verdict != "" {
+		out.Verdict = &su.Verdict
+	}
+	if su.Narrative != "" {
+		out.Narrative = &su.Narrative
+	}
+	return out
+}
+
 // TenantLensTelemetry is the per-skill row of the
 // telemetry tab (BOOP-38): one lens_telemetry store row,
 // member-facing slice.

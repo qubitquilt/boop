@@ -12,6 +12,7 @@ import (
 
 const (
 	BoopSessionScopes = "boopSession.Scopes"
+	RunnerTokenScopes = "runnerToken.Scopes"
 )
 
 // Defines values for AdminModelMixResponseBucket.
@@ -47,6 +48,7 @@ const (
 // Defines values for ArtifactKind.
 const (
 	Diff           ArtifactKind = "diff"
+	ExpertFailure  ArtifactKind = "expert_failure"
 	Index          ArtifactKind = "index"
 	Logs           ArtifactKind = "logs"
 	Prompt         ArtifactKind = "prompt"
@@ -120,6 +122,22 @@ const (
 	ReviewFeedbackCategoryWrong    ReviewFeedbackCategory = "wrong"
 )
 
+// Defines values for RunStageStatus.
+const (
+	RunStageStatusFailed   RunStageStatus = "failed"
+	RunStageStatusPassed   RunStageStatus = "passed"
+	RunStageStatusRetrying RunStageStatus = "retrying"
+	RunStageStatusRunning  RunStageStatus = "running"
+	RunStageStatusUnknown  RunStageStatus = "unknown"
+)
+
+// Defines values for RunStatsReviewDepth.
+const (
+	Apex RunStatsReviewDepth = "apex"
+	Base RunStatsReviewDepth = "base"
+	Plus RunStatsReviewDepth = "plus"
+)
+
 // Defines values for RunStatus.
 const (
 	RunStatusCanceled  RunStatus = "canceled"
@@ -127,6 +145,16 @@ const (
 	RunStatusPending   RunStatus = "pending"
 	RunStatusRunning   RunStatus = "running"
 	RunStatusSucceeded RunStatus = "succeeded"
+)
+
+// Defines values for RunnerFindingKind.
+const (
+	RunnerFindingKindNonIssue RunnerFindingKind = "non-issue"
+)
+
+// Defines values for RunnerPriorFindingKind.
+const (
+	RunnerPriorFindingKindNonIssue RunnerPriorFindingKind = "non-issue"
 )
 
 // Defines values for SecretKind.
@@ -190,9 +218,32 @@ const (
 
 // Defines values for TenantPRFindingState.
 const (
-	NotVerifiable TenantPRFindingState = "not-verifiable"
-	Open          TenantPRFindingState = "open"
-	Resolved      TenantPRFindingState = "resolved"
+	TenantPRFindingStateNotVerifiable TenantPRFindingState = "not-verifiable"
+	TenantPRFindingStateOpen          TenantPRFindingState = "open"
+	TenantPRFindingStateResolved      TenantPRFindingState = "resolved"
+)
+
+// Defines values for TenantPRFixPromptFindingState.
+const (
+	TenantPRFixPromptFindingStateNotVerifiable TenantPRFixPromptFindingState = "not-verifiable"
+	TenantPRFixPromptFindingStateOpen          TenantPRFixPromptFindingState = "open"
+	TenantPRFixPromptFindingStateResolved      TenantPRFixPromptFindingState = "resolved"
+)
+
+// Defines values for TenantPRFixPromptResponseSeverity.
+const (
+	Blocking TenantPRFixPromptResponseSeverity = "blocking"
+	FollowUp TenantPRFixPromptResponseSeverity = "follow-up"
+	Info     TenantPRFixPromptResponseSeverity = "info"
+	Optional TenantPRFixPromptResponseSeverity = "optional"
+)
+
+// Defines values for TenantPRFixPromptResponseState.
+const (
+	TenantPRFixPromptResponseStateAll           TenantPRFixPromptResponseState = "all"
+	TenantPRFixPromptResponseStateNotVerifiable TenantPRFixPromptResponseState = "not-verifiable"
+	TenantPRFixPromptResponseStateOpen          TenantPRFixPromptResponseState = "open"
+	TenantPRFixPromptResponseStateResolved      TenantPRFixPromptResponseState = "resolved"
 )
 
 // Defines values for TenantRepoOnboardingState.
@@ -202,6 +253,13 @@ const (
 	TenantRepoOnboardingStateProvisioning TenantRepoOnboardingState = "provisioning"
 	TenantRepoOnboardingStateReady        TenantRepoOnboardingState = "ready"
 	TenantRepoOnboardingStateStale        TenantRepoOnboardingState = "stale"
+)
+
+// Defines values for TenantRunFixPromptResponseInclude.
+const (
+	TenantRunFixPromptResponseIncludeActionable TenantRunFixPromptResponseInclude = "actionable"
+	TenantRunFixPromptResponseIncludeAll        TenantRunFixPromptResponseInclude = "all"
+	TenantRunFixPromptResponseIncludePosted     TenantRunFixPromptResponseInclude = "posted"
 )
 
 // Defines values for TierSkillQuotaTier.
@@ -214,11 +272,11 @@ const (
 
 // Defines values for TrackedPRReviewStatus.
 const (
-	Failed   TrackedPRReviewStatus = "failed"
-	InFlight TrackedPRReviewStatus = "in_flight"
-	None     TrackedPRReviewStatus = "none"
-	Reviewed TrackedPRReviewStatus = "reviewed"
-	Skipped  TrackedPRReviewStatus = "skipped"
+	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
+	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
+	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
+	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
+	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -286,6 +344,14 @@ const (
 	ListTenantPRsParamsTriggeredByTrue ListTenantPRsParamsTriggeredBy = "true"
 )
 
+// Defines values for GetTenantPRFixPromptParamsState.
+const (
+	GetTenantPRFixPromptParamsStateAll           GetTenantPRFixPromptParamsState = "all"
+	GetTenantPRFixPromptParamsStateNotVerifiable GetTenantPRFixPromptParamsState = "not-verifiable"
+	GetTenantPRFixPromptParamsStateOpen          GetTenantPRFixPromptParamsState = "open"
+	GetTenantPRFixPromptParamsStateResolved      GetTenantPRFixPromptParamsState = "resolved"
+)
+
 // Defines values for GetTenantReportParamsDimension.
 const (
 	GetTenantReportParamsDimensionByModel GetTenantReportParamsDimension = "by-model"
@@ -304,6 +370,13 @@ const (
 const (
 	ListTenantRunsParamsTriggeredByN1   ListTenantRunsParamsTriggeredBy = "1"
 	ListTenantRunsParamsTriggeredByTrue ListTenantRunsParamsTriggeredBy = "true"
+)
+
+// Defines values for GetTenantRunFixPromptParamsInclude.
+const (
+	GetTenantRunFixPromptParamsIncludeActionable GetTenantRunFixPromptParamsInclude = "actionable"
+	GetTenantRunFixPromptParamsIncludeAll        GetTenantRunFixPromptParamsInclude = "all"
+	GetTenantRunFixPromptParamsIncludePosted     GetTenantRunFixPromptParamsInclude = "posted"
 )
 
 // Defines values for StartTenantLoginParamsCli.
@@ -341,15 +414,29 @@ type AdminCancelResponse struct {
 	RunId       string `json:"run_id"`
 }
 
+// AdminFlagDeleteResponse defines model for AdminFlagDeleteResponse.
+type AdminFlagDeleteResponse struct {
+	Deleted      bool   `json:"deleted"`
+	FlagKey      string `json:"flag_key"`
+	RepoFullName string `json:"repo_full_name"`
+	TenantId     string `json:"tenant_id"`
+}
+
 // AdminFlagUpsertRequest defines model for AdminFlagUpsertRequest.
 type AdminFlagUpsertRequest struct {
-	Enabled    bool `json:"enabled"`
-	RolloutPct *int `json:"rollout_pct,omitempty"`
+	Enabled bool `json:"enabled"`
+
+	// RepoFullName An `owner/name` repo writes a repo-scoped override instead of the tenant-wide row; absent or empty writes the tenant-wide row. The repo must belong to the tenant.
+	RepoFullName *string `json:"repo_full_name,omitempty"`
+	RolloutPct   *int    `json:"rollout_pct,omitempty"`
 }
 
 // AdminFlagsResponse defines model for AdminFlagsResponse.
 type AdminFlagsResponse struct {
 	Flags []FeatureFlag `json:"flags"`
+
+	// KnownKeys The flag keys the runner consumes, generated from `apps/runner/src/lib/flags.ts`. The admin UI marks any `flags[].flag_key` absent from this list; the write path stays free-form.
+	KnownKeys []string `json:"known_keys"`
 }
 
 // AdminModelMixResponse defines model for AdminModelMixResponse.
@@ -384,11 +471,17 @@ type AdminRerunConflict struct {
 // AdminRerunConflictReason defines model for AdminRerunConflict.Reason.
 type AdminRerunConflictReason string
 
-// AdminRerunRequest The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it.
+// AdminRerunRequest The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. BOOP-368 / BOOP-369: the retrigger names the stage to run again. `stage` is the stage id and `scope` names the macro stage a sub-stage lives in (empty for a macro stage). A re-run with no stage resumes; a re-run with a stage re-runs that stage and every stage after it. The runner owns the stage vocabulary: a stage or a scope it does not know FAILS the run with that name in the reason, because reading the request as "no retrigger" would resume the run instead of saying what was wrong.
 type AdminRerunRequest struct {
 	// Confirm Must be true — defense against a CSRF or a stale tab.
 	Confirm bool   `json:"confirm"`
 	Reason  string `json:"reason"`
+
+	// Scope The macro stage a sub-stage lives in — the parent stage's id, not a permission scope. Empty for a macro stage. Read with `stage`: a scope names a host, so the two together have to be a real host and sub-stage pair. A scope without a stage names no stage, and the request is rejected.
+	Scope *string `json:"scope,omitempty"`
+
+	// Stage The stage to run again. A macro stage's id, or a sub-stage's id when `scope` names the macro stage it lives in — `narrate` in `sniff`, for example. A stage or a scope the runner does not know fails the run.
+	Stage *string `json:"stage,omitempty"`
 }
 
 // AdminRerunResponse defines model for AdminRerunResponse.
@@ -464,8 +557,8 @@ type AdminRetrospectivesResponse struct {
 // AdminRun One run row (the runs store table). status is
 // pending | running | succeeded | failed | canceled —
 // the values the runs table persists. A canceled run
-// (BOOP-143) does not count against the tenant's daily
-// cap and stays out of every success-rate denominator.
+// (BOOP-143) stays out of every success-rate
+// denominator.
 type AdminRun struct {
 	BaseRef      *string    `json:"base_ref,omitempty"`
 	CommitSha    string     `json:"commit_sha"`
@@ -570,8 +663,8 @@ type AdminRunWithDiagnostics struct {
 	// ParentRun One run row (the runs store table). status is
 	// pending | running | succeeded | failed | canceled —
 	// the values the runs table persists. A canceled run
-	// (BOOP-143) does not count against the tenant's daily
-	// cap and stays out of every success-rate denominator.
+	// (BOOP-143) stays out of every success-rate
+	// denominator.
 	ParentRun    *AdminRun `json:"parent_run,omitempty"`
 	ParentRunId  *string   `json:"parent_run_id,omitempty"`
 	PrNumber     int       `json:"pr_number"`
@@ -595,8 +688,8 @@ type AdminRunWithDiagnostics struct {
 	// SupersededBy One run row (the runs store table). status is
 	// pending | running | succeeded | failed | canceled —
 	// the values the runs table persists. A canceled run
-	// (BOOP-143) does not count against the tenant's daily
-	// cap and stays out of every success-rate denominator.
+	// (BOOP-143) stays out of every success-rate
+	// denominator.
 	SupersededBy   *AdminRun `json:"superseded_by,omitempty"`
 	SupersededById *string   `json:"superseded_by_id,omitempty"`
 
@@ -722,16 +815,22 @@ type AdminTenantReposResponse struct {
 // AdminTenantReposResponseReposOnboardingState defines model for AdminTenantReposResponse.Repos.OnboardingState.
 type AdminTenantReposResponseReposOnboardingState string
 
-// Artifact One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only.
+// Artifact One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). BOOP-413: the scope is the scope of that stage — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact — so the timeline's (scope, stage) key matches the artifact to exactly one row.
 type Artifact struct {
 	CreatedAt time.Time    `json:"created_at"`
 	Id        int64        `json:"id"`
 	Kind      ArtifactKind `json:"kind"`
 	RunId     string       `json:"run_id"`
 	S3Key     string       `json:"s3_key"`
-	Sha256    string       `json:"sha256"`
-	SizeBytes int64        `json:"size_bytes"`
-	Uploaded  bool         `json:"uploaded"`
+
+	// Scope The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact.
+	Scope     *string `json:"scope,omitempty"`
+	Sha256    string  `json:"sha256"`
+	SizeBytes int64   `json:"size_bytes"`
+
+	// Stage The stage that produced the artifact; empty for a run-level artifact.
+	Stage    *string `json:"stage,omitempty"`
+	Uploaded bool    `json:"uploaded"`
 }
 
 // ArtifactDownload defines model for ArtifactDownload.
@@ -744,16 +843,22 @@ type ArtifactDownload struct {
 // ArtifactKind defines model for ArtifactKind.
 type ArtifactKind string
 
-// ArtifactMeta defines model for ArtifactMeta.
+// ArtifactMeta One artifacts row as the tenant console sees it. BOOP-372: the stage says which stage produced the artifact (empty for a run-level artifact). BOOP-413: the scope is the scope of that stage — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact — so the timeline's (scope, stage) key matches the artifact to exactly one row.
 type ArtifactMeta struct {
 	CreatedAt time.Time    `json:"created_at"`
 	Id        int          `json:"id"`
 	Kind      ArtifactKind `json:"kind"`
 	RunId     string       `json:"run_id"`
 	S3Key     string       `json:"s3_key"`
-	Sha256    string       `json:"sha256"`
-	SizeBytes int          `json:"size_bytes"`
-	Uploaded  bool         `json:"uploaded"`
+
+	// Scope The scope of the stage that produced the artifact — the macro stage a sub-stage lives in; empty for a macro stage and for a run-level artifact.
+	Scope     *string `json:"scope,omitempty"`
+	Sha256    string  `json:"sha256"`
+	SizeBytes int     `json:"size_bytes"`
+
+	// Stage The stage that produced the artifact; empty for a run-level artifact.
+	Stage    *string `json:"stage,omitempty"`
+	Uploaded bool    `json:"uploaded"`
 }
 
 // AuditTargetType The action namespace — the action's first dotted segment.
@@ -766,7 +871,6 @@ type BillingResponse struct {
 
 // BillingRow defines model for BillingRow.
 type BillingRow struct {
-	DailyReviewLimit int     `json:"daily_review_limit"`
 	DisplayName      string  `json:"display_name"`
 	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
 
@@ -823,11 +927,14 @@ type CLICallbackResponseRole string
 
 // FeatureFlag defines model for FeatureFlag.
 type FeatureFlag struct {
-	Enabled    bool      `json:"enabled"`
-	FlagKey    string    `json:"flag_key"`
-	RolloutPct int       `json:"rollout_pct"`
-	TenantId   string    `json:"tenant_id"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Enabled bool   `json:"enabled"`
+	FlagKey string `json:"flag_key"`
+
+	// RepoFullName Scope selector. Empty means the row is tenant-wide; an `owner/name` value means it is a repo override that replaces the tenant-wide row for that repo (including an explicit disabled override suppressing a tenant-wide on).
+	RepoFullName string    `json:"repo_full_name"`
+	RolloutPct   int       `json:"rollout_pct"`
+	TenantId     string    `json:"tenant_id"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // FeedbackListResponse defines model for FeedbackListResponse.
@@ -857,6 +964,29 @@ type FieldDocument0 = map[string]interface{}
 
 // FieldDocument1 defines model for .
 type FieldDocument1 = []string
+
+// FixPromptCounts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
+type FixPromptCounts struct {
+	// Excluded total minus included — the rows the filter dropped.
+	Excluded int `json:"excluded"`
+
+	// Included The rows the filter kept; these are the ones the prompt names.
+	Included int `json:"included"`
+
+	// Total Every finding row in scope, before the filter.
+	Total int `json:"total"`
+}
+
+// FixPromptSummary The pr_summaries row the prompt carries (BOOP-124). Omitted
+// when the scope has no summary row yet.
+type FixPromptSummary struct {
+	CreatedAt time.Time `json:"created_at"`
+	Narrative *string   `json:"narrative,omitempty"`
+
+	// RunId The run that produced the summary.
+	RunId   string  `json:"run_id"`
+	Verdict *string `json:"verdict,omitempty"`
+}
 
 // KpiBlock defines model for KpiBlock.
 type KpiBlock struct {
@@ -909,7 +1039,10 @@ type LensTelemetryRow struct {
 	ReasoningTokens  int64     `json:"reasoning_tokens"`
 	RecordedAt       time.Time `json:"recorded_at"`
 	RunId            string    `json:"run_id"`
-	StepCount        int       `json:"step_count"`
+
+	// Stage The stage the row belongs to (BOOP-372); empty means the run as a whole.
+	Stage     *string `json:"stage,omitempty"`
+	StepCount int     `json:"step_count"`
 }
 
 // MeTenantsResponse defines model for MeTenantsResponse.
@@ -1030,7 +1163,6 @@ type PersonaTierMin string
 
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
-	DailyReviewLimit   int    `json:"daily_review_limit"`
 	MonthlyReviewLimit int    `json:"monthly_review_limit"`
 	PriorityClass      string `json:"priority_class"`
 	StorageQuotaGb     int    `json:"storage_quota_gb"`
@@ -1209,18 +1341,29 @@ type ReviewFeedback struct {
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
 
-// RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall).
+// RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). BOOP-372: the scope says which macro stage a sub-stage lives in (empty for a macro stage), the status is the stage's outcome, and the attempts is the retry budget it spent.
 type RunStage struct {
+	// Attempts The retry budget the stage has spent.
+	Attempts   *int       `json:"attempts,omitempty"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	Id         int64      `json:"id"`
 
 	// Meta Opaque JSON blob from the runner; passed through verbatim.
-	Meta      *string   `json:"meta,omitempty"`
-	RunId     string    `json:"run_id"`
+	Meta  *string `json:"meta,omitempty"`
+	RunId string  `json:"run_id"`
+
+	// Scope The macro stage a sub-stage lives in — the parent stage's id, not a permission scope. Empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide.
+	Scope     *string   `json:"scope,omitempty"`
 	Stage     string    `json:"stage"`
 	StartedAt time.Time `json:"started_at"`
+
+	// Status A stage's outcome. "unknown" means the runner has not reported one.
+	Status *RunStageStatus `json:"status,omitempty"`
 }
+
+// RunStageStatus A stage's outcome. "unknown" means the runner has not reported one.
+type RunStageStatus string
 
 // RunStats One run's analysis-conditions row (BOOP-134), the
 // `stats` member of the run-detail response. Nullable
@@ -1242,11 +1385,71 @@ type RunStats struct {
 	FileCount            *int64    `json:"file_count,omitempty"`
 	RecordedAt           time.Time `json:"recorded_at"`
 	RepoSizeBytes        *int64    `json:"repo_size_bytes,omitempty"`
-	RunId                string    `json:"run_id"`
+
+	// ReviewDepth The depth tier the run was reviewed at (BOOP-329).
+	// Absent when the runner never reported one — the run
+	// predates the depth ladder, or its stats POST failed.
+	ReviewDepth *RunStatsReviewDepth `json:"review_depth,omitempty"`
+	RunId       string               `json:"run_id"`
 }
+
+// RunStatsReviewDepth The depth tier the run was reviewed at (BOOP-329).
+// Absent when the runner never reported one — the run
+// predates the depth ladder, or its stats POST failed.
+type RunStatsReviewDepth string
 
 // RunStatus defines model for RunStatus.
 type RunStatus string
+
+// RunnerFinding defines model for RunnerFinding.
+type RunnerFinding struct {
+	AdversaryReason  *string            `json:"adversary_reason,omitempty"`
+	AdversaryVerdict *string            `json:"adversary_verdict,omitempty"`
+	Headline         *string            `json:"headline,omitempty"`
+	Id               string             `json:"id"`
+	Kind             *RunnerFindingKind `json:"kind,omitempty"`
+	Lens             *string            `json:"lens,omitempty"`
+	Line             *int               `json:"line,omitempty"`
+	Path             *string            `json:"path,omitempty"`
+	Posted           *bool              `json:"posted,omitempty"`
+	PostedCommentId  *int64             `json:"posted_comment_id,omitempty"`
+	Rationale        *string            `json:"rationale,omitempty"`
+	RejectStage      *string            `json:"reject_stage,omitempty"`
+	RejectedReason   *string            `json:"rejected_reason,omitempty"`
+	Severity         *string            `json:"severity,omitempty"`
+	Snippet          *string            `json:"snippet,omitempty"`
+	ValidatorReason  *string            `json:"validator_reason,omitempty"`
+	ValidatorVerdict *string            `json:"validator_verdict,omitempty"`
+}
+
+// RunnerFindingKind defines model for RunnerFinding.Kind.
+type RunnerFindingKind string
+
+// RunnerPriorFinding defines model for RunnerPriorFinding.
+type RunnerPriorFinding struct {
+	Fingerprint *string                 `json:"fingerprint,omitempty"`
+	Headline    string                  `json:"headline"`
+	Id          string                  `json:"id"`
+	Identity    *string                 `json:"identity,omitempty"`
+	Kind        *RunnerPriorFindingKind `json:"kind,omitempty"`
+	Lens        string                  `json:"lens"`
+	Line        *int                    `json:"line,omitempty"`
+	Path        *string                 `json:"path,omitempty"`
+	Rationale   string                  `json:"rationale"`
+	Severity    string                  `json:"severity"`
+	Snippet     *string                 `json:"snippet,omitempty"`
+}
+
+// RunnerPriorFindingKind defines model for RunnerPriorFinding.Kind.
+type RunnerPriorFindingKind string
+
+// RunnerPriorFindings defines model for RunnerPriorFindings.
+type RunnerPriorFindings struct {
+	Findings []RunnerPriorFinding `json:"findings"`
+
+	// NonIssues Verified non-issues from the newest prior run only.
+	NonIssues []RunnerPriorFinding `json:"non_issues"`
+}
 
 // SecretKind defines model for SecretKind.
 type SecretKind string
@@ -1432,7 +1635,6 @@ type TenantFindingsResponse struct {
 type TenantKpi struct {
 	ActiveMembers    int     `json:"active_members"`
 	CostThisMonth    float32 `json:"cost_this_month"`
-	DailyReviewLimit int     `json:"daily_review_limit"`
 	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
 	ReviewsToday     int     `json:"reviews_today"`
 	SuccessRate      float32 `json:"success_rate"`
@@ -1562,6 +1764,64 @@ type TenantPRFinding struct {
 // TenantPRFindingState defines model for TenantPRFinding.State.
 type TenantPRFindingState string
 
+// TenantPRFixPromptFinding One pr_findings row in the PR-scope fix prompt (BOOP-481); carries the BOOP-301 snippet.
+type TenantPRFixPromptFinding struct {
+	// FindingKey The BOOP-301 line-independent identity, when the row has one.
+	FindingKey *string `json:"finding_key,omitempty"`
+
+	// Fingerprint The pr_findings identity — the v1 fingerprint; a k2-prefixed row carries the BOOP-301 key in finding_key.
+	Fingerprint   string                        `json:"fingerprint"`
+	Headline      string                        `json:"headline"`
+	LastSeenAt    *string                       `json:"last_seen_at,omitempty"`
+	LastSeenRunId *string                       `json:"last_seen_run_id,omitempty"`
+	Lens          string                        `json:"lens"`
+	Line          *int                          `json:"line,omitempty"`
+	Path          *string                       `json:"path,omitempty"`
+	Rationale     string                        `json:"rationale"`
+	Severity      string                        `json:"severity"`
+	Snippet       *string                       `json:"snippet,omitempty"`
+	State         TenantPRFixPromptFindingState `json:"state"`
+}
+
+// TenantPRFixPromptFindingState defines model for TenantPRFixPromptFinding.State.
+type TenantPRFixPromptFindingState string
+
+// TenantPRFixPromptResponse The PR-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts.
+type TenantPRFixPromptResponse struct {
+	// Counts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
+	Counts FixPromptCounts `json:"counts"`
+
+	// Findings The matching rows, newest-seen first and capped at the 200 newest, in the prompt's order (blocking, follow-up, optional, info).
+	Findings    []TenantPRFixPromptFinding `json:"findings"`
+	GeneratedAt time.Time                  `json:"generated_at"`
+
+	// HeadSha The PR's last-seen head SHA (the prs row), when one is stamped.
+	HeadSha  *string `json:"head_sha,omitempty"`
+	Owner    string  `json:"owner"`
+	PrNumber int     `json:"pr_number"`
+
+	// Prompt The rendered fix prompt — the text an agent works from.
+	Prompt string `json:"prompt"`
+	Repo   string `json:"repo"`
+
+	// Severity The severities the filter kept, in canonical order.
+	Severity []TenantPRFixPromptResponseSeverity `json:"severity"`
+	State    TenantPRFixPromptResponseState      `json:"state"`
+
+	// Summary The pr_summaries row the prompt carries (BOOP-124). Omitted
+	// when the scope has no summary row yet.
+	Summary *FixPromptSummary `json:"summary,omitempty"`
+
+	// Truncated True when the PR has more rows matching the filter than the 200-row fetch carried — some matching findings exist that the prompt does not name; narrow the filter or read them through the findings API.
+	Truncated bool `json:"truncated"`
+}
+
+// TenantPRFixPromptResponseSeverity defines model for TenantPRFixPromptResponse.Severity.
+type TenantPRFixPromptResponseSeverity string
+
+// TenantPRFixPromptResponseState defines model for TenantPRFixPromptResponse.State.
+type TenantPRFixPromptResponseState string
+
 // TenantPauseAction defines model for TenantPauseAction.
 type TenantPauseAction struct {
 	Paused   bool   `json:"paused"`
@@ -1615,11 +1875,77 @@ type TenantRun struct {
 	Reason       *string    `json:"reason,omitempty"`
 	Repo         string     `json:"repo"`
 	ReviewNumber int        `json:"review_number"`
-	StartedAt    time.Time  `json:"started_at"`
-	Status       RunStatus  `json:"status"`
-	StepCount    int        `json:"step_count"`
-	TenantId     *string    `json:"tenant_id,omitempty"`
-	TotalTokens  int        `json:"total_tokens"`
+
+	// Stages BOOP-375: the run's stages. The tenant console draws the same stage list the admin console does, so the two match. The member-facing shape, not the store's row: the persistence `meta` blob does not belong on this surface.
+	Stages      *[]TenantRunStage `json:"stages,omitempty"`
+	StartedAt   time.Time         `json:"started_at"`
+	Status      RunStatus         `json:"status"`
+	StepCount   int               `json:"step_count"`
+	TenantId    *string           `json:"tenant_id,omitempty"`
+	TotalTokens int               `json:"total_tokens"`
+}
+
+// TenantRunFixPromptFinding One findings row in the run-scope fix prompt (BOOP-481).
+type TenantRunFixPromptFinding struct {
+	Headline string  `json:"headline"`
+	Id       string  `json:"id"`
+	Lens     string  `json:"lens"`
+	Line     *int    `json:"line,omitempty"`
+	Path     *string `json:"path,omitempty"`
+
+	// Pk The findings row's pk — the value `boop feedback post --finding` takes.
+	Pk         int       `json:"pk"`
+	Posted     bool      `json:"posted"`
+	Rationale  string    `json:"rationale"`
+	RecordedAt time.Time `json:"recorded_at"`
+
+	// RejectedReason The drop reason; present only on rows the pipeline rejected, which appear only under include=all.
+	RejectedReason *string `json:"rejected_reason,omitempty"`
+	Severity       string  `json:"severity"`
+}
+
+// TenantRunFixPromptResponse The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts. Verified non-issue rows (kind=non-issue) are not findings and never render.
+type TenantRunFixPromptResponse struct {
+	// Counts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
+	Counts FixPromptCounts `json:"counts"`
+
+	// Findings The filter's rows in the prompt's order (blocking, follow-up, optional, info).
+	Findings    []TenantRunFixPromptFinding `json:"findings"`
+	GeneratedAt time.Time                   `json:"generated_at"`
+
+	// HeadSha The reviewed commit (the run row's commit_sha).
+	HeadSha  string                            `json:"head_sha"`
+	Include  TenantRunFixPromptResponseInclude `json:"include"`
+	Owner    string                            `json:"owner"`
+	PrNumber int                               `json:"pr_number"`
+
+	// Prompt The rendered fix prompt — the text an agent works from.
+	Prompt string `json:"prompt"`
+	Repo   string `json:"repo"`
+	RunId  string `json:"run_id"`
+
+	// Summary The pr_summaries row the prompt carries (BOOP-124). Omitted
+	// when the scope has no summary row yet.
+	Summary *FixPromptSummary `json:"summary,omitempty"`
+}
+
+// TenantRunFixPromptResponseInclude defines model for TenantRunFixPromptResponse.Include.
+type TenantRunFixPromptResponseInclude string
+
+// TenantRunStage One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads.
+type TenantRunStage struct {
+	// Attempts The retry budget the stage spent. Zero is a real answer — the stage ran once and succeeded — so the field is always present.
+	Attempts   int        `json:"attempts"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+
+	// Scope The macro stage a sub-stage lives in — the parent stage's id, not a permission scope. Empty for a macro stage. `unscoped` is the scope a sub-stage is booked under when its sub-workflow ran without a host — a named value, because the empty scope is the macro stage's and the two would collide.
+	Scope     *string   `json:"scope,omitempty"`
+	Stage     string    `json:"stage"`
+	StartedAt time.Time `json:"started_at"`
+
+	// Status A stage's outcome. "unknown" means the runner has not reported one.
+	Status RunStageStatus `json:"status"`
 }
 
 // TenantRunTelemetryResponse The run's aggregate telemetry (the telemetry store
@@ -1824,6 +2150,12 @@ type ListAdminRunsParams struct {
 	Limit        *int       `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// DeleteAdminFlagParams defines parameters for DeleteAdminFlag.
+type DeleteAdminFlagParams struct {
+	// RepoFullName owner/name; selects a repo override.
+	RepoFullName *string `form:"repo_full_name,omitempty" json:"repo_full_name,omitempty"`
+}
+
 // ListAdminSkillsParams defines parameters for ListAdminSkills.
 type ListAdminSkillsParams struct {
 	TierMin *ListAdminSkillsParamsTierMin `form:"tier_min,omitempty" json:"tier_min,omitempty"`
@@ -1884,6 +2216,11 @@ type PatchTierJSONBody struct {
 // PatchTierParamsTier defines parameters for PatchTier.
 type PatchTierParamsTier string
 
+// RecordRunnerFindingsJSONBody defines parameters for RecordRunnerFindings.
+type RecordRunnerFindingsJSONBody struct {
+	Findings []RunnerFinding `json:"findings"`
+}
+
 // ListTenantAuditParams defines parameters for ListTenantAudit.
 type ListTenantAuditParams struct {
 	Actor    *string    `form:"actor,omitempty" json:"actor,omitempty"`
@@ -1914,6 +2251,18 @@ type ListTenantPRsParamsMine string
 
 // ListTenantPRsParamsTriggeredBy defines parameters for ListTenantPRs.
 type ListTenantPRsParamsTriggeredBy string
+
+// GetTenantPRFixPromptParams defines parameters for GetTenantPRFixPrompt.
+type GetTenantPRFixPromptParams struct {
+	// State The pr_findings lifecycle filter; unknown value is a 400.
+	State *GetTenantPRFixPromptParamsState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Severity Comma-separated subset of blocking,follow-up,optional,info. Absent or empty means every severity; an unknown element is a 400 naming it. Both filters are applied in the query; the fetch carries at most the 200 newest-seen matching rows and truncated is true when more exist.
+	Severity *string `form:"severity,omitempty" json:"severity,omitempty"`
+}
+
+// GetTenantPRFixPromptParamsState defines parameters for GetTenantPRFixPrompt.
+type GetTenantPRFixPromptParamsState string
 
 // GetTenantReportParams defines parameters for GetTenantReport.
 type GetTenantReportParams struct {
@@ -1949,6 +2298,15 @@ type ListTenantRunsParamsMine string
 
 // ListTenantRunsParamsTriggeredBy defines parameters for ListTenantRuns.
 type ListTenantRunsParamsTriggeredBy string
+
+// GetTenantRunFixPromptParams defines parameters for GetTenantRunFixPrompt.
+type GetTenantRunFixPromptParams struct {
+	// Include actionable = the rows that survived the kill filter and the validator, whether or not they were posted inline; posted = only the rows that were posted; all = every row, the rejected ones labeled with their drop reason. An unknown value is a 400.
+	Include *GetTenantRunFixPromptParamsInclude `form:"include,omitempty" json:"include,omitempty"`
+}
+
+// GetTenantRunFixPromptParamsInclude defines parameters for GetTenantRunFixPrompt.
+type GetTenantRunFixPromptParamsInclude string
 
 // FinishAdminLoginParams defines parameters for FinishAdminLogin.
 type FinishAdminLoginParams struct {
@@ -2018,6 +2376,9 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
+
+// RecordRunnerFindingsJSONRequestBody defines body for RecordRunnerFindings for application/json ContentType.
+type RecordRunnerFindingsJSONRequestBody RecordRunnerFindingsJSONBody
 
 // LegacyRerunRunJSONRequestBody defines body for LegacyRerunRun for application/json ContentType.
 type LegacyRerunRunJSONRequestBody = AdminRerunRequest

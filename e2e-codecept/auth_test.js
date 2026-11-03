@@ -249,7 +249,7 @@ Scenario("a receiver 5xx on the live membership read renders the error boundary"
 
   await seeTextLoose(I, "Something went sideways loading this page");
   await seeTextLoose(I, "Try again");
-  await dontSeeTextLoose(I, "This page could not be found");
+  await dontSeeTextLoose(I, "This page is not here");
 });
 
 Scenario("an unknown tenant still renders not-found", async ({ I }) => {
@@ -267,7 +267,7 @@ Scenario("an unknown tenant still renders not-found", async ({ I }) => {
 
   I.amOnPage(`${SURFACES.tenant}/t/missing/home`);
 
-  await seeTextLoose(I, "This page could not be found");
+  await seeTextLoose(I, "This page is not here");
   await dontSeeTextLoose(I, "Something went sideways loading this page");
 });
 
@@ -279,7 +279,7 @@ Scenario("a 5xx on the tenant summary renders the error boundary", async ({ I })
 
   await seeTextLoose(I, "Something went sideways loading this page");
   await seeTextLoose(I, "Try again");
-  await dontSeeTextLoose(I, "This page could not be found");
+  await dontSeeTextLoose(I, "This page is not here");
 });
 
 Scenario("the error boundary's Try again requests a fresh render and recovers", async ({ I }) => {
@@ -396,7 +396,7 @@ Scenario("a malformed membership 200 renders the error boundary", async ({ I }) 
   I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
 
   await seeTextLoose(I, "Something went sideways loading this page");
-  await dontSeeTextLoose(I, "This page could not be found");
+  await dontSeeTextLoose(I, "This page is not here");
 });
 
 Scenario("a 403 on the tenant summary stays not-found", async ({ I }) => {
@@ -404,7 +404,7 @@ Scenario("a 403 on the tenant summary stays not-found", async ({ I }) => {
   // notFound() arm, kept from before BOOP-474.
   await enterTenantWithSummaryStatus(I, 403);
 
-  await seeTextLoose(I, "This page could not be found");
+  await seeTextLoose(I, "This page is not here");
   await dontSeeTextLoose(I, "Something went sideways loading this page");
 });
 
@@ -417,7 +417,7 @@ Scenario("a 401 on the tenant summary stays not-found", async ({ I }) => {
   // render — an auth answer, never the receiver-fault error screen.
   await enterTenantWithSummaryStatus(I, 401);
 
-  await seeTextLoose(I, "This page could not be found");
+  await seeTextLoose(I, "This page is not here");
   await dontSeeTextLoose(I, "Something went sideways loading this page");
 });
 
@@ -445,6 +445,6 @@ Scenario("a 401 on the live membership read stays not-found", async ({ I }) => {
 
   I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
 
-  await seeTextLoose(I, "This page could not be found");
+  await seeTextLoose(I, "This page is not here");
   await dontSeeTextLoose(I, "Something went sideways loading this page");
 });

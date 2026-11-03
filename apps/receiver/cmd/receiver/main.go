@@ -614,6 +614,14 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunFindings))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/telemetry", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunTelemetry))))
+	// BOOP-481: the agent fix prompts. Member role; the run
+	// scopes the run to the tenant via assertRunInTenant and the
+	// PR scopes via GetPR's tenant-keyed lookup — cross-tenant
+	// ids are 404, never 403, matching the reads above.
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/fix-prompt", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunFixPrompt))))
+	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}/fix-prompt", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRFixPrompt))))
 	// BOOP-39: the settings-config reads. /api/skills is
 	// session-gated (platform-wide catalog, no tenant
 	// scope); models/test is tenant-admin (it spends the
