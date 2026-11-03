@@ -641,6 +641,13 @@ Options:
   --force            re-run PRs whose findings file already exists
   --help, -h         show this help
 
+Emission profile (BOOP-465):
+  BOOP_BENCH_EMISSION  "full" (the default) emits every kept finding: the
+                       narrator drops its 3-8 cap and the serializer merges
+                       the post-kill-filter pool with the narrator's inlines.
+                       Set "github" explicitly to reproduce the pre-BOOP-465
+                       inline-only shape for a comparison run.
+
 Prerequisites:
   OPENROUTER_API_KEY in the environment; git on PATH; the review-bench
   mirror reachable (it is public).
@@ -682,6 +689,10 @@ async function main() {
   console.log(`[bench] corpus:   ${corpusFile} @ ${corpusHead.slice(0, 12)}`);
   console.log(`[bench] set:      ${args.set} (${entries.length} pull request(s))`);
   console.log(`[bench] model:    ${args.model || process.env.OPENROUTER_MODEL || "(runner default)"}`);
+  // BOOP-465: record the run's emission profile. Unset means the
+  // adapter's default ("full" — every kept finding); a comparison run
+  // sets BOOP_BENCH_EMISSION=github explicitly.
+  console.log(`[bench] emission: ${process.env.BOOP_BENCH_EMISSION || "full (adapter default)"}`);
   console.log(`[bench] workers:  ${args.concurrency}`);
   console.log(`[bench] findings: ${paths.outDir}`);
   console.log("");
