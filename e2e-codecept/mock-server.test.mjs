@@ -222,6 +222,34 @@ test("the identity switch answers member and receiver-outage states", async () =
   assert.equal(unauthorized.status, 401);
 });
 
+test("the membership list switch answers each shape and rejects a typo", async () => {
+  const stale = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_list=empty-without-slug" },
+  });
+  assert.equal(stale.status, 200);
+  assert.deepEqual((await stale.json()).tenants, []);
+
+  const malformed = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_list=missing-key" },
+  });
+  assert.equal(malformed.status, 200);
+  assert.equal("tenants" in (await malformed.json()), false);
+
+  const typo = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_list=empty-without-slg" },
+  });
+  assert.equal(typo.status, 500);
+  assert.match((await typo.json()).error, /empty-without-slg/);
+});
+
+test("a receiver outage outranks a membership list switch", async () => {
+  const res = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_list=missing-key; boop_test_receiver=down" },
+  });
+  assert.equal(res.status, 500);
+  assert.match((await res.json()).error, /injected outage/);
+});
+
 test("the settings and settings-adjacent writes acknowledge their contracts", async () => {
   const flag = await fetch(`${base}/api/admin/settings/flags/acme/code_graph`, {
     method: "PUT",
