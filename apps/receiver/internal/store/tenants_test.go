@@ -868,6 +868,23 @@ func TestUpsertTenantRepo_ProvisioningSinceTracksState(t *testing.T) {
 	if reread.ProvisioningSince == nil {
 		t.Error("provisioning_since not stamped on re-entry; the reconciler would skip this row forever")
 	}
+
+	// Re-marking provisioning while the row never left it starts a new
+	// attempt, so the clock restarts. Keeping the old age would let the
+	// reconciler believe a brand-new attempt had already run past its
+	// grace and fail it on the first tick.
+	first := *reread.ProvisioningSince
+	time.Sleep(10 * time.Millisecond)
+	if err := s.MarkOnboardingState(ctx, "acme", "alpha", "boop", OnboardingProvisioning); err != nil {
+		t.Fatalf("re-mark provisioning: %v", err)
+	}
+	restamped, err := s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get after re-mark: %v", err)
+	}
+	if restamped.ProvisioningSince == nil || !restamped.ProvisioningSince.After(first) {
+		t.Errorf("provisioning_since = %v, want a clock later than %v", restamped.ProvisioningSince, first)
+	}
 }
 
 // The reconciler's walk: only in-flight attempts, across tenants, and

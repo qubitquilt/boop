@@ -771,12 +771,14 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 			-- state describes. Keeping it on "ready" would hand a
 			-- later re-onboard a stale age, and the reconciler
 			-- would mark that attempt failed on its first tick.
-			-- Entering "provisioning" without one would be the
-			-- reverse hole: ListProvisioningTenantRepos filters on
-			-- the column, so the row would carry the state with no
-			-- clock and be skipped by every tick forever.
+			-- Entering "provisioning" is always the start of an
+			-- attempt, so the clock is stamped unconditionally:
+			-- a row that never left provisioning and is marked
+			-- again is a fresh attempt, not a continuation, and a
+			-- kept age would make the reconciler believe a brand-new
+			-- attempt had already run past its grace.
 			provisioning_since = CASE WHEN $1 = 'provisioning'
-				THEN COALESCE(provisioning_since, now())
+				THEN now()
 				ELSE NULL END
 		WHERE tenant_id = $2 AND owner = $3 AND name = $4
 	`, string(state), tenantID, owner, name)

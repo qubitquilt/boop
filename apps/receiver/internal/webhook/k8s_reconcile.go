@@ -280,6 +280,21 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 		if !jobIsTerminal(job) {
 			return
 		}
+		// A terminal Job is this attempt's only if it was created when
+		// the attempt started. A resync restamps the clock before it
+		// replaces the old terminal Job, so a tick landing in that gap
+		// would otherwise read the PREVIOUS attempt's Job and call it
+		// this one's failure — a verdict that self-heals at the new
+		// Job's callback but shows "failed" until then.
+		//
+		// Compare at second granularity on purpose: the API server
+		// truncates creationTimestamp to a whole second while the row
+		// clock carries the receiver's nanoseconds, so a real new Job
+		// created in the same second as the restamp would compare as
+		// older than the attempt.
+		if job.CreationTimestamp.Time.Truncate(time.Second).Before(row.ProvisioningSince.Truncate(time.Second)) {
+			return
+		}
 		// deriveTerminalState is the package's one derivation of what
 		// a terminal Job says, and the string a review run's row
 		// carries; an init Job's receipt should read the same way.

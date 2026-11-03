@@ -1853,9 +1853,14 @@ func seedProvisioningRow(t *testing.T, st *store.Store, since time.Time) {
 // initJobForReconcile is the init Job the receiver would have created,
 // at the state K8s leaves it in.
 func initJobForReconcile(failed bool) *batchv1.Job {
+	// CreationTimestamp is load-bearing now: the reconciler only trusts
+	// a terminal Job that was created with the attempt it is judging.
+	// The fake tracker sets none, so the real API server's behaviour has
+	// to be modelled here.
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
-		Name:      "boop-init-acme-alpha-boop",
-		Namespace: "dev-tools",
+		Name:              "boop-init-acme-alpha-boop",
+		Namespace:         "dev-tools",
+		CreationTimestamp: metav1.Time{Time: time.Now()},
 	}}
 	if failed {
 		job.Status.Failed = 1
@@ -2013,5 +2018,64 @@ func TestReconcileOneOnboarding_DoesNotFailAFreshResync(t *testing.T) {
 	}
 	if got.ProvisioningSince == nil {
 		t.Error("provisioning_since cleared on a row that was never failed")
+	}
+}
+
+// A resync restamps the row clock and only then replaces the old
+// terminal Job. A tick landing in that gap must not attribute the
+// previous attempt's failure to the attempt that just started: the row
+// would read "failed" until the new clone finishes, which is the exact
+// misreport this reconciler exists to avoid.
+func TestReconcileOneOnboarding_IgnoresLeftoverTerminalJob(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now())
+	ctx := context.Background()
+	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+
+	// The previous attempt's Job: terminal, and created before this
+	// attempt's clock.
+	leftover := initJobForReconcile(true)
+	leftover.CreationTimestamp = metav1.Time{Time: time.Now().Add(-time.Hour)}
+	h := newReconcileTestHandler(t, st, leftover)
+
+	h.reconcileOneOnboarding(ctx, row)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning kept; the leftover Job judged a fresh attempt", got.OnboardingState)
+	}
+}
+
+// The complement: a terminal Job created with the current attempt is
+// the attempt's own failure and must still be marked. Same second as
+// the restamp, which is where the API server's whole-second
+// truncation lives.
+func TestReconcileOneOnboarding_TrustsJobCreatedWithTheAttempt(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now())
+	ctx := context.Background()
+	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+
+	current := initJobForReconcile(true)
+	current.CreationTimestamp = metav1.Time{Time: time.Now()}
+	h := newReconcileTestHandler(t, st, current)
+
+	h.reconcileOneOnboarding(ctx, row)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed; the attempt's own terminal Job was ignored", got.OnboardingState)
 	}
 }
