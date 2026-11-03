@@ -31,7 +31,9 @@ file remains sortable.
 
 The ReviewBench evaluation is a separate evidence bundle, not a BoopPr review
 retro. Each offline evaluation uses a sibling `bench-eval-<run-stamp>/` directory
-beside this `retros/` directory, with its own `RETRO.md` and run artifacts. The
+beside this `retros/` directory, with its own `RETRO.md` and run artifacts. Use the
+run's UTC start time in `YYYYMMDD-HHMMSS` form (for example, `20261102-150555`)
+for `<run-stamp>` so sibling bundles sort chronologically. The
 [2026-11-02 run and analysis](../bench-eval-20261102-150555/RETRO.md) is the first
 entry.
 
