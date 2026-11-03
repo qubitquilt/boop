@@ -28,16 +28,19 @@
 // under `mergePool`, appends the rows the inlines do not already
 // cover — a finding the narrator folded into the summary or left
 // unanchored still reaches the judge. The pool never bends the
-// inline rules: the dedupe key is (normalized path, start line), the
-// inline's message wins where both exist, and a pool row with no
-// resolvable anchor is counted and never serialized — no guessed
-// lines, unchanged rule.
+// inline rules: a kept finding is deduped against the inlines by its
+// finding id (the inline's narratorId, through the same normalizer
+// the narrate stage uses) or by the (normalized path, start line)
+// key, the inline's message wins where both exist, and the row
+// counts once. A pool row with no resolvable anchor is counted and
+// never serialized — no guessed lines, unchanged rule.
 //
 // Pure module: no fs, no env, no clock. `src/bench-adapter.ts` does
 // the I/O around it, and `scripts/bench-local.ts` re-validates the
 // written files with the same validator the container path runs.
 
 import type { Finding, InlineComment } from "./types.ts";
+import { parseNarratorTag } from "./lib/summary_reconcile.ts";
 
 // --- shapes ---------------------------------------------------------------
 
@@ -144,7 +147,7 @@ export type BenchPoolFunnel = {
   unserializedKept: number;
   /** Pool rows with a resolvable anchor and a message — the emission candidates. */
   keptWithAnchor: number;
-  /** Anchored pool rows already covered by an inline at the same (path, start line) — the inline's message wins, the row counts once. */
+  /** Anchored pool rows already covered by an inline — by the finding's id (the inline's narratorId) or the same (path, start line) key; the inline's message wins, the row counts once. */
   dedupedAgainstInline: number;
   /** Anchored, undeduped pool rows appended to the file (always 0 when mergePool is off). */
   mergedFromPool: number;
@@ -160,11 +163,19 @@ export type BenchSerializeResult = {
 
 /**
  * serializeBenchFindings maps the narrator's inline comments onto the
- * findings file's shape. `line` is the resolved post-diff line the
- * anchor resolver produced, so `start_line` is exact at `pr.head`;
- * `end_line` is the snippet window's last line when the resolver
- * gave one wider than the start, else the same line (a single-line
- * finding, the contract's default).
+ * findings file's shape. For an inline row, `line` is the resolved
+ * post-diff line the anchor resolver produced, so `start_line` is
+ * exact at `pr.head`; `end_line` is the snippet window's last line
+ * when the resolver gave one wider than the start, else the same line
+ * (a single-line finding, the contract's default).
+ *
+ * A merged pool row anchors where the expert put it: the expert's own
+ * post-diff `path:line` — the expert reviewed the checkout at
+ * `pr.head`, and that is the same anchor the durable-review failure
+ * path posts inline comments under. It is never re-resolved (a
+ * Finding carries no `existing_code` snippet to resolve) and never
+ * written without one: no path, no integer line > 0, and the row is
+ * counted, not serialized (the line-0 rule, unchanged — BOOP-438).
  *
  * BOOP-465: when the caller passes the post-kill-filter kept pool,
  * `mergeKeptPool` measures it and — under `mergePool` — appends the
@@ -177,10 +188,12 @@ export function serializeBenchFindings(
 ): BenchSerializeResult {
   const findings: BenchFinding[] = [];
   let skipped = 0;
-  // The (path, start line) keys of the rows the inlines produced — the
-  // pool's dedupe set. A kept finding the narrator already inlined
-  // must not serialize a second row.
+  // The dedupe evidence the pool rows are measured against, from the
+  // rows the inlines actually produced: their (path, start line) keys
+  // and the canonical finding ids their narratorId names. A skipped
+  // inline produced no row and covers nothing.
   const inlineAnchors = new Map<string, Set<number>>();
+  const inlineIds = new Set<string>();
   for (const inline of input.inlineComments ?? []) {
     if (!inline) continue;
     const file = normalizeBenchPath(inline.path);
@@ -207,8 +220,10 @@ export function serializeBenchFindings(
       inlineAnchors.set(file, lines);
     }
     lines.add(start);
+    const inlineId = parseNarratorTag(inline.narratorId);
+    if (inlineId) inlineIds.add(inlineId);
   }
-  const pool = mergeKeptPool(input, findings, inlineAnchors);
+  const pool = mergeKeptPool(input, findings, inlineAnchors, inlineIds);
   const file: BenchFindingsFile = {
     pr: {
       repo: input.identity.repo,
@@ -232,8 +247,12 @@ export function serializeBenchFindings(
  * inline becomes one row: message = the finding's body (the expert's
  * "what is wrong and why"), falling back to its title; end_line =
  * start_line, the contract's single-line default — a Finding carries
- * no snippet window, only the resolved line. Where an inline already
- * covers the same (normalized path, start line) the inline's message
+ * no snippet window, only the expert's own post-diff line. A row the
+ * narrator already inlined is skipped — matched by finding id (the
+ * inline's narratorId, through the normalizer the narrate stage's
+ * attachFindingSnippets uses, so `B1` and `B-1` name the same
+ * finding even when the resolver corrected the inline's line) or by
+ * the same (normalized path, start line) key — the inline's message
  * wins and the row counts once. Nothing is invented: no resolvable
  * anchor (no path, no integer line > 0) or no message and the row is
  * counted, never serialized — the line-0 rule, unchanged (BOOP-438).
@@ -242,6 +261,7 @@ function mergeKeptPool(
   input: BenchSerializeInput,
   findings: BenchFinding[],
   inlineAnchors: Map<string, Set<number>>,
+  inlineIds: Set<string>,
 ): BenchPoolFunnel {
   const funnel: BenchPoolFunnel = {
     kept: 0,
@@ -278,7 +298,13 @@ function mergeKeptPool(
       continue;
     }
     funnel.keptWithAnchor += 1;
-    if (inlineAnchors.get(file)?.has(line)) {
+    // Covered by an inline: the finding's own id (the narrator's tag,
+    // which survives the resolver correcting the inline's line) or the
+    // same (path, start line) key. Either way the inline's message
+    // wins and the row counts once — a resolver-corrected inline must
+    // not leave its finding serializing twice at the stale line.
+    const id = parseNarratorTag(f.id) ?? f.id;
+    if ((id && inlineIds.has(id)) || inlineAnchors.get(file)?.has(line)) {
       funnel.dedupedAgainstInline += 1;
       continue;
     }

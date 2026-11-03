@@ -3014,7 +3014,11 @@ GitHub PR), and the findings file gains the post-kill-filter kept
 pool merged with the inlines, deduped on (normalized path, start
 line) with the inline's message winning where both exist. A kept
 finding with no resolvable anchor or a verified non-issue is counted
-and never serialized — no guessed lines, unchanged rule. `github`
+and never serialized — no guessed lines, unchanged rule. A merged pool
+row anchors where the expert put it: the expert's own post-diff
+`path:line` (the expert reviewed the checkout at `pr.head`, the same
+anchor the durable-review failure path posts under); it is never
+re-resolved and never written without one. `github`
 (or any other value) reproduces the pre-BOOP-465 shape: the capped
 prompt and the inline-only file. Product review Jobs never carry the
 variable, so the product path is unchanged. The adapter logs one

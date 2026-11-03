@@ -378,11 +378,12 @@ export type BenchAdapterResult = {
   // BOOP-465: the per-PR finding funnel (raw -> kept -> anchored ->
   // serialized), the lightweight stand-in for the BOOP-403 run
   // envelope. rawFindings is what the pipeline accounted for — the
-  // kept pool plus every recorded rejection (kill filter, adversary
-  // and re-gate deaths all land in state.rejectedFindings; the kill
-  // filter's own input count is not recoverable from final state).
-  // The pool-side counts are measured under every profile, so a
-  // comparison run shows what the inline-only shape dropped.
+  // kept pool plus every recorded rejection (kill filter, adversary,
+  // re-gate and validator-challenge deaths all land in
+  // state.rejectedFindings, the latter via recordChallengeRejections;
+  // the kill filter's own input count is not recoverable from final
+  // state). The pool-side counts are measured under every profile, so
+  // a comparison run shows what the inline-only shape dropped.
   // serializedFindings mirrors file.findings.length.
   rawFindings: number;
   keptFindings: number;

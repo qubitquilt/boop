@@ -83,14 +83,19 @@ shape. Product review runs never execute the adapter and never carry
 the variable, so the product path — the capped prompt, the same post
 shape, BOOP-82's invisible-tail rendering on GitHub — is unchanged.
 
-The merge is deduped on (normalized path, start line); where an
-inline and a kept finding share the anchor, the inline's message
-wins and the row counts once. A kept finding with no resolvable
-anchor — no path, no integer line above 0 — is counted and never
-serialized: no guessed lines, the rule the inline path already ran
-under. A verified non-issue (BOOP-360) is never serialized either:
-the judge scores defects, and the pipeline itself verified those are
-not defects.
+The merge is deduped on (normalized path, start line) and on the
+finding's id — the inline's narrator tag survives the resolver
+correcting the inline's line, so the same finding never serializes
+twice at a stale anchor — and where an inline and a kept finding
+share the anchor, the inline's message wins and the row counts once.
+A merged pool row anchors where the expert put it: the expert's own
+post-diff `path:line` (the expert reviewed the checkout at
+`pr.head`); it is never re-resolved and never written without one. A
+kept finding with no resolvable anchor — no path, no integer line
+above 0 — is counted and never serialized: no guessed lines, the rule
+the inline path already ran under. A verified non-issue (BOOP-360) is
+never serialized either: the judge scores defects, and the pipeline
+itself verified those are not defects.
 
 Every pull request logs one funnel line, the lightweight form of the
 BOOP-403 run envelope:

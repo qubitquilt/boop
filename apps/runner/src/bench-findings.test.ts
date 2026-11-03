@@ -220,6 +220,74 @@ test("a verified non-issue (BOOP-360) is counted, never serialized", () => {
   assert.equal(result.pool.mergedFromPool, 1);
 });
 
+test("a non-issue with no anchor lands in nonIssues, not unanchoredKept — the bucket order is pinned", () => {
+  // Classification checks kind before the anchor, so a verified
+  // non-issue the experts never located counts as a non-issue either
+  // way; this fixture pins which bucket the funnel reports.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [kept({ kind: "non-issue", path: undefined })],
+    mergePool: true,
+  });
+  assert.deepEqual(result.pool, {
+    kept: 1,
+    nonIssues: 1,
+    unanchoredKept: 0,
+    unserializedKept: 0,
+    keptWithAnchor: 0,
+    dedupedAgainstInline: 0,
+    mergedFromPool: 0,
+  });
+  assert.equal(result.file.findings.length, 0);
+});
+
+test("an inline the resolver corrected still dedupes its finding — the id matches, the stale line does not serialize twice", () => {
+  // The narrator inlined B1 with a snippet the resolver pinned to line
+  // 57; the canonical finding still carries the expert's line 42
+  // (attachFindingSnippets copies the snippet, never the line). The id
+  // — not the drifted key — is what keeps the row counted once.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [
+      inline({ path: "src/pool.ts", line: 57, body: "The narrator's prose.", narratorId: "B1" }),
+    ],
+    keptFindings: [kept({ id: "B1", path: "src/pool.ts", line: 42, body: "The expert's body." })],
+    mergePool: true,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+    [["src/pool.ts", 57, "The narrator's prose."]],
+  );
+  assert.equal(result.pool.dedupedAgainstInline, 1);
+  assert.equal(result.pool.mergedFromPool, 0);
+});
+
+test("two kept findings at the same anchor serialize as two rows — the pool does not dedupe itself", () => {
+  // Matches the inline path, where two inlines at one anchor both
+  // serialize. The kill filter deliberately leaves (path, line) dedup
+  // to gather's id-based pass; two distinct findings at one line are
+  // two rows for the judge.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [
+      kept({ id: "B1", body: "The null check is missing." }),
+      kept({ id: "F1", body: "The error path swallows the reason." }),
+    ],
+    mergePool: true,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => f.message),
+    ["The null check is missing.", "The error path swallows the reason."],
+  );
+  assert.equal(result.pool.mergedFromPool, 2);
+  assert.equal(result.pool.dedupedAgainstInline, 0);
+});
+
 test("a kept finding with an anchor but no usable message is counted, never serialized; title is the fallback", () => {
   const result = serializeBenchFindings({
     identity,

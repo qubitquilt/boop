@@ -29,6 +29,8 @@ import {
 import { run } from "./index.ts";
 import { serializeBenchFindings } from "./bench-findings.ts";
 import { validateBenchFindingsFile } from "./bench-findings.ts";
+import { loadConfig } from "./lib/config.ts";
+import { buildBoopPrompt } from "./lib/openrouter/prompt.ts";
 import type { State } from "./types.ts";
 
 const BASE = "ea0385c7349bbaee04456c57bf0ec3f217d63532";
@@ -653,6 +655,101 @@ test("an explicit BOOP_BENCH_EMISSION=full behaves exactly like the unset defaul
     assert.equal(result.keptWithAnchor, 2);
     assert.equal(capture.env.BOOP_BENCH_EMISSION, "full");
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// --- the composition seam: env -> buildBenchRunnerEnv -> loadConfig -> buildBoopPrompt ---
+
+test("the emission profile is threaded end to end into the narrator prompt", async () => {
+  // BOOP_BENCH_EMISSION is a string literal in buildBenchRunnerEnv and
+  // again in loadConfig; this composition joins them, so a one-sided
+  // rename fails here instead of silently leaving the child narrator
+  // under the 3-8 cap.
+  const runnerEnvFor = (emission: string): NodeJS.ProcessEnv =>
+    buildBenchRunnerEnv({
+      nwo: "owner/repo",
+      prNumber: 1,
+      base: BASE,
+      head: HEAD,
+      repoDir: "/work/repo",
+      configSrc: "/cfg",
+      keyPath: "/tmp/key",
+      model: null,
+      emission,
+      baseEnv: {},
+    });
+  const promptDeps = {
+    fs: {
+      readFile: async (p: string) => {
+        if (p === "/cfg/skills/boop/SKILL.md") return "skill body\n";
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+      },
+    },
+    execFile: () => {},
+    paths: { repoDir: "/work/repo", configSrc: "/cfg" },
+    log: () => {},
+    retries: { skill: 1, lens: 1 },
+  };
+
+  const fullCtx = loadConfig(runnerEnvFor("full"));
+  assert.equal(fullCtx.benchEmission, "full");
+  const fullPrompt = await buildBoopPrompt(fullCtx, promptDeps);
+  assert.match(fullPrompt, /Bench mode: emit EVERY actionable finding/);
+
+  // The comparison profile must leave the product prompt untouched.
+  const githubCtx = loadConfig(runnerEnvFor("github"));
+  assert.equal(githubCtx.benchEmission, "github");
+  const githubPrompt = await buildBoopPrompt(githubCtx, promptDeps);
+  assert.doesNotMatch(githubPrompt, /Bench mode:/);
+  assert.match(githubPrompt, /surface 3-8 of the most important/);
+});
+
+// --- the empty-file note, one test per arm --------------------------------------
+
+test("the empty-file note names its cause under each emission profile", async () => {
+  // The note's condition changed shape with the profile; one run per
+  // arm so a wrong condition cannot ship silently. The state is the
+  // same for both: no inline comments, one kept finding with no
+  // resolvable anchor — the file comes out empty either way.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (line: unknown): void => {
+    logs.push(String(line));
+  };
+  try {
+    const { runImpl } = fakeRun({
+      review: { summary: "summary", inlineComments: [], confidence: "medium" },
+      findings: [
+        { id: "F3", expert: "x", severity: "optional", title: "t", body: "No anchor here.", path: "src/wide.ts" },
+      ],
+    });
+
+    // Full profile (the unset default): the pool was considered and
+    // nothing serialized, because the kept finding had no anchor.
+    await runBenchAdapter(envFor(dir), { runImpl, now: () => 10 });
+    assert.ok(
+      logs.some((l) =>
+        l.includes("none serialized — every kept finding was a verified non-issue or lacked a resolvable anchor or message"),
+      ),
+      `full-profile note missing from: ${JSON.stringify(logs)}`,
+    );
+
+    // Github profile: the pool was never merged, so the file is empty
+    // because the narrator posted no inline comments.
+    logs.length = 0;
+    const githubEnv = envFor(dir);
+    githubEnv.BOOP_BENCH_EMISSION = "github";
+    await runBenchAdapter(githubEnv, { runImpl, now: () => 10 });
+    assert.ok(
+      logs.some((l) =>
+        l.includes("the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary"),
+      ),
+      `github-profile note missing from: ${JSON.stringify(logs)}`,
+    );
+  } finally {
+    console.log = originalLog;
     await rm(dir, { recursive: true, force: true });
   }
 });
