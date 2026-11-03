@@ -71,6 +71,7 @@ import { fileURLToPath } from "node:url";
 import { run } from "./index.ts";
 import {
   findingsKey,
+  normalizeBenchPath,
   serializeBenchFindings,
   validateBenchFindingsFile,
   type BenchFindingsFile,
@@ -348,6 +349,30 @@ export function makeBenchOctokit(): OctokitLike {
 
 // --- the adapter -----------------------------------------------------------------
 
+/**
+ * fileLineCountAtHead reads one checkout file and returns its
+ * editor-accurate line count, or null when the file cannot be read —
+ * the caller treats null as "anchor unresolvable at pr.head" and
+ * counts the row instead of serializing it. A path with an interior
+ * `..` segment returns null without touching the fs: the probe must
+ * never read outside the checkout.
+ */
+async function fileLineCountAtHead(
+  relPath: string,
+  repoDir: string,
+  fsImpl: typeof fs,
+): Promise<number | null> {
+  if (relPath.split("/").includes("..")) return null;
+  try {
+    const content = await fsImpl.readFile(path.join(repoDir, relPath), "utf8");
+    const lines = content.split("\n");
+    if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    return lines.length;
+  } catch {
+    return null;
+  }
+}
+
 export type BenchAdapterOptions = {
   /** The pipeline entry point; tests inject a stub. Defaults to the real run. */
   runImpl?: typeof run;
@@ -384,9 +409,12 @@ export type BenchAdapterResult = {
   // the kill filter's own input count is not recoverable from final
   // state). The pool-side counts are measured under every profile, so
   // a comparison run shows what the inline-only shape dropped.
-  // serializedFindings mirrors file.findings.length.
+  // serializedFindings mirrors file.findings.length. The count fields
+  // carry `Count` suffixes so they cannot be mistaken for the
+  // arrays they summarize (BenchSerializeInput.keptFindings is the
+  // pool array itself).
   rawFindings: number;
-  keptFindings: number;
+  keptFindingsCount: number;
   keptWithAnchor: number;
   serializedFindings: number;
   wallMs: number;
@@ -644,6 +672,37 @@ export async function runBenchAdapter(
   const keptFindings = state.findings ?? [];
   const rejectedCount = state.rejectedFindings?.length ?? 0;
   const mergePool = inputs.emission === "full";
+  // A value the gate does not recognize is a typo in the run matrix:
+  // the behavior stays the comparison shape (the settled rule — only
+  // the exact "full" activates the profile), but it says so loudly,
+  // because a silently capped narrator corrupts the A/B's baseline.
+  if (inputs.emission !== "full" && inputs.emission !== "github") {
+    console.error(
+      `[bench] BOOP_BENCH_EMISSION='${inputs.emission}' is not a recognized profile (expected "full" or "github") — running the github comparison shape (capped narrator, inline-only file)`,
+    );
+  }
+
+  // BOOP-465: pool rows anchor at the expert's own post-diff line, and
+  // the adapter CAN verify that anchor exists at pr.head — the checkout
+  // is mounted right here. The path must exist in the checkout and the
+  // line must fall inside the file; anything else (hallucinated path,
+  // beyond-EOF line, an interior `..` escaping the checkout) is
+  // counted, never serialized — the invented-anchor class the line-0
+  // rule exists for. Pre-resolve per distinct path (the probe is sync;
+  // a read failure fails closed), keyed by the normalized path the
+  // serializer will probe with.
+  const lineCounts = new Map<string, number | null>();
+  await Promise.all(
+    [...new Set(keptFindings.map((f) => (f ? normalizeBenchPath(f.path ?? undefined) : null)).filter((p): p is string => p !== null))].map(
+      async (relPath) => {
+        lineCounts.set(relPath, await fileLineCountAtHead(relPath, inputs.repoDir, fs));
+      },
+    ),
+  );
+  const anchorResolvesAtHead = (relPath: string, line: number): boolean => {
+    const count = lineCounts.get(relPath);
+    return count != null && line >= 1 && line <= count;
+  };
 
   const { file, skipped, pool } = serializeBenchFindings({
     identity,
@@ -651,6 +710,7 @@ export async function runBenchAdapter(
     inlineComments,
     keptFindings,
     mergePool,
+    anchorResolvesAtHead,
     timeInMs: wallMs,
   });
   const rawFindings = pool.kept + rejectedCount;
@@ -692,7 +752,7 @@ export async function runBenchAdapter(
     skippedInlines: skipped,
     unanchoredInlines,
     rawFindings,
-    keptFindings: pool.kept,
+    keptFindingsCount: pool.kept,
     keptWithAnchor: pool.keptWithAnchor,
     serializedFindings: file.findings.length,
     wallMs,

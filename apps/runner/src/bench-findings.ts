@@ -28,19 +28,21 @@
 // under `mergePool`, appends the rows the inlines do not already
 // cover — a finding the narrator folded into the summary or left
 // unanchored still reaches the judge. The pool never bends the
-// inline rules: a kept finding is deduped against the inlines by its
-// finding id (the inline's narratorId, through the same normalizer
-// the narrate stage uses) or by the (normalized path, start line)
-// key, the inline's message wins where both exist, and the row
-// counts once. A pool row with no resolvable anchor is counted and
-// never serialized — no guessed lines, unchanged rule.
+// inline rules: a kept finding is deduped against the inlines by the
+// (normalized path, start line) key or by its narrator tag — the
+// severity-relative position `narratorTagIndex` mints, corroborated
+// by the inline anchoring in the finding's file (a finding's own `id`
+// is internal bookkeeping the narrator never sees) — the inline's
+// message wins where both exist, and the row counts once. A pool row
+// with no resolvable anchor is counted and never serialized — no
+// guessed lines, unchanged rule.
 //
 // Pure module: no fs, no env, no clock. `src/bench-adapter.ts` does
 // the I/O around it, and `scripts/bench-local.ts` re-validates the
 // written files with the same validator the container path runs.
 
 import type { Finding, InlineComment } from "./types.ts";
-import { parseNarratorTag } from "./lib/summary_reconcile.ts";
+import { parseNarratorTag, narratorTagIndex } from "./lib/summary_reconcile.ts";
 
 // --- shapes ---------------------------------------------------------------
 
@@ -124,6 +126,16 @@ export type BenchSerializeInput = {
    * byte-identical to the inline-only shape.
    */
   mergePool?: boolean;
+  /**
+   * BOOP-465: verifies a pool row's anchor exists at `pr.head` — the
+   * adapter supplies it from the checkout (the path must exist and the
+   * line must fall inside the file). A row that fails is counted, not
+   * serialized: a beyond-EOF or missing-file anchor is exactly the
+   * invented-anchor class the line-0 rule exists for. Absent (tests,
+   * the legacy call shape) every well-formed anchor is treated as
+   * resolvable; the adapter always supplies it in production.
+   */
+  anchorResolvesAtHead?: (path: string, line: number) => boolean;
   /** Wall clock of the adapter run, when the caller measured one. */
   timeInMs?: number;
 };
@@ -142,13 +154,13 @@ export type BenchPoolFunnel = {
   kept: number;
   /** Verified non-issues (BOOP-360) — counted, never serialized: the pipeline itself verified these are not defects. */
   nonIssues: number;
-  /** Pool rows with no resolvable anchor (no path, no integer line > 0) — counted, never serialized, no line guessed. */
+  /** Pool rows with no resolvable anchor — no path, no integer line > 0, or the anchor unresolvable against the checkout at `pr.head` (when the caller supplies `anchorResolvesAtHead`) — counted, never serialized, no line guessed. */
   unanchoredKept: number;
   /** Pool rows with an anchor but no usable message — counted, never serialized. */
   unserializedKept: number;
   /** Pool rows with a resolvable anchor and a message — the emission candidates. */
   keptWithAnchor: number;
-  /** Anchored pool rows already covered by an inline — by the finding's id with the inline anchored in the finding's file, or the same (path, start line) key; the inline's message wins, the row counts once. */
+  /** Anchored pool rows already covered by an inline — by the same (path, start line) key, or the finding's narrator tag (the reconciler's severity-relative position) with the inline anchored in the finding's file; the inline's message wins, the row counts once. */
   dedupedAgainstInline: number;
   /** Anchored, undeduped pool rows appended to the file (always 0 when mergePool is off). */
   mergedFromPool: number;
@@ -175,19 +187,26 @@ export type BenchSerializeResult = {
  * `pr.head`, and that is the same anchor the durable-review failure
  * path posts inline comments under. It is never re-resolved (a
  * Finding carries no `existing_code` snippet to resolve) and never
- * written without one: no path, no integer line > 0, and the row is
- * counted, not serialized (the line-0 rule, unchanged — BOOP-438).
+ * written without one: no path, no integer line > 0 — or an anchor
+ * the caller's `anchorResolvesAtHead` probe refutes (missing file,
+ * line beyond EOF) — and the row is counted, not serialized (the
+ * line-0 rule, unchanged — BOOP-438).
  *
  * BOOP-465: when the caller passes the post-kill-filter kept pool,
  * `mergeKeptPool` measures it and — under `mergePool` — appends the
  * rows the inlines do not already cover, after every inline row
  * (inline rows keep their order; the file is byte-identical to the
- * inline-only shape whenever no pool merges). Coverage is the
- * finding's id **with the inline anchored in the finding's file** — a
- * hallucinated or misassigned tag never suppresses the pool row it
- * names — or the same (path, start line) key, which also catches
- * resolver-corrected inlines whose line no longer matches the stale
- * anchor. Either way the inline's message wins; the row counts once.
+ * inline-only shape whenever no pool merges). Coverage is the same
+ * (path, start line) key — exact agreement only — or the finding's
+ * narrator tag (the reconciler's severity-relative position, minted
+ * by `narratorTagIndex`; a finding's own `id` is internal bookkeeping
+ * the narrator never sees) **with the inline anchored in the finding's
+ * file**. The tag signal is what covers a resolver-corrected inline
+ * whose line no longer matches the stale anchor — the key cannot, by
+ * construction, match across that drift. A hallucinated or misassigned
+ * tag never suppresses the pool row it names (wrong-file match ⇒ the
+ * row is retained). Either way the inline's message wins; the row
+ * counts once.
  */
 export function serializeBenchFindings(
   input: BenchSerializeInput,
@@ -196,11 +215,13 @@ export function serializeBenchFindings(
   let skipped = 0;
   // The dedupe evidence the pool rows are measured against, from the
   // rows the inlines actually produced: their (path, start line) keys,
-  // and — per canonical narrator id — the files the inlines carrying
-  // that id anchored in. A skipped inline produced no row and covers
-  // nothing.
-  const inlineAnchors = new Map<string, Set<number>>();
-  const inlineIds = new Map<string, Set<string>>();
+  // and — per canonical narrator tag — the files the inlines carrying
+  // that tag anchored in. A skipped inline produced no row and covers
+  // nothing (the registration below both skip `continue`s).
+  const evidence: InlineDedupeEvidence = {
+    anchors: new Map<string, Set<number>>(),
+    ids: new Map<string, Set<string>>(),
+  };
   for (const inline of input.inlineComments ?? []) {
     if (!inline) continue;
     const file = normalizeBenchPath(inline.path);
@@ -221,23 +242,29 @@ export function serializeBenchFindings(
       continue;
     }
     findings.push({ file, start_line: start, end_line: end, message, producer: input.agent });
-    let lines = inlineAnchors.get(file);
+    let lines = evidence.anchors.get(file);
     if (!lines) {
       lines = new Set<number>();
-      inlineAnchors.set(file, lines);
+      evidence.anchors.set(file, lines);
     }
     lines.add(start);
     const inlineId = parseNarratorTag(inline.narratorId);
     if (inlineId) {
-      let paths = inlineIds.get(inlineId);
+      let paths = evidence.ids.get(inlineId);
       if (!paths) {
         paths = new Set<string>();
-        inlineIds.set(inlineId, paths);
+        evidence.ids.set(inlineId, paths);
       }
       paths.add(file);
     }
   }
-  const pool = mergeKeptPool(input, findings, inlineAnchors, inlineIds);
+  // The pool's narrator tags, minted positionally the way the
+  // reconciler numbers the narrator's table (narratorTagIndex): B1 is
+  // the first blocking finding in emit order, over an index that skips
+  // non-issues and path-less findings — the same numbering the inline
+  // tags refer to. Built once; a finding's own `id` never joins here.
+  const tagByFinding = input.keptFindings ? narratorTagIndex([...input.keptFindings]) : new Map<Finding, string>();
+  const pool = mergeKeptPool(input, findings, evidence, tagByFinding);
   const file: BenchFindingsFile = {
     pr: {
       repo: input.identity.repo,
@@ -255,27 +282,42 @@ export function serializeBenchFindings(
 }
 
 /**
+ * InlineDedupeEvidence is the coverage evidence the inline rows carry
+ * for the pool: their serialized (path, start line) keys, and — per
+ * canonical narrator tag — the files the inlines carrying that tag
+ * anchored in. One concept, built together in the inline loop.
+ */
+type InlineDedupeEvidence = {
+  anchors: Map<string, Set<number>>;
+  ids: Map<string, Set<string>>;
+};
+
+/**
  * mergeKeptPool classifies the post-kill-filter pool against the
  * inline rows and, when `mergePool` is on, appends the rows that
  * reach the judge. An anchored kept finding the narrator did not
  * inline becomes one row: message = the finding's body (the expert's
  * "what is wrong and why"), falling back to its title; end_line =
  * start_line, the contract's single-line default — a Finding carries
- * no snippet window, only the expert's own post-diff line. A row the
- * narrator already inlined is skipped — matched by finding id (the
- * inline's narratorId, through the normalizer the narrate stage's
- * attachFindingSnippets uses, so `B1` and `B-1` name the same
- * finding even when the resolver corrected the inline's line) or by
- * the same (normalized path, start line) key — the inline's message
- * wins and the row counts once. Nothing is invented: no resolvable
- * anchor (no path, no integer line > 0) or no message and the row is
+ * no snippet window, only the expert's own post-diff line, which the
+ * caller's `anchorResolvesAtHead` probe (when supplied) must not
+ * refute. A row the narrator already inlined is skipped — matched by
+ * the same (normalized path, start line) key, or by the finding's
+ * narrator tag (the severity-relative position `narratorTagIndex`
+ * mints, the numbering the inline tags refer to — a finding's own
+ * `id` is internal and never joins) **with the inline anchored in the
+ * finding's file**, so `B1` and `B-1` name the same finding even when
+ * the resolver corrected the inline's line, while a misassigned tag
+ * whose inline anchored elsewhere never suppresses the row it names.
+ * The inline's message wins and the row counts once. Nothing is
+ * invented: no resolvable anchor or no message and the row is
  * counted, never serialized — the line-0 rule, unchanged (BOOP-438).
  */
 function mergeKeptPool(
   input: BenchSerializeInput,
   findings: BenchFinding[],
-  inlineAnchors: Map<string, Set<number>>,
-  inlineIds: Map<string, Set<string>>,
+  evidence: InlineDedupeEvidence,
+  tagByFinding: Map<Finding, string>,
 ): BenchPoolFunnel {
   const funnel: BenchPoolFunnel = {
     kept: 0,
@@ -304,6 +346,14 @@ function mergeKeptPool(
       funnel.unanchoredKept += 1;
       continue;
     }
+    // The anchor must exist at pr.head when the caller can check: a
+    // missing file or a line beyond EOF is provably not exact at
+    // pr.head — the invented-anchor class the line-0 rule exists for.
+    // Fail-closed: an uncheckable anchor is counted, not serialized.
+    if (input.anchorResolvesAtHead && !input.anchorResolvesAtHead(file, line)) {
+      funnel.unanchoredKept += 1;
+      continue;
+    }
     const message =
       (typeof f.body === "string" ? f.body.trim() : "") ||
       (typeof f.title === "string" ? f.title.trim() : "");
@@ -313,18 +363,22 @@ function mergeKeptPool(
     }
     funnel.keptWithAnchor += 1;
     // Covered by an inline: the same (path, start line) key, or the
-    // finding's own id — but the id counts as coverage only when the
-    // inline anchored in the finding's file. The narrator's tag is its
-    // own claim; a mis-tagged inline (a hallucinated or misassigned
-    // B1) must not silently delete the pool row it names, and the
-    // anchors are the evidence the tag names this finding. The line
-    // may drift — the resolver relocates the snippet within the file —
-    // which is exactly the case the id match exists for. A
+    // finding's narrator tag — the severity-relative position the
+    // reconciler mints (the numbering the inline tags refer to; a
+    // finding's own id is internal bookkeeping that can be arbitrary
+    // or stale after rejections, so it never joins here) — but the tag
+    // counts as coverage only when the inline anchored in the
+    // finding's file. The narrator's tag is its own claim; a
+    // misassigned tag must not silently delete the pool row it names,
+    // and the anchors are the evidence the tag names this finding.
+    // The line may drift — the resolver relocates the snippet within
+    // the file — which is exactly the case the tag match exists for
+    // (the start-line key cannot match across that drift). A
     // wrong-file match is retained instead: an over-serialized row
     // costs the judge a duplicate, a suppressed row costs the finding.
-    const id = parseNarratorTag(f.id) ?? f.id;
-    const coveredById = id ? (inlineIds.get(id)?.has(file) ?? false) : false;
-    if (coveredById || inlineAnchors.get(file)?.has(line)) {
+    const tag = tagByFinding.get(f);
+    const coveredByTag = tag ? (evidence.ids.get(tag)?.has(file) ?? false) : false;
+    if (coveredByTag || evidence.anchors.get(file)?.has(line)) {
       funnel.dedupedAgainstInline += 1;
       continue;
     }

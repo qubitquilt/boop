@@ -280,6 +280,25 @@ function idFromFinding(index: Record<Severity, Finding[]>, f: Finding): string {
   return `${tierPrefix(sev)}${n + 1}`;
 }
 
+// narratorTagIndex mints the narrator-facing tag for every finding the
+// way the reconciler numbers the narrator's table: severity-relative
+// and positional (B1 = the first blocking finding in emit order, over
+// an index that skips verified non-issues and findings without a
+// path:line). Exported for the bench serializer (BOOP-465), which must
+// join pool findings to the narrator's inline tags through THIS
+// numbering — a finding's own `id` is internal bookkeeping the
+// narrator never sees, and expert / static-analysis ids can be
+// arbitrary or stale after rejections, so normalizing `f.id` would
+// join by the wrong key.
+export function narratorTagIndex(findings: Finding[]): Map<Finding, string> {
+  const index = indexBySeverity(findings);
+  const out = new Map<Finding, string>();
+  for (const list of Object.values(index)) {
+    for (const f of list) out.set(f, idFromFinding(index, f));
+  }
+  return out;
+}
+
 // lookupById resolves (prefix, num) against the canonical index
 // AND looks up the matching inline's path:line in the byId index.
 // Returns the canonical Finding or undefined when (prefix, num)
