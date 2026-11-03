@@ -102,6 +102,7 @@ import {
   gatherSubStage,
   killFilterSubStage,
   metaReviewSubStage,
+  preExistingGateSubStage,
   priorAdjudicationsSubStage,
   priorFindingsSubStage,
 } from "./workflow_findings_stages.ts";
@@ -315,6 +316,7 @@ type SubStageId =
   | "obligations"
   | "static-analysis"
   | "kill-filter"
+  | "pre-existing-gate"
   | "prior-findings"
   | "relevance-provenance"
   | "meta-review"
@@ -681,6 +683,20 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     failureMode: "forward",
     gate: openGate,
     run: killFilterSubStage,
+  },
+  {
+    id: "pre-existing-gate",
+    statusStage: null,
+    description:
+      "BOOP-471: the mechanical pre-existing gate. For each kept finding with a path and line, compare the flagged lines' content (the window around the anchor in the file at HEAD, whitespace- and diff-marker-normalized) against the file at the review's base commit. A finding whose flagged code is present at base is STAMPED pre-existing and STAYS a kept finding — the summary stage moves its row into the labeled pre-existing section and the inlines stage does not post it, while the narrator still sees it so the benchmark's serialization-as-usual carries it (the maintainer's 2026-11-03 decision; PR #832 counts pre-existing findings among the golden TPs). Fail-soft: a read failure, a file new at base, or an unevaluable window leaves the finding untouched. No LLM call (ADR-RETRO-C-02's mechanical sub-stage shape).",
+    input: "state.findings (post-kill-filter), ctx.scope, repoDirFor(ctx, deps), deps.fs, deps.execFile",
+    output:
+      "state.findings (stamped in place), state.preExistingSummary",
+    idempotent: true,
+    retryable: false,
+    failureMode: "forward",
+    gate: openGate,
+    run: preExistingGateSubStage,
   },
   {
     id: "prior-findings",

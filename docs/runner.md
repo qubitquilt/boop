@@ -26,16 +26,16 @@ See also: [README](../apps/runner/README.md), [architecture](./architecture.md),
 
 ## Review pipeline (sub-workflow)
 
-The `sniff` macro-stage walks this 31-sub-stage workflow
+The `sniff` macro-stage walks this 32-sub-stage workflow
 (`REVIEW_SUB_STAGES` in `lib/workflow.ts`):
 
 checkpoint → scope → select → repo-context → ci-artifact → rules →
 pr-narrative → walkthrough → code-graph → learnings → mined-rules →
 risk-areas → classify → prior-adjudications → dispatch → gather →
-obligations → static-analysis → kill-filter → prior-findings →
-relevance-provenance → meta-review → adversary → adversary-traps →
-narrate → ste-lint-mechanical → ste-lint-polisher → reflection →
-mined-rules-miner → record-provenance → record-risk-areas.
+obligations → static-analysis → kill-filter → pre-existing-gate →
+prior-findings → relevance-provenance → meta-review → adversary →
+adversary-traps → narrate → ste-lint-mechanical → ste-lint-polisher →
+reflection → mined-rules-miner → record-provenance → record-risk-areas.
 
 `checkpoint` (BOOP-301) is the fail-closed re-review scope gate.
 It narrows the diff to `previousHead...head` only when the prior
@@ -918,6 +918,87 @@ It shares the adversary pass's switches: `BOOP_ADVERSARY_ENABLED=0`
 (or `false`), `BOOP_DECISION_ADVERSARY=0`, and the module-wide
 `BOOP_DECISIONS_ENABLED=0` each skip it and spend no call.
 
+### The pre-existing gate (BOOP-471)
+
+The `pre-existing-gate` sub-stage runs right after `kill-filter` and is
+the review's mechanical "is the flagged code unchanged at base?" check
+(`lib/preexisting.ts` — the ADR-RETRO-C-02 sub-stage shape: no lens
+file, no skill-catalog change, no LLM call). The 20261102-150555 retro
+(§4.7) found the run's matched security FPs were all findings about
+code the PR did not touch — symlink canonicalization, a ReDoS behind
+an input cap, a symlinked media root — flagged from a changed line
+nearby. The gate targets that shape.
+
+The signal is mechanical and approximate, and this is the statement of
+the approximation:
+
+- For each kept finding with a path and line (verified non-issues are
+  exempt — they are not defect claims), the gate reads the flagged
+  window: the ±2-line window around the anchor in the file at HEAD,
+  each line whitespace- and diff-marker-normalized (`line_anchor.ts`'s
+  shared normalizer — the same one the inline anchor resolver and the
+  BOOP-381 re-anchor use). A window whose normalized content is under
+  20 characters — a `}`-shaped neighborhood where the window clamps at
+  a file edge or around blank lines — cannot identify a location in
+  the file and would match anywhere in the base file, so it is
+  unevaluable and the finding stays untouched (PR #835 review O2).
+- The gate reads the base-side file with `git show <base>:<path>`,
+  where `<base>` is the merge base of the review range's two sides —
+  the commit the three-dot diff is computed against. On a narrowed
+  re-review that is the previous head, the checkpoint gate having
+  verified the ancestry. The reads are memoized per path.
+- Every window line matching a contiguous run in the base-side file →
+  the finding targets pre-existing code. Anything else — a line the
+  diff introduced or modified, a file the PR created (the blob is
+  absent at base), a failed read, an anchor outside the file — leaves
+  the finding untouched. The content match cannot see WHY a line is
+  unchanged, so a defect a nearby change introduced can still be
+  stamped when its own lines are untouched, and a pre-existing defect
+  whose lines sit beyond a hunk's context is already unanchorable
+  (BOOP-438) before this gate runs.
+
+**What the gate knows, and the one thing it must not claim** (PR #832's
+golden-miss analysis: the golden ReviewBench set counts 23 `pre-existing`
+and 14 `exacerbated-by-pr` findings as TPs): the flagged code is
+unchanged at the base commit. The gate cannot tell a pre-existing
+defect from one the PR exacerbates, so the label and the summary
+section state only that fact and never a causal claim about the PR.
+
+**The demotion is presentational, and it is never silent** (the
+maintainer's 2026-11-03 decision). The stamped finding STAYS a kept
+finding:
+
+- the summary stage moves its row out of the Findings table into a
+  labeled section — `## Pre-existing code (unchanged at the base
+commit; this PR may still worsen its behavior)` — appended after the
+  STE polisher, so the label survives every summary path. A stamped
+  finding whose inline the anchor resolver already folded (BOOP-438)
+  renders in the fold section instead and is not rendered twice; a
+  table row the surgery cannot attribute to a kept finding is left
+  alone (doubt keeps).
+- the inlines stage does not post the stamped finding's inline
+  comment — the labeled note is the author's surface. The review's own
+  `inlineComments` list is untouched, which is what keeps the
+  benchmark's serialization-as-usual intact: the demoted finding is
+  still a row in the bench findings file (`bench-findings.ts` reads
+  what the review stage left), and the bench path is untouched by the
+  change.
+- the stamp (`preExisting: true` + `preExistingReason`, the base
+  match) rides the kept finding into findings.json — the marker
+  survives to the artifacts without a second ledger array.
+
+Fail-soft by contract: a failed read leaves the finding untouched, a
+missing base blob is the "new at base" answer rather than an error,
+and the stage never throws — one bad lookup must never erase a
+review. The stage logs one aggregate line (`checked` / `demoted` /
+`kept` / the base sha) plus one line per stamped finding, the same
+funnel shape the kill filter logs. The counts land on
+`state.preExistingSummary` (`ran`, `checked`, `demoted`, and a
+`reason` on the skip paths), so a retrospective can tell "checked,
+nothing stamped" from "the gate never ran". The gate runs once, before
+the meta-review loop: findings a refine re-pass or the trap pass
+merges later meet the kill filter re-gate but not this gate.
+
 ### The per-language rule layer (BOOP-305)
 
 The `rules` sub-stage reads the rule catalog from the runner-config
@@ -1017,6 +1098,8 @@ apps/runner/
 │       │   └── skill_index.gen.ts  # generated index (name, description, effort, bucket)
 │       ├── pr_narrative.ts         # BOOP-PR-META PR grounding narrative (local mode)
 │       ├── kill_filter.ts          # mechanical pre-narrate gate (orphan / underweight / duplicate findings)
+│       ├── preexisting.ts          # BOOP-471 the mechanical pre-existing gate (content match at base, stamp in place, fail-soft) + the stamp predicate and its id-invariant logs
+│       ├── preexisting-section.ts  # BOOP-471 the summary section's presentation (heading, explainer, bullets, dedupe guard)
 │       ├── rule_escalate.ts        # project-rule severity escalator
 │       ├── prior_findings.ts       # prior-run triage: fixed / still-open / not-verifiable; snippet re-anchor (BOOP-381)
 │       ├── checkpoint.ts           # BOOP-301 fail-closed re-review scope gate + config fingerprint
@@ -1076,7 +1159,7 @@ apps/runner/
 └── Makefile                        # install / typecheck / build / test / docker
 ```
 
-The suite holds 79 `*.test.ts` files — 69 under `src/`, 10 under
+The suite holds 127 `*.test.ts` files — 111 under `src/`, 16 under
 `scripts/` (see [Tests](#tests)). One sibling test per module is
 the pattern, with two known gaps: `src/lib/prompt_parts.ts` and
 `src/lib/slots.ts` have no sibling test yet (their coverage is

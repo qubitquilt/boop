@@ -807,6 +807,19 @@ export type State = {
     rejected: number;
     reason?: string;
   };
+  // BOOP-471: the pre-existing gate's audit trail. `ran` is false on
+  // the skip and fail-soft paths, so a retrospective can tell
+  // "checked, nothing stamped" from "the gate never ran"; `reason`
+  // names a deliberate skip (no repo, no scope, no base commit). The
+  // stamped findings stay in `state.findings` — the demotion is
+  // presentational (the summary + inlines stages read the stamps
+  // off the kept list).
+  preExistingSummary?: {
+    ran: boolean;
+    checked: number;
+    demoted: number;
+    reason?: string;
+  };
   // True when the classifier fell back (LLM failure, empty
   // reply, unknown type). Set by the classify sub-stage; the
   // narrate sub-stage reads it to add a coverage gap and cap
@@ -1342,6 +1355,19 @@ export type Finding = {
   // that reaches the ledger and the dashboard is the finding's lens
   // ("adversary-trap") and the source note in its body.
   adversaryGenerated?: boolean;
+  // BOOP-471: the pre-existing gate's demote marker. The finding's
+  // flagged code is present at the base commit: the finding stays a
+  // kept finding, but its presentation is demoted — the summary stage
+  // moves its row into the labeled "Pre-existing code" section and the
+  // inlines stage does not post it. The stamp itself is the explicit
+  // marker: it rides the kept finding into findings.json, so the
+  // demotion is never a silent reclassification. `preExistingReason`
+  // is the mechanical evidence the gate demoted on (the base match),
+  // the same reason/artifact pairing the reject stamps use. The gate
+  // states what it knows (the code is unchanged at base) and no causal
+  // claim about the PR.
+  preExisting?: boolean;
+  preExistingReason?: string;
   // BOOP-437: the GitHub review-comment id the inline for this finding
   // landed as — freshly posted (the created REST id) or dedup-skipped
   // (the existing comment's id, captured from the dedup listing). The

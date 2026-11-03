@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   STAGES,
   REVIEW_SUB_STAGES,
+  runSubWorkflow,
   statusStageFor,
   checklistUpdatesForStage,
   checkpointSubStage,
@@ -12,7 +13,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage, anchorBlock } from "./workflow_test_helpers.ts";
 
 
 test("rules sub-stage binds the rule catalog to the selected files (BOOP-305)", async () => {
@@ -290,4 +291,408 @@ test("summary stage appends the degraded note past bare-marker narrator prose (B
   const body = octo.calls.createComment[0]?.body as string;
   assert.equal(body.split("**Coverage:**").length - 1, 2);
   assert.match(body, /> \*\*Coverage:\*\* the deterministic file selector did not run/);
+});
+
+// --- BOOP-471: the summary stage demotes the pre-existing findings' ---
+
+// The gate stamps a finding whose flagged code is unchanged at base;
+// the stamped finding STAYS a kept finding (the maintainer's
+// 2026-11-03 decision — the narrator saw it and the benchmark's
+// serialization-as-usual carries it), and the summary stage moves its
+// presentation: the Findings-table row leaves, the labeled
+// "Pre-existing code" section arrives.
+const PRE471_TABLE = [
+  "## Findings",
+  "",
+  "| ID | Tier | File : Line | Summary |",
+  "| -- | ---- | ----------- | ------- |",
+  "| B1 | 🔴 Blocking | `src/extract.go:40` | old defect |",
+  "| B2 | 🔴 Blocking | `src/new.go:7` | new defect |",
+  "",
+].join("\n");
+
+function pre471Finding(over: Record<string, unknown> = {}) {
+  return {
+    id: "pre-1",
+    expert: "security",
+    severity: "blocking",
+    title: "old defect",
+    body: "the extraction does not canonicalize the target path",
+    path: "src/extract.go",
+    line: 40,
+    preExisting: true,
+    preExistingReason: "flagged code present at base abc1234 (matched base line 3)",
+    ...over,
+  };
+}
+
+test("summary stage demotes the stamped findings' rows into the pre-existing section (BOOP-471)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: `## TL;DR\nLooks good.\n\n${PRE471_TABLE}`,
+    },
+    findings: [
+      pre471Finding(),
+      {
+        id: "kept-1",
+        expert: "security",
+        severity: "blocking",
+        title: "new defect",
+        body: "the new call site mishandles the empty list",
+        path: "src/new.go",
+        line: 7,
+      },
+    ],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  // The labeled section carries the demoted finding — the wording
+  // states only what the mechanism knows.
+  assert.ok(body.includes("Pre-existing code (unchanged at the base commit"), body);
+  assert.match(body, /- `pre-1` \(src\/extract\.go\) old defect/);
+  assert.match(body, /may still worsen/);
+  assert.doesNotMatch(body, /did not introduce|not introduced/);
+  // The stamped row left the Findings table; the kept row stayed. The
+  // demoted finding renders exactly once (in the section).
+  assert.ok(!/src\/extract\.go:40/.test(body), "the demoted row's path:line must be gone");
+  assert.equal(body.split("old defect").length - 1, 1);
+  assert.match(body, /new defect/);
+});
+
+test("summary stage renders the section even when the narrator wrote no row for the stamped finding (BOOP-471)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: `## TL;DR\nLooks good.\n\n${PRE471_TABLE}`,
+    },
+    findings: [
+      // The stamped finding has no row in the table above (the
+      // narrator folded it into prose or wrote none).
+      pre471Finding({ title: "orphan pre-existing defect" }),
+      {
+        id: "kept-1",
+        expert: "security",
+        severity: "blocking",
+        title: "new defect",
+        body: "b",
+        path: "src/new.go",
+        line: 7,
+      },
+    ],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.ok(body.includes("Pre-existing code (unchanged at the base commit"), body);
+  assert.match(body, /- `pre-1` \(src\/extract\.go\) orphan pre-existing defect/);
+  // The unattributable row is never dropped (doubt keeps): B2's row stays.
+  assert.match(body, /\*\*new defect\*\*/);
+});
+
+test("a stamped finding the fold section already renders is not rendered twice (BOOP-471)", async () => {
+  // BOOP-438: the anchor resolver folded the stamped finding's inline
+  // (unanchorable) at narrate; the fold section renders it. The
+  // pre-existing section must not render it a second time.
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: [
+        "## TL;DR",
+        "Looks good.",
+        "",
+        "## Findings without a resolved anchor",
+        "",
+        "These findings could not be anchored to a line in the diff. They are listed here so they are not lost; no line was guessed.",
+        "",
+        "- `B1` (src/extract.go) the extraction does not canonicalize the target path",
+      ].join("\n"),
+    },
+    findings: [pre471Finding({ title: "old defect" })],
+    dedupeRecord: [
+      { id: "pre-1", path: "src/extract.go", line: 0, foldedInto: null, method: "anchorless-fold" },
+    ],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.ok(!body.includes("Pre-existing code"), body);
+  assert.match(body, /Findings without a resolved anchor/);
+  assert.equal(body.split("canonicalize").length - 1, 1);
+});
+
+test("summary stage appends nothing when no finding is stamped (BOOP-471)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: `## TL;DR\nLooks good.\n\n${PRE471_TABLE}`,
+    },
+    findings: [
+      {
+        id: "kept-1",
+        expert: "security",
+        severity: "blocking",
+        title: "new defect",
+        body: "b",
+        path: "src/new.go",
+        line: 7,
+      },
+    ],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.ok(!body.includes("Pre-existing code"), body);
+  // The kept finding's row survives the presented rewrite.
+  assert.match(body, /\*\*new defect\*\*/);
+});
+
+// --- BOOP-471 round 2: the fold interaction through the composition -----
+
+// The narrate→summary two-stage case (PR #835 review round 2, F1's
+// second half): a stamped finding whose inline the anchor resolver
+// ACTUALLY folded (the snippet matches nothing) — the fold is produced
+// by the resolver, not a seeded dedupeRecord. The summary stage must
+// skip the pre-existing section for it (the fold section already
+// renders it), so the finding renders exactly once.
+//
+// The fold shape is the resolver's own rule: the flagged file is in the
+// changed set (so it is not routed to Adjacent observations) but its
+// diff hunks are deletion-only (no postable new-side line to guess),
+// which is the resolver's genuinely-unanchorable case. The flagged
+// window itself is intact at HEAD and unchanged at base, so the gate
+// stamps it.
+test("a stamped finding the resolver folded renders once, unlabeled (BOOP-471)", async () => {
+  // Base: nine lines, the flagged defect at line 5. Head: the PR
+  // deleted lines 8-9 (the diff's deletion-only hunk); the flagged
+  // window (lines 3-7) is intact and unchanged → stamped.
+  const legacyBase = [
+    "const legacyOne = 1;",
+    "const legacyTwo = 2;",
+    "const legacyThree = 3;",
+    "const legacyFour = 4;",
+    "const legacyDefect = unreleased();",
+    "const legacySix = 6;",
+    "const legacySeven = 7;",
+    "const legacyEight = 8;",
+    "const legacyNine = 9;",
+  ].join("\n");
+  const legacyHead = [
+    "const legacyOne = 1;",
+    "const legacyTwo = 2;",
+    "const legacyThree = 3;",
+    "const legacyFour = 4;",
+    "const legacyDefect = unreleased();",
+    "const legacySix = 6;",
+    "const legacySeven = 7;",
+  ].join("\n");
+  const diff = [
+    "diff --git a/src/new.ts b/src/new.ts",
+    "--- a/src/new.ts",
+    "+++ b/src/new.ts",
+    "@@ -10,3 +10,4 @@",
+    " const a = 1;",
+    "+const inserted = true;",
+    " const b = 2;",
+    " const c = 3;",
+    "diff --git a/src/legacy.ts b/src/legacy.ts",
+    "--- a/src/legacy.ts",
+    "+++ b/src/legacy.ts",
+    "@@ -8,2 +8,0 @@",
+    "-const legacyEight = 8;",
+    "-const legacyNine = 9;",
+  ].join("\n");
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd === "git" && args.includes("--name-only")) {
+        return { stdout: "src/new.ts\nsrc/legacy.ts\n" };
+      }
+      if (cmd === "git" && args[0] === "diff") return { stdout: diff };
+      if (cmd === "git" && args[0] === "merge-base") {
+        return { stdout: "abcdef0123456789abcdef0123456789abcdef01\n" };
+      }
+      // The gate's base blob read: the legacy file's nine-line base
+      // (the head copy lost lines 8-9; the flagged window did not).
+      if (cmd === "git" && args[0] === "show") return { stdout: legacyBase };
+      return { stdout: "" };
+    },
+    fs: {
+      readFile: async (p: string) =>
+        p.endsWith("legacy.ts")
+          ? legacyHead
+          : "const a = 1;\nconst b = 2;\nconst c = 3;\n",
+    },
+  });
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => [
+      {
+        id: "B-1",
+        expert: "stub-expert",
+        severity: "blocking" as const,
+        title: "rename",
+        body: "The rename hides a mutation the caller cannot see.",
+        path: "src/new.ts",
+        line: 13,
+      },
+      {
+        id: "F-1",
+        expert: "stub-expert",
+        severity: "follow-up" as const,
+        title: "legacy defect",
+        body: "The legacy call site never releases the acquired resource.",
+        path: "src/legacy.ts",
+        line: 5,
+      },
+    ],
+    gather: (f: unknown[]) => f,
+    metaReview: async () => ({ reDispatch: [] }),
+    runNarrator: async () => ({
+      summary: [
+        "## TL;DR",
+        "A body long enough to clear the parser's two-hundred-byte shape check, " +
+          "with a heading and a findings table so the structure guard accepts it.",
+        "",
+        "## Findings",
+        "",
+        "| ID | Tier | File : Line | Summary |",
+        "|----|------|-------------|---------|",
+        "| B1 | 🔴 Blocking | `src/new.ts:13` | rename |",
+        "| F1 | 🟡 Follow-up | `src/legacy.ts:5` | legacy defect |",
+      ].join("\n"),
+      inlineComments: [
+        // The stamped finding's snippet matches nothing: the resolver
+        // folds it (the fold this test needs, produced upstream). B1's
+        // snippet anchors against the diff hunk.
+        {
+          path: "src/new.ts",
+          line: 13,
+          body: "rename this",
+          narratorId: "B1",
+          existingCode: "const c = 3;",
+        },
+        {
+          path: "src/legacy.ts",
+          line: 5,
+          body: "legacy defect",
+          narratorId: "F1",
+          existingCode: "const not_here = 0;",
+        },
+      ],
+      confidence: "high" as const,
+    }),
+  };
+  const octo = fakeOctokit();
+  const state: any = {
+    passed: [],
+    sub: {},
+    openrouterApiKey: "fake",
+    octokit: octo,
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state);
+
+  // The gate stamped F-1 and the stamp survived the narrate path; the
+  // resolver folded F1's inline (the fold section carries it, the
+  // findings table lost the row, and the record names the fold).
+  const kept = state.findings as Array<{ id: string; preExisting?: boolean; preExistingReason?: string }>;
+  assert.equal(kept[1]?.id, "F-1");
+  assert.equal(kept[1]?.preExisting, true, "the gate's stamp must survive the narrate path");
+  assert.match(
+    (state.review as { summary: string }).summary,
+    /Findings without a resolved anchor/,
+  );
+  const record = (state.dedupeRecord as Array<{ id: string; method: string }>) ?? [];
+  assert.deepEqual(
+    record.filter((e) => e.method === "anchorless-fold").map((e) => e.id),
+    ["F-1"],
+    "the fold must be the resolver's, not a seeded record",
+  );
+
+  // The summary stage: the stamped finding is already rendered by the
+  // fold section, so the pre-existing section must not render.
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run({ ...fakeCtx }, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.ok(!body.includes("Pre-existing code"), body);
+  assert.match(body, /Findings without a resolved anchor/);
+  assert.match(body, /legacy defect/);
+  assert.equal(body.split("legacy defect").length - 1, 1, "single render");
+});
+
+// --- BOOP-471: the id-less stamp fails open, visibly ----------------------
+
+// PR #835 review sf-idless: a stamped finding without an id is
+// invisible to both consumers — the finding keeps its table row and
+// posts its inline (the pre-BOOP-471 behavior, fail open) — and the
+// fail-open must not be silent. The summary stage logs it.
+test("an id-less stamped finding keeps its row, renders no section, and is logged (BOOP-471)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: `## TL;DR\nLooks good.\n\n${PRE471_TABLE}`,
+    },
+    findings: [
+      // Stamped, id-less: the gate never writes this shape; a writer
+      // outside the gate would. The predicate skips it, so the row
+      // stays and no section renders — and the skip is logged.
+      { ...pre471Finding(), id: undefined },
+      {
+        id: "kept-1",
+        expert: "security",
+        severity: "blocking",
+        title: "new defect",
+        body: "b",
+        path: "src/new.go",
+        line: 7,
+      },
+    ],
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.ok(!body.includes("Pre-existing code"), body);
+  // The unattributable row is never dropped (doubt keeps).
+  assert.match(body, /\*\*old defect\*\*/);
+  const errs = deps.calls.errlog as Array<{ stage: string; msg: string }>;
+  assert.ok(
+    errs.some(
+      (e) =>
+        e.stage === "summary" &&
+        /carries no id/.test(e.msg) &&
+        /presentation demotion skips it/.test(e.msg),
+    ),
+    JSON.stringify(errs),
+  );
 });

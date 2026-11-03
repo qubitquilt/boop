@@ -74,10 +74,10 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 
 // --- sub-workflow --------------------------------------------------------
 
-test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior-adjudications, dispatch, gather, obligations, static-analysis, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
+test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior-adjudications, dispatch, gather, obligations, static-analysis, kill-filter, pre-existing-gate, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
   // Pinned by QUB-96 + multi-expert + STE polish. The
   // sub-workflow is structurally present. Today the list has
-  // eighteen sub-stages named here (thirty-one total):
+  // nineteen sub-stages named here (thirty-two total):
   //   - checkpoint (BOOP-301): fail-closed re-review scope gate.
   //   - select (BOOP-297): deterministic file selection before any
   //     LLM call; records per-file decisions and renders the scope
@@ -103,6 +103,13 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior
   //   - gather (QUB-95): de-dupe the findings
   //   - kill-filter (QUB-146): mechanical pre-narrate gate
   //     that drops orphan / underweight / duplicate findings
+  //   - pre-existing-gate (BOOP-471): mechanical demote of
+  //     findings whose flagged code is present unchanged at the
+  //     base commit — labeled in the summary's pre-existing
+  //     section, never a silent drop; fail-soft. The demoted
+  //     finding stays a kept finding, so the bench findings file
+  //     still carries it (the maintainer's 2026-11-03 decision;
+  //     PR #832) — there is no bench switch.
   //   - prior-findings: the BOOP-318 addressed-signal half —
   //     deprioritize findings from lenses the tenant repeatedly
   //     left unaddressed (classification moved to
@@ -154,6 +161,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior
       "obligations",
       "static-analysis",
       "kill-filter",
+      "pre-existing-gate",
       "prior-findings",
       "relevance-provenance",
       "meta-review",

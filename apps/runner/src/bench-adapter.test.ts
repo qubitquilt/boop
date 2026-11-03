@@ -1271,3 +1271,284 @@ test("F1: the real pipeline consumes the adapter mapping and ends at a valid fin
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// --- BOOP-471: the pre-existing gate, end to end through the bench path ---
+
+// The maintainer's 2026-11-03 decision, encoded as one test: a seeded
+// pre-existing finding (its flagged code unchanged at base) is demoted
+// and LABELED in the summary's "Pre-existing code" section, and it is
+// STILL PRESENT in the bench-serialized findings — the demoted finding
+// stays a kept finding, the narrator still sees it, and the serializer
+// reads what the review stage left (serialization-as-usual: the bench
+// adapter and bench-findings.ts are untouched by BOOP-471). The
+// genuine regression (a line the diff rewrote) is untouched.
+//
+// The pipeline is the real run(): the LLM stages are stubbed above the
+// SDK transport (same shape as the F1 test), and the git reads the gate
+// makes (merge-base + `git show <base>:<path>`) are served by the
+// execFile stub.
+test("BOOP-471: a demoted pre-existing finding is labeled in the summary and still serialized", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop471bench-"));
+  try {
+    const env = COMMON_ENV();
+    env.RB_OUT = join(dir, "out", "findings.json");
+    env.RB_CONFIG_OPENROUTER_API_KEY = "bench-471-key";
+    env.BOOP_BENCH_KEY_PATH = join(dir, "key");
+    const fsImpl = await import("node:fs/promises");
+    const keyPath = await stageOpenRouterKey(env, fsImpl);
+    // PR #835 review round 2 (F1): the composition must observe WHICH
+    // inline comments post. The adapter's owned makeOctokit seam keeps
+    // the run on the no-op client (no caller override can give the bench
+    // run a live GitHub client), so the recording happens through the
+    // one seam the adapter does not own: deps.setOctokit reaches the
+    // handshake stage, which calls it with state.octokit in hand — the
+    // test mutates the no-op client's createReviewComment in place and
+    // records every post into this array. No bench-adapter change; the
+    // recording sink is test-only and posts nowhere.
+    const postedReviewComments: Array<{ path: string; line?: number }> = [];
+
+    // The head-side checkout the gate's readHead reads through the
+    // runner's file seam: src/extract.go is byte-identical to base
+    // (the defect's whole window is unchanged), src/lock.ts differs at
+    // line 7 (the line the diff rewrote).
+    const extractHead = Array.from({ length: 50 }, (_, i) =>
+      i === 39 ? "    // defect: no canonicalization here" : `    extract line ${i + 1}`,
+    ).join("\n");
+    const extractBase = extractHead;
+    const lockHead = [
+      "line1", "line2", "line3", "line4", "line5",
+      "line6",
+      "const RETRY = 2; // rewritten by the diff",
+      "line8", "line9",
+    ].join("\n");
+    const lockBase = lockHead.replace("const RETRY = 2; // rewritten by the diff", "const RETRY = 1;");
+
+    const gitCalls: string[] = [];
+    const runnerOverrides = {
+      fs: {
+        readFile: async (p: string) => {
+          if (p === keyPath) return readFile(p, "utf8");
+          if (p.endsWith("/agents/ste-polisher.md")) return POLISHER_STUB;
+          if (p.includes("/skills/boop/review/") && p.endsWith(".md")) {
+            return "---\nname: skill-stub\n---\nSkill stub body.";
+          }
+          if (p.endsWith("/SKILL.md")) return "---\nname: boop\n---\nSkill stub body.";
+          if (p.endsWith("/.boop/setup.yaml")) throw enoent(p);
+          if (p.endsWith("/agents.yaml")) throw enoent(p);
+          if (p.endsWith("src/extract.go")) return extractHead;
+          if (p.endsWith("src/lock.ts")) return lockHead;
+          throw new Error(`unexpected read: ${p}`);
+        },
+        rm: async () => {},
+        mkdir: async () => {},
+        writeFile: async () => {},
+        unlink: async () => {},
+        stat: async (_p: string) => {
+          throw enoent(_p);
+        },
+      },
+      jwt: { sign: () => "fake-jwt" },
+      fetchImpl: async () => {
+        throw new Error("no network in the bench integration test");
+      },
+      callModel: async () => {
+        throw new Error("no network in the bench integration test");
+      },
+      execFile: async (_cmd: string, args: string[]) => {
+        const argv = args.join(" ");
+        gitCalls.push(argv);
+        if (args[0] === "merge-base") return { stdout: `${BASE}\n` };
+        if (args[0] === "show") {
+          const spec = args[1] ?? "";
+          const at = spec.indexOf(":");
+          const path = at >= 0 ? spec.slice(at + 1) : "";
+          if (path === "src/extract.go") return { stdout: extractBase };
+          if (path === "src/lock.ts") return { stdout: lockBase };
+          return {
+            stdout: "",
+            stderr: `fatal: path '${path}' does not exist in '${BASE}'`,
+            exitCode: 128,
+          };
+        }
+        if (args[0] === "diff" && args.includes("--name-only")) {
+          return { stdout: "src/extract.go\nsrc/lock.ts\n" };
+        }
+        return { stdout: "", stderr: "" };
+      },
+      spawnFn: () => ({
+        stdout: { on: () => {} },
+        stderr: { on: () => {} },
+        on: () => {},
+        kill: () => {},
+      }),
+      stageMaxAttempts: 1,
+      sleep: async () => {},
+      generateWalkthrough: async () => ({
+        walkthrough: "(bench 471 walkthrough)",
+        telemetry: null,
+      }),
+      classify: async () => ({
+        type: "bug-fix",
+        confidence: "high",
+        ranked: ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"],
+      }),
+      expertOverrides: {
+        // The dispatcher's fallback pool is what a bench run without a
+        // tier menu actually picks; the overrides ride those names.
+        "silent-fallbacks": async () => ({
+          findings: [
+            {
+              id: "pre-1",
+              expert: "silent-fallbacks",
+              severity: "blocking",
+              title: "old defect",
+              body: "The extraction does not canonicalize the target path before the copy.",
+              path: "src/extract.go",
+              line: 40,
+            },
+            {
+              id: "new-1",
+              expert: "silent-fallbacks",
+              severity: "follow-up",
+              title: "new defect",
+              body: "The rewritten retry constant now retries the failed write twice.",
+              path: "src/lock.ts",
+              line: 7,
+            },
+          ],
+          telemetry: null,
+        }),
+        "scenario-walk": async () => ({ findings: [], telemetry: null }),
+        "test-gap-taxonomy": async () => ({ findings: [], telemetry: null }),
+      },
+      // The narrator echoes the findings it was given — both table rows
+      // and both inline comments — so the demotion's presentation half
+      // (the summary stage) and the serialization half (the review's
+      // inline list) are exercised against the same output.
+      runNarrator: async (_apiKey: unknown, nctx: { findings?: Array<{ path: string; line: number; body: string; severity: string }> }) => {
+        const given = nctx.findings ?? [];
+        return {
+          summary: [
+            "## TL;DR",
+            "One pre-existing finding, one new.",
+            "",
+            "## Findings",
+            "",
+            "| ID | Tier | File : Line | Summary |",
+            "| -- | ---- | ----------- | ------- |",
+            "| B1 | 🔴 Blocking | `src/extract.go:40` | old defect |",
+            "| F1 | 🟢 Optional | `src/lock.ts:7` | new defect |",
+          ].join("\n"),
+          inlineComments: given.map((f) => ({
+            path: f.path,
+            line: f.line,
+            body: f.body,
+            narratorId: f.severity === "blocking" ? "B1" : "F1",
+          })),
+          confidence: "high",
+        };
+      },
+      // PR #835 review round 2 (F1): record the posts on the no-op
+      // client the adapter installs. state.octokit already holds the
+      // reference when the handshake calls setOctokit, so the in-place
+      // mutation is what the inlines stage later calls. setOctokit is
+      // not an owned seam; the owned-seams guard covers makeOctokit and
+      // cloneRepo only.
+      setOctokit: (octokit: { rest: { pulls: { createReviewComment: unknown } } }) => {
+        octokit.rest.pulls.createReviewComment = async (
+          args: { path: string; line?: number },
+        ) => {
+          postedReviewComments.push(args);
+          return { data: { id: postedReviewComments.length } };
+        };
+      },
+      cleanupPriorReview: async () => ({ resolved: 0, minimized: 0, errors: 0 }),
+    } as never;
+
+    const runnerEnv = buildBenchRunnerEnv({
+      nwo: "owner/repo",
+      prNumber: 1938,
+      base: BASE,
+      head: HEAD,
+      repoDir: "/work/repo",
+      configSrc: "/test/config",
+      keyPath,
+      model: "vendor/model",
+      baseEnv: env,
+    });
+    const state = await run(runnerEnv, {
+      ...runnerOverrides,
+      cloneRepo: async (_token: unknown, _ctx: unknown, deps: { postStatus: (s: string) => Promise<void> }) => {
+        await deps.postStatus("clone");
+      },
+      makeOctokit: () => makeBenchOctokit(),
+    }) as State;
+
+    // The gate ran its git reads.
+    assert.ok(gitCalls.some((c) => c.startsWith("merge-base")), "the gate resolved the base commit");
+    assert.ok(gitCalls.some((c) => c.startsWith(`show ${BASE}:src/extract.go`)), "the gate read the base blob");
+
+    // (a) The demotion's presentation half: the labeled section carries
+    // the stamped finding; its table row is gone.
+    const summary = state.review?.summary ?? "";
+    assert.ok(
+      summary.includes("Pre-existing code (unchanged at the base commit"),
+      `summary missing the pre-existing section:\n${summary}`,
+    );
+    assert.match(summary, /- `pre-1` \(src\/extract\.go\) old defect/);
+    assert.ok(!summary.includes("src/extract.go:40"), "the demoted row's location must be gone");
+    assert.ok(summary.includes("src/lock.ts:7"), "the kept finding's row location survives");
+    assert.ok(!/did not introduce|not introduced/.test(summary), "the label must not claim causation");
+
+    // (b) The serialization half: the review's inline list is intact, so
+    // serialization-as-usual carries BOTH findings — the demoted one is
+    // still a row in the findings file.
+    const identity = { repo: "https://github.com/owner/repo", prNumber: 1938, base: BASE, head: HEAD };
+    const { file } = serializeBenchFindings({
+      identity,
+      agent: "my-reviewer",
+      inlineComments: state.review?.inlineComments ?? [],
+    });
+    assert.deepEqual(validateBenchFindingsFile(file), []);
+    assert.equal(file.findings.length, 2, "the demoted finding stays serialized");
+    assert.ok(
+      file.findings.some((f) => f.file === "src/extract.go" && f.start_line === 40),
+      "the demoted finding's row is in the findings file",
+    );
+    assert.ok(
+      file.findings.some((f) => f.file === "src/lock.ts" && f.start_line === 7),
+    );
+
+    // (c) The posting half (PR #835 review F1 + round 2): the demoted
+    // inline is not in the POSTED set — the recorder shows exactly one
+    // review comment created, and it is the kept finding's, at its
+    // changed line — while the review's own inlineComments list still
+    // holds both (the serializer's input, asserted above). This is the
+    // coupled invariant: the summary's row-drop (b) and the inlines
+    // filter resolve through the same kept list, and the recorder pins
+    // that they agree — the demoted finding loses its row AND its
+    // comment, the kept one keeps both.
+    assert.deepEqual(
+      postedReviewComments.map((p) => p.path),
+      ["src/lock.ts"],
+      "the demoted finding's inline must not post; the kept finding's does, at its changed line",
+    );
+    assert.deepEqual(
+      postedReviewComments.map((p) => p.line),
+      [7],
+    );
+    assert.equal(state.review?.inlineComments?.length, 2, "the review keeps both comments");
+    assert.equal(
+      state.inlinePostCounts?.attempted,
+      1,
+      "the demoted finding's inline must not reach the posted set",
+    );
+    assert.equal(
+      state.inlinePostCounts?.unanchored,
+      0,
+      "the withheld inline is a posting filter, not an anchor fold",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
