@@ -331,25 +331,42 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	// The catalog count derives from the generated ConfigMap items,
-	// not a literal: every generated skill key except the _contract
-	// fragment must surface, so a new lens cannot strand this pin.
-	// The derived check alone moves with the registry, so pair it with
-	// a floor fixed at the BOOP-468 catalog size — a dropped lens
-	// fails both sides of the equality, and the floor trips first.
-	wantCount := 0
-	for _, item := range boopReviewSkillItems {
-		if item.Key == "skill-boop-review-contract" {
-			continue
-		}
-		wantCount++
-	}
-	if len(got.Skills) != wantCount {
-		t.Errorf("skills = %d, want %d", len(got.Skills), wantCount)
-	}
-	const minSkills = 29 // catalog size when the doc-accuracy lens landed
-	if len(got.Skills) < minSkills {
-		t.Errorf("skills = %d, want at least %d (dropped lens?)", len(got.Skills), minSkills)
+	// The tenant-facing catalog is pinned by name, not by count: the
+	// pin fails on a dropped lens, an added lens, and a swapped lens
+	// (same count, different names). One deliberate edit per catalog
+	// change — that edit is this contract moving. (The generated
+	// ConfigMap items are byte-checked against the .md sources in CI;
+	// this pin is the tenant-API side of that same contract.)
+	wantSkills := map[string]bool{
+		"api-surface":              true,
+		"assertion-intent":         true,
+		"clarity-patterns":         true,
+		"complexity-hotspots":      true,
+		"composition-tests":        true,
+		"conditional-dispatch":     true,
+		"conditional-test-absence": true,
+		"coupled-constants":        true,
+		"coupled-invariants":       true,
+		"cross-module-coupling":    true,
+		"dependency-testability":   true,
+		"doc-accuracy":             true,
+		"error-categorization":     true,
+		"error-info-hygiene":       true,
+		"factory-closure-capture":  true,
+		"infra-boundaries":         true,
+		"magic-values":             true,
+		"mixed-responsibilities":   true,
+		"module-cohesion":          true,
+		"naming-clarity":           true,
+		"naming-consistency":       true,
+		"recovery-resilience":      true,
+		"regex-literals":           true,
+		"scenario-walk":            true,
+		"silent-fallbacks":         true,
+		"substitutability":         true,
+		"test-gap-taxonomy":        true,
+		"threading-cancellation":   true,
+		"unhandled-failures":       true,
 	}
 	ids := map[string]bool{}
 	for _, s := range got.Skills {
@@ -358,9 +375,14 @@ func TestTenantSkillsCatalog(t *testing.T) {
 			t.Errorf("skill %q has an empty title", s.ID)
 		}
 	}
-	for _, want := range []string{"doc-accuracy", "silent-fallbacks", "unhandled-failures", "scenario-walk"} {
-		if !ids[want] {
-			t.Errorf("skill %q missing from catalog", want)
+	for id := range wantSkills {
+		if !ids[id] {
+			t.Errorf("skill %q missing from catalog", id)
+		}
+	}
+	for id := range ids {
+		if !wantSkills[id] {
+			t.Errorf("unexpected skill %q in catalog", id)
 		}
 	}
 	if ids["contract"] {
@@ -863,7 +885,6 @@ func assertEnvValue(t *testing.T, env []corev1.EnvVar, name, want string) {
 	t.Errorf("%s missing from the Job env", name)
 }
 
-
 // The member-facing run carries the run's stages, and it carries the
 // fields the console draws — not the store's row. The persistence
 // `meta` blob does not belong on the less-trusted surface, and a
@@ -910,7 +931,6 @@ func TestTenantRunDetail_StagesAreProjected(t *testing.T) {
 		t.Errorf("the response carries the store's meta blob: %s", body)
 	}
 }
-
 
 // A stage with no scope has no scope key: the member-facing shape
 // omits it rather than sending an empty string, and a consumer that

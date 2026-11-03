@@ -17,7 +17,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { collectPreflight, formatPreflight, scopeMismatch } from "./status.ts";
-import { SKILL_NAMES } from "../src/lib/experts/registry.ts";
 
 async function fakeConfigSrc(withAgents: string | null): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "boop-status-"));
@@ -52,19 +51,45 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
     assert.equal(r?.temperature, null);
     assert.equal(r?.temperatureSource, "default");
   }
-  // All registry experts listed: one row per skill in the catalog.
-  // The count derives from SKILL_NAMES (the generated registry) so a
-  // new lens does not hand-edit this pin; the membership check pins
-  // the doc-accuracy lens itself (BOOP-468). The derived check moves
-  // one-to-one with the registry, so pair it with a floor fixed at
-  // the BOOP-468 catalog size — an independent tripwire that only a
-  // deliberate registry bump edits.
+  // The preflight expert pool is pinned by name, not by count: the
+  // pin fails on a dropped lens, an added lens, and a swapped lens
+  // (same count, different names). One deliberate edit per catalog
+  // change — that edit is this contract moving. (The generated index
+  // is byte-checked against the .md sources in CI; this pin is the
+  // preflight side of that same contract.)
   const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
-  const minSkills = 29; // catalog size when the doc-accuracy lens landed
-  assert.ok(expertSites.length >= minSkills, `expertSites.length = ${expertSites.length}, want at least ${minSkills} (dropped lens?)`);
-  assert.equal(expertSites.length, SKILL_NAMES.length);
-  assert.ok(expertSites.includes("expert:silent-fallbacks"));
-  assert.ok(expertSites.includes("expert:doc-accuracy"));
+  const wantExperts = [
+    "api-surface",
+    "assertion-intent",
+    "clarity-patterns",
+    "complexity-hotspots",
+    "composition-tests",
+    "conditional-dispatch",
+    "conditional-test-absence",
+    "coupled-constants",
+    "coupled-invariants",
+    "cross-module-coupling",
+    "dependency-testability",
+    "doc-accuracy",
+    "error-categorization",
+    "error-info-hygiene",
+    "factory-closure-capture",
+    "infra-boundaries",
+    "magic-values",
+    "mixed-responsibilities",
+    "module-cohesion",
+    "naming-clarity",
+    "naming-consistency",
+    "recovery-resilience",
+    "regex-literals",
+    "scenario-walk",
+    "silent-fallbacks",
+    "substitutability",
+    "test-gap-taxonomy",
+    "threading-cancellation",
+    "unhandled-failures",
+  ].map((n) => `expert:${n}`).sort();
+  assert.deepEqual([...expertSites].sort(), wantExperts);
   await fs.rm(configSrc, { recursive: true, force: true });
 });
 
