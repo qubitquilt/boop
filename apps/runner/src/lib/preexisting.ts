@@ -102,17 +102,17 @@ export function anchorWindowTargets(headText: string, line: number): string[] | 
  * the two stages cannot disagree about which findings were demoted
  * because one copy drifted (PR #835 review O1, and its round-2 note on
  * the two-predicate shape). The name carries the id requirement
- * (PR #835 review round 7, F3): a finding counts as stamped for the
- * demotion only when it carries BOTH the stamp and the id the row
- * surgery and the withhold filter join on.
+ * (the name states the requirement directly): a finding counts as
+ * stamped for the demotion only when it carries BOTH the stamp and the
+ * id the row surgery and the withhold filter join on.
  *
  * The id requirement is load-bearing and stated here because this is
  * where the two consumers meet: the only production writer of the
  * stamp is `gatePreExistingFindings`, and it refuses to evaluate an
  * id-less finding (`checkable` requires `f.id`), so a stamped finding
  * always carries its id. The invariant holds at EVERY writer of
- * `state.findings`, not just the gate (PR #835 review round 6, F1):
- * the expert parser mints `${name}-${i}` when the model gives no id,
+ * `state.findings`, not just the gate: the expert parser mints
+ * `${name}-${i}` when the model gives no id,
  * static-analysis mints `static-<tool>-<path>:<line>:<code>`,
  * obligations mint `OBL-N`, and the trap pass mints `TRAP-N` — so an
  * id-less finding cannot reach the kept list through the runner's own
@@ -146,10 +146,9 @@ export function preExistingStampedIds(
 }
 
 // The two complements of the named predicates above, named so no side
-// of the id invariant is an inline filter (PR #835 review round 7, the
-// line-165 note): the stamped-but-id-less half is what the two post
-// stages log, and the any-id-less half is what the gate's broader
-// writer-invariant watch reports.
+// of the id invariant is an inline filter: the stamped-but-id-less
+// half is what the two post stages log, and the any-id-less half is
+// what the gate's broader writer-invariant watch reports.
 function stampedIdlessFindings(
   findings: Finding[] | undefined,
 ): Finding[] {
@@ -165,15 +164,17 @@ function findingsWithoutIds(
 export type IdlessReportScope = "stamped-idless" | "any-idless";
 
 /**
- * reportIdlessFindings is the one log spine for the id invariant's
- * visibility half (PR #835 review rounds 6-7, O1 + F2 + F4): one
- * wrapper owns the message shape and the extra fields, so the three
- * call sites cannot drift. The options object names every argument —
- * a swapped call writes the wrong key, not the wrong text. The two
- * scope values name their FILTERS, not the input set (PR #835 review
- * round 9, F1 — "all-kept" read as "every kept finding" while the
- * filter reports only id-less ones), and each member states its filter
- * and the signal it maps to:
+ * reportIdlessFindings is the one log spine for the two id invariants
+ * the pre-existing gate touches. One wrapper owns the message shape
+ * and the extra fields, so the three call sites cannot drift, and the
+ * options object names every argument — a swapped call writes the
+ * wrong key, not the wrong text.
+ *
+ * The scope values name their filters, not their input set. A scope
+ * named for its input set ("every kept finding") once read as if the
+ * log fired for all of them, while the filter reports only the id-less
+ * ones — the narrowing is now documented at the type instead. Each
+ * member states its filter and the signal it maps to:
  *
  *   - `stamped-idless` — the filter is stampedIdlessFindings: findings
  *     carrying the stamp without an id. That is the id requirement the
@@ -191,9 +192,9 @@ export type IdlessReportScope = "stamped-idless" | "any-idless";
  *     reports a break here, fail-open, before any early return. Log
  *     signal: `writer-invariant`.
  *
- * The `signal` field on the log line names which scope fired, so a
- * retrospective greps one invariant without parsing prose. The wrapper
- * feeds no demotion and no rendering.
+ * The `signal` field on the log line names which invariant fired, so a
+ * retrospective greps one without parsing prose. The wrapper feeds no
+ * demotion and no rendering.
  */
 export function reportIdlessFindings(input: {
   errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
@@ -202,20 +203,38 @@ export function reportIdlessFindings(input: {
   consequence: string;
   findings: Finding[] | undefined;
 }): void {
-  const idless =
-    input.scope === "any-idless"
-      ? findingsWithoutIds(input.findings)
-      : stampedIdlessFindings(input.findings);
+  // One case per scope member, ending in the exhaustive check: a new
+  // member on IdlessReportScope without a mapping here fails the
+  // compile, instead of silently taking another branch at runtime. The
+  // signal is assigned in the same case as the predicate it came from,
+  // so a reader grepping from a call site finds both together.
+  let idless: Finding[];
+  let signal: "stamped-id" | "writer-invariant";
+  let spine: string;
+  switch (input.scope) {
+    case "any-idless":
+      // The writer invariant: every kept finding must carry an id.
+      idless = findingsWithoutIds(input.findings);
+      signal = "writer-invariant";
+      spine = "a finding arrived without an id";
+      break;
+    case "stamped-idless":
+      // The demotion invariant: a stamped finding must carry the id
+      // its row surgery and withhold filter join on.
+      idless = stampedIdlessFindings(input.findings);
+      signal = "stamped-id";
+      spine = "a pre-existing-stamped finding carries no id";
+      break;
+    default: {
+      const exhaustive: never = input.scope;
+      throw new Error(
+        `reportIdlessFindings: unknown scope ${String(exhaustive)}`,
+      );
+    }
+  }
   if (idless.length === 0) return;
-  // One spine per signal, adjacent here so the two cannot drift apart:
-  // the writer invariant speaks of a finding (the gate saw it arrive);
-  // the demotion invariant speaks of the stamped finding it joined on.
-  const spine =
-    input.scope === "any-idless"
-      ? "a finding arrived without an id"
-      : "a pre-existing-stamped finding carries no id";
   input.errlog(input.stage, `${spine}; ${input.consequence}`, {
-    signal: input.scope === "any-idless" ? "writer-invariant" : "stamped-id",
+    signal,
     paths: idless.map((f) => f.path),
     count: idless.length,
   });

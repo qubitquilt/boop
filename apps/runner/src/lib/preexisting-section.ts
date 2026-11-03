@@ -1,8 +1,7 @@
-// The pre-existing section's presentation (BOOP-471, split from
-// preexisting.ts on PR #835 review round 7, F1): the summary stage's
-// labeled section is the one consumer of this copy, so wording changes
-// no longer land beside the matcher, the stamp predicate, or the
-// logger. The predicate and the gate stay in preexisting.ts; this
+// The pre-existing section's presentation (BOOP-471; split from
+// preexisting.ts so the summary stage's labeled section — this copy's
+// one consumer — can change wording without touching the matcher, the
+// stamp predicate, or the logger. The predicate and the gate stay in preexisting.ts; this
 // module owns the heading, the explainer, the bullets, and the dedupe
 // guard, and imports nothing from it.
 
@@ -48,9 +47,9 @@ function preExistingBullet(f: Finding): string {
 /**
  * renderPreExistingSection renders the demoted findings as the
  * summary's labeled section. The parameter is widened to match the
- * stamped predicate's shape (an undefined list is the empty answer —
- * PR #835 review round 8), so the caller's optional-chaining does not
- * turn the guard into dead code. Empty string when there is nothing to
+ * stamped predicate's shape (an undefined list is the empty answer),
+ * so the caller's optional-chaining does not turn the guard into dead
+ * code. Empty string when there is nothing to
  * demote — the section never renders to say "nothing".
  */
 export function renderPreExistingSection(
