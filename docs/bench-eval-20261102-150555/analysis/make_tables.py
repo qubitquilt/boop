@@ -13,10 +13,14 @@ without its human judgments.
 Usage: python3 make_tables.py --results-json <run-dir>/scoring/results.json
 (writes the markdown tables to stdout; the GOLDEN-MISS-ANALYSIS.md tables
 are this output, spliced in verbatim. --results-json supplies the recorded
-micro grounded recall quoted in the totals row — quoted, not re-derived —
-and --fingerprint (default: the run-fingerprint.json beside this script)
-validates that results.json's aggregates and recall belong to the
-fingerprinted run before anything renders; a mismatch exits non-zero.)
+micro grounded recall quoted in the totals row — quoted, not re-derived.
+--fingerprint-file (default: the run-fingerprint.json beside this script)
+is validated against results.json AND against the derived evidence that is
+rendered — the coverage-map and miss-classification totals and the
+changed_files.json sha256 must all reconcile with the fingerprint before
+anything renders, so an unrelated run cannot splice its numbers into these
+tables. --analysis-dir names the directory holding the derived evidence;
+the default is this script's directory.)
 """
 
 from __future__ import annotations
@@ -24,8 +28,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+
+import evidence_guard
 
 HERE = Path(__file__).resolve().parent
 
@@ -194,71 +201,84 @@ def per_pr_table(pk: str, records: list[dict]) -> str:
     return header + "\n" + "\n".join(rows) + fp_line
 
 
-def coverage_map(cov: list[dict], changed: dict, micro_recall: float) -> str:
+def coverage_map(
+    coverage_rows: list[dict], changed_files: dict, micro_recall: float,
+    pr_count: int,
+) -> str:
     header = (
         "| PR | Diff files | Golden TP | Cands | Matched TP | Novel TP | FP | Grounded R | a | b | c | d |"
         "\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     )
     rows = []
-    order = sorted(cov, key=lambda r: (r["grounded_recall"], -r["golden_tp"]))
-    for r in order:
-        n = len(changed[r["pr_key"]])
+    order = sorted(coverage_rows, key=lambda r: (r["grounded_recall"], -r["golden_tp"]))
+    for row in order:
+        diff_file_count = len(changed_files[row["pr_key"]])
         rows.append(
-            f"| {pr_label(r['pr_key'])} | {n} | {r['golden_tp']} | {r['candidates']} | {r['matched_tp']} | "
-            f"{r['novel_tp']} | {r['matched_fp'] + r['unmatched_fp']} | {r['grounded_recall']:.3f} | "
-            f"{r['miss_a_scope']} | {r['miss_b_coverage']} | {r['miss_c_matching']} | {r['miss_d_on_file_other_issue']} |"
+            f"| {pr_label(row['pr_key'])} | {diff_file_count} | {row['golden_tp']} | {row['candidates']} | {row['matched_tp']} | "
+            f"{row['novel_tp']} | {row['matched_fp'] + row['unmatched_fp']} | {row['grounded_recall']:.3f} | "
+            f"{row['miss_a_scope']} | {row['miss_b_coverage']} | {row['miss_c_matching']} | {row['miss_d_on_file_other_issue']} |"
         )
-    tot = {
-        k: sum(r[k] for r in cov)
-        for k in ("golden_tp", "candidates", "matched_tp", "novel_tp", "matched_fp", "unmatched_fp",
-                  "miss_a_scope", "miss_b_coverage", "miss_c_matching", "miss_d_on_file_other_issue")
+    totals = {
+        key: sum(row[key] for row in coverage_rows)
+        for key in ("golden_tp", "candidates", "matched_tp", "novel_tp", "matched_fp", "unmatched_fp",
+                    "miss_a_scope", "miss_b_coverage", "miss_c_matching", "miss_d_on_file_other_issue")
     }
-    files_total = sum(len(v) for v in changed.values())
+    files_total = sum(len(paths) for paths in changed_files.values())
     rows.append(
-        f"| **25 PRs** | {files_total} | **{tot['golden_tp']}** | **{tot['candidates']}** | **{tot['matched_tp']}** | "
-        f"**{tot['novel_tp']}** | **{tot['matched_fp'] + tot['unmatched_fp']}** | {micro_recall:.3f} (micro, recorded) | "
-        f"**{tot['miss_a_scope']}** | **{tot['miss_b_coverage']}** | **{tot['miss_c_matching']}** | **{tot['miss_d_on_file_other_issue']}** |"
+        f"| **{pr_count} PRs** | {files_total} | **{totals['golden_tp']}** | **{totals['candidates']}** | **{totals['matched_tp']}** | "
+        f"**{totals['novel_tp']}** | **{totals['matched_fp'] + totals['unmatched_fp']}** | {micro_recall:.3f} (micro, recorded) | "
+        f"**{totals['miss_a_scope']}** | **{totals['miss_b_coverage']}** | **{totals['miss_c_matching']}** | **{totals['miss_d_on_file_other_issue']}** |"
     )
     return header + "\n" + "\n".join(rows)
 
 
-def category_rollup_five(recs: dict) -> str:
+def category_rollup_five(records: dict) -> str:
     """Golden categories of the five zero-recall PRs' TPs vs whether any
     candidate in the same PR carried that category."""
     stats: dict[str, dict[str, int]] = defaultdict(lambda: {"tp": 0, "missed": 0, "cat_absent": 0})
-    for pk in ZERO_RECALL_PRS:
-        for r in recs[pk]:
-            if r["tp_fp"] != "tp":
+    for pr_key in ZERO_RECALL_PRS:
+        for record in records[pr_key]:
+            if record["tp_fp"] != "tp":
                 continue
-            s = stats[r["category"]]
-            s["tp"] += 1
-            if r["class"] in ("b", "c"):
-                s["missed"] += 1
-                if not r["golden_category_among_pr_candidates"]:
-                    s["cat_absent"] += 1
+            category_stat = stats[record["category"]]
+            category_stat["tp"] += 1
+            if record["class"] in ("b", "c"):
+                category_stat["missed"] += 1
+                if not record["golden_category_among_pr_candidates"]:
+                    category_stat["cat_absent"] += 1
     header = (
         "| Golden category | Golden TPs (5 PRs) | Missed (b+c) | Missed and no candidate carried the category |"
         "\n| --- | ---: | ---: | ---: |"
     )
     rows = []
-    for cat in sorted(stats, key=lambda c: -stats[c]["tp"]):
-        s = stats[cat]
-        rows.append(f"| {cat} | {s['tp']} | {s['missed']} | {s['cat_absent']} |")
+    for category in sorted(stats, key=lambda name: -stats[name]["tp"]):
+        category_stat = stats[category]
+        rows.append(
+            f"| {category} | {category_stat['tp']} | {category_stat['missed']} | {category_stat['cat_absent']} |"
+        )
     return header + "\n" + "\n".join(rows)
 
 
-def missed_category_all25(recs: dict) -> str:
-    c = Counter()
-    for pk, rows in recs.items():
-        for r in rows:
-            if r["tp_fp"] == "tp" and r["class"] in ("a", "b", "c", "d"):
-                c[r["category"]] += 1
+def missed_category_all25(records: dict, golden_tp_count: int) -> str:
+    missed_by_category: Counter = Counter()
+    for pr_records in records.values():
+        for record in pr_records:
+            if record["tp_fp"] == "tp" and record["class"] in ("a", "b", "c", "d"):
+                missed_by_category[record["category"]] += 1
     header = (
         "| Category | Missed golden TPs, all 25 PRs (a+b+c+d) |"
         "\n| --- | ---: |"
     )
-    rows = [f"| {cat} | {n} |" for cat, n in c.most_common()]
-    return header + "\n" + "\n".join(rows) + f"\n\nTotal missed: {sum(c.values())} of 352."
+    rows = [
+        f"| {category} | {count} |" for category, count in missed_by_category.most_common()
+    ]
+    total_missed = sum(missed_by_category.values())
+    return (
+        header
+        + "\n"
+        + "\n".join(rows)
+        + f"\n\nTotal missed: {total_missed} of {golden_tp_count}."
+    )
 
 
 def main() -> None:
@@ -269,79 +289,161 @@ def main() -> None:
         "grounded recall quoted in the totals row (quoted, not re-derived)",
     )
     parser.add_argument(
-        "--fingerprint", default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
-        help="run-fingerprint.json path (default: this script's directory); "
-        "the micro recall and aggregate counts read from --results-json are "
-        "validated against this file before the tables are rendered, so an "
-        "unrelated run cannot change the totals row",
+        "--analysis-dir", default=str(Path(__file__).resolve().parent),
+        help="directory holding the derived evidence: changed_files.json, "
+        "coverage-map.json, miss-classification.json (default: this "
+        "script's directory)",
+    )
+    parser.add_argument(
+        "--fingerprint-file",
+        default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
+        help="run-fingerprint.json path (default: this script's directory, "
+        "the fingerprint of run 20261102-150555; pass another run's "
+        "fingerprint file to render that run instead)",
     )
     args = parser.parse_args()
 
-    fingerprint_path = Path(args.fingerprint)
-    if not fingerprint_path.exists():
-        raise SystemExit(
-            f"no fingerprint file at {fingerprint_path}\n"
-            "  --fingerprint must point at the run's run-fingerprint.json "
-            "(the default is this script's directory)"
-        )
-    fingerprint = json.loads(fingerprint_path.read_text())
-    run_results = json.loads(Path(args.results_json).read_text())
-    run_name = fingerprint.get("run", "unknown-run")
+    derived_dir = Path(args.analysis_dir)
+    fingerprint = evidence_guard.load_fingerprint(Path(args.fingerprint_file))
+    fingerprint_aggregates = fingerprint["aggregates"]
+    results = json.loads(Path(args.results_json).read_text())
 
-    fp_micro_recall = fingerprint.get("micro_grounded_recall")
-    run_micro_recall = run_results["micro"]["overall"]["grounded_recall"]
-    if fp_micro_recall is None:
-        raise SystemExit(
-            "fingerprint missing 'micro_grounded_recall' — cannot validate "
-            "the totals row"
-        )
-    if run_micro_recall != fp_micro_recall:
-        raise SystemExit(
-            f"results.json micro grounded_recall ({run_micro_recall}) does "
-            f"not match the fingerprint ({fp_micro_recall}) for run "
-            f"{run_name} — refusing to render totals from an unrelated run"
-        )
+    # Run identity: results.json must be the fingerprinted run's, in
+    # aggregates and in the micro recall the totals row quotes.
+    identity_failures = evidence_guard.check_aggregates(results, fingerprint)
+    identity_failures.extend(evidence_guard.check_micro_recall(results, fingerprint))
 
-    fp_aggregates = fingerprint.get("aggregates", {})
-    run_aggregates = run_results.get("macro", {}).get("overall", {})
-    mapped_aggregates = {
-        "pr_count": run_results.get("pr_count"),
-        "candidate_count": run_aggregates.get("candidate_count"),
-        "novel_tp_count": run_aggregates.get("novel_tp_count"),
-        "novel_fp_count": run_aggregates.get("unmatched_fp_count"),
-        "golden_tp_count": run_aggregates.get("golden_tp_count"),
-        "golden_covered_count": run_aggregates.get("golden_covered_count"),
+    # The rendered evidence must belong to the same run: the derived
+    # changed_files.json is pinned by sha256, and the coverage-map and
+    # miss-classification totals must reconcile with the fingerprint.
+    changed_path = derived_dir / "changed_files.json"
+    if not changed_path.exists():
+        raise SystemExit(
+            f"no {changed_path}\n  run fetch_changed_files.py first (it "
+            "writes changed_files.json into --analysis-dir)"
+        )
+    changed_files = json.loads(changed_path.read_text())
+    identity_failures.extend(
+        evidence_guard.check_changed_files(
+            changed_files, changed_path, results, fingerprint
+        )
+    )
+
+    coverage_path = derived_dir / "coverage-map.json"
+    if not coverage_path.exists():
+        raise SystemExit(
+            f"no {coverage_path}\n  run classify.py first (it writes "
+            "coverage-map.json and miss-classification.json into "
+            "--analysis-dir)"
+        )
+    coverage_rows = json.loads(coverage_path.read_text())
+    rendered_totals = {
+        key: sum(row[key] for row in coverage_rows)
+        for key in (
+            "golden_tp",
+            "candidates",
+            "matched_tp",
+            "novel_tp",
+            "matched",
+            "matched_fp",
+            "unmatched_fp",
+        )
     }
-    for name, want in fp_aggregates.items():
-        got = mapped_aggregates.get(name)
-        if got != want:
-            raise SystemExit(
-                f"results.json {name} ({got}) does not match the fingerprint "
-                f"({want}) for run {run_name} — refusing to render totals "
-                "from an unrelated run"
+    fingerprint_bindings = {
+        "golden_tp": fingerprint_aggregates["golden_tp_count"],
+        "candidates": fingerprint_aggregates["candidate_count"],
+        "matched_tp": fingerprint_aggregates["matched_tp_count"],
+        "matched": fingerprint_aggregates["golden_covered_count"],
+        "novel_tp": fingerprint_aggregates["novel_tp_count"],
+        "unmatched_fp": fingerprint_aggregates["novel_fp_count"],
+    }
+    for rendered_key, expected_value in fingerprint_bindings.items():
+        if rendered_totals[rendered_key] != expected_value:
+            identity_failures.append(
+                f"coverage-map.json total {rendered_key} "
+                f"({rendered_totals[rendered_key]}) does not reconcile with "
+                f"the fingerprint ({expected_value}) for run "
+                f"{fingerprint['run']} — the rendered evidence belongs to a "
+                "different run"
             )
+    matched_fp_expected = (
+        fingerprint_aggregates["matched_count"]
+        - fingerprint_aggregates["matched_tp_count"]
+    )
+    if rendered_totals["matched_fp"] != matched_fp_expected:
+        identity_failures.append(
+            f"coverage-map.json total matched_fp "
+            f"({rendered_totals['matched_fp']}) does not reconcile with "
+            f"matched_count - matched_tp_count ({matched_fp_expected}) for "
+            f"run {fingerprint['run']}"
+        )
 
-    recs = json.loads((HERE / "miss-classification.json").read_text())
-    cov = json.loads((HERE / "coverage-map.json").read_text())
-    changed = json.loads((HERE / "changed_files.json").read_text())
-    micro_recall = run_micro_recall
+    classification_path = derived_dir / "miss-classification.json"
+    if not classification_path.exists():
+        raise SystemExit(
+            f"no {classification_path}\n  run classify.py first (it writes "
+            "coverage-map.json and miss-classification.json into "
+            "--analysis-dir)"
+        )
+    classification_records = json.loads(classification_path.read_text())
+    total_classified_tps = 0
+    for row in coverage_rows:
+        pr_key = row["pr_key"]
+        classified_tps = sum(
+            1
+            for record in classification_records.get(pr_key, [])
+            if record["tp_fp"] == "tp"
+        )
+        total_classified_tps += classified_tps
+        if classified_tps != row["golden_tp"]:
+            identity_failures.append(
+                f"miss-classification.json holds {classified_tps} golden "
+                f"TPs for {pr_key}, coverage-map.json says "
+                f"{row['golden_tp']} — the derived evidence disagrees with "
+                "itself"
+            )
+    if total_classified_tps != fingerprint_aggregates["golden_tp_count"]:
+        identity_failures.append(
+            f"miss-classification.json holds {total_classified_tps} golden "
+            f"TPs across the run, the fingerprint says "
+            f"{fingerprint_aggregates['golden_tp_count']} for run "
+            f"{fingerprint['run']}"
+        )
+
+    if identity_failures:
+        for failure in identity_failures:
+            print(f"MISMATCH: {failure}", file=sys.stderr)
+        print(
+            f"{len(identity_failures)} identity check(s) failed; nothing "
+            "rendered",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+    micro_recall = evidence_guard.recorded_micro_recall(results)
 
     out: list[str] = []
     out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
     for pk in ZERO_RECALL_PRS:
-        counts = Counter(r["class"] for r in recs[pk] if r["tp_fp"] == "tp")
+        counts = Counter(r["class"] for r in classification_records[pk] if r["tp_fp"] == "tp")
         out.append(f"### {PR_TITLE[pk]}\n")
         out.append(
             f"Classes: {counts['a']} a / {counts['b']} b / {counts['c']} c / {counts['d']} d "
             f"({counts['a'] + counts['b'] + counts['c'] + counts['d']} golden TPs, none matched).\n"
         )
-        out.append(per_pr_table(pk, recs[pk]) + "\n")
+        out.append(per_pr_table(pk, classification_records[pk]) + "\n")
     out.append("## Coverage map, all 25 PRs\n")
-    out.append(coverage_map(cov, changed, micro_recall) + "\n")
+    out.append(
+        coverage_map(coverage_rows, changed_files, micro_recall, fingerprint_aggregates["pr_count"])
+        + "\n"
+    )
     out.append("## Golden-category join, the five zero-recall PRs\n")
-    out.append(category_rollup_five(recs) + "\n")
+    out.append(category_rollup_five(classification_records) + "\n")
     out.append("## Missed golden TPs by category, all 25 PRs\n")
-    out.append(missed_category_all25(recs) + "\n")
+    out.append(
+        missed_category_all25(classification_records, fingerprint_aggregates["golden_tp_count"])
+        + "\n"
+    )
 
     print("\n".join(out))
 

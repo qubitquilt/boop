@@ -101,9 +101,11 @@ the FP column. Golden `scope` labels (`introduced-by-pr` / `pre-existing` /
 
 **Scripts** (checked in under `analysis/`, each re-runnable; `--run-dir`
 defaults to this directory and errors with directions until the artifacts
-land here via PR #830; the run's evidence fingerprint,
-`analysis/run-fingerprint.json`, is the default for `--fingerprint` in both
-downstream scripts):
+land here via PR #830). Evidence integrity lives in
+`analysis/evidence_guard.py`, one implementation shared by `classify.py`
+and `make_tables.py`; `--fingerprint-file` names a per-run configuration
+file (default: `analysis/run-fingerprint.json`, the fingerprint of run
+20261102-150555) in both scripts:
 
 ```sh
 python3 analysis/fetch_changed_files.py --corpus-dir <ReviewBench>/corpus \
@@ -114,20 +116,25 @@ python3 analysis/make_tables.py --results-json scoring/results.json
 #   the tables below from those JSONs (same-issue calls encoded there)
 ```
 
-The checks are fatal. `--fingerprint` names a per-run configuration file
-(default: `run-fingerprint.json`, the fingerprint of run 20261102-150555)
-that records the run's quoted aggregates, the micro grounded recall, and the
-sha256 of the `changed_files.json` this analysis was derived from.
-`classify.py` verifies the results.json aggregates against the fingerprint,
-validates every candidate status (`matched_tp` / `matched_fp` / `novel_tp` /
+The checks are fatal. The fingerprint file describes exactly one run and
+must carry `run`, all eight `aggregates` keys (`pr_count`, `candidate_count`,
+`matched_count`, `matched_tp_count`, `novel_tp_count`, `novel_fp_count`,
+`golden_tp_count`, `golden_covered_count`), `micro_grounded_recall`, and
+`changed_files_sha256`; an incomplete fingerprint fails at load instead of
+narrowing the checks to the keys it happens to carry. `classify.py` then
+verifies the results.json aggregates against the fingerprint, validates
+every candidate status (`matched_tp` / `matched_fp` / `novel_tp` /
 `novel_fp`) and the per-PR status partition against `candidate_count`,
 reconciles the per-PR covered-entry metrics, checks the
 `changed_files.json` PR-key set against `results.json`, and pins its sha256
-to the fingerprint; `make_tables.py` re-checks the same aggregates and the
-micro recall before rendering the totals row. Any mismatch exits non-zero
-with nothing written — the committed JSONs cannot be silently regenerated
-from a changed or partial input, and analyzing a different run means
-passing that run's own fingerprint file.
+to the fingerprint. `make_tables.py` re-checks the same aggregates and the
+micro recall and, because the tables render derived evidence, binds that
+evidence too: the `coverage-map.json` totals and the
+`miss-classification.json` per-PR TP counts must reconcile with the
+fingerprint, and `changed_files.json` is sha256-checked here as well. Any
+mismatch exits non-zero with nothing written or rendered — the committed
+JSONs cannot be silently regenerated from a changed or partial input, and
+analyzing a different run means passing that run's own fingerprint file.
 
 **Cross-checks** — every total below is quoted from the recorded aggregates
 and matched by the join, not re-derived:

@@ -21,18 +21,19 @@ scoring/results.details.json, findings/*.json), the ReviewBench golden
 directory (--golden-dir), and changed_files.json produced by
 fetch_changed_files.py (in --analysis-dir).
 
-Evidence integrity: the run fingerprint (--fingerprint, defaulting to the
-run-fingerprint.json beside this script) records the run's quoted aggregates,
-the micro grounded recall, and the sha256 of the changed_files.json this
-analysis was derived from. The recorded values are checked against the
-inputs — results.json aggregates, per-PR covered-entry metrics, candidate
-statuses (every status must be one of matched_tp / matched_fp / novel_tp /
-novel_fp, and the status partition must reconcile with candidate_count),
-the changed_files.json PR-key set, and its sha256 — and ANY mismatch exits
-non-zero BEFORE anything is written: these scripts produce the committed
-evidence, so a changed or partially-regenerated input must fail the run
-rather than overwrite the outputs with plausible-looking data. To analyze a
-different run, pass that run's own fingerprint file.
+Evidence integrity lives in evidence_guard.py, shared with make_tables.py:
+the run fingerprint (--fingerprint-file, defaulting to the
+run-fingerprint.json beside this script) records the run's quoted
+aggregates, the micro grounded recall, and the sha256 of the
+changed_files.json this analysis was derived from. The recorded values are
+checked against the inputs — results.json aggregates, per-PR covered-entry
+metrics, candidate statuses (every status must be one of matched_tp /
+matched_fp / novel_tp / novel_fp, and the status partition must reconcile
+with candidate_count), the changed_files.json PR-key set, and its sha256 —
+and ANY mismatch exits non-zero BEFORE anything is written: these scripts
+produce the committed evidence, so a changed or partially-regenerated input
+must fail the run rather than overwrite the outputs with plausible-looking
+data. To analyze a different run, pass that run's own fingerprint file.
 
 Writes, next to this script:
   miss-classification.json - one record per golden finding, all 25 PRs
@@ -40,7 +41,8 @@ Writes, next to this script:
 
 Usage:
   python3 classify.py --golden-dir <ReviewBench>/golden
-                      [--run-dir DIR] [--analysis-dir DIR] [--fingerprint FILE]
+                      [--run-dir DIR] [--analysis-dir DIR]
+                      [--fingerprint-file FILE]
 
 --run-dir defaults to this script's grandparent (the bench-eval directory,
 which holds scoring/ and findings/ once the artifacts land beside this note)
@@ -50,12 +52,11 @@ and errors with directions when they are not there.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
 
-EXPECTED_FINGERPRINT_KEY = "aggregates"
+import evidence_guard
 
 
 def resolve_run_dir(path: str | None) -> Path:
@@ -196,10 +197,11 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--fingerprint", default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
+        "--fingerprint-file",
+        default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
         help="run-fingerprint.json path (default: this script's directory, "
         "the fingerprint of run 20261102-150555; pass another run's "
-        "fingerprint to analyze that run instead)",
+        "fingerprint file to analyze that run instead)",
     )
     parser.add_argument(
         "--golden-dir", required=True,
@@ -225,19 +227,12 @@ def main() -> int:
         )
     changed = json.loads(changed_path.read_text())
 
-    fingerprint_path = Path(args.fingerprint)
-    if not fingerprint_path.exists():
-        raise SystemExit(
-            f"no fingerprint file at {fingerprint_path}\n"
-            "  --fingerprint must point at the run's run-fingerprint.json "
-            "(the default is this script's directory)"
-        )
-    fingerprint = json.loads(fingerprint_path.read_text())
+    fingerprint = evidence_guard.load_fingerprint(Path(args.fingerprint_file))
 
     results = json.loads((run_dir / "scoring" / "results.json").read_text())
     details = {
-        d["pr_key"]: d["candidate_findings"]
-        for d in json.loads(
+        detail_entry["pr_key"]: detail_entry["candidate_findings"]
+        for detail_entry in json.loads(
             (run_dir / "scoring" / "results.details.json").read_text()
         )
     }
@@ -245,106 +240,47 @@ def main() -> int:
 
     failures: list[str] = []
 
-    # Fingerprint of the run under analysis (quoted, not re-derived).
-    agg = results["macro"]["overall"]
-    got = {
-        "pr_count": results["pr_count"],
-        "candidate_count": agg["candidate_count"],
-        "novel_tp_count": agg["novel_tp_count"],
-        "novel_fp_count": agg["unmatched_fp_count"],
-        "golden_tp_count": agg["golden_tp_count"],
-        "golden_covered_count": agg["golden_covered_count"],
-    }
-    run_name = fingerprint.get("run", "unknown-run")
-    fp_aggregates = fingerprint.get("aggregates", {})
-    for name, want in fp_aggregates.items():
-        if got[name] != want:
-            failures.append(
-                f"recorded {name} = {got[name]}, fingerprint ({run_name}) says {want} — "
-                "these outputs describe the fingerprinted run; a different "
-                "input must not overwrite them"
-            )
+    # Run identity: results.json aggregates must be the fingerprinted run's.
+    failures.extend(evidence_guard.check_aggregates(results, fingerprint))
 
-    # F3: Validate changed_files.json integrity against the fingerprint.
-    actual_sha256 = hashlib.sha256(changed_path.read_bytes()).hexdigest()
-    expected_sha256 = fingerprint.get("changed_files_sha256")
-    if expected_sha256 is None:
-        failures.append(
-            "fingerprint missing 'changed_files_sha256' — cannot verify that "
-            "changed_files.json is the one this analysis was built from"
-        )
-    elif actual_sha256 != expected_sha256:
-        failures.append(
-            f"changed_files.json sha256 mismatch: {actual_sha256} != "
-            f"recorded {expected_sha256} — the diff inputs changed since "
-            "the committed analysis was derived"
-        )
-    # F3: Key set must match the PR keys recorded in the run results.
-    results_pr_keys = {pr["pr_key"] for pr in results["per_pr"]}
-    changed_pr_keys = set(changed.keys())
-    if results_pr_keys != changed_pr_keys:
-        missing = sorted(results_pr_keys - changed_pr_keys)
-        extra = sorted(changed_pr_keys - results_pr_keys)
-        failures.append(
-            f"changed_files.json PR keys do not match results.json "
-            f"(missing: {missing or 'none'}, extra: {extra or 'none'})"
-        )
-
-    # F2: Validate per-PR candidate statuses and partition integrity.
-    valid_statuses = {"matched_tp", "matched_fp", "novel_tp", "novel_fp"}
-    for pr in results["per_pr"]:
-        pr_key = pr["pr_key"]
-        m = pr["metrics"]["overall"]
-        pr_candidates = details.get(pr_key, [])
-
-        for idx, c in enumerate(pr_candidates):
-            status = c.get("status")
-            if status not in valid_statuses:
-                failures.append(
-                    f"{pr_key}: candidate #{idx} has invalid status "
-                    f"{status!r} — expected one of {sorted(valid_statuses)}"
-                )
-
-        matched_count = sum(
-            1 for c in pr_candidates if c.get("status") in ("matched_tp", "matched_fp")
-        )
-        novel_tp_count = sum(1 for c in pr_candidates if c.get("status") == "novel_tp")
-        novel_fp_count = sum(1 for c in pr_candidates if c.get("status") == "novel_fp")
-        partition_total = matched_count + novel_tp_count + novel_fp_count
-        recorded_total = m.get("candidate_count")
-        if partition_total != recorded_total:
-            failures.append(
-                f"{pr_key}: partition check failed — matched ({matched_count}) + "
-                f"novel_tp ({novel_tp_count}) + novel_fp ({novel_fp_count}) = "
-                f"{partition_total}, but recorded candidate_count is "
-                f"{recorded_total}"
-            )
-        # Internal novel counts check: the candidate-level counts must match
-        # the per-PR recorded metrics.
-        if m.get("novel_tp_count") is not None and novel_tp_count != m.get("novel_tp_count"):
-            failures.append(
-                f"{pr_key}: novel_tp candidates ({novel_tp_count}) != recorded "
-                f"novel_tp_count ({m['novel_tp_count']})"
-            )
-        if m.get("unmatched_fp_count") is not None and novel_fp_count != m.get("unmatched_fp_count"):
-            failures.append(
-                f"{pr_key}: novel_fp candidates ({novel_fp_count}) != recorded "
-                f"unmatched_fp_count ({m['unmatched_fp_count']})"
-            )
+    # changed_files.json decides every scope classification (class a vs
+    # b/c/d), so it is pinned to the fingerprint by sha256 and its PR-key
+    # set must equal the run's.
+    failures.extend(
+        evidence_guard.check_changed_files(changed, changed_path, results, fingerprint)
+    )
 
     all_records: dict[str, list[dict]] = {}
-    coverage: list[dict] = []
-    sum_covered_tp = 0
+    coverage_rows: list[dict] = []
+    sum_covered_tp_entries = 0
     for pr in results["per_pr"]:
         pr_key = pr["pr_key"]
-        m = pr["metrics"]["overall"]
+        recorded_metrics = pr["metrics"]["overall"]
+
+        # Candidate status partition: every candidate must carry one of the
+        # four judged statuses, and the partition must reconcile with the
+        # recorded counts before anything downstream is trusted.
+        failures.extend(
+            evidence_guard.check_candidate_statuses(
+                pr_key, details[pr_key], recorded_metrics
+            )
+        )
+
         golden_doc = json.loads((golden_dir / f"{pr_key}.json").read_text())
-        golden_tps = [g for g in golden_doc["findings"] if g.get("tp_fp") == "tp"]
-        golden_fps = [g for g in golden_doc["findings"] if g.get("tp_fp") == "fp"]
-        if len(golden_tps) != m["golden_tp_count"]:
+        golden_tps = [
+            finding
+            for finding in golden_doc["findings"]
+            if finding.get("tp_fp") == "tp"
+        ]
+        golden_fps = [
+            finding
+            for finding in golden_doc["findings"]
+            if finding.get("tp_fp") == "fp"
+        ]
+        if len(golden_tps) != recorded_metrics["golden_tp_count"]:
             failures.append(
                 f"{pr_key}: golden file has {len(golden_tps)} TPs, "
-                f"results.json says {m['golden_tp_count']}"
+                f"results.json says {recorded_metrics['golden_tp_count']}"
             )
 
         # The covered-entry metric that drives the classification: matched
@@ -352,70 +288,86 @@ def main() -> int:
         # both reconcile with the recorded per-PR block. A matched candidate
         # may cover two golden TP entries; matched_fp candidates cover only
         # golden FP entries, which never count toward golden_covered_count.
-        matched_cands = [
-            c for c in details[pr_key] if str(c.get("status", "")).startswith("matched")
+        matched_candidates = [
+            candidate
+            for candidate in details[pr_key]
+            if candidate.get("status") in ("matched_tp", "matched_fp")
         ]
-        covered_tp = {
-            i
-            for c in matched_cands
-            for i in (c.get("covered_golden_indices") or [])
-            if i in {
-                j for j, g in enumerate(golden_doc["findings"])
-                if g.get("tp_fp") == "tp"
-            }
+        golden_tp_indices = {
+            index
+            for index, finding in enumerate(golden_doc["findings"])
+            if finding.get("tp_fp") == "tp"
         }
-        if len(matched_cands) != m["matched_count"]:
+        covered_tp_entries = {
+            golden_index
+            for candidate in matched_candidates
+            for golden_index in (candidate.get("covered_golden_indices") or [])
+            if golden_index in golden_tp_indices
+        }
+        if len(matched_candidates) != recorded_metrics["matched_count"]:
             failures.append(
-                f"{pr_key}: {len(matched_cands)} matched candidates, "
-                f"results.json says matched_count {m['matched_count']}"
+                f"{pr_key}: {len(matched_candidates)} matched candidates, "
+                f"results.json says matched_count "
+                f"{recorded_metrics['matched_count']}"
             )
-        if sum(1 for c in matched_cands if c.get("status") == "matched_tp") != m["matched_tp_count"]:
+        if (
+            sum(
+                1
+                for candidate in matched_candidates
+                if candidate.get("status") == "matched_tp"
+            )
+            != recorded_metrics["matched_tp_count"]
+        ):
             failures.append(
                 f"{pr_key}: matched_tp candidates != recorded "
-                f"matched_tp_count {m['matched_tp_count']}"
+                f"matched_tp_count {recorded_metrics['matched_tp_count']}"
             )
-        if len(covered_tp) != m["golden_covered_count"]:
+        if len(covered_tp_entries) != recorded_metrics["golden_covered_count"]:
             failures.append(
-                f"{pr_key}: {len(covered_tp)} golden TP entries covered by "
-                f"matched candidates, results.json says golden_covered_count "
-                f"{m['golden_covered_count']}"
+                f"{pr_key}: {len(covered_tp_entries)} golden TP entries "
+                "covered by matched candidates, results.json says "
+                f"golden_covered_count "
+                f"{recorded_metrics['golden_covered_count']}"
             )
-        sum_covered_tp += len(covered_tp)
+        sum_covered_tp_entries += len(covered_tp_entries)
 
         records = classify_pr(
             pr_key, golden_doc, details[pr_key], changed[pr_key]
         )
         all_records[pr_key] = records
 
-        counts = {k: 0 for k in ("matched", "a", "b", "c", "d")}
-        for r in records:
-            if r["tp_fp"] == "tp":
-                counts[r["class"]] += 1
+        class_counts = {key: 0 for key in ("matched", "a", "b", "c", "d")}
+        for record in records:
+            if record["tp_fp"] == "tp":
+                class_counts[record["class"]] += 1
         # matched_fp per PR is not in the per-PR overall block; read details.
-        matched_fp = sum(
-            1 for c in details[pr_key] if c.get("status") == "matched_fp"
+        matched_fp_count = sum(
+            1
+            for candidate in details[pr_key]
+            if candidate.get("status") == "matched_fp"
         )
-        coverage.append({
+        coverage_rows.append({
             "pr_key": pr_key,
-            "golden_tp": m["golden_tp_count"],
+            "golden_tp": recorded_metrics["golden_tp_count"],
             "golden_fp_entries": len(golden_fps),
-            "candidates": m["candidate_count"],
-            "matched_tp": m["matched_tp_count"],
-            "matched_fp": matched_fp,
-            "novel_tp": m["novel_tp_count"],
-            "unmatched_fp": m["unmatched_fp_count"],
-            "grounded_recall": m["grounded_recall"],
-            "miss_a_scope": counts["a"],
-            "miss_b_coverage": counts["b"],
-            "miss_c_matching": counts["c"],
-            "miss_d_on_file_other_issue": counts["d"],
-            "matched": counts["matched"],
+            "candidates": recorded_metrics["candidate_count"],
+            "matched_tp": recorded_metrics["matched_tp_count"],
+            "matched_fp": matched_fp_count,
+            "novel_tp": recorded_metrics["novel_tp_count"],
+            "unmatched_fp": recorded_metrics["unmatched_fp_count"],
+            "grounded_recall": recorded_metrics["grounded_recall"],
+            "miss_a_scope": class_counts["a"],
+            "miss_b_coverage": class_counts["b"],
+            "miss_c_matching": class_counts["c"],
+            "miss_d_on_file_other_issue": class_counts["d"],
+            "matched": class_counts["matched"],
         })
 
-    if sum_covered_tp != agg["golden_covered_count"]:
+    if sum_covered_tp_entries != fingerprint["aggregates"]["golden_covered_count"]:
         failures.append(
-            f"golden TP entries covered across PRs: {sum_covered_tp}, "
-            f"results.json says {agg['golden_covered_count']}"
+            f"golden TP entries covered across PRs: {sum_covered_tp_entries}, "
+            f"results.json says "
+            f"{fingerprint['aggregates']['golden_covered_count']}"
         )
 
     if failures:
@@ -431,7 +383,7 @@ def main() -> int:
         json.dumps(all_records, indent=2) + "\n"
     )
     (analysis / "coverage-map.json").write_text(
-        json.dumps(coverage, indent=2) + "\n"
+        json.dumps(coverage_rows, indent=2) + "\n"
     )
     print(
         f"wrote miss-classification.json "
