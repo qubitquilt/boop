@@ -145,16 +145,32 @@ Scenario("the repo dialog cannot be dismissed while a removal is in flight", asy
   // the busy-state wait: on a slow run the request can finish before
   // Escape lands and the dialog closes for the right reason instead of
   // the one being pinned.
+  //
+  // `release` only unblocks the handler, so cleaning up needs `continued`
+  // too: it resolves after `route.continue()` finishes, which is what
+  // keeps teardown from racing the request the release just let through.
   let release = null;
+  let parked = false;
+  let markContinued;
+  const continued = new Promise((resolve) => {
+    markContinued = resolve;
+  });
   I.mockRoute("**/api/tenants/acme/repos/**", async (route) => {
     if (route.request().method() !== "DELETE") {
       await route.continue();
       return;
     }
+    parked = true;
     await new Promise((resolve) => {
       release = resolve;
     });
-    await route.continue();
+    try {
+      await route.continue();
+    } finally {
+      // Signal even if the continue rejects, so cleanup cannot hang.
+      parked = false;
+      markContinued();
+    }
   });
 
   try {
@@ -178,9 +194,10 @@ Scenario("the repo dialog cannot be dismissed while a removal is in flight", asy
       }
     });
   } finally {
-    // Let the removal finish so nothing stays pending into the next
-    // scenario.
+    // Let the removal finish and wait for the continued request, so
+    // nothing stays pending into the next scenario.
     release?.();
+    if (parked) await continued;
   }
 });
 
@@ -288,16 +305,32 @@ Scenario("the dialog cannot be dismissed while a removal is in flight", async ({
   // Hold the DELETE until the assertions release it, the way the repo
   // twin does. Dismissing here used to close the only surface that can
   // report a later failure.
+  //
+  // `release` only unblocks the handler, so cleaning up needs `continued`
+  // too: it resolves after `route.continue()` finishes, which is what
+  // keeps teardown from racing the request the release just let through.
   let release = null;
+  let parked = false;
+  let markContinued;
+  const continued = new Promise((resolve) => {
+    markContinued = resolve;
+  });
   I.mockRoute("**/api/tenants/acme/members/**", async (route) => {
     if (route.request().method() !== "DELETE") {
       await route.continue();
       return;
     }
+    parked = true;
     await new Promise((resolve) => {
       release = resolve;
     });
-    await route.continue();
+    try {
+      await route.continue();
+    } finally {
+      // Signal even if the continue rejects, so cleanup cannot hang.
+      parked = false;
+      markContinued();
+    }
   });
 
   try {
@@ -321,9 +354,10 @@ Scenario("the dialog cannot be dismissed while a removal is in flight", async ({
       }
     });
   } finally {
-    // Let the removal finish so nothing stays pending into the next
-    // scenario.
+    // Let the removal finish and wait for the continued request, so
+    // nothing stays pending into the next scenario.
     release?.();
+    if (parked) await continued;
   }
 });
 

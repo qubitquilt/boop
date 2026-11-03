@@ -273,8 +273,9 @@ test("the removal failure switch carries the status it is given", async () => {
   ];
   for (const path of paths) {
     // 500 is the generic failure branch; 409 is the last-admin refusal,
-    // which the members page answers with its own explanation.
-    for (const status of [500, 409]) {
+    // which the members page answers with its own explanation. 400 and
+    // 599 pin the inclusive edges of the accepted range.
+    for (const status of [400, 409, 500, 599]) {
       const failed = await fetch(`${base}${path}`, {
         method: "DELETE",
         headers: { "x-boop-fail-delete": String(status) },
@@ -290,8 +291,10 @@ test("the removal failure switch carries the status it is given", async () => {
     // A value that is not a 4xx/5xx must not fail the write, so a typo in
     // a spec cannot pass as an injected failure. The parser accepts a
     // three-digit decimal only, so `Number`'s exponential and hexadecimal
-    // forms cannot smuggle one through either.
-    for (const junk of ["banana", "5e2", "0x1f4"]) {
+    // forms cannot smuggle one through either. 399 and 600 are the
+    // three-digit decimals just outside the accepted range, so they pin
+    // the bound rather than the format.
+    for (const junk of ["banana", "5e2", "0x1f4", "399", "600"]) {
       const ignored = await fetch(`${base}${path}`, {
         method: "DELETE",
         headers: { "x-boop-fail-delete": junk },
