@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/PaulStSmith/figlet-comment-generator",
+    "pr_number": 32,
+    "base": "3750acad624b6b38b768aa8b9aa3ba1573e2f63e",
+    "head": "1d0b6642fcf5ca31fc308c3d603b19ab02ea249e"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": ".github/workflows/publish-figlet-ts.yml",
+      "start_line": 8,
+      "end_line": 8,
+      "message": "A PR that only changes `package.json` or `package-lock.json` will not match these globs, so this publisher will not run. Please include release metadata files in the trigger and check the equivalent filters in the other publishers.",
+      "producer": "boop"
+    },
+    {
+      "file": "FIGLet.VSCodeExtension/src/BannerUtils.ts",
+      "start_line": 75,
+      "end_line": 75,
+      "message": "When a selection is nonempty, this inserts before it and leaves the selected text in the document. Could you retain replacement behavior for nonempty selections while still inserting at the line start when the selection is empty?",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 167808
+  }
+}

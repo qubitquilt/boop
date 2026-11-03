@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/superyyrrzz/ForgeMap",
+    "pr_number": 106,
+    "base": "2ce83d91f981fc579ec53baf9bce4957fdc240fc",
+    "head": "2f3977edabcb8fdf5f947704e727d798a46fe96f"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "docfx/templates/forgemap/public/main.css",
+      "start_line": 53,
+      "end_line": 53,
+      "message": "[scenario-walk] In dark mode, navbar links use `--forge-smoke: #6b7280` against the header’s fixed `#141a22` background, a contrast ratio of about 3.62:1. Footer text uses the same token on the same background. These small labels are difficult to read, so use a lighter dark-mode smoke color for text on the header and footer.",
+      "producer": "boop"
+    },
+    {
+      "file": "docfx/templates/forgemap/public/main.css",
+      "start_line": 189,
+      "end_line": 189,
+      "message": "[adversary-trap] On the light background, the gradient’s amber stops—especially `#f5a623`—do not provide sufficient contrast for the large landing-page heading. Parts of the title can be difficult to read, even though the dark portion of the gradient is more legible.",
+      "producer": "boop"
+    },
+    {
+      "file": "docfx/templates/forgemap/public/main.css",
+      "start_line": 382,
+      "end_line": 382,
+      "message": "[adversary-trap] In dark mode, `--forge-smoke` is `#6b7280` and the footer background is `#141a22`. That combination falls below the 4.5:1 contrast target for the small footer text, making the footer content difficult to read.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 152861
+  }
+}

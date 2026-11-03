@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/vanyastaff/nebula",
+    "pr_number": 224,
+    "base": "c4879eb1c460e45c11ce28e3e8a305194023b64e",
+    "head": "d5ba86dd1014b79e263d93a1e324eeec0d0b306c"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "crates/credential/src/layer/encryption.rs",
+      "start_line": 147,
+      "end_line": 147,
+      "message": "After this CAS succeeds, the backing store advances the record version, but `get` still returns the earlier version. A caller that uses it for the next compare-and-swap will get a version conflict. Return the successful write's version.",
+      "producer": "boop"
+    },
+    {
+      "file": "crates/credential/src/credentials/mod.rs",
+      "start_line": 27,
+      "end_line": 27,
+      "message": "Upgrading leaves existing Basic Auth records with the old state kind and serialized shape. The resolver now registers the new identity-password shape. Could this keep a compatibility decoder or migrate stored records before replacing the registration?",
+      "producer": "boop"
+    },
+    {
+      "file": "crates/credential/macros/src/auth_scheme.rs",
+      "start_line": 33,
+      "end_line": 33,
+      "message": "The generated impl hard-codes `nebula_core`, so a crate that depends only on `nebula-credential` cannot use this derive despite the public re-exports. Please use the credential crate's public re-export paths or document the direct core dependency requirement.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 314330
+  }
+}

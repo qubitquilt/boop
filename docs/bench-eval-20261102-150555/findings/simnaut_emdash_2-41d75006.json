@@ -1,0 +1,35 @@
+{
+  "pr": {
+    "repo": "https://github.com/simnaut/emdash",
+    "pr_number": 2,
+    "base": "5beb0ddc334deb862ba90cedbf03f052b58e4974",
+    "head": "41d750067fc7a39eb29f6a530cf0d4ae0f8bdb41"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "packages/admin/src/components/RepeaterField.tsx",
+      "start_line": 76,
+      "end_line": 76,
+      "message": "Each edit removes `_key` before the parent sends the value back. The sync effect then creates a new key, remounting the item and dropping input focus. Preserve stable keys across this round trip.",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/api/route-utils.ts",
+      "start_line": 12,
+      "end_line": 12,
+      "message": "The provider routes now reach into core persistence through this export and use core setup-option keys directly. Could providers use a narrow setup-state API instead, so storage changes do not require coordinated edits?",
+      "producer": "boop"
+    },
+    {
+      "file": "packages/core/src/astro/routes/sitemap-[collection].xml.ts",
+      "start_line": 39,
+      "end_line": 39,
+      "message": "When `settings.url` is unset behind a TLS-terminating proxy, `url.origin` can be the internal host. Sitemap entries can then point crawlers to the wrong origin. Use the configured public-origin resolution here, as the sitemap index does.",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 296384
+  }
+}

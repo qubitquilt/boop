@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/allan-mobley-jr/gimmes",
+    "pr_number": 468,
+    "base": "08efd0bbc34fd29de2a4077f07d24f3dc02a63b6",
+    "head": "e1477f8b3f18c1de6ff87dbca9465a7b106dc193"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "src/gimmes/strategy/staleness.py",
+      "start_line": 72,
+      "end_line": 72,
+      "message": "When `volume_24h` is zero, lifetime `volume` can still exceed the floor and reset this counter on every scan. An inactive market never becomes stale. Could activity use only recent volume?",
+      "producer": "boop"
+    },
+    {
+      "file": "src/gimmes/strategy/staleness.py",
+      "start_line": 72,
+      "end_line": 72,
+      "message": "Even without the lifetime fallback, `volume_24h` is a rolling snapshot, not trades since the previous scan. A burst can keep resetting staleness until it rolls out. Could the check use per-cycle volume?",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 278102
+  }
+}

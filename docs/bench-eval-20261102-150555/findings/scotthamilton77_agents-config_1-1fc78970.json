@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/scotthamilton77/agents-config",
+    "pr_number": 1,
+    "base": "3776d9195827d79efec978fb900573f3a5a53339",
+    "head": "1fc789709ae044579908fed58c8c14638d0db095"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "scripts/install.sh",
+      "start_line": 493,
+      "end_line": 493,
+      "message": "Codex looks for user-level skills in `~/.agents/skills`, so this copy into `~/.codex/skills` leaves the installed skills undiscoverable. Could the Codex destination use its discovery path?",
+      "producer": "boop"
+    },
+    {
+      "file": "scripts/install.sh",
+      "start_line": 496,
+      "end_line": 496,
+      "message": "Codex custom agents use TOML configuration, so these Markdown files in `~/.codex/agents` are not registered as agents. Could the installer generate or install Codex-compatible agent configs instead?",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 173878
+  }
+}
