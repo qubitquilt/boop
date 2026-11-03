@@ -55,8 +55,13 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
   // All registry experts listed: one row per skill in the catalog.
   // The count derives from SKILL_NAMES (the generated registry) so a
   // new lens does not hand-edit this pin; the membership check pins
-  // the doc-accuracy lens itself (BOOP-468).
+  // the doc-accuracy lens itself (BOOP-468). The derived check moves
+  // one-to-one with the registry, so pair it with a floor fixed at
+  // the BOOP-468 catalog size — an independent tripwire that only a
+  // deliberate registry bump edits.
   const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
+  const minSkills = 29; // catalog size when the doc-accuracy lens landed
+  assert.ok(expertSites.length >= minSkills, `expertSites.length = ${expertSites.length}, want at least ${minSkills} (dropped lens?)`);
   assert.equal(expertSites.length, SKILL_NAMES.length);
   assert.ok(expertSites.includes("expert:silent-fallbacks"));
   assert.ok(expertSites.includes("expert:doc-accuracy"));

@@ -334,6 +334,9 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	// The catalog count derives from the generated ConfigMap items,
 	// not a literal: every generated skill key except the _contract
 	// fragment must surface, so a new lens cannot strand this pin.
+	// The derived check alone moves with the registry, so pair it with
+	// a floor fixed at the BOOP-468 catalog size — a dropped lens
+	// fails both sides of the equality, and the floor trips first.
 	wantCount := 0
 	for _, item := range boopReviewSkillItems {
 		if item.Key == "skill-boop-review-contract" {
@@ -343,6 +346,10 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	}
 	if len(got.Skills) != wantCount {
 		t.Errorf("skills = %d, want %d", len(got.Skills), wantCount)
+	}
+	const minSkills = 29 // catalog size when the doc-accuracy lens landed
+	if len(got.Skills) < minSkills {
+		t.Errorf("skills = %d, want at least %d (dropped lens?)", len(got.Skills), minSkills)
 	}
 	ids := map[string]bool{}
 	for _, s := range got.Skills {
