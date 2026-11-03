@@ -42,6 +42,15 @@ import {
   SELECTION_FOOTER_MARKER,
 } from "./selection.ts";
 import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
+import {
+  hasPreExistingSection,
+  renderPreExistingSection,
+} from "./preexisting.ts";
+import {
+  dropFindingsRows,
+  narratorTagToCanonicalId,
+} from "./summary_reconcile.ts";
+import { parseFindingsRow } from "./table_row.ts";
 import { withStreamSink } from "./streams.ts";
 import { scanForSecrets } from "./decisions/new.ts";
 import { attachFindingCommentIds, computeInlineKeySet } from "./workflow_narrate_stages.ts";
@@ -484,6 +493,73 @@ function applyChunkCoverage(state: State): void {
   }
 }
 
+// BOOP-471: demote the pre-existing findings' PRESENTATION, in place.
+// The gate stamped them on the kept findings (never a removal — the
+// narrator still saw them, so the benchmark's serialization-as-usual
+// carries them); this stage moves each stamped finding out of the
+// Findings table into the labeled "Pre-existing code" section, so the
+// author reads it as a note, not a review finding for this diff. The
+// append and the row surgery sit in the summary stage — after the
+// narrator and the STE polisher have both run — for the same reason
+// the coverage footer does: a block the polisher could rewrite or the
+// placeholder path could lose is not a label the run can promise. The
+// heading check keeps a retried summary stage from stacking the
+// section, and re-running the row drop is a no-op (the rows are gone).
+//
+// Two edges keep a finding single-rendered and a row only dropped when
+// the drop is attributable:
+//   - a stamped finding whose inline the anchor resolver already
+//     folded (unanchorable) renders in the fold section (BOOP-438)
+//     and is skipped here — the fold's row drop already happened at
+//     narrate. The fold section's wording is its own; the finding's
+//     stamp still rides the kept finding into findings.json.
+//   - a table row that does not resolve to a kept finding (the
+//     boop-210-5 patched-row shape) is left alone — the surgery only
+//     drops rows it can attribute, never a row it cannot.
+function applyPreExistingDemotion(state: State): void {
+  const review = state.review;
+  if (!review?.summary) return;
+  const stamped = (state.findings || []).filter((f) => f?.preExisting === true);
+  if (stamped.length === 0) return;
+  const stampedIds = new Set(stamped.map((f) => f.id));
+  // BOOP-438: the fold section already renders a stamped finding whose
+  // inline was unanchorable. Skipping those here keeps every stamped
+  // finding rendered exactly once.
+  const foldRendered = new Set(
+    (state.dedupeRecord || [])
+      .filter((e) => e.method === "anchorless-fold")
+      .map((e) => e.id),
+  );
+  const sectionFindings = stamped.filter((f) => !foldRendered.has(f.id));
+  // Drop the stamped findings' table rows. A row names its finding
+  // through the same positional label map the reconciler and the
+  // narrate-stage routes read (narratorTagToCanonicalId); a row that
+  // resolves to a stamped finding is dropped, and one that resolves to
+  // nothing stays (doubt keeps).
+  const labels: string[] = [];
+  for (const line of review.summary.split("\n")) {
+    const row = parseFindingsRow(line);
+    if (!row) continue;
+    const label = `${row.idPrefix}${row.idNumber}`;
+    const canonical = narratorTagToCanonicalId(label, state.findings || []);
+    if (canonical && stampedIds.has(canonical)) labels.push(label);
+  }
+  let summary = review.summary;
+  if (labels.length > 0) {
+    summary = dropFindingsRows(summary, {
+      unanchored: labels.map((narratorId) => ({ path: "", line: 0, body: "", narratorId })),
+      anchored: [],
+    }).summary;
+  }
+  const block = renderPreExistingSection(sectionFindings);
+  if (block && !hasPreExistingSection(summary)) {
+    summary = `${summary.trimEnd()}\n\n${block}`;
+  }
+  if (summary !== review.summary) {
+    state.review = { ...review, summary };
+  }
+}
+
 function applyCoverageFooter(deps: Deps, state: State): void {
   // BOOP-297: append the deterministic coverage footer (what was not
   // reviewed and why) mechanically, after the narrator and the STE
@@ -555,6 +631,7 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   if (!state.review || !state.octokit) {
     throw new Error("summaryStage: missing review or octokit (gate should have caught this)");
   }
+  applyPreExistingDemotion(state);
   applyCoverageFooter(deps, state);
   const presented = applyPresentedSummary(state);
   // Compute the inline keys here so postReview can enforce
@@ -621,7 +698,34 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
       count: scan.redacted.length,
     });
   }
-  const result = await postInlineComments(state.octokit, inlineComments, ctx, {
+  // BOOP-471: a pre-existing finding's inline does not post — the
+  // summary demotes the finding to the labeled pre-existing note, and
+  // posting a review comment at the same line would undo the demotion
+  // the author reads. The review's own inlineComments list is
+  // untouched: the benchmark's serializer reads it (serialization
+  // as-usual — the findings file carries the demoted finding), and the
+  // posted/attempted counts describe what the stage actually posted.
+  // The match goes through the same positional label map the summary
+  // surgery used, so the two stages cannot disagree about which
+  // finding was demoted; a comment that names no finding (untagged,
+  // legacy output) posts — doubt keeps.
+  const stampedIds = new Set(
+    (state.findings || [])
+      .filter((f) => f?.preExisting === true)
+      .map((f) => f.id),
+  );
+  const postable = stampedIds.size
+    ? inlineComments.filter((c) => {
+        const canonical = narratorTagToCanonicalId(c.narratorId, state.findings || []);
+        return !(canonical && stampedIds.has(canonical));
+      })
+    : inlineComments;
+  if (postable.length < inlineComments.length) {
+    deps.log("inlines", "pre-existing findings' inlines not posted (summary note only)", {
+      withheld: inlineComments.length - postable.length,
+    });
+  }
+  const result = await postInlineComments(state.octokit, postable, ctx, {
     log: deps.log,
     errlog: deps.errlog,
   });

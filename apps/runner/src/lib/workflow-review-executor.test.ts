@@ -503,8 +503,7 @@ test("a passing gate proceeds to the run (QUB-90)", async () => {
   assert.ok(!sequence.some((s) => s.startsWith("postStatus(failed")));
 });
 
-test("the inlines stage stamps findings with the landed inline's comment id (BOOP-437)", async () => {
-  // The wiring is the feature: attachFindingCommentIds only helps if
+test("the inlines stage stamps findings with the landed inline's comment id (BOOP-437)", async () => {  // The wiring is the feature: attachFindingCommentIds only helps if
   // the stage actually calls it. Both halves are unit-tested
   // separately, so this drives inlinesStage end to end from
   // state.review through postInlineComments to state.findings — with
@@ -860,4 +859,80 @@ test("each stage declares retryable: true or false (QUB-91)", () => {
   assert.equal(byId.summary.retryable, false);
   assert.equal(byId.inlines.retryable, true);
   assert.equal(byId.cleanup.retryable, true);
+});
+
+// --- BOOP-471: the inlines stage withholds the pre-existing findings' ---
+
+test("the inlines stage does not post a stamped finding's inline, and leaves the review's list intact (BOOP-471)", async () => {
+  // The maintainer's 2026-11-03 decision: the demoted finding stays a
+  // kept finding, and the benchmark's serialization-as-usual reads the
+  // review's inlineComments — so the stage filters the POSTED set only
+  // and never mutates state.review.inlineComments. The author reads the
+  // labeled pre-existing note in the summary instead of an inline
+  // comment at the unchanged line.
+  const posted: Array<{ path: string }> = [];
+  const octokit = {
+    rest: {
+      issues: { createComment: async () => ({ data: {} }) },
+      pulls: {
+        listReviewComments: async () => ({ data: [] }),
+        createReviewComment: async (args: { path: string }) => {
+          posted.push(args);
+          return { data: { id: args.path === "src/b.ts" ? 888 : 777 } };
+        },
+      },
+    },
+  };
+  const state = {
+    octokit,
+    review: {
+      summary: "## TL;DR\nLooks good.",
+      inlineComments: [
+        { path: "src/a.ts", line: 10, body: "x", narratorId: "b1" },
+        { path: "src/b.ts", line: 4, body: "y", narratorId: "F-2" },
+      ],
+      confidence: "high",
+      telemetry: null,
+    },
+    findings: [
+      {
+        id: "B-1",
+        expert: "behavior",
+        severity: "blocking",
+        title: "t",
+        body: "b",
+        path: "src/a.ts",
+        line: 10,
+        preExisting: true,
+        preExistingReason: "flagged code present at base abc1234",
+      },
+      {
+        id: "F-2",
+        expert: "behavior",
+        severity: "follow-up",
+        title: "t2",
+        body: "b2",
+        path: "src/b.ts",
+        line: 4,
+      },
+    ],
+  } as unknown as State;
+  const inlines = STAGES.find((s) => s.id === "inlines");
+  assert.ok(inlines);
+  const deps = recordingDeps();
+  await inlines.run({ ...fakeCtx }, deps, {}, state);
+  // Only the kept finding's inline posted.
+  assert.deepEqual(posted.map((p) => p.path), ["src/b.ts"]);
+  // The stamped finding got no comment id; the kept one did.
+  assert.equal(state.findings?.[0]?.postedCommentId, undefined);
+  assert.equal(state.findings?.[1]?.postedCommentId, 888);
+  // The review's inline list is intact — the benchmark's serializer
+  // reads it and must still carry the demoted finding.
+  assert.equal((state.review as { inlineComments: unknown[] }).inlineComments.length, 2);
+  // The withholding is visible in the run log.
+  assert.ok(
+    (deps.calls.log as Array<{ stage: string; msg: string }>).some(
+      (l) => l.stage === "inlines" && /pre-existing/.test(l.msg),
+    ),
+  );
 });
