@@ -305,6 +305,16 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 		//
 		// The tolerance is the whole comparison: see
 		// onboardingClockSkew for why an exact one is unusable.
+		//
+		// What the tolerance buys in exchange is named here rather than
+		// left as an oversight: a Job created inside the window before a
+		// NEW attempt's clock is indistinguishable from that attempt's
+		// own Job. Reaching it takes a second onboarding within two
+		// seconds of the previous one, and the verdict is not durable —
+		// the fresh attempt's callback overwrites it when the clone
+		// succeeds. Telling them apart needs the attempt's identity on
+		// the row (a stored Job UID and a migration), which is more
+		// machinery than a self-healing corner earns.
 		if job.CreationTimestamp.Time.Before(row.ProvisioningSince.Add(-onboardingClockSkew)) {
 			return
 		}

@@ -2035,7 +2035,8 @@ func TestReconcileOneOnboarding_DoesNotFailAFreshResync(t *testing.T) {
 // tolerance", not "old in absolute terms".
 func TestReconcileOneOnboarding_IgnoresLeftoverTerminalJob(t *testing.T) {
 	st := storetest.Open(t)
-	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	staleClock := time.Now().Add(-time.Hour)
+	seedProvisioningRow(t, st, staleClock)
 	ctx := context.Background()
 	if err := st.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingProvisioning); err != nil {
 		t.Fatalf("restamp the attempt: %v", err)
@@ -2044,8 +2045,8 @@ func TestReconcileOneOnboarding_IgnoresLeftoverTerminalJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read snapshot: %v", err)
 	}
-	if row.ProvisioningSince == nil {
-		t.Fatal("restamp produced no clock")
+	if row.ProvisioningSince == nil || !row.ProvisioningSince.After(staleClock) {
+		t.Fatalf("restamp did not move the clock: seeded %v, row %v", staleClock, row.ProvisioningSince)
 	}
 
 	leftover := initJobForReconcile(true)
@@ -2063,11 +2064,11 @@ func TestReconcileOneOnboarding_IgnoresLeftoverTerminalJob(t *testing.T) {
 	}
 }
 
-// The complement, on the boundary the tolerance exists for: the row
-// clock keeps sub-second precision while creationTimestamp is a whole
-// second, so a genuine current-attempt Job created in the same second
-// reads as older than its own attempt. The guard must still trust it, or
-// every failure in that second is silently skipped.
+// The tolerance is a boundary, not a direction, so the fixtures sit on
+// it rather than near it: exactly at attempt - skew is accepted, a
+// millisecond newer is accepted, a millisecond older is a leftover.
+// A `<` versus `<=` slip ships green without the first, and a tolerance
+// widened past a real leftover's age ships green without the last.
 func TestReconcileOneOnboarding_TrustsJobCreatedWithTheAttempt(t *testing.T) {
 	st := storetest.Open(t)
 	// A half-second offset puts the Job strictly before the clock. The
@@ -2126,5 +2127,58 @@ func TestReconcileOneOnboarding_TrustsJobUnderClockSkew(t *testing.T) {
 	}
 	if got.OnboardingState != store.OnboardingFailed {
 		t.Errorf("state = %q, want failed; a one-second clock lag was treated as a leftover", got.OnboardingState)
+	}
+}
+
+// The two accept-side fixtures cover the same-second and skew shapes;
+// this one holds the tolerance's own edge, where a Job one millisecond
+// older stops being this attempt's.
+func TestReconcileOneOnboarding_ToleranceBoundary(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+
+	cases := []struct {
+		name     string
+		offset   time.Duration
+		wantFail bool
+	}{
+		{name: "exactly at the boundary is accepted", offset: 0, wantFail: true},
+		{name: "a millisecond newer is accepted", offset: time.Millisecond, wantFail: true},
+		{name: "a millisecond older is a leftover", offset: -time.Millisecond, wantFail: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fresh attempt per case: MarkOnboardingState restarts the
+			// clock, which is also what keeps each case's CAS snapshot
+			// current against the row.
+			if err := st.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingProvisioning); err != nil {
+				t.Fatalf("restamp the attempt: %v", err)
+			}
+			row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+			if err != nil {
+				t.Fatalf("read snapshot: %v", err)
+			}
+			if row.ProvisioningSince == nil {
+				t.Fatal("restamp produced no clock")
+			}
+
+			job := initJobForReconcile(true)
+			job.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Add(-onboardingClockSkew).Add(tc.offset)}
+			h := newReconcileTestHandler(t, st, job)
+			h.reconcileOneOnboarding(ctx, row)
+
+			got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+			if err != nil {
+				t.Fatalf("get tenant_repo: %v", err)
+			}
+			want := store.OnboardingFailed
+			if !tc.wantFail {
+				want = store.OnboardingProvisioning
+			}
+			if got.OnboardingState != want {
+				t.Errorf("state = %q, want %q", got.OnboardingState, want)
+			}
+		})
 	}
 }
