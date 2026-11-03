@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "openrouter": {
+      "apiKey": "OPENROUTER_API_KEY",
+      "models": [
+        { "id": "anthropic/claude-sonnet-5", "reasoning": true, "contextWindow": 1000000, "maxTokens": 64000 }
+      ]
+    }
+  }
+}

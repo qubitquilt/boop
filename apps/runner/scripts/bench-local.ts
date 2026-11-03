@@ -76,6 +76,14 @@ export const CORPUS_FILES = {
   full: "corpus/manifest.json",
 } as const;
 
+/** Convert an instant to a sortable UTC `YYYYMMDD-HHMMSS` run stamp. */
+export function formatUtcRunStamp(date: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  const datePart = `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}`;
+  const timePart = [date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()].map(pad).join("");
+  return `${datePart}-${timePart}`;
+}
+
 export type CorpusEntry = {
   repo: string;
   pr_number: number;
@@ -667,8 +675,7 @@ async function main() {
   }
 
   const now = new Date();
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  const runStamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const runStamp = formatUtcRunStamp(now);
   const paths = benchLoopPaths(process.env, args.out, runStamp);
   const corpusHead = await ensureCorpus(paths.corpusDir);
   const corpusFile = path.join(paths.corpusDir, CORPUS_FILES[args.set]);

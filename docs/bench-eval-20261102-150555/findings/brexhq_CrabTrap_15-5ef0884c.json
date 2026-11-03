@@ -1,0 +1,28 @@
+{
+  "pr": {
+    "repo": "https://github.com/brexhq/CrabTrap",
+    "pr_number": 15,
+    "base": "b29930e93765700608313c0f0d32c4818734e158",
+    "head": "5ef0884c59b3ee1d5a986dd02686a8232570c80f"
+  },
+  "agent": "boop",
+  "findings": [
+    {
+      "file": "internal/admin/pg_audit_reader.go",
+      "start_line": 66,
+      "end_line": 66,
+      "message": "This makes every `AuditReaderIface` implementation add a method, including readers that do not serve the audit list. Could the summary capability use a narrower interface so unrelated reader implementations do not need this change?",
+      "producer": "boop"
+    },
+    {
+      "file": "internal/admin/api.go",
+      "start_line": 331,
+      "end_line": 331,
+      "message": "If the summary query fails, this call can only return an empty or partial slice. The handler still returns 200 and may report a nonzero total. Could the summary query expose errors so the handler can return a failure instead?",
+      "producer": "boop"
+    }
+  ],
+  "usage": {
+    "time_in_ms": 396994
+  }
+}
