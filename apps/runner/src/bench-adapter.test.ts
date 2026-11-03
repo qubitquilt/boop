@@ -6,9 +6,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, stat, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, stat, rm, mkdir, symlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 import {
   BENCH_DEFAULT_WALL_CLOCK_MS,
@@ -18,6 +19,7 @@ import {
   buildBenchRunnerEnv,
   canonicalRepoUrl,
   makeBenchOctokit,
+  parseBenchEmission,
   parseBenchInputs,
   parseBenchWallClockMs,
   readBenchPrJson,
@@ -28,6 +30,8 @@ import {
 import { run } from "./index.ts";
 import { serializeBenchFindings } from "./bench-findings.ts";
 import { validateBenchFindingsFile } from "./bench-findings.ts";
+import { loadConfig } from "./lib/config.ts";
+import { buildBoopPrompt } from "./lib/openrouter/prompt.ts";
 import type { State } from "./types.ts";
 
 const BASE = "ea0385c7349bbaee04456c57bf0ec3f217d63532";
@@ -91,8 +95,38 @@ function stateWith(
   };
 }
 
-function envFor(dir: string): NodeJS.ProcessEnv {
+/**
+ * stageRepoCheckout materializes the checkout the adapter's anchor
+ * probe reads: the files the pool fixtures anchor to, each long enough
+ * for every fixture line to fall inside the file. The probe reads the
+ * REAL fs against RB_REPO, so the pool-anchor verification is
+ * exercised end to end, not stubbed.
+ */
+async function stageRepoCheckout(dir: string): Promise<string> {
+  const repo = join(dir, "repo");
+  const filler = (n: number): string =>
+    Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+  await mkdir(join(repo, "src"), { recursive: true });
+  for (const name of ["pool.ts", "other.ts", "zero.ts", "lock.ts", "wide.ts", "ok.ts"]) {
+    await writeFile(join(repo, "src", name), filler(60), "utf8");
+  }
+  // The escape target sits OUTSIDE the checkout on purpose: the
+  // interior-`..` fixture resolves to it (repo/../outside.ts), and the
+  // symlink fixture points at it through a committed link. Both must
+  // stay unserialized — with the guards removed, this real file would
+  // be read and its row serialized, failing the tests.
+  await writeFile(join(dir, "outside.ts"), filler(60), "utf8");
+  // Idempotent: a test may stage the same checkout twice (the
+  // empty-file-note test runs both profile arms over one directory).
+  await symlink(join(dir, "outside.ts"), join(repo, "src", "link.ts")).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "EEXIST") throw err;
+  });
+  return repo;
+}
+
+async function envFor(dir: string): Promise<NodeJS.ProcessEnv> {
   const env = COMMON_ENV();
+  env.RB_REPO = await stageRepoCheckout(dir);
   env.RB_OUT = join(dir, "out", "findings.json");
   env.RB_CONFIG_OPENROUTER_API_KEY = "bench-test-key";
   env.BOOP_BENCH_KEY_PATH = join(dir, "key");
@@ -158,6 +192,28 @@ test("parseBenchWallClockMs: default, override, and a loud refusal for garbage",
   assert.throws(() => parseBenchWallClockMs({ BOOP_BENCH_WALL_CLOCK_MS: "soon" }), BenchContractError);
 });
 
+// --- the emission profile (BOOP-465) ---------------------------------------------
+
+test("parseBenchEmission defaults to full when unset and passes every explicit value through", () => {
+  // The adapter's only callers are bench runs, so unset means full.
+  assert.equal(parseBenchEmission({}), "full");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "" }), "full");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "   " }), "full");
+  // A comparison run reproduces the old shape explicitly.
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "github" }), "github");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "full" }), "full");
+  // Anything else passes through: only the exact "full" activates the
+  // profile downstream, so a typo degrades to today's behavior —
+  // never a contract error the PR cannot recover from.
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: "Full" }), "Full");
+  assert.equal(parseBenchEmission({ BOOP_BENCH_EMISSION: " full" }), " full");
+});
+
+test("parseBenchInputs resolves the emission profile with the full default", () => {
+  assert.equal(parseBenchInputs(baseEnv()).emission, "full");
+  assert.equal(parseBenchInputs(baseEnv({ BOOP_BENCH_EMISSION: "github" })).emission, "github");
+});
+
 // --- buildBenchRunnerEnv --------------------------------------------------------
 
 test("the runner env carries the contract's PR identity and local-review switches", () => {
@@ -172,6 +228,7 @@ test("the runner env carries the contract's PR identity and local-review switche
     configSrc: "/home/runner/.config/runner",
     keyPath: "/tmp/key",
     model: "vendor/model",
+    emission: "full",
     baseEnv: {},
   });
   assert.equal(env.PR_OWNER, "owner");
@@ -185,6 +242,9 @@ test("the runner env carries the contract's PR identity and local-review switche
   assert.equal(env.BOOP_CONFIG_SRC, "/home/runner/.config/runner");
   assert.equal(env.BOOP_LOCAL_REVIEW, "1");
   assert.equal(env.BOOP_OPENROUTER_API_KEY_PATH, "/tmp/key");
+  // BOOP-465: the resolved emission profile rides explicitly, so the
+  // pipeline's loadConfig sees it even when the caller's env was unset.
+  assert.equal(env.BOOP_BENCH_EMISSION, "full");
   assert.equal(env.BOOP_REVIEW_NUMBER, "1");
   assert.equal(env.BOOP_JOB_NAME, "bench-owner-repo-1938");
   assert.equal(env.OPENROUTER_MODEL, "vendor/model");
@@ -202,6 +262,7 @@ test("App credentials are stripped: the local-mode branch must fire even on a po
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "github",
     baseEnv: {
       GITHUB_APP_ID: "4420607",
       GITHUB_APP_INSTALLATION_ID: "149974124",
@@ -226,6 +287,7 @@ test("the soft wall-clock bound tightens the per-call knobs only where the calle
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "full",
     wallClockMs: 1_200_000,
   } as const;
   const tightened = buildBenchRunnerEnv({ ...common, baseEnv: {} });
@@ -258,6 +320,7 @@ test("B1: every accepted credential source is removed from the pipeline env afte
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "full",
     baseEnv: baseEnvWithKeys,
   });
   // The pipeline env carries the key only through its file path.
@@ -276,6 +339,7 @@ test("B1: every accepted credential source is removed from the pipeline env afte
     configSrc: "/cfg",
     keyPath: "/tmp/key",
     model: null,
+    emission: "full",
     baseEnv: caller,
   });
   assert.equal(caller.OPENROUTER_API_KEY, "ambient-key");
@@ -464,7 +528,7 @@ test("stageOpenRouterKey writes a 0400 key file, prefers RB_CONFIG_, and refuses
 test("runBenchAdapter writes a validated findings file from the narrator's inline comments", async () => {
   const dir = await mkdtemp(join(tmpdir(), "boop384-"));
   try {
-    const env = envFor(dir);
+    const env = await envFor(dir);
     let ticks = 0;
     const { runImpl, capture } = fakeRun(
       stateWith([
@@ -498,10 +562,449 @@ test("runBenchAdapter writes a validated findings file from the narrator's inlin
   }
 });
 
+// --- the emission profile end to end (BOOP-465) -------------------------------
+
+import type { Finding } from "./types.ts";
+
+const PROFILE_INLINES = [
+  { path: "src/pool.ts", line: 42, body: "Narrator prose for B1." },
+  { path: "src/other.ts", line: 7, body: "Narrator prose for F2." },
+];
+
+// The kept pool as the pipeline's final state carries it: one finding
+// the narrator already inlined (same path:line), one anchored finding
+// the narrator folded, one with no line, one verified non-issue.
+const PROFILE_POOL: Finding[] = [
+  { id: "B1", expert: "x", severity: "follow-up", title: "t", body: "Expert body for B1.", path: "src/pool.ts", line: 42 },
+  { id: "F2", expert: "x", severity: "follow-up", title: "t", body: "Expert body for F2.", path: "src/lock.ts", line: 9 },
+  { id: "F3", expert: "x", severity: "optional", title: "t", body: "No anchor here.", path: "src/wide.ts" },
+  { id: "NI", expert: "x", severity: "info", title: "t", body: "Verified fine.", path: "src/ok.ts", line: 3, kind: "non-issue" },
+];
+
+function stateWithPool(): Partial<State> {
+  return {
+    review: { summary: "summary", inlineComments: PROFILE_INLINES, confidence: "medium" },
+    findings: PROFILE_POOL,
+    rejectedFindings: [
+      { id: "R1", expert: "x", severity: "info", title: "t", body: "short", rejected_reason: "orphan" },
+      { id: "R2", expert: "x", severity: "info", title: "t", body: "tiny", rejected_reason: "underweight" },
+    ],
+  };
+}
+
+test("the full emission profile (the unset default) merges the kept pool and reports the funnel", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (line: unknown): void => {
+    logs.push(String(line));
+  };
+  try {
+    const env = await envFor(dir); // BOOP_BENCH_EMISSION unset -> the full default
+    let ticks = 0;
+    const { runImpl, capture } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, { runImpl, now: () => (ticks += 10) });
+
+    // The merged pool: inline rows first (B1 deduped — the narrator's
+    // prose wins), then the folded finding the narrator never inlined.
+    assert.deepEqual(
+      result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+      [
+        ["src/pool.ts", 42, "Narrator prose for B1."],
+        ["src/other.ts", 7, "Narrator prose for F2."],
+        ["src/lock.ts", 9, "Expert body for F2."],
+      ],
+    );
+    assert.deepEqual(validateBenchFindingsFile(result.file), []);
+    assert.deepEqual(JSON.parse(await readFile(env.RB_OUT ?? "", "utf8")), result.file);
+
+    // The funnel: raw 6 (4 kept + 2 recorded rejections) -> kept 4 ->
+    // anchored 2 -> inlined 2 -> serialized 3.
+    assert.equal(result.rawFindings, 6);
+    assert.equal(result.keptFindingsCount, 4);
+    assert.equal(result.keptWithAnchor, 2);
+    assert.equal(result.serializedFindings, 3);
+    assert.equal(capture.env.BOOP_BENCH_EMISSION, "full");
+    assert.ok(
+      logs.some((l) => l.includes("funnel raw 6 -> kept 4 -> anchored 2 -> inlined 2 -> serialized 3")),
+      `the per-PR funnel line is missing from: ${JSON.stringify(logs)}`,
+    );
+    assert.ok(logs.some((l) => l.includes("1 kept finding(s) without a resolvable anchor (counted, never serialized)")));
+  } finally {
+    console.log = originalLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the github emission profile keeps the file inline-only while the funnel stays measured", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (line: unknown): void => {
+    logs.push(String(line));
+  };
+  try {
+    const env = await envFor(dir);
+    env.BOOP_BENCH_EMISSION = "github";
+    let ticks = 0;
+    const { runImpl, capture } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, { runImpl, now: () => (ticks += 10) });
+
+    // Byte-identity with the pre-BOOP-465 shape: the file is exactly
+    // what the inline-only serializer writes.
+    const expected = serializeBenchFindings({
+      identity: { repo: "https://github.com/owner/repo", prNumber: 1938, base: BASE, head: HEAD },
+      agent: "my-reviewer",
+      inlineComments: PROFILE_INLINES,
+      timeInMs: 10,
+    }).file;
+    assert.deepEqual(result.file, expected);
+    assert.deepEqual(JSON.parse(await readFile(env.RB_OUT ?? "", "utf8")), result.file);
+
+    // The pool was still measured — the comparison run's funnel shows
+    // what the inline-only shape dropped.
+    assert.equal(result.keptFindingsCount, 4);
+    assert.equal(result.keptWithAnchor, 2);
+    assert.equal(result.serializedFindings, 2);
+    assert.equal(capture.env.BOOP_BENCH_EMISSION, "github");
+    assert.ok(logs.some((l) => l.includes("pool not merged (profile github)")));
+  } finally {
+    console.log = originalLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an explicit BOOP_BENCH_EMISSION=full behaves exactly like the unset default", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    env.BOOP_BENCH_EMISSION = "full";
+    const { runImpl, capture } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
+    assert.equal(result.file.findings.length, 3);
+    assert.equal(result.serializedFindings, 3);
+    assert.equal(result.keptWithAnchor, 2);
+    assert.equal(capture.env.BOOP_BENCH_EMISSION, "full");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("pool anchors are verified against the checkout: beyond-EOF, missing, escaping and symlinked paths are counted, never serialized", async () => {
+  // The adapter probes every pool anchor against the real checkout
+  // (RB_REPO, staged by envFor with 60-line files): the path must exist
+  // and the line must fall inside the file. A row that fails is
+  // counted in the funnel, never written:
+  //   - line 61 on a 60-line file is past the EOF edge (the bound is
+  //     inclusive; the trailing newline is popped before counting);
+  //   - src/ghost.ts does not exist;
+  //   - ../outside.ts points at a REAL file staged outside the
+  //     checkout. Two independent checks keep it unserialized: the
+  //     lexical `..` guard rejects it before any fs access (pinned by
+  //     "the interior-`..` guard rejects a path before any fs access"),
+  //     and the resolved-path containment rejects it even if the guard
+  //     is removed (this row);
+  //   - src/link.ts is a committed symlink to that same outside file —
+  //     readFile follows it, so containment is checked on the resolved
+  //     path (removing the realpath check fails this test too).
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    const { runImpl } = fakeRun({
+      review: { summary: "summary", inlineComments: [], confidence: "medium" },
+      findings: [
+        { id: "R-1", expert: "x", severity: "blocking", title: "t", body: "Inside the file.", path: "src/pool.ts", line: 42 },
+        { id: "R-2", expert: "x", severity: "optional", title: "t", body: "On the last line.", path: "src/pool.ts", line: 60 },
+        { id: "R-3", expert: "x", severity: "optional", title: "t", body: "One past the end.", path: "src/pool.ts", line: 61 },
+        { id: "R-4", expert: "x", severity: "optional", title: "t", body: "No such file.", path: "src/ghost.ts", line: 3 },
+        { id: "R-5", expert: "x", severity: "optional", title: "t", body: "Escapes the checkout.", path: "../outside.ts", line: 1 },
+        { id: "R-6", expert: "x", severity: "optional", title: "t", body: "Through a symlink.", path: "src/link.ts", line: 42 },
+      ],
+    });
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
+    assert.deepEqual(
+      result.file.findings.map((f) => [f.file, f.start_line]),
+      [
+        ["src/pool.ts", 42],
+        ["src/pool.ts", 60],
+      ],
+    );
+    assert.equal(result.keptFindingsCount, 6);
+    assert.equal(result.keptWithAnchor, 2);
+    assert.deepEqual(validateBenchFindingsFile(result.file), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unresolvable checkout root fails closed: every anchor is counted, none serialized", async () => {
+  // repoRootReal is null when realpath(RB_REPO) rejects — a checkout
+  // that cannot even be resolved must not yield serialized anchors.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    env.RB_REPO = join(dir, "missing-checkout");
+    const { runImpl } = fakeRun({
+      review: { summary: "summary", inlineComments: [], confidence: "medium" },
+      findings: [
+        { id: "R-1", expert: "x", severity: "blocking", title: "t", body: "Would pass on a real checkout.", path: "src/pool.ts", line: 42 },
+      ],
+    });
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
+    assert.equal(result.keptFindingsCount, 1);
+    assert.equal(result.keptWithAnchor, 0);
+    assert.equal(result.serializedFindings, 0);
+    assert.deepEqual(result.file.findings, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the interior-`..` guard rejects a path before any fs access", async () => {
+  // The lexical guard's purpose is that an escape path never reaches
+  // the fs at all (not even a realpath). With the guard removed, the
+  // spy below sees a `..` argument and fails — the funnel outcome
+  // alone cannot distinguish the two checks.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    const realFs = await import("node:fs/promises");
+    const probeArgs: string[] = [];
+    const spyFs = {
+      readFile: async (p: string, enc?: unknown) => {
+        probeArgs.push(`readFile:${p}`);
+        return (realFs.readFile as (a: string, b: unknown) => Promise<string>)(p, enc);
+      },
+      realpath: async (p: string) => {
+        probeArgs.push(`realpath:${p}`);
+        return realFs.realpath(p);
+      },
+      mkdir: realFs.mkdir,
+      writeFile: realFs.writeFile,
+      rename: realFs.rename,
+      chmod: realFs.chmod,
+    } as unknown as typeof realFs;
+    const { runImpl } = fakeRun({
+      review: { summary: "summary", inlineComments: [], confidence: "medium" },
+      findings: [
+        { id: "R-5", expert: "x", severity: "optional", title: "t", body: "Escapes.", path: "../outside.ts", line: 1 },
+      ],
+    });
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10, fs: spyFs });
+    assert.equal(result.serializedFindings, 0);
+    // The root resolution is the one legitimate call; the escape path
+    // itself must never appear in a probe argument.
+    assert.ok(
+      probeArgs.every((arg) => !arg.split(":")[1]?.includes("..")),
+      `an escape path reached the fs: ${JSON.stringify(probeArgs)}`,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the wall-clock bound covers the anchor verification, and the write lands atomically", async () => {
+  // runImpl resolves immediately; the PROBE then stalls past the 1s
+  // budget. If the timer were cleared before the verification (the
+  // pre-fd41733b shape), onDeadline would never fire. Timing the fire
+  // here proves the bound covers the post-run work — and with the
+  // atomic write, nothing sits half-written at RB_OUT while the timer
+  // is still armed.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    env.BOOP_BENCH_WALL_CLOCK_MS = "1000"; // clamps to the 1s timer floor
+    const outPath = env.RB_OUT as string;
+    const realFs = await import("node:fs/promises");
+    const writeTargets: string[] = [];
+    const renames: Array<[string, string]> = [];
+    const spyFs = {
+      readFile: realFs.readFile,
+      realpath: async (p: string) => {
+        // Stall only the probe's file paths (under repo/src), not the
+        // checkout-root resolution.
+        if (p.includes(`${sep}repo${sep}src${sep}`)) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        return realFs.realpath(p);
+      },
+      mkdir: realFs.mkdir,
+      writeFile: async (p: string, data: string, opts?: unknown) => {
+        writeTargets.push(p);
+        return (realFs.writeFile as (a: string, b: string, c?: unknown) => Promise<void>)(p, data, opts);
+      },
+      rename: async (from: string, to: string) => {
+        renames.push([from, to]);
+        return realFs.rename(from, to);
+      },
+      chmod: realFs.chmod,
+    } as unknown as typeof realFs;
+    let deadlineFired = false;
+    let outExistedAtDeadline: boolean | null = null;
+    const { runImpl } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, {
+      runImpl,
+      now: () => 10,
+      fs: spyFs,
+      onDeadline: () => {
+        deadlineFired = true;
+        outExistedAtDeadline = existsSync(outPath);
+      },
+    });
+    assert.equal(deadlineFired, true, "the bound must still be armed during anchor verification");
+    assert.equal(outExistedAtDeadline, false, "no findings file may exist while the deadline is armed");
+    // The atomic write: bytes go to a sibling temp path, then rename.
+    assert.ok(
+      writeTargets.some((p) => p === `${outPath}.tmp`),
+      `the findings bytes must land at the temp path first: ${JSON.stringify(writeTargets)}`,
+    );
+    assert.ok(
+      !writeTargets.includes(outPath),
+      "the findings file must only appear via rename, never a direct write",
+    );
+    assert.deepEqual(renames, [[`${outPath}.tmp`, outPath]]);
+    assert.equal(result.serializedFindings, 3);
+    assert.deepEqual(JSON.parse(await readFile(outPath, "utf8")), result.file);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unrecognized emission profile value degrades to the comparison shape and says so", async () => {
+  // The settled gate is exact-match: only "full" activates the profile,
+  // so a case typo ("Full") silently produces the capped comparison
+  // shape. The behavior stands; the run log must name it, because a
+  // silent cap corrupts the A/B's baseline.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  const errors: string[] = [];
+  const originalError = console.error;
+  console.error = (line: unknown): void => {
+    errors.push(String(line));
+  };
+  try {
+    const env = await envFor(dir);
+    env.BOOP_BENCH_EMISSION = "Full";
+    const { runImpl, capture } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
+    // The comparison shape: inline-only file, pool measured.
+    assert.deepEqual(
+      result.file.findings.map((f) => [f.file, f.start_line]),
+      [
+        ["src/pool.ts", 42],
+        ["src/other.ts", 7],
+      ],
+    );
+    assert.equal(result.keptWithAnchor, 2);
+    assert.equal(capture.env.BOOP_BENCH_EMISSION, "Full");
+    assert.ok(
+      errors.some((l) => l.includes("not a recognized profile") && l.includes("Full")),
+      `unrecognized-profile warning missing from: ${JSON.stringify(errors)}`,
+    );
+  } finally {
+    console.error = originalError;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// --- the composition seam: env -> buildBenchRunnerEnv -> loadConfig -> buildBoopPrompt ---
+
+test("the emission profile is threaded end to end into the narrator prompt", async () => {
+  // BOOP_BENCH_EMISSION is a string literal in buildBenchRunnerEnv and
+  // again in loadConfig; this composition joins them, so a one-sided
+  // rename fails here instead of silently leaving the child narrator
+  // under the 3-8 cap.
+  const runnerEnvFor = (emission: string): NodeJS.ProcessEnv =>
+    buildBenchRunnerEnv({
+      nwo: "owner/repo",
+      prNumber: 1,
+      base: BASE,
+      head: HEAD,
+      repoDir: "/work/repo",
+      configSrc: "/cfg",
+      keyPath: "/tmp/key",
+      model: null,
+      emission,
+      baseEnv: {},
+    });
+  const promptDeps = {
+    fs: {
+      readFile: async (p: string) => {
+        if (p === "/cfg/skills/boop/SKILL.md") return "skill body\n";
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+      },
+    },
+    execFile: () => {},
+    paths: { repoDir: "/work/repo", configSrc: "/cfg" },
+    log: () => {},
+    retries: { skill: 1, lens: 1 },
+  };
+
+  const fullCtx = loadConfig(runnerEnvFor("full"));
+  assert.equal(fullCtx.benchEmission, "full");
+  const fullPrompt = await buildBoopPrompt(fullCtx, promptDeps);
+  assert.match(fullPrompt, /Bench mode: emit EVERY actionable finding/);
+
+  // The comparison profile must leave the product prompt untouched.
+  const githubCtx = loadConfig(runnerEnvFor("github"));
+  assert.equal(githubCtx.benchEmission, "github");
+  const githubPrompt = await buildBoopPrompt(githubCtx, promptDeps);
+  assert.doesNotMatch(githubPrompt, /Bench mode:/);
+  assert.match(githubPrompt, /surface 3-8 of the most important/);
+});
+
+// --- the empty-file note, one test per arm --------------------------------------
+
+test("the empty-file note names its cause under each emission profile", async () => {
+  // The note's condition changed shape with the profile; one run per
+  // arm so a wrong condition cannot ship silently. The state is the
+  // same for both: no inline comments, one kept finding with no
+  // resolvable anchor — the file comes out empty either way.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  const logs: string[] = [];
+  const originalLog = console.log;
+  console.log = (line: unknown): void => {
+    logs.push(String(line));
+  };
+  try {
+    const { runImpl } = fakeRun({
+      review: { summary: "summary", inlineComments: [], confidence: "medium" },
+      findings: [
+        { id: "F3", expert: "x", severity: "optional", title: "t", body: "No anchor here.", path: "src/wide.ts" },
+      ],
+    });
+
+    // Full profile (the unset default): the pool was considered and
+    // nothing serialized, because the kept finding had no anchor.
+    await runBenchAdapter(await envFor(dir), { runImpl, now: () => 10 });
+    assert.ok(
+      logs.some((l) =>
+        l.includes("none serialized — every kept finding was a verified non-issue or lacked a resolvable anchor or message"),
+      ),
+      `full-profile note missing from: ${JSON.stringify(logs)}`,
+    );
+
+    // Github profile: the pool was never merged, so the file is empty
+    // because the narrator posted no inline comments.
+    logs.length = 0;
+    const githubEnv = await envFor(dir);
+    githubEnv.BOOP_BENCH_EMISSION = "github";
+    await runBenchAdapter(githubEnv, { runImpl, now: () => 10 });
+    assert.ok(
+      logs.some((l) =>
+        l.includes("the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary"),
+      ),
+      `github-profile note missing from: ${JSON.stringify(logs)}`,
+    );
+  } finally {
+    console.log = originalLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("O2: every bench-owned seam is applied last — a caller value can never win", async () => {
   const dir = await mkdtemp(join(tmpdir(), "boop384-"));
   try {
-    const env = envFor(dir);
+    const env = await envFor(dir);
     env.RB_CONFIG_OPENROUTER_API_KEY = "bench-test-key";
     const sentinels: Record<string, unknown> = {};
     for (const seam of BENCH_OWNED_SEAMS) {
@@ -532,7 +1035,7 @@ test("O2: every bench-owned seam is applied last — a caller value can never wi
 test("runBenchAdapter fails the PR when the pipeline reports a parse failure", async () => {
   const dir = await mkdtemp(join(tmpdir(), "boop384-"));
   try {
-    const env = envFor(dir);
+    const env = await envFor(dir);
     const { runImpl } = fakeRun({ parseFailed: true, failureReason: "summary empty" });
     await assert.rejects(runBenchAdapter(env, { runImpl }), /did not complete/);
   } finally {
@@ -543,7 +1046,7 @@ test("runBenchAdapter fails the PR when the pipeline reports a parse failure", a
 test("the hard wall-clock bound fires mid-run and invokes the deadline hook", async () => {
   const dir = await mkdtemp(join(tmpdir(), "boop384-"));
   try {
-    const env = envFor(dir);
+    const env = await envFor(dir);
     env.BOOP_BENCH_WALL_CLOCK_MS = "1000"; // the margin clamps the timer to a 1s floor
 
     let deadlineFired = false;

@@ -3004,7 +3004,42 @@ The adapter validates its own output against
 and refuses to write a file that breaks them. Files are named the
 way the benchmark names them: `<nwo>_<pr>-<head8>.json`.
 
-**Exit codes** follow the contract: exit 0 with a valid file,
+**Emission profile (BOOP-465).** `BOOP_BENCH_EMISSION` selects what a
+bench run emits. `full` — the default, because the adapter's only
+callers are bench runs — adds two things to the run above: the
+narrator prompt carries one bench-only instruction (emit every
+actionable finding in the table as an inline comment, including low
+severity; no 3-8 cap — the reader is the scoring harness, not a
+GitHub PR), and the findings file gains the post-kill-filter kept
+pool merged with the inlines, deduped on (normalized path, start
+line) and on the finding's narrator tag (the reconciler's
+severity-relative position, corroborated by the inline anchoring in
+the finding's file — a finding's own `id` is internal and never
+joins) with the inline's message winning where both exist. A kept
+finding with no resolvable anchor or a verified non-issue is counted
+and never serialized — no guessed lines, unchanged rule. A merged
+pool row anchors where the expert put it: the expert's own post-diff
+`path:line` (the expert reviewed the checkout at `pr.head`, the same
+anchor the durable-review failure path posts under); it is never
+re-resolved, but the adapter verifies it against that checkout — the
+path must exist and the line must fall inside the file — and a row
+whose anchor fails the probe is counted, never serialized. `github`
+(or any other value) reproduces the pre-BOOP-465 shape: the capped
+prompt and the inline-only file. Product review Jobs never carry the
+variable, so the product path is unchanged. The adapter logs one
+funnel line per pull request — raw → kept → anchored → inlined →
+serialized — with the pool-side counts measured under every profile;
+`BenchAdapterResult` carries the same four counts for the BOOP-403
+run envelope to lift.
+
+**Exit status and output atomicity.** The wall-clock bound covers
+the whole run — the pipeline, the pool-anchor verification against
+the checkout, and the findings write — and the timer is cleared only
+after the write completes. The write itself is atomic: the bytes go
+to a sibling `.tmp` path and a rename puts them at `RB_OUT`, so a
+mid-write kill leaves no truncated findings file for a harness that
+reads the directory without checking the exit code. **Exit codes**
+follow the contract: exit 0 with a valid file,
 `"findings": []` accepted, non-zero exit or a missing/malformed file
 or a wrong head/PR number fails the pull request.
 

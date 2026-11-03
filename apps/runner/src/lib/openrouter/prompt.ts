@@ -593,6 +593,18 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     "- Only include INLINE COMMENTS for genuinely actionable issues. " +
       "A nitpick on every line is noise; surface 3-8 of the most important " +
       "findings.",
+    // BOOP-465: the bench emission profile's narrator instruction — the
+    // ONLY prompt change the profile makes. Present only when the run
+    // carries BOOP_BENCH_EMISSION=full (the bench adapter sets it;
+    // product Jobs never do), and it overrides the 3-8 cap above for
+    // that run: the reader is the scoring harness, not a GitHub PR.
+    ...(ctx.benchEmission === "full"
+      ? [
+          "- Bench mode: emit EVERY actionable finding in the table as an " +
+            "inline comment, including low severity. Do not cap at 3-8; the " +
+            "reader is a scoring harness, not a GitHub PR.",
+        ]
+      : []),
     `- Comments must be on lines that were ADDED or MODIFIED in the diff ` +
       `range \`${diffRange}\`. Don't comment on unchanged code.`,
     "- A finding whose file is outside the PR's changed-file set is not " +

@@ -7,8 +7,16 @@
 // the narrator already produces, so this adapter changes no pipeline
 // behavior: it maps the contract's inputs onto the runner's env
 // contract, runs the same review pipeline end to end, and serializes
-// the narrator's inline comments into the findings file instead of
-// posting them to GitHub.
+// the review's findings into the findings file instead of posting
+// them to GitHub.
+//
+// The emission profile (BOOP-465, BOOP_BENCH_EMISSION): `full` — the
+// default, since this adapter's only callers are bench runs — tells
+// the narrator to emit every actionable finding (no 3-8 cap) and
+// serializes the post-kill-filter kept pool merged with the inlines.
+// `github` reproduces the pre-BOOP-465 shape (inline-only, the cap)
+// for a comparison run. Product review runs never execute this
+// adapter.
 //
 // Inputs (the contract's container surface):
 //   RB_NWO         "owner/repo"
@@ -63,6 +71,7 @@ import { fileURLToPath } from "node:url";
 import { run } from "./index.ts";
 import {
   findingsKey,
+  normalizeBenchPath,
   serializeBenchFindings,
   validateBenchFindingsFile,
   type BenchFindingsFile,
@@ -118,6 +127,8 @@ export type BenchInputs = {
   prJsonPath: string | null;
   model: string | null;
   wallClockMs: number;
+  /** The resolved bench emission profile (BOOP_BENCH_EMISSION; "full" when unset). */
+  emission: string;
 };
 
 function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
@@ -129,9 +140,27 @@ function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
 }
 
 /**
+ * parseBenchEmission reads the bench emission profile (BOOP-465).
+ * The adapter's only callers are bench runs — bench-local's child
+ * processes and the container entrypoint — so an unset (or empty)
+ * env defaults to `full`: both get the emission profile without new
+ * wiring. A comparison run sets BOOP_BENCH_EMISSION=github explicitly
+ * to reproduce the pre-BOOP-465 shape; any other value passes through
+ * and only the exact `full` activates the profile downstream. Product
+ * review runs never execute the adapter, so they never see the
+ * variable.
+ */
+export function parseBenchEmission(env: NodeJS.ProcessEnv): string {
+  const raw = env.BOOP_BENCH_EMISSION;
+  if (typeof raw !== "string" || raw.trim() === "") return "full";
+  return raw;
+}
+
+/**
  * parseBenchInputs reads the contract's env. Required: RB_HEAD,
  * RB_BASE, RB_PR_NUMBER, RB_OUT, RB_NWO. Optional: RB_AGENT,
- * RB_REPO, RB_PR_JSON, RB_CONFIG_MODEL, BOOP_BENCH_WALL_CLOCK_MS.
+ * RB_REPO, RB_PR_JSON, RB_CONFIG_MODEL, BOOP_BENCH_WALL_CLOCK_MS,
+ * BOOP_BENCH_EMISSION (the emission profile; "full" when unset).
  */
 export function parseBenchInputs(env: NodeJS.ProcessEnv): BenchInputs {
   const head = requireEnv(env, "RB_HEAD");
@@ -169,6 +198,7 @@ export function parseBenchInputs(env: NodeJS.ProcessEnv): BenchInputs {
     prJsonPath: env.RB_PR_JSON || null,
     model: env.RB_CONFIG_MODEL || env.OPENROUTER_MODEL || null,
     wallClockMs: parseBenchWallClockMs(env),
+    emission: parseBenchEmission(env),
   };
 }
 
@@ -200,6 +230,13 @@ export type BenchRunnerEnvInput = {
   configSrc: string;
   keyPath: string;
   model: string | null;
+  /**
+   * The resolved bench emission profile (parseBenchEmission's output).
+   * Set explicitly on the runner env so the pipeline's loadConfig sees
+   * the resolved value — the default ("full") too, never just a
+   * passthrough of what the caller's shell happened to carry.
+   */
+  emission: string;
   /** The caller's env, copied through so BOOP_* / proxy vars ride along. */
   baseEnv: NodeJS.ProcessEnv;
   /** Soft wall-clock bound: per-call ceilings = floor(budget / 4). */
@@ -233,6 +270,10 @@ export function buildBenchRunnerEnv(input: BenchRunnerEnvInput): NodeJS.ProcessE
   env.BOOP_CONFIG_SRC = input.configSrc;
   env.BOOP_LOCAL_REVIEW = "1";
   env.BOOP_OPENROUTER_API_KEY_PATH = input.keyPath;
+  // BOOP-465: the resolved emission profile, set explicitly — the
+  // pipeline's prompt gate reads it from loadConfig, so an unset
+  // caller env must resolve to the profile default here, not vanish.
+  env.BOOP_BENCH_EMISSION = input.emission;
   env.BOOP_JOB_NAME = `bench-${input.nwo.replace(/\//g, "-")}-${input.prNumber}`;
   env.BOOP_REVIEW_NUMBER = "1";
   if (input.model) env.OPENROUTER_MODEL = input.model;
@@ -308,6 +349,54 @@ export function makeBenchOctokit(): OctokitLike {
 
 // --- the adapter -----------------------------------------------------------------
 
+/**
+ * CheckoutProbe is the resolved checkout the anchor verification reads
+ * against: the mounted directory (RB_REPO), its realpath (null when
+ * the root cannot be resolved — containment then fails closed for
+ * every path), and the filesystem seam the run uses.
+ */
+type CheckoutProbe = {
+  repoDir: string;
+  realRoot: string | null;
+  fsImpl: typeof fs;
+};
+
+/**
+ * fileLineCountAtHead reads one checkout file and returns its
+ * editor-accurate line count, or null when the file cannot be read —
+ * the caller treats null as "anchor unresolvable at pr.head" and
+ * counts the row instead of serializing it. A path with an interior
+ * `..` segment returns null before any fs access. Containment is
+ * enforced on the RESOLVED path: readFile follows symlinks, so a
+ * committed symlink pointing outside the checkout must not turn into
+ * a read outside it. A non-ENOENT read failure (permissions, I/O) is
+ * the operator's signal and is logged once per path; ENOENT is the
+ * ordinary hallucinated-path case and stays quiet, though either way
+ * the row is counted, never serialized.
+ */
+async function fileLineCountAtHead(
+  probe: CheckoutProbe,
+  relPath: string,
+): Promise<number | null> {
+  if (!probe.realRoot) return null;
+  if (relPath.split("/").includes("..")) return null;
+  try {
+    const real = await probe.fsImpl.realpath(path.join(probe.repoDir, relPath));
+    const insideRoot = real === probe.realRoot || real.startsWith(probe.realRoot + path.sep);
+    if (!insideRoot) return null;
+    const content = await probe.fsImpl.readFile(real, "utf8");
+    const lines = content.split("\n");
+    if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    return lines.length;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") {
+      console.error(`[bench] anchor probe could not read ${relPath} (${code ?? "unknown"}); the row is counted, never serialized`);
+    }
+    return null;
+  }
+}
+
 export type BenchAdapterOptions = {
   /** The pipeline entry point; tests inject a stub. Defaults to the real run. */
   runImpl?: typeof run;
@@ -326,6 +415,13 @@ export type BenchAdapterOptions = {
   now?: () => number;
   /** Fires when the hard wall-clock bound trips. Defaults to process.exit(1). */
   onDeadline?: () => void;
+  /**
+   * The adapter's own filesystem seam (contract reads, the key stage,
+   * the checkout probe, the findings write). Tests inject spies or
+   * stalls — the deadline-coverage and anchor-containment tests need
+   * both. Defaults to the real node fs.
+   */
+  fs?: typeof fs;
 };
 
 export type BenchAdapterResult = {
@@ -335,6 +431,23 @@ export type BenchAdapterResult = {
   skippedInlines: number;
   /** Inlines the anchor resolver folded into the summary (never a guessed line). */
   unanchoredInlines: number;
+  // BOOP-465: the per-PR finding funnel (raw -> kept -> anchored ->
+  // serialized), the lightweight stand-in for the BOOP-403 run
+  // envelope. rawFindings is what the pipeline accounted for — the
+  // kept pool plus every recorded rejection (kill filter, adversary,
+  // re-gate and validator-challenge deaths all land in
+  // state.rejectedFindings, the latter via recordChallengeRejections;
+  // the kill filter's own input count is not recoverable from final
+  // state). The pool-side counts are measured under every profile, so
+  // a comparison run shows what the inline-only shape dropped.
+  // serializedFindings mirrors file.findings.length. The count fields
+  // carry `Count` suffixes so they cannot be mistaken for the
+  // arrays they summarize (BenchSerializeInput.keptFindings is the
+  // pool array itself).
+  rawFindings: number;
+  keptFindingsCount: number;
+  keptWithAnchor: number;
+  serializedFindings: number;
   wallMs: number;
 };
 
@@ -517,14 +630,15 @@ export async function runBenchAdapter(
   const runImpl = opts.runImpl ?? run;
   const now = opts.now ?? (() => Date.now());
   const onDeadline = opts.onDeadline ?? (() => process.exit(1));
+  const fsImpl = opts.fs ?? fs;
 
   const inputs = parseBenchInputs(env);
   const { identity, title, body } = await readBenchPrJson(
     inputs.prJsonPath,
     { nwo: inputs.nwo, prNumber: inputs.prNumber, base: inputs.base, head: inputs.head },
-    fs,
+    fsImpl,
   );
-  const keyPath = await stageOpenRouterKey(env, fs);
+  const keyPath = await stageOpenRouterKey(env, fsImpl);
 
   const runnerEnv = buildBenchRunnerEnv({
     nwo: inputs.nwo,
@@ -537,6 +651,7 @@ export async function runBenchAdapter(
     configSrc: inputs.configSrc,
     keyPath,
     model: inputs.model,
+    emission: inputs.emission,
     baseEnv: env,
     wallClockMs: inputs.wallClockMs,
   });
@@ -551,9 +666,14 @@ export async function runBenchAdapter(
   // A cleared-in-time timer must never hold the process open.
   deadline.unref?.();
 
-  let state: Awaited<ReturnType<typeof run>> | null = null;
+  // The bound covers the WHOLE run: the pipeline, the pool-anchor
+  // verification against the checkout, and the findings write. Slow
+  // checkout reads must trip the same timer the review does — the
+  // contract counts an over-budget pull request as failed, and the
+  // timer is the only enforcement. The timer clears in the outer
+  // finally, after the file is on disk.
   try {
-    state = await runImpl(runnerEnv, {
+    const state: Awaited<ReturnType<typeof run>> = await runImpl(runnerEnv, {
       ...opts.runnerOverrides,
       // BENCH_OWNED_SEAMS, applied last — the implementations for the
       // names the runnerOverrides type omits. The owned-seams test
@@ -568,47 +688,134 @@ export async function runBenchAdapter(
       // live GitHub client.
       makeOctokit: () => makeBenchOctokit(),
     });
+
+    if (state.parseFailed || !state.review) {
+      throw new BenchContractError(
+        `the review did not complete (parseFailed=${state.parseFailed ?? "no state"}${state.failureReason ? `: ${state.failureReason}` : ""}) — the contract counts this pull request as failed`,
+      );
+    }
+    const inlineComments: InlineComment[] = state.review.inlineComments ?? [];
+    const unanchoredInlines = state.unanchoredInlines?.length ?? state.unanchoredInlineCount ?? 0;
+
+    // BOOP-465: the post-kill-filter kept pool (posted=true) and the
+    // emission profile. `full` — the default, since the adapter's only
+    // callers are bench runs — merges the pool into the file; the
+    // github comparison profile passes the pool for the funnel only and
+    // the file stays inline-only, today's shape.
+    const keptFindings = state.findings ?? [];
+    const rejectedCount = state.rejectedFindings?.length ?? 0;
+    const mergePool = inputs.emission === "full";
+    // A value the gate does not recognize is a typo in the run matrix:
+    // the behavior stays the comparison shape (the settled rule — only
+    // the exact "full" activates the profile), but it says so loudly,
+    // because a silently capped narrator corrupts the A/B's baseline.
+    if (inputs.emission !== "full" && inputs.emission !== "github") {
+      console.error(
+        `[bench] BOOP_BENCH_EMISSION='${inputs.emission}' is not a recognized profile (expected "full" or "github") — running the github comparison shape (capped narrator, inline-only file)`,
+      );
+    }
+
+    // BOOP-465: pool rows anchor at the expert's own post-diff line, and
+    // the adapter CAN verify that anchor exists at pr.head — the checkout
+    // is mounted right here. The path must exist in the checkout and the
+    // line must fall inside the file; anything else (hallucinated path,
+    // beyond-EOF line, a path escaping the checkout) is counted, never
+    // serialized — the invented-anchor class the line-0 rule exists
+    // for. Pre-resolve per distinct path (the probe is sync; a read
+    // failure fails closed), keyed by the normalized path the
+    // serializer will probe with. Containment is checked on the
+    // RESOLVED path: readFile follows symlinks, so a committed symlink
+    // pointing outside the checkout must not turn into a read outside
+    // it. A checkout whose root cannot be resolved fails closed too —
+    // every anchor is then counted, none serialized.
+    const probe: CheckoutProbe = {
+      repoDir: inputs.repoDir,
+      realRoot: await fsImpl.realpath(inputs.repoDir).catch(() => null),
+      fsImpl,
+    };
+    const lineCounts = new Map<string, number | null>();
+    await Promise.all(
+      [...new Set(keptFindings.map((f) => (f ? normalizeBenchPath(f.path) : null)).filter((p): p is string => p !== null))].map(
+        async (relPath) => {
+          lineCounts.set(relPath, await fileLineCountAtHead(probe, relPath));
+        },
+      ),
+    );
+    const anchorResolvesAtHead = (relPath: string, line: number): boolean => {
+      const count = lineCounts.get(relPath);
+      return count != null && line >= 1 && line <= count;
+    };
+    // Wall clock includes the anchor verification above; the serialize
+    // is synchronous and the write is one small JSON file — both still
+    // bounded by the same armed timer.
+    const wallMs = now() - startedAt;
+
+    const { file, skipped, pool } = serializeBenchFindings({
+      identity,
+      agent: inputs.agent,
+      inlineComments,
+      keptFindings,
+      mergePool,
+      anchorResolvesAtHead,
+      timeInMs: wallMs,
+    });
+    const rawFindings = pool.kept + rejectedCount;
+    const violations = validateBenchFindingsFile(file);
+    if (violations.length > 0) {
+      throw new BenchContractError(
+        `the serialized findings file breaks the contract (${violations.join("; ")}) — refusing to write it`,
+      );
+    }
+
+    // The write is atomic: write the bytes to a sibling temp path, then
+    // rename it into place. The armed deadline can fire mid-write (a
+    // slow mount is exactly what the bound exists for), and a
+    // non-atomic write would leave a truncated findings file at
+    // RB_OUT for a harness that reads the directory without checking
+    // the exit code. With the rename, a mid-write kill leaves only an
+    // ignored `.tmp` sibling — RB_OUT is either absent or the previous
+    // complete file, never a partial JSON document.
+    const tmpPath = `${inputs.outPath}.tmp`;
+    await fsImpl.mkdir(path.dirname(inputs.outPath), { recursive: true });
+    await fsImpl.writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`);
+    await fsImpl.rename(tmpPath, inputs.outPath);
+
+    // One funnel line per pull request (BOOP-465): raw -> kept ->
+    // anchored -> inlined -> serialized. The pool-side counts are
+    // measured under every profile, so the github comparison run shows
+    // exactly what the inline-only shape drops.
+    const inlineRows = file.findings.length - pool.mergedFromPool;
+    console.log(
+      `[bench] ${inputs.nwo}#${inputs.prNumber}: ${file.findings.length} finding(s)` +
+        ` (funnel raw ${rawFindings} -> kept ${pool.kept} -> anchored ${pool.keptWithAnchor}` +
+        ` -> inlined ${inlineRows} -> serialized ${file.findings.length})` +
+        `${pool.unanchoredKept > 0 ? `, ${pool.unanchoredKept} kept finding(s) without a resolvable anchor (counted, never serialized)` : ""}` +
+        `${skipped > 0 ? `, ${skipped} inline(s) skipped` : ""}` +
+        `${unanchoredInlines > 0 ? `, ${unanchoredInlines} unanchored (folded into the summary, no line guessed)` : ""}` +
+        `${!mergePool && pool.kept > 0 ? `, pool not merged (profile ${inputs.emission})` : ""}` +
+        `, wall ${(wallMs / 1000).toFixed(1)}s -> ${inputs.outPath}`,
+    );
+    if (file.findings.length === 0 && (state.findings?.length ?? 0) > 0) {
+      console.log(
+        mergePool
+          ? `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but none serialized — every kept finding was a verified non-issue or lacked a resolvable anchor or message (no line guessed)`
+          : `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary`,
+      );
+    }
+    return {
+      findingsPath: inputs.outPath,
+      file,
+      skippedInlines: skipped,
+      unanchoredInlines,
+      rawFindings,
+      keptFindingsCount: pool.kept,
+      keptWithAnchor: pool.keptWithAnchor,
+      serializedFindings: file.findings.length,
+      wallMs,
+    };
   } finally {
     clearTimeout(deadline);
   }
-  const wallMs = now() - startedAt;
-
-  if (!state || state.parseFailed || !state.review) {
-    throw new BenchContractError(
-      `the review did not complete (parseFailed=${state?.parseFailed ?? "no state"}${state?.failureReason ? `: ${state.failureReason}` : ""}) — the contract counts this pull request as failed`,
-    );
-  }
-  const inlineComments: InlineComment[] = state.review.inlineComments ?? [];
-  const unanchoredInlines = state.unanchoredInlines?.length ?? state.unanchoredInlineCount ?? 0;
-
-  const { file, skipped } = serializeBenchFindings({
-    identity,
-    agent: inputs.agent,
-    inlineComments,
-    timeInMs: wallMs,
-  });
-  const violations = validateBenchFindingsFile(file);
-  if (violations.length > 0) {
-    throw new BenchContractError(
-      `the serialized findings file breaks the contract (${violations.join("; ")}) — refusing to write it`,
-    );
-  }
-
-  await fs.mkdir(path.dirname(inputs.outPath), { recursive: true });
-  await fs.writeFile(inputs.outPath, `${JSON.stringify(file, null, 2)}\n`);
-
-  console.log(
-    `[bench] ${inputs.nwo}#${inputs.prNumber}: ${file.findings.length} finding(s)` +
-      `${skipped > 0 ? `, ${skipped} inline(s) skipped` : ""}` +
-      `${unanchoredInlines > 0 ? `, ${unanchoredInlines} unanchored (folded into the summary, no line guessed)` : ""}` +
-      `, wall ${(wallMs / 1000).toFixed(1)}s -> ${inputs.outPath}`,
-  );
-  if (file.findings.length === 0 && (state.findings?.length ?? 0) > 0) {
-    console.log(
-      `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary`,
-    );
-  }
-  return { findingsPath: inputs.outPath, file, skippedInlines: skipped, unanchoredInlines, wallMs };
 }
 
 // The findings file name helper is re-exported so scripts import one

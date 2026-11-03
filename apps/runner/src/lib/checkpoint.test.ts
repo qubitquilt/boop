@@ -304,6 +304,26 @@ test("attachFindingSnippets never invents a snippet for an unanchored inline", (
   assert.equal(out[0]?.snippet, undefined);
 });
 
+test("attachFindingSnippets preserves the findings' order and membership (BOOP-465)", () => {
+  // The narrate stage reassigns state.findings from this result, and
+  // the bench adapter re-mints the narrator tags from that same array
+  // — the join only holds while the order and membership survive the
+  // reassignment. A filter or sort here would silently mis-join pool
+  // rows to inlines downstream.
+  const input = [finding({ id: "B-2", body: "second" }), finding({ id: "B-1", body: "first" })];
+  const out = attachFindingSnippets(
+    input,
+    [{ path: "src/a.ts", line: 10, body: "x", existingCode: "return nil", narratorId: "B1" }],
+  );
+  assert.deepEqual(
+    out.map((f) => [f.id, f.body, f.snippet]),
+    [
+      ["B-2", "second", undefined],
+      ["B-1", "first", "return nil"],
+    ],
+  );
+});
+
 test("attachFindingCommentIds copies the landed inline's comment id onto the finding it names (BOOP-437)", () => {
   const out = attachFindingCommentIds(
     [finding({ id: "B-1" }), finding({ id: "F-2" })],

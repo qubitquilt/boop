@@ -111,6 +111,14 @@ export type Ctx = {
   cwd: string;
   localReview: boolean;
   rtkDisabled: boolean;
+  // BOOP-465: the bench emission profile, from BOOP_BENCH_EMISSION
+  // (loadConfig). Only the exact value "full" activates the bench
+  // profile — the every-finding narrator instruction. Unset or any
+  // other value, including "github" (the comparison run's explicit
+  // old-shape value), is today's prompt. Product review Jobs never
+  // carry this env; the bench adapter resolves and sets it for its
+  // own child runs.
+  benchEmission?: string | null;
   dashboardUrl: string | null;
   dashboardToken: string | null;
   // Public tenant run-view URL the receiver stamps as

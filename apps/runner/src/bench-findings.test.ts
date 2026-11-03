@@ -17,7 +17,8 @@ import {
   type BenchFindingsFile,
   type BenchPrIdentity,
 } from "./bench-findings.ts";
-import type { InlineComment } from "./types.ts";
+import type { Finding, InlineComment } from "./types.ts";
+import { narratorTagIndex, narratorTagToCanonicalId } from "./lib/summary_reconcile.ts";
 
 const REPO = "https://github.com/PierreJanineh/TechDebtMCP";
 const BASE = "ea0385c7349bbaee04456c57bf0ec3f217d63532";
@@ -117,6 +118,424 @@ test("usage.time_in_ms is included only when a finite non-negative number is giv
   assert.equal(serialize([inline({})], -1).usage, undefined);
   assert.equal(serialize([inline({})], Number.NaN).usage, undefined);
   assert.deepEqual(serialize([inline({})], 1234.6).usage, { time_in_ms: 1235 });
+});
+
+// --- the kept-finding pool (BOOP-465) ----------------------------------------
+
+function kept(overrides: Partial<Finding>): Finding {
+  return {
+    id: "F1",
+    expert: "regression-hunter",
+    severity: "follow-up",
+    title: "Pool read races the writer",
+    body: "The pool is read without holding the mutex, so a concurrent writer can race it.",
+    path: "src/pool.ts",
+    line: 77,
+    ...overrides,
+  };
+}
+
+test("an anchored kept finding the narrator did not inline merges in as a row (BOOP-465)", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [inline({ path: "src/inlined.ts", line: 5, body: "Narrator prose." })],
+    keptFindings: [kept({ path: "src/folded.ts", line: 30 })],
+    mergePool: true,
+  });
+  assert.deepEqual(result.file.findings, [
+    { file: "src/inlined.ts", start_line: 5, end_line: 5, message: "Narrator prose.", producer: AGENT },
+    {
+      file: "src/folded.ts",
+      start_line: 30,
+      end_line: 30,
+      message: "The pool is read without holding the mutex, so a concurrent writer can race it.",
+      producer: AGENT,
+    },
+  ]);
+  assert.deepEqual(result.pool, {
+    kept: 1,
+    nonIssues: 0,
+    unanchoredKept: 0,
+    unserializedKept: 0,
+    keptWithAnchor: 1,
+    dedupedAgainstInline: 0,
+    mergedFromPool: 1,
+  });
+  assert.deepEqual(validateBenchFindingsFile(result.file), []);
+});
+
+test("an inline wins the (path, start line) dedupe and the row counts once", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [inline({ path: "src/pool.ts", line: 42, body: "The narrator's prose." })],
+    keptFindings: [
+      kept({ path: "src/pool.ts", line: 42, body: "The expert's body." }),
+      kept({ path: "src/pool.ts", line: 99, id: "F2" }),
+    ],
+    mergePool: true,
+  });
+  // One row per anchor: the covered key keeps the inline's message.
+  assert.deepEqual(
+    result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+    [
+      ["src/pool.ts", 42, "The narrator's prose."],
+      ["src/pool.ts", 99, "The pool is read without holding the mutex, so a concurrent writer can race it."],
+    ],
+  );
+  assert.equal(result.pool.dedupedAgainstInline, 1);
+  assert.equal(result.pool.mergedFromPool, 1);
+});
+
+test("a kept finding with no resolvable anchor is counted, never serialized — no line guessed", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [
+      kept({ path: undefined }),
+      kept({ line: 0 }),
+      kept({ line: 1.5 }),
+      kept({ path: "." }),
+      kept({ path: "src/ok.ts", line: 3, id: "F5" }),
+    ],
+    mergePool: true,
+  });
+  assert.equal(result.file.findings.length, 1);
+  assert.equal(result.file.findings[0]?.file, "src/ok.ts");
+  assert.equal(result.pool.unanchoredKept, 4);
+  assert.equal(result.pool.keptWithAnchor, 1);
+});
+
+test("a verified non-issue (BOOP-360) is counted, never serialized", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [kept({ kind: "non-issue" }), kept({ id: "F2" })],
+    mergePool: true,
+  });
+  assert.equal(result.file.findings.length, 1);
+  assert.equal(result.pool.nonIssues, 1);
+  assert.equal(result.pool.mergedFromPool, 1);
+});
+
+test("a non-issue with no anchor lands in nonIssues, not unanchoredKept — the bucket order is pinned", () => {
+  // Classification checks kind before the anchor, so a verified
+  // non-issue the experts never located counts as a non-issue either
+  // way; this fixture pins which bucket the funnel reports.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [kept({ kind: "non-issue", path: undefined })],
+    mergePool: true,
+  });
+  assert.deepEqual(result.pool, {
+    kept: 1,
+    nonIssues: 1,
+    unanchoredKept: 0,
+    unserializedKept: 0,
+    keptWithAnchor: 0,
+    dedupedAgainstInline: 0,
+    mergedFromPool: 0,
+  });
+  assert.equal(result.file.findings.length, 0);
+});
+
+test("an inline the resolver corrected still dedupes its finding — the narrator tag matches, the stale line does not serialize twice", () => {
+  // The narrator inlined its first blocking row with a snippet the
+  // resolver pinned to line 57; the canonical finding still carries
+  // the expert's line 42 (attachFindingSnippets copies the snippet,
+  // never the line). The join goes through the narrator's
+  // severity-relative tag — the finding's own id is internal
+  // bookkeeping ("R-7" here) the narrator never sees — and the tag
+  // only matches through parseNarratorTag's normalization (`B-1` ->
+  // `B1`): remove the normalizer, or join on f.id, and this fixture
+  // fails.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [
+      inline({ path: "src/pool.ts", line: 57, body: "The narrator's prose.", narratorId: "B-1" }),
+    ],
+    keptFindings: [
+      kept({ id: "R-7", severity: "blocking", path: "src/pool.ts", line: 42, body: "The expert's body." }),
+    ],
+    mergePool: true,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+    [["src/pool.ts", 57, "The narrator's prose."]],
+  );
+  assert.equal(result.pool.dedupedAgainstInline, 1);
+  assert.equal(result.pool.mergedFromPool, 0);
+});
+
+test("a stale expert id does not join the narrator's tag — coverage is positional, not id-normalized", () => {
+  // Expert ids survive gather and the kill filter while the narrator's
+  // table numbering is severity-relative: here the second blocking
+  // finding still carries the expert id `B1`, but its narrator tag is
+  // B2 (blocking position 2). An inline tagged B1 must not suppress it
+  // — joining on f.id would.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [
+      inline({ path: "src/b.ts", line: 57, body: "The narrator's prose.", narratorId: "B1" }),
+    ],
+    keptFindings: [
+      kept({ id: "F9", severity: "blocking", path: "src/a.ts", line: 10, body: "First blocking." }),
+      kept({ id: "B1", severity: "blocking", path: "src/b.ts", line: 42, body: "Second blocking." }),
+    ],
+    mergePool: true,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+    [
+      ["src/b.ts", 57, "The narrator's prose."],
+      ["src/a.ts", 10, "First blocking."],
+      ["src/b.ts", 42, "Second blocking."],
+    ],
+  );
+  assert.equal(result.pool.dedupedAgainstInline, 0);
+  assert.equal(result.pool.mergedFromPool, 2);
+});
+
+test("a mis-tagged inline in another file does not suppress the pool finding it names", () => {
+  // The narrator's tag is its own claim: this inline says B1 but
+  // anchors in src/other.ts, while the finding whose narrator tag IS
+  // B1 anchors in src/pool.ts. The anchors disagree, so the tag is not
+  // coverage — the pool row is retained. An over-serialized row costs
+  // the judge a duplicate; a suppressed row costs the finding.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [
+      inline({ path: "src/other.ts", line: 57, body: "The narrator's prose.", narratorId: "B1" }),
+    ],
+    keptFindings: [
+      kept({ id: "R-2", severity: "blocking", path: "src/pool.ts", line: 42, body: "The expert's body." }),
+    ],
+    mergePool: true,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+    [
+      ["src/other.ts", 57, "The narrator's prose."],
+      ["src/pool.ts", 42, "The expert's body."],
+    ],
+  );
+  assert.equal(result.pool.dedupedAgainstInline, 0);
+  assert.equal(result.pool.mergedFromPool, 1);
+});
+
+test("a skipped inline covers nothing — its narrator tag never registers as evidence", () => {
+  // The inline below is skipped (line-0 sentinel), so it produces no
+  // row and registers no dedupe evidence; the kept finding it names
+  // (same file, matching tag) must still serialize. Registering the
+  // evidence above the skip checks would suppress this row with every
+  // other test green.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [
+      inline({ path: "src/pool.ts", line: 0, body: "Unanchorable.", narratorId: "B1" }),
+    ],
+    keptFindings: [
+      kept({ id: "R-2", severity: "blocking", path: "src/pool.ts", line: 42, body: "The expert's body." }),
+    ],
+    mergePool: true,
+  });
+  assert.equal(result.file.findings.length, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.pool.dedupedAgainstInline, 0);
+  assert.equal(result.pool.mergedFromPool, 1);
+});
+
+test("an anchor the probe refutes is counted, never serialized — no line is guessed", () => {
+  // anchorResolvesAtHead is the adapter's checkout probe: the path
+  // must exist at pr.head and the line must fall inside the file. A
+  // beyond-EOF or missing-file anchor is provably not exact at
+  // pr.head, so it joins the unanchored bucket instead of the file.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [
+      kept({ id: "B1", path: "src/pool.ts", line: 42, body: "Inside the file." }),
+      kept({ id: "F2", path: "src/pool.ts", line: 9999, body: "Beyond EOF." }),
+      kept({ id: "F3", path: "src/ghost.ts", line: 3, body: "No such file." }),
+    ],
+    mergePool: true,
+    anchorResolvesAtHead: (path, line) => path === "src/pool.ts" && line <= 60,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => [f.file, f.start_line, f.message]),
+    [["src/pool.ts", 42, "Inside the file."]],
+  );
+  assert.deepEqual(result.pool, {
+    kept: 3,
+    nonIssues: 0,
+    unanchoredKept: 2,
+    unserializedKept: 0,
+    keptWithAnchor: 1,
+    dedupedAgainstInline: 0,
+    mergedFromPool: 1,
+  });
+});
+
+test("narratorTagIndex agrees with the reconciler's tag resolution over a mixed pool", () => {
+  // The bench join mints tags with narratorTagIndex; the reconciler
+  // resolves narrator tags back through the same severity index
+  // (narratorTagToCanonicalId -> findingAt). If the two ever diverge
+  // (a skip rule added to one path only), pool rows silently mis-join
+  // to inlines — this round trip fails the day that happens. The pool
+  // mixes severities with a verified non-issue and a path-less
+  // finding: both earn no tag (the same skip rules the narrator's
+  // table numbering applies), and the numbering is positional.
+  const pool = [
+    kept({ id: "R-1", severity: "blocking", path: "src/a.ts", line: 10 }),
+    kept({ id: "R-2", severity: "follow-up", path: "src/b.ts", line: 20 }),
+    kept({ id: "NI", severity: "info", path: "src/c.ts", line: 30, kind: "non-issue" }),
+    kept({ id: "R-4", severity: "optional", path: "src/d.ts", line: undefined }),
+    kept({ id: "R-5", severity: "optional", path: "src/e.ts", line: 50 }),
+    kept({ id: "R-6", severity: "info", path: "src/f.ts", line: 60 }),
+  ];
+  const tags = narratorTagIndex(pool);
+  assert.deepEqual([...tags.values()], ["B1", "F1", "O1", "I1"]);
+  for (const f of pool) {
+    const tag = tags.get(f);
+    if (f.kind === "non-issue" || !Number.isInteger(f.line ?? Number.NaN)) {
+      assert.equal(tag, undefined, "non-issues and path-less findings earn no narrator tag");
+      continue;
+    }
+    assert.ok(tag, "every anchored finding earns a tag");
+    assert.equal(
+      narratorTagToCanonicalId(tag, pool),
+      f.id,
+      `tag ${tag} must resolve back to the finding it was minted from`,
+    );
+  }
+});
+
+test("two kept findings at the same anchor serialize as two rows — the pool does not dedupe itself", () => {
+  // Matches the inline path, where two inlines at one anchor both
+  // serialize. The kill filter deliberately leaves (path, line) dedup
+  // to gather's id-based pass; two distinct findings at one line are
+  // two rows for the judge.
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [
+      kept({ id: "B1", body: "The null check is missing." }),
+      kept({ id: "F1", body: "The error path swallows the reason." }),
+    ],
+    mergePool: true,
+  });
+  assert.deepEqual(
+    result.file.findings.map((f) => f.message),
+    ["The null check is missing.", "The error path swallows the reason."],
+  );
+  assert.equal(result.pool.mergedFromPool, 2);
+  assert.equal(result.pool.dedupedAgainstInline, 0);
+});
+
+test("a kept finding with an anchor but no usable message is counted, never serialized; title is the fallback", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [kept({ body: "   ", title: "  ", id: "F1" }), kept({ body: "", id: "F2", title: "The title" })],
+    mergePool: true,
+  });
+  assert.equal(result.file.findings.length, 1);
+  assert.equal(result.file.findings[0]?.message, "The title");
+  assert.equal(result.pool.unserializedKept, 1);
+  assert.equal(result.pool.mergedFromPool, 1);
+});
+
+test("without a pool the funnel is all zeros and the file is byte-identical to the inline-only shape", () => {
+  const inlines = [inline({ path: "src/a.ts", line: 3, body: "One." }), inline({ path: "src/a.ts", line: 3 })];
+  const withoutPool = serializeBenchFindings({ identity, agent: AGENT, inlineComments: inlines, timeInMs: 10 });
+  const withPool = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: inlines,
+    keptFindings: [],
+    timeInMs: 10,
+  });
+  assert.deepEqual(withPool, withoutPool);
+  assert.deepEqual(withPool.pool, {
+    kept: 0,
+    nonIssues: 0,
+    unanchoredKept: 0,
+    unserializedKept: 0,
+    keptWithAnchor: 0,
+    dedupedAgainstInline: 0,
+    mergedFromPool: 0,
+  });
+});
+
+test("mergePool off measures the funnel but emits no pool rows (the github comparison profile)", () => {
+  const inlines = [inline({ path: "src/pool.ts", line: 42, body: "Narrator prose." })];
+  const poolOnly = [kept({ line: 42 }), kept({ line: 99, id: "F2" }), kept({ line: 0, id: "F3" })];
+  const inlineOnly = serializeBenchFindings({ identity, agent: AGENT, inlineComments: inlines, timeInMs: 10 });
+  const measured = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: inlines,
+    keptFindings: poolOnly,
+    mergePool: false,
+    timeInMs: 10,
+  });
+  // The file is byte-identical to the inline-only shape.
+  assert.deepEqual(measured.file, inlineOnly.file);
+  assert.deepEqual(measured.pool, {
+    kept: 3,
+    nonIssues: 0,
+    unanchoredKept: 1,
+    unserializedKept: 0,
+    keptWithAnchor: 2,
+    dedupedAgainstInline: 1,
+    mergedFromPool: 0,
+  });
+});
+
+test("the pool funnel's arithmetic closes over every drop", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [inline({ path: "src/pool.ts", line: 42 })],
+    keptFindings: [
+      kept({}),
+      kept({ kind: "non-issue", id: "NI" }),
+      kept({ path: undefined, id: "F3" }),
+      kept({ body: "  ", title: "", id: "F4" }),
+      kept({ line: 99, id: "F2" }),
+    ],
+    mergePool: true,
+  });
+  const { pool } = result;
+  assert.equal(
+    pool.kept,
+    pool.nonIssues + pool.unanchoredKept + pool.unserializedKept + pool.keptWithAnchor,
+  );
+  assert.equal(pool.mergedFromPool, pool.keptWithAnchor - pool.dedupedAgainstInline);
+  assert.equal(result.file.findings.length, 1 + pool.mergedFromPool);
+});
+
+test("pool rows normalize paths exactly like inline rows", () => {
+  const result = serializeBenchFindings({
+    identity,
+    agent: AGENT,
+    inlineComments: [],
+    keptFindings: [kept({ path: "./src//win\\path.ts" })],
+    mergePool: true,
+  });
+  assert.equal(result.file.findings[0]?.file, "src/win/path.ts");
 });
 
 // --- validation: the rules, named after the rule each one pins ----------------

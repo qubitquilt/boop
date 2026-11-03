@@ -273,38 +273,61 @@ const until = Date.now() + 60_000;
 while (Date.now() < until) {}
 `,
     );
-    const outcome = spawnAdapter(
-      { ...process.env, CHILD_PID_FILE: pidFile },
-      wedgedScript,
-      100,
-    ).then(
-      () => "resolved" as const,
-      (error: unknown) => error,
-    );
-    // The child reports its PID before it blocks, so the failure path
-    // can stop a wedged fixture instead of waiting out its busy loop.
-    pid = Number(await waitForText(pidFile, 5000));
-    assert.ok(Number.isInteger(pid) && pid > 0, "the child must report its pid");
-    try {
-      const result = await Promise.race([
-        outcome,
-        sleep(2000).then(() => "timeout" as const),
+    // The kill deadline starts at spawn — that is spawnAdapter's
+    // contract (production passes the budget plus a margin from spawn),
+    // so the deadline CANNOT start after readiness without testing a
+    // different function. A cold node start on a loaded runner can
+    // instead outrun the 2s deadline and be killed before the fixture
+    // reports itself; startup is not the variable under test, so such
+    // an attempt is DISCARDED and retried rather than failed. Three
+    // cold starts past 2s in a row would be a runner pathology, not a
+    // flake to paper over with a longer wait.
+    for (let attempt = 1; attempt <= 3 && pid === 0; attempt += 1) {
+      await fs.rm(pidFile, { force: true });
+      const outcome = spawnAdapter(
+        { ...process.env, CHILD_PID_FILE: pidFile },
+        wedgedScript,
+        2000,
+      ).then(
+        () => "resolved" as const,
+        (error: unknown) => error,
+      );
+      const raced = await Promise.race([
+        waitForText(pidFile, 20_000).then((text) => ({ kind: "pid" as const, pid: Number(text) })),
+        outcome.then((result) => ({ kind: "killed" as const, result })),
       ]);
-      assert.notEqual(result, "timeout", "the deadline did not stop the child");
-      assert.ok(result instanceof Error, "the child must fail on the deadline");
-      assert.match(result.message, /deadline/);
-      for (let i = 0; i < 100 && isRunning(pid); i += 1) await sleep(20);
-      assert.equal(isRunning(pid), false, "the blocked child must be killed");
-    } finally {
-      if (isRunning(pid)) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
+      if (raced.kind !== "pid" || !Number.isInteger(raced.pid) || raced.pid <= 0) {
+        // The child never reported itself: killed mid-startup. Await
+        // the settled outcome so nothing dangles, then retry.
+        await outcome;
+        continue;
       }
-      await outcome;
+      pid = raced.pid;
+      // The child reports its PID before it blocks, so the failure
+      // path can stop a wedged fixture instead of waiting out its busy
+      // loop. The deadline (2s from spawn) kills it while it wedges.
+      try {
+        const result = await Promise.race([
+          outcome,
+          sleep(5000).then(() => "timeout" as const),
+        ]);
+        assert.notEqual(result, "timeout", "the deadline did not stop the child");
+        assert.ok(result instanceof Error, "the child must fail on the deadline");
+        assert.match(result.message, /deadline/);
+        for (let i = 0; i < 100 && isRunning(pid); i += 1) await sleep(20);
+        assert.equal(isRunning(pid), false, "the blocked child must be killed");
+      } finally {
+        if (isRunning(pid)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+        await outcome;
+      }
     }
+    assert.ok(pid > 0, "the fixture reported its pid within three attempts");
   } finally {
     if (pid > 0 && isRunning(pid)) {
       try {
