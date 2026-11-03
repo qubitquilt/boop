@@ -22,11 +22,22 @@
 // same rule `postInlineComments` posts under, applied to the file
 // instead of GitHub.
 //
+// BOOP-465 (the bench emission profile) extends the mapping with the
+// post-kill-filter kept-finding pool. When the caller passes it, the
+// serializer measures where every pool row ended up (the funnel) and,
+// under `mergePool`, appends the rows the inlines do not already
+// cover — a finding the narrator folded into the summary or left
+// unanchored still reaches the judge. The pool never bends the
+// inline rules: the dedupe key is (normalized path, start line), the
+// inline's message wins where both exist, and a pool row with no
+// resolvable anchor is counted and never serialized — no guessed
+// lines, unchanged rule.
+//
 // Pure module: no fs, no env, no clock. `src/bench-adapter.ts` does
 // the I/O around it, and `scripts/bench-local.ts` re-validates the
 // written files with the same validator the container path runs.
 
-import type { InlineComment } from "./types.ts";
+import type { Finding, InlineComment } from "./types.ts";
 
 // --- shapes ---------------------------------------------------------------
 
@@ -94,14 +105,57 @@ export type BenchSerializeInput = {
   agent: string;
   /** The narrator's inline comments, as the review stage left them. */
   inlineComments: ReadonlyArray<InlineComment>;
+  /**
+   * BOOP-465: the post-kill-filter kept-finding pool (`state.findings`,
+   * posted=true). Passing it measures the pool funnel under every
+   * emission profile; `mergePool` decides whether its rows reach the
+   * file. Optional — the pre-BOOP-465 call shape serializes inlines
+   * only and reports an all-zero funnel.
+   */
+  keptFindings?: ReadonlyArray<Finding>;
+  /**
+   * BOOP-465: append the pool's anchored, undeduped rows to the file
+   * (the `full` emission profile). Without it the pool is measured,
+   * never serialized — the comparison profile's file stays
+   * byte-identical to the inline-only shape.
+   */
+  mergePool?: boolean;
   /** Wall clock of the adapter run, when the caller measured one. */
   timeInMs?: number;
+};
+
+/**
+ * BenchPoolFunnel is where every kept-finding pool row ended up
+ * (BOOP-465). Measured the same under every emission profile —
+ * `mergePool` gates only the rows, never the measurement — so a
+ * comparison run's funnel shows what the inline-only shape dropped.
+ * The arithmetic closes: kept = nonIssues + unanchoredKept +
+ * unserializedKept + keptWithAnchor, and keptWithAnchor is
+ * dedupedAgainstInline plus the rows mergePool did not emit.
+ */
+export type BenchPoolFunnel = {
+  /** Pool rows received (post-kill-filter, posted=true). */
+  kept: number;
+  /** Verified non-issues (BOOP-360) — counted, never serialized: the pipeline itself verified these are not defects. */
+  nonIssues: number;
+  /** Pool rows with no resolvable anchor (no path, no integer line > 0) — counted, never serialized, no line guessed. */
+  unanchoredKept: number;
+  /** Pool rows with an anchor but no usable message — counted, never serialized. */
+  unserializedKept: number;
+  /** Pool rows with a resolvable anchor and a message — the emission candidates. */
+  keptWithAnchor: number;
+  /** Anchored pool rows already covered by an inline at the same (path, start line) — the inline's message wins, the row counts once. */
+  dedupedAgainstInline: number;
+  /** Anchored, undeduped pool rows appended to the file (always 0 when mergePool is off). */
+  mergedFromPool: number;
 };
 
 export type BenchSerializeResult = {
   file: BenchFindingsFile;
   /** Inlines dropped because they carried no usable anchor or message. */
   skipped: number;
+  /** The kept pool's funnel; every count is 0 when no pool was passed. */
+  pool: BenchPoolFunnel;
 };
 
 /**
@@ -111,12 +165,22 @@ export type BenchSerializeResult = {
  * `end_line` is the snippet window's last line when the resolver
  * gave one wider than the start, else the same line (a single-line
  * finding, the contract's default).
+ *
+ * BOOP-465: when the caller passes the post-kill-filter kept pool,
+ * `mergeKeptPool` measures it and — under `mergePool` — appends the
+ * rows the inlines do not already cover, after every inline row
+ * (inline rows keep their order; the file is byte-identical to the
+ * inline-only shape whenever no pool merges).
  */
 export function serializeBenchFindings(
   input: BenchSerializeInput,
 ): BenchSerializeResult {
   const findings: BenchFinding[] = [];
   let skipped = 0;
+  // The (path, start line) keys of the rows the inlines produced — the
+  // pool's dedupe set. A kept finding the narrator already inlined
+  // must not serialize a second row.
+  const inlineAnchors = new Map<string, Set<number>>();
   for (const inline of input.inlineComments ?? []) {
     if (!inline) continue;
     const file = normalizeBenchPath(inline.path);
@@ -137,7 +201,14 @@ export function serializeBenchFindings(
       continue;
     }
     findings.push({ file, start_line: start, end_line: end, message, producer: input.agent });
+    let lines = inlineAnchors.get(file);
+    if (!lines) {
+      lines = new Set<number>();
+      inlineAnchors.set(file, lines);
+    }
+    lines.add(start);
   }
+  const pool = mergeKeptPool(input, findings, inlineAnchors);
   const file: BenchFindingsFile = {
     pr: {
       repo: input.identity.repo,
@@ -151,7 +222,71 @@ export function serializeBenchFindings(
   if (typeof input.timeInMs === "number" && Number.isFinite(input.timeInMs) && input.timeInMs >= 0) {
     file.usage = { time_in_ms: Math.round(input.timeInMs) };
   }
-  return { file, skipped };
+  return { file, skipped, pool };
+}
+
+/**
+ * mergeKeptPool classifies the post-kill-filter pool against the
+ * inline rows and, when `mergePool` is on, appends the rows that
+ * reach the judge. An anchored kept finding the narrator did not
+ * inline becomes one row: message = the finding's body (the expert's
+ * "what is wrong and why"), falling back to its title; end_line =
+ * start_line, the contract's single-line default — a Finding carries
+ * no snippet window, only the resolved line. Where an inline already
+ * covers the same (normalized path, start line) the inline's message
+ * wins and the row counts once. Nothing is invented: no resolvable
+ * anchor (no path, no integer line > 0) or no message and the row is
+ * counted, never serialized — the line-0 rule, unchanged (BOOP-438).
+ */
+function mergeKeptPool(
+  input: BenchSerializeInput,
+  findings: BenchFinding[],
+  inlineAnchors: Map<string, Set<number>>,
+): BenchPoolFunnel {
+  const funnel: BenchPoolFunnel = {
+    kept: 0,
+    nonIssues: 0,
+    unanchoredKept: 0,
+    unserializedKept: 0,
+    keptWithAnchor: 0,
+    dedupedAgainstInline: 0,
+    mergedFromPool: 0,
+  };
+  const merge = input.mergePool === true;
+  for (const f of input.keptFindings ?? []) {
+    if (!f) continue;
+    funnel.kept += 1;
+    // BOOP-360: a verified non-issue is not a finding to flag — the
+    // narrator never renders it as one, and a defect row the pipeline
+    // itself verified as not-a-defect would be a manufactured false
+    // positive in the judge's eyes.
+    if (f.kind === "non-issue") {
+      funnel.nonIssues += 1;
+      continue;
+    }
+    const file = normalizeBenchPath(f.path);
+    const line = f.line;
+    if (!file || typeof line !== "number" || !Number.isInteger(line) || line <= 0) {
+      funnel.unanchoredKept += 1;
+      continue;
+    }
+    const message =
+      (typeof f.body === "string" ? f.body.trim() : "") ||
+      (typeof f.title === "string" ? f.title.trim() : "");
+    if (!message) {
+      funnel.unserializedKept += 1;
+      continue;
+    }
+    funnel.keptWithAnchor += 1;
+    if (inlineAnchors.get(file)?.has(line)) {
+      funnel.dedupedAgainstInline += 1;
+      continue;
+    }
+    if (!merge) continue;
+    findings.push({ file, start_line: line, end_line: line, message, producer: input.agent });
+    funnel.mergedFromPool += 1;
+  }
+  return funnel;
 }
 
 // --- validation ------------------------------------------------------------
