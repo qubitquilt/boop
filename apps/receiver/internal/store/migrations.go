@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 49
+const currentSchemaVersion = 50
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1156,6 +1156,18 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 49: %w", err)
 		}
 		v = 49
+	}
+	// v50 gives a provisioning row an age. The init Job is discarded
+	// by its TTLSecondsAfterFinished an hour after it finishes, so
+	// "no init Job exists" is not on its own evidence that onboarding
+	// failed — and the row's state alone cannot tell a slow onboarding
+	// from a wedged one. The reconciler compares this timestamp
+	// against its grace. See the v50 block below.
+	if v < 50 {
+		if err := applyBlock(ctx, db, 50, "migrateV50", migrateV50); err != nil {
+			return fmt.Errorf("migration 50: %w", err)
+		}
+		v = 50
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3131,5 +3143,26 @@ func migrateV48(ctx context.Context, tx *sql.Tx) error {
 func migrateV49(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v49")
 	m.addColumn("findings", "kind", "TEXT")
+	return m.migrationError()
+}
+
+// migrateV50 records when a tenant_repo entered "provisioning".
+//
+// Before this column, a row whose init Job never completed looked
+// exactly like one whose init Job was still running: both read
+// "provisioning", both rendered as an in-flight badge, and the only
+// way to learn the difference was `kubectl get jobs` — after which
+// the Job was usually already gone, deleted by its one-hour TTL.
+//
+// Rows already sitting in "provisioning" are backfilled to now() so
+// the reconciler can classify them too. That is safe for a genuinely
+// in-flight onboarding: the reconciler only applies the age to a row
+// with NO init Job in the namespace, and a healthy attempt always has
+// one. Guessing here is what turns a 19-day-old wedged row into an
+// honest "failed" instead of an eternal spinner.
+func migrateV50(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v50")
+	m.addColumn("tenant_repos", "provisioning_since", "TIMESTAMPTZ")
+	m.exec(`UPDATE tenant_repos SET provisioning_since = now() WHERE onboarding_state = 'provisioning' AND provisioning_since IS NULL`)
 	return m.migrationError()
 }

@@ -161,6 +161,13 @@ spec:
                 configMapKeyRef:
                   name: boop-config
                   key: TARGET_NAMESPACE
+            # The onboarding PVC requests ReadWriteMany. Unset means
+            # "cluster default"; see the key's comment in base/config.yaml.
+            - name: TENANT_PVC_STORAGE_CLASS
+              valueFrom:
+                configMapKeyRef:
+                  name: boop-config
+                  key: TENANT_PVC_STORAGE_CLASS
             - name: WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:

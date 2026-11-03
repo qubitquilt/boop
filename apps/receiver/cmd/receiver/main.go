@@ -135,6 +135,10 @@ func main() {
 		WebhookSecret:   os.Getenv("WEBHOOK_SECRET"),
 		JobImage:        getenv("JOB_IMAGE", "ghcr.io/qubitquilt/boop-runner:stable"),
 		TargetNamespace: getenv("TARGET_NAMESPACE", "dev-tools"),
+		// The onboarding PVC requests ReadWriteMany, so this must
+		// name an RWX-capable class where the cluster's default is
+		// not one. Empty keeps the default (the previous behaviour).
+		TenantPVCStorageClass: os.Getenv("TENANT_PVC_STORAGE_CLASS"),
 		// QUB-115: the operator-facing origin for BOOP_RUN_URL
 		// (the tenant run-view link the runner renders in its
 		// summary comment). Empty = no run link in comments.

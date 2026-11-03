@@ -52,8 +52,21 @@ func newTenantRepoResourceNames(tenantID, owner, name string) (tenantRepoResourc
 	return tenantRepoResourceNames{
 		PVCName:   "boop-" + tenantID + "-" + owner + "-" + name,
 		LeaseName: "boop-" + tenantID + "-" + owner + "-" + name + "-lock",
-		InitJob:   "boop-init-" + tenantID + "-" + owner + "-" + name,
+		InitJob:   initJobNameFor(tenantID, owner, name),
 	}, nil
+}
+
+// initJobNameFor is the tenant_repo → init Job name mapping. The
+// name is load-bearing twice: the completion callback's per-Job token
+// is anchored to it (InternalOnboardingComplete re-derives it from the
+// URL segments), and the reconciler needs it to find the Job a
+// provisioning row belongs to. It is therefore defined once.
+//
+// Unlike newTenantRepoResourceNames it does not validate its
+// segments: the reconciler hands it names already read from a stored
+// row, and the HTTP path that needs validation has it upstream.
+func initJobNameFor(tenantID, owner, name string) string {
+	return "boop-init-" + tenantID + "-" + owner + "-" + name
 }
 
 // storageQuotaGi converts a tenant storage_quota_gb
@@ -81,6 +94,18 @@ func storageQuotaGi(storageQuotaGB int) resource.Quantity {
 // Lease serialization (BOOP-16) because the LFS cache
 // lives alongside the working tree and the controller
 // may schedule review Jobs on different nodes.
+//
+// RWX is a hard requirement of the design, not a preference, so the
+// class has to be one that can satisfy it. storageClass names that
+// class (Config.TenantPVCStorageClass, from TENANT_PVC_STORAGE_CLASS);
+// empty means "the cluster's default", which is correct only when the
+// default is RWX-capable. A cluster whose default is a
+// ReadWriteOnce-only provisioner (bare-metal local-path, the common
+// homelab shape) leaves this claim Pending forever: the init Job's pod
+// never schedules, the Job dies at its 30-minute deadline, its TTL
+// deletes the evidence an hour later, and the repo reads "never
+// synced" with nothing on screen explaining why. That failure is the
+// reason this is configurable instead of implicit.
 // tenantLabel is the sanitized `boop.qubit/tenant` value
 // the init Job carries (2026-10-23 review, F3: deriving the
 // label by splitting the PVC name truncated hyphenated
@@ -95,7 +120,7 @@ func storageQuotaGi(storageQuotaGB int) resource.Quantity {
 // runs OnboardTenantRepo again) does not fail on the
 // PVC's lifetime. The Lease and init Job follow the same
 // pattern.
-func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, namespace string, names tenantRepoResourceNames, tenantLabel string, storageQuotaGB int) error {
+func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, namespace string, names tenantRepoResourceNames, tenantLabel string, storageQuotaGB int, storageClass string) error {
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      names.PVCName,
@@ -107,7 +132,8 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 			},
 		},
 		Spec: corev1.PersistentVolumeClaimSpec{
-			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+			StorageClassName: storageClassNamePtr(storageClass),
 			Resources: corev1.VolumeResourceRequirements{
 				Requests: corev1.ResourceList{
 					corev1.ResourceStorage: storageQuotaGi(storageQuotaGB),
@@ -123,6 +149,17 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 		return fmt.Errorf("create pvc %s: %w", names.PVCName, err)
 	}
 	return nil
+}
+
+// storageClassNamePtr leaves an unset class unset so the cluster's
+// default StorageClass applies. A pointer to "" is not the same thing:
+// it means "this claim joins no class", which binds nothing and hides
+// the real problem behind an unbound claim.
+func storageClassNamePtr(class string) *string {
+	if class == "" {
+		return nil
+	}
+	return &class
 }
 
 // createLeaseForTenantRepo creates the per-tenant-repo
@@ -454,9 +491,22 @@ func buildInitJobForTenantRepo(
 }
 
 // createInitJobForTenantRepo submits the init Job to the
-// cluster. Already-exists is treated as success for the
-// same reason as the PVC / Lease helpers: re-onboarding
-// should not fail on a leftover Job from a prior attempt.
+// cluster.
+//
+// A RUNNING Job means an onboarding is genuinely in flight, so
+// already-exists is success there — the same tolerance the PVC and
+// Lease helpers apply.
+//
+// A FINISHED Job is not. The name is deterministic
+// (initJobNameFor) because the completion callback's per-Job token is
+// anchored to it, so a resync cannot pick a fresh name, and
+// TTLSecondsAfterFinished keeps the finished Job alive for an hour.
+// Treating that as success made resync a silent no-op for up to an
+// hour: the row went back to "provisioning", no clone ran, and the
+// only thing that eventually changed was the TTL deleting the last
+// trace. The finished Job is deleted here so the replacement can
+// claim the name. That delete-then-create is the same shape
+// checkJobSlot already uses for a failed review Job.
 func createInitJobForTenantRepo(
 	ctx context.Context,
 	kube kubernetes.Interface,
@@ -474,10 +524,34 @@ func createInitJobForTenantRepo(
 		return err
 	}
 	_, err = kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
-	if isAlreadyExists(err) {
+	if err == nil {
 		return nil
 	}
-	if err != nil {
+	if !isAlreadyExists(err) {
+		return fmt.Errorf("create init job %s: %w", names.InitJob, err)
+	}
+
+	existing, getErr := kube.BatchV1().Jobs(namespace).Get(ctx, names.InitJob, metav1.GetOptions{})
+	if getErr != nil {
+		if isNotFound(getErr) {
+			// The TTL collector won the race between Create and
+			// Get. One retry is enough: the only way to hit
+			// AlreadyExists and then NotFound is that collection,
+			// which does not repeat.
+			if _, retryErr := kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{}); retryErr != nil {
+				return fmt.Errorf("create init job %s: %w", names.InitJob, retryErr)
+			}
+			return nil
+		}
+		return fmt.Errorf("inspect init job %s: %w", names.InitJob, getErr)
+	}
+	if !jobIsTerminal(existing) {
+		return nil
+	}
+	if delErr := kube.BatchV1().Jobs(namespace).Delete(ctx, names.InitJob, metav1.DeleteOptions{}); delErr != nil && !isNotFound(delErr) {
+		return fmt.Errorf("replace finished init job %s: %w", names.InitJob, delErr)
+	}
+	if _, err := kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("create init job %s: %w", names.InitJob, err)
 	}
 	return nil
@@ -514,9 +588,15 @@ func createInitJobForTenantRepo(
 // Returns the assigned PVC + Lease + Job names so the
 // HTTP layer can echo them back to the caller. A
 // partial failure (e.g. PVC succeeded but Lease failed)
-// leaves the cluster in a recoverable state but the
-// tenant_repos row in its old shape; the operator can
+// leaves the cluster in a recoverable state; the operator can
 // re-run OnboardTenantRepo to resume.
+//
+// A failure AFTER the row write — the init Job create, or the
+// delete-replace of a finished one — leaves the row in its new
+// "provisioning" shape, not its old one. That is deliberate: the row
+// records the attempt, and the reconciler marks it "failed" once the
+// attempt is provably over, which is truer than leaving a row that
+// describes a state the cluster is no longer in.
 func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, callerBranch string) (store.TenantRepo, error) {
 	if h.store == nil {
 		return store.TenantRepo{}, errors.New("onboarding: data layer disabled")
@@ -553,7 +633,7 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// receiver already uses — so the Lease the review path's
 	// AcquireLease/ReleaseLease (handler.go, k8s_reconcile.go)
 	// target is the same object createLeaseForTenantRepo made.
-	if err := createPVCForTenantRepo(ctx, h.kube, h.cfg.TargetNamespace, names, identity.TenantLabel, tenant.StorageQuotaGB); err != nil {
+	if err := createPVCForTenantRepo(ctx, h.kube, h.cfg.TargetNamespace, names, identity.TenantLabel, tenant.StorageQuotaGB, h.cfg.TenantPVCStorageClass); err != nil {
 		return store.TenantRepo{}, err
 	}
 	if err := createLeaseForTenantRepo(ctx, h.kube, h.cfg.TargetNamespace, names, identity.TenantLabel); err != nil {
@@ -581,18 +661,21 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	// the row write carries empty whenever the chain ended in a
 	// guess, and the store's empty-means-no-change guard decides.
 	jobBranch, rowBranch := h.resolveOnboardingBranch(ctx, tenantID, owner, name, callerBranch)
-	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
-	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
-	if err := createInitJobForTenantRepo(
-		ctx, h.kube, h.cfg.TargetNamespace, names, identity, jobBranch, installationID, dashboard,
-		h.cfg.JobImage, tenant.StorageQuotaGB,
-	); err != nil {
-		return store.TenantRepo{}, err
-	}
 
-	// Write the tenant_repos row. The PVC + Lease are
-	// created; onboarding_state stays at "provisioning"
-	// until the init Job POSTs the complete endpoint.
+	// Write the tenant_repos row BEFORE submitting the init Job.
+	// The completion callback updates a row by key and treats a
+	// missing row as a no-op, so a Job that finished before the
+	// row existed would report success into nothing and leave the
+	// row "provisioning" forever. The window is short — the Job
+	// has to schedule, pull a 2 GB image, and clone — but it is
+	// real, and ordering it away costs nothing: the row now fails
+	// closed in the other direction, since a row written without a
+	// Job is exactly what the reconciler's grace exists for.
+	//
+	// onboarding_state stays at "provisioning" until the init Job
+	// POSTs the complete endpoint. The store stamps
+	// provisioning_since on this write: that is the clock the
+	// reconciler compares the grace against.
 	row := store.TenantRepo{
 		TenantID:        tenantID,
 		Owner:           owner,
@@ -605,6 +688,15 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 	out, err := h.store.UpsertTenantRepo(ctx, row)
 	if err != nil {
 		return store.TenantRepo{}, fmt.Errorf("onboarding: upsert tenant_repo: %w", err)
+	}
+
+	// tenants.github_app_id becomes GITHUB_APP_INSTALLATION_ID on the init Job.
+	installationID := fmt.Sprintf("%d", *tenant.GitHubAppID)
+	if err := createInitJobForTenantRepo(
+		ctx, h.kube, h.cfg.TargetNamespace, names, identity, jobBranch, installationID, dashboard,
+		h.cfg.JobImage, tenant.StorageQuotaGB,
+	); err != nil {
+		return store.TenantRepo{}, err
 	}
 	return out, nil
 }
@@ -930,7 +1022,7 @@ func (h *Handler) InternalOnboardingComplete(w http.ResponseWriter, r *http.Requ
 	// time and stamps it on BOOP_DASHBOARD_TOKEN;
 	// checkJobToken's URL-segment :id anchor is the
 	// K8s Job name, which we re-derive here.
-	jobName := "boop-init-" + tenantID + "-" + owner + "-" + name
+	jobName := initJobNameFor(tenantID, owner, name)
 	if !h.checkJobToken(r, jobName) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

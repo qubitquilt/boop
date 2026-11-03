@@ -1820,3 +1820,131 @@ func TestBOOP438_FailedRunRowWriteKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 		t.Errorf("the retry must settle the Job once the run-row write lands")
 	}
 }
+
+// seedProvisioningRow writes a tenant_repo row mid-onboarding. since is
+// the age the reconciler compares against onboardingGrace.
+func seedProvisioningRow(t *testing.T, st *store.Store, since time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	installationID := int64(67890)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &installationID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	stamp := since
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:          "acme",
+		Owner:             "alpha",
+		Name:              "boop",
+		PVCName:           "boop-acme-alpha-boop",
+		LeaseName:         "boop-acme-alpha-boop-lock",
+		OnboardingState:   store.OnboardingProvisioning,
+		ProvisioningSince: &stamp,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+}
+
+// initJobForReconcile is the init Job the receiver would have created,
+// at the state K8s leaves it in.
+func initJobForReconcile(failed bool) *batchv1.Job {
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+		Name:      "boop-init-acme-alpha-boop",
+		Namespace: "dev-tools",
+	}}
+	if failed {
+		job.Status.Failed = 1
+		job.Status.Conditions = []batchv1.JobCondition{{
+			Type:    batchv1.JobFailed,
+			Status:  corev1.ConditionTrue,
+			Reason:  "DeadlineExceeded",
+			Message: "Job was active longer than specified deadline",
+		}}
+	}
+	return job
+}
+
+// A failed init Job is the end of the attempt: the clone never finished,
+// so the completion callback never landed. The row has to say so — the
+// Job itself is deleted an hour later, and "provisioning" reads as
+// in-progress forever.
+func TestReconcileOnboardingsOnce_MarksFailedOnTerminalJob(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Minute))
+	h := newReconcileTestHandler(t, st, initJobForReconcile(true))
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed", got.OnboardingState)
+	}
+	if got.ProvisioningSince != nil {
+		t.Errorf("provisioning_since = %v, want nil after failed", got.ProvisioningSince)
+	}
+}
+
+// A provisioning row whose init Job is gone is wedged. The Job is
+// removed by TTLSecondsAfterFinished an hour after it finishes, so its
+// absence is only evidence once the attempt is older than the grace.
+func TestReconcileOnboardingsOnce_MarksFailedWhenJobGone(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	h := newReconcileTestHandler(t, st)
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed", got.OnboardingState)
+	}
+}
+
+// Inside the grace the Job may simply not have been created yet — a slow
+// API call or a receiver crash between the row write and the submit.
+// Guessing failure there would flap a healthy onboarding.
+func TestReconcileOnboardingsOnce_LeavesYoungRowAlone(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now())
+	h := newReconcileTestHandler(t, st)
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning", got.OnboardingState)
+	}
+}
+
+// A running init Job is an onboarding in progress, however old the row
+// is: a heavy LFS clone is exactly the case the 30-minute deadline
+// exists for.
+func TestReconcileOnboardingsOnce_LeavesRunningJobAlone(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	h := newReconcileTestHandler(t, st, initJobForReconcile(false))
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning", got.OnboardingState)
+	}
+}

@@ -8,6 +8,13 @@ data:
   PORT: "8080"
   JOB_IMAGE: "ghcr.io/qubitquilt/boop-runner@sha256:f690d9d1cc02778b2f5ef0858595f422c7b558d00cab4163aa57cbaf80b18d88"
   TARGET_NAMESPACE: "dev-tools"
+  # StorageClass for the per-tenant-repo onboarding PVCs. Those claims
+  # request ReadWriteMany, so the class has to be able to bind an RWX
+  # volume. Empty means "the cluster default", which is correct only when
+  # that default is RWX-capable — it is not on bare-metal local-path. Leave
+  # it empty here and let the overlay name the class: a value baked into
+  # base would be wrong on every other cluster.
+  TENANT_PVC_STORAGE_CLASS: ""
   # OpenRouter app identity. The receiver reads these from its
   # own env and forwards them to every runner Job; the runner's
   # sdk.ts passes them to new OpenRouter({...}) so every

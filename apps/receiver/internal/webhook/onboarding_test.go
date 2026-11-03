@@ -19,8 +19,10 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
@@ -1460,4 +1462,139 @@ func TestOnboardTenantRepo_GitHubResolutionWritesRow(t *testing.T) {
 	assertNoLogLine(t, buf, "onboarding: default branch unresolved; using the row's recorded value")
 	assertNoLogLine(t, buf, "onboarding: tenant_repo read failed; default branch falls back to main")
 	assertNoLogLine(t, buf, "onboarding: no tenant_repo row; default branch falls back to main")
+}
+
+// The claim requests RWX, which decides which StorageClasses can bind
+// it. An unset class must stay unset (nil, not "") so the cluster
+// default applies; a configured class must be written through. On a
+// cluster whose default provisioner is ReadWriteOnce-only, "unset"
+// leaves the claim Pending forever and onboarding hangs with nothing
+// on screen to explain it — which is why the class is configurable.
+func TestOnboardTenantRepo_PVCStorageClass(t *testing.T) {
+	t.Run("unset keeps the cluster default", func(t *testing.T) {
+		h, kube := newOnboardingHandler(t)
+		seedTenant(t, h.store, "acme")
+		if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
+			t.Fatalf("onboard: %v", err)
+		}
+		pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-alpha-boop", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get pvc: %v", err)
+		}
+		if pvc.Spec.StorageClassName != nil {
+			t.Errorf("storageClassName = %q, want unset", *pvc.Spec.StorageClassName)
+		}
+	})
+
+	t.Run("configured is written through", func(t *testing.T) {
+		h, kube := newOnboardingHandler(t)
+		h.cfg.TenantPVCStorageClass = "nfs-client"
+		seedTenant(t, h.store, "acme")
+		if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
+			t.Fatalf("onboard: %v", err)
+		}
+		pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-alpha-boop", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get pvc: %v", err)
+		}
+		if pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName != "nfs-client" {
+			t.Errorf("storageClassName = %v, want nfs-client", pvc.Spec.StorageClassName)
+		}
+	})
+}
+
+// Resync is the recovery path for a failed onboarding, and the init Job
+// name is deterministic because the completion callback's token is
+// anchored to it. A finished Job must therefore be replaced, not
+// treated as "already exists, nothing to do": that turned resync into a
+// silent no-op for the whole hour the Job outlived its TTL, while the
+// row went back to "provisioning" with nothing that would ever finish.
+func TestOnboardTenantRepo_ResyncReplacesFinishedInitJob(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	ctx := context.Background()
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
+		t.Fatalf("first onboard: %v", err)
+	}
+
+	// The shape K8s leaves behind after an init pod dies.
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	job.Status.Failed = 1
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:    batchv1.JobFailed,
+		Status:  corev1.ConditionTrue,
+		Message: "deadline exceeded",
+	}}
+	if _, err := kube.BatchV1().Jobs("dev-tools").UpdateStatus(ctx, job, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update job status: %v", err)
+	}
+
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	replaced, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get replaced job: %v", err)
+	}
+	if jobIsTerminal(replaced) {
+		t.Errorf("init job still terminal after resync: status = %+v", replaced.Status)
+	}
+}
+
+// A running init Job is a genuine in-flight onboarding: resync must
+// leave it alone rather than delete the clone it is in the middle of.
+func TestOnboardTenantRepo_ResyncKeepsRunningInitJob(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	ctx := context.Background()
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
+		t.Fatalf("first onboard: %v", err)
+	}
+	// A marker, not CreationTimestamp: buildInitJobForTenantRepo sets
+	// none and the fake clientset's tracker assigns none either, so
+	// both Jobs carry the zero time and comparing them could never
+	// fail — a guard that a destructive regression would pass.
+	before, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	before.Annotations["regression-marker"] = "original"
+	if _, err := kube.BatchV1().Jobs("dev-tools").Update(ctx, before, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("mark job: %v", err)
+	}
+
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop", "main"); err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	after, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job after resync: %v", err)
+	}
+	if after.Annotations["regression-marker"] != "original" {
+		t.Error("running init Job was replaced: a fresh Job would not carry the marker")
+	}
+}
+
+// The completion callback updates the row by key and treats a missing
+// row as a no-op. A Job that finished before the row existed would
+// therefore report success into nothing and leave the row
+// "provisioning" forever, so the row has to be written first.
+func TestOnboardTenantRepo_RowExistsBeforeInitJob(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	var rowFound bool
+	kube.PrependReactor("create", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		_, err := h.store.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+		rowFound = err == nil
+		return false, nil, nil
+	})
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop", "main"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	if !rowFound {
+		t.Error("tenant_repo row did not exist when the init Job was created")
+	}
 }
