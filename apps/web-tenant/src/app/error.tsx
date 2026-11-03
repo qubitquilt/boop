@@ -4,10 +4,16 @@ import { CornerThemeToggle } from "@boop/ui";
 
 /**
  * F4: the app-level error boundary. Server pages that hit
- * a store/receiver failure (any status other than the 404
- * the pages fold themselves) land here with a branded
- * retry surface instead of Next's unbranded
- * "Application error" screen.
+ * a store/receiver failure (any status other than the auth
+ * and not-found answers the pages fold themselves) land
+ * here with a branded retry surface instead of Next's
+ * unbranded "Application error" screen.
+ *
+ * The action is Next's `retry`, not `reset`: retry refreshes the
+ * route's server payload and then clears the boundary, so a receiver
+ * that has recovered actually re-renders. `reset` would clear the
+ * error state around the same failed payload and throw again
+ * (BOOP-474 review).
  */
 
 const shell: React.CSSProperties = {
@@ -22,10 +28,10 @@ const shell: React.CSSProperties = {
 
 export default function TenantAppError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   return (
     <div style={shell} role="alert">
@@ -37,7 +43,7 @@ export default function TenantAppError({
         {error.digest ? <span style={{ display: "block", marginTop: "0.35rem" }}>ref: {error.digest}</span> : null}
       </p>
       <button
-        onClick={reset}
+        onClick={retry}
         style={{
           padding: "0.45rem 0.9rem",
           border: "1px solid var(--boop-border)",
