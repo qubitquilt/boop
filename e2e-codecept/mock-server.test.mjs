@@ -242,12 +242,19 @@ test("the membership list switch answers each shape and rejects a typo", async (
   assert.match((await typo.json()).error, /empty-without-slg/);
 });
 
-test("a receiver outage outranks a membership list switch", async () => {
-  const res = await fetch(`${base}/api/me/tenants`, {
+test("a receiver checkout outranks a membership list switch", async () => {
+  const down = await fetch(`${base}/api/me/tenants`, {
     headers: { cookie: "boop_test_list=missing-key; boop_test_receiver=down" },
   });
-  assert.equal(res.status, 500);
-  assert.match((await res.json()).error, /injected outage/);
+  assert.equal(down.status, 500);
+  assert.match((await down.json()).error, /injected outage/);
+
+  const unauthorized = await fetch(`${base}/api/me/tenants`, {
+    headers: {
+      cookie: "boop_test_list=missing-key; boop_test_receiver=unauthorized",
+    },
+  });
+  assert.equal(unauthorized.status, 401);
 });
 
 test("the settings and settings-adjacent writes acknowledge their contracts", async () => {
