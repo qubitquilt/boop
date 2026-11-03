@@ -28,7 +28,7 @@ import {
   anchorWindowTargets,
   gatePreExistingFindings,
   hasPreExistingSection,
-  idlessStampedFindings,
+  idlessStampedForLog,
   isPreExistingInBase,
   preExistingStampedIds,
   stampedPreExistingFindings,
@@ -306,10 +306,10 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   assert.deepEqual(stampedPreExistingFindings(findings).map((f) => f.id), ["S-1"]);
   // The visibility half (PR #835 review sf-idless): the id-less stamp
   // is exactly what the stages log.
-  assert.deepEqual(idlessStampedFindings(findings).map((f) => f.title), [
+  assert.deepEqual(idlessStampedForLog(findings).map((f) => f.title), [
     "path traversal via symlink",
   ]);
-  assert.deepEqual(idlessStampedFindings([stampedIded]), []);
+  assert.deepEqual(idlessStampedForLog([stampedIded]), []);
 });
 
 test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {

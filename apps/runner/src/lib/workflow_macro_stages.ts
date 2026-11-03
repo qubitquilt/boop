@@ -44,7 +44,7 @@ import {
 import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
 import {
   hasPreExistingSection,
-  idlessStampedFindings,
+  idlessStampedForLog,
   preExistingStampedIds,
   stampedPreExistingFindings,
   renderPreExistingSection,
@@ -519,23 +519,10 @@ function applyChunkCoverage(state: State): void {
 //   - a table row that does not resolve to a kept finding (the
 //     boop-210-5 patched-row shape) is left alone — the surgery only
 //     drops rows it can attribute, never a row it cannot.
-function applyPreExistingDemotion(deps: Deps, state: State): void {
+function applyPreExistingDemotion(state: State): void {
   const review = state.review;
   if (!review?.summary) return;
   const stamped = stampedPreExistingFindings(state.findings);
-  // The id requirement's visibility half (PR #835 review sf-idless): a
-  // stamped finding without an id is invisible to both consumers — the
-  // fail-open answer, the pre-BOOP-471 behavior — and it must not be a
-  // quiet gap. Runs before the empty check: an id-less-only stamp list
-  // is exactly the case the log exists for.
-  const idless = idlessStampedFindings(state.findings);
-  if (idless.length > 0) {
-    deps.errlog(
-      "summary",
-      "a pre-existing-stamped finding carries no id; the presentation demotion skips it",
-      { paths: idless.map((f) => f.path), count: idless.length },
-    );
-  }
   if (stamped.length === 0) return;
   // The one stamped definition (preexisting.ts): the section list and
   // the row-drop set derive from the same predicate the inlines stage's
@@ -651,7 +638,21 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   if (!state.review || !state.octokit) {
     throw new Error("summaryStage: missing review or octokit (gate should have caught this)");
   }
-  applyPreExistingDemotion(deps, state);
+  // The id requirement's visibility half (PR #835 review sf-idless): a
+  // stamped finding without an id is invisible to both consumers — the
+  // fail-open answer, the pre-BOOP-471 behavior — and it must not be a
+  // quiet gap. The diagnostic sits beside the call, not inside it, so
+  // the demotion stays a pure state transform with one job (PR #835
+  // review round 4).
+  const idless = idlessStampedForLog(state.findings);
+  if (idless.length > 0) {
+    deps.errlog(
+      "summary",
+      "a pre-existing-stamped finding carries no id; the presentation demotion skips it",
+      { paths: idless.map((f) => f.path), count: idless.length },
+    );
+  }
+  applyPreExistingDemotion(state);
   applyCoverageFooter(deps, state);
   const presented = applyPresentedSummary(state);
   // Compute the inline keys here so postReview can enforce
@@ -733,8 +734,9 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   const stampedIds = preExistingStampedIds(state.findings);
   // The id requirement's visibility half (PR #835 review sf-idless): a
   // stamped finding without an id posts its inline (the fail-open
-  // answer) — logged, never silent.
-  const idless = idlessStampedFindings(state.findings);
+  // answer, decided deliberate in round 4 — the runner's own code
+  // cannot produce this input) — logged, never silent.
+  const idless = idlessStampedForLog(state.findings);
   if (idless.length > 0) {
     deps.errlog(
       "inlines",

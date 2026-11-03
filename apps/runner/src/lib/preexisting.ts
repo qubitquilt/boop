@@ -136,17 +136,20 @@ export function preExistingStampedIds(
 }
 
 /**
- * idlessStampedFindings is the visibility half of the id requirement
+ * idlessStampedForLog is the diagnostic half of the id requirement
  * (PR #835 review round 2 + 3, sf-idless): the gate never stamps an
  * id-less finding, so one on the kept list means a writer outside the
  * gate stamped it, and both consumers skip it — the finding keeps its
- * row and posts its inline, the pre-BOOP-471 behavior, fail open. That
- * fail-open is correct; it must not be silent. The summary stage and
- * the inlines stage call this beside the stamped predicate and log the
- * count when it is non-empty, so a divergence between "stamped" and
- * "demotable" is a log line instead of a quiet gap.
+ * row and posts its inline, the pre-BOOP-471 behavior, fail open.
+ * That fail-open is correct and decided (round 4): the runner's own
+ * code cannot produce this input — the gate is the single writer and
+ * refuses id-less findings — so the fallback is deliberate defense,
+ * not behavior to change. It must not be silent, which is all this
+ * function is for: the summary and inlines stages call it beside their
+ * stamped-predicate reads and log the count when it is non-empty. It
+ * feeds no demotion and no rendering.
  */
-export function idlessStampedFindings(
+export function idlessStampedForLog(
   findings: Finding[] | undefined,
 ): Finding[] {
   return (findings || []).filter((f) => f?.preExisting === true && !f?.id);
@@ -300,7 +303,7 @@ export const PREEXISTING_HEADING =
 // unchanged at base; the match is not a semantic proof; the PR may
 // still worsen the unchanged code's behavior. Nothing about who
 // introduced the defect.
-const PRE_EXISTING_EXPLAINER =
+const PREEXISTING_EXPLAINER =
   "The mechanical gate matched the flagged code against the file at the base commit. " +
   "The code is unchanged at base. " +
   "The match is a text comparison, not a semantic proof. " +
@@ -332,7 +335,7 @@ export function renderPreExistingSection(findings: Finding[]): string {
   return [
     `## ${PREEXISTING_HEADING}`,
     "",
-    PRE_EXISTING_EXPLAINER,
+    PREEXISTING_EXPLAINER,
     "",
     ...findings.map(preExistingBullet),
   ].join("\n");

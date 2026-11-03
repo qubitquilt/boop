@@ -940,10 +940,15 @@ test("the inlines stage does not post a stamped finding's inline, and leaves the
 // --- BOOP-471: the id-less stamp's inline posts, fail open, logged ------
 
 test("an id-less stamped finding's inline posts (fail open) and is logged (BOOP-471)", async () => {
-  // PR #835 review sf-idless: the stamp predicate requires an id, so a
-  // stamped finding without one is invisible to the posted-set filter —
-  // its inline posts, the pre-BOOP-471 behavior — and the inlines
-  // stage logs the skip instead of failing silently.
+  // PR #835 review sf-idless + round 4: the stamp predicate requires an
+  // id, so a stamped finding without one is invisible to the posted-set
+  // filter — its inline posts, the pre-BOOP-471 behavior — and the
+  // inlines stage logs the skip instead of failing silently. The
+  // fixture also carries an ID'D stamped finding so the withhold filter
+  // is active (stampedIds.size > 0, not the unconditional passthrough):
+  // the id'd inline is withheld while the id-less inline posts, which
+  // is the pair of assertions that makes the fail-open observable
+  // rather than vacuous (PR #835 review round 4).
   const posted: Array<{ path: string }> = [];
   const octokit = {
     rest: {
@@ -961,13 +966,17 @@ test("an id-less stamped finding's inline posts (fail open) and is logged (BOOP-
     octokit,
     review: {
       summary: "## TL;DR\nLooks good.",
-      inlineComments: [{ path: "src/a.ts", line: 10, body: "x", narratorId: "b1" }],
+      inlineComments: [
+        { path: "src/a.ts", line: 10, body: "x", narratorId: "b1" },
+        { path: "src/b.ts", line: 4, body: "y", narratorId: "b2" },
+      ],
       confidence: "high",
       telemetry: null,
     },
     findings: [
+      // The id'd stamped finding: the withhold filter's active half.
       {
-        id: undefined,
+        id: "B-1",
         expert: "behavior",
         severity: "blocking",
         title: "t",
@@ -977,14 +986,28 @@ test("an id-less stamped finding's inline posts (fail open) and is logged (BOOP-
         preExisting: true,
         preExistingReason: "flagged code present at base abc1234",
       },
+      // The id-less stamped finding: the filter cannot join it (no id),
+      // so its inline posts (fail open) and the stage logs the skip.
+      {
+        id: undefined,
+        expert: "behavior",
+        severity: "blocking",
+        title: "t2",
+        body: "b2",
+        path: "src/b.ts",
+        line: 4,
+        preExisting: true,
+        preExistingReason: "flagged code present at base abc1234",
+      },
     ],
   } as unknown as State;
   const inlines = STAGES.find((s) => s.id === "inlines");
   assert.ok(inlines);
   const deps = recordingDeps();
   await inlines.run({ ...fakeCtx }, deps, {}, state);
-  // Fail open: the inline posts.
-  assert.deepEqual(posted.map((p) => p.path), ["src/a.ts"]);
+  // The id'd stamped finding's inline is withheld; the id-less one
+  // posts (fail open).
+  assert.deepEqual(posted.map((p) => p.path), ["src/b.ts"]);
   // The fail-open is logged.
   const errs = deps.calls.errlog as Array<{ stage: string; msg: string }>;
   assert.ok(
