@@ -2782,6 +2782,44 @@ test("buildBoopPrompt carries the Adjacent observations rule (BOOP-361)", async 
   assert.match(prompt, /Emit that section only when it has content/);
 });
 
+// BOOP-465: the bench emission profile's narrator gate. Unset or any
+// non-"full" value (including "github", the comparison run's value)
+// must leave the prompt byte-identical to the product shape — the cap
+// bullet stays, no bench block appears. Only "full" adds the one
+// bench-only instruction.
+
+test("buildBoopPrompt keeps the 3-8 cap and adds no bench block when the emission profile is off", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
+  assert.match(prompt, /surface 3-8 of the most important/);
+  assert.doesNotMatch(prompt, /Bench mode:/);
+});
+
+test("buildBoopPrompt adds the bench emission instruction only when the profile is full", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const full = await buildBoopPrompt(
+    { ...baseCtx, benchEmission: "full" } as never,
+    { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
+  );
+  assert.match(
+    full,
+    /- Bench mode: emit EVERY actionable finding in the table as an inline comment, including low severity\. Do not cap at 3-8; the reader is a scoring harness, not a GitHub PR\./,
+  );
+  // The block overrides the cap for this run; it sits next to it, and
+  // the rest of the prompt is unchanged.
+  assert.match(full, /surface 3-8 of the most important/);
+  const github = await buildBoopPrompt(
+    { ...baseCtx, benchEmission: "github" } as never,
+    { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
+  );
+  assert.doesNotMatch(github, /Bench mode:/);
+  assert.match(github, /surface 3-8 of the most important/);
+});
+
 test("buildBoopPrompt inlines ONLY the dispatched skills in multi-skill mode", async () => {
   // The narrate ctx carries ctx.dispatchedSkills (the top-3 the
   // classifier ranked). Inlining the whole 28-skill catalog for a
