@@ -574,6 +574,12 @@ export type Deps = {
    // enough to warrant a separate cache. The key flows to
    // `ResponsesRequest.promptCacheKey` via callOpenRouter.
    promptCacheKey?: string;
+   // Broadcast session id. The same value the Decisions API
+   // client sends (`ctx.jobName`, see decisions/client.ts), so
+   // chat calls and decisions group under one OpenRouter
+   // Broadcast session per run. Flows to
+   // `ResponsesRequest.session_id` via callOpenRouter.
+   sessionId?: string;
    // BOOP-65: the run id (ctx.reviewId) stamped onto every
    // stream sink's meta.json + the artifact manifest's streams
    // block. Threaded by index.ts alongside streamsDir.
@@ -1771,6 +1777,12 @@ reasoning?: {
    // vs. expert) are layered on top so the cache granularity
    // matches the cache-stability of each stage's prefix.
    promptCacheKey?: string;
+   // Broadcast session id for the call. Forwarded verbatim to
+   // `ResponsesRequest.session_id` (truncated to the
+   // documented 256-char cap, same guard the decisions client
+   // applies). Grouped with the run's decision calls under one
+   // OpenRouter Broadcast session.
+   sessionId?: string;
    // BOOP-65: per-stage stream sink. When present, callOpenRouter
     // drains `getFullResponsesStream()` concurrently with
     // getText/getResponse and appends one JSON line per SDK event to

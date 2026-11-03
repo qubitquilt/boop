@@ -1357,6 +1357,63 @@ test("callOpenRouter omits promptCacheKey when deps value is empty string (BOOP-
   assert.equal("promptCacheKey" in req, false);
 });
 
+test("callOpenRouter forwards sessionId as session_id on the request", async () => {
+  // Broadcast session id. The runtime pins ctx.jobName — the
+  // same value the Decisions client sends — so chat calls and
+  // decision calls group under one OpenRouter Broadcast
+  // session. Pin the wire contract.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    sessionId: "boop-job-12345",
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.session_id, "boop-job-12345");
+});
+
+test("callOpenRouter truncates session_id to the 256-char cap", async () => {
+  // The Broadcast docs cap session_id at 256 characters; the
+  // decisions client slices the same way
+  // (decisions/client.ts). A long jobName must never 400 the
+  // request.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    sessionId: "x".repeat(400),
+  });
+  const req = sent.calls[0].request;
+  assert.equal((req.session_id as string).length, 256);
+});
+
+test("callOpenRouter does NOT set session_id when deps is unset", async () => {
+  // Ad-hoc local runs without a jobName send nothing —
+  // matching the decisions path, where a null sessionId means
+  // no session_id field on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal("session_id" in req, false);
+});
+
+test("callOpenRouter omits session_id when deps value is empty string", async () => {
+  // An empty string is treated as absent — never sends
+  // `session_id: ""` on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    sessionId: "",
+  });
+  const req = sent.calls[0].request;
+  assert.equal("session_id" in req, false);
+});
+
 test("callOpenRouter honours an explicit maxOutputTokens override (BOOP-60)", async () => {
   // A tighter cap for cost-sensitive setups. Post-BOOP-60
   // we send camelCase only — the older snake_case alias

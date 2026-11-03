@@ -117,6 +117,11 @@ export async function callOpenRouter(
     // on top. An empty string is treated as absent — never
     // sends `promptCacheKey: ""` on the wire.
     promptCacheKey,
+    // Broadcast session id (CallDeps.sessionId). Sent as
+    // `session_id` on the request body, truncated to the API's
+    // 256-char cap — the same guard the decisions client
+    // applies. An empty string is treated as absent.
+    sessionId,
     // BOOP-65: per-stage stream sink (see types.ts CallDeps).
     // Absent on runs without an artifact dir — the drain and
     // the disk writes are skipped entirely.
@@ -167,6 +172,15 @@ const resolvedPromptCacheKey =
         env.BOOP_OPENROUTER_PROMPT_CACHE_KEY !== ""
       ? env.BOOP_OPENROUTER_PROMPT_CACHE_KEY
       : undefined;
+// Broadcast session id: deps win, an empty string is absent,
+// and the value is capped at the 256 chars the Broadcast docs
+// allow — the same cap the decisions client applies. No env
+// fallback: the session is run-scoped wiring (index.ts resolves
+// it off ctx.jobName), not an operator knob.
+const resolvedSessionId =
+  typeof sessionId === "string" && sessionId !== ""
+    ? sessionId.slice(0, 256)
+    : undefined;
 
   // App identity sent on every outbound OpenRouter call as the
   // HTTP-Referer / X-OpenRouter-Title / X-OpenRouter-Categories
@@ -269,6 +283,11 @@ const resolvedPromptCacheKey =
     ...(resolvedPromptCacheKey
       ? { promptCacheKey: resolvedPromptCacheKey }
       : {}),
+    // Broadcast session id. Grouped with the run's Decisions
+    // API calls (which send the same `ctx.jobName` value), so
+    // OpenRouter's Broadcast observability can correlate the
+    // chat stages and the decision stages of one run.
+    ...(resolvedSessionId ? { session_id: resolvedSessionId } : {}),
     input: [{ role: "user", content: prompt }],
     ...(system ? { instructions: system } : {}),
     // Q3 2026: cap the per-call output budget. The 2026-08-29
