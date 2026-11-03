@@ -316,14 +316,14 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   reportIdlessFindings({
     errlog,
     stage: "summary",
-    scope: "stamped",
+    scope: "stamped-idless",
     consequence: "the presentation demotion skips it",
     findings,
   });
   reportIdlessFindings({
     errlog,
     stage: "inlines",
-    scope: "stamped",
+    scope: "stamped-idless",
     consequence: "its inline posts (fail open)",
     findings,
   });
@@ -348,7 +348,7 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   reportIdlessFindings({
     errlog,
     stage: "summary",
-    scope: "stamped",
+    scope: "stamped-idless",
     consequence: "the presentation demotion skips it",
     findings: [stampedIded],
   });
@@ -359,7 +359,7 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   reportIdlessFindings({
     errlog,
     stage: "pre-existing-gate",
-    scope: "all-kept",
+    scope: "any-idless",
     consequence: "the pre-existing gate did not evaluate it (fail open)",
     findings: [unstampedIdless],
   });

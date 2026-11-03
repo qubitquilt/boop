@@ -646,7 +646,7 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   reportIdlessFindings({
     errlog: deps.errlog,
     stage: "summary",
-    scope: "stamped",
+    scope: "stamped-idless",
     consequence: "the presentation demotion skips it",
     findings: state.findings,
   });
@@ -737,7 +737,7 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   reportIdlessFindings({
     errlog: deps.errlog,
     stage: "inlines",
-    scope: "stamped",
+    scope: "stamped-idless",
     consequence: "its inline posts (fail open)",
     findings: state.findings,
   });

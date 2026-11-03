@@ -258,7 +258,7 @@ export async function preExistingGateSubStage(
   reportIdlessFindings({
     errlog: deps.errlog,
     stage: TAG_PRE_EXISTING,
-    scope: "all-kept",
+    scope: "any-idless",
     consequence: "the pre-existing gate did not evaluate it (fail open)",
     findings,
   });

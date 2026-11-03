@@ -162,7 +162,7 @@ function findingsWithoutIds(
   return (findings || []).filter((f) => f && !f.id);
 }
 
-export type IdlessReportScope = "stamped" | "all-kept";
+export type IdlessReportScope = "stamped-idless" | "any-idless";
 
 /**
  * reportIdlessFindings is the one log spine for the id invariant's
@@ -170,20 +170,26 @@ export type IdlessReportScope = "stamped" | "all-kept";
  * wrapper owns the message shape and the extra fields, so the three
  * call sites cannot drift. The options object names every argument —
  * a swapped call writes the wrong key, not the wrong text. The two
- * scopes name the two signals (F5, confirmed deliberate):
+ * scope values name their FILTERS, not the input set (PR #835 review
+ * round 9, F1 — "all-kept" read as "every kept finding" while the
+ * filter reports only id-less ones), and each member states its filter
+ * and the signal it maps to:
  *
- *   - `stamped` — the id requirement the demotion joins on. A stamped
- *     finding without an id is invisible to both post stages: the
- *     finding keeps its row and posts its inline, the pre-BOOP-471
- *     behavior, fail open. The summary and inlines stages report it
- *     beside their stamped-predicate reads.
- *   - `all-kept` — the broader writer invariant (the name names what
- *     is widened: every kept finding, stamped or not): every finding
- *     on the kept list must carry an id, because every writer mints
- *     one (the expert parser `${name}-${i}`, static-analysis
- *     `static-*`, obligations `OBL-N`, traps `TRAP-N`). The gate — the
- *     one stage every kept finding passes through — reports a break
- *     here, fail-open, before any early return.
+ *   - `stamped-idless` — the filter is stampedIdlessFindings: findings
+ *     carrying the stamp without an id. That is the id requirement the
+ *     demotion joins on; such a finding is invisible to both post
+ *     stages (the finding keeps its row and posts its inline, the
+ *     pre-BOOP-471 behavior, fail open). The summary and inlines
+ *     stages report it beside their stamped-predicate reads. Log
+ *     signal: `stamped-id`.
+ *   - `any-idless` — the filter is findingsWithoutIds: any kept
+ *     finding without an id, stamped or not. That is the broader
+ *     writer invariant: every writer mints an id (the expert parser
+ *     `${name}-${i}`, static-analysis `static-*`, obligations
+ *     `OBL-N`, traps `TRAP-N`), so a break means a writer regressed.
+ *     The gate — the one stage every kept finding passes through —
+ *     reports a break here, fail-open, before any early return. Log
+ *     signal: `writer-invariant`.
  *
  * The `signal` field on the log line names which scope fired, so a
  * retrospective greps one invariant without parsing prose. The wrapper
@@ -197,7 +203,7 @@ export function reportIdlessFindings(input: {
   findings: Finding[] | undefined;
 }): void {
   const idless =
-    input.scope === "all-kept"
+    input.scope === "any-idless"
       ? findingsWithoutIds(input.findings)
       : stampedIdlessFindings(input.findings);
   if (idless.length === 0) return;
@@ -205,11 +211,11 @@ export function reportIdlessFindings(input: {
   // the writer invariant speaks of a finding (the gate saw it arrive);
   // the demotion invariant speaks of the stamped finding it joined on.
   const spine =
-    input.scope === "all-kept"
+    input.scope === "any-idless"
       ? "a finding arrived without an id"
       : "a pre-existing-stamped finding carries no id";
   input.errlog(input.stage, `${spine}; ${input.consequence}`, {
-    signal: input.scope === "all-kept" ? "writer-invariant" : "stamped-id",
+    signal: input.scope === "any-idless" ? "writer-invariant" : "stamped-id",
     paths: idless.map((f) => f.path),
     count: idless.length,
   });
