@@ -26,7 +26,33 @@ function injectedDeleteStatus(req) {
   return status >= 400 && status <= 599 ? status : null;
 }
 
+/**
+ * BOOP-474: the tenant summary read's status switch. The /t/[slug] shell
+ * folds 401/403/404 into notFound() and hands every other status to the
+ * error boundary. Cookie-driven rather than header-driven: the server
+ * render forwards the browser's cookies but not its headers, so a header
+ * switch would never reach the read under test.
+ */
+function injectedTenantStatus(req) {
+  const match = /(?:^|;\s*)boop_test_tenant=(401|403)(?:;|$)/.exec(
+    req.headers.cookie ?? "",
+  );
+  return match ? Number(match[1]) : null;
+}
+
 export const tenantHandlers = [
+  {
+    match: ({ pathname, req }) =>
+      req.method === "GET" &&
+      /^\/api\/tenants\/[^/]+$/.test(pathname) &&
+      injectedTenantStatus(req) !== null,
+    handle: ({ req, res }) => {
+      const status = injectedTenantStatus(req);
+      sendJSON(res, status, {
+        error: `mock receiver: injected tenant summary failure ${status}`,
+      });
+    },
+  },
   {
     // BOOP-341: a load-failure switch for the tenant config. The lens
     // editor is only safe to write from loaded state — a PATCH replaces

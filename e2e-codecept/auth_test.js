@@ -43,6 +43,30 @@ function currentURL(I) {
   return I.grabCurrentUrl().then((url) => new URL(url));
 }
 
+/**
+ * Land on /t/acme/home with the mock's tenant-summary read forced to
+ * `status`. The claim carries acme, so the middleware's fast path
+ * passes and the switch reaches the layout's own read, not the gate.
+ */
+async function enterTenantWithSummaryStatus(I, status) {
+  const acme = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await I.setCookie({
+    name: "boop_test_tenant",
+    value: String(status),
+    domain: "localhost",
+    path: "/",
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: acme,
+    domain: "localhost",
+    path: "/",
+  });
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+}
+
 function assertLoginRedirect(current, { returnTo, slug } = {}) {
   if (current.pathname !== "/login") {
     throw new Error(`expected /login, landed on ${current.pathname}`);
@@ -241,6 +265,27 @@ Scenario("an unknown tenant still renders not-found", async ({ I }) => {
   });
 
   I.amOnPage(`${SURFACES.tenant}/t/missing/home`);
+
+  await seeTextLoose(I, "This page could not be found");
+  await dontSeeTextLoose(I, "Something went sideways loading this page");
+});
+
+Scenario("a 403 on the tenant summary stays not-found", async ({ I }) => {
+  // 403 is "not a member of this tenant": the other half of the
+  // notFound() arm, kept from before BOOP-474.
+  await enterTenantWithSummaryStatus(I, 403);
+
+  await seeTextLoose(I, "This page could not be found");
+  await dontSeeTextLoose(I, "Something went sideways loading this page");
+});
+
+Scenario("a 401 on the tenant summary stays not-found", async ({ I }) => {
+  // 401 is an auth answer and keeps the notFound() contract, exactly as
+  // it did before BOOP-474. The middleware owns the normal expired-
+  // session path and redirects to /login (see "an expired tenant session
+  // is refused"); a 401 that reaches the render is the rare mid-flight
+  // case, and it must not turn into a receiver-fault error screen.
+  await enterTenantWithSummaryStatus(I, 401);
 
   await seeTextLoose(I, "This page could not be found");
   await dontSeeTextLoose(I, "Something went sideways loading this page");

@@ -19,10 +19,11 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  *
  * Review B2/F3: the role comes from the LIVE
  * /api/me/tenants (60s-cached, BOOP-78), not the
- * mint-time claim snapshot. 404/403 is a "not found / not
- * yours" answer (honest notFound on the shell); every
- * other failure rethrows into the app error boundary
- * rather than folding into not-a-member (BOOP-474).
+ * mint-time claim snapshot. 401/403/404 is an auth or
+ * "not found" answer (honest notFound on the shell);
+ * every other failure rethrows into the app error
+ * boundary rather than folding into not-a-member
+ * (BOOP-474).
  */
 
 async function resolveMemberships(): Promise<MeTenantsResponse["tenants"]> {
@@ -30,6 +31,12 @@ async function resolveMemberships(): Promise<MeTenantsResponse["tenants"]> {
     await serverGetTyped<MeTenantsResponse>("/api/me/tenants");
   if (status === 200 && body) return body.tenants ?? [];
   if (status === 401 || status === 403) {
+    // An auth answer, not a fault: the summary read already gates the
+    // page on the same session, so this list only feeds the workspace
+    // switcher and the display role. Returning none keeps a nav-only
+    // read from replacing the whole page — and the role below is
+    // presentation only, since every settings page re-reads the live
+    // role and the receiver gates each API (BOOP-474 review).
     return [];
   }
   throw new Error(`membership check failed with status ${status}`);
@@ -49,13 +56,16 @@ export default async function TenantLayout(props: {
       resolveMemberships(),
     ]);
   } catch (err) {
-    // BOOP-474: 404/403 is the only answer that means "not found / not
-    // yours". Every other failure — a receiver 5xx, a store fault,
-    // resolveMemberships' own rethrow — goes to the app error boundary
-    // with its retry action instead of masquerading as not-a-member.
+    // BOOP-474: 401/403/404 are answers, not faults — an auth answer
+    // (the middleware normally redirects an expired session, so this is
+    // the rare mid-render case) or an unknown tenant. They keep the
+    // notFound() contract. Everything else — a receiver 5xx, a store
+    // fault, resolveMemberships' own rethrow — goes to the app error
+    // boundary with its retry action instead of masquerading as
+    // not-a-member.
     if (
       err instanceof ServerApiError &&
-      (err.status === 404 || err.status === 403)
+      (err.status === 401 || err.status === 403 || err.status === 404)
     ) {
       notFound();
     }
