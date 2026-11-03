@@ -44,8 +44,8 @@ import {
 import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
 import {
   hasPreExistingSection,
-  idlessStampedForLog,
   preExistingStampedIds,
+  reportIdlessStamps,
   stampedPreExistingFindings,
   renderPreExistingSection,
 } from "./preexisting.ts";
@@ -644,14 +644,12 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // quiet gap. The diagnostic sits beside the call, not inside it, so
   // the demotion stays a pure state transform with one job (PR #835
   // review round 4).
-  const idless = idlessStampedForLog(state.findings);
-  if (idless.length > 0) {
-    deps.errlog(
-      "summary",
-      "a pre-existing-stamped finding carries no id; the presentation demotion skips it",
-      { paths: idless.map((f) => f.path), count: idless.length },
-    );
-  }
+  reportIdlessStamps(
+    deps.errlog,
+    "summary",
+    "the presentation demotion skips it",
+    state.findings,
+  );
   applyPreExistingDemotion(state);
   applyCoverageFooter(deps, state);
   const presented = applyPresentedSummary(state);
@@ -736,14 +734,12 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // stamped finding without an id posts its inline (the fail-open
   // answer, decided deliberate in round 4 — the runner's own code
   // cannot produce this input) — logged, never silent.
-  const idless = idlessStampedForLog(state.findings);
-  if (idless.length > 0) {
-    deps.errlog(
-      "inlines",
-      "a pre-existing-stamped finding carries no id; its inline posts (fail open)",
-      { paths: idless.map((f) => f.path), count: idless.length },
-    );
-  }
+  reportIdlessStamps(
+    deps.errlog,
+    "inlines",
+    "its inline posts (fail open)",
+    state.findings,
+  );
   const postable = stampedIds.size
     ? inlineComments.filter((c) => {
         const canonical = narratorTagToCanonicalId(c.narratorId, state.findings || []);

@@ -28,8 +28,8 @@ import {
   anchorWindowTargets,
   gatePreExistingFindings,
   hasPreExistingSection,
-  idlessStampedForLog,
   isPreExistingInBase,
+  reportIdlessStamps,
   preExistingStampedIds,
   stampedPreExistingFindings,
   PREEXISTING_HEADING,
@@ -304,12 +304,21 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   const ids = preExistingStampedIds(findings);
   assert.deepEqual([...ids], ["S-1"]);
   assert.deepEqual(stampedPreExistingFindings(findings).map((f) => f.id), ["S-1"]);
-  // The visibility half (PR #835 review sf-idless): the id-less stamp
-  // is exactly what the stages log.
-  assert.deepEqual(idlessStampedForLog(findings).map((f) => f.title), [
-    "path traversal via symlink",
-  ]);
-  assert.deepEqual(idlessStampedForLog([stampedIded]), []);
+  // The visibility half (PR #835 review sf-idless + O1): one wrapper
+  // owns the log spine, so the two stages' messages cannot drift.
+  const lines: Array<{ stage: string; msg: string }> = [];
+  const errlog = (stage: string, msg: string) => lines.push({ stage, msg });
+  reportIdlessStamps(errlog, "summary", "the presentation demotion skips it", findings);
+  reportIdlessStamps(errlog, "inlines", "its inline posts (fail open)", findings);
+  assert.deepEqual(
+    lines.map((l) => l.msg),
+    [
+      "a pre-existing-stamped finding carries no id; the presentation demotion skips it",
+      "a pre-existing-stamped finding carries no id; its inline posts (fail open)",
+    ],
+  );
+  reportIdlessStamps(errlog, "summary", "the presentation demotion skips it", [stampedIded]);
+  assert.equal(lines.length, 2, "no log when every stamped finding carries an id");
 });
 
 test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {
@@ -659,6 +668,39 @@ test("the stage skips visibly without a repo directory or a scope (BOOP-471)", a
   assert.equal(state2.findings?.length, 1);
 });
 
+test("the gate logs an id-less finding and leaves it unstamped (the writer invariant's watch) (BOOP-471)", async () => {
+  // PR #835 review round 6, F1: every writer of state.findings mints an
+  // id (the expert parser `${name}-${i}`, static-analysis `static-*`,
+  // obligations `OBL-N`, traps `TRAP-N`), so an id-less finding on the
+  // kept list means a writer broke the invariant. The gate is the one
+  // stage every kept finding passes through, so it watches: fail-open
+  // (the finding is unstamped and flows exactly as before), logged.
+  const ctx = stageCtx();
+  const deps = stageDeps();
+  const errs: Array<{ stage: string; msg: string }> = [];
+  (deps as { errlog: (s: string, m: string, e?: Record<string, unknown>) => void }).errlog = (
+    stage,
+    msg,
+  ) => errs.push({ stage, msg });
+  const state = {
+    findings: [finding({ id: undefined, path: "src/extract.go", line: 2 })],
+    rejectedFindings: [],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  assert.ok(
+    errs.some(
+      (e) =>
+        e.stage === "pre-existing-gate" &&
+        /without an id/.test(e.msg) &&
+        /did not evaluate it/.test(e.msg),
+    ),
+    JSON.stringify(errs),
+  );
+  // Fail-open: the finding flows exactly as before, unstamped.
+  assert.equal(state.findings?.length, 1);
+  assert.equal(state.findings?.[0]!.preExisting, undefined);
+  assert.deepEqual(state.preExistingSummary, { ran: false, checked: 0, demoted: 0 });
+});
 test("the stage records nothing to check when no finding is checkable (BOOP-471)", async () => {
   const ctx = stageCtx();
   const deps = stageDeps();

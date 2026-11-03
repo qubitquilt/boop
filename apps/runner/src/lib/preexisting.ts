@@ -107,13 +107,20 @@ export function anchorWindowTargets(headText: string, line: number): string[] | 
  * where the two consumers meet: the only production writer of the
  * stamp is `gatePreExistingFindings`, and it refuses to evaluate an
  * id-less finding (`checkable` requires `f.id`), so a stamped finding
- * always carries its id. A hypothetical future writer that stamps
- * without an id is deliberately invisible to BOTH consumers — the
- * finding keeps its table row AND posts its inline — rather than
- * rendering in the pre-existing section while its inline posts (the
- * two-stages-disagree drift this consolidation closes). The test
- * fixtures that stamp by hand (the executor and summary tests) carry
- * ids, so they exercise the production predicate.
+ * always carries its id. The invariant holds at EVERY writer of
+ * `state.findings`, not just the gate (PR #835 review round 6, F1):
+ * the expert parser mints `${name}-${i}` when the model gives no id,
+ * static-analysis mints `static-<tool>-<path>:<line>:<code>`,
+ * obligations mint `OBL-N`, and the trap pass mints `TRAP-N` — so an
+ * id-less finding cannot reach the kept list through the runner's own
+ * code, and the gate itself watches for one on every run. A
+ * hypothetical future writer that stamps without an id is deliberately
+ * invisible to BOTH consumers — the finding keeps its table row AND
+ * posts its inline — rather than rendering in the pre-existing section
+ * while its inline posts (the two-stages-disagree drift this
+ * consolidation closes). The test fixtures that stamp by hand (the
+ * executor and summary tests) carry ids, so they exercise the
+ * production predicate.
  */
 export function stampedPreExistingFindings(
   findings: Finding[] | undefined,
@@ -136,23 +143,31 @@ export function preExistingStampedIds(
 }
 
 /**
- * idlessStampedForLog is the diagnostic half of the id requirement
- * (PR #835 review round 2 + 3, sf-idless): the gate never stamps an
- * id-less finding, so one on the kept list means a writer outside the
- * gate stamped it, and both consumers skip it — the finding keeps its
- * row and posts its inline, the pre-BOOP-471 behavior, fail open.
- * That fail-open is correct and decided (round 4): the runner's own
- * code cannot produce this input — the gate is the single writer and
- * refuses id-less findings — so the fallback is deliberate defense,
- * not behavior to change. It must not be silent, which is all this
- * function is for: the summary and inlines stages call it beside their
- * stamped-predicate reads and log the count when it is non-empty. It
- * feeds no demotion and no rendering.
+ * reportIdlessStamps is the shared log spine for the id requirement's
+ * visibility half (PR #835 review O1: one wrapper, so the two stages'
+ * messages cannot drift). The gate never stamps an id-less finding, so
+ * one on the kept list means a writer outside the gate stamped it, and
+ * both consumers skip it — the finding keeps its row and posts its
+ * inline, the pre-BOOP-471 behavior, fail open. That fail-open is
+ * correct and decided (round 4): the runner's own code cannot produce
+ * this input — the gate is the single writer and refuses id-less
+ * findings — so the fallback is deliberate defense, not behavior to
+ * change. It must not be silent, which is all this function is for:
+ * the summary and inlines stages call it beside their stamped-predicate
+ * reads. It feeds no demotion and no rendering.
  */
-export function idlessStampedForLog(
+export function reportIdlessStamps(
+  errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+  stage: string,
+  consequence: string,
   findings: Finding[] | undefined,
-): Finding[] {
-  return (findings || []).filter((f) => f?.preExisting === true && !f?.id);
+): void {
+  const idless = (findings || []).filter((f) => f?.preExisting === true && !f?.id);
+  if (idless.length === 0) return;
+  errlog(stage, `a pre-existing-stamped finding carries no id; ${consequence}`, {
+    paths: idless.map((f) => f.path),
+    count: idless.length,
+  });
 }
 
 /**

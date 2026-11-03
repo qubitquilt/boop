@@ -247,6 +247,22 @@ export async function preExistingGateSubStage(
   state: State,
 ): Promise<void> {
   const findings = state.findings || [];
+  // The writer invariant's runtime watch (PR #835 review round 6,
+  // F1): every writer of state.findings mints an id — the expert
+  // parser (`${name}-${i}`), static-analysis (`static-*`),
+  // obligations (`OBL-N`), the trap pass (`TRAP-N`) — so an id-less
+  // finding here means a writer broke the invariant. The gate is the
+  // one stage every kept finding passes through, so the watch lives
+  // here, before any early return: fail-open (an unstamped finding
+  // flows exactly as before), logged, never silent.
+  const idlessFindings = findings.filter((f) => f && !f.id);
+  if (idlessFindings.length > 0) {
+    deps.errlog(
+      TAG_PRE_EXISTING,
+      "a finding arrived without an id; the pre-existing gate did not evaluate it (fail open)",
+      { paths: idlessFindings.map((f) => f.path), count: idlessFindings.length },
+    );
+  }
   const candidates = findings.filter(
     (f) => f && f.id && f.path && Number.isInteger(f.line) && f.kind !== "non-issue",
   );
