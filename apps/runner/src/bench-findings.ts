@@ -99,9 +99,10 @@ export function normalizeBenchPath(rawPath: string | undefined): string | null {
   return p;
 }
 
-// parseNarratorTag-free on purpose: the inline's narratorId is
-// presentation bookkeeping for the GitHub comment badge; the
-// findings file carries no ids and the contract does not want one.
+// parseNarratorTag reads the inline's narratorId for the pool dedupe
+// (BOOP-465); the findings file itself still carries no ids — the
+// contract does not want one, and the narratorId stays presentation
+// bookkeeping for the GitHub comment badge.
 
 export type BenchSerializeInput = {
   identity: BenchPrIdentity;
@@ -147,7 +148,7 @@ export type BenchPoolFunnel = {
   unserializedKept: number;
   /** Pool rows with a resolvable anchor and a message — the emission candidates. */
   keptWithAnchor: number;
-  /** Anchored pool rows already covered by an inline — by the finding's id (the inline's narratorId) or the same (path, start line) key; the inline's message wins, the row counts once. */
+  /** Anchored pool rows already covered by an inline — by the finding's id with the inline anchored in the finding's file, or the same (path, start line) key; the inline's message wins, the row counts once. */
   dedupedAgainstInline: number;
   /** Anchored, undeduped pool rows appended to the file (always 0 when mergePool is off). */
   mergedFromPool: number;
@@ -181,7 +182,12 @@ export type BenchSerializeResult = {
  * `mergeKeptPool` measures it and — under `mergePool` — appends the
  * rows the inlines do not already cover, after every inline row
  * (inline rows keep their order; the file is byte-identical to the
- * inline-only shape whenever no pool merges).
+ * inline-only shape whenever no pool merges). Coverage is the
+ * finding's id **with the inline anchored in the finding's file** — a
+ * hallucinated or misassigned tag never suppresses the pool row it
+ * names — or the same (path, start line) key, which also catches
+ * resolver-corrected inlines whose line no longer matches the stale
+ * anchor. Either way the inline's message wins; the row counts once.
  */
 export function serializeBenchFindings(
   input: BenchSerializeInput,
@@ -189,11 +195,12 @@ export function serializeBenchFindings(
   const findings: BenchFinding[] = [];
   let skipped = 0;
   // The dedupe evidence the pool rows are measured against, from the
-  // rows the inlines actually produced: their (path, start line) keys
-  // and the canonical finding ids their narratorId names. A skipped
-  // inline produced no row and covers nothing.
+  // rows the inlines actually produced: their (path, start line) keys,
+  // and — per canonical narrator id — the files the inlines carrying
+  // that id anchored in. A skipped inline produced no row and covers
+  // nothing.
   const inlineAnchors = new Map<string, Set<number>>();
-  const inlineIds = new Set<string>();
+  const inlineIds = new Map<string, Set<string>>();
   for (const inline of input.inlineComments ?? []) {
     if (!inline) continue;
     const file = normalizeBenchPath(inline.path);
@@ -221,7 +228,14 @@ export function serializeBenchFindings(
     }
     lines.add(start);
     const inlineId = parseNarratorTag(inline.narratorId);
-    if (inlineId) inlineIds.add(inlineId);
+    if (inlineId) {
+      let paths = inlineIds.get(inlineId);
+      if (!paths) {
+        paths = new Set<string>();
+        inlineIds.set(inlineId, paths);
+      }
+      paths.add(file);
+    }
   }
   const pool = mergeKeptPool(input, findings, inlineAnchors, inlineIds);
   const file: BenchFindingsFile = {
@@ -261,7 +275,7 @@ function mergeKeptPool(
   input: BenchSerializeInput,
   findings: BenchFinding[],
   inlineAnchors: Map<string, Set<number>>,
-  inlineIds: Set<string>,
+  inlineIds: Map<string, Set<string>>,
 ): BenchPoolFunnel {
   const funnel: BenchPoolFunnel = {
     kept: 0,
@@ -298,13 +312,19 @@ function mergeKeptPool(
       continue;
     }
     funnel.keptWithAnchor += 1;
-    // Covered by an inline: the finding's own id (the narrator's tag,
-    // which survives the resolver correcting the inline's line) or the
-    // same (path, start line) key. Either way the inline's message
-    // wins and the row counts once — a resolver-corrected inline must
-    // not leave its finding serializing twice at the stale line.
+    // Covered by an inline: the same (path, start line) key, or the
+    // finding's own id — but the id counts as coverage only when the
+    // inline anchored in the finding's file. The narrator's tag is its
+    // own claim; a mis-tagged inline (a hallucinated or misassigned
+    // B1) must not silently delete the pool row it names, and the
+    // anchors are the evidence the tag names this finding. The line
+    // may drift — the resolver relocates the snippet within the file —
+    // which is exactly the case the id match exists for. A
+    // wrong-file match is retained instead: an over-serialized row
+    // costs the judge a duplicate, a suppressed row costs the finding.
     const id = parseNarratorTag(f.id) ?? f.id;
-    if ((id && inlineIds.has(id)) || inlineAnchors.get(file)?.has(line)) {
+    const coveredById = id ? (inlineIds.get(id)?.has(file) ?? false) : false;
+    if (coveredById || inlineAnchors.get(file)?.has(line)) {
       funnel.dedupedAgainstInline += 1;
       continue;
     }
