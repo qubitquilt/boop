@@ -1144,6 +1144,22 @@ export { callModel };
 // shape.
 
 /**
+ * Resolve the OpenRouter Broadcast session id for a call.
+ *
+ * Exported because two clients share this rule — the chat path
+ * (`callOpenRouter`) and the Decisions API client
+ * (`decisions/client.ts`) — and the guard must not drift between
+ * them: an empty string is absent, a null/undefined is absent, and
+ * the value is capped at the 256 chars the Broadcast docs allow.
+ */
+export function broadcastSessionId(
+  value: string | null | undefined,
+): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined;
+  return value.slice(0, 256);
+}
+
+/**
  * Pull the BoopPr app identity (HTTP-Referer, X-OpenRouter-Title,
  * X-OpenRouter-Categories) out of the env the runner Job was launched
  * with and shape it into the SDKOptions the @openrouter/sdk
@@ -1164,22 +1180,6 @@ export { callModel };
  * forwarding behaviour without the SDK's env() memo
  * caching leaking across runs.
  */
-/**
- * Resolve the OpenRouter Broadcast session id for a call.
- *
- * Exported because two clients share this rule — the chat path
- * (`callOpenRouter`) and the Decisions API client
- * (`decisions/client.ts`) — and the guard must not drift between
- * them: an empty string is absent, a null/undefined is absent, and
- * the value is capped at the 256 chars the Broadcast docs allow.
- */
-export function broadcastSessionId(
-  value: string | null | undefined,
-): string | undefined {
-  if (typeof value !== "string" || value === "") return undefined;
-  return value.slice(0, 256);
-}
-
 export function buildAppIdentity(env: Record<string, string | undefined>): {
   httpReferer?: string;
   appTitle?: string;
