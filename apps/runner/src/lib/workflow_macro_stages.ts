@@ -45,7 +45,7 @@ import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
 import { hasPreExistingSection, renderPreExistingSection } from "./preexisting-section.ts";
 import {
   preExistingStampedIds,
-  reportIdlessStamps,
+  reportIdlessFindings,
   stampedWithIdFindings,
 } from "./preexisting.ts";
 import {
@@ -643,7 +643,7 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // quiet gap. The diagnostic sits beside the call, not inside it, so
   // the demotion stays a pure state transform with one job (PR #835
   // review round 4).
-  reportIdlessStamps({
+  reportIdlessFindings({
     errlog: deps.errlog,
     stage: "summary",
     scope: "stamped",
@@ -734,7 +734,7 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // stamped finding without an id posts its inline (the fail-open
   // answer, decided deliberate in round 4 — the runner's own code
   // cannot produce this input) — logged, never silent.
-  reportIdlessStamps({
+  reportIdlessFindings({
     errlog: deps.errlog,
     stage: "inlines",
     scope: "stamped",

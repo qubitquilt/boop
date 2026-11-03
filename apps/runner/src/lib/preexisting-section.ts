@@ -47,10 +47,15 @@ function preExistingBullet(f: Finding): string {
 
 /**
  * renderPreExistingSection renders the demoted findings as the
- * summary's labeled section. Empty string when there is nothing to
+ * summary's labeled section. The parameter is widened to match the
+ * stamped predicate's shape (an undefined list is the empty answer —
+ * PR #835 review round 8), so the caller's optional-chaining does not
+ * turn the guard into dead code. Empty string when there is nothing to
  * demote — the section never renders to say "nothing".
  */
-export function renderPreExistingSection(findings: Finding[]): string {
+export function renderPreExistingSection(
+  findings: Finding[] | undefined,
+): string {
   if (!findings || findings.length === 0) return "";
   return [
     `## ${PREEXISTING_HEADING}`,

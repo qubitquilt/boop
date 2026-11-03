@@ -29,7 +29,7 @@ import {
   gatePreExistingFindings,
   isPreExistingInBase,
   preExistingStampedIds,
-  reportIdlessStamps,
+  reportIdlessFindings,
   stampedWithIdFindings,
   PREEXISTING_MIN_WINDOW_CHARS,
   PREEXISTING_WINDOW_RADIUS,
@@ -297,7 +297,12 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   // section while its inline posts (the two-stages-disagree drift the
   // consolidation closes).
   const stampedIdless = { ...finding({ id: "S-2", preExisting: true }), id: undefined };
-  const findings = [stampedIded, stampedIdless];
+  // PR #835 review round 8, F1: an UNSTAMPED id-less finding with its
+  // own path. The stamped scope must not report it — without this
+  // row, dropping the stamp requirement from the complement predicate
+  // (making it about id-less-ness alone) passes every assertion here.
+  const unstampedIdless = finding({ id: undefined, path: "src/unstamped.go" });
+  const findings = [stampedIded, stampedIdless, unstampedIdless];
   const ids = preExistingStampedIds(findings);
   assert.deepEqual([...ids], ["S-1"]);
   assert.deepEqual(stampedWithIdFindings(findings).map((f) => f.id), ["S-1"]);
@@ -308,14 +313,14 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   const lines: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
   const errlog = (stage: string, msg: string, extra?: Record<string, unknown>) =>
     lines.push({ stage, msg, extra });
-  reportIdlessStamps({
+  reportIdlessFindings({
     errlog,
     stage: "summary",
     scope: "stamped",
     consequence: "the presentation demotion skips it",
     findings,
   });
-  reportIdlessStamps({
+  reportIdlessFindings({
     errlog,
     stage: "inlines",
     scope: "stamped",
@@ -333,7 +338,14 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
     "stamped-id",
     "stamped-id",
   ]);
-  reportIdlessStamps({
+  // The unstamped id-less finding is not the stamped scope's signal:
+  // its path never appears, so a predicate that forgets the stamp
+  // requirement fails here.
+  assert.deepEqual(lines.map((l) => (l.extra as { paths: string[] }).paths), [
+    ["src/extract.go"],
+    ["src/extract.go"],
+  ]);
+  reportIdlessFindings({
     errlog,
     stage: "summary",
     scope: "stamped",
@@ -344,17 +356,22 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   // The broader scope (round 7 F5, confirmed deliberate): the gate's
   // writer-invariant watch reports ANY id-less finding, stamped or not,
   // under its own signal name.
-  reportIdlessStamps({
+  reportIdlessFindings({
     errlog,
     stage: "pre-existing-gate",
-    scope: "any",
+    scope: "all-kept",
     consequence: "the pre-existing gate did not evaluate it (fail open)",
-    findings: [finding({ id: undefined, path: "src/extract.go", line: 2 })],
+    findings: [unstampedIdless],
   });
   assert.deepEqual(lines.map((l) => (l.extra as { signal: string }).signal).slice(-1), [
     "writer-invariant",
   ]);
   assert.match(lines[lines.length - 1]!.msg, /a finding arrived without an id/);
+  // The contrast the pair of fixtures exists for: the finding the
+  // stamped scope refused is the one the writer-invariant watch reports.
+  assert.deepEqual(lines.map((l) => (l.extra as { paths: string[] }).paths).slice(-1), [
+    ["src/unstamped.go"],
+  ]);
 });
 
 test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {

@@ -52,7 +52,7 @@ test("the pre-existing section renders the labeled note list (BOOP-471)", () => 
 
 test("the section never renders empty (BOOP-471)", () => {
   assert.equal(renderPreExistingSection([]), "");
-  assert.equal(renderPreExistingSection(undefined as unknown as Finding[]), "");
+  assert.equal(renderPreExistingSection(undefined), "");
 });
 
 test("hasPreExistingSection matches the exact heading line (BOOP-471)", () => {
