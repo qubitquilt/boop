@@ -370,3 +370,345 @@ Scenario("the sample-PR action stays disabled until an endpoint exists", async (
     }
   });
 });
+
+/**
+ * BOOP-475: pick a rating and wait for Submit to enable.
+ *
+ * The dots and the button mount with hydration, so the first click can
+ * be a no-op; re-clicking until the button reacts is what the rating
+ * scenario in tenant_pages_test.js does for the same reason.
+ */
+async function rateFeedback(I, rating) {
+  await I.usePlaywrightTo(`rate the review ${rating}/5`, async ({ page }) => {
+    const submit = page.getByRole("button", { name: "Submit feedback", exact: true });
+    const deadline = Date.now() + 15000;
+    let lastErr = null;
+    for (;;) {
+      try {
+        await page
+          .getByRole("radio", { name: `Rate ${rating}`, exact: true })
+          .click({ timeout: 3000 });
+      } catch (err) {
+        lastErr = err;
+      }
+      if (!(await submit.isDisabled())) return;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `submit stayed disabled after rating ${rating}${lastErr ? `: ${lastErr.message}` : ""}`,
+        );
+      }
+      await page.waitForTimeout(150);
+    }
+  });
+}
+
+/**
+ * BOOP-475: the outcome assertions both submit-failure scenarios share.
+ * The form must state the failure, claim neither success line, and keep
+ * what the reader typed — whatever the receiver said or whether it
+ * answered at all.
+ */
+async function seeFailedSubmit(I, comment) {
+  I.seeElement('[data-testid="feedback-not-submitted"]');
+  await I.usePlaywrightTo(
+    "a failed submit claims nothing and loses nothing",
+    async ({ page }) => {
+      // The outcome line's text is part of the contract, not just its
+      // presence: a testid landing on the wrong element would otherwise
+      // pass.
+      const outcome = await page.getByTestId("feedback-not-submitted").textContent();
+      if (outcome !== "Not submitted. Nothing was saved.") {
+        throw new Error(`the outcome line reads "${outcome}"`);
+      }
+      for (const claim of ["✓ Submitted", "Feedback recorded — thank you."]) {
+        if ((await page.getByText(claim, { exact: false }).count()) > 0) {
+          throw new Error(`a failed submit rendered "${claim}"`);
+        }
+      }
+      const kept = await page
+        .locator('textarea[placeholder="What could be better?"]')
+        .inputValue();
+      if (kept !== comment) {
+        throw new Error(`the comment was cleared on failure: "${kept}"`);
+      }
+    },
+  );
+}
+
+/**
+ * The retry assertions both submit-failure scenarios share. The submit
+ * is part of the contract: the failure has to have reset the busy state,
+ * or the button stays disabled and the second submit never runs. The
+ * name says so because the call site performs a write.
+ */
+async function submitRetryAndSeeSuccess(I) {
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+  await seeTextLoose(I, "Feedback recorded — thank you.");
+  await I.usePlaywrightTo("the retry reports success and clears the form", async ({ page }) => {
+    if ((await page.getByTestId("feedback-not-submitted").count()) > 0) {
+      throw new Error("the not-submitted line survived a successful retry");
+    }
+    if ((await page.getByText("✓ Submitted", { exact: false }).count()) === 0) {
+      throw new Error("the retry did not render the success line");
+    }
+    const cleared = await page
+      .locator('textarea[placeholder="What could be better?"]')
+      .inputValue();
+    if (cleared !== "") {
+      throw new Error(`the form did not clear after the retry: "${cleared}"`);
+    }
+  });
+}
+
+Feature("Tenant feedback truth");
+
+Scenario("a failed feedback submit reports the error and never the confirmation", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=feedback" });
+  I.waitForElement('[data-testid="feedback-form"]', 20);
+  await rateFeedback(I, 4);
+
+  // The receiver refuses the write until `failing` flips. Before
+  // BOOP-475 the tab swallowed this error, FeedbackForm's await
+  // resolved, and the form painted "✓ Submitted" beside it.
+  let failing = true;
+  // `failing` is the retry toggle: while true the POST answers 500,
+  // once false it passes through to the fixture's 201 handler.
+  I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
+    if (route.request().method() !== "POST" || !failing) return route.continue();
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "mock receiver: injected feedback failure" }),
+    });
+  });
+
+  const comment = "the window ends one short";
+  I.fillField('textarea[placeholder="What could be better?"]', comment);
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+
+  // The tab's alert carries the receiver's answer.
+  await seeTextLoose(I, "The receiver rejected the feedback (500).");
+  await seeFailedSubmit(I, comment);
+
+  // The retry is part of the contract the form's doc comment promises:
+  // the next attempt clears the outcome line, and a write that lands
+  // does claim the save and clear the form. Setting `failing` to false
+  // lets the POST through to the fixture's 201 handler, so the submit
+  // below is the retry.
+  failing = false;
+  await submitRetryAndSeeSuccess(I);
+
+  // The 500 is the point of this scenario, and the browser logs every
+  // failed response to the console; tolerate that one line so a real
+  // page error (an unhandled rejection was the old bug's shape) still
+  // fails the run.
+  I.seeNoConsoleErrors("status of 500");
+});
+
+Scenario("a network failure reports the connection copy and never a save", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=feedback" });
+  I.waitForElement('[data-testid="feedback-form"]', 20);
+  await rateFeedback(I, 4);
+
+  // Abort before the proxy: the fetch rejects with a TypeError instead
+  // of a receiver status, so the tab takes its non-BoopApiError branch.
+  // The 500 scenario above cannot reach that branch — this one pins the
+  // connection copy and the same rethrow path. `failing` is the retry
+  // toggle: while true the POST aborts, once false it passes through to
+  // the fixture's 201 handler.
+  let failing = true;
+  I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
+    if (route.request().method() !== "POST" || !failing) return route.continue();
+    return route.abort("connectionfailed");
+  });
+
+  // The record mirrors the noise filter the console helper applies
+  // (favicon URLs, aborted prefetches): a prefetch abort inside this
+  // window is the dev server's normal churn, not a failure the scenario
+  // introduced. Anything else that fails lands in the record.
+  const failedRequests = [];
+  await I.usePlaywrightTo("watch for failed requests", async ({ page }) => {
+    page.on("requestfailed", (request) => {
+      const url = request.url();
+      const text = request.failure()?.errorText ?? "";
+      if (text.includes("ERR_ABORTED") || /favicon/i.test(url)) return;
+      failedRequests.push({ url, text });
+    });
+  });
+
+  const comment = "the branch must not name the implementation";
+  I.fillField('textarea[placeholder="What could be better?"]', comment);
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+
+  await seeTextLoose(
+    I,
+    "We could not send the feedback. Check your connection and try again.",
+  );
+  await seeFailedSubmit(I, comment);
+
+  // The positive copy is not enough: a tab that rendered both the copy
+  // and the raw rejection would pass the assertion above. What the
+  // document hands the reader is text nodes and attribute values, hidden
+  // ones included — innerText would miss both — from the title in <head>
+  // down. Script and style bodies are the app's own code, not rendered
+  // content, and a bundle ships strings like "TypeError" inside them, so
+  // those subtrees are skipped.
+  await I.usePlaywrightTo("no raw fetch text reaches the page", async ({ page }) => {
+    const result = await page.evaluate(() => {
+      const isScriptOrStyle = (el) =>
+        el instanceof HTMLScriptElement || el instanceof HTMLStyleElement;
+      const scan = (banned) => {
+        const hits = new Set();
+        for (const el of [
+          document.documentElement,
+          ...document.documentElement.querySelectorAll("*"),
+        ]) {
+          if (isScriptOrStyle(el)) continue;
+          for (const name of el.getAttributeNames()) {
+            for (const text of banned) {
+              if (el.getAttribute(name)?.includes(text)) hits.add(text);
+            }
+          }
+        }
+        const walker = document.createTreeWalker(
+          document.documentElement,
+          NodeFilter.SHOW_TEXT,
+        );
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const parent = node.parentElement;
+          if (!parent || isScriptOrStyle(parent)) continue;
+          for (const text of banned) {
+            if (node.textContent?.includes(text)) hits.add(text);
+          }
+        }
+        return [...hits].sort();
+      };
+
+      // Negative control: the scan has to fire on a planted text leak
+      // and a planted attribute leak, and stay quiet on a string that
+      // exists only inside a script body. Without this, a walker that
+      // stopped matching would keep the scenario green. The probe is
+      // removed before anything else reads the page, and the probe
+      // script carries type="text/plain" so the browser never runs it.
+      const probe = document.createElement("p");
+      probe.textContent = "TypeError";
+      probe.setAttribute("title", "Failed to fetch");
+      const probeScript = document.createElement("script");
+      probeScript.type = "text/plain";
+      probeScript.textContent = "Unexpected token";
+      document.body.append(probe, probeScript);
+      const control = scan(["TypeError", "Failed to fetch", "Unexpected token"]);
+      probe.remove();
+      probeScript.remove();
+
+      // The two planted strings must be found; the script-only one must
+      // not be. No length check: a real page leak would also appear
+      // here, and the real scan below reports it with its own message.
+      const controlOk =
+        control.includes("TypeError") &&
+        control.includes("Failed to fetch") &&
+        !control.includes("Unexpected token");
+      if (!controlOk) {
+        return { controlFailed: true, control };
+      }
+      return {
+        controlFailed: false,
+        leaks: scan(["TypeError", "Failed to fetch"]),
+      };
+    });
+    if (result.controlFailed) {
+      throw new Error(
+        `the leak scan failed its own control (found ${JSON.stringify(result.control)})`,
+      );
+    }
+    if (result.leaks.length > 0) {
+      throw new Error(`the page shows raw error text: ${result.leaks.join(", ")}`);
+    }
+  });
+
+  // The retry after a dropped connection is the path a user takes: the
+  // failure has to have reset the busy state for the second submit to
+  // run at all. Setting `failing` to false makes the submit below the
+  // retry.
+  failing = false;
+  await submitRetryAndSeeSuccess(I);
+
+  // Two different guards cover a retry-phase failure, and they catch
+  // different cases. If the route regressed into aborts, the retry POST
+  // never lands and submitRetryAndSeeSuccess fails first at its success
+  // wait — this step does not run for that case. What this step catches
+  // is a request that fails without taking the form down: an unrelated
+  // asset or API call failing in either phase lands in the record and
+  // trips the count or the URL.
+  await I.usePlaywrightTo("the aborted POST is the only failed request", async () => {
+    const [failedRequest] = failedRequests;
+    if (!failedRequest) {
+      throw new Error("the scenario recorded no failed request");
+    }
+    if (failedRequests.length !== 1) {
+      throw new Error(
+        `expected only the feedback POST to fail, got ${JSON.stringify(failedRequests)}`,
+      );
+    }
+    if (!failedRequest.url.includes("/runs/run-99/feedback")) {
+      throw new Error(`the failed request was ${failedRequest.url}`);
+    }
+    if (failedRequest.text !== "net::ERR_CONNECTION_FAILED") {
+      throw new Error(`the failure text was ${failedRequest.text}`);
+    }
+  });
+
+  // The aborted request is the one console line this scenario expects:
+  // Chromium logs it as net::ERR_CONNECTION_FAILED. The argument is a
+  // tolerance, not an assertion: it lets any console error whose text
+  // contains that code through, whatever request logged it — the
+  // requestfailed record above is what ties the failure to the feedback
+  // POST. The tolerance exists so the abort's own line does not fail
+  // the no-errors check; a wrong string here fails loudly, never
+  // vacuously.
+  I.seeNoConsoleErrors("net::ERR_CONNECTION_FAILED");
+});
+
+Feature("Tenant settings loading states");
+
+Scenario("members show a loading skeleton until the list arrives", async ({ I }) => {
+  // Park the list fetch: the fixture answers instantly, so without a
+  // hold the loading state can be over before the first assertion.
+  let release;
+  const parked = new Promise((resolve) => {
+    release = resolve;
+  });
+  I.mockRoute("**/api/tenants/acme/members", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    await parked;
+    return route.continue();
+  });
+
+  try {
+    await openTenant(I, { path: "/settings/members" });
+
+    // The skeleton is the only thing on the table surface, and the
+    // header must not assert a count the data has not produced.
+    I.seeElement('[aria-busy="true"][aria-label="Loading members"]');
+    await seeTextLoose(I, "Loading…");
+    if ((await I.grabTextFrom("body")).includes("No members yet.")) {
+      throw new Error("the empty state rendered before the list loaded");
+    }
+  } finally {
+    release();
+  }
+
+  // Only a successful load may produce the rows and the count.
+  await seeTextLoose(I, "2 on this workspace");
+  I.see("@michaelruelas");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant not-found surface");
+
+Scenario("an unknown run renders the branded 404", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-unknown" });
+  await seeTextLoose(I, "This page is not here");
+  I.seeElement({ role: "link", name: "Go to sign in" });
+  I.seeNoConsoleErrors();
+});

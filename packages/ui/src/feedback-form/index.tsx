@@ -16,6 +16,13 @@ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
  * select, comment textarea, finding multi-select. Submit
  * posts; the new row appears in the list above without a
  * page reload.
+ *
+ * BOOP-475: `onSubmit` is the only thing that knows whether the
+ * write landed, so a rejection is a failure here too. The form
+ * keeps what the reader typed, says it was not submitted, and
+ * never renders the success line — a caller that swallows its
+ * own error (the old FeedbackTab did) cannot make this form
+ * claim a save that did not happen.
  */
 
 const CATEGORIES = [
@@ -53,6 +60,12 @@ export type FeedbackPayload = {
 
 export type FeedbackFormProps = {
   findings?: FeedbackFinding[];
+  /**
+   * The write. A rejection means the feedback was not saved: the form
+   * keeps the pending input and reports the failure instead of the
+   * success line. Do not swallow the error — rethrow it after recording
+   * your own message.
+   */
   onSubmit(payload: FeedbackPayload): Promise<void> | void;
   disabled?: boolean;
 };
@@ -81,6 +94,7 @@ export function FeedbackForm({
   const [picked, setPicked] = useState<Set<number | string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const togglePick = (pk: number | string) => {
     setPicked((prev) => {
@@ -93,6 +107,8 @@ export function FeedbackForm({
 
   const submit = async () => {
     setBusy(true);
+    setSubmitted(false);
+    setFailed(false);
     try {
       await onSubmit({
         rating,
@@ -105,6 +121,11 @@ export function FeedbackForm({
       setCategory("wrong");
       setComment("");
       setPicked(new Set());
+    } catch {
+      // The caller owns the reason (it has the receiver's message);
+      // this form owns the outcome. Fields stay as typed so a retry
+      // does not ask the reader to re-enter anything.
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -293,6 +314,19 @@ export function FeedbackForm({
             }}
           >
             ✓ Submitted
+          </span>
+        ) : null}
+        {failed ? (
+          // No role="alert": the caller already announces the reason in
+          // its own live region, and this line states the outcome only.
+          <span
+            style={{
+              color: "var(--boop-blocking)",
+              fontSize: "var(--boop-font-size-xs)",
+            }}
+            data-testid="feedback-not-submitted"
+          >
+            Not submitted. Nothing was saved.
           </span>
         ) : null}
         <button

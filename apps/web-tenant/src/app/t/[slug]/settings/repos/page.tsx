@@ -171,7 +171,9 @@ export default function ReposSettingsPage(props: {
         header={
           <SurfaceHeaderTitle
             title="Repos"
-            subtitle={`${repos.length} onboarded`}
+            subtitle={
+              loadState === "loading" ? "Loading…" : `${repos.length} onboarded`
+            }
           />
         }
       >
