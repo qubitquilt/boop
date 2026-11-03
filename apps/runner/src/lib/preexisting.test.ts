@@ -291,11 +291,14 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   // of "stamped". Both helpers derive from stampedPreExistingFindings
   // (preexisting.ts), so the id-less case is decided in one place.
   const stampedIded = finding({ id: "S-1", preExisting: true });
-  // A hypothetical future writer that stamps without an id: invisible
-  // to BOTH consumers — the finding keeps its table row and posts its
-  // inline — rather than rendering in the section while its inline
-  // posts (the two-stages-disagree drift the consolidation closes).
-  const stampedIdless = { ...finding({ id: "S-2" }), id: undefined };
+  // A hypothetical future writer that stamps without an id: STAMPED,
+  // id-less (PR #835 review round 3, B1 — the stamp is what the id
+  // guard filters on; without it here the test passes even with the
+  // guard removed). Invisible to BOTH consumers — the finding keeps
+  // its table row and posts its inline — rather than rendering in the
+  // section while its inline posts (the two-stages-disagree drift the
+  // consolidation closes).
+  const stampedIdless = { ...finding({ id: "S-2", preExisting: true }), id: undefined };
   const findings = [stampedIded, stampedIdless];
   const ids = preExistingStampedIds(findings);
   assert.deepEqual([...ids], ["S-1"]);
