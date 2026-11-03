@@ -370,3 +370,126 @@ Scenario("the sample-PR action stays disabled until an endpoint exists", async (
     }
   });
 });
+
+/**
+ * BOOP-475: pick a rating and wait for Submit to enable.
+ *
+ * The dots and the button mount with hydration, so the first click can
+ * be a no-op; re-clicking until the button reacts is what the rating
+ * scenario in tenant_pages_test.js does for the same reason.
+ */
+async function rateFeedback(I, rating) {
+  await I.usePlaywrightTo(`rate the review ${rating}/5`, async ({ page }) => {
+    const submit = page.getByRole("button", { name: "Submit feedback", exact: true });
+    const deadline = Date.now() + 15000;
+    let lastErr = null;
+    for (;;) {
+      try {
+        await page
+          .getByRole("radio", { name: `Rate ${rating}`, exact: true })
+          .click({ timeout: 3000 });
+      } catch (err) {
+        lastErr = err;
+      }
+      if (!(await submit.isDisabled())) return;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `submit stayed disabled after rating ${rating}${lastErr ? `: ${lastErr.message}` : ""}`,
+        );
+      }
+      await page.waitForTimeout(150);
+    }
+  });
+}
+
+Feature("Tenant feedback truth");
+
+Scenario("a failed feedback submit reports the error and never the confirmation", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=feedback" });
+  I.waitForElement('[data-testid="feedback-form"]', 20);
+  await rateFeedback(I, 4);
+
+  // The receiver refuses the write. Before BOOP-475 the tab swallowed
+  // this error, FeedbackForm's await resolved, and the form painted
+  // "✓ Submitted" beside it.
+  I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "mock receiver: injected feedback failure" }),
+    });
+  });
+
+  const comment = "the window ends one short";
+  I.fillField('textarea[placeholder="What could be better?"]', comment);
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+
+  // The tab's alert carries the receiver's answer.
+  await seeTextLoose(I, "The receiver rejected the feedback (500).");
+  // The form states the outcome without claiming a save.
+  I.seeElement('[data-testid="feedback-not-submitted"]');
+
+  await I.usePlaywrightTo("no success line and no lost input", async ({ page }) => {
+    for (const claim of ["✓ Submitted", "Feedback recorded — thank you."]) {
+      if ((await page.getByText(claim, { exact: false }).count()) > 0) {
+        throw new Error(`a failed submit rendered "${claim}"`);
+      }
+    }
+    const kept = await page
+      .locator('textarea[placeholder="What could be better?"]')
+      .inputValue();
+    if (kept !== comment) {
+      throw new Error(`the comment was cleared on failure: "${kept}"`);
+    }
+  });
+  // The 500 is the point of this scenario, and the browser logs every
+  // failed response to the console; tolerate that one line so a real
+  // page error (an unhandled rejection was the old bug's shape) still
+  // fails the run.
+  I.seeNoConsoleErrors("status of 500");
+});
+
+Feature("Tenant settings loading states");
+
+Scenario("members show a loading skeleton until the list arrives", async ({ I }) => {
+  // Park the list fetch: the fixture answers instantly, so without a
+  // hold the loading state can be over before the first assertion.
+  let release;
+  const parked = new Promise((resolve) => {
+    release = resolve;
+  });
+  I.mockRoute("**/api/tenants/acme/members", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    await parked;
+    return route.continue();
+  });
+
+  try {
+    await openTenant(I, { path: "/settings/members" });
+
+    // The skeleton is the only thing on the table surface, and the
+    // header must not assert a count the data has not produced.
+    I.seeElement('[aria-busy="true"][aria-label="Loading members"]');
+    await seeTextLoose(I, "Loading…");
+    if ((await I.grabTextFrom("body")).includes("No members yet.")) {
+      throw new Error("the empty state rendered before the list loaded");
+    }
+  } finally {
+    release();
+  }
+
+  // Only a successful load may produce the rows and the count.
+  await seeTextLoose(I, "2 on this workspace");
+  I.see("@michaelruelas");
+  I.seeNoConsoleErrors();
+});
+
+Feature("Tenant not-found surface");
+
+Scenario("an unknown run renders the branded 404", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-unknown" });
+  await seeTextLoose(I, "This page is not here");
+  I.seeElement({ role: "link", name: "Go to sign in" });
+  I.seeNoConsoleErrors();
+});

@@ -140,7 +140,13 @@ export default function SecretsSettingsPage(props: {
           </AlertDescription>
         </Alert>
       ) : null}
-      {loadState === "loading" ? <Skeleton className="h-52 w-full" /> : null}
+      {loadState === "loading" ? (
+        <Skeleton
+          className="h-52 w-full"
+          aria-busy="true"
+          aria-label="Loading secret details"
+        />
+      ) : null}
 
       {loadState === "ready" ? (
         <Surface
@@ -220,23 +226,42 @@ export default function SecretsSettingsPage(props: {
         }
       >
         <div className="flex flex-col">
-          {audit.map((ev, i) => (
+          {loadState === "loading" ? (
             <div
-              key={`${ev.ID}-${i}`}
-              className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-2 text-sm last:border-0"
+              className="flex flex-col gap-2"
+              aria-busy="true"
+              aria-label="Loading secret write trail"
             >
-              <code className="font-mono text-xs text-foreground">
-                {ev.Details || "Secret updated"}
-              </code>
-              <span className="text-muted-foreground">
-                {ev.Actor} · {fmtDateTime(ev.OccurredAt)}
-              </span>
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-8 w-full" />
             </div>
-          ))}
-          {audit.length === 0 ? (
+          ) : null}
+          {loadState === "failed" ? (
             <p className="m-0 text-sm text-muted-foreground">
-              No secret changes have been recorded yet.
+              The write trail could not be loaded.
             </p>
+          ) : null}
+          {loadState === "ready" ? (
+            <>
+              {audit.map((ev, i) => (
+                <div
+                  key={`${ev.ID}-${i}`}
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-2 text-sm last:border-0"
+                >
+                  <code className="font-mono text-xs text-foreground">
+                    {ev.Details || "Secret updated"}
+                  </code>
+                  <span className="text-muted-foreground">
+                    {ev.Actor} · {fmtDateTime(ev.OccurredAt)}
+                  </span>
+                </div>
+              ))}
+              {audit.length === 0 ? (
+                <p className="m-0 text-sm text-muted-foreground">
+                  No secret changes have been recorded yet.
+                </p>
+              ) : null}
+            </>
           ) : null}
         </div>
       </Surface>

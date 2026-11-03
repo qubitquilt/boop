@@ -120,6 +120,11 @@ export default function SkillsSettingsPage(props: {
     text: string;
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // BOOP-475: one config write at a time. Both save paths PATCH a whole
+  // field, so two clicks racing each other do not just duplicate a
+  // request — the later response decides what the status line says,
+  // even when the earlier one is the failure.
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -202,7 +207,9 @@ export default function SkillsSettingsPage(props: {
       refuseUnloaded("Your saved skill set");
       return false;
     }
+    if (saving) return false;
     setStatus(null);
+    setSaving(true);
     try {
       await tenantApi().patchTenantConfigField(slug, "default_skill_set", next);
       setStatus({ kind: "ok", text: "Saved." });
@@ -216,6 +223,8 @@ export default function SkillsSettingsPage(props: {
             : "We could not save the selected skills. Try again.",
       });
       return false;
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -257,6 +266,7 @@ export default function SkillsSettingsPage(props: {
       refuseUnloaded("Your saved lenses");
       return false;
     }
+    if (saving) return false;
     const parsed = customLensListSchema.safeParse(doc);
     if (!parsed.success) {
       setStatus({
@@ -266,6 +276,7 @@ export default function SkillsSettingsPage(props: {
       return false;
     }
     setStatus(null);
+    setSaving(true);
     try {
       await tenantApi().patchTenantConfigField(
         slug,
@@ -284,6 +295,8 @@ export default function SkillsSettingsPage(props: {
             : "We could not save the custom lens. Try again.",
       });
       return false;
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -365,7 +378,13 @@ export default function SkillsSettingsPage(props: {
 
   return (
     <PageContainer gap="gap-6" maxWidth={760}>
-      {loadState === "loading" ? <Skeleton className="h-72 w-full" /> : null}
+      {loadState === "loading" ? (
+        <Skeleton
+          className="h-72 w-full"
+          aria-busy="true"
+          aria-label="Loading review skills"
+        />
+      ) : null}
       {loadState === "failed" ? (
         <Alert variant="destructive">
           <AlertTitle>Saved review skills could not be loaded</AlertTitle>
@@ -410,7 +429,7 @@ export default function SkillsSettingsPage(props: {
                     <input
                       type="checkbox"
                       checked={isEnabled(s.name)}
-                      disabled={!canEdit}
+                      disabled={!canEdit || saving}
                       onChange={() => void toggle(s.name)}
                     />
                     <span>
@@ -500,7 +519,7 @@ export default function SkillsSettingsPage(props: {
                             <Button
                               variant="primary"
                               size="sm"
-                              disabled={!canEdit}
+                              disabled={!canEdit || saving}
                               onClick={() => void saveEdit(c)}
                             >
                               Save
@@ -509,7 +528,7 @@ export default function SkillsSettingsPage(props: {
                           <Button
                             variant="danger"
                             size="sm"
-                            disabled={!canEdit}
+                            disabled={!canEdit || saving}
                             onClick={() => void removeCustom(c.name)}
                           >
                             Remove
@@ -529,7 +548,7 @@ export default function SkillsSettingsPage(props: {
                           aria-label={`model for ${c.name}`}
                           placeholder="model (blank = inherit)"
                           value={draft.model}
-                          disabled={!canEdit}
+                          disabled={!canEdit || saving}
                           onChange={(e) =>
                             setDraft(c.name, { model: e.target.value })
                           }
@@ -540,7 +559,7 @@ export default function SkillsSettingsPage(props: {
                           inputMode="decimal"
                           placeholder="temp 0–2"
                           value={draft.temperature}
-                          disabled={!canEdit}
+                          disabled={!canEdit || saving}
                           onChange={(e) =>
                             setDraft(c.name, { temperature: e.target.value })
                           }
@@ -562,7 +581,7 @@ export default function SkillsSettingsPage(props: {
                     aria-label="New lens name"
                     placeholder="lens name"
                     value={newName}
-                    disabled={!canEdit}
+                    disabled={!canEdit || saving}
                     onChange={(e) => setNewName(e.target.value)}
                   />
                   <input
@@ -570,7 +589,7 @@ export default function SkillsSettingsPage(props: {
                     aria-label="New lens prompt"
                     placeholder="prompt (required)"
                     value={newPrompt}
-                    disabled={!canEdit}
+                    disabled={!canEdit || saving}
                     onChange={(e) => setNewPrompt(e.target.value)}
                   />
                 </div>
@@ -587,7 +606,7 @@ export default function SkillsSettingsPage(props: {
                     aria-label="model for the new lens"
                     placeholder="model (blank = inherit)"
                     value={newDraft.model}
-                    disabled={!canEdit}
+                    disabled={!canEdit || saving}
                     onChange={(e) =>
                       setNewDraft((d) => ({ ...d, model: e.target.value }))
                     }
@@ -598,7 +617,7 @@ export default function SkillsSettingsPage(props: {
                     inputMode="decimal"
                     placeholder="temp 0–2"
                     value={newDraft.temperature}
-                    disabled={!canEdit}
+                    disabled={!canEdit || saving}
                     onChange={(e) =>
                       setNewDraft((d) => ({
                         ...d,
@@ -609,10 +628,10 @@ export default function SkillsSettingsPage(props: {
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={!canEdit}
+                    disabled={!canEdit || saving}
                     onClick={() => void addCustom()}
                   >
-                    Add
+                    {saving ? "Saving…" : "Add"}
                   </Button>
                 </div>
                 <p className="m-0 text-sm text-muted-foreground">

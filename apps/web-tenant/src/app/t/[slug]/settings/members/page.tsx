@@ -164,7 +164,11 @@ export default function MembersSettingsPage(props: {
         header={
           <SurfaceHeaderTitle
             title="Members"
-            subtitle={`${members.length} on this workspace`}
+            subtitle={
+              loadState === "loading"
+                ? "Loading…"
+                : `${members.length} on this workspace`
+            }
           />
         }
       >

@@ -58,6 +58,10 @@ export function FeedbackTab({
       } else {
         setError(String(err));
       }
+      // BOOP-475: rethrow so the form learns the write failed. It used
+      // to resolve here, so FeedbackForm painted "✓ Submitted" next to
+      // this error.
+      throw err;
     }
   }
 
