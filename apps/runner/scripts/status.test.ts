@@ -53,42 +53,25 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
   }
   // The preflight expert pool is pinned by name, not by count: the
   // pin fails on a dropped lens, an added lens, and a swapped lens
-  // (same count, different names). One deliberate edit per catalog
-  // change — that edit is this contract moving. (The generated index
-  // is byte-checked against the .md sources in CI; this pin is the
-  // preflight side of that same contract.)
+  // (same count, different names). The name list is read from a
+  // hand-maintained fixture shared with the receiver's tenant-API
+  // catalog test — one edit point per catalog change, not two
+  // hand-copied lists. The fixture is the pin, not a mirror of the
+  // generator's output: a lens dropped or swapped in the catalog
+  // fails here even when the count is unchanged. (The generator's
+  // own drift suite, apps/runner/scripts/gen-skill-index.test.ts,
+  // byte-checks the generated index against the .md sources; this
+  // pin is the preflight side of that same contract.)
   const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
-  const wantExperts = [
-    "api-surface",
-    "assertion-intent",
-    "clarity-patterns",
-    "complexity-hotspots",
-    "composition-tests",
-    "conditional-dispatch",
-    "conditional-test-absence",
-    "coupled-constants",
-    "coupled-invariants",
-    "cross-module-coupling",
-    "dependency-testability",
-    "doc-accuracy",
-    "error-categorization",
-    "error-info-hygiene",
-    "factory-closure-capture",
-    "infra-boundaries",
-    "magic-values",
-    "mixed-responsibilities",
-    "module-cohesion",
-    "naming-clarity",
-    "naming-consistency",
-    "recovery-resilience",
-    "regex-literals",
-    "scenario-walk",
-    "silent-fallbacks",
-    "substitutability",
-    "test-gap-taxonomy",
-    "threading-cancellation",
-    "unhandled-failures",
-  ].map((n) => `expert:${n}`).sort();
+  const pinUrl = new URL(
+    "../../k8s/base/runner-config/skills/boop/review/_catalog-pin.json",
+    import.meta.url,
+  );
+  const pin = JSON.parse(await fs.readFile(pinUrl, "utf8")) as {
+    purpose: string;
+    skills: string[];
+  };
+  const wantExperts = pin.skills.map((n) => `expert:${n}`).sort();
   assert.deepEqual([...expertSites].sort(), wantExperts);
   await fs.rm(configSrc, { recursive: true, force: true });
 });

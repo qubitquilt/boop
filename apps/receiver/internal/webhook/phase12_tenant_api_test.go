@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -317,6 +318,35 @@ func TestTenantRunDetail_TelemetryStoreFailure(t *testing.T) {
 	_ = sessions
 }
 
+// readCatalogPin reads the shared, hand-maintained fixture that pins
+// the review catalog's member names. Both this test and the runner's
+// preflight test (apps/runner/scripts/status.test.ts) read the same
+// file, so a catalog change edits one place — not two hand-copied
+// lists. The file's own "purpose" field documents who reads it and
+// that it is not generator output.
+//
+// The path is relative to the package directory, which is the working
+// directory `go test` guarantees for tests in this package.
+func readCatalogPin(t *testing.T) []string {
+	t.Helper()
+	const pinPath = "../../../k8s/base/runner-config/skills/boop/review/_catalog-pin.json"
+	data, err := os.ReadFile(pinPath)
+	if err != nil {
+		t.Fatalf("read catalog pin %s: %v", pinPath, err)
+	}
+	var pin struct {
+		Purpose string   `json:"purpose"`
+		Skills  []string `json:"skills"`
+	}
+	if err := json.Unmarshal(data, &pin); err != nil {
+		t.Fatalf("parse catalog pin %s: %v", pinPath, err)
+	}
+	if len(pin.Skills) == 0 {
+		t.Fatalf("catalog pin %s holds no skills", pinPath)
+	}
+	return pin.Skills
+}
+
 // TestTenantSkillsCatalog is BOOP-39 D4: the catalog the
 // runner mounts is what the API returns.
 func TestTenantSkillsCatalog(t *testing.T) {
@@ -333,40 +363,18 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	}
 	// The tenant-facing catalog is pinned by name, not by count: the
 	// pin fails on a dropped lens, an added lens, and a swapped lens
-	// (same count, different names). One deliberate edit per catalog
-	// change — that edit is this contract moving. (The generated
-	// ConfigMap items are byte-checked against the .md sources in CI;
-	// this pin is the tenant-API side of that same contract.)
-	wantSkills := map[string]bool{
-		"api-surface":              true,
-		"assertion-intent":         true,
-		"clarity-patterns":         true,
-		"complexity-hotspots":      true,
-		"composition-tests":        true,
-		"conditional-dispatch":     true,
-		"conditional-test-absence": true,
-		"coupled-constants":        true,
-		"coupled-invariants":       true,
-		"cross-module-coupling":    true,
-		"dependency-testability":   true,
-		"doc-accuracy":             true,
-		"error-categorization":     true,
-		"error-info-hygiene":       true,
-		"factory-closure-capture":  true,
-		"infra-boundaries":         true,
-		"magic-values":             true,
-		"mixed-responsibilities":   true,
-		"module-cohesion":          true,
-		"naming-clarity":           true,
-		"naming-consistency":       true,
-		"recovery-resilience":      true,
-		"regex-literals":           true,
-		"scenario-walk":            true,
-		"silent-fallbacks":         true,
-		"substitutability":         true,
-		"test-gap-taxonomy":        true,
-		"threading-cancellation":   true,
-		"unhandled-failures":       true,
+	// (same count, different names). The name list is read from a
+	// hand-maintained fixture shared with the runner's preflight test
+	// — one edit point per catalog change, not two hand-copied lists.
+	// The fixture is the pin, not a mirror of the generator's output:
+	// a lens dropped or swapped in the catalog fails here even when
+	// the count is unchanged. (The generator's own drift suite,
+	// apps/runner/scripts/gen-skill-index.test.ts, byte-checks
+	// skillvolumes_gen.go against the .md sources; this pin is the
+	// tenant-API side of that same contract.)
+	wantSkills := make(map[string]bool)
+	for _, id := range readCatalogPin(t) {
+		wantSkills[id] = true
 	}
 	ids := map[string]bool{}
 	for _, s := range got.Skills {
