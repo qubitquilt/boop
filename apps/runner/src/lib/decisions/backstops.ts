@@ -102,7 +102,7 @@ export async function decideNarratorConfidence(
     const call = await decider(deps, ctx);
     const response = await call(
       { state: { draft: review.summary }, questions },
-      { env, log: deps.log },
+      { env, log: deps.log, decisionName: "narrator_confidence" },
     );
     const choice = choiceOf(response, "confidence");
     const answer = response.answers.confidence;
@@ -160,7 +160,7 @@ export async function decideSeverities(
     const call = await decider(deps, ctx);
     response = await call(
       { state: { findings: targets.map(serializable) }, questions },
-      { env, log: deps.log },
+      { env, log: deps.log, decisionName: "expert_severity" },
     );
   } catch (err) {
     deps.log?.("decisions", "severity backstop failed; keeping normalizeSeverity result", {
@@ -256,7 +256,7 @@ export async function screenUnparsedFindings(
     const call = await decider(deps, ctx);
     response = await call(
       { state: { findings: targets.map(serializable) }, questions },
-      { env, log: deps.log },
+      { env, log: deps.log, decisionName: "unparsed_finding" },
     );
   } catch (err) {
     deps.log?.("decisions", "unparsed-finding screen failed; keeping findings", {
@@ -373,7 +373,7 @@ export async function reviewBorderlineDrops(
     const call = await decider(deps, ctx);
     response = await call(
       { state: { findings: drops.map((d) => serializable(d.finding)) }, questions },
-      { env, log: deps.log },
+      { env, log: deps.log, decisionName: "kill_borderline" },
     );
   } catch (err) {
     deps.log?.("decisions", "borderline review failed; keeping the mechanical drops", {

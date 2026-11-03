@@ -74,7 +74,7 @@ async function ask(
       model: ctx.decisionModel ?? null,
       sessionId: ctx.jobName ?? null,
     }, deps.fetch);
-    const response = await call(req, { env, log: deps.log });
+    const response = await call(req, { env, log: deps.log, decisionName: name });
     deps.decideLensTelemetry?.push(decisionLensRow(name, response));
     return response;
   } catch (err) {

@@ -371,6 +371,12 @@ test("the retry budget is a ceiling — the call ends with it, not one timeout l
 
 // --- breaker -------------------------------------------------------------
 
+// These two pin the fallback breaker: a `callDecisions` call that
+// names no decision shares one key, which is the single global
+// breaker the per-decision keys replaced (BOOP-483). The pipeline
+// call sites all name their decision, so the named tests below are
+// the production path.
+
 test("three consecutive 500s open the breaker; the fourth call issues no request", async () => {
   const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
   const call = () => callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0 }));
@@ -401,6 +407,203 @@ test("a success resets the breaker", async () => {
   // Failure count is 2 after the reset, so the next call still goes out.
   await call();
   assert.equal(calls.length, 5);
+});
+
+test("three consecutive failures on one decision open only that decision's breaker", async () => {
+  const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const prType = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { retryBudgetMs: 0, decisionName: "pr_type" }),
+    );
+
+  await assert.rejects(prType(), DecisionCallError);
+  await assert.rejects(prType(), DecisionCallError);
+  await assert.rejects(prType(), DecisionCallError);
+  assert.equal(calls.length, 3);
+
+  // Fourth pr_type call: its breaker is open, so nothing is sent.
+  await assert.rejects(prType(), /breaker open \(pr_type\)/);
+  assert.equal(calls.length, 3, "an open breaker must issue no request");
+
+  // Another decision keeps issuing requests: the breaker is
+  // pr_type's, not the run's.
+  const healthy = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const res = await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(healthy.fetch, { retryBudgetMs: 0, decisionName: "verdict" }),
+  );
+  assert.equal(healthy.calls.length, 1, "a decision with its own breaker closed must still be served");
+  assert.equal(res.answers.team?.type, "choice");
+});
+
+test("a named decision's success resets only its own counter", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { retryBudgetMs: 0, decisionName: "pr_type" }),
+    );
+  await assert.rejects(call());
+  await assert.rejects(call());
+  await call();
+  await assert.rejects(call());
+  await assert.rejects(call());
+  // pr_type's counter reset on its own success: 2 after the reset,
+  // so the next call still goes out.
+  await call();
+  assert.equal(calls.length, 6);
+});
+
+// --- the run-wide breaker (auth-class failures only) ----------------------
+
+test("401/402/403 failures on different decisions open the run-wide breaker", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 401, body: { error: { code: 401, message: "Missing Authentication header" } } },
+  ]);
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  await assert.rejects(call("adversary"), DecisionCallError);
+  assert.equal(calls.length, 3);
+
+  // A decision that never failed short-circuits too: the account is
+  // dead, not one question. The message names the run-wide breaker,
+  // not the calling decision.
+  await assert.rejects(call("evidence"), /breaker open \(run-wide\)/);
+  assert.equal(calls.length, 3, "the run-wide breaker must issue no request");
+});
+
+test("a 5xx never opens the run-wide breaker — only the failing decision's own", async () => {
+  const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  await assert.rejects(call("adversary"), DecisionCallError);
+  assert.equal(calls.length, 3);
+
+  // Every decision is at one failure; none has tripped, and the
+  // run-wide breaker has not moved. The fake keeps answering 500,
+  // so the rejection names the HTTP status, not the breaker.
+  await assert.rejects(call("evidence"), /HTTP 500/);
+  assert.equal(calls.length, 4, "a 5xx burst must not take the whole run's decisions down");
+});
+
+test("a success resets the run-wide auth counter, whichever decision served it", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  await call("adversary");
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  // Two consecutive auth failures since the reset are not three:
+  // the next call still goes out.
+  await call("evidence");
+  assert.equal(calls.length, 6);
+});
+
+// --- model routing (BOOP-483) --------------------------------------------
+
+test("a policy model applies when neither the call nor the config names one", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const policy = DECISION_POLICY.pr_type;
+  policy.model = "cheap/decision-model";
+  try {
+    const call = await resolveDecider({}, {}, fetch);
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type" },
+    );
+    assert.equal(
+      JSON.parse(calls[0]!.opts.body as string).model,
+      "cheap/decision-model",
+    );
+  } finally {
+    delete policy.model;
+  }
+});
+
+test("the routed pin (ctx.decisionModel) beats the policy model", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const policy = DECISION_POLICY.pr_type;
+  policy.model = "cheap/decision-model";
+  try {
+    const call = await resolveDecider({}, { model: "routed/model" }, fetch);
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type" },
+    );
+    assert.equal(
+      JSON.parse(calls[0]!.opts.body as string).model,
+      "routed/model",
+    );
+  } finally {
+    delete policy.model;
+  }
+});
+
+test("a per-call model beats the routed pin and the policy model", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const policy = DECISION_POLICY.pr_type;
+  policy.model = "cheap/decision-model";
+  try {
+    const call = await resolveDecider({}, { model: "routed/model" }, fetch);
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      {
+        env: { OPENROUTER_API_KEY: "sk-test" },
+        decisionName: "pr_type",
+        model: "per-call/model",
+      },
+    );
+    assert.equal(
+      JSON.parse(calls[0]!.opts.body as string).model,
+      "per-call/model",
+    );
+  } finally {
+    delete policy.model;
+  }
+});
+
+test("a decision with no policy model falls through to the built-in default", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, {}, fetch);
+  await call(
+    { state: "s", questions: CHOICE_Q },
+    { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "verdict" },
+  );
+  assert.equal(JSON.parse(calls[0]!.opts.body as string).model, DEFAULT_DECISION_MODEL);
 });
 
 // --- telemetry -----------------------------------------------------------
@@ -521,6 +724,9 @@ test("every decision name has an env key and a policy row", () => {
     const policy = DECISION_POLICY[name];
     assert.equal(typeof policy.enabled, "boolean", name);
     assert.ok(policy.minConfidence >= 0 && policy.minConfidence <= 1, name);
+    if (policy.model !== undefined) {
+      assert.equal(typeof policy.model, "string", name);
+    }
   }
 });
 
