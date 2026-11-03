@@ -765,3 +765,303 @@ func TestCountTenantReviewsToday(t *testing.T) {
 		t.Error("expected error for empty tenant id")
 	}
 }
+
+// A resync, a re-delivered installation event, and the resume path all
+// call UpsertTenantRepo to START an attempt. None of them has a
+// completed sync to report, and none of them may erase the stamp of the
+// last one that finished: the column is the history of the last
+// successful sync, not of the last attempt. Writing the caller's nil
+// straight through — the behaviour before the repo-onboarding fix —
+// flipped a healthy repo from "synced an hour ago" to "never" on every
+// click of Resync.
+func TestUpsertTenantRepo_PreservesLastSyncedOnConflict(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanTeam)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	syncedAt := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	first := sampleTenantRepo("acme", "alpha", "boop")
+	first.OnboardingState = OnboardingReady
+	first.LastSyncedAt = &syncedAt
+	first.LastSyncedSHA = "abc1234"
+	if _, err := s.UpsertTenantRepo(ctx, first); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+
+	// The resync shape: state back to provisioning, no stamp.
+	second := sampleTenantRepo("acme", "alpha", "boop")
+	second.OnboardingState = OnboardingProvisioning
+	got, err := s.UpsertTenantRepo(ctx, second)
+	if err != nil {
+		t.Fatalf("resync upsert: %v", err)
+	}
+	if got.LastSyncedAt == nil || !got.LastSyncedAt.Equal(syncedAt) {
+		t.Errorf("last_synced_at = %v after resync, want %v", got.LastSyncedAt, syncedAt)
+	}
+	if got.LastSyncedSHA != "abc1234" {
+		t.Errorf("last_synced_sha = %q after resync, want abc1234", got.LastSyncedSHA)
+	}
+	if got.OnboardingState != OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning", got.OnboardingState)
+	}
+}
+
+// provisioning_since is the age of the attempt the state describes. The
+// reconciler compares it against its grace, so it must be stamped on
+// entry and cleared on every other state — a stale age on a "ready" row
+// would make the NEXT attempt look 19 days old on its first tick.
+func TestUpsertTenantRepo_ProvisioningSinceTracksState(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanTeam)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+
+	provisioning := sampleTenantRepo("acme", "alpha", "boop")
+	provisioning.OnboardingState = OnboardingProvisioning
+	got, err := s.UpsertTenantRepo(ctx, provisioning)
+	if err != nil {
+		t.Fatalf("provisioning upsert: %v", err)
+	}
+	if got.ProvisioningSince == nil {
+		t.Fatal("provisioning_since not stamped on entry")
+	}
+
+	ready := sampleTenantRepo("acme", "alpha", "boop")
+	ready.OnboardingState = OnboardingReady
+	got, err = s.UpsertTenantRepo(ctx, ready)
+	if err != nil {
+		t.Fatalf("ready upsert: %v", err)
+	}
+	if got.ProvisioningSince != nil {
+		t.Errorf("provisioning_since = %v after ready, want nil", got.ProvisioningSince)
+	}
+
+	// MarkOnboardingState is the callback's path; it must clear the age
+	// the same way.
+	if err := s.MarkOnboardingState(ctx, "acme", "alpha", "boop", OnboardingProvisioning); err != nil {
+		t.Fatalf("mark provisioning: %v", err)
+	}
+	if err := s.MarkOnboardingState(ctx, "acme", "alpha", "boop", OnboardingFailed); err != nil {
+		t.Fatalf("mark failed: %v", err)
+	}
+	reread, err := s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if reread.ProvisioningSince != nil {
+		t.Errorf("provisioning_since = %v after failed, want nil", reread.ProvisioningSince)
+	}
+
+	// Re-entering provisioning through MarkOnboardingState must come
+	// back with a clock: ListProvisioningTenantRepos filters on the
+	// column, so a state without one is skipped by every tick forever —
+	// the wedge the column exists to end.
+	if err := s.MarkOnboardingState(ctx, "acme", "alpha", "boop", OnboardingProvisioning); err != nil {
+		t.Fatalf("re-enter provisioning: %v", err)
+	}
+	reread, err = s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get after re-entry: %v", err)
+	}
+	if reread.ProvisioningSince == nil {
+		t.Error("provisioning_since not stamped on re-entry; the reconciler would skip this row forever")
+	}
+
+	// Re-marking provisioning while the row never left it starts a new
+	// attempt, so the clock restarts. Keeping the old age would let the
+	// reconciler believe a brand-new attempt had already run past its
+	// grace and fail it on the first tick.
+	first := *reread.ProvisioningSince
+	time.Sleep(10 * time.Millisecond)
+	if err := s.MarkOnboardingState(ctx, "acme", "alpha", "boop", OnboardingProvisioning); err != nil {
+		t.Fatalf("re-mark provisioning: %v", err)
+	}
+	restamped, err := s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get after re-mark: %v", err)
+	}
+	if restamped.ProvisioningSince == nil || !restamped.ProvisioningSince.After(first) {
+		t.Errorf("provisioning_since = %v, want a clock later than %v", restamped.ProvisioningSince, first)
+	}
+}
+
+// The reconciler's walk: only in-flight attempts, across tenants, and
+// only those that carry an age to compare.
+func TestListProvisioningTenantRepos(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"acme", "globex"} {
+		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanSolo)); err != nil {
+			t.Fatalf("seed tenant %s: %v", id, err)
+		}
+	}
+	inFlight := sampleTenantRepo("acme", "alpha", "boop")
+	inFlight.OnboardingState = OnboardingProvisioning
+	if _, err := s.UpsertTenantRepo(ctx, inFlight); err != nil {
+		t.Fatalf("upsert in-flight: %v", err)
+	}
+	done := sampleTenantRepo("globex", "beta", "site")
+	done.OnboardingState = OnboardingReady
+	if _, err := s.UpsertTenantRepo(ctx, done); err != nil {
+		t.Fatalf("upsert ready: %v", err)
+	}
+
+	got, err := s.ListProvisioningTenantRepos(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 || got[0].TenantID != "acme" || got[0].Name != "boop" {
+		t.Errorf("rows = %+v, want only acme/alpha/boop", got)
+	}
+}
+
+// ListTenantRepos must project the same fields as GetTenantRepo. It
+// used to select the keys and re-read each row (an N+1); the single
+// query is the one that has to stay complete.
+func TestListTenantRepos_ProjectsEveryColumn(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanTeam)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	syncedAt := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	in := sampleTenantRepo("acme", "alpha", "boop")
+	in.PVCName = "boop-acme-alpha-boop"
+	in.LeaseName = "boop-acme-alpha-boop-lock"
+	in.LFSEnabled = true
+	in.OnboardingState = OnboardingReady
+	in.LastSyncedAt = &syncedAt
+	in.LastSyncedSHA = "abc1234"
+	if _, err := s.UpsertTenantRepo(ctx, in); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	rows, err := s.ListTenantRepos(ctx, "acme")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	got := rows[0]
+	if got.PVCName != in.PVCName || got.LeaseName != in.LeaseName || !got.LFSEnabled {
+		t.Errorf("row = %+v, want pvc/lease/lfs from %+v", got, in)
+	}
+	if got.LastSyncedAt == nil || !got.LastSyncedAt.Equal(syncedAt) {
+		t.Errorf("last_synced_at = %v, want %v", got.LastSyncedAt, syncedAt)
+	}
+	if got.LastSyncedSHA != "abc1234" {
+		t.Errorf("last_synced_sha = %q", got.LastSyncedSHA)
+	}
+}
+
+// The reconciler decides from a snapshot its List handed it. Between
+// that List and this write the completion callback can flip the row
+// "ready" and a resync can restamp the clock; a verdict reached before
+// either of those happened must not overwrite them.
+func TestMarkOnboardingFailedIfProvisioning_CasOnSnapshot(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanTeam)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	snapshot := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("matches the snapshot", func(t *testing.T) {
+		in := sampleTenantRepo("acme", "alpha", "boop")
+		in.OnboardingState = OnboardingProvisioning
+		in.ProvisioningSince = &snapshot
+		if _, err := s.UpsertTenantRepo(ctx, in); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		marked, err := s.MarkOnboardingFailedIfProvisioning(ctx, "acme", "alpha", "boop", snapshot)
+		if err != nil {
+			t.Fatalf("mark: %v", err)
+		}
+		if !marked {
+			t.Fatal("mark = false, want the snapshot to match")
+		}
+		got, err := s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if got.OnboardingState != OnboardingFailed || got.ProvisioningSince != nil {
+			t.Errorf("row = (%q, %v), want failed with no clock", got.OnboardingState, got.ProvisioningSince)
+		}
+	})
+
+	t.Run("callback moved the row to ready", func(t *testing.T) {
+		in := sampleTenantRepo("acme", "beta", "site")
+		in.OnboardingState = OnboardingProvisioning
+		in.ProvisioningSince = &snapshot
+		if _, err := s.UpsertTenantRepo(ctx, in); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		if err := s.MarkOnboardingState(ctx, "acme", "beta", "site", OnboardingReady); err != nil {
+			t.Fatalf("callback: %v", err)
+		}
+		marked, err := s.MarkOnboardingFailedIfProvisioning(ctx, "acme", "beta", "site", snapshot)
+		if err != nil {
+			t.Fatalf("mark: %v", err)
+		}
+		if marked {
+			t.Error("marked a row the completion callback had already made ready")
+		}
+		got, err := s.GetTenantRepo(ctx, "acme", "beta", "site")
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if got.OnboardingState != OnboardingReady {
+			t.Errorf("state = %q, want ready kept", got.OnboardingState)
+		}
+	})
+
+	t.Run("resync restamped the clock", func(t *testing.T) {
+		in := sampleTenantRepo("acme", "gamma", "api")
+		in.OnboardingState = OnboardingProvisioning
+		in.ProvisioningSince = &snapshot
+		if _, err := s.UpsertTenantRepo(ctx, in); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		// The resync shape: state back to provisioning with a fresh
+		// clock, which is what UpsertTenantRepo stamps on entry.
+		resync := sampleTenantRepo("acme", "gamma", "api")
+		resync.OnboardingState = OnboardingProvisioning
+		if _, err := s.UpsertTenantRepo(ctx, resync); err != nil {
+			t.Fatalf("resync: %v", err)
+		}
+		fresh, err := s.GetTenantRepo(ctx, "acme", "gamma", "api")
+		if err != nil {
+			t.Fatalf("get after resync: %v", err)
+		}
+		if fresh.ProvisioningSince == nil || fresh.ProvisioningSince.Equal(snapshot) {
+			t.Fatalf("resync did not restamp the clock: %v", fresh.ProvisioningSince)
+		}
+		marked, err := s.MarkOnboardingFailedIfProvisioning(ctx, "acme", "gamma", "api", snapshot)
+		if err != nil {
+			t.Fatalf("mark: %v", err)
+		}
+		if marked {
+			t.Error("marked a fresh attempt using the stale snapshot's age")
+		}
+		got, err := s.GetTenantRepo(ctx, "acme", "gamma", "api")
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if got.OnboardingState != OnboardingProvisioning || !got.ProvisioningSince.Equal(*fresh.ProvisioningSince) {
+			t.Errorf("row = (%q, %v), want provisioning with the resync's clock", got.OnboardingState, got.ProvisioningSince)
+		}
+	})
+
+	t.Run("missing row", func(t *testing.T) {
+		marked, err := s.MarkOnboardingFailedIfProvisioning(ctx, "acme", "nope", "gone", snapshot)
+		if err != nil {
+			t.Fatalf("mark: %v", err)
+		}
+		if marked {
+			t.Error("marked a row that does not exist")
+		}
+	})
+}

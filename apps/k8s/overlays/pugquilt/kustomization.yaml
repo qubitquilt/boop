@@ -38,3 +38,19 @@ labels:
   - includeSelectors: false
     pairs:
       cluster: pugquilt
+# Onboarding PVCs request ReadWriteMany, and this cluster's default
+# StorageClass (local-path) is ReadWriteOnce-only: the provisioner
+# rejects the claim with "NodePath only supports ReadWriteOnce", the
+# claim sits Pending forever, and every onboarded repo reads "never
+# synced" with no init Job left to explain it. nfs-client is the
+# RWX-capable class here (the nfs-client-provisioner Deployment in the
+# infrastructure namespace serves it; nfs-shared has no running
+# provisioner).
+patches:
+  - target:
+      kind: ConfigMap
+      name: boop-config
+    patch: |-
+      - op: replace
+        path: /data/TENANT_PVC_STORAGE_CLASS
+        value: nfs-client

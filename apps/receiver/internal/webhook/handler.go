@@ -81,8 +81,16 @@ type Config struct {
 	WebhookSecret   string
 	JobImage        string
 	TargetNamespace string
-	BotLogin        string // GitHub login of the bot, used to ignore self-comments
-	DBPath          string // sqlite path; empty disables the data layer (legacy mode)
+	// TenantPVCStorageClass names the StorageClass every onboarding
+	// PVC is created against (TENANT_PVC_STORAGE_CLASS). Empty means
+	// the cluster's default. The claim requests ReadWriteMany, so the
+	// class must be able to satisfy it — on a cluster whose default
+	// provisioner is ReadWriteOnce-only the claim never binds and
+	// onboarding hangs with no visible cause. See
+	// createPVCForTenantRepo.
+	TenantPVCStorageClass string
+	BotLogin              string // GitHub login of the bot, used to ignore self-comments
+	DBPath                string // sqlite path; empty disables the data layer (legacy mode)
 	// JobTokenSecret is the BOOP-13 HMAC secret for
 	// mintJobToken / validateJobToken. The receiver refuses
 	// to start if this is unset; main.go maps

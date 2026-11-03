@@ -1820,3 +1820,365 @@ func TestBOOP438_FailedRunRowWriteKeepsTheJobUnsettledUntilRetry(t *testing.T) {
 		t.Errorf("the retry must settle the Job once the run-row write lands")
 	}
 }
+
+// seedProvisioningRow writes a tenant_repo row mid-onboarding. since is
+// the age the reconciler compares against onboardingGrace.
+func seedProvisioningRow(t *testing.T, st *store.Store, since time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	installationID := int64(67890)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &installationID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	stamp := since
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:          "acme",
+		Owner:             "alpha",
+		Name:              "boop",
+		PVCName:           "boop-acme-alpha-boop",
+		LeaseName:         "boop-acme-alpha-boop-lock",
+		OnboardingState:   store.OnboardingProvisioning,
+		ProvisioningSince: &stamp,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+}
+
+// initJobForReconcile is the init Job the receiver would have created,
+// at the state K8s leaves it in.
+func initJobForReconcile(failed bool) *batchv1.Job {
+	// CreationTimestamp is load-bearing now: the reconciler only trusts
+	// a terminal Job that was created with the attempt it is judging.
+	// The fake tracker sets none, so the real API server's behaviour has
+	// to be modelled here.
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+		Name:              "boop-init-acme-alpha-boop",
+		Namespace:         "dev-tools",
+		CreationTimestamp: metav1.Time{Time: time.Now()},
+	}}
+	if failed {
+		job.Status.Failed = 1
+		job.Status.Conditions = []batchv1.JobCondition{{
+			Type:    batchv1.JobFailed,
+			Status:  corev1.ConditionTrue,
+			Reason:  "DeadlineExceeded",
+			Message: "Job was active longer than specified deadline",
+		}}
+	}
+	return job
+}
+
+// A failed init Job is the end of the attempt: the clone never finished,
+// so the completion callback never landed. The row has to say so — the
+// Job itself is deleted an hour later, and "provisioning" reads as
+// in-progress forever.
+func TestReconcileOnboardingsOnce_MarksFailedOnTerminalJob(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Minute))
+	h := newReconcileTestHandler(t, st, initJobForReconcile(true))
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed", got.OnboardingState)
+	}
+	if got.ProvisioningSince != nil {
+		t.Errorf("provisioning_since = %v, want nil after failed", got.ProvisioningSince)
+	}
+}
+
+// A provisioning row whose init Job is gone is wedged. The Job is
+// removed by TTLSecondsAfterFinished an hour after it finishes, so its
+// absence is only evidence once the attempt is older than the grace.
+func TestReconcileOnboardingsOnce_MarksFailedWhenJobGone(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	h := newReconcileTestHandler(t, st)
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed", got.OnboardingState)
+	}
+}
+
+// Inside the grace the Job may simply not have been created yet — a slow
+// API call or a receiver crash between the row write and the submit.
+// Guessing failure there would flap a healthy onboarding.
+func TestReconcileOnboardingsOnce_LeavesYoungRowAlone(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now())
+	h := newReconcileTestHandler(t, st)
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning", got.OnboardingState)
+	}
+}
+
+// A running init Job is an onboarding in progress, however old the row
+// is: a heavy LFS clone is exactly the case the 30-minute deadline
+// exists for.
+func TestReconcileOnboardingsOnce_LeavesRunningJobAlone(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	h := newReconcileTestHandler(t, st, initJobForReconcile(false))
+
+	h.reconcileOnboardingsOnce(context.Background())
+
+	got, err := st.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning", got.OnboardingState)
+	}
+}
+
+// The completion callback can land between the List that produced the
+// snapshot and the mark. A row that reached "ready" must keep it: the
+// verdict was reached from a snapshot that no longer describes the row.
+func TestReconcileOneOnboarding_DoesNotFailAReadyRow(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+	stale, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	if err := st.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingReady); err != nil {
+		t.Fatalf("simulate the callback: %v", err)
+	}
+
+	h := newReconcileTestHandler(t, st, initJobForReconcile(true))
+	h.reconcileOneOnboarding(ctx, stale)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingReady {
+		t.Errorf("state = %q, want ready kept", got.OnboardingState)
+	}
+}
+
+// A resync restamps the clock and replaces the Job. The stale
+// snapshot's age must not fail that fresh attempt from the gap between
+// the old Job's delete and the new one's create.
+func TestReconcileOneOnboarding_DoesNotFailAFreshResync(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+	stale, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	// OnboardTenantRepo's write: provisioning again, clock restamped.
+	resync := store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "alpha",
+		Name:            "boop",
+		PVCName:         "boop-acme-alpha-boop",
+		LeaseName:       "boop-acme-alpha-boop-lock",
+		OnboardingState: store.OnboardingProvisioning,
+	}
+	if _, err := st.UpsertTenantRepo(ctx, resync); err != nil {
+		t.Fatalf("simulate the resync: %v", err)
+	}
+
+	// No Job in the namespace: the delete/create gap.
+	h := newReconcileTestHandler(t, st)
+	h.reconcileOneOnboarding(ctx, stale)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning kept", got.OnboardingState)
+	}
+	if got.ProvisioningSince == nil {
+		t.Error("provisioning_since cleared on a row that was never failed")
+	}
+}
+
+// A resync restamps the row clock and only then replaces the old
+// terminal Job. A tick landing in that gap must not attribute the
+// previous attempt's failure to the attempt that just started: the row
+// would read "failed" until the new clone finishes, which is the exact
+// misreport this reconciler exists to avoid.
+//
+// The restamp goes through MarkOnboardingState, because that is how a
+// re-entered attempt gets its clock; seeding the clock directly would
+// skip the path that produces the window. The leftover Job sits one
+// clear step outside onboardingClockSkew — a real leftover is minutes
+// to hours old, so the boundary that matters here is "older than the
+// tolerance", not "old in absolute terms".
+func TestReconcileOneOnboarding_IgnoresLeftoverTerminalJob(t *testing.T) {
+	st := storetest.Open(t)
+	staleClock := time.Now().Add(-time.Hour)
+	seedProvisioningRow(t, st, staleClock)
+	ctx := context.Background()
+	if err := st.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingProvisioning); err != nil {
+		t.Fatalf("restamp the attempt: %v", err)
+	}
+	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	if row.ProvisioningSince == nil || !row.ProvisioningSince.After(staleClock) {
+		t.Fatalf("restamp did not move the clock: seeded %v, row %v", staleClock, row.ProvisioningSince)
+	}
+
+	leftover := initJobForReconcile(true)
+	leftover.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Add(-2 * time.Minute)}
+	h := newReconcileTestHandler(t, st, leftover)
+
+	h.reconcileOneOnboarding(ctx, row)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning kept; the leftover Job judged a fresh attempt", got.OnboardingState)
+	}
+}
+
+// The tolerance is a boundary, not a direction, so the fixtures sit on
+// it rather than near it: exactly at attempt - skew is accepted, a
+// millisecond newer is accepted, a millisecond older is a leftover.
+// A `<` versus `<=` slip ships green without the first, and a tolerance
+// widened past a real leftover's age ships green without the last.
+func TestReconcileOneOnboarding_TrustsJobCreatedWithTheAttempt(t *testing.T) {
+	st := storetest.Open(t)
+	// A half-second offset puts the Job strictly before the clock. The
+	// guard must absorb it; an exact comparison rejects this Job.
+	seedProvisioningRow(t, st, time.Now().Truncate(time.Second).Add(500*time.Millisecond))
+	ctx := context.Background()
+	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	if row.ProvisioningSince == nil || row.ProvisioningSince.Nanosecond() == 0 {
+		t.Fatalf("seed clock has no sub-second part: %v", row.ProvisioningSince)
+	}
+
+	current := initJobForReconcile(true)
+	current.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Truncate(time.Second)}
+	h := newReconcileTestHandler(t, st, current)
+
+	h.reconcileOneOnboarding(ctx, row)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed; a same-second current-attempt Job was read as a leftover", got.OnboardingState)
+	}
+}
+
+// onboardingClockSkew exists because creationTimestamp and
+// provisioning_since come from different clocks. A Job recorded a second
+// before the attempt's clock is a skewed current-attempt Job, not a
+// leftover, and skipping it would delay a real failure until the Job
+// aged into the not-found branch.
+func TestReconcileOneOnboarding_TrustsJobUnderClockSkew(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	if row.ProvisioningSince == nil {
+		t.Fatal("seed produced no clock")
+	}
+
+	skewed := initJobForReconcile(true)
+	skewed.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Add(-time.Second)}
+	h := newReconcileTestHandler(t, st, skewed)
+
+	h.reconcileOneOnboarding(ctx, row)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed; a one-second clock lag was treated as a leftover", got.OnboardingState)
+	}
+}
+
+// The two accept-side fixtures cover the same-second and skew shapes;
+// this one holds the tolerance's own edge, where a Job one millisecond
+// older stops being this attempt's.
+func TestReconcileOneOnboarding_ToleranceBoundary(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+
+	cases := []struct {
+		name     string
+		offset   time.Duration
+		wantFail bool
+	}{
+		{name: "exactly at the boundary is accepted", offset: 0, wantFail: true},
+		{name: "a millisecond newer is accepted", offset: time.Millisecond, wantFail: true},
+		{name: "a millisecond older is a leftover", offset: -time.Millisecond, wantFail: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fresh attempt per case: MarkOnboardingState restarts the
+			// clock, which is also what keeps each case's CAS snapshot
+			// current against the row.
+			if err := st.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingProvisioning); err != nil {
+				t.Fatalf("restamp the attempt: %v", err)
+			}
+			row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+			if err != nil {
+				t.Fatalf("read snapshot: %v", err)
+			}
+			if row.ProvisioningSince == nil {
+				t.Fatal("restamp produced no clock")
+			}
+
+			job := initJobForReconcile(true)
+			job.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Add(-onboardingClockSkew).Add(tc.offset)}
+			h := newReconcileTestHandler(t, st, job)
+			h.reconcileOneOnboarding(ctx, row)
+
+			got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+			if err != nil {
+				t.Fatalf("get tenant_repo: %v", err)
+			}
+			want := store.OnboardingFailed
+			if !tc.wantFail {
+				want = store.OnboardingProvisioning
+			}
+			if got.OnboardingState != want {
+				t.Errorf("state = %q, want %q", got.OnboardingState, want)
+			}
+		})
+	}
+}

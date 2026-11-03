@@ -354,6 +354,7 @@ missing (main.go:202-216).
 | `PORT`                                                                                       | `8080`                                                                  | HTTP listen port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `JOB_IMAGE`                                                                                  | `ghcr.io/qubitquilt/boop-runner:stable`                                 | Image the receiver submits in Job pods. In-cluster `apps/k8s/base/config.yaml` pins a `@sha256:` digest.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `TARGET_NAMESPACE`                                                                           | `dev-tools`                                                             | Namespace to submit Jobs into.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `TENANT_PVC_STORAGE_CLASS`                                                                   | (empty)                                                                 | StorageClass for per-tenant-repo onboarding PVCs. Those claims request `ReadWriteMany`, so the class must be able to bind an RWX volume. Empty uses the cluster default, which is only correct when that default is RWX-capable; on a ReadWriteOnce-only default (bare-metal local-path) every onboarding PVC stays Pending and the repo never leaves `provisioning`. Set per cluster in `apps/k8s/base/config.yaml` / the overlay.                                                                                                                                                                      |
 | `BOT_LOGIN`                                                                                  | (empty)                                                                 | Drops `issue_comment` events from this sender.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `LOG_LEVEL`                                                                                  | `info`                                                                  | `debug`/`info`/`warn`/`error`. JSON to stdout.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `BOOP_DATABASE_URL`                                                                          | (empty)                                                                 | Postgres DSN for the data layer (BOOP-47). Empty disables it (data endpoints 503). In-cluster: the `boop-db-url` key of `boop-secrets`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -875,11 +876,32 @@ re-validated against `/api/stats` before publishing.
 
 ## Lease + onboarding controller (BOOP-14/BOOP-16)
 
-`OnboardTenantRepo` provisions a per-tenant-repo PVC (`RWX`), a Lease
-(`boop-<tenant>-<owner>-<name>-lock`), and a heavy-clone init Job, then
-writes the tenant-repo row as `provisioning`. The init Job's internal
-complete callback flips `tenant_repos.onboarding_state` to `ready` and
-stamps the cloned head SHA.
+`OnboardTenantRepo` creates a per-tenant-repo PVC (`RWX`), a Lease
+(`boop-<tenant>-<owner>-<name>-lock`), and a heavy-clone init Job, and
+writes the tenant-repo row as `provisioning`. The row is written
+**before** the Job is submitted: the complete callback updates a row by
+key and treats a missing row as a no-op, so a Job that finished first
+would report success into nothing. The init Job's internal complete
+callback flips `tenant_repos.onboarding_state` to `ready` and stamps the
+cloned head SHA and the row's `provisioning_since` is cleared.
+
+The claim requests `ReadWriteMany`, which is what decides whether it can
+bind at all. `TENANT_PVC_STORAGE_CLASS` names the class; empty means the
+cluster default and is only correct where that default is RWX-capable.
+A ReadWriteOnce-only default (bare-metal `local-path` is the common
+case) leaves the claim Pending, so the init pod never schedules, the Job
+dies at its 30-minute deadline, and `TTLSecondsAfterFinished` deletes
+the only evidence an hour later. Nothing in the row or the Job history
+would then name the cause.
+
+Re-onboarding is the recovery path, and it does not take
+already-exists at face value for the Job. A **running** init Job means
+an onboarding is genuinely in flight and is left alone; a **finished**
+one is deleted and replaced. The Job name is deterministic because the
+complete callback's per-Job token is anchored to it, so treating a
+finished Job as "already exists, nothing to do" made resync a silent
+no-op for the hour the Job survived its TTL while the row went back to
+`provisioning`.
 
 The default branch is resolved once per onboarding through one
 chain — `resolveOnboardingBranch` — and feeds both the row's
@@ -907,6 +929,20 @@ At submitJob time the Lease serializes concurrent reviews of the same
 repo; the reconciler's terminal-Job pass releases it with a
 compare-and-set on `holderIdentity`. A repo without a Lease
 (pre-BOOP-14) runs on the legacy EmptyDir work volume.
+
+The reconciler also walks onboarding. Every tick it reads the rows still
+in `provisioning` (`ListProvisioningTenantRepos`) and classifies each by
+its init Job: a terminal Job that never produced a `ready` row means the
+complete callback never landed, and the row is marked `failed`
+immediately; a missing Job means the attempt is gone, and the row is
+marked `failed` once `provisioning_since` is older than a ten-minute
+grace. A running Job is left alone however old the row is — a heavy LFS
+clone is what the Job's deadline exists for. Before this pass a wedged
+onboarding and a slow one were the same row: `provisioning`, an
+in-flight badge, and no way to tell the difference once the Job was
+TTL'd. The failure is logged at Warn with the repo coordinates, because
+that line is the only record that outlives the Job. Resync starts a
+fresh attempt from `failed`.
 
 ## Tenant pause + PriorityClass (BOOP-21)
 

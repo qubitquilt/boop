@@ -222,17 +222,31 @@ skipped in this branch.
   rather than the per-tenant PVC.
 
 **Why it happens.** The repo's BOOP-14 onboarding Job
-has not finished (or has failed). A common cause is an
-init Job that ran out of `ActiveDeadlineSeconds` (30 min)
-on a heavy clone.
+has not finished (or has failed). Two shapes, and the
+row alone cannot tell them apart — it reads `provisioning`
+either way:
+
+- the init Job is still running (a heavy clone is fine for
+  the full 30-minute `ActiveDeadlineSeconds`);
+- the init Job is finished, and its completion callback
+  never landed.
+
+The reconciler resolves that within a tick: a failed init
+Job, or one that is simply gone once the attempt is older
+than ten minutes, marks the row `failed`. A row still
+`provisioning` therefore means an attempt is genuinely in
+flight, or the receiver is not running.
 
 **Recovery.**
 
-1. Re-check the init Job: `kubectl get job -l
-boop.qubit/init=true -n dev-tools`.
-2. If the init Job succeeded but the tenant_repo row
-   is still `provisioning`, complete it manually via the
-   receiver's admin API:
+1. Re-check the init Job and the claim:
+   ```
+   kubectl get job -l boop.qubit/init=true -n dev-tools
+   kubectl get pvc -n dev-tools | grep boop-
+   ```
+2. If the init Job succeeded but the row is still
+   `provisioning`, complete it manually via the receiver's
+   admin API:
    ```
    curl -X POST http://boop-receiver.dev-tools.svc.cluster.local:8080/api/internal/onboarding/<tenant>/<owner>/<name>/complete \
      -H "X-BOOP-Runner-Token: <init-job-token>"
@@ -240,10 +254,14 @@ boop.qubit/init=true -n dev-tools`.
    The init Job token lives in the init Job's env
    (`BOOP_DASHBOARD_TOKEN`); `kubectl get job -o
 jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_DASHBOARD_TOKEN")].value}'`.
-3. If the init Job failed, delete it + the PVC + Lease
-   and re-onboard via `POST
-/api/admin/tenants/<id>/repos`. OnboardTenantRepo is
-   idempotent on already-exists.
+3. If the init Job failed, Resync from the repos settings
+   screen (`POST /api/tenants/<id>/repos/<owner>/<name>/resync`).
+   It replaces the finished init Job, so deleting it by hand
+   is not part of the recovery.
+4. Never delete a Bound PVC as part of a retry: it holds the
+   clone, the LFS cache, and the code graph. A **Pending** PVC
+   is the exception, and its cause is usually the storage class
+   (see below).
 
 **BOOP-393 deploy-time acceptance (pugquilt).** The unit suites do not
 start the assembled init pod. After rollout, the operator must run
@@ -261,6 +279,48 @@ stays in review with its code PR and moves to done only after this
 operator run passes.
 
 **Related tickets.** BOOP-14, BOOP-16, BOOP-393.
+
+### Onboarding PVC never binds (wrong access mode for the StorageClass)
+
+**Background.** Every onboarding PVC requests `ReadWriteMany`, because
+review pods for one repo may land on different nodes and the LFS cache
+sits beside the working tree. A StorageClass that cannot bind RWX leaves
+the claim `Pending` forever.
+
+**Symptoms.**
+
+- `kubectl get pvc -n dev-tools | grep boop-` shows the tenant-repo claim
+  `Pending`.
+- `kubectl describe pvc <claim>` carries
+  `failed to provision volume with StorageClass "<class>": ... only
+supports ReadWriteOnce`.
+- In the console the repo shows `running`/`provisioning` and "never"
+  under Last synced. After the grace it flips to `failed`; the receiver
+  log line `reconcile onboarding: marked failed ... init job is gone` is
+  the record the Job no longer provides.
+
+**Why it happens.** `TENANT_PVC_STORAGE_CLASS` is empty and the cluster's
+default StorageClass is ReadWriteOnce-only — bare-metal `local-path` is
+the common case. `local-path` additionally raises the
+`NodePath only supports ReadWriteOnce` message even after the scheduler
+has picked a node, so the claim looks "in progress" rather than
+rejected.
+
+**Recovery.**
+
+1. Name an RWX-capable class. On pugquilt that is `nfs-client`
+   (`nfs-shared` has no running provisioner): the overlay already sets
+   `boop-config.TENANT_PVC_STORAGE_CLASS`.
+2. Delete the Pending claim so the retry recreates it against the new
+   class. `createPVCForTenantRepo` treats already-exists as success, so
+   the stale claim would otherwise win and keep the bad spec.
+   ```
+   kubectl -n dev-tools delete pvc boop-<tenant>-<owner>-<name>
+   ```
+3. Resync from the repos settings screen.
+
+**Related tickets.** none; this was found while diagnosing a tenant whose
+`qubitquilt/boop` onboarding sat `provisioning` for 19 days.
 
 ### OpenRouter account out of credits (BOOP-387)
 

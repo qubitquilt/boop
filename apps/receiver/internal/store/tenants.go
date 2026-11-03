@@ -120,6 +120,12 @@ type TenantRepo struct {
 	OnboardingState OnboardingState
 	LastSyncedAt    *time.Time
 	LastSyncedSHA   string
+	// ProvisioningSince is when the row last entered
+	// "provisioning". The reconciler uses it as the age of an
+	// onboarding attempt whose init Job is gone, so a wedged row
+	// can be marked "failed" instead of reading as in-progress
+	// forever. Nil on every non-provisioning state.
+	ProvisioningSince *time.Time
 }
 
 // UpsertTenant writes the tenant row keyed by id. On
@@ -518,6 +524,23 @@ func (s *Store) HasWebhookSecret(ctx context.Context, id string) (bool, error) {
 // repo whose default branch changed updates the column together
 // with the init Job env it feeds. The INSERT slot coerces "" to
 // 'main' so a fresh row never stores an empty branch.
+//
+// last_synced_at / last_synced_sha follow the same contract. The
+// only writer with a fresh sync to report is
+// CompleteTenantRepoOnboarding, whose dedicated UPDATE is
+// authoritative; every caller of this helper is starting an
+// attempt, not finishing one, so it carries no stamp. Writing
+// excluded.last_synced_at straight through — the shape this
+// helper used until the repo-onboarding fix — erased the stamp on
+// every resync and every re-delivered installation event, so a
+// repo that had synced an hour earlier rendered as "never".
+//
+// provisioning_since is stamped here, not by the callers: entering
+// "provisioning" is what starts the reconciler's clock, and one
+// derivation keeps the age honest across the console, the webhook,
+// and the resume path. A caller may hand in an explicit value
+// (tests do); otherwise "now" is used. A non-provisioning state
+// clears it, so the age never outlives the attempt it describes.
 func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo, error) {
 	if r.TenantID == "" || r.Owner == "" || r.Name == "" {
 		return TenantRepo{}, errors.New("store: UpsertTenantRepo: empty key")
@@ -525,14 +548,23 @@ func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo,
 	if r.OnboardingState == "" {
 		r.OnboardingState = OnboardingPending
 	}
+	if r.OnboardingState == OnboardingProvisioning {
+		if r.ProvisioningSince == nil {
+			now := time.Now().UTC()
+			r.ProvisioningSince = &now
+		}
+	} else {
+		r.ProvisioningSince = nil
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenant_repos (
 			tenant_id, owner, name,
 			pvc_name, lease_name,
 			default_branch, lfs_enabled,
 			onboarding_state,
-			last_synced_at, last_synced_sha
-		) VALUES ($1, $2, $3, $4, $5, COALESCE(NULLIF($6, ''), 'main'), $7, $8, $9, $10)
+			last_synced_at, last_synced_sha,
+			provisioning_since
+		) VALUES ($1, $2, $3, $4, $5, COALESCE(NULLIF($6, ''), 'main'), $7, $8, $9, $10, $11)
 		ON CONFLICT(tenant_id, owner, name) DO UPDATE SET
 			pvc_name         = excluded.pvc_name,
 			lease_name       = excluded.lease_name,
@@ -543,14 +575,18 @@ func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo,
 			default_branch   = COALESCE(NULLIF($6, ''), tenant_repos.default_branch),
 			lfs_enabled      = excluded.lfs_enabled,
 			onboarding_state = excluded.onboarding_state,
-			last_synced_at   = excluded.last_synced_at,
-			last_synced_sha  = excluded.last_synced_sha
+			-- An attempt start never erases the last completed
+			-- sync. See the doc comment.
+			last_synced_at   = COALESCE(excluded.last_synced_at, tenant_repos.last_synced_at),
+			last_synced_sha  = COALESCE(NULLIF(excluded.last_synced_sha, ''), tenant_repos.last_synced_sha),
+			provisioning_since = excluded.provisioning_since
 	`,
 		r.TenantID, r.Owner, r.Name,
 		nullString(r.PVCName), nullString(r.LeaseName),
 		r.DefaultBranch, boolToInt(r.LFSEnabled),
 		string(r.OnboardingState),
 		nullTimePtr(r.LastSyncedAt), nullString(r.LastSyncedSHA),
+		nullTimePtr(r.ProvisioningSince),
 	)
 	if err != nil {
 		return TenantRepo{}, fmt.Errorf("store: upsert tenant_repo: %w", err)
@@ -558,90 +594,140 @@ func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo,
 	return s.GetTenantRepo(ctx, r.TenantID, r.Owner, r.Name)
 }
 
-// GetTenantRepo returns the tenant_repo row matching the
-// composite key, or ErrUnknownTenantRepo if no such row
-// exists.
-func (s *Store) GetTenantRepo(ctx context.Context, tenantID, owner, name string) (TenantRepo, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT tenant_id, owner, name,
-			COALESCE(pvc_name, ''),
-			COALESCE(lease_name, ''),
-			default_branch, lfs_enabled, onboarding_state,
-			last_synced_at,
-			COALESCE(last_synced_sha, '')
-		FROM tenant_repos
-		WHERE tenant_id = $1 AND owner = $2 AND name = $3
-	`, tenantID, owner, name)
+// tenantRepoColumns is the column list every tenant_repos read
+// projects, in the order scanTenantRepo consumes it. One list so a
+// new column cannot reach the single-row read and miss the list
+// reads (or the reverse).
+const tenantRepoColumns = `
+		tenant_id, owner, name,
+		COALESCE(pvc_name, ''),
+		COALESCE(lease_name, ''),
+		default_branch, lfs_enabled, onboarding_state,
+		last_synced_at,
+		COALESCE(last_synced_sha, ''),
+		provisioning_since`
+
+// tenantRepoScanner is the receiver both *sql.Row and *sql.Rows
+// satisfy, so the single-row read and the list reads share one
+// scan.
+type tenantRepoScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanTenantRepo projects one tenant_repos row. The two timestamps
+// arrive through sql.NullString because database/sql renders a
+// Postgres timestamptz as RFC3339Nano text (see the time.Time arm
+// of convertAssign); parseNullTime reads them back.
+func scanTenantRepo(sc tenantRepoScanner) (TenantRepo, error) {
 	var (
-		r       TenantRepo
-		lfs     int
-		state   string
-		synced  sql.NullString
-		syncedT *time.Time
+		r           TenantRepo
+		lfs         int
+		state       string
+		synced      sql.NullString
+		provisioned sql.NullString
 	)
-	if err := row.Scan(
+	if err := sc.Scan(
 		&r.TenantID, &r.Owner, &r.Name,
 		&r.PVCName, &r.LeaseName,
 		&r.DefaultBranch, &lfs, &state,
 		&synced,
 		&r.LastSyncedSHA,
+		&provisioned,
 	); err != nil {
+		return TenantRepo{}, err
+	}
+	r.LFSEnabled = lfs != 0
+	r.OnboardingState = OnboardingState(state)
+	r.LastSyncedAt = parseNullTime(synced)
+	r.ProvisioningSince = parseNullTime(provisioned)
+	return r, nil
+}
+
+// parseNullTime turns a nullable timestamp the driver rendered as
+// text into a *time.Time. An unparseable value reads as absent
+// rather than failing the row: the columns are advisory, and a
+// malformed one must not take the repo list down with it.
+func parseNullTime(ns sql.NullString) *time.Time {
+	if !ns.Valid || ns.String == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, ns.String)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+// GetTenantRepo returns the tenant_repo row matching the
+// composite key, or ErrUnknownTenantRepo if no such row
+// exists.
+func (s *Store) GetTenantRepo(ctx context.Context, tenantID, owner, name string) (TenantRepo, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+tenantRepoColumns+`
+		FROM tenant_repos
+		WHERE tenant_id = $1 AND owner = $2 AND name = $3
+	`, tenantID, owner, name)
+	r, err := scanTenantRepo(row)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TenantRepo{}, ErrUnknownTenantRepo
 		}
 		return TenantRepo{}, fmt.Errorf("store: get tenant_repo: %w", err)
 	}
-	r.LFSEnabled = lfs != 0
-	r.OnboardingState = OnboardingState(state)
-	if synced.Valid && synced.String != "" {
-		if t, err := time.Parse(time.RFC3339Nano, synced.String); err == nil {
-			syncedT = &t
-		}
-	}
-	r.LastSyncedAt = syncedT
 	return r, nil
 }
 
 // ListTenantRepos returns every tenant_repo row for the
 // given tenant, ordered by (owner, name). Used by the
-// tenant detail page (BOOP-39) and by the onboarding
-// controller's poll loop (BOOP-14) — the controller
-// further filters by onboarding_state in SQL, but the
-// unfiltered list is the right surface for the dashboard.
+// tenant detail page (BOOP-39) and by the repos settings
+// screen.
+//
+// One query. The previous shape selected the keys and then
+// called GetTenantRepo per row — an N+1 that grew with every
+// repo a tenant onboarded.
 func (s *Store) ListTenantRepos(ctx context.Context, tenantID string) ([]TenantRepo, error) {
+	return s.listTenantRepos(ctx,
+		`WHERE tenant_id = $1 ORDER BY owner ASC, name ASC`, tenantID)
+}
+
+// ListProvisioningTenantRepos returns every row still inside an
+// onboarding attempt, across all tenants. The reconciler walks it
+// each tick to tell a slow onboarding from a wedged one, so it is
+// cluster-wide by design — the caller is the receiver, not a
+// tenant-scoped request.
+//
+// The provisioning_since filter keeps the walk off rows that
+// somehow carry the state with no clock (a row written before the
+// v50 column existed): those have no age to compare and are left
+// alone rather than guessed at.
+func (s *Store) ListProvisioningTenantRepos(ctx context.Context) ([]TenantRepo, error) {
+	return s.listTenantRepos(ctx,
+		`WHERE onboarding_state = $1 AND provisioning_since IS NOT NULL
+		 ORDER BY tenant_id ASC, owner ASC, name ASC`,
+		string(OnboardingProvisioning))
+}
+
+// listTenantRepos runs one tenant_repos read with the caller's
+// WHERE / ORDER BY tail and projects every row through
+// scanTenantRepo.
+func (s *Store) listTenantRepos(ctx context.Context, where string, args ...any) ([]TenantRepo, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT tenant_id, owner, name
-		FROM tenant_repos
-		WHERE tenant_id = $1
-		ORDER BY owner ASC, name ASC
-	`, tenantID)
+		SELECT `+tenantRepoColumns+`
+		FROM tenant_repos `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list tenant_repos: %w", err)
 	}
 	defer rows.Close()
-	type key struct{ owner, name string }
-	var keys []key
+	out := []TenantRepo{}
 	for rows.Next() {
-		var (
-			tid   string
-			owner string
-			name  string
-		)
-		if err := rows.Scan(&tid, &owner, &name); err != nil {
-			return nil, fmt.Errorf("store: scan tenant_repo key: %w", err)
+		r, err := scanTenantRepo(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: scan tenant_repo: %w", err)
 		}
-		keys = append(keys, key{owner: owner, name: name})
+		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: list tenant_repos rows: %w", err)
-	}
-	out := make([]TenantRepo, 0, len(keys))
-	for _, k := range keys {
-		r, err := s.GetTenantRepo(ctx, tenantID, k.owner, k.name)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
 	}
 	return out, nil
 }
@@ -667,9 +753,18 @@ func (s *Store) RemoveTenantRepo(ctx context.Context, tenantID, owner, name stri
 // MarkOnboardingState advances the onboarding_state column
 // for the matching tenant_repo. Used by the onboarding
 // controller (BOOP-14) to record its state-machine
-// transitions. The other columns are untouched — the
-// controller's full UpsertTenantRepo call is the path for
-// setting PVC name, lease name, and last-synced fields.
+// transitions.
+//
+// provisioning_since moves with the state, and only it: entering
+// "provisioning" stamps the attempt clock, every other state clears
+// it. A re-mark of "provisioning" on a row that never left it
+// therefore RESTARTS that clock — it is a new attempt, not a
+// continuation, and the reconciler's grace measures from the last
+// entry. A caller that re-marks provisioning as a liveness nudge would
+// hold a wedged row out of "failed" indefinitely; if that is ever
+// wanted, it needs its own method, not this one. The rest of the row
+// is untouched — UpsertTenantRepo is the path for PVC name, lease name,
+// and the last-synced fields.
 //
 // A missing tenant_repo is a no-op (the controller may be
 // racing the operator deleting the row) so the helper does
@@ -680,13 +775,62 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE tenant_repos
-		SET onboarding_state = $1
+		SET onboarding_state = $1,
+			-- provisioning_since is the age of the attempt the
+			-- state describes. Keeping it on "ready" would hand a
+			-- later re-onboard a stale age, and the reconciler
+			-- would mark that attempt failed on its first tick.
+			-- Entering "provisioning" is always the start of an
+			-- attempt, so the clock is stamped unconditionally:
+			-- a row that never left provisioning and is marked
+			-- again is a fresh attempt, not a continuation, and a
+			-- kept age would make the reconciler believe a brand-new
+			-- attempt had already run past its grace.
+			provisioning_since = CASE WHEN $1 = 'provisioning'
+				THEN now()
+				ELSE NULL END
 		WHERE tenant_id = $2 AND owner = $3 AND name = $4
 	`, string(state), tenantID, owner, name)
 	if err != nil {
 		return fmt.Errorf("store: mark onboarding state: %w", err)
 	}
 	return nil
+}
+
+// MarkOnboardingFailedIfProvisioning marks a tenant_repo "failed" only
+// while it is still the provisioning attempt the caller read.
+//
+// The caller is the reconciler, which decides from a row snapshot its
+// List handed it. Two things can move between that List and this write:
+// the completion callback flipping the row "ready" — a sync that
+// actually succeeded must not be failed after the fact — and a resync
+// restamping provisioning_since for a fresh attempt, whose age must not
+// be judged by the stale snapshot. Both are closed by compare-and-set on
+// the two columns the decision was made from, the same shape
+// ReleaseLease applies to holderIdentity. A false return means the row
+// moved on and nothing was written; that is the answer, not an error.
+//
+// A missing row is a no-op, matching MarkOnboardingState.
+func (s *Store) MarkOnboardingFailedIfProvisioning(ctx context.Context, tenantID, owner, name string, since time.Time) (bool, error) {
+	if tenantID == "" || owner == "" || name == "" {
+		return false, errors.New("store: MarkOnboardingFailedIfProvisioning: empty key")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenant_repos
+		SET onboarding_state = $1, provisioning_since = NULL
+		WHERE tenant_id = $2 AND owner = $3 AND name = $4
+			AND onboarding_state = $5
+			AND provisioning_since = $6
+	`, string(OnboardingFailed), tenantID, owner, name,
+		string(OnboardingProvisioning), nullTimePtr(&since))
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed: rows affected: %w", err)
+	}
+	return n > 0, nil
 }
 
 // CountTenantReviewsToday returns the number of run

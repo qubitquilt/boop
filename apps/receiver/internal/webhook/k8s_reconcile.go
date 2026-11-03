@@ -170,6 +170,7 @@ func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration
 			}
 			tickCtx, tickCancel := context.WithTimeout(pollerCtx, 30*time.Second)
 			h.reconcileRunLifecycleOnce(tickCtx)
+			h.reconcileOnboardingsOnce(tickCtx)
 			h.reconcileJobsOnce(tickCtx)
 			tickCancel()
 			t.Reset(interval)
@@ -209,6 +210,169 @@ func (h *Handler) reconcileRunLifecycleOnce(ctx context.Context) {
 	} else if n > 0 {
 		h.logger.Info("reconciled orphaned runs", "count", n)
 	}
+}
+
+// onboardingGrace bounds how long a row may sit in "provisioning"
+// with no init Job in the namespace before the reconciler calls the
+// attempt dead. OnboardTenantRepo writes the row and then submits the
+// Job microseconds later, so the window covers a slow API call and a
+// receiver crash between the two — not a slow clone. A Job that is
+// merely slow still exists, and existence is what the check tests.
+const onboardingGrace = 10 * time.Minute
+
+// onboardingClockSkew is how far behind the attempt's clock a terminal
+// Job's creationTimestamp may read and still count as that attempt's
+// own Job. The two values are not comparable at full precision, for two
+// reasons: they come from different clocks (creationTimestamp from the
+// API server, provisioning_since from the receiver on upsert or the
+// database on a state write), and the API server records
+// creationTimestamp as a whole second while the row clock keeps
+// sub-second precision. Either one alone would make an exact comparison
+// discard a genuine current-attempt failure — a Job created in the same
+// second as the restamp already reads as older than its own attempt.
+//
+// Two seconds covers both and stays three orders of magnitude below a
+// real leftover's age: a resync follows an attempt that has already run
+// to its deadline or been TTL'd out.
+//
+// The tolerance is one-sided on purpose. It absorbs a Job that reads
+// OLDER than it is, which is what a lagging API server clock and the
+// whole-second truncation both produce. If the receiver's clock instead
+// runs ahead of the API server by more than this, a genuine failure is
+// not attributed here; it is reported when the Job reaches its TTL and
+// the row falls into the not-found branch. Late, never wrong - which is
+// the direction to fail in, so there is no symmetric correction.
+const onboardingClockSkew = 2 * time.Second
+
+// reconcileOnboardingsOnce is the onboarding half of a reconciler
+// tick: it turns a wedged attempt into a "failed" row.
+//
+// Neither half of this could be answered before: the row said
+// "provisioning" whether the clone was running or had died, and the
+// Job that would have told the difference is deleted by
+// TTLSecondsAfterFinished an hour after it finishes. A tenant seen
+// nothing but a pulsing in-flight badge, forever.
+//
+// The two cases the walk resolves:
+//
+//   - the init Job exists and is terminal — the attempt is over and
+//     the row never reached "ready", so the completion callback
+//     never landed. Marked failed immediately.
+//   - no init Job exists and the row is older than onboardingGrace —
+//     the Job was TTL'd, deleted, or never created. Marked failed.
+//
+// A running Job is left alone, as is a row younger than the grace.
+// Marking failed is not terminal for the user: Resync flips the row
+// back to provisioning and submits a fresh Job, and
+// createInitJobForTenantRepo replaces the finished one it finds.
+//
+// The mark is a compare-and-set on the snapshot
+// (MarkOnboardingFailedIfProvisioning): the completion callback and a
+// resync both legitimately move the row between the List above and the
+// write below, and neither may be overwritten by a verdict reached
+// before they did.
+func (h *Handler) reconcileOnboardingsOnce(ctx context.Context) {
+	if h.store == nil || h.kube == nil {
+		return
+	}
+	rows, err := h.store.ListProvisioningTenantRepos(ctx)
+	if err != nil {
+		h.logger.Warn("reconcile onboardings: list", "err", err)
+		return
+	}
+	for _, row := range rows {
+		h.reconcileOneOnboarding(ctx, row)
+	}
+}
+
+// reconcileOneOnboarding classifies one provisioning row. Every
+// unknown (a kube read error) leaves the row untouched: the next tick
+// retries, and guessing a failure would be worse than the delay.
+func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRepo) {
+	// ListProvisioningTenantRepos filters on the column, so this is
+	// structurally unreachable today; the check exists because a nil
+	// here would panic a background goroutine, and a receiver crash is
+	// a worse outcome than a skipped classification.
+	if row.ProvisioningSince == nil {
+		return
+	}
+	jobName := initJobNameFor(row.TenantID, row.Owner, row.Name)
+	job, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, jobName, metav1.GetOptions{})
+	var reason string
+	switch {
+	case err == nil:
+		if !jobIsTerminal(job) {
+			return
+		}
+		// A terminal Job is this attempt's only if it was created when
+		// the attempt started. A resync restamps the clock before it
+		// replaces the old terminal Job, so a tick landing in that gap
+		// would otherwise read the PREVIOUS attempt's Job and call it
+		// this one's failure — a verdict that self-heals at the new
+		// Job's callback but shows "failed" until then.
+		//
+		// The tolerance is the whole comparison: see
+		// onboardingClockSkew for why an exact one is unusable.
+		//
+		// What the tolerance buys in exchange is named here rather than
+		// left as an oversight: a Job created inside the window before a
+		// NEW attempt's clock is indistinguishable from that attempt's
+		// own Job. Reaching it takes a second onboarding within two
+		// seconds of the previous one, and the verdict is not durable —
+		// the fresh attempt's callback overwrites it when the clone
+		// succeeds. Telling them apart needs the attempt's identity on
+		// the row (a stored Job UID and a migration), which is more
+		// machinery than a self-healing corner earns.
+		if job.CreationTimestamp.Time.Before(row.ProvisioningSince.Add(-onboardingClockSkew)) {
+			return
+		}
+		// deriveTerminalState is the package's one derivation of what
+		// a terminal Job says, and the string a review run's row
+		// carries; an init Job's receipt should read the same way.
+		status, errMsg, _ := deriveTerminalState(job)
+		if status == store.StatusSucceeded {
+			reason = fmt.Sprintf("init job %s succeeded but its completion callback never landed", jobName)
+		} else {
+			reason = fmt.Sprintf("init job %s failed: %s", jobName, errMsg)
+		}
+	case isNotFound(err):
+		// The clock is guaranteed by the guard at the top of this
+		// function; only its age decides whether a vanished Job is
+		// evidence yet.
+		if time.Since(*row.ProvisioningSince) < onboardingGrace {
+			return
+		}
+		reason = fmt.Sprintf("init job %s is gone", jobName)
+	default:
+		h.logger.Warn("reconcile onboarding: read init job",
+			"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "err", err)
+		return
+	}
+	// The CAS is the race guard, not decoration: the completion
+	// callback or a resync may have moved the row since the List.
+	// Silence on a skipped mark is correct — the row's new state is the
+	// truer answer than this tick's verdict.
+	//
+	// The other half of the bargain lives in
+	// CompleteTenantRepoOnboarding: a justified failed mark is only
+	// recoverable because that write is unconditional, so the resync's
+	// fresh Job can still make the row ready. If that site ever grows a
+	// prior-state guard, this mark stops being recoverable and this
+	// comment is where the coupling is written down.
+	marked, err := h.store.MarkOnboardingFailedIfProvisioning(ctx, row.TenantID, row.Owner, row.Name, *row.ProvisioningSince)
+	if err != nil {
+		h.logger.Warn("reconcile onboarding: mark failed",
+			"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "err", err)
+		return
+	}
+	if !marked {
+		return
+	}
+	// Logged at Warn, not Info: this line is the only durable record
+	// of why a tenant's repo stopped working, because the Job it names
+	// is deleted an hour later.
+	h.logger.Warn("reconcile onboarding: marked failed",
+		"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "reason", reason)
 }
 
 // reconcileJobsOnce runs one pass of the reconciler. It
