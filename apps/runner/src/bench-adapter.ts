@@ -681,7 +681,7 @@ export async function runBenchAdapter(
   if (file.findings.length === 0 && (state.findings?.length ?? 0) > 0) {
     console.log(
       mergePool
-        ? `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but none serialized — every kept finding lacked a resolvable anchor or message (no line guessed)`
+        ? `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but none serialized — every kept finding was a verified non-issue or lacked a resolvable anchor or message (no line guessed)`
         : `[bench] note: ${state.findings?.length} finding(s) survived the pipeline but the narrator posted no inline comments — the findings file is empty because every anchor was folded into the summary`,
     );
   }
