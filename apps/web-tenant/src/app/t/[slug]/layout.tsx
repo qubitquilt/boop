@@ -19,18 +19,29 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  *
  * Review B2/F3: the role comes from the LIVE
  * /api/me/tenants (60s-cached, BOOP-78), not the
- * mint-time claim snapshot. 401/403/404 is an auth or
- * "not found" answer (honest notFound on the shell);
- * every other failure rethrows into the app error
- * boundary rather than folding into not-a-member
- * (BOOP-474).
+ * mint-time claim snapshot. Auth answers render an honest
+ * notFound on the shell — the summary read's 401/403/404
+ * and the membership read's 401/403. Every other failure
+ * rethrows into the app error boundary rather than
+ * folding into not-a-member (BOOP-474). A 404 from the
+ * membership read is a missing route, i.e. a receiver
+ * fault, and takes the error boundary.
  */
 
 /**
  * The shell's live membership list. Status drives the outcome, and it
  * follows the same rule as the summary read: 200 answers the list,
  * 401/403 is an auth answer the layout renders as notFound(), and every
- * other status throws into the app error boundary (BOOP-474 review).
+ * other status throws into the app error boundary.
+ *
+ * The list itself only feeds the workspace switcher and the display
+ * role, so dropping it would not have to hide the page. A 401/403 is
+ * different: it says the session the summary read just accepted is not
+ * valid (or the two reads disagree about the same cookie), so the shell
+ * fails closed to notFound instead of rendering a member-shaped page on
+ * an auth answer. That tradeoff is deliberate (BOOP-474, exit
+ * criterion): a transient 401/403 hides the workspace until the reader
+ * retries or signs in again.
  */
 async function fetchMembershipsForShell(): Promise<
   MeTenantsResponse["tenants"]
@@ -76,6 +87,11 @@ export default async function TenantLayout(props: {
     }
     throw err;
   }
+  // A 200 list that omits the slug is a stale cache row (the endpoint is
+  // cached for 60s, BOOP-78), not an auth answer: the summary read and
+  // the receiver's RBAC already admitted this caller, so show the lowest
+  // display role. Authorization never rides on this value — the settings
+  // layout re-reads the live role and every endpoint checks membership.
   const role =
     memberships.find((tenant) => tenant.id === slug)?.role ?? "member";
 
@@ -89,7 +105,7 @@ export default async function TenantLayout(props: {
       user={{
         initials: "ME",
         name: "You",
-        subtitle: role ?? "Member",
+        subtitle: role,
       }}
     >
       <TenantTopbar />

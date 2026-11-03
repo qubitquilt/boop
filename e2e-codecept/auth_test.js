@@ -270,6 +270,36 @@ Scenario("an unknown tenant still renders not-found", async ({ I }) => {
   await dontSeeTextLoose(I, "Something went sideways loading this page");
 });
 
+Scenario("a 5xx on the tenant summary renders the error boundary", async ({ I }) => {
+  // The headline BOOP-474 path: the summary read itself is the failure,
+  // and no membership read can mask it. This is the scenario that would
+  // catch a split where only the membership read keeps rethrowing.
+  await enterTenantWithSummaryStatus(I, 500);
+
+  await seeTextLoose(I, "Something went sideways loading this page");
+  await seeTextLoose(I, "Try again");
+  await dontSeeTextLoose(I, "This page could not be found");
+});
+
+Scenario("the error boundary retry refetches after the receiver recovers", async ({ I }) => {
+  // The retry action has to request a fresh server render, not just
+  // clear the client boundary around the same failed payload. Clear the
+  // switch, click, and the page must render again.
+  await enterTenantWithSummaryStatus(I, 500);
+  await seeTextLoose(I, "Something went sideways loading this page");
+
+  await I.setCookie({
+    name: "boop_test_tenant",
+    value: "recovered",
+    domain: "localhost",
+    path: "/",
+  });
+
+  await I.click("Try again");
+  await seeTextLoose(I, "Open pull requests");
+  await dontSeeTextLoose(I, "Something went sideways loading this page");
+});
+
 Scenario("a 403 on the tenant summary stays not-found", async ({ I }) => {
   // 403 is "not a member of this tenant": the other half of the
   // notFound() arm, kept from before BOOP-474.

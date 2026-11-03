@@ -54,12 +54,8 @@ export const tenantHandlers = [
       /^\/api\/tenants\/[^/]+$/.test(pathname) &&
       injectedTenantStatus(req) !== null,
     handle: ({ req, res }) => {
+      // match() only selects this handler once the switch parsed a status.
       const status = injectedTenantStatus(req);
-      if (status === null) {
-        // Unreachable: match() only fires when the switch is present.
-        sendJSON(res, 500, { error: "mock receiver: missing status switch" });
-        return;
-      }
       sendJSON(res, status, {
         error: `mock receiver: injected tenant summary failure ${status}`,
       });
