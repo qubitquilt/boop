@@ -21,19 +21,25 @@
 
 ## 2. Headline results (do not re-derive; here for reference)
 
-| Metric (25 PRs)        | Grounded                                                              | Augmented     |
-| ---------------------- | --------------------------------------------------------------------- | ------------- |
-| Macro P / R            | 86.2% / 15.2%                                                         | 86.5% / 21.2% |
-| Micro P / R            | 90.2% / 14.5%                                                         | 88.0% / 19.1% |
-| By severity (macro)    | high P=100% R=19.8% · med P=94.4% R=20.7% · low P=61.1% R=6.1%        |               |
-| Zero-recall categories | maintainability (44 gTP), documentation (21), performance (12)        |               |
-| Best categories        | correctness GR=30.7%; api-architecture GR=14.6%; reliability GR=12.9% |               |
+| Metric (25 PRs; grounded macro P averages 22) | Grounded                                                              | Augmented     |
+| --------------------------------------------- | --------------------------------------------------------------------- | ------------- |
+| Macro P / R                                   | 86.2% / 15.2%                                                         | 86.5% / 21.2% |
+| Micro P / R                                   | 90.2% / 14.5%                                                         | 88.0% / 19.1% |
+| By severity (macro)                           | high P=100% R=19.8% · med P=94.4% R=20.7% · low P=61.1% R=6.1%        |               |
+| Zero-recall categories                        | maintainability (44 gTP), documentation (21), performance (12)        |               |
+| Best categories                               | correctness GR=30.7%; api-architecture GR=14.6%; reliability GR=12.9% |               |
+
+Grounded macro precision averages 22 PRs: the three PRs whose candidates were
+all novel have null grounded precision and are skipped. Macro augmented
+precision and both recall averages include all 25 PRs.
 
 Candidate outcomes: 75 findings → 46 matched TP, 20 novel TP, 5 matched FP, 4 novel FP
 (9 FP total). Golden set: 352 TPs across 25 PRs.
 
 **Key interpretation:** recall is volume-capped — even perfect matching gives ≤75/352 ≈ 21%.
-Precision headroom (86–90%) can be spent on emitting more findings. Priorities, in order:
+Grounded precision excludes unmatched findings, so it is not a direct estimate of
+how much precision headroom remains. In this run, 66/75 candidates were judged
+valid and 20/24 unmatched candidates were novel TPs. Priorities, in order:
 
 1. Audit why maintainability / documentation / performance scored 0 — likely the review prompt,
    taxonomy, or narrator filter drops those categories entirely.

@@ -216,9 +216,10 @@ Five PRs produced zero grounded matches, but four of them produced valid novel
 findings. Examples:
 
 - `scotthamilton77/agents-config#1` — 25 golden findings, 0 matches, 2 novel FPs.
-  Both FPs assert external Codex behaviour ("Codex looks for user-level skills
-  in `~/.agents/skills`", "Codex custom agents use TOML"). Those are factual
-  claims the pipeline could not verify from the repository, and they were wrong.
+  Both novel FPs on this PR assert external Codex behaviour ("Codex looks for
+  user-level skills in `~/.agents/skills`", "Codex custom agents use TOML"). The
+  judge classified them as false positives; this analysis did not independently
+  verify those product claims against an authoritative source.
 - `simnaut/emdash#2` — 6 golden, 0 matches, 3 strong novel TPs (key stability,
   internal-origin sitemap, provider persistence coupling). The review is useful;
   the grounded score says zero.
@@ -232,21 +233,30 @@ candidate set by file and category. The question is "was the file reviewed and t
 issue missed, or was it never in scope?" Without the golden checkout in this
 environment, that analysis is the first thing to do in a ReviewBench checkout.
 
-### 4.7 The precision loss is concentrated in low severity and pre-existing code
+### 4.7 The false positives are concentrated in low severity
 
-- 4 of 9 FPs are low severity (`low` precision 61-67% vs 94-100% for
-  high/medium).
-- 3 of the 5 matched FPs are security findings about pre-existing behaviour
-  (symlink canonicalization, regex ReDoS, symlinked media root). They may be real
-  issues, but if the golden reviewers rejected them, the likely cause is that the
-  defect exists at base and the PR only touches nearby code.
-- Both novel FPs are external-fact claims.
+- **8 of 9 FPs are low severity**: all 4 novel FPs and 4 of the 5 matched FPs.
+  Only 1 matched FP is medium; none are high. Low-severity precision is 61-67%,
+  versus 94-100% for high/medium.
+- **3 of the 5 matched FPs are security-category findings** (symlink
+  canonicalization, regex ReDoS, symlinked media root). The scoring data does not
+  establish why the judge labeled them FP. The golden set also counts
+  pre-existing and exacerbated-by-PR findings as TPs, so pre-existing status
+  alone is not evidence for their rejection.
+- **2 of 4 novel FPs are external-fact claims** about Codex paths and formats
+  (agents-config#1). The other 2 are in-repository code claims: JavaScript's
+  `$` regex behavior (TechDebtMCP#135) and a GET-only route for an MCP service
+  (Mcp-Docker#29). The judge classified all 4 as novel FPs, but the two code
+  claims may be real defects missing from the golden set; they need independent
+  validation.
 
-**Improvement:** add a "introduced by this PR" check — does the defect exist at
-`base`? If yes, demote or drop it, or label it pre-existing. For claims about
-third-party products, require a citation from the repository or mark the finding
-as an assumption instead of a defect. Both changes raise precision without
-lowering recall on genuine regressions.
+**Improvement:** treat the low-severity precision gap as a hypothesis for the
+next A/B, not as proof that filtering low-severity findings will improve the
+trade. Keep the pre-existing label as product context, not a benchmark precision
+lever: the golden set credits some such findings as TPs. An evidence rule for
+external facts addresses only the two Codex claims; investigate the two
+in-repository claims separately. Measure each control's precision and recall
+effect before claiming a gain.
 
 ### 4.8 Message form costs matching
 
@@ -283,14 +293,14 @@ Ordered by expected impact per unit of work. Each item names how to verify it.
 | 7   | Add documentation-accuracy and performance lenses; guarantee a pattern/maintainability slot on every PR | Opens 77 golden findings (22%) that are now unreachable              | Non-zero candidates in all three categories      |
 | 8   | Turn on chunking for large PRs in the bench profile, or record that it was off                          | Large PRs (30 files / 1,575 lines average) may not get full coverage | Recall stratified by diff size                   |
 
-### P2 — raise precision and actionability
+### P2 — test precision hypotheses and improve actionability
 
-| #   | Change                                                                 | Expected effect                                                 | Verify                       |
-| --- | ---------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------- |
-| 9   | "Introduced by this PR" gate (check the defect at base)                | Removes pre-existing-issue FPs, the bulk of the matched-FP loss | FP count, security precision |
-| 10  | Evidence rule for external facts (cite the repo or mark as assumption) | Removes the Codex-style novel FPs                               | Novel FP count               |
-| 11  | Declarative claim shape for findings; no question-form                 | Better matching and clearer review comments                     | Spot-check, then match rate  |
-| 12  | Low-severity bar: require causal involvement of the changed line       | Low precision 61-67% is the weakest bucket                      | Low-severity precision       |
+| #   | Change                                                                       | Expected effect                                                                                                         | Verify                                                                 |
+| --- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 9   | Label findings whose anchor window is unchanged at base                      | Gives authors context; the golden set credits some pre-existing findings as TPs, so this is not a bench precision lever | Summary label; finding stays in bench output                           |
+| 10  | Evidence rule for external facts (cite evidence or mark as assumption)       | Targets the 2 Codex claims among 4 novel FPs; does not address the 2 in-repo claims                                     | External-claim FP count; validate the remaining code claims separately |
+| 11  | Declarative claim shape for findings; no question-form                       | May improve matching and clarity; untested in this run                                                                  | Controlled A/B: per-PR match rate and validity                         |
+| 12  | Test a low-severity evidence bar; require causal involvement of changed code | 8 of 9 FPs are low, but this does not prove a stricter bar improves the trade                                           | Same-PR A/B: low TP and FP counts, not precision alone                 |
 
 ### P3 — improve the benchmark as an instrument
 

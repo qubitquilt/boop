@@ -27,6 +27,11 @@ file remains sortable.
 | ---------- | ------------------------------------------------------------------ | --------- | ------------ | --------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-08-31 | [qubitquilt/boop#221](https://github.com/qubitquilt/boop/pull/221) | `7031b93` | 940 s        | low (narrator failed) | 2 / 5 / 2        | LFS install guard + pullLfsAll guard, allSettled in pullLfsPaths, ENOENT-only setup fallback, intra-step retry, Dockerfile Ruby symlink, prompt-section ordering. See [2026-08-31-pr221-7031b93.md](./2026-08-31-pr221-7031b93.md). |
 
+## Benchmark evaluation
+
+The ReviewBench evaluation is a separate evidence bundle, not a BoopPr review
+retro: [2026-11-02 run and analysis](../bench-eval-20261102-150555/RETRO.md).
+
 ## When to write a retro
 
 - A BoopPr review surfaces a blocking finding that the author
