@@ -257,22 +257,31 @@ const until = Date.now() + 60_000;
 while (Date.now() < until) {}
 `,
     );
+    // The parent's kill deadline starts at spawn, and a cold node
+    // process on a loaded CI runner can take longer than the old 100ms
+    // to even write its pid file — the parent killed the child before
+    // the fixture could report itself, which is what flaked. The child
+    // busy-loops for 60s, so a 2s deadline still kills a wedged child;
+    // the extra time only gives startup room.
     const outcome = spawnAdapter(
       { ...process.env, CHILD_PID_FILE: pidFile },
       wedgedScript,
-      100,
+      2000,
     ).then(
       () => "resolved" as const,
       (error: unknown) => error,
     );
     // The child reports its PID before it blocks, so the failure path
     // can stop a wedged fixture instead of waiting out its busy loop.
-    pid = Number(await waitForText(pidFile, 5000));
+    // The wait is generous on purpose: the assertion under test is the
+    // DEADLINE kill, not how fast a freshly spawned node process can
+    // start. The pid file normally appears in well under a second.
+    pid = Number(await waitForText(pidFile, 20_000));
     assert.ok(Number.isInteger(pid) && pid > 0, "the child must report its pid");
     try {
       const result = await Promise.race([
         outcome,
-        sleep(2000).then(() => "timeout" as const),
+        sleep(5000).then(() => "timeout" as const),
       ]);
       assert.notEqual(result, "timeout", "the deadline did not stop the child");
       assert.ok(result instanceof Error, "the child must fail on the deadline");
