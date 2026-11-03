@@ -1948,3 +1948,70 @@ func TestReconcileOnboardingsOnce_LeavesRunningJobAlone(t *testing.T) {
 		t.Errorf("state = %q, want provisioning", got.OnboardingState)
 	}
 }
+
+// The completion callback can land between the List that produced the
+// snapshot and the mark. A row that reached "ready" must keep it: the
+// verdict was reached from a snapshot that no longer describes the row.
+func TestReconcileOneOnboarding_DoesNotFailAReadyRow(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+	stale, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	if err := st.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingReady); err != nil {
+		t.Fatalf("simulate the callback: %v", err)
+	}
+
+	h := newReconcileTestHandler(t, st, initJobForReconcile(true))
+	h.reconcileOneOnboarding(ctx, stale)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingReady {
+		t.Errorf("state = %q, want ready kept", got.OnboardingState)
+	}
+}
+
+// A resync restamps the clock and replaces the Job. The stale
+// snapshot's age must not fail that fresh attempt from the gap between
+// the old Job's delete and the new one's create.
+func TestReconcileOneOnboarding_DoesNotFailAFreshResync(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+	stale, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	// OnboardTenantRepo's write: provisioning again, clock restamped.
+	resync := store.TenantRepo{
+		TenantID:        "acme",
+		Owner:           "alpha",
+		Name:            "boop",
+		PVCName:         "boop-acme-alpha-boop",
+		LeaseName:       "boop-acme-alpha-boop-lock",
+		OnboardingState: store.OnboardingProvisioning,
+	}
+	if _, err := st.UpsertTenantRepo(ctx, resync); err != nil {
+		t.Fatalf("simulate the resync: %v", err)
+	}
+
+	// No Job in the namespace: the delete/create gap.
+	h := newReconcileTestHandler(t, st)
+	h.reconcileOneOnboarding(ctx, stale)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning kept", got.OnboardingState)
+	}
+	if got.ProvisioningSince == nil {
+		t.Error("provisioning_since cleared on a row that was never failed")
+	}
+}

@@ -241,6 +241,12 @@ const onboardingGrace = 10 * time.Minute
 // Marking failed is not terminal for the user: Resync flips the row
 // back to provisioning and submits a fresh Job, and
 // createInitJobForTenantRepo replaces the finished one it finds.
+//
+// The mark is a compare-and-set on the snapshot
+// (MarkOnboardingFailedIfProvisioning): the completion callback and a
+// resync both legitimately move the row between the List above and the
+// write below, and neither may be overwritten by a verdict reached
+// before they did.
 func (h *Handler) reconcileOnboardingsOnce(ctx context.Context) {
 	if h.store == nil || h.kube == nil {
 		return
@@ -259,6 +265,13 @@ func (h *Handler) reconcileOnboardingsOnce(ctx context.Context) {
 // unknown (a kube read error) leaves the row untouched: the next tick
 // retries, and guessing a failure would be worse than the delay.
 func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRepo) {
+	// ListProvisioningTenantRepos filters on the column, so this is
+	// structurally unreachable today; the check exists because a nil
+	// here would panic a background goroutine, and a receiver crash is
+	// a worse outcome than a skipped classification.
+	if row.ProvisioningSince == nil {
+		return
+	}
 	jobName := initJobNameFor(row.TenantID, row.Owner, row.Name)
 	job, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, jobName, metav1.GetOptions{})
 	var reason string
@@ -267,14 +280,21 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 		if !jobIsTerminal(job) {
 			return
 		}
+		// deriveTerminalState is the package's one derivation of what
+		// a terminal Job says, and the string a review run's row
+		// carries; an init Job's receipt should read the same way.
+		status, errMsg, _ := deriveTerminalState(job)
 		reason = fmt.Sprintf("init job %s finished without completing onboarding", jobName)
-		if job.Status.Succeeded > 0 {
+		if status == store.StatusSucceeded {
 			reason = fmt.Sprintf("init job %s succeeded but its completion callback never landed", jobName)
-		} else if c := failedCondition(job); c != "" {
-			reason = fmt.Sprintf("init job %s failed: %s", jobName, c)
+		} else {
+			reason = fmt.Sprintf("init job %s failed: %s", jobName, errMsg)
 		}
 	case isNotFound(err):
-		if row.ProvisioningSince == nil || time.Since(*row.ProvisioningSince) < onboardingGrace {
+		// The clock is guaranteed by the guard at the top of this
+		// function; only its age decides whether a vanished Job is
+		// evidence yet.
+		if time.Since(*row.ProvisioningSince) < onboardingGrace {
 			return
 		}
 		reason = fmt.Sprintf("init job %s is gone", jobName)
@@ -283,9 +303,24 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 			"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "err", err)
 		return
 	}
-	if err := h.store.MarkOnboardingState(ctx, row.TenantID, row.Owner, row.Name, store.OnboardingFailed); err != nil {
+	// The CAS is the race guard, not decoration: the completion
+	// callback or a resync may have moved the row since the List.
+	// Silence on a skipped mark is correct — the row's new state is the
+	// truer answer than this tick's verdict.
+	//
+	// The other half of the bargain lives in
+	// CompleteTenantRepoOnboarding: a justified failed mark is only
+	// recoverable because that write is unconditional, so the resync's
+	// fresh Job can still make the row ready. If that site ever grows a
+	// prior-state guard, this mark stops being recoverable and this
+	// comment is where the coupling is written down.
+	marked, err := h.store.MarkOnboardingFailedIfProvisioning(ctx, row.TenantID, row.Owner, row.Name, *row.ProvisioningSince)
+	if err != nil {
 		h.logger.Warn("reconcile onboarding: mark failed",
 			"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "err", err)
+		return
+	}
+	if !marked {
 		return
 	}
 	// Logged at Warn, not Info: this line is the only durable record
@@ -293,17 +328,6 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 	// is deleted an hour later.
 	h.logger.Warn("reconcile onboarding: marked failed",
 		"tenant", row.TenantID, "owner", row.Owner, "name", row.Name, "reason", reason)
-}
-
-// failedCondition returns the terminal Job's failure message, or ""
-// when the controller recorded none.
-func failedCondition(job *batchv1.Job) string {
-	for _, c := range job.Status.Conditions {
-		if c.Type == batchv1.JobFailed && c.Status == corev1.ConditionTrue {
-			return c.Message
-		}
-	}
-	return ""
 }
 
 // reconcileJobsOnce runs one pass of the reconciler. It

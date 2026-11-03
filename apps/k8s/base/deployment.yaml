@@ -163,11 +163,19 @@ spec:
                   key: TARGET_NAMESPACE
             # The onboarding PVC requests ReadWriteMany. Unset means
             # "cluster default"; see the key's comment in base/config.yaml.
+            # optional: the receiver already treats an unset value as
+            # "use the cluster default", so a boop-config that predates
+            # this key must not hold the pod in
+            # CreateContainerConfigError — and the Deployment can apply
+            # before the ConfigMap within one sync. A required ref here
+            # would take webhooks, review Jobs, and the reconciler down
+            # together for want of a value whose absence is legal.
             - name: TENANT_PVC_STORAGE_CLASS
               valueFrom:
                 configMapKeyRef:
                   name: boop-config
                   key: TENANT_PVC_STORAGE_CLASS
+                  optional: true
             - name: WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:

@@ -719,6 +719,14 @@ func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name, 
 // delete); the init Job retries once and then exits
 // non-zero, which K8s surfaces as a failed init Job.
 //
+// The state write is deliberately unconditional, with no prior-state
+// guard, and that is load-bearing for the reconciler: a mark of
+// "failed" there is a verdict justified by the snapshot it read, and the
+// resync's fresh Job must still be able to make the row "ready" through
+// this callback. A prior-state guard added here turns that recovery
+// into a permanent failure; the coupling is named at
+// reconcileOneOnboarding too.
+//
 // The store call is split into two: MarkOnboardingState
 // for the load-bearing state flip, then a targeted
 // UPDATE for the timestamp / SHA. We avoid the

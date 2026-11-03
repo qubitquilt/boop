@@ -771,13 +771,55 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 			-- state describes. Keeping it on "ready" would hand a
 			-- later re-onboard a stale age, and the reconciler
 			-- would mark that attempt failed on its first tick.
-			provisioning_since = CASE WHEN $1 = 'provisioning' THEN provisioning_since ELSE NULL END
+			-- Entering "provisioning" without one would be the
+			-- reverse hole: ListProvisioningTenantRepos filters on
+			-- the column, so the row would carry the state with no
+			-- clock and be skipped by every tick forever.
+			provisioning_since = CASE WHEN $1 = 'provisioning'
+				THEN COALESCE(provisioning_since, now())
+				ELSE NULL END
 		WHERE tenant_id = $2 AND owner = $3 AND name = $4
 	`, string(state), tenantID, owner, name)
 	if err != nil {
 		return fmt.Errorf("store: mark onboarding state: %w", err)
 	}
 	return nil
+}
+
+// MarkOnboardingFailedIfProvisioning marks a tenant_repo "failed" only
+// while it is still the provisioning attempt the caller read.
+//
+// The caller is the reconciler, which decides from a row snapshot its
+// List handed it. Two things can move between that List and this write:
+// the completion callback flipping the row "ready" — a sync that
+// actually succeeded must not be failed after the fact — and a resync
+// restamping provisioning_since for a fresh attempt, whose age must not
+// be judged by the stale snapshot. Both are closed by compare-and-set on
+// the two columns the decision was made from, the same shape
+// ReleaseLease applies to holderIdentity. A false return means the row
+// moved on and nothing was written; that is the answer, not an error.
+//
+// A missing row is a no-op, matching MarkOnboardingState.
+func (s *Store) MarkOnboardingFailedIfProvisioning(ctx context.Context, tenantID, owner, name string, since time.Time) (bool, error) {
+	if tenantID == "" || owner == "" || name == "" {
+		return false, errors.New("store: MarkOnboardingFailedIfProvisioning: empty key")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenant_repos
+		SET onboarding_state = $1, provisioning_since = NULL
+		WHERE tenant_id = $2 AND owner = $3 AND name = $4
+			AND onboarding_state = $5
+			AND provisioning_since = $6
+	`, string(OnboardingFailed), tenantID, owner, name,
+		string(OnboardingProvisioning), nullTimePtr(&since))
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: mark onboarding failed: rows affected: %w", err)
+	}
+	return n > 0, nil
 }
 
 // CountTenantReviewsToday returns the number of run
