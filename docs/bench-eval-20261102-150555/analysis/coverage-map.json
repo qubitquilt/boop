@@ -13,7 +13,7 @@
     "miss_b_coverage": 0,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 6,
-    "matched": 3
+    "covered_golden_tp": 3
   },
   {
     "pr_key": "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03",
@@ -29,7 +29,7 @@
     "miss_b_coverage": 8,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 1,
-    "matched": 2
+    "covered_golden_tp": 2
   },
   {
     "pr_key": "DisciplinedSoftware_Codebase-Conversion_1-4b46d68c",
@@ -45,7 +45,7 @@
     "miss_b_coverage": 13,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 13,
-    "matched": 5
+    "covered_golden_tp": 5
   },
   {
     "pr_key": "Marvell-Consulting_statswales-frontend_626-30ba27a5",
@@ -61,7 +61,7 @@
     "miss_b_coverage": 5,
     "miss_c_matching": 1,
     "miss_d_on_file_other_issue": 0,
-    "matched": 0
+    "covered_golden_tp": 0
   },
   {
     "pr_key": "NCATSTranslator_translator-ingests_336-efb31e9c",
@@ -77,7 +77,7 @@
     "miss_b_coverage": 0,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 13,
-    "matched": 4
+    "covered_golden_tp": 4
   },
   {
     "pr_key": "PaulStSmith_figlet-comment-generator_32-1d0b6642",
@@ -93,7 +93,7 @@
     "miss_b_coverage": 7,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 0,
-    "matched": 2
+    "covered_golden_tp": 2
   },
   {
     "pr_key": "PierreJanineh_TechDebtMCP_135-16a54f0f",
@@ -109,7 +109,7 @@
     "miss_b_coverage": 1,
     "miss_c_matching": 8,
     "miss_d_on_file_other_issue": 0,
-    "matched": 0
+    "covered_golden_tp": 0
   },
   {
     "pr_key": "allan-mobley-jr_gimmes_468-e1477f8b",
@@ -125,7 +125,7 @@
     "miss_b_coverage": 3,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 2,
-    "matched": 1
+    "covered_golden_tp": 1
   },
   {
     "pr_key": "ardevd_jadx-collaboration_3-853179dc",
@@ -141,7 +141,7 @@
     "miss_b_coverage": 1,
     "miss_c_matching": 6,
     "miss_d_on_file_other_issue": 0,
-    "matched": 2
+    "covered_golden_tp": 2
   },
   {
     "pr_key": "brexhq_CrabTrap_15-5ef0884c",
@@ -157,7 +157,7 @@
     "miss_b_coverage": 7,
     "miss_c_matching": 1,
     "miss_d_on_file_other_issue": 6,
-    "matched": 1
+    "covered_golden_tp": 1
   },
   {
     "pr_key": "brianc_node-postgres_3650-b922f0dd",
@@ -173,7 +173,7 @@
     "miss_b_coverage": 4,
     "miss_c_matching": 2,
     "miss_d_on_file_other_issue": 4,
-    "matched": 1
+    "covered_golden_tp": 1
   },
   {
     "pr_key": "cmik_apilix_12-0c34439a",
@@ -189,7 +189,7 @@
     "miss_b_coverage": 19,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 12,
-    "matched": 5
+    "covered_golden_tp": 5
   },
   {
     "pr_key": "gagneurlab_PROTRIDER_10-b462b109",
@@ -205,7 +205,7 @@
     "miss_b_coverage": 5,
     "miss_c_matching": 9,
     "miss_d_on_file_other_issue": 2,
-    "matched": 5
+    "covered_golden_tp": 5
   },
   {
     "pr_key": "k1LoW_gh-copilot-review_9-f9828193",
@@ -221,7 +221,7 @@
     "miss_b_coverage": 2,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 2,
-    "matched": 3
+    "covered_golden_tp": 3
   },
   {
     "pr_key": "konturio_disaster-ninja-fe_1230-d169e9da",
@@ -237,7 +237,7 @@
     "miss_b_coverage": 0,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 10,
-    "matched": 3
+    "covered_golden_tp": 3
   },
   {
     "pr_key": "mheuss_chronicle_14-04ac4c02",
@@ -253,7 +253,7 @@
     "miss_b_coverage": 4,
     "miss_c_matching": 3,
     "miss_d_on_file_other_issue": 3,
-    "matched": 0
+    "covered_golden_tp": 0
   },
   {
     "pr_key": "renedierking_LANdalf_88-bc1698f4",
@@ -269,7 +269,7 @@
     "miss_b_coverage": 0,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 3,
-    "matched": 2
+    "covered_golden_tp": 2
   },
   {
     "pr_key": "scotthamilton77_agents-config_1-1fc78970",
@@ -285,7 +285,7 @@
     "miss_b_coverage": 19,
     "miss_c_matching": 6,
     "miss_d_on_file_other_issue": 0,
-    "matched": 0
+    "covered_golden_tp": 0
   },
   {
     "pr_key": "scottlz0310_Mcp-Docker_29-e7705d26",
@@ -301,7 +301,7 @@
     "miss_b_coverage": 7,
     "miss_c_matching": 2,
     "miss_d_on_file_other_issue": 9,
-    "matched": 4
+    "covered_golden_tp": 4
   },
   {
     "pr_key": "sdsykes_fastimage_165-8fc7cd32",
@@ -317,7 +317,7 @@
     "miss_b_coverage": 6,
     "miss_c_matching": 4,
     "miss_d_on_file_other_issue": 2,
-    "matched": 2
+    "covered_golden_tp": 2
   },
   {
     "pr_key": "simnaut_emdash_2-41d75006",
@@ -333,7 +333,7 @@
     "miss_b_coverage": 6,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 0,
-    "matched": 0
+    "covered_golden_tp": 0
   },
   {
     "pr_key": "superhighfives_pika_200-b227aff0",
@@ -349,7 +349,7 @@
     "miss_b_coverage": 12,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 5,
-    "matched": 2
+    "covered_golden_tp": 2
   },
   {
     "pr_key": "superyyrrzz_ForgeMap_106-2f3977ed",
@@ -365,7 +365,7 @@
     "miss_b_coverage": 1,
     "miss_c_matching": 13,
     "miss_d_on_file_other_issue": 0,
-    "matched": 1
+    "covered_golden_tp": 1
   },
   {
     "pr_key": "vanyastaff_nebula_224-d5ba86dd",
@@ -381,7 +381,7 @@
     "miss_b_coverage": 6,
     "miss_c_matching": 0,
     "miss_d_on_file_other_issue": 1,
-    "matched": 2
+    "covered_golden_tp": 2
   },
   {
     "pr_key": "wirechat_wirechat_183-6e3156e7",
@@ -397,6 +397,6 @@
     "miss_b_coverage": 8,
     "miss_c_matching": 3,
     "miss_d_on_file_other_issue": 0,
-    "matched": 1
+    "covered_golden_tp": 1
   }
 ]

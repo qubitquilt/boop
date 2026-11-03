@@ -56,6 +56,7 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence_guard
 
 
@@ -245,9 +246,10 @@ def main() -> int:
 
     # changed_files.json decides every scope classification (class a vs
     # b/c/d), so it is pinned to the fingerprint by sha256 and its PR-key
-    # set must equal the run's.
+    # set must equal the run's. The guard loads the file itself, so the
+    # hash and the key check cannot observe different contents.
     failures.extend(
-        evidence_guard.check_changed_files(changed, changed_path, results, fingerprint)
+        evidence_guard.check_changed_files(changed_path, results, fingerprint)
     )
 
     all_records: dict[str, list[dict]] = {}
@@ -285,51 +287,15 @@ def main() -> int:
 
         # The covered-entry metric that drives the classification: matched
         # candidates (any label) and the golden TP entries they cover must
-        # both reconcile with the recorded per-PR block. A matched candidate
-        # may cover two golden TP entries; matched_fp candidates cover only
-        # golden FP entries, which never count toward golden_covered_count.
-        matched_candidates = [
-            candidate
-            for candidate in details[pr_key]
-            if candidate.get("status") in ("matched_tp", "matched_fp")
-        ]
-        golden_tp_indices = {
-            index
-            for index, finding in enumerate(golden_doc["findings"])
-            if finding.get("tp_fp") == "tp"
-        }
-        covered_tp_entries = {
-            golden_index
-            for candidate in matched_candidates
-            for golden_index in (candidate.get("covered_golden_indices") or [])
-            if golden_index in golden_tp_indices
-        }
-        if len(matched_candidates) != recorded_metrics["matched_count"]:
-            failures.append(
-                f"{pr_key}: {len(matched_candidates)} matched candidates, "
-                f"results.json says matched_count "
-                f"{recorded_metrics['matched_count']}"
+        # both reconcile with the recorded per-PR block.
+        failures.extend(
+            evidence_guard.check_covered_entries(
+                pr_key, details[pr_key], golden_doc["findings"], recorded_metrics
             )
-        if (
-            sum(
-                1
-                for candidate in matched_candidates
-                if candidate.get("status") == "matched_tp"
-            )
-            != recorded_metrics["matched_tp_count"]
-        ):
-            failures.append(
-                f"{pr_key}: matched_tp candidates != recorded "
-                f"matched_tp_count {recorded_metrics['matched_tp_count']}"
-            )
-        if len(covered_tp_entries) != recorded_metrics["golden_covered_count"]:
-            failures.append(
-                f"{pr_key}: {len(covered_tp_entries)} golden TP entries "
-                "covered by matched candidates, results.json says "
-                f"golden_covered_count "
-                f"{recorded_metrics['golden_covered_count']}"
-            )
-        sum_covered_tp_entries += len(covered_tp_entries)
+        )
+        sum_covered_tp_entries += evidence_guard.covered_golden_tp_count(
+            details[pr_key], golden_doc["findings"]
+        )
 
         records = classify_pr(
             pr_key, golden_doc, details[pr_key], changed[pr_key]
@@ -360,7 +326,7 @@ def main() -> int:
             "miss_b_coverage": class_counts["b"],
             "miss_c_matching": class_counts["c"],
             "miss_d_on_file_other_issue": class_counts["d"],
-            "matched": class_counts["matched"],
+            "covered_golden_tp": class_counts["matched"],
         })
 
     if sum_covered_tp_entries != fingerprint["aggregates"]["golden_covered_count"]:
@@ -390,7 +356,7 @@ def main() -> int:
         f"({sum(len(v) for v in all_records.values())} golden findings "
         "classified)"
     )
-    print("wrote coverage-map.json (25 PRs)")
+    print("wrote coverage-map.json " f"({len(coverage_rows)} PRs)")
     return 0
 
 

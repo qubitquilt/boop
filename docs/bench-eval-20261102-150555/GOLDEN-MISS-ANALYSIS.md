@@ -116,25 +116,31 @@ python3 analysis/make_tables.py --results-json scoring/results.json
 #   the tables below from those JSONs (same-issue calls encoded there)
 ```
 
-The checks are fatal. The fingerprint file describes exactly one run and
-must carry `run`, all eight `aggregates` keys (`pr_count`, `candidate_count`,
-`matched_count`, `matched_tp_count`, `novel_tp_count`, `novel_fp_count`,
-`golden_tp_count`, `golden_covered_count`), `micro_grounded_recall`, and
-`changed_files_sha256`; an incomplete fingerprint fails at load instead of
-narrowing the checks to the keys it happens to carry. `classify.py` then
-verifies the results.json aggregates against the fingerprint, validates
-every candidate status (`matched_tp` / `matched_fp` / `novel_tp` /
-`novel_fp`) and the per-PR status partition against `candidate_count`,
-reconciles the per-PR covered-entry metrics, checks the
-`changed_files.json` PR-key set against `results.json`, and pins its sha256
-to the fingerprint. `make_tables.py` re-checks the same aggregates and the
-micro recall and, because the tables render derived evidence, binds that
-evidence too: the `coverage-map.json` totals and the
-`miss-classification.json` per-PR TP counts must reconcile with the
-fingerprint, and `changed_files.json` is sha256-checked here as well. Any
-mismatch exits non-zero with nothing written or rendered — the committed
-JSONs cannot be silently regenerated from a changed or partial input, and
-analyzing a different run means passing that run's own fingerprint file.
+The checks are fatal, and every one of them is implemented once in
+`evidence_guard.py`. The fingerprint file describes exactly one run and
+must carry `run`, all eight `aggregates` keys (`pr_count`,
+`candidate_count`, `matched_count`, `matched_tp_count`, `novel_tp_count`,
+`novel_fp_count`, `golden_tp_count`, `golden_covered_count`),
+`micro_grounded_recall`, and `changed_files_sha256`; an incomplete
+fingerprint fails at load instead of narrowing the checks to the keys it
+happens to carry. The guard then verifies the results.json aggregates
+against the fingerprint, validates every candidate status (`matched_tp` /
+`matched_fp` / `novel_tp` / `novel_fp`) and the per-PR status partition
+against `candidate_count`, reconciles the per-PR covered-entry metrics,
+pins `changed_files.json` by sha256 and PR-key set, and — because the
+tables render derived evidence — binds that evidence too: the
+`coverage-map.json` totals and the `miss-classification.json` per-PR class
+counts (a, b, c, d, and covered golden entries) must reconcile with the
+fingerprint and with each other. Any mismatch exits non-zero with nothing
+written or rendered — the committed JSONs cannot be silently regenerated
+from a changed or partial input, and analyzing a different run means
+passing that run's own fingerprint file.
+
+Every failure path has a fixture:
+`python3 analysis/test_evidence_guard.py` (stdlib unittest, no
+dependencies) covers each guard check with a small fixture, and its
+end-to-end cases run `classify.py` as a process against a synthetic
+one-PR run to assert it exits non-zero before anything is written.
 
 **Cross-checks** — every total below is quoted from the recorded aggregates
 and matched by the join, not re-derived:

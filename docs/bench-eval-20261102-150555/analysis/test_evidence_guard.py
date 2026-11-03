@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Failure-path fixtures for evidence_guard (stdlib unittest, no deps).
+
+Every failure path the guard implements gets a fixture: an incomplete
+fingerprint (each missing piece), a sha256 mismatch, a PR-key mismatch, a
+bad candidate status, a broken status partition, a missing per-PR novel
+count, covered-entry drift, derived-evidence drift in either direction
+(coverage-map totals, per-PR class counts), and the class-move case where
+a TP count stays equal but a class flips.
+
+The ClassifyEndToEnd tests run classify.py as a process against a
+synthetic one-PR run and assert the real contract: a mismatch exits
+non-zero BEFORE anything is written.
+
+Run: python3 analysis/test_evidence_guard.py
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import evidence_guard
+
+HERE = Path(__file__).resolve().parent
+
+PR_KEY = "test-owner_test-repo_1-deadbeef"
+
+
+def complete_fingerprint() -> dict:
+    return {
+        "run": "test-run",
+        "aggregates": {
+            "pr_count": 1,
+            "candidate_count": 2,
+            "matched_count": 1,
+            "matched_tp_count": 1,
+            "novel_tp_count": 1,
+            "novel_fp_count": 0,
+            "golden_tp_count": 3,
+            "golden_covered_count": 1,
+        },
+        "micro_grounded_recall": 1 / 3,
+        "changed_files_sha256": "a" * 64,
+    }
+
+
+def golden_findings() -> list[dict]:
+    return [
+        {
+            "file": "src/a.py", "start_line": 1, "end_line": 2,
+            "message": "golden one", "tp_fp": "tp", "severity": "high",
+            "category": "testing", "scope": "introduced-by-pr",
+        },
+        {
+            "file": "src/only-changed.py", "start_line": 5, "end_line": 5,
+            "message": "golden two", "tp_fp": "tp", "severity": "low",
+            "category": "reliability", "scope": "introduced-by-pr",
+        },
+        {
+            "file": "src/only-changed.py", "start_line": 9, "end_line": 9,
+            "message": "golden three", "tp_fp": "tp", "severity": "low",
+            "category": "correctness", "scope": "introduced-by-pr",
+        },
+    ]
+
+
+def candidates() -> list[dict]:
+    return [
+        {
+            "file": "src/a.py", "start_line": 1, "end_line": 1,
+            "message": "candidate one", "status": "matched_tp",
+            "covered_golden_indices": [0], "result_category": "testing",
+        },
+        {
+            "file": "src/b.py", "start_line": 2, "end_line": 2,
+            "message": "candidate two", "status": "novel_tp",
+            "covered_golden_indices": [], "result_category": "reliability",
+        },
+    ]
+
+
+def recorded_metrics() -> dict:
+    return {
+        "candidate_count": 2,
+        "matched_count": 1,
+        "matched_tp_count": 1,
+        "novel_tp_count": 1,
+        "unmatched_fp_count": 0,
+        "golden_tp_count": 3,
+        "golden_covered_count": 1,
+        "grounded_recall": 1 / 3,
+    }
+
+
+def coverage_rows() -> list[dict]:
+    """The coverage row the fixtures classify into: golden index 0 is
+    matched, indices 1 and 2 are class b (in scope, no candidate)."""
+    return [{
+        "pr_key": PR_KEY,
+        "golden_tp": 3,
+        "candidates": 2,
+        "matched_tp": 1,
+        "matched_fp": 0,
+        "novel_tp": 1,
+        "unmatched_fp": 0,
+        "grounded_recall": 1 / 3,
+        "miss_a_scope": 0,
+        "miss_b_coverage": 2,
+        "miss_c_matching": 0,
+        "miss_d_on_file_other_issue": 0,
+        "covered_golden_tp": 1,
+    }]
+
+
+def classification_records() -> dict:
+    records = []
+    for index, finding in enumerate(golden_findings()):
+        cls = "matched" if index == 0 else "b"
+        records.append({
+            "golden_index": index,
+            "file": finding["file"],
+            "category": finding["category"],
+            "severity": finding["severity"],
+            "tp_fp": "tp",
+            "class": cls,
+        })
+    return {PR_KEY: records}
+
+
+def results_document() -> dict:
+    metrics = recorded_metrics()
+    return {
+        "pr_count": 1,
+        "macro": {"overall": dict(metrics)},
+        "micro": {"overall": {"grounded_recall": 1 / 3}},
+        "per_pr": [{"pr_key": PR_KEY, "metrics": {"overall": dict(metrics)}}],
+    }
+
+
+def build_fake_run(base: Path) -> tuple[Path, Path, Path, Path]:
+    """A minimal consistent one-PR run: scoring/, golden/, and an analysis
+    dir holding changed_files.json; returns the four paths plus writes
+    run-fingerprint.json next to the analysis dir's parent."""
+    run_dir = base / "run"
+    golden_dir = base / "golden"
+    analysis_dir = base / "analysis"
+    for directory in (run_dir / "scoring", golden_dir, analysis_dir):
+        directory.mkdir(parents=True)
+
+    results = results_document()
+    (run_dir / "scoring" / "results.json").write_text(json.dumps(results))
+    (run_dir / "scoring" / "results.details.json").write_text(
+        json.dumps([{"pr_key": PR_KEY, "candidate_findings": candidates()}])
+    )
+    (golden_dir / f"{PR_KEY}.json").write_text(json.dumps({
+        "pr_key": PR_KEY,
+        "pr": {"repo": "https://github.com/test-owner/test-repo",
+               "pr_number": 1, "base": "b" * 40, "head": "d" * 40},
+        "findings": golden_findings(),
+    }))
+
+    changed_path = analysis_dir / "changed_files.json"
+    changed_path.write_text(json.dumps(
+        {PR_KEY: ["src/a.py", "src/only-changed.py"]}, indent=2, sort_keys=True,
+    ) + "\n")
+
+    fingerprint = complete_fingerprint()
+    fingerprint["aggregates"] = evidence_guard.recorded_aggregates(results)
+    fingerprint["micro_grounded_recall"] = evidence_guard.recorded_micro_recall(results)
+    fingerprint["changed_files_sha256"] = evidence_guard.sha256_of(changed_path)
+    fingerprint_path = base / "run-fingerprint.json"
+    fingerprint_path.write_text(json.dumps(fingerprint, indent=2))
+    return run_dir, golden_dir, analysis_dir, fingerprint_path
+
+
+class LoadFingerprintTests(unittest.TestCase):
+    def write_and_load(self, fingerprint: dict):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "run-fingerprint.json"
+            path.write_text(json.dumps(fingerprint))
+            return evidence_guard.load_fingerprint(path)
+
+    def test_missing_file_exits(self):
+        with self.assertRaises(SystemExit):
+            evidence_guard.load_fingerprint(Path("/nonexistent/fingerprint.json"))
+
+    def test_missing_run_exits(self):
+        fingerprint = complete_fingerprint()
+        del fingerprint["run"]
+        with self.assertRaises(SystemExit):
+            self.write_and_load(fingerprint)
+
+    def test_missing_aggregates_exits(self):
+        fingerprint = complete_fingerprint()
+        del fingerprint["aggregates"]
+        with self.assertRaises(SystemExit):
+            self.write_and_load(fingerprint)
+
+    def test_partial_aggregates_exits(self):
+        fingerprint = complete_fingerprint()
+        del fingerprint["aggregates"]["golden_covered_count"]
+        with self.assertRaises(SystemExit):
+            self.write_and_load(fingerprint)
+
+    def test_missing_micro_recall_exits(self):
+        fingerprint = complete_fingerprint()
+        del fingerprint["micro_grounded_recall"]
+        with self.assertRaises(SystemExit):
+            self.write_and_load(fingerprint)
+
+    def test_missing_sha256_exits(self):
+        fingerprint = complete_fingerprint()
+        del fingerprint["changed_files_sha256"]
+        with self.assertRaises(SystemExit):
+            self.write_and_load(fingerprint)
+
+    def test_complete_fingerprint_loads(self):
+        self.assertEqual(self.write_and_load(complete_fingerprint())["run"], "test-run")
+
+
+class CheckTests(unittest.TestCase):
+    def test_check_aggregates_detects_mismatch(self):
+        results = results_document()
+        results["macro"]["overall"]["candidate_count"] = 999
+        failures = evidence_guard.check_aggregates(results, complete_fingerprint())
+        self.assertTrue(any("candidate_count" in f for f in failures))
+
+    def test_check_aggregates_passes_when_equal(self):
+        self.assertEqual(
+            evidence_guard.check_aggregates(results_document(), complete_fingerprint()),
+            [],
+        )
+
+    def test_check_micro_recall_detects_mismatch(self):
+        results = results_document()
+        results["micro"]["overall"]["grounded_recall"] = 0.5
+        self.assertTrue(evidence_guard.check_micro_recall(results, complete_fingerprint()))
+
+    def test_check_changed_files_detects_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "changed_files.json"
+            path.write_text(json.dumps({PR_KEY: ["src/a.py"]}))
+            failures = evidence_guard.check_changed_files(
+                path, results_document(), complete_fingerprint()
+            )
+        self.assertTrue(any("sha256 mismatch" in f for f in failures))
+
+    def test_check_changed_files_detects_key_set_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "changed_files.json"
+            fingerprint = complete_fingerprint()
+            path.write_text(json.dumps({PR_KEY: ["src/a.py"]}))
+            fingerprint["changed_files_sha256"] = evidence_guard.sha256_of(path)
+            results = results_document()
+            results["per_pr"].append({
+                "pr_key": "other-owner_other-repo_9-00000000",
+                "metrics": {"overall": dict(recorded_metrics())},
+            })
+            failures = evidence_guard.check_changed_files(path, results, fingerprint)
+        self.assertTrue(any("PR keys do not match" in f for f in failures))
+
+    def test_check_candidate_statuses_rejects_unknown_status(self):
+        candidates_list = candidates()
+        candidates_list[1]["status"] = "mysteriously_unjudged"
+        failures = evidence_guard.check_candidate_statuses(
+            PR_KEY, candidates_list, recorded_metrics()
+        )
+        self.assertTrue(any("invalid status" in f for f in failures))
+
+    def test_check_candidate_statuses_rejects_partition_break(self):
+        metrics = recorded_metrics()
+        metrics["candidate_count"] = 3
+        failures = evidence_guard.check_candidate_statuses(PR_KEY, candidates(), metrics)
+        self.assertTrue(any("partition check failed" in f for f in failures))
+
+    def test_check_candidate_statuses_fails_on_missing_novel_count(self):
+        metrics = recorded_metrics()
+        del metrics["novel_tp_count"]
+        failures = evidence_guard.check_candidate_statuses(PR_KEY, candidates(), metrics)
+        self.assertTrue(any("novel_tp_count (None)" in f for f in failures))
+
+    def test_check_covered_entries_detects_drift(self):
+        metrics = recorded_metrics()
+        metrics["golden_covered_count"] = 2
+        failures = evidence_guard.check_covered_entries(
+            PR_KEY, candidates(), golden_findings(), metrics
+        )
+        self.assertTrue(any("golden TP entries covered" in f for f in failures))
+
+    def test_check_coverage_map_detects_drift(self):
+        rows = coverage_rows()
+        rows[0]["candidates"] = 999
+        failures = evidence_guard.check_coverage_map(rows, complete_fingerprint())
+        self.assertTrue(any("total candidates (999)" in f for f in failures))
+
+    def test_check_coverage_map_passes_when_bound(self):
+        self.assertEqual(
+            evidence_guard.check_coverage_map(coverage_rows(), complete_fingerprint()),
+            [],
+        )
+
+    def test_check_classification_records_detects_class_move(self):
+        """A record moved from one class to another (b to matched here, the
+        d-to-matched shape of the finding) keeps its PR's TP count
+        unchanged; the per-class binding must still fail."""
+        records = classification_records()
+        moved = dict(records[PR_KEY][1])
+        moved["class"] = "matched"  # b -> matched, no compensating change
+        records[PR_KEY][1] = moved
+        failures = evidence_guard.check_classification_records(
+            records, coverage_rows(), complete_fingerprint()
+        )
+        self.assertTrue(any("class-b golden TPs" in f for f in failures))
+        self.assertTrue(any("class-matched golden TPs" in f for f in failures))
+
+    def test_check_classification_records_missing_pr_fails(self):
+        records = classification_records()
+        del records[PR_KEY]
+        failures = evidence_guard.check_classification_records(
+            records, coverage_rows(), complete_fingerprint()
+        )
+        self.assertTrue(any("no records for" in f for f in failures))
+
+    def test_check_classification_records_passes_when_bound(self):
+        self.assertEqual(
+            evidence_guard.check_classification_records(
+                classification_records(), coverage_rows(), complete_fingerprint()
+            ),
+            [],
+        )
+
+
+class ClassifyEndToEndTests(unittest.TestCase):
+    def run_classify(self, base: Path, fingerprint_path: Path, analysis_dir: Path):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "classify.py"),
+                "--run-dir", str(base / "run"),
+                "--golden-dir", str(base / "golden"),
+                "--analysis-dir", str(analysis_dir),
+                "--fingerprint-file", str(fingerprint_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_happy_path_writes_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, golden_dir, analysis_dir, fingerprint_path = build_fake_run(base)
+            result = self.run_classify(base, fingerprint_path, analysis_dir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            coverage = json.loads((analysis_dir / "coverage-map.json").read_text())
+            self.assertEqual(coverage[0]["covered_golden_tp"], 1)
+            self.assertEqual(coverage[0]["miss_b_coverage"], 2)
+            records = json.loads((analysis_dir / "miss-classification.json").read_text())
+            self.assertEqual(
+                [record["class"] for record in records[PR_KEY]],
+                ["matched", "b", "b"],
+            )
+
+    def test_fingerprint_mismatch_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, golden_dir, analysis_dir, fingerprint_path = build_fake_run(base)
+            fingerprint = json.loads(fingerprint_path.read_text())
+            fingerprint["aggregates"]["candidate_count"] = 3
+            fingerprint_path.write_text(json.dumps(fingerprint, indent=2))
+            result = self.run_classify(base, fingerprint_path, analysis_dir)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("candidate_count", result.stderr)
+            self.assertFalse((analysis_dir / "miss-classification.json").exists())
+            self.assertFalse((analysis_dir / "coverage-map.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

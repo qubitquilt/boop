@@ -32,6 +32,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence_guard
 
 HERE = Path(__file__).resolve().parent
@@ -310,23 +311,22 @@ def main() -> None:
 
     # Run identity: results.json must be the fingerprinted run's, in
     # aggregates and in the micro recall the totals row quotes.
-    identity_failures = evidence_guard.check_aggregates(results, fingerprint)
-    identity_failures.extend(evidence_guard.check_micro_recall(results, fingerprint))
+    integrity_failures = evidence_guard.check_aggregates(results, fingerprint)
+    integrity_failures.extend(evidence_guard.check_micro_recall(results, fingerprint))
 
-    # The rendered evidence must belong to the same run: the derived
-    # changed_files.json is pinned by sha256, and the coverage-map and
-    # miss-classification totals must reconcile with the fingerprint.
+    # The rendered evidence must belong to the same run. All derived-evidence
+    # reconciliation lives in evidence_guard (the single implementation both
+    # scripts share): changed_files.json pinned by sha256, the coverage-map
+    # totals bound to the fingerprint, and the miss-classification class
+    # counts bound to the coverage rows they render beside.
     changed_path = derived_dir / "changed_files.json"
     if not changed_path.exists():
         raise SystemExit(
             f"no {changed_path}\n  run fetch_changed_files.py first (it "
             "writes changed_files.json into --analysis-dir)"
         )
-    changed_files = json.loads(changed_path.read_text())
-    identity_failures.extend(
-        evidence_guard.check_changed_files(
-            changed_files, changed_path, results, fingerprint
-        )
+    integrity_failures.extend(
+        evidence_guard.check_changed_files(changed_path, results, fingerprint)
     )
 
     coverage_path = derived_dir / "coverage-map.json"
@@ -337,46 +337,7 @@ def main() -> None:
             "--analysis-dir)"
         )
     coverage_rows = json.loads(coverage_path.read_text())
-    rendered_totals = {
-        key: sum(row[key] for row in coverage_rows)
-        for key in (
-            "golden_tp",
-            "candidates",
-            "matched_tp",
-            "novel_tp",
-            "matched",
-            "matched_fp",
-            "unmatched_fp",
-        )
-    }
-    fingerprint_bindings = {
-        "golden_tp": fingerprint_aggregates["golden_tp_count"],
-        "candidates": fingerprint_aggregates["candidate_count"],
-        "matched_tp": fingerprint_aggregates["matched_tp_count"],
-        "matched": fingerprint_aggregates["golden_covered_count"],
-        "novel_tp": fingerprint_aggregates["novel_tp_count"],
-        "unmatched_fp": fingerprint_aggregates["novel_fp_count"],
-    }
-    for rendered_key, expected_value in fingerprint_bindings.items():
-        if rendered_totals[rendered_key] != expected_value:
-            identity_failures.append(
-                f"coverage-map.json total {rendered_key} "
-                f"({rendered_totals[rendered_key]}) does not reconcile with "
-                f"the fingerprint ({expected_value}) for run "
-                f"{fingerprint['run']} — the rendered evidence belongs to a "
-                "different run"
-            )
-    matched_fp_expected = (
-        fingerprint_aggregates["matched_count"]
-        - fingerprint_aggregates["matched_tp_count"]
-    )
-    if rendered_totals["matched_fp"] != matched_fp_expected:
-        identity_failures.append(
-            f"coverage-map.json total matched_fp "
-            f"({rendered_totals['matched_fp']}) does not reconcile with "
-            f"matched_count - matched_tp_count ({matched_fp_expected}) for "
-            f"run {fingerprint['run']}"
-        )
+    integrity_failures.extend(evidence_guard.check_coverage_map(coverage_rows, fingerprint))
 
     classification_path = derived_dir / "miss-classification.json"
     if not classification_path.exists():
@@ -386,41 +347,24 @@ def main() -> None:
             "--analysis-dir)"
         )
     classification_records = json.loads(classification_path.read_text())
-    total_classified_tps = 0
-    for row in coverage_rows:
-        pr_key = row["pr_key"]
-        classified_tps = sum(
-            1
-            for record in classification_records.get(pr_key, [])
-            if record["tp_fp"] == "tp"
+    integrity_failures.extend(
+        evidence_guard.check_classification_records(
+            classification_records, coverage_rows, fingerprint
         )
-        total_classified_tps += classified_tps
-        if classified_tps != row["golden_tp"]:
-            identity_failures.append(
-                f"miss-classification.json holds {classified_tps} golden "
-                f"TPs for {pr_key}, coverage-map.json says "
-                f"{row['golden_tp']} — the derived evidence disagrees with "
-                "itself"
-            )
-    if total_classified_tps != fingerprint_aggregates["golden_tp_count"]:
-        identity_failures.append(
-            f"miss-classification.json holds {total_classified_tps} golden "
-            f"TPs across the run, the fingerprint says "
-            f"{fingerprint_aggregates['golden_tp_count']} for run "
-            f"{fingerprint['run']}"
-        )
+    )
 
-    if identity_failures:
-        for failure in identity_failures:
+    if integrity_failures:
+        for failure in integrity_failures:
             print(f"MISMATCH: {failure}", file=sys.stderr)
         print(
-            f"{len(identity_failures)} identity check(s) failed; nothing "
+            f"{len(integrity_failures)} integrity check(s) failed; nothing "
             "rendered",
             file=sys.stderr,
         )
         raise SystemExit(1)
 
     micro_recall = evidence_guard.recorded_micro_recall(results)
+    changed_files = json.loads(changed_path.read_text())
 
     out: list[str] = []
     out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
