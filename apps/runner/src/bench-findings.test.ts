@@ -18,6 +18,7 @@ import {
   type BenchPrIdentity,
 } from "./bench-findings.ts";
 import type { Finding, InlineComment } from "./types.ts";
+import { narratorTagIndex, narratorTagToCanonicalId } from "./lib/summary_reconcile.ts";
 
 const REPO = "https://github.com/PierreJanineh/TechDebtMCP";
 const BASE = "ea0385c7349bbaee04456c57bf0ec3f217d63532";
@@ -383,6 +384,40 @@ test("an anchor the probe refutes is counted, never serialized — no line is gu
     dedupedAgainstInline: 0,
     mergedFromPool: 1,
   });
+});
+
+test("narratorTagIndex agrees with the reconciler's tag resolution over a mixed pool", () => {
+  // The bench join mints tags with narratorTagIndex; the reconciler
+  // resolves narrator tags back through the same severity index
+  // (narratorTagToCanonicalId -> findingAt). If the two ever diverge
+  // (a skip rule added to one path only), pool rows silently mis-join
+  // to inlines — this round trip fails the day that happens. The pool
+  // mixes severities with a verified non-issue and a path-less
+  // finding: both earn no tag (the same skip rules the narrator's
+  // table numbering applies), and the numbering is positional.
+  const pool = [
+    kept({ id: "R-1", severity: "blocking", path: "src/a.ts", line: 10 }),
+    kept({ id: "R-2", severity: "follow-up", path: "src/b.ts", line: 20 }),
+    kept({ id: "NI", severity: "info", path: "src/c.ts", line: 30, kind: "non-issue" }),
+    kept({ id: "R-4", severity: "optional", path: "src/d.ts", line: undefined }),
+    kept({ id: "R-5", severity: "optional", path: "src/e.ts", line: 50 }),
+    kept({ id: "R-6", severity: "info", path: "src/f.ts", line: 60 }),
+  ];
+  const tags = narratorTagIndex(pool);
+  assert.deepEqual([...tags.values()], ["B1", "F1", "O1", "I1"]);
+  for (const f of pool) {
+    const tag = tags.get(f);
+    if (f.kind === "non-issue" || !Number.isInteger(f.line ?? Number.NaN)) {
+      assert.equal(tag, undefined, "non-issues and path-less findings earn no narrator tag");
+      continue;
+    }
+    assert.ok(tag, "every anchored finding earns a tag");
+    assert.equal(
+      narratorTagToCanonicalId(tag, pool),
+      f.id,
+      `tag ${tag} must resolve back to the finding it was minted from`,
+    );
+  }
 });
 
 test("two kept findings at the same anchor serialize as two rows — the pool does not dedupe itself", () => {

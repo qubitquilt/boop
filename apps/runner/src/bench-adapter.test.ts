@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, stat, rm, mkdir } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, stat, rm, mkdir, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -109,6 +109,17 @@ async function stageRepoCheckout(dir: string): Promise<string> {
   for (const name of ["pool.ts", "other.ts", "zero.ts", "lock.ts", "wide.ts", "ok.ts"]) {
     await writeFile(join(repo, "src", name), filler(60), "utf8");
   }
+  // The escape target sits OUTSIDE the checkout on purpose: the
+  // interior-`..` fixture resolves to it (repo/../outside.ts), and the
+  // symlink fixture points at it through a committed link. Both must
+  // stay unserialized — with the guards removed, this real file would
+  // be read and its row serialized, failing the tests.
+  await writeFile(join(dir, "outside.ts"), filler(60), "utf8");
+  // Idempotent: a test may stage the same checkout twice (the
+  // empty-file-note test runs both profile arms over one directory).
+  await symlink(join(dir, "outside.ts"), join(repo, "src", "link.ts")).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "EEXIST") throw err;
+  });
   return repo;
 }
 
@@ -678,13 +689,20 @@ test("an explicit BOOP_BENCH_EMISSION=full behaves exactly like the unset defaul
   }
 });
 
-test("pool anchors are verified against the checkout: beyond-EOF, missing and escaping paths are counted, never serialized", async () => {
+test("pool anchors are verified against the checkout: beyond-EOF, missing, escaping and symlinked paths are counted, never serialized", async () => {
   // The adapter probes every pool anchor against the real checkout
   // (RB_REPO, staged by envFor with 60-line files): the path must exist
   // and the line must fall inside the file. A row that fails is
-  // counted in the funnel, never written — the invented-anchor class
-  // the line-0 rule exists for; the interior `..` path never even
-  // reaches the fs.
+  // counted in the funnel, never written:
+  //   - line 61 on a 60-line file is past the EOF edge (the bound is
+  //     inclusive; the trailing newline is popped before counting);
+  //   - src/ghost.ts does not exist;
+  //   - ../outside.ts resolves to a REAL file staged outside the
+  //     checkout — only the `..` guard stops it from being read and
+  //     serialized (removing the guard fails this test);
+  //   - src/link.ts is a committed symlink to that same outside file —
+  //     readFile follows it, so containment is checked on the resolved
+  //     path (removing the realpath check fails this test too).
   const dir = await mkdtemp(join(tmpdir(), "boop465-"));
   try {
     const env = await envFor(dir);
@@ -692,18 +710,23 @@ test("pool anchors are verified against the checkout: beyond-EOF, missing and es
       review: { summary: "summary", inlineComments: [], confidence: "medium" },
       findings: [
         { id: "R-1", expert: "x", severity: "blocking", title: "t", body: "Inside the file.", path: "src/pool.ts", line: 42 },
-        { id: "R-2", expert: "x", severity: "optional", title: "t", body: "Beyond the file's end.", path: "src/pool.ts", line: 9999 },
-        { id: "R-3", expert: "x", severity: "optional", title: "t", body: "No such file.", path: "src/ghost.ts", line: 3 },
-        { id: "R-4", expert: "x", severity: "optional", title: "t", body: "Escapes the checkout.", path: "../outside.ts", line: 1 },
+        { id: "R-2", expert: "x", severity: "optional", title: "t", body: "On the last line.", path: "src/pool.ts", line: 60 },
+        { id: "R-3", expert: "x", severity: "optional", title: "t", body: "One past the end.", path: "src/pool.ts", line: 61 },
+        { id: "R-4", expert: "x", severity: "optional", title: "t", body: "No such file.", path: "src/ghost.ts", line: 3 },
+        { id: "R-5", expert: "x", severity: "optional", title: "t", body: "Escapes the checkout.", path: "../outside.ts", line: 1 },
+        { id: "R-6", expert: "x", severity: "optional", title: "t", body: "Through a symlink.", path: "src/link.ts", line: 42 },
       ],
     });
     const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
     assert.deepEqual(
       result.file.findings.map((f) => [f.file, f.start_line]),
-      [["src/pool.ts", 42]],
+      [
+        ["src/pool.ts", 42],
+        ["src/pool.ts", 60],
+      ],
     );
-    assert.equal(result.keptFindingsCount, 4);
-    assert.equal(result.keptWithAnchor, 1);
+    assert.equal(result.keptFindingsCount, 6);
+    assert.equal(result.keptWithAnchor, 2);
     assert.deepEqual(validateBenchFindingsFile(result.file), []);
   } finally {
     await rm(dir, { recursive: true, force: true });
