@@ -51,9 +51,9 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
     assert.equal(r?.temperature, null);
     assert.equal(r?.temperatureSource, "default");
   }
-  // All six registry experts listed.
+  // All registry experts listed: one row per skill in the catalog.
   const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
-  assert.equal(expertSites.length, 29); // one row per skill in the registry
+  assert.equal(expertSites.length, 29);
   assert.ok(expertSites.includes("expert:silent-fallbacks"));
   await fs.rm(configSrc, { recursive: true, force: true });
 });

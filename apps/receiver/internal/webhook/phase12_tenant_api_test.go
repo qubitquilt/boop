@@ -341,7 +341,7 @@ func TestTenantSkillsCatalog(t *testing.T) {
 			t.Errorf("skill %q has an empty title", s.ID)
 		}
 	}
-	for _, want := range []string{"silent-fallbacks", "unhandled-failures", "scenario-walk"} {
+	for _, want := range []string{"doc-accuracy", "silent-fallbacks", "unhandled-failures", "scenario-walk"} {
 		if !ids[want] {
 			t.Errorf("skill %q missing from catalog", want)
 		}

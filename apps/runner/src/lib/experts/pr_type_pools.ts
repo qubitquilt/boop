@@ -32,6 +32,10 @@ export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
   // Prose changes: docs-vs-code accuracy first (BOOP-468 — the
   // 20261102-150555 bench run emitted zero documentation findings
   // while the golden set carries 21), then the light passes.
+  // A pool holds exactly three entries by contract, so adding
+  // doc-accuracy drops clarity-patterns: clarity-patterns stays in
+  // the catalog and stays reachable through the other pools and
+  // complexity dispatch — only the docs-type default pool changed.
   "docs": ["doc-accuracy", "naming-clarity", "magic-values"],
   // Tests-only: are the assertions real, are the gaps
   // categorised, do skips hide unverified paths.

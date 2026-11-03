@@ -581,10 +581,16 @@ test("every default ranking resolves to registry skills, capped at 3", () => {
       assert.ok(SKILLS[name], `pool for ${t} contains ghost skill "${name}"`);
     }
   }
-  // BOOP-468: the docs pool must dispatch the doc-accuracy lens —
-  // the 20261102-150555 bench run emitted zero documentation findings
+});
+
+test("BOOP-468: the docs pool dispatches the doc-accuracy lens", () => {
+  // The 20261102-150555 bench run emitted zero documentation findings
   // while the golden set carries 21, because the docs pool mapped to
-  // code-style lenses only.
+  // code-style lenses only. Pinning composition here keeps the routing
+  // contract legible under its own name, separate from the generic
+  // pool-integrity check above; doc-accuracy leads the pool and
+  // clarity-patterns is dropped (it stays in the catalog and
+  // reachable via other pools/complexity dispatch).
   assert.deepEqual(
     PR_TYPE_DEFAULT_POOLS["docs"],
     ["doc-accuracy", "naming-clarity", "magic-values"],
