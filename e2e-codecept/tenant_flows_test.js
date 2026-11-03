@@ -174,6 +174,14 @@ Scenario("the repo dialog cannot be dismissed while a removal is in flight", asy
     held.release();
     await held.settled();
   }
+
+  // `settled()` covers the request the handler has seen; the dialog
+  // closing is the browser's own acknowledgement that the response landed,
+  // so teardown cannot race it. This runs only when the assertions above
+  // passed.
+  await I.usePlaywrightTo("the removal completes in the browser", async ({ page }) => {
+    await page.getByRole("dialog").waitFor({ state: "detached", timeout: 5000 });
+  });
 });
 
 Scenario("accepting the removal sends the DELETE", async ({ I }) => {
@@ -308,6 +316,14 @@ Scenario("the dialog cannot be dismissed while a removal is in flight", async ({
     held.release();
     await held.settled();
   }
+
+  // `settled()` covers the request the handler has seen; the dialog
+  // closing is the browser's own acknowledgement that the response landed,
+  // so teardown cannot race it. This runs only when the assertions above
+  // passed.
+  await I.usePlaywrightTo("the removal completes in the browser", async ({ page }) => {
+    await page.getByRole("dialog").waitFor({ state: "detached", timeout: 5000 });
+  });
 });
 
 Scenario("changing a member's role PATCHes that member", async ({ I }) => {

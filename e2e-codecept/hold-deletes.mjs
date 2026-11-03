@@ -13,8 +13,17 @@
  *   them all instead of stranding the earlier ones on a resolver that a
  *   later arrival replaced.
  *
- * `settled()` waits only while something is in flight, so it cannot hang
- * when there is nothing to wait for.
+ * `settled()` may be called more than once. The gate it waits on is
+ * replaced every time the in-flight count returns to zero, so a later
+ * in-flight window is awaited rather than finding the last one already
+ * resolved.
+ *
+ * Its limit: it counts only requests the handler has already observed. A
+ * DELETE whose route callback has not run yet is outside its view, but
+ * such a request is never held — `released` makes the handler continue it
+ * immediately — so cleanup can at worst surface a route error during
+ * teardown, never hang or pass vacuously. A spec that needs the
+ * browser-side truth waits for its own UI to settle after `settled()`.
  *
  * `I` only needs `mockRoute`, which keeps the helper unit-testable
  * without a browser.
@@ -24,8 +33,10 @@ export function holdDeletes(I, routePattern) {
   const parked = [];
   let released = false;
   let inFlight = 0;
+  // Replaced on every idle transition, so each in-flight window gets a
+  // gate that is actually pending.
   let markQuiet;
-  const quiet = new Promise((resolve) => {
+  let quiet = new Promise((resolve) => {
     markQuiet = resolve;
   });
 
@@ -45,7 +56,12 @@ export function holdDeletes(I, routePattern) {
     } finally {
       // Signal even if the continue rejects, so cleanup cannot hang.
       inFlight -= 1;
-      if (inFlight === 0) markQuiet();
+      if (inFlight === 0) {
+        markQuiet();
+        quiet = new Promise((resolve) => {
+          markQuiet = resolve;
+        });
+      }
     }
   });
 
