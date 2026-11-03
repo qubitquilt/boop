@@ -422,7 +422,28 @@ class CheckTests(unittest.TestCase):
 class BuildCoverageRowTests(unittest.TestCase):
     """Tie the producer (classify.build_coverage_row) to the declared row
     schema, so a dropped or renamed column fails here instead of only when
-    make_tables runs on real data."""
+    make_tables runs on real data. The fixtures include a matched_fp
+    candidate, so the matched_fp column is exercised rather than always
+    zero."""
+
+    def build_candidates(self) -> list[dict]:
+        return candidates() + [{
+            "file": "src/a.py", "start_line": 9, "end_line": 9,
+            "message": "matched fp candidate", "status": "matched_fp",
+            "covered_golden_indices": [], "result_category": "security",
+        }]
+
+    def build_metrics(self) -> dict:
+        metrics = recorded_metrics()
+        metrics["candidate_count"] = 3   # two judged candidates + one matched_fp
+        metrics["matched_count"] = 2     # one matched_tp + one matched_fp
+        return metrics
+
+    def build_fingerprint(self) -> dict:
+        fingerprint = complete_fingerprint()
+        fingerprint["aggregates"]["candidate_count"] = 3
+        fingerprint["aggregates"]["matched_count"] = 2
+        return fingerprint
 
     def built_row(self) -> dict:
         sys.path.insert(0, str(HERE))
@@ -431,8 +452,8 @@ class BuildCoverageRowTests(unittest.TestCase):
         return classify.build_coverage_row(
             PR_KEY,
             classification_records()[PR_KEY],
-            candidates(),
-            recorded_metrics(),
+            self.build_candidates(),
+            self.build_metrics(),
         )
 
     def test_row_keys_match_the_declared_schema(self):
@@ -441,11 +462,31 @@ class BuildCoverageRowTests(unittest.TestCase):
             set(derived_evidence.COVERAGE_ROW_COLUMNS),
         )
 
+    def test_built_row_carries_the_matched_fp_count(self):
+        self.assertEqual(self.built_row()["matched_fp"], 1)
+
     def test_built_row_round_trips_through_check_coverage_map(self):
         failures = derived_evidence.check_coverage_map(
-            [self.built_row()], complete_fingerprint()
+            [self.built_row()], self.build_fingerprint()
         )
         self.assertEqual(failures, [])
+
+    def test_build_coverage_row_raises_on_schema_drift(self):
+        sys.path.insert(0, str(HERE))
+        import classify
+
+        saved_columns = derived_evidence.COVERAGE_ROW_COLUMNS
+        try:
+            derived_evidence.COVERAGE_ROW_COLUMNS = saved_columns + ("bogus_column",)
+            with self.assertRaises(RuntimeError):
+                classify.build_coverage_row(
+                    PR_KEY,
+                    classification_records()[PR_KEY],
+                    self.build_candidates(),
+                    self.build_metrics(),
+                )
+        finally:
+            derived_evidence.COVERAGE_ROW_COLUMNS = saved_columns
 
 
 class ClassifyEndToEndTests(unittest.TestCase):

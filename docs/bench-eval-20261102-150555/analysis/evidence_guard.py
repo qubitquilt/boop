@@ -214,7 +214,7 @@ def load_changed_files(changed_path: Path) -> ChangedFiles:
 
 
 def check_changed_files(
-    changed_files: ChangedFiles, results: dict, fingerprint: dict
+    changed_files_snapshot: ChangedFiles, results: dict, fingerprint: dict
 ) -> list[str]:
     """changed_files.json identity: the sha256 pinned in the fingerprint,
     and a PR-key set exactly equal to results.json's per-PR keys.
@@ -228,14 +228,14 @@ def check_changed_files(
     """
     failures = []
     expected_hash = fingerprint["changed_files_sha256"]
-    if changed_files.sha256 != expected_hash:
+    if changed_files_snapshot.sha256 != expected_hash:
         failures.append(
-            f"changed_files.json sha256 mismatch: {changed_files.sha256} != "
-            f"recorded {expected_hash} — the diff inputs changed since the "
-            "committed analysis was derived"
+            f"changed_files.json sha256 mismatch: "
+            f"{changed_files_snapshot.sha256} != recorded {expected_hash} — "
+            "the diff inputs changed since the committed analysis was derived"
         )
     results_pr_keys = {pr["pr_key"] for pr in results["per_pr"]}
-    changed_pr_keys = set(changed_files.data.keys())
+    changed_pr_keys = set(changed_files_snapshot.data.keys())
     if results_pr_keys != changed_pr_keys:
         missing = sorted(results_pr_keys - changed_pr_keys)
         extra = sorted(changed_pr_keys - results_pr_keys)

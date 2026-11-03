@@ -31,6 +31,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import derived_evidence
@@ -283,74 +284,44 @@ def missed_category_all25(records: dict, golden_tp_count: int) -> str:
     )
 
 
-def render_tables(
-    classification_records: dict, coverage_rows: list[dict],
-    changed_files_snapshot: evidence_guard.ChangedFiles, fingerprint: dict,
-) -> str:
-    """Assemble the markdown tables from validated evidence. Rendering only:
-    it never loads or checks a file, so a new table or column cannot change
-    the integrity gate.
+class RenderableEvidence(NamedTuple):
+    """Evidence that has passed the full integrity gate. Construct it only
+    through load_validated_evidence(), so render_tables cannot be handed a
+    fingerprint or a changed-files set that never reconciled with
+    results.json: the gate is the call shape, not a docstring promise.
 
-    Inputs, in one consistent form: the changed-files snapshot the guard
-    checked (its hash must already have reconciled with the fingerprint),
-    and the fingerprint as the single run-level input — pr_count,
-    golden_tp_count, and the micro recall the totals row quotes all come
-    from it. That recall is the recorded one because check_micro_recall
-    must have run first and established that results.json's recall equals
-    the fingerprint's; calling this without that gate is unsupported."""
-    fingerprint_aggregates = fingerprint["aggregates"]
-    micro_recall = fingerprint["micro_grounded_recall"]
-    changed_files = changed_files_snapshot.data
-    out: list[str] = []
-    out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
-    for pk in ZERO_RECALL_PRS:
-        counts = Counter(r["class"] for r in classification_records[pk] if r["tp_fp"] == "tp")
-        out.append(f"### {PR_TITLE[pk]}\n")
-        out.append(
-            f"Classes: {counts['a']} a / {counts['b']} b / {counts['c']} c / {counts['d']} d "
-            f"({counts['a'] + counts['b'] + counts['c'] + counts['d']} golden TPs, none matched).\n"
-        )
-        out.append(per_pr_table(pk, classification_records[pk]) + "\n")
-    out.append("## Coverage map, all 25 PRs\n")
-    out.append(
-        coverage_map(coverage_rows, changed_files, micro_recall, fingerprint_aggregates["pr_count"])
-        + "\n"
-    )
-    out.append("## Golden-category join, the five zero-recall PRs\n")
-    out.append(category_rollup_five(classification_records) + "\n")
-    out.append("## Missed golden TPs by category, all 25 PRs\n")
-    out.append(
-        missed_category_all25(classification_records, fingerprint_aggregates["golden_tp_count"])
-        + "\n"
-    )
-    return "\n".join(out)
+    The typed accessors keep fingerprint string keys out of the renderer.
+    """
+
+    classification_records: dict
+    coverage_rows: list[dict]
+    changed_files_snapshot: evidence_guard.ChangedFiles
+    fingerprint: dict
+
+    @property
+    def pr_count(self) -> int:
+        return self.fingerprint["aggregates"]["pr_count"]
+
+    @property
+    def golden_tp_count(self) -> int:
+        return self.fingerprint["aggregates"]["golden_tp_count"]
+
+    @property
+    def micro_recall(self) -> float:
+        # The recorded recall: check_micro_recall established that
+        # results.json's value equals this fingerprint value before the
+        # bundle was constructed.
+        return self.fingerprint["micro_grounded_recall"]
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--results-json", required=True,
-        help="the run's scoring/results.json; supplies the recorded micro "
-        "grounded recall quoted in the totals row (quoted, not re-derived)",
-    )
-    parser.add_argument(
-        "--analysis-dir", default=str(Path(__file__).resolve().parent),
-        help="directory holding the derived evidence: changed_files.json, "
-        "coverage-map.json, miss-classification.json (default: this "
-        "script's directory)",
-    )
-    parser.add_argument(
-        "--fingerprint-file",
-        default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
-        help="run-fingerprint.json path (default: this script's directory, "
-        "the fingerprint of run 20261102-150555; pass another run's "
-        "fingerprint file to render that run instead)",
-    )
-    args = parser.parse_args()
-
-    derived_dir = Path(args.analysis_dir)
-    fingerprint = evidence_guard.load_fingerprint(Path(args.fingerprint_file))
-    results = json.loads(Path(args.results_json).read_text())
+def load_validated_evidence(
+    results_path: Path, derived_dir: Path, fingerprint_path: Path
+) -> RenderableEvidence:
+    """Load and gate every input the renderer needs. Returns the bundle only
+    when every check passes; otherwise reports the collected failures and
+    exits non-zero with nothing rendered."""
+    fingerprint = evidence_guard.load_fingerprint(fingerprint_path)
+    results = json.loads(results_path.read_text())
 
     # Run identity: results.json must be the fingerprinted run's, in
     # aggregates and in the micro recall the totals row quotes.
@@ -406,12 +377,75 @@ def main() -> None:
         )
         raise SystemExit(1)
 
-    print(
-        render_tables(
-            classification_records, coverage_rows, changed_files_snapshot,
-            fingerprint,
-        )
+    return RenderableEvidence(
+        classification_records=classification_records,
+        coverage_rows=coverage_rows,
+        changed_files_snapshot=changed_files_snapshot,
+        fingerprint=fingerprint,
     )
+
+
+def render_tables(evidence: RenderableEvidence) -> str:
+    """Assemble the markdown tables from validated evidence. Rendering only:
+    it never loads or checks a file, and it takes nothing but a
+    RenderableEvidence — a value that exists only after the full gate — so a
+    new table or column cannot bypass the integrity checks."""
+    classification_records = evidence.classification_records
+    coverage_rows = evidence.coverage_rows
+    changed_files = evidence.changed_files_snapshot.data
+    out: list[str] = []
+    out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
+    for pk in ZERO_RECALL_PRS:
+        counts = Counter(r["class"] for r in classification_records[pk] if r["tp_fp"] == "tp")
+        out.append(f"### {PR_TITLE[pk]}\n")
+        out.append(
+            f"Classes: {counts['a']} a / {counts['b']} b / {counts['c']} c / {counts['d']} d "
+            f"({counts['a'] + counts['b'] + counts['c'] + counts['d']} golden TPs, none matched).\n"
+        )
+        out.append(per_pr_table(pk, classification_records[pk]) + "\n")
+    out.append("## Coverage map, all 25 PRs\n")
+    out.append(
+        coverage_map(coverage_rows, changed_files, evidence.micro_recall, evidence.pr_count)
+        + "\n"
+    )
+    out.append("## Golden-category join, the five zero-recall PRs\n")
+    out.append(category_rollup_five(classification_records) + "\n")
+    out.append("## Missed golden TPs by category, all 25 PRs\n")
+    out.append(
+        missed_category_all25(classification_records, evidence.golden_tp_count)
+        + "\n"
+    )
+    return "\n".join(out)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--results-json", required=True,
+        help="the run's scoring/results.json; supplies the recorded micro "
+        "grounded recall quoted in the totals row (quoted, not re-derived)",
+    )
+    parser.add_argument(
+        "--analysis-dir", default=str(Path(__file__).resolve().parent),
+        help="directory holding the derived evidence: changed_files.json, "
+        "coverage-map.json, miss-classification.json (default: this "
+        "script's directory)",
+    )
+    parser.add_argument(
+        "--fingerprint-file",
+        default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
+        help="run-fingerprint.json path (default: this script's directory, "
+        "the fingerprint of run 20261102-150555; pass another run's "
+        "fingerprint file to render that run instead)",
+    )
+    args = parser.parse_args()
+
+    evidence = load_validated_evidence(
+        Path(args.results_json),
+        Path(args.analysis_dir),
+        Path(args.fingerprint_file),
+    )
+    print(render_tables(evidence))
 
 
 if __name__ == "__main__":

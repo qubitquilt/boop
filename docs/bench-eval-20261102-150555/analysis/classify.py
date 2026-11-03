@@ -235,7 +235,10 @@ def build_coverage_row(
     for class_key, column in derived_evidence.CLASS_TO_COVERAGE_COLUMN.items():
         row[column] = class_counts[class_key]
     if set(row) != set(derived_evidence.COVERAGE_ROW_COLUMNS):
-        raise SystemExit(
+        # Schema drift between the producer and its declaration is a
+        # programming error, not a run-input error: raise a catchable
+        # exception rather than SystemExit.
+        raise RuntimeError(
             "build_coverage_row produced a row whose columns do not match "
             "derived_evidence.COVERAGE_ROW_COLUMNS — the row schema and its "
             "declaration have drifted; update them together"
