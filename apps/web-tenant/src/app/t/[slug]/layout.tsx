@@ -26,18 +26,23 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * (BOOP-474).
  */
 
-async function resolveMemberships(): Promise<MeTenantsResponse["tenants"]> {
+/**
+ * The shell's live membership list. Status drives the outcome, and it
+ * follows the same rule as the summary read: 200 answers the list,
+ * 401/403 is an auth answer the layout renders as notFound(), and every
+ * other status throws into the app error boundary (BOOP-474 review).
+ */
+async function fetchMembershipsForShell(): Promise<
+  MeTenantsResponse["tenants"]
+> {
   const { status, body } =
     await serverGetTyped<MeTenantsResponse>("/api/me/tenants");
   if (status === 200 && body) return body.tenants ?? [];
   if (status === 401 || status === 403) {
-    // An auth answer, not a fault: the summary read already gates the
-    // page on the same session, so this list only feeds the workspace
-    // switcher and the display role. Returning none keeps a nav-only
-    // read from replacing the whole page — and the role below is
-    // presentation only, since every settings page re-reads the live
-    // role and the receiver gates each API (BOOP-474 review).
-    return [];
+    throw new ServerApiError(
+      status,
+      `membership check failed with status ${status}`,
+    );
   }
   throw new Error(`membership check failed with status ${status}`);
 }
@@ -53,15 +58,15 @@ export default async function TenantLayout(props: {
   try {
     [summary, memberships] = await Promise.all([
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
-      resolveMemberships(),
+      fetchMembershipsForShell(),
     ]);
   } catch (err) {
     // BOOP-474: 401/403/404 are answers, not faults — an auth answer
     // (the middleware normally redirects an expired session, so this is
     // the rare mid-render case) or an unknown tenant. They keep the
     // notFound() contract. Everything else — a receiver 5xx, a store
-    // fault, resolveMemberships' own rethrow — goes to the app error
-    // boundary with its retry action instead of masquerading as
+    // fault, fetchMembershipsForShell's own rethrow — goes to the app
+    // error boundary with its retry action instead of masquerading as
     // not-a-member.
     if (
       err instanceof ServerApiError &&

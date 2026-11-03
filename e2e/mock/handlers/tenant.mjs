@@ -27,17 +27,24 @@ function injectedDeleteStatus(req) {
 }
 
 /**
- * BOOP-474: the tenant summary read's status switch. The /t/[slug] shell
- * folds 401/403/404 into notFound() and hands every other status to the
- * error boundary. Cookie-driven rather than header-driven: the server
- * render forwards the browser's cookies but not its headers, so a header
- * switch would never reach the read under test.
+ * BOOP-474: the tenant summary read's status switch, the read-side twin
+ * of the delete failure switch. The shell splits these statuses two
+ * ways — 401/403/404 renders not-found, everything else reaches the
+ * error boundary — so the switch carries the whole 400-599 range and
+ * lets a spec pin any of them. The three-digit match keeps the value
+ * from taking exponential or partial forms.
+ *
+ * Cookie-driven rather than header-triggered: the server render forwards
+ * the visitor's cookies but not their headers, so a header switch would
+ * never reach the layout's own fetch.
  */
 function injectedTenantStatus(req) {
-  const match = /(?:^|;\s*)boop_test_tenant=(401|403)(?:;|$)/.exec(
+  const match = /(?:^|;\s*)boop_test_tenant=(\d{3})(?:;|$)/.exec(
     req.headers.cookie ?? "",
   );
-  return match ? Number(match[1]) : null;
+  if (!match) return null;
+  const status = Number(match[1]);
+  return status >= 400 && status <= 599 ? status : null;
 }
 
 export const tenantHandlers = [
@@ -48,6 +55,11 @@ export const tenantHandlers = [
       injectedTenantStatus(req) !== null,
     handle: ({ req, res }) => {
       const status = injectedTenantStatus(req);
+      if (status === null) {
+        // Unreachable: match() only fires when the switch is present.
+        sendJSON(res, 500, { error: "mock receiver: missing status switch" });
+        return;
+      }
       sendJSON(res, status, {
         error: `mock receiver: injected tenant summary failure ${status}`,
       });

@@ -280,12 +280,41 @@ Scenario("a 403 on the tenant summary stays not-found", async ({ I }) => {
 });
 
 Scenario("a 401 on the tenant summary stays not-found", async ({ I }) => {
-  // 401 is an auth answer and keeps the notFound() contract, exactly as
-  // it did before BOOP-474. The middleware owns the normal expired-
-  // session path and redirects to /login (see "an expired tenant session
-  // is refused"); a 401 that reaches the render is the rare mid-flight
-  // case, and it must not turn into a receiver-fault error screen.
+  // A 401 on the summary read keeps the notFound() contract, as before
+  // BOOP-474. This scenario uses a valid claim, so it never reaches the
+  // middleware's expired-session redirect and is not coverage of it:
+  // that redirect is pinned by "an expired tenant session is refused".
+  // What this pins is the layout's answer when a 401 still reaches the
+  // render — an auth answer, never the receiver-fault error screen.
   await enterTenantWithSummaryStatus(I, 401);
+
+  await seeTextLoose(I, "This page could not be found");
+  await dontSeeTextLoose(I, "Something went sideways loading this page");
+});
+
+Scenario("a 401 on the live membership read stays not-found", async ({ I }) => {
+  // The existing outage switch answers /api/me/tenants with 401 while the
+  // summary read stays 200, so this is the one path where the membership
+  // list alone decides the screen. It follows the same rule as the
+  // summary: auth answers surface as notFound(), never as a "member"
+  // shell and never as the receiver-fault error boundary.
+  const acme = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await I.setCookie({
+    name: "boop_test_receiver",
+    value: "unauthorized",
+    domain: "localhost",
+    path: "/",
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: acme,
+    domain: "localhost",
+    path: "/",
+  });
+
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
 
   await seeTextLoose(I, "This page could not be found");
   await dontSeeTextLoose(I, "Something went sideways loading this page");
