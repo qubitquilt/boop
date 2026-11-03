@@ -281,10 +281,11 @@ Scenario("a 5xx on the tenant summary renders the error boundary", async ({ I })
   await dontSeeTextLoose(I, "This page could not be found");
 });
 
-Scenario("the error boundary retry refetches after the receiver recovers", async ({ I }) => {
-  // The retry action has to request a fresh server render, not just
-  // clear the client boundary around the same failed payload. Clear the
-  // switch, click, and the page must render again.
+Scenario("the error boundary's Try again requests a fresh render and recovers", async ({ I }) => {
+  // Next's `retry` refreshes the route before clearing the boundary, so
+  // the click must ask the app for a fresh RSC payload. A `reset`-only
+  // action clears the boundary around the same failed payload, throws
+  // again, and never issues this request.
   await enterTenantWithSummaryStatus(I, 500);
   await seeTextLoose(I, "Something went sideways loading this page");
 
@@ -295,9 +296,45 @@ Scenario("the error boundary retry refetches after the receiver recovers", async
     path: "/",
   });
 
-  await I.click("Try again");
+  await I.usePlaywrightTo("Try again requests a fresh RSC payload", async ({ page }) => {
+    const refresh = page.waitForRequest(
+      (req) => req.url().includes("/t/acme/home") && req.url().includes("_rsc="),
+      { timeout: 15000 },
+    );
+    await page.getByRole("button", { name: "Try again" }).click();
+    await refresh;
+  });
+
   await seeTextLoose(I, "Open pull requests");
   await dontSeeTextLoose(I, "Something went sideways loading this page");
+});
+
+Scenario("a stale membership list shows the member role", async ({ I }) => {
+  // BOOP-474 review: a 200 list without the slug (a 60s cache row that
+  // predates the grant) still renders the shell, with the display role
+  // at "member" and no workspace-admin label. The value is not an
+  // authorization answer — the settings layout re-reads the live role.
+  const adminClaim = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await I.setCookie({
+    name: "boop_test_role",
+    value: "absent",
+    domain: "localhost",
+    path: "/",
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: adminClaim,
+    domain: "localhost",
+    path: "/",
+  });
+
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+
+  await seeTextLoose(I, "Open pull requests");
+  await seeTextLoose(I, "Member");
+  await dontSeeTextLoose(I, "Workspace admin");
 });
 
 Scenario("a 403 on the tenant summary stays not-found", async ({ I }) => {

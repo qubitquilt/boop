@@ -35,6 +35,12 @@ export const miscHandlers = [
         sendJSON(res, 401, { error: "mock receiver: unauthenticated" });
         return;
       }
+      if (cookie.includes("boop_test_role=absent")) {
+        // BOOP-474: a 200 whose 60s cache row predates the grant. The
+        // list omits the slug while the tenant summary still answers.
+        sendJSON(res, 200, { tenants: [] });
+        return;
+      }
       const role = cookie.includes("boop_test_role=member") ? "member" : "admin";
       const tenants = [{ id: "acme", slug: "acme", role }];
       if (cookie.includes("boop_test_multi=1")) {

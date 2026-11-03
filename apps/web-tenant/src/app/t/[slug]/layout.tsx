@@ -48,7 +48,16 @@ async function fetchMembershipsForShell(): Promise<
 > {
   const { status, body } =
     await serverGetTyped<MeTenantsResponse>("/api/me/tenants");
-  if (status === 200 && body) return body.tenants ?? [];
+  if (status === 200 && body) {
+    // The receiver always sends `tenants` as an array (empty for a user
+    // with no memberships). A 200 without one is a malformed answer, not
+    // an empty list, so it takes the error boundary like any other
+    // receiver fault rather than rendering a member-shaped shell.
+    if (!Array.isArray(body.tenants)) {
+      throw new Error("membership response is missing tenants");
+    }
+    return body.tenants;
+  }
   if (status === 401 || status === 403) {
     throw new ServerApiError(
       status,
