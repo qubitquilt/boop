@@ -1,0 +1,16 @@
+{
+  "run": "20261102-150555",
+  "comment": "Evidence-integrity fingerprint for run 20261102-150555. Every aggregate value below is QUOTED from that run's scoring/results.json (never re-derived); classify.py and make_tables.py fail loudly unless the inputs under analysis reproduce all of them. changed_files_sha256 pins the exact changed_files.json this analysis derived: a regenerated file with different contents must fail until this fingerprint is updated deliberately.",
+  "aggregates": {
+    "pr_count": 25,
+    "candidate_count": 75,
+    "matched_count": 51,
+    "matched_tp_count": 46,
+    "novel_tp_count": 20,
+    "novel_fp_count": 4,
+    "golden_tp_count": 352,
+    "golden_covered_count": 51
+  },
+  "micro_grounded_recall": 0.14488636363636365,
+  "changed_files_sha256": "e572fabe0988789ff9863351ad7d669cd627bbf683438d0dcacca557a3a9415e"
+}
