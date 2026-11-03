@@ -407,6 +407,13 @@ export async function run(
     // prefix. Operators disable caching with
     // BOOP_OPENROUTER_PROMPT_CACHE_KEY="" on the Job.
     promptCacheKey: `boop-${ctx.jobName ?? "ad-hoc"}`,
+    // Broadcast session id. The raw jobName — the same value
+    // the Decisions client sends (`decisions/client.ts`
+    // resolves sessionId off ctx.jobName) — so chat calls and
+    // decision calls group under one OpenRouter Broadcast
+    // session per run. Ad-hoc local runs without a jobName
+    // send nothing, matching the decisions path's null.
+    sessionId: ctx.jobName ?? undefined,
     // BOOP-65: run id + stream root. When BOOP_STREAMS_DIR is
     // set (the local review CLI points it at
     // <outDir>/streams/<reviewId>), every dispatch stage's SDK

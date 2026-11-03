@@ -238,6 +238,34 @@ function standardOverrides(extra = {}) {
   };
 }
 
+// --- Broadcast session wiring --------------------------------------------
+
+test("run: the chat deps the narrator receives carry the run's Broadcast session id", async () => {
+  // The Boop review on the session_id PR (F2): nothing pinned the
+  // wiring that turns ctx.jobName into the runtime deps bag's
+  // sessionId, so reverting the index.ts line left the sdk tests
+  // green while the grouping silently died. The real runNarrator
+  // calls deps.callOpenRouter with the stage's CallDeps; the
+  // capture override records that bag and hard-stops the run.
+  const groupingEnv = { ...env, BOOP_JOB_NAME: "boop-acme-boop-7-abc1234" };
+  const overrides = standardOverrides({});
+  // The standard stub replaces the narrator; the real one is what
+  // routes through deps.callOpenRouter.
+  delete overrides.runNarrator;
+  const captured = [];
+  overrides.callOpenRouter = async (_prompt, deps) => {
+    captured.push(deps);
+    throw new Error("session-wiring-capture");
+  };
+  // The run may reject on the capture throw (hard-throw path) or
+  // fail later at the summary gate; either way the capture holds.
+  await run(groupingEnv, overrides).catch(() => {});
+  assert.ok(captured.length >= 1, "the narrator reached deps.callOpenRouter");
+  for (const deps of captured) {
+    assert.equal(deps.sessionId, "boop-acme-boop-7-abc1234");
+  }
+});
+
 // --- init mode ----------------------------------------------------------
 
 test("run: init mode mints a token from the mounted App key when no override is set", async () => {

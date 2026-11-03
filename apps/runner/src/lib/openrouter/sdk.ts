@@ -117,6 +117,11 @@ export async function callOpenRouter(
     // on top. An empty string is treated as absent — never
     // sends `promptCacheKey: ""` on the wire.
     promptCacheKey,
+    // Broadcast session id (CallDeps.sessionId). Sent as
+    // `session_id` on the request body, truncated to the API's
+    // 256-char cap — the same guard the decisions client
+    // applies. An empty string is treated as absent.
+    sessionId,
     // BOOP-65: per-stage stream sink (see types.ts CallDeps).
     // Absent on runs without an artifact dir — the drain and
     // the disk writes are skipped entirely.
@@ -167,6 +172,12 @@ const resolvedPromptCacheKey =
         env.BOOP_OPENROUTER_PROMPT_CACHE_KEY !== ""
       ? env.BOOP_OPENROUTER_PROMPT_CACHE_KEY
       : undefined;
+// Broadcast session id: deps win, an empty string is absent,
+// and the value is capped at the 256 chars the Broadcast docs
+// allow — the same cap the decisions client applies. No env
+// fallback: the session is run-scoped wiring (index.ts resolves
+// it off ctx.jobName), not an operator knob.
+const resolvedSessionId = broadcastSessionId(sessionId);
 
   // App identity sent on every outbound OpenRouter call as the
   // HTTP-Referer / X-OpenRouter-Title / X-OpenRouter-Categories
@@ -269,6 +280,14 @@ const resolvedPromptCacheKey =
     ...(resolvedPromptCacheKey
       ? { promptCacheKey: resolvedPromptCacheKey }
       : {}),
+    // Broadcast session id. The SDK's ResponsesRequest schema
+    // takes camelCase keys and remaps `sessionId` → `session_id`
+    // when it serializes — a literal `session_id` key is NOT in
+    // the schema, so it would be stripped at parse and silently
+    // drop the grouping (pinned by the real-encoder test in
+    // openrouter.test.ts). Grouped with the run's Decisions API
+    // calls, which send the same `ctx.jobName` value.
+    ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
     input: [{ role: "user", content: prompt }],
     ...(system ? { instructions: system } : {}),
     // Q3 2026: cap the per-call output budget. The 2026-08-29
@@ -1123,6 +1142,28 @@ export { callModel };
 // handles Retry-After, backoff with jitter, and elapsed-time
 // bounding natively. See sdk.ts:275-326 for the new options
 // shape.
+
+/**
+ * Resolve the OpenRouter Broadcast session id for a call.
+ *
+ * Exported because two clients share this rule — the chat path
+ * (`callOpenRouter`) and the Decisions API client
+ * (`decisions/client.ts`) — and the guard must not drift between
+ * them: an empty string is absent, a null/undefined is absent, and
+ * the value is capped at the 256 characters the Broadcast docs
+ * allow. The cap counts code points, so a non-BMP character at
+ * the boundary cannot leave a lone surrogate on the wire.
+ *
+ * The cut is silent: an over-long input returns its truncated
+ * form rather than throwing, so a caller comparing input with
+ * output must not assume the two are equal.
+ */
+export function broadcastSessionId(
+  value: string | null | undefined,
+): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined;
+  return [...value].slice(0, 256).join("");
+}
 
 /**
  * Pull the BoopPr app identity (HTTP-Referer, X-OpenRouter-Title,

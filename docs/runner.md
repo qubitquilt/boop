@@ -1708,6 +1708,12 @@ END ===` block or the step budget runs out.
   timeout-kill branch.
 - **BOOP-59 prompt cache.** Per-run `promptCacheKey: boop-<jobName>`
   (override with `BOOP_OPENROUTER_PROMPT_CACHE_KEY`).
+- **Broadcast session id.** Chat calls send `session_id: <jobName>`
+  on the request body (capped at 256 chars) — the same value the
+  Decisions API client resolves — so the chat stages and the
+  decision stages group under one OpenRouter Broadcast session per
+  run. Run-scoped wiring off `ctx.jobName`; no env override, and a
+  run without a jobName sends nothing, matching the decisions path.
 - **BOOP-62 fallback + routing.** `models` fallback array and
   `provider` preferences from `BOOP_OPENROUTER_MODEL_FALLBACKS` /
   `BOOP_OPENROUTER_PROVIDER_{ORDER,ONLY,IGNORE,QUANTIZATIONS,SORT,REQUIRE_PARAMETERS,DATA_COLLECTION}`.

@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import http from "node:http";
+
+import { OpenRouter } from "@openrouter/agent";
 
 import {
   buildTelemetry,
@@ -16,6 +19,10 @@ import {
   isPermanent402,
   rethrowIfPermanent402,
 } from "./openrouter.ts";
+// Per the shim's own guidance: new code imports from the focused
+// module directly. The decisions client does the same
+// (decisions/client.ts).
+import { broadcastSessionId } from "./openrouter/sdk.ts";
 import { loadConfig } from "./config.ts";
 import { REAL_BRIEFING } from "./codegraph.test.ts";
 import { buildExpertPrompt } from "./experts.ts";
@@ -1355,6 +1362,169 @@ test("callOpenRouter omits promptCacheKey when deps value is empty string (BOOP-
   });
   const req = sent.calls[0].request;
   assert.equal("promptCacheKey" in req, false);
+});
+
+test("callOpenRouter forwards sessionId as the camelCase SDK key on the request", async () => {
+  // Broadcast session id. The runtime pins ctx.jobName — the
+  // same value the Decisions client sends — so chat calls and
+  // decision calls group under one OpenRouter Broadcast
+  // session. The request carries the SDK's camelCase
+  // `sessionId`; the schema remaps it to snake_case on the
+  // wire (pinned by the real-encoder test below).
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    sessionId: "boop-job-12345",
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.sessionId, "boop-job-12345");
+  assert.equal("session_id" in req, false, "a snake_case key is stripped by the schema — only camelCase survives");
+});
+
+test("callOpenRouter truncates sessionId to the 256-char cap", async () => {
+  // The Broadcast docs cap session_id at 256 characters; the
+  // decisions client slices the same way
+  // (decisions/client.ts). A long jobName must never 400 the
+  // request.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    sessionId: "x".repeat(400),
+  });
+  const req = sent.calls[0].request;
+  assert.equal((req.sessionId as string).length, 256);
+});
+
+test("callOpenRouter does NOT set sessionId when deps is unset", async () => {
+  // Ad-hoc local runs without a jobName send nothing —
+  // matching the decisions path, where a null sessionId means
+  // no session field on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal("sessionId" in req, false);
+});
+
+test("callOpenRouter omits sessionId when deps value is empty string", async () => {
+  // An empty string is treated as absent — never sends
+  // `sessionId: ""` on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    sessionId: "",
+  });
+  const req = sent.calls[0].request;
+  assert.equal("sessionId" in req, false);
+});
+
+test("broadcastSessionId: absent inputs, the ASCII cap, and code-point cutting", async () => {
+  // O2 from re-review #3: the shared guard had no direct unit
+  // test — only indirect coverage through the two clients.
+  // Direct pins: the absent cases, the 256 cap, and the
+  // code-point cut (O3) — a 300-code-point non-BMP input must
+  // come back exactly 256 code points long, never a lone
+  // surrogate.
+  assert.equal(broadcastSessionId(null), undefined);
+  assert.equal(broadcastSessionId(undefined), undefined);
+  assert.equal(broadcastSessionId(""), undefined);
+  assert.equal(broadcastSessionId("x".repeat(400)).length, 256);
+  const capped = broadcastSessionId("𝄞".repeat(300))!;
+  assert.equal([...capped].length, 256);
+  // Every code point survived: no half of a surrogate pair.
+  assert.equal(capped.includes(String.fromCodePoint(0xd834)), true);
+});
+
+test("callOpenRouter sends session_id on the wire through the real SDK encoder", async () => {
+  // F1 from the 2026-11-03 Boop review: the fake-callModel
+  // tests assert on the pre-serialization object and cannot
+  // catch a dropped field. This test runs the real agent path
+  // — the injected `OpenRouter` client points at a local HTTP
+  // capture server, and the agent's callModel serializes
+  // through the SDK's ResponsesRequest schema — so the wire
+  // body is what OpenRouter actually receives: camelCase
+  // `sessionId` in, snake_case `session_id` out.
+  //
+  // The response fixture is wire-format JSON (the echo fields —
+  // temperature, tool_choice, usage.input_tokens, ... — are
+  // required by the SDK's response schema; the 2026-08-28
+  // no-opener fixture shape only holds post-materialization).
+  const wireResponse = {
+    id: "resp-1",
+    object: "response",
+    created_at: 1700000000,
+    completed_at: 1700000000,
+    status: "completed",
+    model: "minimax/minimax-m3",
+    output: [
+      {
+        type: "message",
+        id: "msg-1",
+        status: "completed",
+        role: "assistant",
+        content: [
+          { type: "output_text", text: "hello from the model", annotations: [] },
+        ],
+      },
+    ],
+    error: null,
+    incomplete_details: null,
+    instructions: null,
+    metadata: null,
+    parallel_tool_calls: false,
+    temperature: null,
+    tool_choice: "auto",
+    tools: [],
+    frequency_penalty: null,
+    presence_penalty: null,
+    top_p: null,
+    usage: {
+      input_tokens: 12,
+      input_tokens_details: { cached_tokens: 0 },
+      output_tokens: 34,
+      output_tokens_details: { reasoning_tokens: 0 },
+      total_tokens: 46,
+    },
+  };
+  let captured = "";
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      captured = body;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(wireResponse));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  try {
+    const client = new OpenRouter({
+      apiKey: "test-key",
+      serverURL: `http://127.0.0.1:${port}`,
+    });
+    await callOpenRouter("p", {
+      env: { OPENROUTER_API_KEY: "test-key" },
+      model: "minimax/minimax-m3",
+      log: () => {},
+      errlog: () => {},
+      client,
+      sessionId: "boop-job-12345",
+    });
+    assert.notEqual(captured, "", "the agent reached the capture server");
+    const wire = JSON.parse(captured);
+    assert.equal(wire.session_id, "boop-job-12345");
+    assert.equal("sessionId" in wire, false, "the schema remaps to the snake_case wire key");
+  } finally {
+    server.close();
+  }
 });
 
 test("callOpenRouter honours an explicit maxOutputTokens override (BOOP-60)", async () => {
