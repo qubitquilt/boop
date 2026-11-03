@@ -25,43 +25,42 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * not-a-member.
  */
 
-async function resolveRole(slug: string): Promise<string | null> {
-  const { status, body } = await serverGetTyped<MeTenantsResponse>(
-    "/api/me/tenants",
-  );
-  if (status === 200 && body) {
-    return (body.tenants ?? []).find((t) => t.id === slug)?.role ?? null;
-  }
+async function resolveMemberships(): Promise<MeTenantsResponse["tenants"]> {
+  const { status, body } =
+    await serverGetTyped<MeTenantsResponse>("/api/me/tenants");
+  if (status === 200 && body) return body.tenants ?? [];
   if (status === 401 || status === 403) {
-    return null;
+    return [];
   }
   throw new Error(`membership check failed with status ${status}`);
 }
 
-export default async function TenantLayout(
-  props: {
-    children: ReactNode;
-    params: Promise<{ slug: string }>;
-  }
-) {
+export default async function TenantLayout(props: {
+  children: ReactNode;
+  params: Promise<{ slug: string }>;
+}) {
   const params = await props.params;
   const slug = decodeUrlSegment(params.slug);
   let summary: TenantSummary | null = null;
-  let role: string | null = null;
+  let memberships: MeTenantsResponse["tenants"] = [];
   try {
-    [summary, role] = await Promise.all([
+    [summary, memberships] = await Promise.all([
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
-      resolveRole(slug),
+      resolveMemberships(),
     ]);
   } catch {
     notFound();
   }
+  const role =
+    memberships.find((tenant) => tenant.id === slug)?.role ?? "member";
 
   return (
     <TenantShell
       slug={slug}
       workspaceName={summary?.display_name ?? slug}
-      workspaceSubtitle={role === "admin" ? "Admin" : "Member"}
+      workspaceSubtitle={role === "admin" ? "Workspace admin" : "Member"}
+      currentRole={role}
+      workspaces={memberships}
       user={{
         initials: "ME",
         name: "You",

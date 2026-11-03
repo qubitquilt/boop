@@ -1,7 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import { Avatar, Button, DataTable, Input, PageContainer, Surface, SurfaceHeaderTitle } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  Avatar,
+  Button,
+  DataTable,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  PageContainer,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import type { TenantMember } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
@@ -11,16 +28,6 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * login, role, added-at, last-seen), invite-by-login,
  * role select, remove with confirmation.
  */
-
-const selectStyle: React.CSSProperties = {
-  background: "var(--boop-surface-3)",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm)",
-  color: "var(--boop-fg)",
-  padding: "5px 8px",
-  fontSize: "var(--boop-font-size-2xs)",
-  fontFamily: "inherit",
-};
 
 export default function MembersSettingsPage(props: {
   params: Promise<{ slug: string }>;
@@ -35,15 +42,28 @@ export default function MembersSettingsPage(props: {
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
+  const [selectedMember, setSelectedMember] = useState<TenantMember | null>(
+    null,
+  );
+  // The removal error has to live in the dialog: it is the only thing
+  // on screen while the confirmation is open, so the page-level status
+  // would render behind the overlay and never be read.
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
+    setLoadError(null);
     try {
       const body = await tenantApi().listTenantMembers(slug);
       setMembers(body.members);
-    } catch (e) {
+      setLoadState("ready");
+    } catch {
       setLoadError(
-        e instanceof BoopApiError ? `load failed (${e.status})` : String(e),
+        "We could not load workspace members. Reload before making changes.",
       );
+      setLoadState("failed");
     }
   }, [slug]);
 
@@ -53,13 +73,19 @@ export default function MembersSettingsPage(props: {
 
   const admins = members.filter((m) => m.role === "admin");
   const isLastAdminGuard = admins.length <= 1;
+  // True only while the removal behind the open dialog is in flight.
+  // Dismissal is blocked for that window alone, so an unrelated invite
+  // cannot trap the dialog.
+  const removing =
+    selectedMember !== null && busy === selectedMember.user_id;
 
   async function invite() {
     const name = login.trim();
     if (!name) {
-      setStatus({ kind: "err", text: "login is required" });
+      setStatus({ kind: "err", text: "Enter a GitHub login to invite." });
       return;
     }
+    if (loadState !== "ready") return;
     setStatus(null);
     setBusy(-1);
     try {
@@ -73,11 +99,10 @@ export default function MembersSettingsPage(props: {
     } catch (e) {
       setStatus({
         kind: "err",
-        text: e instanceof BoopApiError
-          ? e.param
+        text:
+          e instanceof BoopApiError && e.param
             ? `${e.param.field}: ${e.param.message}`
-            : `invite failed (${e.status})`
-          : String(e),
+            : "We could not send the invite. Check the GitHub login and try again.",
       });
     } finally {
       setBusy(null);
@@ -90,12 +115,10 @@ export default function MembersSettingsPage(props: {
     try {
       await tenantApi().setTenantMemberRole(slug, m.user_id, role);
       await reload();
-    } catch (e) {
+    } catch {
       setStatus({
         kind: "err",
-        text: e instanceof BoopApiError
-          ? `role change failed (${e.status})`
-          : String(e),
+        text: "We could not update this member's role. Try again.",
       });
     } finally {
       setBusy(null);
@@ -103,26 +126,18 @@ export default function MembersSettingsPage(props: {
   }
 
   async function remove(m: TenantMember) {
-    if (!window.confirm(`Remove @${m.login} from this tenant?`)) return;
-    setStatus(null);
+    setRemoveError(null);
     setBusy(m.user_id);
     try {
       await tenantApi().removeTenantMember(slug, m.user_id);
+      setSelectedMember(null);
       await reload();
     } catch (e) {
-      if (e instanceof BoopApiError && e.status === 409) {
-        setStatus({
-          kind: "err",
-          text: "Blocked — the tenant would be left without an admin.",
-        });
-      } else {
-        setStatus({
-          kind: "err",
-          text: e instanceof BoopApiError
-            ? `remove failed (${e.status})`
-            : String(e),
-        });
-      }
+      setRemoveError(
+        e instanceof BoopApiError && e.status === 409
+          ? "This member cannot be removed because the workspace needs at least one admin."
+          : "We could not remove this member. Try again.",
+      );
     } finally {
       setBusy(null);
     }
@@ -131,15 +146,18 @@ export default function MembersSettingsPage(props: {
   return (
     <PageContainer gap="gap-6" maxWidth={1100}>
       {loadError ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          {loadError}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {loadError}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => window.location.reload()}
+            >
+              Reload settings
+            </Button>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       <Surface
@@ -150,95 +168,107 @@ export default function MembersSettingsPage(props: {
           />
         }
       >
-        <DataTable<TenantMember>
-          columns={[
-            {
-              key: "login",
-              header: "Member",
-              render: (m) => (
-                <span
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                  }}
-                >
-                  <Avatar
-                    initials={m.login.slice(0, 2).toUpperCase()}
-                    imageSrc={m.avatar_url}
-                    size={24}
-                  />
-                  <span style={{ color: "var(--boop-fg)" }}>@{m.login}</span>
-                </span>
-              ),
-            },
-            {
-              key: "role",
-              header: "Role",
-              render: (m) => {
-                const guard = isLastAdminGuard && m.role === "admin";
-                return (
-                  <select
-                    value={m.role}
-                    disabled={guard || busy === m.user_id}
-                    title={
-                      guard
-                        ? "The last admin's role cannot change (the tenant would have no admin)"
-                        : undefined
-                    }
-                    onChange={(e) =>
-                      void changeRole(
-                        m,
-                        e.target.value as "admin" | "member",
-                      )
-                    }
-                    style={selectStyle}
+        {loadState === "loading" ? (
+          <div
+            className="flex flex-col gap-2"
+            aria-busy="true"
+            aria-label="Loading members"
+          >
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        ) : loadState === "ready" ? (
+          <DataTable<TenantMember>
+            columns={[
+              {
+                key: "login",
+                header: "Member",
+                render: (m) => (
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
                   >
-                    <option value="admin">admin</option>
-                    <option value="member">member</option>
-                  </select>
-                );
+                    <Avatar
+                      initials={m.login.slice(0, 2).toUpperCase()}
+                      imageSrc={m.avatar_url}
+                      size={24}
+                    />
+                    <span style={{ color: "var(--boop-fg)" }}>@{m.login}</span>
+                  </span>
+                ),
               },
-            },
-            {
-              key: "created_at",
-              header: "Added",
-              value: (m) => fmtDateTime(m.created_at),
-            },
-            {
-              key: "last_seen_at",
-              header: "Last seen",
-              value: (m) =>
-                m.last_seen_at ? fmtDateTime(m.last_seen_at) : "never",
-            },
-            {
-              key: "actions",
-              header: "",
-              render: (m) => {
-                const guard = isLastAdminGuard && m.role === "admin";
-                return (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={guard || busy === m.user_id}
-                    title={
-                      guard
-                        ? "The last admin cannot be removed (the tenant would have no admin)"
-                        : undefined
-                    }
-                    onClick={() => void remove(m)}
-                  >
-                    Remove
-                  </Button>
-                );
+              {
+                key: "role",
+                header: "Role",
+                render: (m) => {
+                  const guard = isLastAdminGuard && m.role === "admin";
+                  return (
+                    <select
+                      value={m.role}
+                      disabled={guard || busy === m.user_id}
+                      aria-label={`Role for @${m.login}`}
+                      title={
+                        guard
+                          ? "The last admin's role cannot change (the tenant would have no admin)"
+                          : undefined
+                      }
+                      onChange={(e) =>
+                        void changeRole(m, e.target.value as "admin" | "member")
+                      }
+                      className="min-h-8 rounded-sm border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <option value="admin">Admin</option>
+                      <option value="member">Member</option>
+                    </select>
+                  );
+                },
               },
-            },
-          ]}
-          rows={members}
-          rowKey={(m) => String(m.user_id)}
-          emptyLabel="No members yet."
-          csvFilename={`members-${slug}.csv`}
-        />
+              {
+                key: "created_at",
+                header: "Added",
+                value: (m) => fmtDateTime(m.created_at),
+              },
+              {
+                key: "last_seen_at",
+                header: "Last seen",
+                value: (m) =>
+                  m.last_seen_at ? fmtDateTime(m.last_seen_at) : "never",
+              },
+              {
+                key: "actions",
+                header: "",
+                render: (m) => {
+                  const guard = isLastAdminGuard && m.role === "admin";
+                  return (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={guard || busy === m.user_id}
+                      title={
+                        guard
+                          ? "The last admin cannot be removed (the tenant would have no admin)"
+                          : undefined
+                      }
+                      onClick={() => {
+                        setRemoveError(null);
+                        setSelectedMember(m);
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  );
+                },
+              },
+            ]}
+            rows={members}
+            rowKey={(m) => String(m.user_id)}
+            emptyLabel="No members yet."
+            csvFilename={`members-${slug}.csv`}
+          />
+        ) : null}
       </Surface>
 
       <Surface
@@ -249,51 +279,84 @@ export default function MembersSettingsPage(props: {
           />
         }
       >
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-md)",
-            alignItems: "center",
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="flex flex-wrap items-center gap-3">
           <Input
+            aria-label="GitHub login to invite"
             placeholder="GitHub login to invite"
             value={login}
             onChange={(e) => setLogin(e.target.value)}
-            style={{ minWidth: 240 }}
+            className="w-full sm:max-w-sm"
+            disabled={loadState !== "ready" || busy !== null}
           />
-          <Button variant="primary" disabled={busy === -1} onClick={() => void invite()}>
+          <Button
+            variant="primary"
+            disabled={loadState !== "ready" || busy !== null}
+            onClick={() => void invite()}
+          >
             {busy === -1 ? "Inviting…" : "Invite as member"}
           </Button>
         </div>
         {status ? (
           <p
-            style={{
-              color:
-                status.kind === "ok"
-                  ? "var(--boop-accent-good)"
-                  : "var(--boop-blocking)",
-              fontSize: "var(--boop-font-size-sm)",
-              margin: "var(--boop-spacing-md) 0 0",
-            }}
+            role={status.kind === "err" ? "alert" : "status"}
+            className={
+              status.kind === "ok"
+                ? "mt-3 text-sm text-status-succeeded-fg"
+                : "mt-3 text-sm text-destructive"
+            }
           >
             {status.text}
           </p>
         ) : null}
-        <p
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-2xs)",
-            margin: "var(--boop-spacing-md) 0 0",
-          }}
-        >
-          Invites resolve through GitHub and upsert the membership as
-          a member. A user who has never signed in still gets the
-          row — their first sign-in through the tenant&apos;s GitHub
-          App lands on home.
+        <p className="mt-3 text-sm text-muted-foreground">
+          Invites resolve through GitHub and upsert the membership as a member.
+          A user who has never signed in still gets the row — their first
+          sign-in through the tenant&apos;s GitHub App lands on home.
         </p>
       </Surface>
+      <Dialog
+        open={selectedMember !== null}
+        onOpenChange={(open) => {
+          // A dismissal while the removal is in flight would close the
+          // only surface that reports a failure, and the admin would
+          // never learn the removal did not happen.
+          if (!open && removing) return;
+          if (!open) setSelectedMember(null);
+        }}
+      >
+        <DialogContent aria-label="Remove workspace member">
+          <DialogHeader>
+            <DialogTitle>
+              Remove {selectedMember ? `@${selectedMember.login}` : "member"}?
+            </DialogTitle>
+            <DialogDescription>
+              They will lose access to this workspace. Their GitHub account and
+              pull requests will not change. The last admin cannot be removed.
+            </DialogDescription>
+          </DialogHeader>
+          {removeError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{removeError}</AlertDescription>
+            </Alert>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              disabled={removing}
+              onClick={() => setSelectedMember(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={!selectedMember || busy !== null}
+              onClick={() => selectedMember && void remove(selectedMember)}
+            >
+              {busy !== null ? "Removing…" : "Remove member"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

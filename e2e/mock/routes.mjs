@@ -33,6 +33,7 @@ import {
 } from "./fixtures/admin.mjs";
 import {
   ME_TENANTS,
+  OTHER_TENANT_SUMMARY,
   RUN_99,
   RUN_99_ARTIFACTS,
   RUN_99_FEEDBACK,
@@ -88,6 +89,16 @@ export const ROUTES = new Map([
   ["/api/tenants/acme/reports/by-skill", tenantReportFixture("by-skill")],
   ["/api/tenants/acme/reports/by-user", tenantReportFixture("by-user")],
   ["/api/tenants/acme/reports/by-repo", tenantReportFixture("by-repo")],
+
+  // The second membership in the multi-workspace identity fixture. The
+  // switcher navigates to `/t/other-workspace/home`; without these the
+  // shell would render notFound() and the navigation spec would only
+  // prove the URL moved, not that the workspace loaded.
+  ["/api/tenants/other-workspace", OTHER_TENANT_SUMMARY],
+  ["/api/tenants/other-workspace/config", TENANT_CONFIG],
+  ["/api/tenants/other-workspace/kpis", TENANT_KPIS],
+  ["/api/tenants/other-workspace/runs", TENANT_RUNS],
+  ["/api/tenants/other-workspace/prs", tenantPrsFixture],
 
   // --- Admin: tenants ----------------------------------------------
   ["/api/admin/tenants", ADMIN_TENANTS],

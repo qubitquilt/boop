@@ -39,6 +39,18 @@ export const TENANT_SUMMARY = {
   created_at: "2026-01-04T09:12:00Z",
 };
 
+// The multi-workspace identity switch adds `other-workspace` to
+// `/api/me/tenants`. The switcher links there, and the shell renders
+// `notFound()` when the tenant summary is missing, so the second
+// membership carries a summary of its own. Everything else reuses the
+// `acme` fixtures — the navigation spec is about the route, not about
+// inventing a second tenant's data.
+export const OTHER_TENANT_SUMMARY = {
+  ...TENANT_SUMMARY,
+  id: "other-workspace",
+  display_name: "Other Workspace",
+};
+
 export const TENANT_KPIS = {
   reviews_today: 7,
   cost_this_month: 41.2,

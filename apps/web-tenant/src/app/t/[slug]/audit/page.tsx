@@ -20,7 +20,7 @@ import {
 } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
-import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
+import { fmtDateTime, tenantActionError, tenantApi } from "@/lib/client-api";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
@@ -38,7 +38,14 @@ function auditToCsv(events: AuditEvent[]): string {
   const header = "id,occurred_at,action,actor,target_id,details";
   const body = events
     .map((ev) =>
-      [String(ev.ID), ev.OccurredAt, ev.Action, ev.Actor, ev.TargetID, ev.Details ?? ""]
+      [
+        String(ev.ID),
+        ev.OccurredAt,
+        ev.Action,
+        ev.Actor,
+        ev.TargetID,
+        ev.Details ?? "",
+      ]
         .map(esc)
         .join(","),
     )
@@ -91,13 +98,11 @@ export default function TenantAuditPage(props: {
           q.toString(),
         )) as TenantAuditResponse;
         setEvents((prev) =>
-          append ? [...prev, ...(body.events ?? [])] : body.events ?? [],
+          append ? [...prev, ...(body.events ?? [])] : (body.events ?? []),
         );
         setCursor(body.next_cursor ?? null);
       } catch (e) {
-        setError(
-          e instanceof BoopApiError ? `load failed (${e.status})` : String(e),
-        );
+        setError(tenantActionError(e, "load audit events"));
       } finally {
         setLoading(false);
       }
@@ -110,10 +115,33 @@ export default function TenantAuditPage(props: {
     return () => clearTimeout(t);
   }, [load]);
 
+  const hasFilters = Boolean(
+    actor || action || targetID || range.from || range.to,
+  );
+
+  function clearFilters() {
+    setActor("");
+    setAction("");
+    setTargetID("");
+    setRange({ from: "", to: "" });
+  }
+
   return (
     <PageContainer gap="gap-4">
       <Surface
-        header={<SurfaceHeaderTitle title="Audit log" subtitle={slug} />}
+        header={
+          <SurfaceHeaderTitle
+            title="Filter events"
+            subtitle="Narrow the tenant activity history"
+          />
+        }
+        actions={
+          hasFilters ? (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          ) : undefined
+        }
       >
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -146,7 +174,16 @@ export default function TenantAuditPage(props: {
 
       {error ? (
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {error}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void load(null, false)}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
         </Alert>
       ) : null}
 
@@ -176,26 +213,35 @@ export default function TenantAuditPage(props: {
                 header: "When",
                 value: (ev) => ev.OccurredAt,
                 render: (ev) => (
-                  <span className="whitespace-nowrap">{fmtDateTime(ev.OccurredAt)}</span>
+                  <span className="whitespace-nowrap">
+                    {fmtDateTime(ev.OccurredAt)}
+                  </span>
                 ),
               },
               {
                 key: "action",
                 header: "Action",
-                render: (ev) => <code className="font-mono text-foreground">{ev.Action}</code>,
+                render: (ev) => (
+                  <code className="font-mono text-foreground">{ev.Action}</code>
+                ),
               },
               { key: "actor", header: "Actor", render: (ev) => ev.Actor },
               {
                 key: "target",
                 header: "Target",
-                render: (ev) => ev.TargetID || <span className="text-muted-foreground">—</span>,
+                render: (ev) =>
+                  ev.TargetID || (
+                    <span className="text-muted-foreground">—</span>
+                  ),
               },
             ]}
             rows={events}
             rowKey={(ev) => String(ev.ID)}
             pageSize={50}
             onRowClick={(ev) => setSelected(ev)}
-            onExportCsv={(rows) => downloadAuditCsv(rows, `boop-${slug}-audit.csv`)}
+            onExportCsv={(rows) =>
+              downloadAuditCsv(rows, `boop-${slug}-audit.csv`)
+            }
             emptyLabel="No audit rows match the filters."
             csvFilename={`boop-${slug}-audit.csv`}
           />
@@ -212,10 +258,15 @@ export default function TenantAuditPage(props: {
         ) : null}
       </div>
 
-      <Dialog open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
+      <Dialog
+        open={selected !== null}
+        onOpenChange={(open) => !open && setSelected(null)}
+      >
         <DialogContent aria-label="Audit event detail">
           <DialogHeader>
-            <DialogTitle className="font-mono text-sm">{selected?.Action}</DialogTitle>
+            <DialogTitle className="font-mono text-sm">
+              {selected?.Action}
+            </DialogTitle>
             <DialogDescription>
               The full event record, as stored in the tenant audit log.
             </DialogDescription>

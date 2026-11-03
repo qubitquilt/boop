@@ -44,6 +44,7 @@ test("every surface's read routes stay addressable", () => {
   const required = [
     "/api/me/tenants",
     "/api/tenants/acme/config",
+    "/api/tenants/other-workspace",
     "/api/tenants/acme/runs/run-99",
     "/api/tenants/acme/prs/qubitquilt/boop/357",
     "/api/admin/tenants/acme",
@@ -201,6 +202,15 @@ test("the identity switch answers member and receiver-outage states", async () =
   assert.equal(member.status, 200);
   assert.equal((await member.json()).tenants[0].role, "member");
 
+  const multiWorkspace = await fetch(`${base}/api/me/tenants`, {
+    headers: { cookie: "boop_test_multi=1" },
+  });
+  assert.equal(multiWorkspace.status, 200);
+  assert.deepEqual(
+    (await multiWorkspace.json()).tenants.map((tenant) => tenant.id),
+    ["acme", "other-workspace"],
+  );
+
   const down = await fetch(`${base}/api/me/tenants`, {
     headers: { cookie: "boop_test_receiver=down" },
   });
@@ -254,6 +264,48 @@ test("the settings and settings-adjacent writes acknowledge their contracts", as
     method: "DELETE",
   });
   assert.equal(memberDelete.status, 204);
+});
+
+test("the removal failure switch carries the status it is given", async () => {
+  const paths = [
+    "/api/tenants/acme/repos/qubitquilt/boop",
+    "/api/tenants/acme/members/5151",
+  ];
+  for (const path of paths) {
+    // 500 is the generic failure branch; 409 is the last-admin refusal,
+    // which the members page answers with its own explanation. 400 and
+    // 599 pin the inclusive edges of the accepted range.
+    for (const status of [400, 409, 500, 599]) {
+      const failed = await fetch(`${base}${path}`, {
+        method: "DELETE",
+        headers: { "x-boop-fail-delete": String(status) },
+      });
+      assert.equal(failed.status, status, `${path} ignored the ${status} switch`);
+    }
+
+    // The same path still acknowledges without the header, so the switch
+    // cannot mask a broken handler.
+    const ok = await fetch(`${base}${path}`, { method: "DELETE" });
+    assert.equal(ok.status, 204, `${path} stopped acknowledging`);
+
+    // A value that is not a 4xx/5xx must not fail the write, so a typo in
+    // a spec cannot pass as an injected failure. The parser accepts a
+    // three-digit decimal only, so `Number`'s exponential and hexadecimal
+    // forms cannot smuggle one through either. 399 and 600 are the
+    // three-digit decimals just outside the accepted range, so they pin
+    // the bound rather than the format.
+    for (const junk of ["banana", "5e2", "0x1f4", "399", "600"]) {
+      const ignored = await fetch(`${base}${path}`, {
+        method: "DELETE",
+        headers: { "x-boop-fail-delete": junk },
+      });
+      assert.equal(
+        ignored.status,
+        204,
+        `${path} failed on the invalid switch value ${junk}`,
+      );
+    }
+  }
 });
 
 test("a rejected write keeps its field-level error", async () => {

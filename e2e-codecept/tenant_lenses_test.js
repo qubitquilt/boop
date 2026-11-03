@@ -47,7 +47,7 @@ Scenario("the add form's temperature box holds a decimal too", async ({ I }) => 
   I.seeInField(newLensTemperature, "0.7");
 });
 
-Scenario("a failed load disables the editor", async ({ I }) => {
+Scenario("a failed load hides the editor", async ({ I }) => {
   await I.mockRoute("**/api/tenants/acme/config", (route) =>
     route.continue({
       headers: { ...route.request().headers(), "x-boop-fail-config": "1" },
@@ -55,15 +55,25 @@ Scenario("a failed load disables the editor", async ({ I }) => {
   );
   await openTenant(I, { path: "/settings/skills" });
 
-  I.waitForText("load failed (500)", 15);
+  // The screen reports a user-facing message now, not the raw
+  // `load failed (500)`. Pin the alert title rather than the prose so a
+  // copy tweak to the explanation does not fail the gate.
+  I.waitForText("Saved review skills could not be loaded", 15);
   I.see("Editing is disabled");
 
-  await I.usePlaywrightTo("the write controls are disabled", async ({ page }) => {
-    const add = page.getByRole("button", { name: "Add" });
-    if (!(await add.isDisabled())) throw new Error("Add is enabled after a failed load");
-    const temp = page.locator('input[aria-label="temperature for the new lens"]');
-    if (!(await temp.isDisabled())) throw new Error("new-lens temperature is enabled");
-    const name = page.getByRole("textbox", { name: "lens name" });
-    if (!(await name.isDisabled())) throw new Error("lens name is enabled");
+  // The failed state owns the whole screen now: the form lives under
+  // `loadState === "ready"`, so a failed load removes the editor instead
+  // of disabling it. Assert the whole editor is gone, not a handful of
+  // named controls — a newly added prompt, model, or skill toggle would
+  // slip past a fixed list. The editor is composed of Surfaces, and its
+  // write controls are form fields; the alert that replaces it has
+  // neither.
+  await I.usePlaywrightTo("the whole editor is absent", async ({ page }) => {
+    if ((await page.locator('[data-testid="boop-surface"]').count()) !== 0) {
+      throw new Error("an editor surface is on the page after a failed load");
+    }
+    if ((await page.locator("input, select, textarea").count()) !== 0) {
+      throw new Error("a form field is on the page after a failed load");
+    }
   });
 });

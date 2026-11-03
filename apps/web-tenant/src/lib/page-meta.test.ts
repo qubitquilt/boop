@@ -46,7 +46,7 @@ function tenantRoutes(): string[] {
 const EXPECTED_TITLE: Record<string, string> = {
   "/t/acme/audit": "Audit log",
   "/t/acme/billing": "Billing",
-  "/t/acme/home": "Home",
+  "/t/acme/home": "Overview",
   "/t/acme/prs": "Pull requests",
   "/t/acme/prs/qubitquilt/boop/357": "qubitquilt/boop#357",
   "/t/acme/reports": "Reports",
@@ -76,11 +76,16 @@ describe("tenant page metadata coverage", () => {
       );
     }
 
-    const wrong = routes.filter((route) => tenantMetaFor(route).title !== EXPECTED_TITLE[route]);
+    const wrong = routes.filter(
+      (route) => tenantMetaFor(route).title !== EXPECTED_TITLE[route],
+    );
     if (wrong.length > 0) {
       throw new Error(
         `Wrong page title for: ${wrong
-          .map((route) => `${route} → "${tenantMetaFor(route).title}" (want "${EXPECTED_TITLE[route]}")`)
+          .map(
+            (route) =>
+              `${route} → "${tenantMetaFor(route).title}" (want "${EXPECTED_TITLE[route]}")`,
+          )
           .join("; ")}`,
       );
     }
@@ -88,14 +93,20 @@ describe("tenant page metadata coverage", () => {
 
   test("no expectation is left behind for a route that no longer exists", () => {
     const routes = new Set(tenantRoutes());
-    const stale = Object.keys(EXPECTED_TITLE).filter((route) => !routes.has(route));
+    const stale = Object.keys(EXPECTED_TITLE).filter(
+      (route) => !routes.has(route),
+    );
     if (stale.length > 0) {
-      throw new Error(`Remove expectations for deleted routes: ${stale.join(", ")}`);
+      throw new Error(
+        `Remove expectations for deleted routes: ${stale.join(", ")}`,
+      );
     }
   });
 
   test("the fallback is only reachable for paths the shell does not own", () => {
-    expect(tenantMetaFor("/t/acme/not-a-route")).toBe(TENANT_PAGE_META_FALLBACK);
+    expect(tenantMetaFor("/t/acme/not-a-route")).toBe(
+      TENANT_PAGE_META_FALLBACK,
+    );
   });
 
   test("the table itself has no blank titles", () => {

@@ -7,14 +7,29 @@ import {
   type CustomLens,
   type CustomLensDoc,
 } from "@/lib/config-schemas";
-import { isDraftDirty, lensWriteRefusal, mergeLensDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
+import {
+  isDraftDirty,
+  lensWriteRefusal,
+  mergeLensDraft,
+  renderedDraft,
+  type LensDraft,
+} from "@/lib/lens-draft";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
-import { PageContainer } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  PageContainer,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-39 / D4: the skills screen. The ticket's "lenses /
-  * default_lens_set / custom_lenses" wording predates the
+ * default_lens_set / custom_lenses" wording predates the
  * skills rename — the spec's names are default_skill_set +
  * custom_skills (D1). Catalog rows come from /api/skills
  * (the same source the runner's ConfigMap mounts render
@@ -23,8 +38,11 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * plus an optional per-lens model / temperature.
  */
 
-
-const list: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))", gap: "0.5rem" };
+const list: React.CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))",
+  gap: "0.5rem",
+};
 const item: React.CSSProperties = {
   border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
@@ -34,15 +52,6 @@ const item: React.CSSProperties = {
   alignItems: "center",
   fontSize: "0.875rem",
 };
-const button: React.CSSProperties = {
-  padding: "0.3rem 0.6rem",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-bg)",
-  color: "var(--boop-fg)",
-  cursor: "pointer",
-};
-const buttonPrimary: React.CSSProperties = { ...button, background: "var(--boop-fg)", color: "var(--boop-bg)" };
 const input: React.CSSProperties = {
   padding: "0.3rem 0.5rem",
   border: "1px solid var(--boop-border)",
@@ -54,17 +63,6 @@ const input: React.CSSProperties = {
   fontFamily: "ui-monospace, monospace",
   fontSize: "0.875rem",
 };
-const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
-const warn: React.CSSProperties = {
-  color: "var(--boop-status-failed-fg, #a02020)",
-  fontSize: "0.875rem",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  padding: "0.5rem 0.7rem",
-};
-
 type Skill = {
   name: string;
   display_name: string;
@@ -73,7 +71,9 @@ type Skill = {
   enabled: boolean;
 };
 
-export default function SkillsSettingsPage(props: { params: Promise<{ slug: string }> }) {
+export default function SkillsSettingsPage(props: {
+  params: Promise<{ slug: string }>;
+}) {
   const params = use(props.params);
   const slug = decodeUrlSegment(params.slug);
   // BOOP-49 D8: the resolved skill list — tier-filtered +
@@ -93,7 +93,9 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   // one-element array and report success. Writes are gated on the load
   // having actually completed, and that gate is the only thing
   // standing between a transient fetch error and silent data loss.
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
   const canEdit = loadState === "ready";
   // BOOP-341: the add form and the per-row editors hold their pending
   // input in the SAME shape (LensDraft — raw text, not parsed
@@ -107,10 +109,16 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   // the user sees; the number is derived once, at save.
   const [newName, setNewName] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
-  const [newDraft, setNewDraft] = useState<LensDraft>({ model: "", temperature: "" });
+  const [newDraft, setNewDraft] = useState<LensDraft>({
+    model: "",
+    temperature: "",
+  });
   // Per-lens edit buffer, keyed by lens name. Absent = no pending edit.
   const [drafts, setDrafts] = useState<Record<string, LensDraft>>({});
-  const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [status, setStatus] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -140,7 +148,10 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
         // `customLensListSchema` reach `ready`, and the first write
         // would then fail with a whole-document error naming no row —
         // whereas a refused load says exactly what could not be read.
-        if (config.custom_skills === undefined || config.custom_skills === null) {
+        if (
+          config.custom_skills === undefined ||
+          config.custom_skills === null
+        ) {
           setCustoms([]);
         } else if (Array.isArray(config.custom_skills)) {
           const parsed = customLensListSchema.safeParse(
@@ -162,7 +173,11 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
         setLoadState("ready");
       } catch (e) {
         if (!alive) return;
-        setLoadError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
+        setLoadError(
+          e instanceof BoopApiError && e.status === 403
+            ? "You no longer have permission to manage review skills. Ask a workspace admin to check your role."
+            : "We could not load the saved review skills. Reload before editing.",
+        );
         setLoadState("failed");
       }
     })();
@@ -193,7 +208,13 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
       setStatus({ kind: "ok", text: "Saved." });
       return true;
     } catch (e) {
-      setStatus({ kind: "err", text: e instanceof BoopApiError ? `save failed (${e.status})` : String(e) });
+      setStatus({
+        kind: "err",
+        text:
+          e instanceof BoopApiError && e.param
+            ? `${e.param.field}: ${e.param.message}`
+            : "We could not save the selected skills. Try again.",
+      });
       return false;
     }
   }
@@ -238,23 +259,38 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     }
     const parsed = customLensListSchema.safeParse(doc);
     if (!parsed.success) {
-      setStatus({ kind: "err", text: parsed.error.issues.map((i) => i.message).join("; ") });
+      setStatus({
+        kind: "err",
+        text: parsed.error.issues.map((i) => i.message).join("; "),
+      });
       return false;
     }
     setStatus(null);
     try {
-      await tenantApi().patchTenantConfigField(slug, "custom_skills", parsed.data);
+      await tenantApi().patchTenantConfigField(
+        slug,
+        "custom_skills",
+        parsed.data,
+      );
       setCustoms(parsed.data);
       setStatus({ kind: "ok", text: okText });
       return true;
     } catch (e) {
-      setStatus({ kind: "err", text: e instanceof BoopApiError ? `save failed (${e.status})` : String(e) });
+      setStatus({
+        kind: "err",
+        text:
+          e instanceof BoopApiError && e.param
+            ? `${e.param.field}: ${e.param.message}`
+            : "We could not save the custom lens. Try again.",
+      });
       return false;
     }
   }
 
-  const draftFor = (lens: CustomLens): LensDraft => drafts[lens.name] ?? renderedDraft(lens);
-  const isDirty = (lens: CustomLens): boolean => isDraftDirty(lens, draftFor(lens));
+  const draftFor = (lens: CustomLens): LensDraft =>
+    drafts[lens.name] ?? renderedDraft(lens);
+  const isDirty = (lens: CustomLens): boolean =>
+    isDraftDirty(lens, draftFor(lens));
 
   const setDraft = (name: string, patch: Partial<LensDraft>) => {
     setDrafts((prev) => {
@@ -274,7 +310,10 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     });
 
   async function addCustom() {
-    const built = mergeLensDraft({ name: newName.trim(), prompt: newPrompt }, newDraft);
+    const built = mergeLensDraft(
+      { name: newName.trim(), prompt: newPrompt },
+      newDraft,
+    );
     if (built.error) {
       setStatus({ kind: "err", text: built.error });
       return;
@@ -290,7 +329,10 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     // The boolean matters: clearing the draft before knowing the save
     // happened threw away edit text for a lens that still existed when
     // the save was refused or failed.
-    const ok = await saveLenses(customs.filter((c) => c.name !== name), `Removed ${name}.`);
+    const ok = await saveLenses(
+      customs.filter((c) => c.name !== name),
+      `Removed ${name}.`,
+    );
     if (!ok) return;
     clearDraft(name);
   }
@@ -323,151 +365,277 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
 
   return (
     <PageContainer gap="gap-6" maxWidth={760}>
-      <div>
-        <h3 style={{ margin: "0 0 0.25rem" }}>Review skills</h3>
-        <p style={{ ...muted, margin: "0 0 0.75rem" }}>
-          {activeCount} of {eligible} enabled · ceiling {quota} for {plan}. The dispatch panel the next runner Job
-          draws from; a toggled-off skill is skipped entirely. Toggles beyond the ceiling do not dispatch.
-        </p>
-        {loadError ? (
-          <p role="alert" style={{ ...warn, margin: "0 0 0.75rem" }}>
-            {loadError}. Editing is disabled so a save cannot overwrite your saved lenses.{" "}
-            <button style={button} onClick={() => window.location.reload()}>
-              Reload
-            </button>
-          </p>
-        ) : null}
-        <div style={{ ...list, gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 280px), 1fr))" }}>
-          {resolved.map((s) => (
-            <label key={s.name} style={item}>
-              <input
-                type="checkbox"
-                checked={isEnabled(s.name)}
-                disabled={!canEdit}
-                onChange={() => void toggle(s.name)}
+      {loadState === "loading" ? <Skeleton className="h-72 w-full" /> : null}
+      {loadState === "failed" ? (
+        <Alert variant="destructive">
+          <AlertTitle>Saved review skills could not be loaded</AlertTitle>
+          <AlertDescription>
+            {loadError}. Editing is disabled so a save cannot overwrite the
+            stored skill set or lenses.
+          </AlertDescription>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="col-start-2 mt-2 w-fit"
+            onClick={() => window.location.reload()}
+          >
+            Reload settings
+          </Button>
+        </Alert>
+      ) : null}
+      {loadState === "ready" ? (
+        <>
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Review skills"
+                subtitle={`${activeCount} of ${eligible} enabled · limit ${quota} on the ${plan} plan`}
               />
-              <span>
-                <strong>{s.display_name}</strong>{" "}
-                {s.tier_min !== "solo" ? (
-                  <span style={{ ...muted, border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius-sm)", padding: "0 0.4rem" }}>
-                    {s.tier_min}+
-                  </span>
-                ) : null}
-                <div style={muted}>{s.description}</div>
-              </span>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <h3 style={{ margin: "0 0 0.25rem" }}>Custom lenses</h3>
-        <p style={{ ...muted, margin: "0 0 0.75rem" }}>
-          Your own review lenses. The prompt is the lens checklist and rides to the Job verbatim — it is required,
-          because a lens with no prompt never runs. A model or temperature left blank inherits the runner default.
-        </p>
-        {lensesAtOrPastCeiling ? (
-          <p style={{ ...warn, margin: "0 0 0.75rem" }}>
-            {plan} dispatches at most {quota} skills per review, and your lenses share that ceiling with the catalog
-            skills above. What fits is decided on the merged panel, which this page cannot see, so some of these may
-            not run. Keep the authored list short, or turn catalog skills off above.
-          </p>
-        ) : null}
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: 720 }}>
-          {customs.map((c) => {
-            const draft = draftFor(c);
-            const dirty = isDirty(c);
-            return (
+            }
+          >
+            <div className="flex flex-col gap-3">
+              <p className="m-0 text-sm text-muted-foreground">
+                These skills form the panel new reviews can draw from. Disabled
+                skills are skipped; the plan limit caps how many run.
+              </p>
               <div
-                key={c.name}
-                style={{ ...item, flexDirection: "column", alignItems: "stretch", gap: "0.4rem" }}
+                style={{
+                  ...list,
+                  gridTemplateColumns:
+                    "repeat(auto-fill, minmax(min(100%, 280px), 1fr))",
+                }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "0.5rem" }}>
-                  <span>
-                    <strong>{c.name}</strong>
-                    <div style={muted}>
-                      {c.prompt.slice(0, 120)}
-                      {c.prompt.length > 120 ? "…" : ""}
+                {resolved.map((s) => (
+                  <label key={s.name} style={item}>
+                    <input
+                      type="checkbox"
+                      checked={isEnabled(s.name)}
+                      disabled={!canEdit}
+                      onChange={() => void toggle(s.name)}
+                    />
+                    <span>
+                      <strong>{s.display_name}</strong>{" "}
+                      {s.tier_min !== "solo" ? (
+                        <span className="rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground">
+                          {s.tier_min}+
+                        </span>
+                      ) : null}
+                      <div className="text-sm text-muted-foreground">
+                        {s.description}
+                      </div>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </Surface>
+
+          <Surface
+            header={
+              <SurfaceHeaderTitle
+                title="Custom lenses"
+                subtitle="Add a focused checklist that runs alongside the built-in skills."
+              />
+            }
+          >
+            <div className="flex flex-col gap-3">
+              <p className="m-0 text-sm text-muted-foreground">
+                Each lens needs a name and prompt. A blank model or temperature
+                uses the runner default.
+              </p>
+              {lensesAtOrPastCeiling ? (
+                <Alert className="mb-3">
+                  <AlertTitle>Review skill limit reached</AlertTitle>
+                  <AlertDescription>
+                    Your custom lenses share the {quota}-skill limit with the
+                    built-in skills above. Some may be skipped. Keep the custom
+                    list short or disable built-in skills you do not need.
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.5rem",
+                  maxWidth: 720,
+                }}
+              >
+                {customs.map((c) => {
+                  const draft = draftFor(c);
+                  const dirty = isDirty(c);
+                  return (
+                    <div
+                      key={c.name}
+                      style={{
+                        ...item,
+                        flexDirection: "column",
+                        alignItems: "stretch",
+                        gap: "0.4rem",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "baseline",
+                          gap: "0.5rem",
+                        }}
+                      >
+                        <span>
+                          <strong>{c.name}</strong>
+                          <div className="text-sm text-muted-foreground">
+                            {c.prompt.slice(0, 120)}
+                            {c.prompt.length > 120 ? "…" : ""}
+                          </div>
+                        </span>
+                        <div
+                          style={{
+                            display: "flex",
+                            gap: "0.35rem",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {dirty ? (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={!canEdit}
+                              onClick={() => void saveEdit(c)}
+                            >
+                              Save
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={!canEdit}
+                            onClick={() => void removeCustom(c.name)}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns:
+                            "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
+                          gap: "0.5rem",
+                        }}
+                      >
+                        <input
+                          style={input}
+                          aria-label={`model for ${c.name}`}
+                          placeholder="model (blank = inherit)"
+                          value={draft.model}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setDraft(c.name, { model: e.target.value })
+                          }
+                        />
+                        <input
+                          style={input}
+                          aria-label={`temperature for ${c.name}`}
+                          inputMode="decimal"
+                          placeholder="temp 0–2"
+                          value={draft.temperature}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setDraft(c.name, { temperature: e.target.value })
+                          }
+                        />
+                      </div>
                     </div>
-                  </span>
-                  <div style={{ display: "flex", gap: "0.35rem", flexShrink: 0 }}>
-                    {dirty ? (
-                      <button style={buttonPrimary} disabled={!canEdit} onClick={() => void saveEdit(c)}>
-                        Save
-                      </button>
-                    ) : null}
-                    <button style={button} disabled={!canEdit} onClick={() => void removeCustom(c.name)}>
-                      Remove
-                    </button>
-                  </div>
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7rem", gap: "0.5rem" }}>
+                  );
+                })}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
+                    gap: "0.5rem",
+                  }}
+                >
                   <input
                     style={input}
-                    aria-label={`model for ${c.name}`}
-                    placeholder="model (blank = inherit)"
-                    value={draft.model}
+                    aria-label="New lens name"
+                    placeholder="lens name"
+                    value={newName}
                     disabled={!canEdit}
-                    onChange={(e) => setDraft(c.name, { model: e.target.value })}
+                    onChange={(e) => setNewName(e.target.value)}
                   />
                   <input
                     style={input}
-                    aria-label={`temperature for ${c.name}`}
+                    aria-label="New lens prompt"
+                    placeholder="prompt (required)"
+                    value={newPrompt}
+                    disabled={!canEdit}
+                    onChange={(e) => setNewPrompt(e.target.value)}
+                  />
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
+                    gap: "0.5rem",
+                  }}
+                >
+                  <input
+                    style={input}
+                    aria-label="model for the new lens"
+                    placeholder="model (blank = inherit)"
+                    value={newDraft.model}
+                    disabled={!canEdit}
+                    onChange={(e) =>
+                      setNewDraft((d) => ({ ...d, model: e.target.value }))
+                    }
+                  />
+                  <input
+                    style={input}
+                    aria-label="temperature for the new lens"
                     inputMode="decimal"
                     placeholder="temp 0–2"
-                    value={draft.temperature}
+                    value={newDraft.temperature}
                     disabled={!canEdit}
-                    onChange={(e) => setDraft(c.name, { temperature: e.target.value })}
+                    onChange={(e) =>
+                      setNewDraft((d) => ({
+                        ...d,
+                        temperature: e.target.value,
+                      }))
+                    }
                   />
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!canEdit}
+                    onClick={() => void addCustom()}
+                  >
+                    Add
+                  </Button>
                 </div>
+                <p className="m-0 text-sm text-muted-foreground">
+                  {customs.length} of {MAX_CUSTOM_LENSES} lenses authored.
+                </p>
               </div>
-            );
-          })}
-          <div style={{ display: "grid", gridTemplateColumns: "180px minmax(0, 1fr)", gap: "0.5rem" }}>
-            <input
-              style={input}
-              placeholder="lens name"
-              value={newName}
-              disabled={!canEdit}
-              onChange={(e) => setNewName(e.target.value)}
-            />
-            <input
-              style={input}
-              placeholder="prompt (required)"
-              value={newPrompt}
-              disabled={!canEdit}
-              onChange={(e) => setNewPrompt(e.target.value)}
-            />
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7rem auto", gap: "0.5rem" }}>
-            <input
-              style={input}
-              aria-label="model for the new lens"
-              placeholder="model (blank = inherit)"
-              value={newDraft.model}
-              disabled={!canEdit}
-              onChange={(e) => setNewDraft((d) => ({ ...d, model: e.target.value }))}
-            />
-            <input
-              style={input}
-              aria-label="temperature for the new lens"
-              inputMode="decimal"
-              placeholder="temp 0–2"
-              value={newDraft.temperature}
-              disabled={!canEdit}
-              onChange={(e) => setNewDraft((d) => ({ ...d, temperature: e.target.value }))}
-            />
-            <button style={buttonPrimary} disabled={!canEdit} onClick={() => void addCustom()}>
-              Add
-            </button>
-          </div>
-          <p style={muted}>
-            {customs.length} of {MAX_CUSTOM_LENSES} lenses authored.
-          </p>
-        </div>
-      </div>
+            </div>
+          </Surface>
 
-      {status ? <p style={status.kind === "ok" ? ok : err}>{status.text}</p> : null}
+          {status ? (
+            <p
+              role={status.kind === "err" ? "alert" : "status"}
+              className={
+                status.kind === "ok"
+                  ? "text-sm text-status-succeeded-fg"
+                  : "text-sm text-destructive"
+              }
+            >
+              {status.text}
+            </p>
+          ) : null}
+        </>
+      ) : null}
     </PageContainer>
   );
 }

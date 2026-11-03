@@ -31,14 +31,46 @@ Scenario("the workspace switcher shows the tenant name", async ({ I }) => {
   I.seeElement('[data-testid="boop-workspace-switcher"]');
 });
 
+Scenario("the workspace switcher lists memberships and switches to a safe home route", async ({ I }) => {
+  I.setCookie({ name: "boop_test_multi", value: "1", domain: "localhost", path: "/" });
+  await openTenant(I);
+  await I.usePlaywrightTo("open the workspace menu", async ({ page }) => {
+    await page.getByRole("button", { name: /Switch workspace/ }).click();
+    await page.getByRole("menuitem", { name: /other-workspace/ }).waitFor();
+  });
+  I.seeElement('a[href="/t/other-workspace/home"]');
+
+  // The href existing is not the same as the switch working — the
+  // review's F4. Click the menu item and let the browser prove the
+  // navigation commits and the target workspace's shell renders.
+  //
+  // A single click with a generous wait, not clickUntilUrl: the menu
+  // closes on click, so a retry has no link left to click. The wait is
+  // long because this is the first request for the route and the dev
+  // server compiles it on demand.
+  await I.usePlaywrightTo("switch to the other workspace", async ({ page }) => {
+    await page.getByRole("menuitem", { name: /other-workspace/ }).click();
+    await page.waitForURL(/\/t\/other-workspace\/home$/, { timeout: 30000 });
+  });
+  await seeUrl(I, /^\/t\/other-workspace\/home$/);
+  await seeElementVisible(I, "[data-boop-shell]");
+  // The URL and the shell both survive a soft navigation that never
+  // swaps the layout, so name the target workspace. The switcher's
+  // current-workspace label comes from the target's own summary, which
+  // the Acme shell does not render.
+  await seeTextLoose(I, "Other Workspace");
+});
+
 Scenario("the sidebar carries the primary nav and the workspace section", async ({ I }) => {
   await openTenant(I);
   for (const key of ["home", "runs", "prs", "reports", "billing"]) {
     I.seeElement(`[data-testid="boop-nav-${key}"]`);
   }
-  for (const key of ["persona", "members", "audit"]) {
+  for (const key of ["settings", "audit"]) {
     I.seeElement(`[data-testid="boop-nav-${key}"]`);
   }
+  I.dontSeeElement('[data-testid="boop-nav-persona"]');
+  I.dontSeeElement('[data-testid="boop-nav-members"]');
 });
 
 Scenario("nav items are real anchors with slug-scoped hrefs", async ({ I }) => {

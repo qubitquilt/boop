@@ -12,9 +12,12 @@ import {
   SurfaceHeaderTitle,
   budgetUsage,
 } from "@boop/ui";
-import type { TenantConfig, TenantKpi, TenantSummary } from "@boop/api-client/tenant";
+import type {
+  TenantConfig,
+  TenantKpi,
+  TenantSummary,
+} from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
-
 
 // Static page title. The page renders as "Billing" via the root
 // layout's "%s · <app>" template.
@@ -61,10 +64,15 @@ export default async function TenantBillingPage(props: {
     [summary, kpis, config] = await Promise.all([
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
       serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
-      serverGet<TenantConfig>(`/api/tenants/${encodeURIComponent(slug)}/config`),
+      serverGet<TenantConfig>(
+        `/api/tenants/${encodeURIComponent(slug)}/config`,
+      ),
     ]);
   } catch (err) {
-    if (err instanceof ServerApiError && (err.status === 404 || err.status === 403))
+    if (
+      err instanceof ServerApiError &&
+      (err.status === 404 || err.status === 403)
+    )
       notFound();
     throw err;
   }
@@ -76,7 +84,7 @@ export default async function TenantBillingPage(props: {
   );
 
   return (
-    <PageContainer gap="gap-6" maxWidth={980}>
+    <PageContainer gap="gap-4" maxWidth={1180}>
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -85,49 +93,24 @@ export default async function TenantBillingPage(props: {
           />
         }
       >
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
-            gap: "var(--boop-spacing-md)",
-          }}
-        >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
-            <div
-              style={{
-                color: "var(--boop-fg-muted)",
-                fontSize: "var(--boop-font-size-2xs)",
-              }}
-            >
-              Priority
-            </div>
-            <strong style={{ color: "var(--boop-fg)" }}>
+            <div className="text-xs text-muted-foreground">Priority</div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
               {priorityLabel(summary.plan_limits.priority_class)}
             </strong>
           </div>
           <div>
-            <div
-              style={{
-                color: "var(--boop-fg-muted)",
-                fontSize: "var(--boop-font-size-2xs)",
-              }}
-            >
-              Storage quota
-            </div>
-            <strong style={{ color: "var(--boop-fg)" }}>
+            <div className="text-xs text-muted-foreground">Storage quota</div>
+            <strong className="mt-1 block text-base font-medium text-foreground">
               {summary.plan_limits.storage_quota_gb} GB
             </strong>
           </div>
           <div>
-            <div
-              style={{
-                color: "var(--boop-fg-muted)",
-                fontSize: "var(--boop-font-size-2xs)",
-              }}
-            >
+            <div className="text-xs text-muted-foreground">
               Monthly review limit
             </div>
-            <strong style={{ color: "var(--boop-fg)" }}>
+            <strong className="mt-1 block text-base font-medium text-foreground">
               {summary.plan_limits.monthly_review_limit}
             </strong>
           </div>
@@ -147,46 +130,24 @@ export default async function TenantBillingPage(props: {
           />
         }
       >
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "var(--boop-spacing-md)",
-          }}
-        >
+        <div className="flex max-w-3xl flex-col gap-4">
           <div>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                fontSize: "var(--boop-font-size-sm)",
-                color: "var(--boop-fg-soft)",
-                marginBottom: 6,
-              }}
-            >
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm text-foreground">
               <span>Spend</span>
-              <span>
+              <strong className="font-mono font-medium">
                 {fmtUSD(kpis.cost_this_month)}
                 {kpis.monthly_budget_usd > 0
                   ? ` / ${fmtUSD(kpis.monthly_budget_usd)}`
                   : ""}
-              </span>
+              </strong>
             </div>
             <Meter usage={costUsage} />
           </div>
-          <div>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                fontSize: "var(--boop-font-size-sm)",
-                color: "var(--boop-fg-soft)",
-                marginBottom: 6,
-              }}
-            >
-              <span>Reviews today</span>
-              <span>{kpis.reviews_today}</span>
-            </div>
+          <div className="flex items-center justify-between border-t border-border pt-3 text-sm">
+            <span className="text-muted-foreground">Reviews today</span>
+            <strong className="font-mono text-foreground">
+              {kpis.reviews_today}
+            </strong>
           </div>
         </div>
       </Surface>
@@ -195,13 +156,13 @@ export default async function TenantBillingPage(props: {
         header={
           <SurfaceHeaderTitle
             title="Invoices"
-            subtitle="Your monthly review invoices"
+            subtitle="Invoices are not available yet"
           />
         }
       >
         <EmptyState
-          title="No invoices yet."
-          description="Invoices appear here after your first paid month. Until then, your plan's usage is shown above."
+          title="No invoices to show."
+          description="Invoice history will appear here when billing is enabled. Your current plan and usage are shown above."
         />
       </Surface>
     </PageContainer>

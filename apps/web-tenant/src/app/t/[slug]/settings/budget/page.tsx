@@ -1,7 +1,23 @@
 "use client";
 
 import { useEffect, useState, use } from "react";
-import { Button, Input, PageContainer, SpendingBar, Surface, SurfaceHeaderTitle, budgetUsage } from "@boop/ui";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Input,
+  PageContainer,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SpendingBar,
+  Surface,
+  SurfaceHeaderTitle,
+  budgetUsage,
+} from "@boop/ui";
 import {
   budgetSchema,
   ON_CAP_BEHAVIORS,
@@ -17,24 +33,6 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * through a zod-mirrored form → PATCH budget.
  */
 
-const selectStyle: React.CSSProperties = {
-  background: "var(--boop-surface-3)",
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-sm)",
-  color: "var(--boop-fg)",
-  padding: "6px 10px",
-  fontSize: "var(--boop-font-size-sm)",
-  fontFamily: "inherit",
-};
-
-const labelStyle: React.CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 4,
-  fontSize: "var(--boop-font-size-sm)",
-  color: "var(--boop-fg-soft)",
-};
-
 export default function BudgetSettingsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
@@ -42,13 +40,18 @@ export default function BudgetSettingsPage(props: {
   const slug = decodeUrlSegment(params.slug);
   const [cap, setCap] = useState<string>("");
   const [alertPct, setAlertPct] = useState<string>("");
-  const [behavior, setBehavior] = useState<(typeof ON_CAP_BEHAVIORS)[number]>("pause");
+  const [behavior, setBehavior] =
+    useState<(typeof ON_CAP_BEHAVIORS)[number]>("pause");
   const [kpi, setKpi] = useState<TenantKpi | null>(null);
   const [status, setStatus] = useState<{
     kind: "ok" | "err";
     text: string;
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -78,11 +81,14 @@ export default function BudgetSettingsPage(props: {
             );
           }
         }
-      } catch (e) {
-        if (alive)
+        setLoadState("ready");
+      } catch {
+        if (alive) {
           setLoadError(
-            e instanceof BoopApiError ? `load failed (${e.status})` : String(e),
+            "We could not load the saved budget. Reload before editing so the stored cap is not replaced.",
           );
+          setLoadState("failed");
+        }
       }
     })();
     return () => {
@@ -98,6 +104,7 @@ export default function BudgetSettingsPage(props: {
   const previewUsage = budgetUsage(spent, previewCap, alertThreshold);
 
   async function save() {
+    if (loadState !== "ready" || saving) return;
     setStatus(null);
     const doc: BudgetDoc = {
       ...(cap !== "" ? { monthly_usd_cap: Number(cap) } : {}),
@@ -114,21 +121,23 @@ export default function BudgetSettingsPage(props: {
       });
       return;
     }
+    setSaving(true);
     try {
       await tenantApi().patchTenantConfigField(slug, "budget", parsed.data);
       setStatus({
         kind: "ok",
-        text: "Saved — the cap gates the next submitJob (pause behavior rate-limits over-cap Jobs).",
+        text: "Budget saved. The new cap applies to incoming review requests.",
       });
     } catch (e) {
       setStatus({
         kind: "err",
-        text: e instanceof BoopApiError
-          ? e.param
+        text:
+          e instanceof BoopApiError && e.param
             ? `${e.param.field}: ${e.param.message}`
-            : `save failed (${e.status})`
-          : String(e),
+            : "We could not save the budget. Check the values and try again.",
       });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -142,40 +151,65 @@ export default function BudgetSettingsPage(props: {
           />
         }
       >
-        <SpendingBar
-          value={previewUsage.ratio ?? 0}
-          color={
-            previewUsage.state === "over"
-              ? "var(--boop-blocking)"
-              : previewUsage.state === "warning"
-                ? "var(--boop-followup)"
-                : "var(--boop-optional)"
-          }
-        />
-        <p
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-2xs)",
-            margin: "var(--boop-spacing-sm) 0 0",
-          }}
-        >
-          {fmtUSD(spent)} spent
-          {savedUsage.displayPct != null
-            ? ` · ${savedUsage.displayPct}% of the configured budget`
-            : ""}
-        </p>
+        {kpi ? (
+          <>
+            <SpendingBar
+              value={previewUsage.ratio ?? 0}
+              color={
+                previewUsage.state === "over"
+                  ? "var(--boop-blocking)"
+                  : previewUsage.state === "warning"
+                    ? "var(--boop-followup)"
+                    : "var(--boop-optional)"
+              }
+            />
+            <p className="mt-2 text-sm text-muted-foreground">
+              {fmtUSD(spent)} spent
+              {savedUsage.displayPct != null
+                ? ` · ${savedUsage.displayPct}% of the configured budget`
+                : ""}
+            </p>
+            {budget > 0 ? (
+              <p
+                role="status"
+                className={
+                  previewUsage.state === "over"
+                    ? "m-0 text-sm text-destructive"
+                    : previewUsage.state === "warning"
+                      ? "m-0 text-sm text-tier-followup"
+                      : "m-0 text-sm text-status-succeeded-fg"
+                }
+              >
+                {previewUsage.state === "over"
+                  ? "This month’s spend is over the cap."
+                  : previewUsage.state === "warning"
+                    ? "This month’s spend is near the cap."
+                    : "This month’s spend is within the cap."}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <p className="m-0 text-sm text-muted-foreground">
+            {loadState === "loading"
+              ? "Loading current spend…"
+              : "Current spend is unavailable."}
+          </p>
+        )}
       </Surface>
 
       {loadError ? (
-        <p
-          role="alert"
-          style={{
-            color: "var(--boop-blocking)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          {loadError}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {loadError}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => window.location.reload()}
+            >
+              Reload settings
+            </Button>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       <Surface
@@ -186,26 +220,30 @@ export default function BudgetSettingsPage(props: {
           />
         }
       >
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "var(--boop-spacing-md)",
-          }}
-        >
-          <label style={labelStyle}>
-            Monthly USD cap
+        <div className="flex max-w-2xl flex-col gap-4">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+            Monthly spend limit
+            <span className="text-xs font-normal text-muted-foreground">
+              Leave blank for no monthly cap.
+            </span>
             <Input
               type="number"
               min={0}
               step="1"
               value={cap}
               placeholder="e.g. 50"
-              onChange={(e) => setCap(e.target.value)}
+              disabled={loadState !== "ready" || saving}
+              onChange={(e) => {
+                setCap(e.target.value);
+                setStatus(null);
+              }}
             />
           </label>
-          <label style={labelStyle}>
-            Alert threshold (%)
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+            Alert threshold
+            <span className="text-xs font-normal text-muted-foreground">
+              Warn when this share of the cap is used.
+            </span>
             <Input
               type="number"
               min={0}
@@ -213,55 +251,65 @@ export default function BudgetSettingsPage(props: {
               step="1"
               value={alertPct}
               placeholder="e.g. 80"
-              onChange={(e) => setAlertPct(e.target.value)}
+              disabled={loadState !== "ready" || saving}
+              onChange={(e) => {
+                setAlertPct(e.target.value);
+                setStatus(null);
+              }}
             />
           </label>
-          <label style={labelStyle}>
-            On-cap behavior
-            <select
+          <div className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
+            When the limit is reached
+            <Select
               value={behavior}
-              onChange={(e) =>
-                setBehavior(e.target.value as (typeof ON_CAP_BEHAVIORS)[number])
-              }
-              style={selectStyle}
-            >
-              {ON_CAP_BEHAVIORS.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-            <span
-              style={{
-                color: "var(--boop-fg-faint)",
-                fontSize: "var(--boop-font-size-2xs)",
+              onValueChange={(value) => {
+                if (
+                  value &&
+                  ON_CAP_BEHAVIORS.includes(
+                    value as (typeof ON_CAP_BEHAVIORS)[number],
+                  )
+                ) {
+                  setBehavior(value as (typeof ON_CAP_BEHAVIORS)[number]);
+                  setStatus(null);
+                }
               }}
+              disabled={loadState !== "ready" || saving}
             >
-              pause = over-cap Jobs are rate-limited · continue = keep
-              reviewing · continue_bill_overage = keep going past the cap
+              <SelectTrigger aria-label="When the limit is reached">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="pause">Pause reviews</SelectItem>
+                  <SelectItem value="continue">Continue reviews</SelectItem>
+                  <SelectItem value="continue_bill_overage">
+                    Continue and allow overage
+                  </SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <span className="text-xs font-normal text-muted-foreground">
+              Pausing rate-limits new review requests. Continuing can exceed the
+              monthly cap.
             </span>
-          </label>
+          </div>
         </div>
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--boop-spacing-md)",
-            alignItems: "center",
-            marginTop: "var(--boop-spacing-md)",
-          }}
-        >
-          <Button variant="primary" onClick={() => void save()}>
-            Save budget
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Button
+            variant="primary"
+            onClick={() => void save()}
+            disabled={loadState !== "ready" || saving}
+          >
+            {saving ? "Saving…" : "Save budget"}
           </Button>
           {status ? (
             <span
-              style={{
-                color:
-                  status.kind === "ok"
-                    ? "var(--boop-accent-good)"
-                    : "var(--boop-blocking)",
-                fontSize: "var(--boop-font-size-sm)",
-              }}
+              role={status.kind === "err" ? "alert" : "status"}
+              className={
+                status.kind === "ok"
+                  ? "text-sm text-status-succeeded-fg"
+                  : "text-sm text-destructive"
+              }
             >
               {status.text}
             </span>

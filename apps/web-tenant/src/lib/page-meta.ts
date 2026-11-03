@@ -8,7 +8,7 @@ import { pullRequestPageLabel } from "./page-labels";
 export type PageMeta = { eyebrow: string; title: string };
 
 export const TENANT_PAGE_META: Record<string, PageMeta> = {
-  "/home": { eyebrow: "Workspace", title: "Home" },
+  "/home": { eyebrow: "Workspace", title: "Overview" },
   "/runs": { eyebrow: "Workspace", title: "Runs" },
   "/prs": { eyebrow: "Workspace", title: "Pull requests" },
   "/reports": { eyebrow: "Workspace", title: "Reports" },

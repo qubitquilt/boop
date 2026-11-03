@@ -44,7 +44,7 @@ Scenario("the plan, limits, usage meters, and the invoice stub render", async ({
   I.see("7");
 
   await seeTextLoose(I, "Invoices");
-  await seeTextLoose(I, "No invoices yet");
+  await seeTextLoose(I, "No invoices to show");
   I.seeNoConsoleErrors();
 });
 

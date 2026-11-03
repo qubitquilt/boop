@@ -9,6 +9,23 @@ import { TENANT_CONFIG } from "../fixtures/tenant.mjs";
 
 const CONFIG_FIELD = /^\/api\/(?:admin\/)?tenants\/acme\/config\/([a-z_]+)$/;
 
+/**
+ * The header-triggered removal failure, carrying the status the spec
+ * wants. 500 pins the generic failure branch; 409 pins the last-admin
+ * refusal, which the page keeps as its own explanation. The value must
+ * be a three-digit decimal: `Number` would otherwise accept exponential,
+ * hexadecimal, and whitespace forms, so a malformed test header could
+ * still inject a real error status. Anything else is ignored rather than
+ * failing the write, so a typo in a spec cannot turn a sentinel into a
+ * false pass.
+ */
+function injectedDeleteStatus(req) {
+  const raw = req.headers["x-boop-fail-delete"];
+  if (raw === undefined || !/^\d{3}$/.test(raw)) return null;
+  const status = Number(raw);
+  return status >= 400 && status <= 599 ? status : null;
+}
+
 export const tenantHandlers = [
   {
     // BOOP-341: a load-failure switch for the tenant config. The lens
@@ -197,7 +214,18 @@ export const tenantHandlers = [
     match: ({ pathname, req }) =>
       req.method === "DELETE" &&
       /^\/api\/tenants\/acme\/repos\/[^/]+\/[^/]+$/.test(pathname),
-    handle: ({ res }) => {
+    handle: ({ req, res }) => {
+      // Header-triggered like the config failure switch: the removal
+      // error belongs inside the still-open dialog, and the spec that
+      // pins that needs the DELETE to fail on demand without leaking
+      // state into the next scenario.
+      const failure = injectedDeleteStatus(req);
+      if (failure !== null) {
+        sendJSON(res, failure, {
+          error: `mock receiver: injected removal failure ${failure}`,
+        });
+        return;
+      }
       res.writeHead(204, { "access-control-allow-origin": "*" });
       res.end();
     },
@@ -224,7 +252,14 @@ export const tenantHandlers = [
     match: ({ pathname, req }) =>
       req.method === "DELETE" &&
       /^\/api\/tenants\/acme\/members\/\d+$/.test(pathname),
-    handle: ({ res }) => {
+    handle: ({ req, res }) => {
+      const failure = injectedDeleteStatus(req);
+      if (failure !== null) {
+        sendJSON(res, failure, {
+          error: `mock receiver: injected removal failure ${failure}`,
+        });
+        return;
+      }
       res.writeHead(204, { "access-control-allow-origin": "*" });
       res.end();
     },

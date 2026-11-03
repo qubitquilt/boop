@@ -1,21 +1,72 @@
 import Link from "next/link";
 import { PageContainer, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-
-// Static page title. The page renders as "Settings" via the root
-// layout's "%s · <app>" template.
 export const metadata = { title: "Settings" };
 
-const sections = [
-  { href: "persona", title: "Persona", detail: "Voice + forbidden terms + addendum." },
-  { href: "models", title: "Models", detail: "Per-stage model id, temperature, max tokens." },
-  { href: "skills", title: "Skills", detail: "Skill catalog (tier-filtered) + custom add/remove." },
-  { href: "budget", title: "Budget", detail: "Monthly USD cap + alert threshold + on-cap behavior." },
-  { href: "runner", title: "Runner", detail: "Runner image (repo + tag + pinned digest) + resources." },
-  { href: "setup", title: "Setup", detail: ".boop/setup.yaml editor." },
-  { href: "secrets", title: "Secrets", detail: "OpenRouter key + audit trail." },
-  { href: "repos", title: "Repos", detail: "Onboarded repos + provisioning state." },
-  { href: "members", title: "Members", detail: "Tenant members + role + last seen." },
+const groups = [
+  {
+    title: "Review behavior",
+    description: "Shape the voice and scope of each review.",
+    sections: [
+      {
+        href: "persona",
+        title: "Persona",
+        detail: "Voice, terms, and team-specific guidance.",
+      },
+      {
+        href: "models",
+        title: "Models",
+        detail: "Choose the model and limits for each stage.",
+      },
+      {
+        href: "skills",
+        title: "Skills",
+        detail: "Choose built-in skills and write custom lenses.",
+      },
+    ],
+  },
+  {
+    title: "Execution",
+    description: "Control what the runner uses when a review starts.",
+    sections: [
+      {
+        href: "runner",
+        title: "Runner",
+        detail: "Set the runner image and resource limits.",
+      },
+      {
+        href: "setup",
+        title: "Setup",
+        detail: "Configure commands run against the PR checkout.",
+      },
+      {
+        href: "secrets",
+        title: "Secrets",
+        detail: "Manage the tenant’s OpenRouter key.",
+      },
+    ],
+  },
+  {
+    title: "Workspace",
+    description: "Manage spend, connected repositories, and access.",
+    sections: [
+      {
+        href: "budget",
+        title: "Budget",
+        detail: "Set a monthly cap and over-cap behavior.",
+      },
+      {
+        href: "repos",
+        title: "Repositories",
+        detail: "Connect repositories and check sync status.",
+      },
+      {
+        href: "members",
+        title: "Members",
+        detail: "Invite people and manage workspace roles.",
+      },
+    ],
+  },
 ];
 
 export default async function SettingsIndexPage(props: {
@@ -27,57 +78,46 @@ export default async function SettingsIndexPage(props: {
   const { slug } = await props.params;
   const base = `/t/${encodeURIComponent(slug)}/settings`;
   return (
-    <PageContainer gap="gap-6" maxWidth={980}>
-      <Surface
-        header={
-          <SurfaceHeaderTitle
-            title="Pick a section"
-            subtitle="Settings is the admin surface for this tenant"
-          />
-        }
-      >
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
-            gap: "var(--boop-spacing-md)",
-          }}
-        >
-          {sections.map((s) => (
-            <Link
-              key={s.href}
-              href={`${base}/${s.href}`}
-              style={{
-                textDecoration: "none",
-                color: "inherit",
-                border: "1px solid var(--boop-border)",
-                borderRadius: "var(--boop-radius)",
-                padding: "var(--boop-spacing-md)",
-                background: "var(--boop-surface-2)",
-              }}
-            >
-              <strong
-                style={{
-                  color: "var(--boop-fg)",
-                  fontSize: "var(--boop-font-size-sm)",
-                  fontWeight: 550,
-                }}
-              >
-                {s.title}
-              </strong>
-              <p
-                style={{
-                  color: "var(--boop-fg-muted)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                  margin: "4px 0 0",
-                }}
-              >
-                {s.detail}
-              </p>
-            </Link>
-          ))}
-        </div>
-      </Surface>
+    <PageContainer gap="gap-6" maxWidth={1180}>
+      <header className="flex flex-col gap-1">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
+          Configure this workspace
+        </h2>
+        <p className="max-w-2xl text-sm text-muted-foreground">
+          These settings apply to new reviews. Choose a section to update how
+          Boop reviews your pull requests.
+        </p>
+      </header>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        {groups.map((group) => (
+          <Surface
+            key={group.title}
+            header={
+              <SurfaceHeaderTitle
+                title={group.title}
+                subtitle={group.description}
+              />
+            }
+          >
+            <div className="flex flex-col divide-y divide-border">
+              {group.sections.map((section) => (
+                <Link
+                  key={section.href}
+                  href={`${base}/${section.href}`}
+                  className="group flex min-h-16 flex-col justify-center gap-0.5 py-3 first:pt-0 last:pb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <strong className="text-sm font-medium text-foreground group-hover:text-primary">
+                    {section.title}
+                  </strong>
+                  <span className="text-sm text-muted-foreground">
+                    {section.detail}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </Surface>
+        ))}
+      </div>
     </PageContainer>
   );
 }

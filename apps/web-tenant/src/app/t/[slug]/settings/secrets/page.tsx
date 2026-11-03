@@ -1,8 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import { PageContainer, SecretInput } from "@boop/ui";
-import type { TenantAuditResponse, TenantSecretStamp } from "@boop/api-client/tenant";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  PageContainer,
+  SecretInput,
+  Skeleton,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
+import type {
+  TenantAuditResponse,
+  TenantSecretStamp,
+} from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 
@@ -17,35 +29,32 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * listTenantAudit?action=secret.update.
  */
 
-
-const block: React.CSSProperties = {
-  border: "1px solid var(--boop-border)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "var(--boop-gutter)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "0.5rem",
-};
-const auditRow: React.CSSProperties = { fontSize: "0.875rem", borderBottom: "1px solid var(--boop-border)", padding: "0.3rem 0" };
-const muted: React.CSSProperties = { color: "var(--boop-fg-muted)", fontSize: "0.875rem" };
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
-
 function randomKeySuggestion(): string {
   // sk-or-v1- + 48 hex chars, generated locally (D4).
-  const hex = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hex = [...crypto.getRandomValues(new Uint8Array(24))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
   return `sk-or-v1-${hex}`;
 }
 
-export default function SecretsSettingsPage(props: { params: Promise<{ slug: string }> }) {
+export default function SecretsSettingsPage(props: {
+  params: Promise<{ slug: string }>;
+}) {
   const params = use(props.params);
   const slug = decodeUrlSegment(params.slug);
   const [stamps, setStamps] = useState<TenantSecretStamp[]>([]);
   const [audit, setAudit] = useState<TenantAuditResponse["events"]>([]);
-  const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [status, setStatus] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
 
   const reload = useCallback(async () => {
+    setLoadError(null);
     try {
       const [secrets, trail] = await Promise.all([
         tenantApi().listTenantSecrets(slug),
@@ -53,8 +62,12 @@ export default function SecretsSettingsPage(props: { params: Promise<{ slug: str
       ]);
       setStamps(secrets.secrets);
       setAudit(trail.events ?? []);
-    } catch (e) {
-      setLoadError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
+      setLoadState("ready");
+    } catch {
+      setLoadError(
+        "We could not load the secret details. Reload before replacing a key.",
+      );
+      setLoadState("failed");
     }
   }, [slug]);
 
@@ -63,74 +76,170 @@ export default function SecretsSettingsPage(props: { params: Promise<{ slug: str
   }, [reload]);
 
   async function replaceOpenRouter(value: string) {
+    if (loadState !== "ready") return;
     setStatus(null);
     try {
-      const stamp = await tenantApi().putTenantSecret(slug, "openrouter", value);
-      setStatus({ kind: "ok", text: `Stored — fingerprint ${stamp.fingerprint}. The next Job runs with this key.` });
+      const stamp = await tenantApi().putTenantSecret(
+        slug,
+        "openrouter",
+        value,
+      );
+      setStatus({
+        kind: "ok",
+        text: `Key stored (fingerprint ${stamp.fingerprint}). New review jobs will use it.`,
+      });
       await reload();
     } catch (e) {
-      setStatus({ kind: "err", text: e instanceof BoopApiError ? (e.param ? `${e.param.field}: ${e.param.message}` : `save failed (${e.status})`) : String(e) });
+      setStatus({
+        kind: "err",
+        text:
+          e instanceof BoopApiError && e.param
+            ? `${e.param.field}: ${e.param.message}`
+            : "We could not replace the key. Check the value and try again.",
+      });
+    }
+  }
+
+  async function copyKeySuggestion() {
+    if (!navigator.clipboard) {
+      setStatus({
+        kind: "err",
+        text: "Clipboard access is unavailable. Create the key in OpenRouter instead.",
+      });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(randomKeySuggestion());
+      setStatus({
+        kind: "ok",
+        text: "A new key suggestion was copied. Add it in OpenRouter, then replace the key above.",
+      });
+    } catch {
+      setStatus({
+        kind: "err",
+        text: "Clipboard access is unavailable. Create the key in OpenRouter instead.",
+      });
     }
   }
 
   const openrouter = stamps.find((s) => s.kind === "openrouter");
 
   return (
-    <PageContainer gap="gap-6" maxWidth={640}>
-      {loadError ? <p role="alert">{loadError}</p> : null}
+    <PageContainer gap="gap-4" maxWidth={900}>
+      {loadError ? (
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {loadError}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => window.location.reload()}
+            >
+              Reload settings
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {loadState === "loading" ? <Skeleton className="h-52 w-full" /> : null}
 
-      <section style={block}>
-        <h3 style={{ margin: 0, fontSize: "1rem" }}>OpenRouter key (BYOK)</h3>
-        {openrouter ? (
-          <p style={{ ...muted, margin: 0 }}>
-            Current: {openrouter.fingerprint} · rotated {fmtDateTime(openrouter.rotated_at)} by {openrouter.updated_by}
-          </p>
-        ) : (
-          <p style={{ ...muted, margin: 0 }}>No tenant key stored — the platform key is used for this tenant&apos;s Jobs.</p>
-        )}
-        <SecretInput
-          fingerprint={openrouter?.fingerprint}
-          rotatedAt={openrouter?.rotated_at}
-          onReplace={replaceOpenRouter}
-        />
-        <p style={{ ...muted, margin: 0 }}>
-          The value is encrypted server-side (KMS envelope) and injected onto the next runner Job; the platform key stays
-          the fallback when no tenant key is stored. Rotating? Generate a suggestion locally, swap it in at OpenRouter,
-          then replace here.
-        </p>
-        <button
-          style={{ ...{ padding: "0.3rem 0.6rem", border: "1px solid var(--boop-border)", borderRadius: "var(--boop-radius)", background: "var(--boop-bg)", color: "var(--boop-fg)", cursor: "pointer", width: "fit-content" } }}
-          onClick={() => {
-            const suggestion = randomKeySuggestion();
-            void navigator.clipboard?.writeText(suggestion);
-            setStatus({ kind: "ok", text: `Suggested key copied to clipboard: ${suggestion.slice(0, 16)}…` });
-          }}
+      {loadState === "ready" ? (
+        <Surface
+          header={
+            <SurfaceHeaderTitle
+              title="OpenRouter key (BYOK)"
+              subtitle="Optional tenant-owned API key"
+            />
+          }
         >
-          Generate rotation suggestion
-        </button>
-        {status ? <span style={status.kind === "ok" ? ok : err}>{status.text}</span> : null}
-      </section>
+          <div className="flex flex-col gap-3">
+            {openrouter ? (
+              <p className="m-0 text-sm text-muted-foreground">
+                Current: {openrouter.fingerprint} · rotated{" "}
+                {fmtDateTime(openrouter.rotated_at)} by {openrouter.updated_by}
+              </p>
+            ) : (
+              <p className="m-0 text-sm text-muted-foreground">
+                No tenant key is stored. The platform key is used for new review
+                jobs.
+              </p>
+            )}
+            <SecretInput
+              fingerprint={openrouter?.fingerprint}
+              rotatedAt={openrouter?.rotated_at}
+              onReplace={replaceOpenRouter}
+            />
+            <p className="m-0 max-w-3xl text-sm text-muted-foreground">
+              The key is encrypted and never shown again after saving. It
+              replaces the platform key for this workspace. For rotation, create
+              a key at OpenRouter first, then paste it above.
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-fit"
+              onClick={() => void copyKeySuggestion()}
+            >
+              Copy a local key suggestion
+            </Button>
+            {status ? (
+              <p
+                role={status.kind === "err" ? "alert" : "status"}
+                className={
+                  status.kind === "ok"
+                    ? "m-0 text-sm text-status-succeeded-fg"
+                    : "m-0 text-sm text-destructive"
+                }
+              >
+                {status.text}
+              </p>
+            ) : null}
+          </div>
+        </Surface>
+      ) : null}
 
-      <section style={block}>
-        <h3 style={{ margin: 0, fontSize: "1rem" }}>GitHub App credentials</h3>
-        <p style={{ ...muted, margin: 0 }}>
-          Provisioned at install time (BOOP-12) and encrypted with the same KMS envelope. Read-only here — rotating the
-          App secret is an operator action, not a tenant one.
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="GitHub App credentials"
+            subtitle="Managed by the platform"
+          />
+        }
+      >
+        <p className="m-0 max-w-3xl text-sm text-muted-foreground">
+          Provisioned when the app is installed. These credentials are read-only
+          here; only a platform operator can rotate them.
         </p>
-      </section>
+      </Surface>
 
-      <section style={block}>
-        <h3 style={{ margin: 0, fontSize: "1rem" }}>Secret write trail</h3>
-        <p style={{ ...muted, margin: 0 }}>Every secret.update audit row on this tenant (values are never in the trail).</p>
-        <div>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Secret write trail"
+            subtitle="Recent rotations; secret values are never recorded"
+          />
+        }
+      >
+        <div className="flex flex-col">
           {audit.map((ev, i) => (
-            <div key={`${ev.ID}-${i}`} style={auditRow}>
-              <code>{ev.Details || "{}"}</code> · {ev.Actor} · {fmtDateTime(ev.OccurredAt)}
+            <div
+              key={`${ev.ID}-${i}`}
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-2 text-sm last:border-0"
+            >
+              <code className="font-mono text-xs text-foreground">
+                {ev.Details || "Secret updated"}
+              </code>
+              <span className="text-muted-foreground">
+                {ev.Actor} · {fmtDateTime(ev.OccurredAt)}
+              </span>
             </div>
           ))}
-          {audit.length === 0 ? <p style={{ ...muted, margin: 0 }}>No secret writes yet.</p> : null}
+          {audit.length === 0 ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              No secret changes have been recorded yet.
+            </p>
+          ) : null}
         </div>
-      </section>
+      </Surface>
     </PageContainer>
   );
 }
