@@ -309,17 +309,18 @@ Scenario("the error boundary's Try again requests a fresh render and recovers", 
   await dontSeeTextLoose(I, "Something went sideways loading this page");
 });
 
-Scenario("a stale membership list shows the member role", async ({ I }) => {
+Scenario("a stale membership list keeps the shell at the member role", async ({ I }) => {
   // BOOP-474 review: a 200 list without the slug (a 60s cache row that
-  // predates the grant) still renders the shell, with the display role
-  // at "member" and no workspace-admin label. The value is not an
+  // predates the grant) still renders the shell, but the role is the
+  // lowest one: the switcher's role line says "member", and the Settings
+  // nav item, which only admins get, is absent. The value is not an
   // authorization answer — the settings layout re-reads the live role.
   const adminClaim = await mintToken(TENANT_SECRET, {
     tenants: [{ id: "acme", role: "admin" }],
   });
   await I.setCookie({
-    name: "boop_test_role",
-    value: "absent",
+    name: "boop_test_list",
+    value: "empty-without-slug",
     domain: "localhost",
     path: "/",
   });
@@ -333,8 +334,42 @@ Scenario("a stale membership list shows the member role", async ({ I }) => {
   I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
 
   await seeTextLoose(I, "Open pull requests");
-  await seeTextLoose(I, "Member");
-  await dontSeeTextLoose(I, "Workspace admin");
+  await I.usePlaywrightTo("the workspace switcher shows the member role", async ({ page }) => {
+    // "Member" on its own is not a role assertion: the home page has an
+    // "Active members" KPI that every role sees. Scope to the switcher's
+    // role line (lowercase, the currentRole prop) instead.
+    await page
+      .getByTestId("boop-workspace-switcher")
+      .getByText("member", { exact: true })
+      .waitFor({ timeout: 15000 });
+  });
+  I.dontSeeElement('a[href="/t/acme/settings"]');
+});
+
+Scenario("a malformed membership 200 renders the error boundary", async ({ I }) => {
+  // A 200 without the `tenants` key is a malformed receiver answer, not
+  // an empty list. It must reach the error boundary rather than render a
+  // member-shaped shell.
+  const acme = await mintToken(TENANT_SECRET, {
+    tenants: [{ id: "acme", role: "admin" }],
+  });
+  await I.setCookie({
+    name: "boop_test_list",
+    value: "missing-key",
+    domain: "localhost",
+    path: "/",
+  });
+  await I.setCookie({
+    name: "boop_session",
+    value: acme,
+    domain: "localhost",
+    path: "/",
+  });
+
+  I.amOnPage(`${SURFACES.tenant}/t/acme/home`);
+
+  await seeTextLoose(I, "Something went sideways loading this page");
+  await dontSeeTextLoose(I, "This page could not be found");
 });
 
 Scenario("a 403 on the tenant summary stays not-found", async ({ I }) => {

@@ -17,14 +17,15 @@ const PREVIEW_FINDING = {
 export const miscHandlers = [
   {
     // Test-only identity switch. The suite can ask the mock to answer
-    // `/api/me/tenants` as a member, multi-workspace user, or receiver
-    // outage by setting a cookie; the browser's fetch and middleware's
-    // live membership lookup both forward it. Without either cookie the
-    // route table's default (admin) answers.
+    // `/api/me/tenants` as a member, multi-workspace user, receiver
+    // outage, or a stale / malformed list by setting a cookie; the
+    // browser's fetch and the middleware's live membership lookup both
+    // forward it. Without one of these cookies the route table's default
+    // (admin) answers.
     match: ({ pathname, req }) =>
       req.method === "GET" &&
       pathname === "/api/me/tenants" &&
-      /boop_test_(role|receiver|multi)=/.test(req.headers.cookie ?? ""),
+      /boop_test_(role|receiver|multi|list)=/.test(req.headers.cookie ?? ""),
     handle: ({ req, res }) => {
       const cookie = req.headers.cookie ?? "";
       if (cookie.includes("boop_test_receiver=down")) {
@@ -35,10 +36,17 @@ export const miscHandlers = [
         sendJSON(res, 401, { error: "mock receiver: unauthenticated" });
         return;
       }
-      if (cookie.includes("boop_test_role=absent")) {
+      if (cookie.includes("boop_test_list=empty-without-slug")) {
         // BOOP-474: a 200 whose 60s cache row predates the grant. The
         // list omits the slug while the tenant summary still answers.
         sendJSON(res, 200, { tenants: [] });
+        return;
+      }
+      if (cookie.includes("boop_test_list=missing-key")) {
+        // BOOP-474: a malformed 200, no `tenants` key at all. The
+        // receiver always sends the array, so the shell treats this as a
+        // fault rather than an empty membership list.
+        sendJSON(res, 200, {});
         return;
       }
       const role = cookie.includes("boop_test_role=member") ? "member" : "admin";
