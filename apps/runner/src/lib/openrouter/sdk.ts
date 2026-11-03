@@ -177,10 +177,7 @@ const resolvedPromptCacheKey =
 // allow — the same cap the decisions client applies. No env
 // fallback: the session is run-scoped wiring (index.ts resolves
 // it off ctx.jobName), not an operator knob.
-const resolvedSessionId =
-  typeof sessionId === "string" && sessionId !== ""
-    ? sessionId.slice(0, 256)
-    : undefined;
+const resolvedSessionId = broadcastSessionId(sessionId);
 
   // App identity sent on every outbound OpenRouter call as the
   // HTTP-Referer / X-OpenRouter-Title / X-OpenRouter-Categories
@@ -283,11 +280,14 @@ const resolvedSessionId =
     ...(resolvedPromptCacheKey
       ? { promptCacheKey: resolvedPromptCacheKey }
       : {}),
-    // Broadcast session id. Grouped with the run's Decisions
-    // API calls (which send the same `ctx.jobName` value), so
-    // OpenRouter's Broadcast observability can correlate the
-    // chat stages and the decision stages of one run.
-    ...(resolvedSessionId ? { session_id: resolvedSessionId } : {}),
+    // Broadcast session id. The SDK's ResponsesRequest schema
+    // takes camelCase keys and remaps `sessionId` → `session_id`
+    // when it serializes — a literal `session_id` key is NOT in
+    // the schema, so it would be stripped at parse and silently
+    // drop the grouping (pinned by the real-encoder test in
+    // openrouter.test.ts). Grouped with the run's Decisions API
+    // calls, which send the same `ctx.jobName` value.
+    ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
     input: [{ role: "user", content: prompt }],
     ...(system ? { instructions: system } : {}),
     // Q3 2026: cap the per-call output budget. The 2026-08-29
@@ -1164,6 +1164,22 @@ export { callModel };
  * forwarding behaviour without the SDK's env() memo
  * caching leaking across runs.
  */
+/**
+ * Resolve the OpenRouter Broadcast session id for a call.
+ *
+ * Exported because two clients share this rule — the chat path
+ * (`callOpenRouter`) and the Decisions API client
+ * (`decisions/client.ts`) — and the guard must not drift between
+ * them: an empty string is absent, a null/undefined is absent, and
+ * the value is capped at the 256 chars the Broadcast docs allow.
+ */
+export function broadcastSessionId(
+  value: string | null | undefined,
+): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined;
+  return value.slice(0, 256);
+}
+
 export function buildAppIdentity(env: Record<string, string | undefined>): {
   httpReferer?: string;
   appTitle?: string;

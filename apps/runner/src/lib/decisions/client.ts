@@ -20,7 +20,7 @@
 //     per-attempt.
 
 import type { Deps, FetchLike, LensTelemetry } from "../../types.ts";
-import { buildAppIdentity } from "../openrouter/sdk.ts";
+import { buildAppIdentity, broadcastSessionId } from "../openrouter/sdk.ts";
 import type {
   DecisionAnswer,
   DecisionCriteria,
@@ -301,8 +301,10 @@ export async function callDecisions(
   }
   const model = deps.model || DEFAULT_DECISION_MODEL;
   // session_id is capped at 256 chars by the API and is only ever a
-  // grouping label, so a truncation is harmless.
-  const sessionId = (deps.sessionId || "").slice(0, 256);
+  // grouping label, so a truncation is harmless. broadcastSessionId
+  // is the shared guard: the chat path applies the identical
+  // empty-string/256-char rule through the same helper.
+  const sessionId = broadcastSessionId(deps.sessionId);
   const body: DecisionsRequest = {
     ...req,
     model,
