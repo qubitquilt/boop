@@ -666,7 +666,10 @@ paths:
           description: >-
             Comma-separated subset of blocking,follow-up,optional,info.
             Absent or empty means every severity; an unknown
-            element is a 400 naming it.
+            element is a 400 naming it. Both filters are applied in
+            the query; the fetch carries at most the 200
+            newest-seen matching rows and truncated is true when
+            more exist.
       responses:
         "200":
           description: The rendered prompt + the filter echo and coverage counts.
@@ -2861,7 +2864,10 @@ components:
         recorded_at: { type: string, format: date-time }
     TenantRunFixPromptResponse:
       type: object
-      description: The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts.
+      description: >-
+        The run-scope fix prompt (BOOP-481) — the rendered text plus
+        the filter echo and coverage counts. Verified non-issue rows
+        (kind=non-issue) are not findings and never render.
       required: [run_id, owner, repo, pr_number, head_sha, include, findings, counts, prompt, generated_at]
       properties:
         run_id: { type: string }
@@ -2900,7 +2906,7 @@ components:
     TenantPRFixPromptResponse:
       type: object
       description: The PR-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts.
-      required: [owner, repo, pr_number, state, severity, findings, counts, prompt, generated_at]
+      required: [owner, repo, pr_number, state, severity, findings, counts, truncated, prompt, generated_at]
       properties:
         owner: { type: string }
         repo: { type: string }
@@ -2914,9 +2920,19 @@ components:
         summary: { $ref: "#/components/schemas/FixPromptSummary" }
         findings:
           type: array
-          description: The filter's rows in the prompt's order (blocking, follow-up, optional, info).
+          description: >-
+            The matching rows, newest-seen first and capped at the
+            200 newest, in the prompt's order (blocking, follow-up,
+            optional, info).
           items: { $ref: "#/components/schemas/TenantPRFixPromptFinding" }
         counts: { $ref: "#/components/schemas/FixPromptCounts" }
+        truncated:
+          type: boolean
+          description: >-
+            True when the PR has more rows matching the filter than
+            the 200-row fetch carried — some matching findings exist
+            that the prompt does not name; narrow the filter or read
+            them through the findings API.
         prompt: { type: string, description: The rendered fix prompt — the text an agent works from. }
         generated_at: { type: string, format: date-time }
     LensTelemetry:

@@ -42,9 +42,10 @@ const (
 // left out. The handler computes them from the full row set; the
 // renderer only renders.
 type FixPromptCounts struct {
-	Total    int // every finding row in scope, before the filter
-	Included int // the rows the filter kept — the ones the prompt names
-	Excluded int // total minus included
+	Total     int  // every finding row in scope, before the filter
+	Included  int  // the rows the filter kept — the ones the prompt names
+	Excluded  int  // total minus included
+	Truncated bool // the matching set exceeded the fetch cap; some matching rows are unnamed
 }
 
 // FixPromptHeader carries the task coordinates the prompt's header
@@ -236,9 +237,15 @@ func fixPromptFindingBody(f FixPromptFinding) string {
 
 // fixPromptCoverage is the prompt's coverage line: the filter's
 // footprint, the same numbers the envelope's counts block carries.
+// Under truncation the excluded figure lumps the filter's drops
+// with the rows the fetch cap left behind, so the line says so
+// instead of claiming the filter excluded them.
 func fixPromptCoverage(counts FixPromptCounts) string {
 	line := fmt.Sprintf("Coverage: %d of %d findings shown", counts.Included, counts.Total)
-	if counts.Excluded > 0 {
+	switch {
+	case counts.Truncated:
+		line += fmt.Sprintf(" (%d excluded by the filter or the fetch cap; TRUNCATED — not every matching finding is named)", counts.Excluded)
+	case counts.Excluded > 0:
 		line += fmt.Sprintf(" (%d excluded by the filter)", counts.Excluded)
 	}
 	return line
@@ -260,23 +267,27 @@ func fixPromptFilterLine(header FixPromptHeader) string {
 func renderFixPrompt(header FixPromptHeader, summary *FixPromptSummary, findings []FixPromptFinding) (string, []FixPromptFinding) {
 	ordered := orderFixPromptFindings(findings)
 
-	// One marker pair for all blocks, chosen against every body it
-	// will frame — including the summary narrative and the drop
-	// reasons, which are model-produced text too.
-	var bodies []string
-	if summary != nil && summary.Narrative != "" {
-		bodies = append(bodies, summary.Narrative)
+	// One marker pair for all blocks, chosen against EVERY dynamic
+	// string the prompt renders — not only the wrapped bodies. The
+	// finding ids, the summary verdict, and the coordinates print
+	// OUTSIDE the frame, and any of them carrying the chosen marker
+	// would put an unmatched marker in front of the model, so the
+	// collision check sees them all (review F2 on BOOP-481). The
+	// fixed literals of this file need no check.
+	dynamic := []string{header.Owner, header.Repo, header.RunID, header.HeadSHA}
+	if summary != nil {
+		dynamic = append(dynamic, summary.Verdict, summary.Narrative)
 	}
 	var active, dropped []FixPromptFinding
 	for _, f := range ordered {
-		bodies = append(bodies, fixPromptFindingBody(f))
+		dynamic = append(dynamic, fixPromptFindingBody(f), fixPromptFindingID(f))
 		if f.Dropped {
 			dropped = append(dropped, f)
 		} else {
 			active = append(active, f)
 		}
 	}
-	open, close := fixPromptUntrustedDelimiters(bodies...)
+	open, close := fixPromptUntrustedDelimiters(dynamic...)
 
 	var b strings.Builder
 

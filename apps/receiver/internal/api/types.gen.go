@@ -1791,7 +1791,7 @@ type TenantPRFixPromptResponse struct {
 	// Counts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
 	Counts FixPromptCounts `json:"counts"`
 
-	// Findings The filter's rows in the prompt's order (blocking, follow-up, optional, info).
+	// Findings The matching rows, newest-seen first and capped at the 200 newest, in the prompt's order (blocking, follow-up, optional, info).
 	Findings    []TenantPRFixPromptFinding `json:"findings"`
 	GeneratedAt time.Time                  `json:"generated_at"`
 
@@ -1811,6 +1811,9 @@ type TenantPRFixPromptResponse struct {
 	// Summary The pr_summaries row the prompt carries (BOOP-124). Omitted
 	// when the scope has no summary row yet.
 	Summary *FixPromptSummary `json:"summary,omitempty"`
+
+	// Truncated True when the PR has more rows matching the filter than the 200-row fetch carried — some matching findings exist that the prompt does not name; narrow the filter or read them through the findings API.
+	Truncated bool `json:"truncated"`
 }
 
 // TenantPRFixPromptResponseSeverity defines model for TenantPRFixPromptResponse.Severity.
@@ -1901,7 +1904,7 @@ type TenantRunFixPromptFinding struct {
 	Severity       string  `json:"severity"`
 }
 
-// TenantRunFixPromptResponse The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts.
+// TenantRunFixPromptResponse The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts. Verified non-issue rows (kind=non-issue) are not findings and never render.
 type TenantRunFixPromptResponse struct {
 	// Counts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
 	Counts FixPromptCounts `json:"counts"`
@@ -2254,7 +2257,7 @@ type GetTenantPRFixPromptParams struct {
 	// State The pr_findings lifecycle filter; unknown value is a 400.
 	State *GetTenantPRFixPromptParamsState `form:"state,omitempty" json:"state,omitempty"`
 
-	// Severity Comma-separated subset of blocking,follow-up,optional,info. Absent or empty means every severity; an unknown element is a 400 naming it.
+	// Severity Comma-separated subset of blocking,follow-up,optional,info. Absent or empty means every severity; an unknown element is a 400 naming it. Both filters are applied in the query; the fetch carries at most the 200 newest-seen matching rows and truncated is true when more exist.
 	Severity *string `form:"severity,omitempty" json:"severity,omitempty"`
 }
 

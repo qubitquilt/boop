@@ -333,6 +333,13 @@ func parseFixPromptSeverities(raw string) ([]string, error) {
 	return kept, nil
 }
 
+// fixPromptPRFetchCap is the PR-scope fetch ceiling — the same
+// 200-newest-seen cap the detail view's findings array has. The
+// state and severity filters run IN the query (review B1 on
+// BOOP-481), so the cap lands on the matching set; when the
+// matching set fills the cap, a COUNT decides truncated exactly.
+const fixPromptPRFetchCap = 200
+
 // TenantPRFixPrompt serves GET
 // /api/tenants/{id}/prs/{owner}/{repo}/{number}/fix-prompt
 // (BOOP-481). RBAC: tenant member — the same gate as the PRs
@@ -341,13 +348,14 @@ func parseFixPromptSeverities(raw string) ([]string, error) {
 // detail endpoint's GetPR key gives).
 //
 // The rows come from pr_findings across every review of the PR
-// (BOOP-120/301 — the rows carry the verbatim snippet). The state
-// filter is the pr_findings lifecycle; the severity filter is the
-// canonical ladder subset. Both apply here rather than in the
-// store, so the coverage counts answer over the full fetched set
-// and one read serves any filter combination. The read caps at the
-// 200 newest-seen rows, the same ceiling the detail view's
-// findings array has — a PR-scoped list is small by construction.
+// (BOOP-120/301 — the rows carry the verbatim snippet). Both
+// filters apply in the query, so the fetch cap can never silently
+// hide a matching finding behind a non-matching newer one: when
+// the matching set fills the cap, CountPRFindingsFiltered decides
+// truncated exactly and the coverage counts say what is unnamed.
+// The total comes from the rollup, which counts every row on the
+// PR regardless of the filter — the pre-filter universe the
+// counts speak against.
 //
 // Like the run-scope handler, the pr_summaries read is part of the
 // answer: an unexpected failure there is a store failure and 500s;
@@ -401,39 +409,62 @@ func (h *Handler) TenantPRFixPrompt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	rows, err := h.store.ListPRFindings(ctx, tenantID, owner, repo, number, "", 200)
+	// The filters ride the query: the cap applies to the matching
+	// set, so a non-matching newer row can never push a matching
+	// older one past the ceiling (review B1).
+	stateArg := store.PRFindingState("")
+	if state != "all" {
+		stateArg = store.PRFindingState(state)
+	}
+	rows, err := h.store.ListPRFindingsFiltered(ctx, tenantID, owner, repo, number, stateArg, severities, fixPromptPRFetchCap)
 	if err != nil {
 		h.logger.Warn("tenant pr fix prompt findings", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-
 	kept := make([]FixPromptFinding, 0, len(rows))
 	for _, f := range rows {
-		if state != "all" && string(f.State) != state {
-			continue
-		}
-		if !slices.Contains(severities, f.Severity) {
-			continue
-		}
 		kept = append(kept, fixPromptFindingFromPR(f))
 	}
+
+	// Total is every pr_findings row on the PR — the rollup counts
+	// all rows regardless of the filter, so the coverage counts
+	// speak against the pre-filter universe, the same numbers the
+	// run scope reports.
+	rollup, err := h.store.PRFindingsRollup(ctx, tenantID, owner, repo, number)
+	if err != nil {
+		h.logger.Warn("tenant pr fix prompt rollup", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	total := 0
+	for _, n := range rollup.ByState {
+		total += int(n)
+	}
+	// A filled cap is ambiguous — the matching set may have more.
+	// The exact answer costs one indexed COUNT, and only then.
+	truncated := false
+	if len(rows) >= fixPromptPRFetchCap {
+		matched, cerr := h.store.CountPRFindingsFiltered(ctx, tenantID, owner, repo, number, stateArg, severities)
+		if cerr != nil {
+			h.logger.Warn("tenant pr fix prompt count", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", cerr)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		truncated = matched > len(rows)
+	}
 	counts := FixPromptCounts{
-		Total:    len(rows),
-		Included: len(kept),
-		Excluded: len(rows) - len(kept),
+		Total:     total,
+		Included:  len(rows),
+		Excluded:  total - len(rows),
+		Truncated: truncated,
 	}
 
 	var summary *FixPromptSummary
 	su, err := h.store.LatestPRSummary(ctx, tenantID, owner, repo, number)
 	switch {
 	case err == nil:
-		summary = &FixPromptSummary{
-			RunID:     su.RunID,
-			Verdict:   su.Verdict,
-			Narrative: su.Narrative,
-			CreatedAt: su.CreatedAt,
-		}
+		summary = fixPromptSummaryFromStore(su)
 	case errors.Is(err, store.ErrUnknownPRSummary):
 		// No run has summarized this PR yet — the prompt renders
 		// without it.
@@ -494,6 +525,7 @@ func (h *Handler) TenantPRFixPrompt(w http.ResponseWriter, r *http.Request) {
 		Summary:     fixPromptSummaryOut(summary),
 		Findings:    out,
 		Counts:      openapi.FixPromptCounts{Total: counts.Total, Included: counts.Included, Excluded: counts.Excluded},
+		Truncated:   truncated,
 		Prompt:      prompt,
 		GeneratedAt: now,
 	}

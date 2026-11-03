@@ -8,6 +8,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -518,6 +519,221 @@ func TestBOOP481_PRFixPrompt_Filters(t *testing.T) {
 			t.Fatalf("status = %d, want 401", status)
 		}
 	})
+}
+
+// One rejected predicate everywhere (review F1 on BOOP-481): a row
+// the validator rejected WITHOUT a stored reason is not actionable —
+// it stays out of the default filter and renders in the dropped
+// section under include=all, labeled even without a stored reason.
+// And verified non-issue rows (kind=non-issue) are not findings:
+// they never render and never enter the counts (review F4).
+func TestBOOP481_RunFixPrompt_VerdictRejectedWithoutReasonAndNonIssues(t *testing.T) {
+	srv, st := newBOOP481Fixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertPR(ctx, store.PR{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 8, State: store.PRStateOpen,
+	}); err != nil {
+		t.Fatalf("seed pr 8: %v", err)
+	}
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: "boop-acme-boop-8-ddddddd", Owner: "acme", Repo: "boop", PRNumber: 8,
+		CommitSHA: "ddddddd", ReviewNumber: 1, Status: store.StatusSucceeded,
+		StartedAt: time.Now().UTC().Add(-time.Hour), TenantID: "acme",
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	if err := st.ReplaceFindings(ctx, "boop-acme-boop-8-ddddddd", []store.Finding{
+		{ID: "F-ok", RunID: "boop-acme-boop-8-ddddddd", Lens: "economy", Severity: "blocking",
+			Path: strPtr("src/ok.ts"), Line: intPtr(1), Headline: "real finding",
+			Rationale: "r", Posted: true},
+		// The F1 shape: validator said no, no reason column was
+		// written (a pre-BOOP-97 row).
+		{ID: "F-nr", RunID: "boop-acme-boop-8-ddddddd", Lens: "correctness", Severity: "follow-up",
+			Path: strPtr("src/nr.ts"), Line: intPtr(2), Headline: "verdict-rejected",
+			Rationale: "r", Posted: false, ValidatorVerdict: store.ValidatorVerdictRejected},
+		// The F4 shape: a verified non-issue, posted, no reason.
+		{ID: "F-ni", RunID: "boop-acme-boop-8-ddddddd", Lens: "economy", Severity: "info",
+			Path: strPtr("src/ni.ts"), Line: intPtr(3), Headline: "checked and fine",
+			Rationale: "verified non-issue", Posted: true, Kind: "non-issue"},
+	}); err != nil {
+		t.Fatalf("seed findings: %v", err)
+	}
+	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
+	member := tokenFor(t, sessions, "acme", 4242, store.RoleAdmin)
+
+	t.Run("default actionable keeps only the real survivor", func(t *testing.T) {
+		status, body := issueGet(t, srv, member,
+			"/api/tenants/acme/runs/boop-acme-boop-8-ddddddd/fix-prompt")
+		if status != http.StatusOK {
+			t.Fatalf("status = %d; body=%s", status, body)
+		}
+		var got struct {
+			Counts   struct{ Total, Included, Excluded int }
+			Findings []struct {
+				Id string `json:"id"`
+			}
+			Prompt string `json:"prompt"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		// The non-issue never enters the counts: total speaks
+		// about the two real findings only.
+		if got.Counts.Total != 2 || got.Counts.Included != 1 || got.Counts.Excluded != 1 {
+			t.Errorf("counts = %+v, want 2/1/1", got.Counts)
+		}
+		if len(got.Findings) != 1 || got.Findings[0].Id != "F-ok" {
+			t.Errorf("findings = %+v, want F-ok only", got.Findings)
+		}
+		if strings.Contains(got.Prompt, "F-ni") || strings.Contains(got.Prompt, "checked and fine") {
+			t.Error("a verified non-issue leaked into the fix prompt")
+		}
+	})
+
+	t.Run("include=all drops the verdict-rejected row, labeled", func(t *testing.T) {
+		status, body := issueGet(t, srv, member,
+			"/api/tenants/acme/runs/boop-acme-boop-8-ddddddd/fix-prompt?include=all")
+		if status != http.StatusOK {
+			t.Fatalf("status = %d; body=%s", status, body)
+		}
+		var got struct {
+			Counts   struct{ Total, Included, Excluded int }
+			Findings []struct {
+				Id        string `json:"id"`
+				Rejection string `json:"rejected_reason"`
+			}
+			Prompt string `json:"prompt"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.Counts.Total != 2 || got.Counts.Included != 2 {
+			t.Errorf("counts = %+v, want 2/2 (all keeps the rejected row)", got.Counts)
+		}
+		rejections := map[string]string{}
+		for _, f := range got.Findings {
+			rejections[f.Id] = f.Rejection
+		}
+		if rejections["F-nr"] == "" {
+			t.Error("the verdict-rejected row must carry a drop label on the wire too")
+		}
+		if !strings.Contains(got.Prompt, "# Dropped candidates (1, context only") {
+			t.Errorf("prompt missing the dropped section:\n%s", got.Prompt)
+		}
+		if !strings.Contains(got.Prompt, "## Finding F-nr (dropped)") {
+			t.Error("the verdict-rejected row must render as dropped, not as work")
+		}
+		if !strings.Contains(got.Prompt, "validator: rejected (no reason recorded)") {
+			t.Error("a row without a stored reason still gets its label")
+		}
+		if strings.Contains(got.Prompt, "F-ni") {
+			t.Error("a verified non-issue leaked into include=all")
+		}
+	})
+}
+
+// The PR-scope fetch caps at the 200 newest-seen MATCHING rows, and
+// a filled cap is resolved exactly: truncated goes true, the counts
+// speak against the PR's whole row set, and the prompt says not
+// every matching finding is named (review B1 on BOOP-481).
+func TestBOOP481_PRFixPrompt_TruncatedAtCap(t *testing.T) {
+	srv, st := newBOOP481Fixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertPR(ctx, store.PR{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 9, State: store.PRStateOpen,
+	}); err != nil {
+		t.Fatalf("seed pr 9: %v", err)
+	}
+	// 205 matching (open, blocking) rows + 3 that must NOT dilute
+	// the numbers: two resolved, one open with a non-canonical
+	// severity (a legacy row the ladder filter excludes).
+	for i := 1; i <= 205; i++ {
+		if _, err := st.UpsertPRFinding(ctx, store.PRFinding{
+			TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 9,
+			Fingerprint: store.PRFindingFingerprint("economy", fmt.Sprintf("src/f%d.go", i), int64(i), "bulk"),
+			Lens:        "economy", Severity: "blocking", Path: fmt.Sprintf("src/f%d.go", i), Line: int64(i),
+			Headline: fmt.Sprintf("bulk %d", i), Rationale: "r", State: store.PRFindingOpen,
+			FirstSeenRunID: "boop-acme-boop-7-aaaaaaa", LastSeenRunID: "boop-acme-boop-7-aaaaaaa",
+		}); err != nil {
+			t.Fatalf("seed bulk finding %d: %v", i, err)
+		}
+	}
+	for _, seed := range []struct {
+		path, severity string
+		state          store.PRFindingState
+	}{
+		{"src/resolved-a.ts", "blocking", store.PRFindingResolved},
+		{"src/resolved-b.ts", "info", store.PRFindingResolved},
+		{"src/legacy.ts", "high", store.PRFindingOpen},
+	} {
+		if _, err := st.UpsertPRFinding(ctx, store.PRFinding{
+			TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 9,
+			Fingerprint: store.PRFindingFingerprint("lens", seed.path, 1, "edge"),
+			Lens:        "lens", Severity: seed.severity, Path: seed.path, Line: 1,
+			Headline: "edge", Rationale: "r", State: seed.state,
+		}); err != nil {
+			t.Fatalf("seed edge finding %s: %v", seed.path, err)
+		}
+	}
+	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
+	member := tokenFor(t, sessions, "acme", 4242, store.RoleAdmin)
+
+	status, body := issueGet(t, srv, member, "/api/tenants/acme/prs/acme/boop/9/fix-prompt")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", status, body)
+	}
+	var got struct {
+		Truncated bool `json:"truncated"`
+		Counts    struct{ Total, Included, Excluded int }
+		Findings  []struct {
+			Fingerprint string `json:"fingerprint"`
+		}
+		Prompt string `json:"prompt"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v (%s)", err, body)
+	}
+	// Total = all 208 rows on the PR; included = the 200 fetched
+	// matching rows; excluded = 8 (5 unfetched matching + 3 the
+	// filter or ladder leaves out); truncated exact via COUNT.
+	if got.Counts.Total != 208 || got.Counts.Included != 200 || got.Counts.Excluded != 8 {
+		t.Errorf("counts = %+v, want 208/200/8", got.Counts)
+	}
+	if !got.Truncated {
+		t.Error("truncated = false with 205 matching rows against a 200-row cap")
+	}
+	if len(got.Findings) != 200 {
+		t.Errorf("findings = %d, want the capped 200", len(got.Findings))
+	}
+	if !strings.Contains(got.Prompt, "TRUNCATED — not every matching finding is named") {
+		t.Errorf("prompt must say it is truncated:\n%s", got.Prompt)
+	}
+
+	// A narrower filter that matches under the cap is not truncated.
+	status, body = issueGet(t, srv, member,
+		"/api/tenants/acme/prs/acme/boop/9/fix-prompt?severity=info")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d; body=%s", status, body)
+	}
+	var narrow struct {
+		Truncated bool `json:"truncated"`
+		Counts    struct{ Total, Included, Excluded int }
+		Findings  []struct {
+			Fingerprint string `json:"fingerprint"`
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &narrow); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	// severity=info matches nothing on PR 9 (the bulk rows are
+	// blocking; the two resolved include one info-severity row but
+	// the state filter keeps it out).
+	if narrow.Truncated || narrow.Counts.Included != 0 {
+		t.Errorf("narrow filter: truncated=%v included=%d, want false/0", narrow.Truncated, narrow.Counts.Included)
+	}
+	if narrow.Counts.Total != 208 {
+		t.Errorf("narrow filter total = %d, want 208 (the whole PR)", narrow.Counts.Total)
+	}
 }
 
 // A PR whose runs never produced a summary renders without one — the

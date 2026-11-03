@@ -1991,7 +1991,7 @@ export interface components {
             /** Format: date-time */
             recorded_at: string;
         };
-        /** @description The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts. */
+        /** @description The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts. Verified non-issue rows (kind=non-issue) are not findings and never render. */
         TenantRunFixPromptResponse: {
             run_id: string;
             owner: string;
@@ -2040,9 +2040,11 @@ export interface components {
             /** @description The severities the filter kept, in canonical order. */
             severity: ("blocking" | "follow-up" | "optional" | "info")[];
             summary?: components["schemas"]["FixPromptSummary"];
-            /** @description The filter's rows in the prompt's order (blocking, follow-up, optional, info). */
+            /** @description The matching rows, newest-seen first and capped at the 200 newest, in the prompt's order (blocking, follow-up, optional, info). */
             findings: components["schemas"]["TenantPRFixPromptFinding"][];
             counts: components["schemas"]["FixPromptCounts"];
+            /** @description True when the PR has more rows matching the filter than the 200-row fetch carried — some matching findings exist that the prompt does not name; narrow the filter or read them through the findings API. */
+            truncated: boolean;
             /** @description The rendered fix prompt — the text an agent works from. */
             prompt: string;
             /** Format: date-time */
@@ -4141,7 +4143,7 @@ export interface operations {
             query?: {
                 /** @description The pr_findings lifecycle filter; unknown value is a 400. */
                 state?: "open" | "resolved" | "not-verifiable" | "all";
-                /** @description Comma-separated subset of blocking,follow-up,optional,info. Absent or empty means every severity; an unknown element is a 400 naming it. */
+                /** @description Comma-separated subset of blocking,follow-up,optional,info. Absent or empty means every severity; an unknown element is a 400 naming it. Both filters are applied in the query; the fetch carries at most the 200 newest-seen matching rows and truncated is true when more exist. */
                 severity?: string;
             };
             header?: never;

@@ -126,11 +126,11 @@ func tenantRunStages(rows []store.RunStage) []openapi.TenantRunStage {
 	out := make([]openapi.TenantRunStage, 0, len(rows))
 	for _, row := range rows {
 		stage := openapi.TenantRunStage{
-			Stage:      row.Stage,
-			Status:     openapi.RunStageStatus(row.Status),
-			Attempts:   row.Attempts,
-			StartedAt:  row.StartedAt,
-			EndedAt:    row.EndedAt,
+			Stage:     row.Stage,
+			Status:    openapi.RunStageStatus(row.Status),
+			Attempts:  row.Attempts,
+			StartedAt: row.StartedAt,
+			EndedAt:   row.EndedAt,
 			DurationMs: row.DurationMS,
 		}
 		if row.Scope != "" {
@@ -211,6 +211,16 @@ func validFixPromptInclude(s string) bool {
 	return false
 }
 
+// fixPromptRejectedFinding is THE rejected predicate (review F1 on
+// BOOP-481): a row the pipeline killed carries rejected_reason, and
+// a row the validator rejected carries the verdict — however the
+// row was written, both spell "not actionable". The actionable
+// filter and the include=all drop labeling read this one decision,
+// so the two can never disagree about which rows are rejected.
+func fixPromptRejectedFinding(f store.Finding) bool {
+	return f.RejectedReason != nil || f.ValidatorVerdict == store.ValidatorVerdictRejected
+}
+
 // TenantRunFixPrompt serves GET
 // /api/tenants/{id}/runs/{runID}/fix-prompt (BOOP-481). RBAC:
 // tenant member — the same gate as the run-detail reads above;
@@ -224,15 +234,18 @@ func validFixPromptInclude(s string) bool {
 // the include predicate:
 //
 //   - actionable (default): rows that survived the kill filter
-//     and the validator, whether or not they were posted inline.
-//     Both rejections stamp rejected_reason, so the predicate is
-//     rejected_reason IS NULL AND validator_verdict <> rejected —
-//     the verdict check is belt and braces for rows a pre-BOOP-97
-//     runner wrote without a reason.
+//     and the validator, whether or not they were posted inline —
+//     fixPromptRejectedFinding is false.
 //   - posted: rows the runner posted (inline or from the summary).
 //   - all: every row; the rejected ones ride along labeled with
 //     their drop reason and render in the prompt's dropped
 //     section.
+//
+// Verified non-issue rows (BOOP-439's kind=non-issue ledger) are
+// not findings and never render — skipped before the counts, so
+// every number here speaks about findings only (review F4). The
+// pr_findings seed skips them too, so the PR scope never sees
+// them.
 //
 // The pr_summaries block is part of the answer, not decoration: a
 // summary read that fails after the findings read succeeded is a
@@ -280,11 +293,21 @@ func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	kept := make([]store.Finding, 0, len(rows))
+	// Verified non-issues leave before the counts, so Total and
+	// Excluded speak about findings only.
+	findable := make([]store.Finding, 0, len(rows))
 	for _, f := range rows {
+		if f.Kind == "non-issue" {
+			continue
+		}
+		findable = append(findable, f)
+	}
+	kept := make([]store.Finding, 0, len(findable))
+	for _, f := range findable {
+		rejected := fixPromptRejectedFinding(f)
 		switch include {
 		case "actionable":
-			if f.RejectedReason != nil || f.ValidatorVerdict == store.ValidatorVerdictRejected {
+			if rejected {
 				continue
 			}
 		case "posted":
@@ -295,9 +318,9 @@ func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
 		kept = append(kept, f)
 	}
 	counts := FixPromptCounts{
-		Total:    len(rows),
+		Total:    len(findable),
 		Included: len(kept),
-		Excluded: len(rows) - len(kept),
+		Excluded: len(findable) - len(kept),
 	}
 
 	// The structured summary this run produced (BOOP-124), when it
@@ -307,12 +330,7 @@ func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
 	su, err := h.store.GetPRSummary(ctx, runID)
 	switch {
 	case err == nil:
-		summary = &FixPromptSummary{
-			RunID:     su.RunID,
-			Verdict:   su.Verdict,
-			Narrative: su.Narrative,
-			CreatedAt: su.CreatedAt,
-		}
+		summary = fixPromptSummaryFromStore(su)
 	case errors.Is(err, store.ErrUnknownPRSummary):
 		// No summary row yet — the prompt renders without it.
 	default:
@@ -323,7 +341,7 @@ func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
 
 	findings := make([]FixPromptFinding, 0, len(kept))
 	for _, f := range kept {
-		dropped := f.RejectedReason != nil
+		dropped := fixPromptRejectedFinding(f)
 		row := FixPromptFinding{
 			PK:         f.PK,
 			ID:         f.ID,
@@ -338,7 +356,15 @@ func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
 			RecordedAt: f.RecordedAt,
 		}
 		if dropped {
-			row.DropReason = *f.RejectedReason
+			// A killed row carries its stored reason; a
+			// verdict-rejected row written without one still
+			// gets a label, so the dropped section never shows
+			// an unexplained row.
+			if f.RejectedReason != nil {
+				row.DropReason = *f.RejectedReason
+			} else {
+				row.DropReason = "validator: rejected (no reason recorded)"
+			}
 		}
 		findings = append(findings, row)
 	}
@@ -389,6 +415,20 @@ func (h *Handler) TenantRunFixPrompt(w http.ResponseWriter, r *http.Request) {
 		GeneratedAt: now,
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// fixPromptSummaryFromStore projects a pr_summaries row onto the
+// renderer's summary shape — the one projection both handlers share
+// (review O5 on BOOP-481). nil stays reserved for "no row"; a row
+// with neither verdict nor narrative still carries its created_at
+// provenance.
+func fixPromptSummaryFromStore(su store.PRSummary) *FixPromptSummary {
+	return &FixPromptSummary{
+		RunID:     su.RunID,
+		Verdict:   su.Verdict,
+		Narrative: su.Narrative,
+		CreatedAt: su.CreatedAt,
+	}
 }
 
 // fixPromptSummaryOut projects the renderer's summary onto the
