@@ -130,8 +130,8 @@ against `candidate_count`, reconciles the per-PR covered-entry metrics,
 pins `changed_files.json` by sha256 and PR-key set, and — because the
 tables render derived evidence — binds that evidence too: the
 `coverage-map.json` totals and the `miss-classification.json` per-PR class
-counts (a, b, c, d, and covered golden entries) must reconcile with the
-fingerprint and with each other. Any mismatch exits non-zero with nothing
+counts (a, b, c, d, and covered golden entries), together with each PR's
+golden TP total, must reconcile with the fingerprint and with each other. Any mismatch exits non-zero with nothing
 written or rendered — the committed JSONs cannot be silently regenerated
 from a changed or partial input, and analyzing a different run means
 passing that run's own fingerprint file.

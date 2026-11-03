@@ -21,8 +21,19 @@ A fingerprint missing any of these fails loudly at load. A partial
 fingerprint must never narrow the checks to the subset it happens to carry:
 that fallback is the silent-regeneration bug this guard exists to stop.
 
-Contract: load_fingerprint raises SystemExit, because a fingerprint that
-fails its schema check leaves nothing to check against; every check_* helper
+The module has two job groups with different triggers:
+
+  run-input checks      check_aggregates, check_micro_recall,
+                        check_changed_files, check_candidate_statuses,
+                        check_covered_entries — they change when the
+                        scoring schema changes
+  derived-evidence      check_coverage_map, check_classification_records —
+  checks                they change when the table layout or the derived
+                        JSON schema changes
+
+Contract: loaders (load_fingerprint, load_changed_files) raise SystemExit
+for an unreadable or incomplete input, because there is no partial result
+to return; every check_* helper is pure (takes already-loaded data) and
 returns a list of failure strings so a caller can accumulate and report
 them together before writing or rendering anything.
 """
@@ -163,28 +174,52 @@ def check_micro_recall(results: dict, fingerprint: dict) -> list[str]:
     return []
 
 
+def load_changed_files(changed_path: Path) -> tuple[dict, str]:
+    """Load changed_files.json once: the same bytes feed both the parsed
+    object and its sha256, so the hash a caller checks is the hash of the
+    object it will classify with.
+
+    Raises SystemExit for a missing or unparseable file (a loader, not a
+    check): there is no partial result to return, and a caller that
+    classified from an unreadable input would be worse than stopping.
+    """
+    if not changed_path.exists():
+        raise SystemExit(
+            f"no {changed_path}\n  run fetch_changed_files.py first (it "
+            "writes changed_files.json into --analysis-dir)"
+        )
+    raw = changed_path.read_bytes()
+    try:
+        changed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise SystemExit(
+            f"{changed_path} is not valid JSON ({error}) — re-run "
+            "fetch_changed_files.py rather than classifying from a "
+            "corrupt diff input"
+        ) from error
+    return changed, hashlib.sha256(raw).hexdigest()
+
+
 def check_changed_files(
-    changed_path: Path, results: dict, fingerprint: dict
+    changed: dict, actual_sha256: str, results: dict, fingerprint: dict
 ) -> list[str]:
     """changed_files.json identity: the sha256 pinned in the fingerprint,
     and a PR-key set exactly equal to results.json's per-PR keys.
 
     changed_files.json decides every scope classification (class a vs
     b/c/d), so it must be bound to the recorded run before anything is
-    written or rendered. The file is loaded here — one read feeds both the
-    hash and the key-set check, so they cannot observe different files.
-    Returns failure strings.
+    written or rendered. Takes the object and its hash from
+    load_changed_files, so the data checked here is exactly the data the
+    caller classifies with. Returns failure strings.
     """
     failures = []
-    actual_hash = sha256_of(changed_path)
     expected_hash = fingerprint["changed_files_sha256"]
-    if actual_hash != expected_hash:
+    if actual_sha256 != expected_hash:
         failures.append(
-            f"changed_files.json sha256 mismatch: {actual_hash} != recorded "
+            f"changed_files.json sha256 mismatch: {actual_sha256} != recorded "
             f"{expected_hash} — the diff inputs changed since the committed "
             "analysis was derived"
         )
-    changed = json.loads(changed_path.read_text())
     results_pr_keys = {pr["pr_key"] for pr in results["per_pr"]}
     changed_pr_keys = set(changed.keys())
     if results_pr_keys != changed_pr_keys:
@@ -360,17 +395,43 @@ def check_coverage_map(coverage_rows: list[dict], fingerprint: dict) -> list[str
     return failures
 
 
+# The miss-classification class label -> the coverage-row column that
+# renders it. The "matched" class counts golden TP entries (not candidates),
+# which is why the coverage column is called covered_golden_tp.
+CLASS_TO_COVERAGE_COLUMN = {
+    "matched": "covered_golden_tp",
+    "a": "miss_a_scope",
+    "b": "miss_b_coverage",
+    "c": "miss_c_matching",
+    "d": "miss_d_on_file_other_issue",
+}
+
+
 def check_classification_records(
     classification_records: dict, coverage_rows: list[dict], fingerprint: dict
 ) -> list[str]:
     """Bind the rendered per-PR class counts to the coverage-map rows they
-    sit beside: for every PR, the miss-classification records must produce
-    exactly the a/b/c/d and covered counts the row displays. A PR missing
-    from the records fails instead of counting as zero, and a record whose
-    class was moved (d to matched, say) fails even though its TP count is
-    unchanged. Returns failure strings."""
+    sit beside: for every rendered PR the miss-classification records must
+    produce exactly the a/b/c/d counts and the covered-entry count the row
+    displays, AND their sum must equal the row's golden TP total. A PR
+    missing from the records fails instead of counting as zero; a PR
+    present only in the records fails instead of going uncounted; a record
+    whose class was moved (d to matched, say) fails even though its TP
+    count is unchanged; and offsetting golden_tp edits across rows fail the
+    per-PR total check even though the run-wide sum holds.
+
+    Returns failure strings.
+    """
     failures = []
-    total_classified_tps = 0
+    rendered_pr_keys = {row["pr_key"] for row in coverage_rows}
+    unrendered_pr_keys = sorted(set(classification_records) - rendered_pr_keys)
+    if unrendered_pr_keys:
+        failures.append(
+            "miss-classification.json holds PRs coverage-map.json does not "
+            f"render ({', '.join(unrendered_pr_keys)}) — the derived "
+            "evidence disagrees with itself"
+        )
+
     for row in coverage_rows:
         pr_key = row["pr_key"]
         if pr_key not in classification_records:
@@ -380,17 +441,13 @@ def check_classification_records(
                 "disagrees with itself"
             )
             continue
-        class_counts = {key: 0 for key in ("matched", "a", "b", "c", "d")}
+        class_counts = {key: 0 for key in CLASS_TO_COVERAGE_COLUMN}
         for record in classification_records[pr_key]:
             if record["tp_fp"] == "tp":
                 class_counts[record["class"]] += 1
-        total_classified_tps += class_counts["matched"] + class_counts["a"] + class_counts["b"] + class_counts["c"] + class_counts["d"]
         rendered_row = {
-            "matched": row["covered_golden_tp"],
-            "a": row["miss_a_scope"],
-            "b": row["miss_b_coverage"],
-            "c": row["miss_c_matching"],
-            "d": row["miss_d_on_file_other_issue"],
+            class_key: row[column]
+            for class_key, column in CLASS_TO_COVERAGE_COLUMN.items()
         }
         for class_key, expected_value in rendered_row.items():
             if class_counts[class_key] != expected_value:
@@ -400,6 +457,21 @@ def check_classification_records(
                     f"coverage-map.json renders {expected_value} — the "
                     "derived evidence disagrees with itself"
                 )
+        classified_total = sum(class_counts.values())
+        if classified_total != row["golden_tp"]:
+            failures.append(
+                f"miss-classification.json holds {classified_total} golden "
+                f"TPs for {pr_key}, coverage-map.json renders "
+                f"{row['golden_tp']} — the derived evidence disagrees with "
+                "itself"
+            )
+
+    total_classified_tps = sum(
+        1
+        for pr_records in classification_records.values()
+        for record in pr_records
+        if record["tp_fp"] == "tp"
+    )
     if total_classified_tps != fingerprint["aggregates"]["golden_tp_count"]:
         failures.append(
             f"miss-classification.json holds {total_classified_tps} golden "

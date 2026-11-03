@@ -195,6 +195,107 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
     return records
 
 
+def build_coverage_row(
+    pr_key: str, records: list[dict], recorded_metrics: dict,
+    matched_fp_count: int,
+) -> dict:
+    """The coverage-map row schema for one PR. Only this function decides
+    what a row holds, so a schema change touches it and nothing else."""
+    class_counts = {key: 0 for key in ("matched", "a", "b", "c", "d")}
+    for record in records:
+        if record["tp_fp"] == "tp":
+            class_counts[record["class"]] += 1
+    golden_fp_entries = sum(1 for record in records if record["tp_fp"] == "fp")
+    return {
+        "pr_key": pr_key,
+        "golden_tp": recorded_metrics["golden_tp_count"],
+        "golden_fp_entries": golden_fp_entries,
+        "candidates": recorded_metrics["candidate_count"],
+        "matched_tp": recorded_metrics["matched_tp_count"],
+        "matched_fp": matched_fp_count,
+        "novel_tp": recorded_metrics["novel_tp_count"],
+        "unmatched_fp": recorded_metrics["unmatched_fp_count"],
+        "grounded_recall": recorded_metrics["grounded_recall"],
+        "miss_a_scope": class_counts["a"],
+        "miss_b_coverage": class_counts["b"],
+        "miss_c_matching": class_counts["c"],
+        "miss_d_on_file_other_issue": class_counts["d"],
+        "covered_golden_tp": class_counts["matched"],
+    }
+
+
+def classify_all_prs(
+    results: dict, details: dict, changed: dict, golden_dir: Path,
+    fingerprint: dict,
+) -> tuple[dict[str, list[dict]], list[dict], list[str]]:
+    """Per-PR reconciliation and classification: candidate statuses,
+    golden-file TP counts, covered entries, the a/b/c/d classification, and
+    the coverage rows. Returns (records by PR, coverage rows, failures)."""
+    all_records: dict[str, list[dict]] = {}
+    coverage_rows: list[dict] = []
+    failures: list[str] = []
+    sum_covered_tp_entries = 0
+    for pr in results["per_pr"]:
+        pr_key = pr["pr_key"]
+        recorded_metrics = pr["metrics"]["overall"]
+
+        # Candidate status partition: every candidate must carry one of the
+        # four judged statuses, and the partition must reconcile with the
+        # recorded counts before anything downstream is trusted.
+        failures.extend(
+            evidence_guard.check_candidate_statuses(
+                pr_key, details[pr_key], recorded_metrics
+            )
+        )
+
+        golden_doc = json.loads((golden_dir / f"{pr_key}.json").read_text())
+        golden_tps = [
+            finding
+            for finding in golden_doc["findings"]
+            if finding.get("tp_fp") == "tp"
+        ]
+        if len(golden_tps) != recorded_metrics["golden_tp_count"]:
+            failures.append(
+                f"{pr_key}: golden file has {len(golden_tps)} TPs, "
+                f"results.json says {recorded_metrics['golden_tp_count']}"
+            )
+
+        # The covered-entry metric that drives the classification: matched
+        # candidates (any label) and the golden TP entries they cover must
+        # both reconcile with the recorded per-PR block.
+        failures.extend(
+            evidence_guard.check_covered_entries(
+                pr_key, details[pr_key], golden_doc["findings"], recorded_metrics
+            )
+        )
+        sum_covered_tp_entries += evidence_guard.covered_golden_tp_count(
+            details[pr_key], golden_doc["findings"]
+        )
+
+        records = classify_pr(
+            pr_key, golden_doc, details[pr_key], changed[pr_key]
+        )
+        all_records[pr_key] = records
+
+        # matched_fp per PR is not in the per-PR overall block; read details.
+        matched_fp_count = sum(
+            1
+            for candidate in details[pr_key]
+            if candidate.get("status") == "matched_fp"
+        )
+        coverage_rows.append(
+            build_coverage_row(pr_key, records, recorded_metrics, matched_fp_count)
+        )
+
+    if sum_covered_tp_entries != fingerprint["aggregates"]["golden_covered_count"]:
+        failures.append(
+            f"golden TP entries covered across PRs: {sum_covered_tp_entries}, "
+            f"results.json says "
+            f"{fingerprint['aggregates']['golden_covered_count']}"
+        )
+    return all_records, coverage_rows, failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -220,14 +321,6 @@ def main() -> int:
 
     run_dir = resolve_run_dir(args.run_dir)
     analysis = Path(args.analysis_dir)
-    changed_path = analysis / "changed_files.json"
-    if not changed_path.exists():
-        raise SystemExit(
-            f"no {changed_path}\n  run fetch_changed_files.py first (it writes "
-            "changed_files.json into --analysis-dir)"
-        )
-    changed = json.loads(changed_path.read_text())
-
     fingerprint = evidence_guard.load_fingerprint(Path(args.fingerprint_file))
 
     results = json.loads((run_dir / "scoring" / "results.json").read_text())
@@ -239,102 +332,28 @@ def main() -> int:
     }
     golden_dir = Path(args.golden_dir)
 
-    failures: list[str] = []
-
-    # Run identity: results.json aggregates must be the fingerprinted run's.
-    failures.extend(evidence_guard.check_aggregates(results, fingerprint))
-
-    # changed_files.json decides every scope classification (class a vs
-    # b/c/d), so it is pinned to the fingerprint by sha256 and its PR-key
-    # set must equal the run's. The guard loads the file itself, so the
-    # hash and the key check cannot observe different contents.
-    failures.extend(
-        evidence_guard.check_changed_files(changed_path, results, fingerprint)
+    # One read of changed_files.json: the guard checks the hash and PR keys
+    # of exactly the object the classifier consumes.
+    changed, changed_sha256 = evidence_guard.load_changed_files(
+        analysis / "changed_files.json"
     )
 
-    all_records: dict[str, list[dict]] = {}
-    coverage_rows: list[dict] = []
-    sum_covered_tp_entries = 0
-    for pr in results["per_pr"]:
-        pr_key = pr["pr_key"]
-        recorded_metrics = pr["metrics"]["overall"]
-
-        # Candidate status partition: every candidate must carry one of the
-        # four judged statuses, and the partition must reconcile with the
-        # recorded counts before anything downstream is trusted.
-        failures.extend(
-            evidence_guard.check_candidate_statuses(
-                pr_key, details[pr_key], recorded_metrics
-            )
+    failures: list[str] = []
+    # Run identity: results.json aggregates must be the fingerprinted run's.
+    failures.extend(evidence_guard.check_aggregates(results, fingerprint))
+    # changed_files.json decides every scope classification (class a vs
+    # b/c/d), so it is pinned to the fingerprint by sha256 and its PR-key
+    # set must equal the run's.
+    failures.extend(
+        evidence_guard.check_changed_files(
+            changed, changed_sha256, results, fingerprint
         )
+    )
 
-        golden_doc = json.loads((golden_dir / f"{pr_key}.json").read_text())
-        golden_tps = [
-            finding
-            for finding in golden_doc["findings"]
-            if finding.get("tp_fp") == "tp"
-        ]
-        golden_fps = [
-            finding
-            for finding in golden_doc["findings"]
-            if finding.get("tp_fp") == "fp"
-        ]
-        if len(golden_tps) != recorded_metrics["golden_tp_count"]:
-            failures.append(
-                f"{pr_key}: golden file has {len(golden_tps)} TPs, "
-                f"results.json says {recorded_metrics['golden_tp_count']}"
-            )
-
-        # The covered-entry metric that drives the classification: matched
-        # candidates (any label) and the golden TP entries they cover must
-        # both reconcile with the recorded per-PR block.
-        failures.extend(
-            evidence_guard.check_covered_entries(
-                pr_key, details[pr_key], golden_doc["findings"], recorded_metrics
-            )
-        )
-        sum_covered_tp_entries += evidence_guard.covered_golden_tp_count(
-            details[pr_key], golden_doc["findings"]
-        )
-
-        records = classify_pr(
-            pr_key, golden_doc, details[pr_key], changed[pr_key]
-        )
-        all_records[pr_key] = records
-
-        class_counts = {key: 0 for key in ("matched", "a", "b", "c", "d")}
-        for record in records:
-            if record["tp_fp"] == "tp":
-                class_counts[record["class"]] += 1
-        # matched_fp per PR is not in the per-PR overall block; read details.
-        matched_fp_count = sum(
-            1
-            for candidate in details[pr_key]
-            if candidate.get("status") == "matched_fp"
-        )
-        coverage_rows.append({
-            "pr_key": pr_key,
-            "golden_tp": recorded_metrics["golden_tp_count"],
-            "golden_fp_entries": len(golden_fps),
-            "candidates": recorded_metrics["candidate_count"],
-            "matched_tp": recorded_metrics["matched_tp_count"],
-            "matched_fp": matched_fp_count,
-            "novel_tp": recorded_metrics["novel_tp_count"],
-            "unmatched_fp": recorded_metrics["unmatched_fp_count"],
-            "grounded_recall": recorded_metrics["grounded_recall"],
-            "miss_a_scope": class_counts["a"],
-            "miss_b_coverage": class_counts["b"],
-            "miss_c_matching": class_counts["c"],
-            "miss_d_on_file_other_issue": class_counts["d"],
-            "covered_golden_tp": class_counts["matched"],
-        })
-
-    if sum_covered_tp_entries != fingerprint["aggregates"]["golden_covered_count"]:
-        failures.append(
-            f"golden TP entries covered across PRs: {sum_covered_tp_entries}, "
-            f"results.json says "
-            f"{fingerprint['aggregates']['golden_covered_count']}"
-        )
+    all_records, coverage_rows, classification_failures = classify_all_prs(
+        results, details, changed, golden_dir, fingerprint
+    )
+    failures.extend(classification_failures)
 
     if failures:
         for failure in failures:
@@ -356,7 +375,7 @@ def main() -> int:
         f"({sum(len(v) for v in all_records.values())} golden findings "
         "classified)"
     )
-    print("wrote coverage-map.json " f"({len(coverage_rows)} PRs)")
+    print(f"wrote coverage-map.json ({len(coverage_rows)} PRs)")
     return 0
 
 

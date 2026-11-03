@@ -17,8 +17,8 @@ Run: python3 analysis/test_evidence_guard.py
 
 from __future__ import annotations
 
+import hashlib
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +27,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence_guard
+
+HERE = Path(__file__).resolve().parent
 
 HERE = Path(__file__).resolve().parent
 
@@ -244,27 +246,48 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(evidence_guard.check_micro_recall(results, complete_fingerprint()))
 
     def test_check_changed_files_detects_hash_mismatch(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "changed_files.json"
-            path.write_text(json.dumps({PR_KEY: ["src/a.py"]}))
-            failures = evidence_guard.check_changed_files(
-                path, results_document(), complete_fingerprint()
-            )
+        failures = evidence_guard.check_changed_files(
+            {PR_KEY: ["src/a.py"]}, "0" * 64, results_document(), complete_fingerprint()
+        )
         self.assertTrue(any("sha256 mismatch" in f for f in failures))
 
     def test_check_changed_files_detects_key_set_mismatch(self):
+        fingerprint = complete_fingerprint()
+        results = results_document()
+        results["per_pr"].append({
+            "pr_key": "other-owner_other-repo_9-00000000",
+            "metrics": {"overall": dict(recorded_metrics())},
+        })
+        failures = evidence_guard.check_changed_files(
+            {PR_KEY: ["src/a.py"]},
+            fingerprint["changed_files_sha256"],
+            results,
+            fingerprint,
+        )
+        self.assertTrue(any("PR keys do not match" in f for f in failures))
+
+    def test_load_changed_files_missing_exits(self):
+        with self.assertRaises(SystemExit):
+            evidence_guard.load_changed_files(Path("/nonexistent/changed_files.json"))
+
+    def test_load_changed_files_malformed_exits(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "changed_files.json"
-            fingerprint = complete_fingerprint()
-            path.write_text(json.dumps({PR_KEY: ["src/a.py"]}))
-            fingerprint["changed_files_sha256"] = evidence_guard.sha256_of(path)
-            results = results_document()
-            results["per_pr"].append({
-                "pr_key": "other-owner_other-repo_9-00000000",
-                "metrics": {"overall": dict(recorded_metrics())},
-            })
-            failures = evidence_guard.check_changed_files(path, results, fingerprint)
-        self.assertTrue(any("PR keys do not match" in f for f in failures))
+            path.write_text("{not json")
+            with self.assertRaises(SystemExit):
+                evidence_guard.load_changed_files(path)
+
+    def test_load_changed_files_returns_hash_of_the_parsed_object(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "changed_files.json"
+            content = json.dumps({PR_KEY: ["src/a.py"]})
+            path.write_text(content)
+            changed, actual_hash = evidence_guard.load_changed_files(path)
+        self.assertEqual(changed, {PR_KEY: ["src/a.py"]})
+        self.assertEqual(
+            actual_hash,
+            hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        )
 
     def test_check_candidate_statuses_rejects_unknown_status(self):
         candidates_list = candidates()
@@ -285,6 +308,12 @@ class CheckTests(unittest.TestCase):
         del metrics["novel_tp_count"]
         failures = evidence_guard.check_candidate_statuses(PR_KEY, candidates(), metrics)
         self.assertTrue(any("novel_tp_count (None)" in f for f in failures))
+
+    def test_check_candidate_statuses_fails_on_missing_unmatched_fp_count(self):
+        metrics = recorded_metrics()
+        del metrics["unmatched_fp_count"]
+        failures = evidence_guard.check_candidate_statuses(PR_KEY, candidates(), metrics)
+        self.assertTrue(any("unmatched_fp_count (None)" in f for f in failures))
 
     def test_check_covered_entries_detects_drift(self):
         metrics = recorded_metrics()
@@ -327,6 +356,37 @@ class CheckTests(unittest.TestCase):
             records, coverage_rows(), complete_fingerprint()
         )
         self.assertTrue(any("no records for" in f for f in failures))
+
+    def test_check_classification_records_unrendered_pr_fails(self):
+        """A PR present only in miss-classification.json must not go
+        uncounted: its TPs would otherwise escape the run-wide total."""
+        records = classification_records()
+        records["extra-owner_extra-repo_7-00000000"] = [
+            {"golden_index": 0, "file": "src/z.py", "category": "testing",
+             "severity": "low", "tp_fp": "tp", "class": "b"}
+        ]
+        failures = evidence_guard.check_classification_records(
+            records, coverage_rows(), complete_fingerprint()
+        )
+        self.assertTrue(any("does not render" in f for f in failures))
+        self.assertTrue(any("golden TPs across the run" in f for f in failures))
+
+    def test_check_classification_records_detects_offsetting_golden_tp_edits(self):
+        """golden_tp shifted 3/3 -> 4/2 keeps the run-wide total equal, so
+        only the per-PR total check can catch it (the reported trap)."""
+        second_pr = "second_owner_second-repo_2-11111111"
+        rows = coverage_rows()
+        rows.append(dict(rows[0], pr_key=second_pr))
+        records = classification_records()
+        records[second_pr] = classification_records()[PR_KEY]
+        rows[0]["golden_tp"] = 4  # offsetting edits: sum still 6
+        rows[1]["golden_tp"] = 2
+        fingerprint = complete_fingerprint()
+        fingerprint["aggregates"]["golden_tp_count"] = 6
+        failures = evidence_guard.check_classification_records(records, rows, fingerprint)
+        per_pr_total_failures = [f for f in failures if "golden TPs for" in f]
+        self.assertEqual(len(per_pr_total_failures), 2)
+        self.assertFalse(any("golden TPs across the run" in f for f in failures))
 
     def test_check_classification_records_passes_when_bound(self):
         self.assertEqual(

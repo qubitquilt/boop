@@ -282,6 +282,38 @@ def missed_category_all25(records: dict, golden_tp_count: int) -> str:
     )
 
 
+def render_tables(
+    classification_records: dict, coverage_rows: list[dict],
+    changed_files: dict, micro_recall: float, fingerprint_aggregates: dict,
+) -> str:
+    """Assemble the markdown tables from validated evidence. Rendering only:
+    it never loads or checks a file, so a new table or column cannot change
+    the integrity gate."""
+    out: list[str] = []
+    out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
+    for pk in ZERO_RECALL_PRS:
+        counts = Counter(r["class"] for r in classification_records[pk] if r["tp_fp"] == "tp")
+        out.append(f"### {PR_TITLE[pk]}\n")
+        out.append(
+            f"Classes: {counts['a']} a / {counts['b']} b / {counts['c']} c / {counts['d']} d "
+            f"({counts['a'] + counts['b'] + counts['c'] + counts['d']} golden TPs, none matched).\n"
+        )
+        out.append(per_pr_table(pk, classification_records[pk]) + "\n")
+    out.append("## Coverage map, all 25 PRs\n")
+    out.append(
+        coverage_map(coverage_rows, changed_files, micro_recall, fingerprint_aggregates["pr_count"])
+        + "\n"
+    )
+    out.append("## Golden-category join, the five zero-recall PRs\n")
+    out.append(category_rollup_five(classification_records) + "\n")
+    out.append("## Missed golden TPs by category, all 25 PRs\n")
+    out.append(
+        missed_category_all25(classification_records, fingerprint_aggregates["golden_tp_count"])
+        + "\n"
+    )
+    return "\n".join(out)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -319,14 +351,13 @@ def main() -> None:
     # scripts share): changed_files.json pinned by sha256, the coverage-map
     # totals bound to the fingerprint, and the miss-classification class
     # counts bound to the coverage rows they render beside.
-    changed_path = derived_dir / "changed_files.json"
-    if not changed_path.exists():
-        raise SystemExit(
-            f"no {changed_path}\n  run fetch_changed_files.py first (it "
-            "writes changed_files.json into --analysis-dir)"
-        )
+    changed_files, changed_sha256 = evidence_guard.load_changed_files(
+        derived_dir / "changed_files.json"
+    )
     integrity_failures.extend(
-        evidence_guard.check_changed_files(changed_path, results, fingerprint)
+        evidence_guard.check_changed_files(
+            changed_files, changed_sha256, results, fingerprint
+        )
     )
 
     coverage_path = derived_dir / "coverage-map.json"
@@ -364,32 +395,12 @@ def main() -> None:
         raise SystemExit(1)
 
     micro_recall = evidence_guard.recorded_micro_recall(results)
-    changed_files = json.loads(changed_path.read_text())
-
-    out: list[str] = []
-    out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
-    for pk in ZERO_RECALL_PRS:
-        counts = Counter(r["class"] for r in classification_records[pk] if r["tp_fp"] == "tp")
-        out.append(f"### {PR_TITLE[pk]}\n")
-        out.append(
-            f"Classes: {counts['a']} a / {counts['b']} b / {counts['c']} c / {counts['d']} d "
-            f"({counts['a'] + counts['b'] + counts['c'] + counts['d']} golden TPs, none matched).\n"
+    print(
+        render_tables(
+            classification_records, coverage_rows, changed_files,
+            micro_recall, fingerprint_aggregates,
         )
-        out.append(per_pr_table(pk, classification_records[pk]) + "\n")
-    out.append("## Coverage map, all 25 PRs\n")
-    out.append(
-        coverage_map(coverage_rows, changed_files, micro_recall, fingerprint_aggregates["pr_count"])
-        + "\n"
     )
-    out.append("## Golden-category join, the five zero-recall PRs\n")
-    out.append(category_rollup_five(classification_records) + "\n")
-    out.append("## Missed golden TPs by category, all 25 PRs\n")
-    out.append(
-        missed_category_all25(classification_records, fingerprint_aggregates["golden_tp_count"])
-        + "\n"
-    )
-
-    print("\n".join(out))
 
 
 if __name__ == "__main__":
