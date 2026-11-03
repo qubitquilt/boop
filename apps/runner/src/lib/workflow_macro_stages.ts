@@ -42,12 +42,11 @@ import {
   SELECTION_FOOTER_MARKER,
 } from "./selection.ts";
 import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
+import { hasPreExistingSection, renderPreExistingSection } from "./preexisting-section.ts";
 import {
-  hasPreExistingSection,
   preExistingStampedIds,
   reportIdlessStamps,
-  stampedPreExistingFindings,
-  renderPreExistingSection,
+  stampedWithIdFindings,
 } from "./preexisting.ts";
 import {
   dropFindingsRows,
@@ -522,7 +521,7 @@ function applyChunkCoverage(state: State): void {
 function applyPreExistingDemotion(state: State): void {
   const review = state.review;
   if (!review?.summary) return;
-  const stamped = stampedPreExistingFindings(state.findings);
+  const stamped = stampedWithIdFindings(state.findings);
   if (stamped.length === 0) return;
   // The one stamped definition (preexisting.ts): the section list and
   // the row-drop set derive from the same predicate the inlines stage's
@@ -644,12 +643,13 @@ export async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // quiet gap. The diagnostic sits beside the call, not inside it, so
   // the demotion stays a pure state transform with one job (PR #835
   // review round 4).
-  reportIdlessStamps(
-    deps.errlog,
-    "summary",
-    "the presentation demotion skips it",
-    state.findings,
-  );
+  reportIdlessStamps({
+    errlog: deps.errlog,
+    stage: "summary",
+    scope: "stamped",
+    consequence: "the presentation demotion skips it",
+    findings: state.findings,
+  });
   applyPreExistingDemotion(state);
   applyCoverageFooter(deps, state);
   const presented = applyPresentedSummary(state);
@@ -734,12 +734,13 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // stamped finding without an id posts its inline (the fail-open
   // answer, decided deliberate in round 4 — the runner's own code
   // cannot produce this input) — logged, never silent.
-  reportIdlessStamps(
-    deps.errlog,
-    "inlines",
-    "its inline posts (fail open)",
-    state.findings,
-  );
+  reportIdlessStamps({
+    errlog: deps.errlog,
+    stage: "inlines",
+    scope: "stamped",
+    consequence: "its inline posts (fail open)",
+    findings: state.findings,
+  });
   const postable = stampedIds.size
     ? inlineComments.filter((c) => {
         const canonical = narratorTagToCanonicalId(c.narratorId, state.findings || []);

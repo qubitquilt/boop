@@ -21,7 +21,7 @@ import {
   type PriorFindingInput,
 } from "./prior_findings.ts";
 import { detectTestGapClusters, killFilter } from "./kill_filter.ts";
-import { gatePreExistingFindings } from "./preexisting.ts";
+import { gatePreExistingFindings, reportIdlessStamps } from "./preexisting.ts";
 import { readRepoFileText } from "./line_anchor.ts";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import {
@@ -255,14 +255,13 @@ export async function preExistingGateSubStage(
   // one stage every kept finding passes through, so the watch lives
   // here, before any early return: fail-open (an unstamped finding
   // flows exactly as before), logged, never silent.
-  const idlessFindings = findings.filter((f) => f && !f.id);
-  if (idlessFindings.length > 0) {
-    deps.errlog(
-      TAG_PRE_EXISTING,
-      "a finding arrived without an id; the pre-existing gate did not evaluate it (fail open)",
-      { paths: idlessFindings.map((f) => f.path), count: idlessFindings.length },
-    );
-  }
+  reportIdlessStamps({
+    errlog: deps.errlog,
+    stage: TAG_PRE_EXISTING,
+    scope: "any",
+    consequence: "the pre-existing gate did not evaluate it (fail open)",
+    findings,
+  });
   const candidates = findings.filter(
     (f) => f && f.id && f.path && Number.isInteger(f.line) && f.kind !== "non-issue",
   );

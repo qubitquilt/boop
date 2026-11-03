@@ -27,15 +27,12 @@ import path from "node:path";
 import {
   anchorWindowTargets,
   gatePreExistingFindings,
-  hasPreExistingSection,
   isPreExistingInBase,
-  reportIdlessStamps,
   preExistingStampedIds,
-  stampedPreExistingFindings,
-  PREEXISTING_HEADING,
+  reportIdlessStamps,
+  stampedWithIdFindings,
   PREEXISTING_MIN_WINDOW_CHARS,
   PREEXISTING_WINDOW_RADIUS,
-  renderPreExistingSection,
 } from "./preexisting.ts";
 import { preExistingGateSubStage } from "./workflow_findings_stages.ts";
 import type { Ctx, Deps, Finding, State } from "../types.ts";
@@ -289,7 +286,7 @@ test("findings without a path and line, and verified non-issues, are not checked
 test("the stamped predicate is one definition for both post stages (BOOP-471)", () => {
   // PR #835 review O1 + round 2: the summary stage's row surgery and
   // the inlines stage's posted-set filter must not carry two spellings
-  // of "stamped". Both helpers derive from stampedPreExistingFindings
+  // of "stamped". Both helpers derive from stampedWithIdFindings
   // (preexisting.ts), so the id-less case is decided in one place.
   const stampedIded = finding({ id: "S-1", preExisting: true });
   // A hypothetical future writer that stamps without an id: STAMPED,
@@ -303,13 +300,28 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
   const findings = [stampedIded, stampedIdless];
   const ids = preExistingStampedIds(findings);
   assert.deepEqual([...ids], ["S-1"]);
-  assert.deepEqual(stampedPreExistingFindings(findings).map((f) => f.id), ["S-1"]);
-  // The visibility half (PR #835 review sf-idless + O1): one wrapper
-  // owns the log spine, so the two stages' messages cannot drift.
-  const lines: Array<{ stage: string; msg: string }> = [];
-  const errlog = (stage: string, msg: string) => lines.push({ stage, msg });
-  reportIdlessStamps(errlog, "summary", "the presentation demotion skips it", findings);
-  reportIdlessStamps(errlog, "inlines", "its inline posts (fail open)", findings);
+  assert.deepEqual(stampedWithIdFindings(findings).map((f) => f.id), ["S-1"]);
+  // The visibility half (PR #835 review sf-idless + round 7 O1/F2/F4):
+  // one wrapper owns the log spine for BOTH signals, the options object
+  // names every argument, and the log line carries the signal so a
+  // retrospective greps one invariant without parsing prose.
+  const lines: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const errlog = (stage: string, msg: string, extra?: Record<string, unknown>) =>
+    lines.push({ stage, msg, extra });
+  reportIdlessStamps({
+    errlog,
+    stage: "summary",
+    scope: "stamped",
+    consequence: "the presentation demotion skips it",
+    findings,
+  });
+  reportIdlessStamps({
+    errlog,
+    stage: "inlines",
+    scope: "stamped",
+    consequence: "its inline posts (fail open)",
+    findings,
+  });
   assert.deepEqual(
     lines.map((l) => l.msg),
     [
@@ -317,8 +329,32 @@ test("the stamped predicate is one definition for both post stages (BOOP-471)", 
       "a pre-existing-stamped finding carries no id; its inline posts (fail open)",
     ],
   );
-  reportIdlessStamps(errlog, "summary", "the presentation demotion skips it", [stampedIded]);
+  assert.deepEqual(lines.map((l) => (l.extra as { signal: string }).signal), [
+    "stamped-id",
+    "stamped-id",
+  ]);
+  reportIdlessStamps({
+    errlog,
+    stage: "summary",
+    scope: "stamped",
+    consequence: "the presentation demotion skips it",
+    findings: [stampedIded],
+  });
   assert.equal(lines.length, 2, "no log when every stamped finding carries an id");
+  // The broader scope (round 7 F5, confirmed deliberate): the gate's
+  // writer-invariant watch reports ANY id-less finding, stamped or not,
+  // under its own signal name.
+  reportIdlessStamps({
+    errlog,
+    stage: "pre-existing-gate",
+    scope: "any",
+    consequence: "the pre-existing gate did not evaluate it (fail open)",
+    findings: [finding({ id: undefined, path: "src/extract.go", line: 2 })],
+  });
+  assert.deepEqual(lines.map((l) => (l.extra as { signal: string }).signal).slice(-1), [
+    "writer-invariant",
+  ]);
+  assert.match(lines[lines.length - 1]!.msg, /a finding arrived without an id/);
 });
 
 test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {
@@ -335,44 +371,6 @@ test("the list's order is preserved (the reconciler's positional contract) (BOOP
   // in place, in input order.
   assert.deepEqual(r.findings.map((f) => f.id), ["F-1", "F-2", "F-3"]);
   assert.equal(r.findings.every((f) => f.preExisting === true), true);
-});
-
-// --- renderPreExistingSection ------------------------------------------------
-
-test("the pre-existing section renders the labeled note list (BOOP-471)", () => {
-  const block = renderPreExistingSection([
-    finding({ id: "sec-1", path: "src/extract.go", line: 40 }),
-    finding({ id: "sec-2", path: "src/re.go", title: "", body: "first line of body\nsecond" }),
-  ]);
-  const headingRe = new RegExp(
-    `^## ${PREEXISTING_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-    "m",
-  );
-  assert.match(block, headingRe);
-  assert.match(block, /- `sec-1` \(src\/extract\.go\) path traversal via symlink/);
-  assert.match(block, /- `sec-2` \(src\/re\.go\) first line of body/);
-  // The label states only what the mechanism knows: the code is
-  // unchanged at base and the PR may still worsen it — never who
-  // introduced the defect.
-  assert.match(block, /text comparison, not a semantic proof/);
-  assert.match(block, /may still worsen/);
-  assert.doesNotMatch(block, /did not introduce|not introduced|was not introduced/);
-  // No `path:line` token: postReview's placement check strips those.
-  assert.doesNotMatch(block, /\.go:\d/);
-});
-
-test("the section never renders empty (BOOP-471)", () => {
-  assert.equal(renderPreExistingSection([]), "");
-  assert.equal(renderPreExistingSection(undefined as unknown as Finding[]), "");
-});
-
-test("hasPreExistingSection matches the exact heading line (BOOP-471)", () => {
-  const block = renderPreExistingSection([finding()]);
-  assert.equal(hasPreExistingSection(`## TL;DR\n\n${block}`), true);
-  // Narrator prose that merely mentions the phrase does not count —
-  // the same anchored-marker rule the coverage footer applies.
-  assert.equal(hasPreExistingSection(`prose about ${PREEXISTING_HEADING.toLowerCase()}`), false);
-  assert.equal(hasPreExistingSection(""), false);
 });
 
 // --- the git-side readers, end to end -------------------------------------

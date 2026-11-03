@@ -96,12 +96,15 @@ export function anchorWindowTargets(headText: string, line: number): string[] | 
 }
 
 /**
- * stampedPreExistingFindings is the ONE definition of "stamped" — the
+ * stampedWithIdFindings is the ONE definition of "stamped" — the
  * pre-existing gate's summary-stage surgery (row drop + section list)
  * and the inlines stage's posted-set filter both derive from it, so
  * the two stages cannot disagree about which findings were demoted
  * because one copy drifted (PR #835 review O1, and its round-2 note on
- * the two-predicate shape).
+ * the two-predicate shape). The name carries the id requirement
+ * (PR #835 review round 7, F3): a finding counts as stamped for the
+ * demotion only when it carries BOTH the stamp and the id the row
+ * surgery and the withhold filter join on.
  *
  * The id requirement is load-bearing and stated here because this is
  * where the two consumers meet: the only production writer of the
@@ -122,7 +125,7 @@ export function anchorWindowTargets(headText: string, line: number): string[] | 
  * executor and summary tests) carry ids, so they exercise the
  * production predicate.
  */
-export function stampedPreExistingFindings(
+export function stampedWithIdFindings(
   findings: Finding[] | undefined,
 ): Finding[] {
   const out: Finding[] = [];
@@ -139,32 +142,73 @@ export function stampedPreExistingFindings(
 export function preExistingStampedIds(
   findings: Finding[] | undefined,
 ): ReadonlySet<string> {
-  return new Set(stampedPreExistingFindings(findings).map((f) => f.id));
+  return new Set(stampedWithIdFindings(findings).map((f) => f.id));
 }
 
-/**
- * reportIdlessStamps is the shared log spine for the id requirement's
- * visibility half (PR #835 review O1: one wrapper, so the two stages'
- * messages cannot drift). The gate never stamps an id-less finding, so
- * one on the kept list means a writer outside the gate stamped it, and
- * both consumers skip it — the finding keeps its row and posts its
- * inline, the pre-BOOP-471 behavior, fail open. That fail-open is
- * correct and decided (round 4): the runner's own code cannot produce
- * this input — the gate is the single writer and refuses id-less
- * findings — so the fallback is deliberate defense, not behavior to
- * change. It must not be silent, which is all this function is for:
- * the summary and inlines stages call it beside their stamped-predicate
- * reads. It feeds no demotion and no rendering.
- */
-export function reportIdlessStamps(
-  errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
-  stage: string,
-  consequence: string,
+// The two complements of the named predicates above, named so no side
+// of the id invariant is an inline filter (PR #835 review round 7, the
+// line-165 note): the stamped-but-id-less half is what the two post
+// stages log, and the any-id-less half is what the gate's broader
+// writer-invariant watch reports.
+function stampedIdlessFindings(
   findings: Finding[] | undefined,
-): void {
-  const idless = (findings || []).filter((f) => f?.preExisting === true && !f?.id);
+): Finding[] {
+  return (findings || []).filter((f) => f?.preExisting === true && !f?.id);
+}
+
+function findingsWithoutIds(
+  findings: Finding[] | undefined,
+): Finding[] {
+  return (findings || []).filter((f) => f && !f.id);
+}
+
+export type IdlessReportScope = "stamped" | "any";
+
+/**
+ * reportIdlessStamps is the one log spine for the id invariant's
+ * visibility half (PR #835 review rounds 6-7, O1 + F2 + F4): one
+ * wrapper owns the message shape and the extra fields, so the three
+ * call sites cannot drift. The options object names every argument —
+ * a swapped call writes the wrong key, not the wrong text. The two
+ * scopes name the two signals (F5, confirmed deliberate):
+ *
+ *   - `stamped` — the id requirement the demotion joins on. A stamped
+ *     finding without an id is invisible to both post stages: the
+ *     finding keeps its row and posts its inline, the pre-BOOP-471
+ *     behavior, fail open. The summary and inlines stages report it
+ *     beside their stamped-predicate reads.
+ *   - `any` — the broader writer invariant: every finding on the kept
+ *     list must carry an id, because every writer mints one (the
+ *     expert parser `${name}-${i}`, static-analysis `static-*`,
+ *     obligations `OBL-N`, traps `TRAP-N`). The gate — the one stage
+ *     every kept finding passes through — reports a break here,
+ *     fail-open, before any early return.
+ *
+ * The `signal` field on the log line names which scope fired, so a
+ * retrospective greps one invariant without parsing prose. The wrapper
+ * feeds no demotion and no rendering.
+ */
+export function reportIdlessStamps(input: {
+  errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  stage: string;
+  scope: IdlessReportScope;
+  consequence: string;
+  findings: Finding[] | undefined;
+}): void {
+  const idless =
+    input.scope === "any"
+      ? findingsWithoutIds(input.findings)
+      : stampedIdlessFindings(input.findings);
   if (idless.length === 0) return;
-  errlog(stage, `a pre-existing-stamped finding carries no id; ${consequence}`, {
+  // One spine per signal, adjacent here so the two cannot drift apart:
+  // the writer invariant speaks of a finding (the gate saw it arrive);
+  // the demotion invariant speaks of the stamped finding it joined on.
+  const spine =
+    input.scope === "any"
+      ? "a finding arrived without an id"
+      : "a pre-existing-stamped finding carries no id";
+  input.errlog(input.stage, `${spine}; ${input.consequence}`, {
+    signal: input.scope === "any" ? "writer-invariant" : "stamped-id",
     paths: idless.map((f) => f.path),
     count: idless.length,
   });
@@ -299,71 +343,4 @@ export async function gatePreExistingFindings(
   }
 
   return { findings: out, demoted, checked, readFailures, unevaluable };
-}
-
-// --- the summary section ---------------------------------------------------
-
-// PREEXISTING_HEADING is the summary section's heading, and the dedupe
-// marker: the summary stage checks the exact heading line before it
-// appends, so a retried summary stage can never stack the section. The
-// wording states only what the mechanism knows — the flagged code is
-// unchanged at the base commit — and no causal claim: the gate cannot
-// tell a pre-existing defect from one the PR exacerbates (PR #832's
-// golden-miss analysis counts 14 `exacerbated-by-pr` golden TPs).
-export const PREEXISTING_HEADING =
-  "Pre-existing code (unchanged at the base commit; this PR may still worsen its behavior)";
-
-// The explainer under a created heading. Same discipline as the
-// heading: mechanism facts only. The gate matched text; the code is
-// unchanged at base; the match is not a semantic proof; the PR may
-// still worsen the unchanged code's behavior. Nothing about who
-// introduced the defect.
-const PREEXISTING_EXPLAINER =
-  "The mechanical gate matched the flagged code against the file at the base commit. " +
-  "The code is unchanged at base. " +
-  "The match is a text comparison, not a semantic proof. " +
-  "The PR may still worsen the behavior of the unchanged code. " +
-  "Each finding below is a note under that label.";
-
-// preExistingBullet renders one demoted finding: the finding id (the
-// canonical id findings.json's pre_existing array keys on), the path —
-// never a `path:line`, so postReview's placement check leaves the
-// section intact — and the title, falling back to the body's first
-// line, capped the way the unanchored fold caps a body.
-function preExistingBullet(f: Finding): string {
-  const idPart = f?.id ? `\`${f.id}\` ` : "";
-  const pathPart = f?.path ? `(${f.path}) ` : "";
-  const text = (
-    (f?.title || "").trim() ||
-    ((f?.body || "").split("\n")[0] ?? "").trim()
-  ).slice(0, 300);
-  return `- ${idPart}${pathPart}${text}`;
-}
-
-/**
- * renderPreExistingSection renders the demoted findings as the
- * summary's labeled section. Empty string when there is nothing to
- * demote — the section never renders to say "nothing".
- */
-export function renderPreExistingSection(findings: Finding[]): string {
-  if (!findings || findings.length === 0) return "";
-  return [
-    `## ${PREEXISTING_HEADING}`,
-    "",
-    PREEXISTING_EXPLAINER,
-    "",
-    ...findings.map(preExistingBullet),
-  ].join("\n");
-}
-
-/**
- * hasPreExistingSection reports whether the summary already carries the
- * section — the summary stage's dedupe guard, the same shape
- * hasSelectionFooter uses for the coverage footer.
- */
-export function hasPreExistingSection(summary: string | undefined): boolean {
-  if (!summary) return false;
-  return summary
-    .split("\n")
-    .some((l) => l.trim() === `## ${PREEXISTING_HEADING}`);
 }

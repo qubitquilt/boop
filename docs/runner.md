@@ -1098,7 +1098,8 @@ apps/runner/
 │       │   └── skill_index.gen.ts  # generated index (name, description, effort, bucket)
 │       ├── pr_narrative.ts         # BOOP-PR-META PR grounding narrative (local mode)
 │       ├── kill_filter.ts          # mechanical pre-narrate gate (orphan / underweight / duplicate findings)
-│       ├── preexisting.ts          # BOOP-471 the mechanical pre-existing gate (content match at base, stamp in place, fail-soft)
+│       ├── preexisting.ts          # BOOP-471 the mechanical pre-existing gate (content match at base, stamp in place, fail-soft) + the stamp predicate and its id-invariant logs
+│       ├── preexisting-section.ts  # BOOP-471 the summary section's presentation (heading, explainer, bullets, dedupe guard)
 │       ├── rule_escalate.ts        # project-rule severity escalator
 │       ├── prior_findings.ts       # prior-run triage: fixed / still-open / not-verifiable; snippet re-anchor (BOOP-381)
 │       ├── checkpoint.ts           # BOOP-301 fail-closed re-review scope gate + config fingerprint
