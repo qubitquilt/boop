@@ -428,6 +428,30 @@ async function seeFailedSubmit(I, comment) {
   );
 }
 
+/**
+ * The retry assertions both submit-failure scenarios share. The click
+ * is part of the contract: the failure has to have reset the busy state,
+ * or the button stays disabled and the second submit never runs.
+ */
+async function seeRetrySuccess(I) {
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+  await seeTextLoose(I, "Feedback recorded — thank you.");
+  await I.usePlaywrightTo("the retry reports success and clears the form", async ({ page }) => {
+    if ((await page.getByTestId("feedback-not-submitted").count()) > 0) {
+      throw new Error("the not-submitted line survived a successful retry");
+    }
+    if ((await page.getByText("✓ Submitted", { exact: false }).count()) === 0) {
+      throw new Error("the retry did not render the success line");
+    }
+    const cleared = await page
+      .locator('textarea[placeholder="What could be better?"]')
+      .inputValue();
+    if (cleared !== "") {
+      throw new Error(`the form did not clear after the retry: "${cleared}"`);
+    }
+  });
+}
+
 Feature("Tenant feedback truth");
 
 Scenario("a failed feedback submit reports the error and never the confirmation", async ({ I }) => {
@@ -464,22 +488,7 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
   // lets the POST through to the fixture's 201 handler, so the submit
   // below is the retry.
   failing = false;
-  I.click({ role: "button", name: "Submit feedback", exact: true });
-  await seeTextLoose(I, "Feedback recorded — thank you.");
-  await I.usePlaywrightTo("the retry reports success and clears the form", async ({ page }) => {
-    if ((await page.getByTestId("feedback-not-submitted").count()) > 0) {
-      throw new Error("the not-submitted line survived a successful retry");
-    }
-    if ((await page.getByText("✓ Submitted", { exact: false }).count()) === 0) {
-      throw new Error("the retry did not render the success line");
-    }
-    const cleared = await page
-      .locator('textarea[placeholder="What could be better?"]')
-      .inputValue();
-    if (cleared !== "") {
-      throw new Error(`the form did not clear after the retry: "${cleared}"`);
-    }
-  });
+  await seeRetrySuccess(I);
 
   // The 500 is the point of this scenario, and the browser logs every
   // failed response to the console; tolerate that one line so a real
@@ -496,10 +505,26 @@ Scenario("a network failure reports the connection copy and never a save", async
   // Abort before the proxy: the fetch rejects with a TypeError instead
   // of a receiver status, so the tab takes its non-BoopApiError branch.
   // The 500 scenario above cannot reach that branch — this one pins the
-  // connection copy and the same rethrow path.
+  // connection copy and the same rethrow path. `failing` is the retry
+  // toggle: while true the POST aborts, once false it passes through to
+  // the fixture's 201 handler.
+  let failing = true;
   I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
-    if (route.request().method() !== "POST") return route.continue();
+    if (route.request().method() !== "POST" || !failing) return route.continue();
     return route.abort("connectionfailed");
+  });
+
+  // The console tolerance further down is text-only, so the request
+  // side needs its own record: this listener proves which request
+  // failed, URL included.
+  const failedRequests = [];
+  await I.usePlaywrightTo("watch for failed requests", async ({ page }) => {
+    page.on("requestfailed", (request) => {
+      failedRequests.push({
+        url: request.url(),
+        text: request.failure()?.errorText ?? "",
+      });
+    });
   });
 
   const comment = "the branch must not name the implementation";
@@ -514,20 +539,48 @@ Scenario("a network failure reports the connection copy and never a save", async
 
   // The positive copy is not enough: a tab that rendered both the copy
   // and the raw rejection would pass the assertion above. Nothing on
-  // the page may name the implementation.
+  // the page may name the implementation, and page.content() covers
+  // attributes and hidden nodes that innerText would miss.
   await I.usePlaywrightTo("no raw fetch text reaches the page", async ({ page }) => {
-    const body = await page.locator("body").innerText();
+    const html = await page.content();
     for (const raw of ["TypeError", "Failed to fetch"]) {
-      if (body.includes(raw)) {
+      if (html.includes(raw)) {
         throw new Error(`the page shows raw error text: "${raw}"`);
       }
     }
   });
 
+  await I.usePlaywrightTo("the aborted POST is the only failed request", async () => {
+    const [failedRequest] = failedRequests;
+    if (!failedRequest) {
+      throw new Error("the scenario recorded no failed request");
+    }
+    if (failedRequests.length !== 1) {
+      throw new Error(
+        `expected only the feedback POST to fail, got ${JSON.stringify(failedRequests)}`,
+      );
+    }
+    if (!failedRequest.url.includes("/runs/run-99/feedback")) {
+      throw new Error(`the failed request was ${failedRequest.url}`);
+    }
+    if (failedRequest.text !== "net::ERR_CONNECTION_FAILED") {
+      throw new Error(`the failure text was ${failedRequest.text}`);
+    }
+  });
+
+  // The retry after a dropped connection is the path a user takes: the
+  // failure has to have reset the busy state for the second submit to
+  // run at all. Setting `failing` to false makes the submit below the
+  // retry.
+  failing = false;
+  await seeRetrySuccess(I);
+
   // The aborted request is the one console line this scenario expects:
-  // Chromium logs it as net::ERR_CONNECTION_FAILED. Matching the error
-  // code, not "Failed to load resource", keeps a broken asset or an
-  // unrelated 404 loud.
+  // Chromium logs it as net::ERR_CONNECTION_FAILED. The tolerance is
+  // text-only — it lets any console error containing that code through,
+  // whatever request logged it — so the requestfailed assertion above
+  // is what scopes the failure to the feedback POST. This tolerance
+  // exists so the abort's own line does not fail the no-errors check.
   I.seeNoConsoleErrors("net::ERR_CONNECTION_FAILED");
 });
 
