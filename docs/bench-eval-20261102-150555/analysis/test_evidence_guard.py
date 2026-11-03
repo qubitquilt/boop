@@ -9,8 +9,13 @@ count, covered-entry drift, derived-evidence drift in either direction
 a TP count stays equal but a class flips.
 
 The ClassifyEndToEnd tests run classify.py as a process against a
-synthetic one-PR run and assert the real contract: a mismatch exits
-non-zero BEFORE anything is written.
+synthetic run shaped like the real one (the five zero-recall PR keys as
+zero-data PRs, plus one data-rich PR) and assert the real contract: a
+mismatch exits non-zero BEFORE anything is written. The
+MakeTablesEndToEnd tests do the same for make_tables.py's loader/CLI:
+valid inputs render, and every corrupted input — a recall-only mismatch,
+an aggregate mismatch on either side, missing derived evidence — rejects
+non-zero with empty stdout.
 
 Run: python3 analysis/test_evidence_guard.py
 """
@@ -148,9 +153,39 @@ def results_document() -> dict:
     }
 
 
+def zero_data_pr_keys() -> list[str]:
+    """The five PR keys make_tables.py renders per-PR classified tables
+    for. The synthetic run includes them as zero-data PRs (no golden
+    findings, no candidates) so the CLI exercises the real per-PR rendering
+    contract; PR_KEY plays the role of a data-rich non-zero-recall PR."""
+    return [
+        "Marvell-Consulting_statswales-frontend_626-30ba27a5",
+        "PierreJanineh_TechDebtMCP_135-16a54f0f",
+        "mheuss_chronicle_14-04ac4c02",
+        "scotthamilton77_agents-config_1-1fc78970",
+        "simnaut_emdash_2-41d75006",
+    ]
+
+
+def zero_pr_metrics() -> dict:
+    return {
+        "candidate_count": 0,
+        "matched_count": 0,
+        "matched_tp_count": 0,
+        "novel_tp_count": 0,
+        "unmatched_fp_count": 0,
+        "golden_tp_count": 0,
+        "golden_covered_count": 0,
+        "grounded_recall": 0.0,
+    }
+
+
 def build_fake_run(base: Path) -> tuple[Path, Path, Path, Path]:
-    """A minimal consistent one-PR run: scoring/, golden/, and an analysis
-    dir holding changed_files.json; returns the four paths plus writes
+    """A minimal consistent run shaped like the real one: PR_KEY carries the
+    data (3 golden TPs, 2 candidates), and the five zero-recall PR keys are
+    zero-data PRs, so make_tables.py's per-PR rendering has every key it
+    iterates. Writes scoring/, golden/, and an analysis dir holding
+    changed_files.json; returns the four paths plus writes
     run-fingerprint.json next to the analysis dir's parent."""
     run_dir = base / "run"
     golden_dir = base / "golden"
@@ -158,21 +193,37 @@ def build_fake_run(base: Path) -> tuple[Path, Path, Path, Path]:
     for directory in (run_dir / "scoring", golden_dir, analysis_dir):
         directory.mkdir(parents=True)
 
+    all_pr_keys = [PR_KEY] + zero_data_pr_keys()
     results = results_document()
+    results["pr_count"] = len(all_pr_keys)
+    results["per_pr"] = [{"pr_key": PR_KEY, "metrics": {"overall": dict(recorded_metrics())}}] + [
+        {"pr_key": key, "metrics": {"overall": dict(zero_pr_metrics())}}
+        for key in zero_data_pr_keys()
+    ]
     (run_dir / "scoring" / "results.json").write_text(json.dumps(results))
-    (run_dir / "scoring" / "results.details.json").write_text(
-        json.dumps([{"pr_key": PR_KEY, "candidate_findings": candidates()}])
-    )
+    (run_dir / "scoring" / "results.details.json").write_text(json.dumps(
+        [{"pr_key": PR_KEY, "candidate_findings": candidates()}]
+        + [{"pr_key": key, "candidate_findings": []} for key in zero_data_pr_keys()]
+    ))
     (golden_dir / f"{PR_KEY}.json").write_text(json.dumps({
         "pr_key": PR_KEY,
         "pr": {"repo": "https://github.com/test-owner/test-repo",
                "pr_number": 1, "base": "b" * 40, "head": "d" * 40},
         "findings": golden_findings(),
     }))
+    for key in zero_data_pr_keys():
+        (golden_dir / f"{key}.json").write_text(json.dumps({
+            "pr_key": key,
+            "pr": {"repo": f"https://github.com/{key.rsplit('_', 2)[0]}",
+                   "pr_number": 1, "base": "b" * 40, "head": "d" * 40},
+            "findings": [],
+        }))
 
     changed_path = analysis_dir / "changed_files.json"
     changed_path.write_text(json.dumps(
-        {PR_KEY: ["src/a.py", "src/only-changed.py"]}, indent=2, sort_keys=True,
+        {**{PR_KEY: ["src/a.py", "src/only-changed.py"]},
+         **{key: [] for key in zero_data_pr_keys()}},
+        indent=2, sort_keys=True,
     ) + "\n")
 
     fingerprint = complete_fingerprint()
@@ -532,6 +583,126 @@ class ClassifyEndToEndTests(unittest.TestCase):
             self.assertIn("candidate_count", result.stderr)
             self.assertFalse((analysis_dir / "miss-classification.json").exists())
             self.assertFalse((analysis_dir / "coverage-map.json").exists())
+
+
+class MakeTablesEndToEndTests(unittest.TestCase):
+    """Run make_tables.py as a process against the synthetic one-PR run
+    (classify.py first, to produce the derived evidence it gates on).
+
+    The gate's value is that nothing renders on a failed check: these
+    tests pin the CLI contract — valid inputs render, corrupted inputs
+    reject non-zero with empty stdout — so a regression that renders
+    before checking, or that renders a partially validated bundle, fails
+    here."""
+
+    def run_classify(self, run_dir: Path, golden_dir: Path,
+                     analysis_dir: Path, fingerprint_path: Path):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "classify.py"),
+                "--run-dir", str(run_dir),
+                "--golden-dir", str(golden_dir),
+                "--analysis-dir", str(analysis_dir),
+                "--fingerprint-file", str(fingerprint_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def run_make_tables(self, analysis_dir: Path, fingerprint_path: Path,
+                        results_path: Path):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "make_tables.py"),
+                "--results-json", str(results_path),
+                "--analysis-dir", str(analysis_dir),
+                "--fingerprint-file", str(fingerprint_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def prepare_analysis(self, base: Path) -> tuple[Path, Path, Path, Path]:
+        run_dir, golden_dir, analysis_dir, fingerprint_path = build_fake_run(base)
+        result = self.run_classify(run_dir, golden_dir, analysis_dir, fingerprint_path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((analysis_dir / "coverage-map.json").exists())
+        self.assertTrue((analysis_dir / "miss-classification.json").exists())
+        return run_dir, golden_dir, analysis_dir, fingerprint_path
+
+    def test_valid_inputs_render(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, _, analysis_dir, fingerprint_path = self.prepare_analysis(base)
+            result = self.run_make_tables(
+                analysis_dir, fingerprint_path, run_dir / "scoring" / "results.json"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("## Coverage map", result.stdout)
+
+    def test_recall_only_mismatch_rejects_before_rendering(self):
+        """Only results.json's micro recall changes (the fingerprint and all
+        derived evidence are untouched), so the failure must come from the
+        recall check specifically — and nothing may reach stdout."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, _, analysis_dir, fingerprint_path = self.prepare_analysis(base)
+            results_path = run_dir / "scoring" / "results.json"
+            results = json.loads(results_path.read_text())
+            results["micro"]["overall"]["grounded_recall"] = 0.5
+            results_path.write_text(json.dumps(results))
+            result = self.run_make_tables(
+                analysis_dir, fingerprint_path, results_path
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("grounded_recall", result.stderr)
+            self.assertEqual(result.stdout, "")
+
+    def test_aggregate_mismatch_rejects_before_rendering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, _, analysis_dir, fingerprint_path = self.prepare_analysis(base)
+            results_path = run_dir / "scoring" / "results.json"
+            results = json.loads(results_path.read_text())
+            results["macro"]["overall"]["candidate_count"] = 999
+            results_path.write_text(json.dumps(results))
+            result = self.run_make_tables(
+                analysis_dir, fingerprint_path, results_path
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("candidate_count", result.stderr)
+            self.assertEqual(result.stdout, "")
+
+    def test_fingerprint_aggregate_mismatch_rejects_before_rendering(self):
+        """The same corruption applied to the fingerprint instead of
+        results.json must fail the same way."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, _, analysis_dir, fingerprint_path = self.prepare_analysis(base)
+            fingerprint = json.loads(fingerprint_path.read_text())
+            fingerprint["aggregates"]["candidate_count"] = 999
+            fingerprint_path.write_text(json.dumps(fingerprint, indent=2))
+            result = self.run_make_tables(
+                analysis_dir, fingerprint_path, run_dir / "scoring" / "results.json"
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("candidate_count", result.stderr)
+            self.assertEqual(result.stdout, "")
+
+    def test_missing_derived_evidence_rejects_before_rendering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, _, analysis_dir, fingerprint_path = build_fake_run(base)
+            result = self.run_make_tables(
+                analysis_dir, fingerprint_path, run_dir / "scoring" / "results.json"
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("classify.py", result.stderr)
+            self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":

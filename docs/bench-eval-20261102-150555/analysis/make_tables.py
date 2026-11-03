@@ -285,10 +285,13 @@ def missed_category_all25(records: dict, golden_tp_count: int) -> str:
 
 
 class RenderableEvidence(NamedTuple):
-    """Evidence that has passed the full integrity gate. Construct it only
-    through load_validated_evidence(), so render_tables cannot be handed a
-    fingerprint or a changed-files set that never reconciled with
-    results.json: the gate is the call shape, not a docstring promise.
+    """Evidence that has passed the full integrity gate.
+
+    Direct construction is unsupported: the only supported way to obtain a
+    RenderableEvidence is load_validated_evidence(), which runs the full
+    gate before returning. As a NamedTuple its constructor is technically
+    callable, but a hand-built value carries no validation guarantee, and
+    render_tables relies on one.
 
     The typed accessors keep fingerprint string keys out of the renderer.
     """

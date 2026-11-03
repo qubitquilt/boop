@@ -144,8 +144,10 @@ passing that run's own fingerprint file.
 Every failure path has a fixture:
 `python3 analysis/test_evidence_guard.py` (stdlib unittest, no
 dependencies) covers each guard check with a small fixture, and its
-end-to-end cases run `classify.py` as a process against a synthetic
-one-PR run to assert it exits non-zero before anything is written.
+end-to-end cases run both `classify.py` and `make_tables.py` as processes
+against a synthetic run — one shaped like the real one, with the five
+zero-recall PR keys as zero-data PRs — to assert they exit non-zero before
+anything is written or rendered, with empty stdout.
 
 **Cross-checks** — every total below is quoted from the recorded aggregates
 and matched by the join, not re-derived:
