@@ -100,11 +100,10 @@ export function anchorWindowTargets(headText: string, line: number): string[] | 
  * pre-existing gate's summary-stage surgery (row drop + section list)
  * and the inlines stage's posted-set filter both derive from it, so
  * the two stages cannot disagree about which findings were demoted
- * because one copy drifted (PR #835 review O1, and its round-2 note on
- * the two-predicate shape). The name carries the id requirement
- * (the name states the requirement directly): a finding counts as
- * stamped for the demotion only when it carries BOTH the stamp and the
- * id the row surgery and the withhold filter join on.
+ * because one copy drifted. The name carries the id requirement: a
+ * finding counts as stamped for the demotion only when it carries BOTH
+ * the stamp and the id the row surgery and the withhold filter join
+ * on.
  *
  * The id requirement is load-bearing and stated here because this is
  * where the two consumers meet: the only production writer of the
@@ -161,20 +160,13 @@ function findingsWithoutIds(
   return (findings || []).filter((f) => f && !f.id);
 }
 
-export type IdlessReportScope = "stamped-idless" | "any-idless";
-
 /**
- * reportIdlessFindings is the one log spine for the two id invariants
- * the pre-existing gate touches. One wrapper owns the message shape
- * and the extra fields, so the three call sites cannot drift, and the
- * options object names every argument — a swapped call writes the
- * wrong key, not the wrong text.
- *
- * The scope values name their filters, not their input set. A scope
+ * The two id invariants the pre-existing gate touches, as one scope
+ * union: the values name their FILTERS, not their input set — a scope
  * named for its input set ("every kept finding") once read as if the
  * log fired for all of them, while the filter reports only the id-less
- * ones — the narrowing is now documented at the type instead. Each
- * member states its filter and the signal it maps to:
+ * ones, so the narrowing is documented here, per member, beside the
+ * log signal the member maps to:
  *
  *   - `stamped-idless` — the filter is stampedIdlessFindings: findings
  *     carrying the stamp without an id. That is the id requirement the
@@ -192,9 +184,24 @@ export type IdlessReportScope = "stamped-idless" | "any-idless";
  *     reports a break here, fail-open, before any early return. Log
  *     signal: `writer-invariant`.
  *
- * The `signal` field on the log line names which invariant fired, so a
- * retrospective greps one without parsing prose. The wrapper feeds no
- * demotion and no rendering.
+ * The signal vocabulary is the log's, not the scope's: the values are
+ * what the run log, the tests, and the thread's adjudications already
+ * grep, so the mapping above is stated once here (beside the scope
+ * names) and once in the switch's cases — never a third time.
+ */
+export type IdlessReportScope = "stamped-idless" | "any-idless";
+
+/**
+ * reportIdlessFindings is the one log spine for the two id invariants
+ * the pre-existing gate touches. One wrapper owns the message shape
+ * and the extra fields, so the three call sites cannot drift, and the
+ * options object names every argument — a swapped call writes the
+ * wrong key, not the wrong text.
+ *
+ * The scope values name their filters, not their input set; the
+ * narrowing, the predicate, and the log signal each member maps to are
+ * documented on IdlessReportScope. The wrapper feeds no demotion and
+ * no rendering.
  */
 export function reportIdlessFindings(input: {
   errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;

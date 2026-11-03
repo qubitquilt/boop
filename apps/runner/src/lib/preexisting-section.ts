@@ -1,9 +1,9 @@
 // The pre-existing section's presentation (BOOP-471; split from
 // preexisting.ts so the summary stage's labeled section — this copy's
 // one consumer — can change wording without touching the matcher, the
-// stamp predicate, or the logger. The predicate and the gate stay in preexisting.ts; this
-// module owns the heading, the explainer, the bullets, and the dedupe
-// guard, and imports nothing from it.
+// stamp predicate, or the logger). The predicate and the gate stay in
+// preexisting.ts; this module owns the heading, the explainer, the
+// bullets, and the dedupe guard, and imports nothing from it.
 
 import type { Finding } from "../types.ts";
 
