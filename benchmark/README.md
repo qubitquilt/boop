@@ -21,8 +21,11 @@ at `/work/pr`, and the container must write one findings JSON file to
 `$RB_OUT` and exit. The findings shape — a file, a line range, a
 message — is what Boop's narrator already produces, so no pipeline
 change was needed: `apps/runner/src/bench-adapter.ts` runs the same
-review pipeline and serializes the narrator's inline comments into
-that file instead of posting them to GitHub.
+review pipeline and serializes the review's findings into that file
+instead of posting them to GitHub. Which findings reach the file is
+the [emission profile's](#the-emission-profile-boop-465) decision:
+the inline comments always do, and the kept-finding pool joins them
+under the default `full` profile.
 
 ## What is serialized
 
@@ -62,6 +65,51 @@ counted in the run's log line. A pull request whose narrator posted
 zero inline comments yields an empty `findings` array, which the
 contract accepts; the loop logs it when the pipeline kept findings
 the narrator folded into prose.
+
+## The emission profile (BOOP-465)
+
+`BOOP_BENCH_EMISSION` selects what a bench run emits:
+
+| Profile                     | Narrator                                                                                             | Findings file                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `full` (default)            | Emit every actionable finding in the table as an inline comment, including low severity — no 3-8 cap | The narrator's inlines **and** the post-kill-filter kept pool, merged |
+| `github` (or anything else) | Today's cap: 3-8 of the most important findings                                                      | The narrator's inline comments only                                   |
+
+Unset means `full`: the adapter's only callers are bench runs (this
+loop's child processes and the container entrypoint), so both get the
+profile without new wiring. A comparison run sets
+`BOOP_BENCH_EMISSION=github` explicitly to reproduce the pre-BOOP-465
+shape. Product review runs never execute the adapter and never carry
+the variable, so the product path — the capped prompt, the same post
+shape, BOOP-82's invisible-tail rendering on GitHub — is unchanged.
+
+The merge is deduped on (normalized path, start line); where an
+inline and a kept finding share the anchor, the inline's message
+wins and the row counts once. A kept finding with no resolvable
+anchor — no path, no integer line above 0 — is counted and never
+serialized: no guessed lines, the rule the inline path already ran
+under. A verified non-issue (BOOP-360) is never serialized either:
+the judge scores defects, and the pipeline itself verified those are
+not defects.
+
+Every pull request logs one funnel line, the lightweight form of the
+BOOP-403 run envelope:
+
+```
+[bench] <nwo>#<pr>: 12 finding(s) (funnel raw 15 -> kept 14 -> anchored 12 -> inlined 8 -> serialized 12), ...
+```
+
+The pool-side counts are measured under every profile, so a
+comparison run's funnel shows exactly what the inline-only shape
+dropped.
+
+This profile exists to move the 20261102-150555 baseline: 75 emitted
+findings against 352 golden (median 3 per PR, 19 of 25 PRs at 3 or
+fewer), 88% of them judged valid — recall was capped by emission, not
+by matching (that run's `RETRO.md` §4.1-4.2). Whether the profile
+clears 2× the baseline's finding count on the same 25-PR set is the
+live measurement BOOP-466's A/B takes; the machinery alone does not
+prove the number.
 
 ## The local loop
 

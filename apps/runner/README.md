@@ -65,10 +65,15 @@ reaction on the trigger.
 `src/bench-adapter.ts` is a sink for the
 [ReviewBench](https://github.com/review-bench/ReviewBench) agent
 contract: it runs the same review pipeline and serializes the
-narrator's inline comments into the benchmark's findings file (a
-file, a line range, a message) instead of posting to GitHub. The
-contract's container surface (`RB_NWO`, `RB_BASE`, `RB_HEAD`,
-`RB_OUT`, `pr.json`, …) maps onto the runner's own env; GitHub reads
+review's findings into the benchmark's findings file (a file, a line
+range, a message) instead of posting to GitHub. The
+[emission profile](../../benchmark/README.md#the-emission-profile-boop-465)
+(`BOOP_BENCH_EMISSION`, default `full`) decides what reaches the
+file: the narrator drops its 3-8 inline cap and the post-kill-filter
+kept pool merges with the inlines; `github` reproduces the
+inline-only shape. Product reviews never execute the adapter and
+keep the cap. The contract's container surface (`RB_NWO`, `RB_BASE`,
+`RB_HEAD`, `RB_OUT`, `pr.json`, …) maps onto the runner's own env; GitHub reads
 are absent by construction and every post lands on a no-op client.
 The `bench` Docker target is that adapter as an amd64 entry point
 with the skill catalog baked in; `bun run bench`

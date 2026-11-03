@@ -3004,6 +3004,25 @@ The adapter validates its own output against
 and refuses to write a file that breaks them. Files are named the
 way the benchmark names them: `<nwo>_<pr>-<head8>.json`.
 
+**Emission profile (BOOP-465).** `BOOP_BENCH_EMISSION` selects what a
+bench run emits. `full` — the default, because the adapter's only
+callers are bench runs — adds two things to the run above: the
+narrator prompt carries one bench-only instruction (emit every
+actionable finding in the table as an inline comment, including low
+severity; no 3-8 cap — the reader is the scoring harness, not a
+GitHub PR), and the findings file gains the post-kill-filter kept
+pool merged with the inlines, deduped on (normalized path, start
+line) with the inline's message winning where both exist. A kept
+finding with no resolvable anchor or a verified non-issue is counted
+and never serialized — no guessed lines, unchanged rule. `github`
+(or any other value) reproduces the pre-BOOP-465 shape: the capped
+prompt and the inline-only file. Product review Jobs never carry the
+variable, so the product path is unchanged. The adapter logs one
+funnel line per pull request — raw → kept → anchored → inlined →
+serialized — with the pool-side counts measured under every profile;
+`BenchAdapterResult` carries the same four counts for the BOOP-403
+run envelope to lift.
+
 **Exit codes** follow the contract: exit 0 with a valid file,
 `"findings": []` accepted, non-zero exit or a missing/malformed file
 or a wrong head/PR number fails the pull request.
