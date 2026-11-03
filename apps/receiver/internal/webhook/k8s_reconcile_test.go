@@ -2026,19 +2026,30 @@ func TestReconcileOneOnboarding_DoesNotFailAFreshResync(t *testing.T) {
 // previous attempt's failure to the attempt that just started: the row
 // would read "failed" until the new clone finishes, which is the exact
 // misreport this reconciler exists to avoid.
+//
+// The restamp goes through MarkOnboardingState, because that is how a
+// re-entered attempt gets its clock; seeding the clock directly would
+// skip the path that produces the window. The leftover Job sits one
+// clear step outside onboardingClockSkew — a real leftover is minutes
+// to hours old, so the boundary that matters here is "older than the
+// tolerance", not "old in absolute terms".
 func TestReconcileOneOnboarding_IgnoresLeftoverTerminalJob(t *testing.T) {
 	st := storetest.Open(t)
-	seedProvisioningRow(t, st, time.Now())
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
 	ctx := context.Background()
+	if err := st.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingProvisioning); err != nil {
+		t.Fatalf("restamp the attempt: %v", err)
+	}
 	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
 	if err != nil {
 		t.Fatalf("read snapshot: %v", err)
 	}
+	if row.ProvisioningSince == nil {
+		t.Fatal("restamp produced no clock")
+	}
 
-	// The previous attempt's Job: terminal, and created before this
-	// attempt's clock.
 	leftover := initJobForReconcile(true)
-	leftover.CreationTimestamp = metav1.Time{Time: time.Now().Add(-time.Hour)}
+	leftover.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Add(-2 * time.Minute)}
 	h := newReconcileTestHandler(t, st, leftover)
 
 	h.reconcileOneOnboarding(ctx, row)
@@ -2052,21 +2063,27 @@ func TestReconcileOneOnboarding_IgnoresLeftoverTerminalJob(t *testing.T) {
 	}
 }
 
-// The complement: a terminal Job created with the current attempt is
-// the attempt's own failure and must still be marked. Same second as
-// the restamp, which is where the API server's whole-second
-// truncation lives.
+// The complement, on the boundary the tolerance exists for: the row
+// clock keeps sub-second precision while creationTimestamp is a whole
+// second, so a genuine current-attempt Job created in the same second
+// reads as older than its own attempt. The guard must still trust it, or
+// every failure in that second is silently skipped.
 func TestReconcileOneOnboarding_TrustsJobCreatedWithTheAttempt(t *testing.T) {
 	st := storetest.Open(t)
-	seedProvisioningRow(t, st, time.Now())
+	// A half-second offset puts the Job strictly before the clock. The
+	// guard must absorb it; an exact comparison rejects this Job.
+	seedProvisioningRow(t, st, time.Now().Truncate(time.Second).Add(500*time.Millisecond))
 	ctx := context.Background()
 	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
 	if err != nil {
 		t.Fatalf("read snapshot: %v", err)
 	}
+	if row.ProvisioningSince == nil || row.ProvisioningSince.Nanosecond() == 0 {
+		t.Fatalf("seed clock has no sub-second part: %v", row.ProvisioningSince)
+	}
 
 	current := initJobForReconcile(true)
-	current.CreationTimestamp = metav1.Time{Time: time.Now()}
+	current.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Truncate(time.Second)}
 	h := newReconcileTestHandler(t, st, current)
 
 	h.reconcileOneOnboarding(ctx, row)
@@ -2076,6 +2093,38 @@ func TestReconcileOneOnboarding_TrustsJobCreatedWithTheAttempt(t *testing.T) {
 		t.Fatalf("get tenant_repo: %v", err)
 	}
 	if got.OnboardingState != store.OnboardingFailed {
-		t.Errorf("state = %q, want failed; the attempt's own terminal Job was ignored", got.OnboardingState)
+		t.Errorf("state = %q, want failed; a same-second current-attempt Job was read as a leftover", got.OnboardingState)
+	}
+}
+
+// onboardingClockSkew exists because creationTimestamp and
+// provisioning_since come from different clocks. A Job recorded a second
+// before the attempt's clock is a skewed current-attempt Job, not a
+// leftover, and skipping it would delay a real failure until the Job
+// aged into the not-found branch.
+func TestReconcileOneOnboarding_TrustsJobUnderClockSkew(t *testing.T) {
+	st := storetest.Open(t)
+	seedProvisioningRow(t, st, time.Now().Add(-time.Hour))
+	ctx := context.Background()
+	row, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	if row.ProvisioningSince == nil {
+		t.Fatal("seed produced no clock")
+	}
+
+	skewed := initJobForReconcile(true)
+	skewed.CreationTimestamp = metav1.Time{Time: row.ProvisioningSince.Add(-time.Second)}
+	h := newReconcileTestHandler(t, st, skewed)
+
+	h.reconcileOneOnboarding(ctx, row)
+
+	got, err := st.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get tenant_repo: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingFailed {
+		t.Errorf("state = %q, want failed; a one-second clock lag was treated as a leftover", got.OnboardingState)
 	}
 }

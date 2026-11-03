@@ -220,6 +220,22 @@ func (h *Handler) reconcileRunLifecycleOnce(ctx context.Context) {
 // merely slow still exists, and existence is what the check tests.
 const onboardingGrace = 10 * time.Minute
 
+// onboardingClockSkew is how far behind the attempt's clock a terminal
+// Job's creationTimestamp may read and still count as that attempt's
+// own Job. The two values are not comparable at full precision, for two
+// reasons: they come from different clocks (creationTimestamp from the
+// API server, provisioning_since from the receiver on upsert or the
+// database on a state write), and the API server records
+// creationTimestamp as a whole second while the row clock keeps
+// sub-second precision. Either one alone would make an exact comparison
+// discard a genuine current-attempt failure — a Job created in the same
+// second as the restamp already reads as older than its own attempt.
+//
+// Two seconds covers both and stays three orders of magnitude below a
+// real leftover's age: a resync follows an attempt that has already run
+// to its deadline or been TTL'd out.
+const onboardingClockSkew = 2 * time.Second
+
 // reconcileOnboardingsOnce is the onboarding half of a reconciler
 // tick: it turns a wedged attempt into a "failed" row.
 //
@@ -287,12 +303,9 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 		// this one's failure — a verdict that self-heals at the new
 		// Job's callback but shows "failed" until then.
 		//
-		// Compare at second granularity on purpose: the API server
-		// truncates creationTimestamp to a whole second while the row
-		// clock carries the receiver's nanoseconds, so a real new Job
-		// created in the same second as the restamp would compare as
-		// older than the attempt.
-		if job.CreationTimestamp.Time.Truncate(time.Second).Before(row.ProvisioningSince.Truncate(time.Second)) {
+		// The tolerance is the whole comparison: see
+		// onboardingClockSkew for why an exact one is unusable.
+		if job.CreationTimestamp.Time.Before(row.ProvisioningSince.Add(-onboardingClockSkew)) {
 			return
 		}
 		// deriveTerminalState is the package's one derivation of what

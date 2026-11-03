@@ -753,9 +753,18 @@ func (s *Store) RemoveTenantRepo(ctx context.Context, tenantID, owner, name stri
 // MarkOnboardingState advances the onboarding_state column
 // for the matching tenant_repo. Used by the onboarding
 // controller (BOOP-14) to record its state-machine
-// transitions. The other columns are untouched — the
-// controller's full UpsertTenantRepo call is the path for
-// setting PVC name, lease name, and last-synced fields.
+// transitions.
+//
+// provisioning_since moves with the state, and only it: entering
+// "provisioning" stamps the attempt clock, every other state clears
+// it. A re-mark of "provisioning" on a row that never left it
+// therefore RESTARTS that clock — it is a new attempt, not a
+// continuation, and the reconciler's grace measures from the last
+// entry. A caller that re-marks provisioning as a liveness nudge would
+// hold a wedged row out of "failed" indefinitely; if that is ever
+// wanted, it needs its own method, not this one. The rest of the row
+// is untouched — UpsertTenantRepo is the path for PVC name, lease name,
+// and the last-synced fields.
 //
 // A missing tenant_repo is a no-op (the controller may be
 // racing the operator deleting the row) so the helper does
