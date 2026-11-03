@@ -45,6 +45,7 @@ import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
 import {
   hasPreExistingSection,
   preExistingStampedIds,
+  stampedPreExistingFindings,
   renderPreExistingSection,
 } from "./preexisting.ts";
 import {
@@ -520,13 +521,13 @@ function applyChunkCoverage(state: State): void {
 function applyPreExistingDemotion(state: State): void {
   const review = state.review;
   if (!review?.summary) return;
-  const stamped = (state.findings || []).filter((f) => f?.preExisting === true);
+  const stamped = stampedPreExistingFindings(state.findings);
   if (stamped.length === 0) return;
-  // The one stamped-id builder (preexisting.ts) — the inlines stage's
-  // posted-set filter reads the same set, so the two stages cannot
-  // disagree about which findings were demoted because one copy drifted
-  // (PR #835 review O1).
-  const stampedIds = preExistingStampedIds(state.findings);
+  // The one stamped definition (preexisting.ts): the section list and
+  // the row-drop set derive from the same predicate the inlines stage's
+  // posted-set filter reads, so the two stages cannot disagree because
+  // one copy drifted (PR #835 review O1 + its round-2 note).
+  const stampedIds = new Set(stamped.map((f) => f.id));
   // BOOP-438: the fold section already renders a stamped finding whose
   // inline was unanchorable. Skipping those here keeps every stamped
   // finding rendered exactly once.

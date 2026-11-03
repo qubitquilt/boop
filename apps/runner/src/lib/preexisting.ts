@@ -96,20 +96,43 @@ export function anchorWindowTargets(headText: string, line: number): string[] | 
 }
 
 /**
- * preExistingStampedIds is the one builder for "which findings did the
- * gate stamp" — the summary stage's row surgery and the inlines
- * stage's posted-set filter both read it, so the two stages cannot
- * disagree about which findings were demoted because one copy drifted
- * (PR #835 review O1).
+ * stampedPreExistingFindings is the ONE definition of "stamped" — the
+ * pre-existing gate's summary-stage surgery (row drop + section list)
+ * and the inlines stage's posted-set filter both derive from it, so
+ * the two stages cannot disagree about which findings were demoted
+ * because one copy drifted (PR #835 review O1, and its round-2 note on
+ * the two-predicate shape).
+ *
+ * The id requirement is load-bearing and stated here because this is
+ * where the two consumers meet: the only production writer of the
+ * stamp is `gatePreExistingFindings`, and it refuses to evaluate an
+ * id-less finding (`checkable` requires `f.id`), so a stamped finding
+ * always carries its id. A hypothetical future writer that stamps
+ * without an id is deliberately invisible to BOTH consumers — the
+ * finding keeps its table row AND posts its inline — rather than
+ * rendering in the pre-existing section while its inline posts (the
+ * two-stages-disagree drift this consolidation closes). The test
+ * fixtures that stamp by hand (the executor and summary tests) carry
+ * ids, so they exercise the production predicate.
+ */
+export function stampedPreExistingFindings(
+  findings: Finding[] | undefined,
+): Finding[] {
+  const out: Finding[] = [];
+  for (const f of findings || []) {
+    if (f?.id && f.preExisting === true) out.push(f);
+  }
+  return out;
+}
+
+/**
+ * preExistingStampedIds is the stamped set, derived from the one
+ * predicate above.
  */
 export function preExistingStampedIds(
   findings: Finding[] | undefined,
 ): ReadonlySet<string> {
-  const out = new Set<string>();
-  for (const f of findings || []) {
-    if (f?.id && f.preExisting === true) out.add(f.id);
-  }
-  return out;
+  return new Set(stampedPreExistingFindings(findings).map((f) => f.id));
 }
 
 /**

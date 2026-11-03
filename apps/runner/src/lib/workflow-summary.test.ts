@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   STAGES,
   REVIEW_SUB_STAGES,
+  runSubWorkflow,
   statusStageFor,
   checklistUpdatesForStage,
   checkpointSubStage,
@@ -12,7 +13,7 @@ import { affectedTestsMessage } from "./setup.ts";
 import { buildAgentTools } from "./tools.ts";
 import { selectRuleBindings } from "./rules/rules.ts";
 import type { Ctx } from "../types.ts";
-import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage } from "./workflow_test_helpers.ts";
+import { recordingDeps, fakeOctokit, fakeCtx, fakeReview, scopeOf, rulesDeps, toolName, promptAdvertises, codeGraphDeps, GIT_SYMBOLS, runCodeGraph, productionRunnerCtx, LEARNINGS_DOC, runLearnings, runReflectionStage, runMinedRulesMinerStage, anchorBlock } from "./workflow_test_helpers.ts";
 
 
 test("rules sub-stage binds the rule catalog to the selected files (BOOP-305)", async () => {
@@ -469,4 +470,177 @@ test("summary stage appends nothing when no finding is stamped (BOOP-471)", asyn
   assert.ok(!body.includes("Pre-existing code"), body);
   // The kept finding's row survives the presented rewrite.
   assert.match(body, /\*\*new defect\*\*/);
+});
+
+// --- BOOP-471 round 2: the fold interaction through the composition -----
+
+// The narrate→summary two-stage case (PR #835 review round 2, F1's
+// second half): a stamped finding whose inline the anchor resolver
+// ACTUALLY folded (the snippet matches nothing) — the fold is produced
+// by the resolver, not a seeded dedupeRecord. The summary stage must
+// skip the pre-existing section for it (the fold section already
+// renders it), so the finding renders exactly once.
+//
+// The fold shape is the resolver's own rule: the flagged file is in the
+// changed set (so it is not routed to Adjacent observations) but its
+// diff hunks are deletion-only (no postable new-side line to guess),
+// which is the resolver's genuinely-unanchorable case. The flagged
+// window itself is intact at HEAD and unchanged at base, so the gate
+// stamps it.
+test("a stamped finding the resolver folded renders once, unlabeled (BOOP-471)", async () => {
+  // Base: nine lines, the flagged defect at line 5. Head: the PR
+  // deleted lines 8-9 (the diff's deletion-only hunk); the flagged
+  // window (lines 3-7) is intact and unchanged → stamped.
+  const legacyBase = [
+    "const legacyOne = 1;",
+    "const legacyTwo = 2;",
+    "const legacyThree = 3;",
+    "const legacyFour = 4;",
+    "const legacyDefect = unreleased();",
+    "const legacySix = 6;",
+    "const legacySeven = 7;",
+    "const legacyEight = 8;",
+    "const legacyNine = 9;",
+  ].join("\n");
+  const legacyHead = [
+    "const legacyOne = 1;",
+    "const legacyTwo = 2;",
+    "const legacyThree = 3;",
+    "const legacyFour = 4;",
+    "const legacyDefect = unreleased();",
+    "const legacySix = 6;",
+    "const legacySeven = 7;",
+  ].join("\n");
+  const diff = [
+    "diff --git a/src/new.ts b/src/new.ts",
+    "--- a/src/new.ts",
+    "+++ b/src/new.ts",
+    "@@ -10,3 +10,4 @@",
+    " const a = 1;",
+    "+const inserted = true;",
+    " const b = 2;",
+    " const c = 3;",
+    "diff --git a/src/legacy.ts b/src/legacy.ts",
+    "--- a/src/legacy.ts",
+    "+++ b/src/legacy.ts",
+    "@@ -8,2 +8,0 @@",
+    "-const legacyEight = 8;",
+    "-const legacyNine = 9;",
+  ].join("\n");
+  const deps = recordingDeps({
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd === "git" && args.includes("--name-only")) {
+        return { stdout: "src/new.ts\nsrc/legacy.ts\n" };
+      }
+      if (cmd === "git" && args[0] === "diff") return { stdout: diff };
+      if (cmd === "git" && args[0] === "merge-base") {
+        return { stdout: "abcdef0123456789abcdef0123456789abcdef01\n" };
+      }
+      // The gate's base blob read: the legacy file's nine-line base
+      // (the head copy lost lines 8-9; the flagged window did not).
+      if (cmd === "git" && args[0] === "show") return { stdout: legacyBase };
+      return { stdout: "" };
+    },
+    fs: {
+      readFile: async (p: string) =>
+        p.endsWith("legacy.ts")
+          ? legacyHead
+          : "const a = 1;\nconst b = 2;\nconst c = 3;\n",
+    },
+  });
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => [
+      {
+        id: "B-1",
+        expert: "stub-expert",
+        severity: "blocking" as const,
+        title: "rename",
+        body: "The rename hides a mutation the caller cannot see.",
+        path: "src/new.ts",
+        line: 13,
+      },
+      {
+        id: "F-1",
+        expert: "stub-expert",
+        severity: "follow-up" as const,
+        title: "legacy defect",
+        body: "The legacy call site never releases the acquired resource.",
+        path: "src/legacy.ts",
+        line: 5,
+      },
+    ],
+    gather: (f: unknown[]) => f,
+    metaReview: async () => ({ reDispatch: [] }),
+    runNarrator: async () => ({
+      summary: [
+        "## TL;DR",
+        "A body long enough to clear the parser's two-hundred-byte shape check, " +
+          "with a heading and a findings table so the structure guard accepts it.",
+        "",
+        "## Findings",
+        "",
+        "| ID | Tier | File : Line | Summary |",
+        "|----|------|-------------|---------|",
+        "| B1 | 🔴 Blocking | `src/new.ts:13` | rename |",
+        "| F1 | 🟡 Follow-up | `src/legacy.ts:5` | legacy defect |",
+      ].join("\n"),
+      inlineComments: [
+        // The stamped finding's snippet matches nothing: the resolver
+        // folds it (the fold this test needs, produced upstream). B1's
+        // snippet anchors against the diff hunk.
+        {
+          path: "src/new.ts",
+          line: 13,
+          body: "rename this",
+          narratorId: "B1",
+          existingCode: "const c = 3;",
+        },
+        {
+          path: "src/legacy.ts",
+          line: 5,
+          body: "legacy defect",
+          narratorId: "F1",
+          existingCode: "const not_here = 0;",
+        },
+      ],
+      confidence: "high" as const,
+    }),
+  };
+  const octo = fakeOctokit();
+  const state: any = {
+    passed: [],
+    sub: {},
+    openrouterApiKey: "fake",
+    octokit: octo,
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, { ...fakeCtx }, deps, overrides as never, state);
+
+  // The gate stamped F-1 and the stamp survived the narrate path; the
+  // resolver folded F1's inline (the fold section carries it, the
+  // findings table lost the row, and the record names the fold).
+  const kept = state.findings as Array<{ id: string; preExisting?: boolean; preExistingReason?: string }>;
+  assert.equal(kept[1]?.id, "F-1");
+  assert.equal(kept[1]?.preExisting, true, "the gate's stamp must survive the narrate path");
+  assert.match(
+    (state.review as { summary: string }).summary,
+    /Findings without a resolved anchor/,
+  );
+  const record = (state.dedupeRecord as Array<{ id: string; method: string }>) ?? [];
+  assert.deepEqual(
+    record.filter((e) => e.method === "anchorless-fold").map((e) => e.id),
+    ["F-1"],
+    "the fold must be the resolver's, not a seeded record",
+  );
+
+  // The summary stage: the stamped finding is already rendered by the
+  // fold section, so the pre-existing section must not render.
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run({ ...fakeCtx }, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.ok(!body.includes("Pre-existing code"), body);
+  assert.match(body, /Findings without a resolved anchor/);
+  assert.match(body, /legacy defect/);
+  assert.equal(body.split("legacy defect").length - 1, 1, "single render");
 });

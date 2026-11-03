@@ -29,6 +29,8 @@ import {
   gatePreExistingFindings,
   hasPreExistingSection,
   isPreExistingInBase,
+  preExistingStampedIds,
+  stampedPreExistingFindings,
   PRE_EXISTING_HEADING,
   PREEXISTING_MIN_WINDOW_CHARS,
   PREEXISTING_WINDOW_RADIUS,
@@ -281,6 +283,23 @@ test("findings without a path and line, and verified non-issues, are not checked
   assert.equal(r.checked, 0);
   assert.equal(r.findings.length, 2);
   assert.equal(r.demoted.length, 0);
+});
+
+test("the stamped predicate is one definition for both post stages (BOOP-471)", () => {
+  // PR #835 review O1 + round 2: the summary stage's row surgery and
+  // the inlines stage's posted-set filter must not carry two spellings
+  // of "stamped". Both helpers derive from stampedPreExistingFindings
+  // (preexisting.ts), so the id-less case is decided in one place.
+  const stampedIded = finding({ id: "S-1", preExisting: true });
+  // A hypothetical future writer that stamps without an id: invisible
+  // to BOTH consumers — the finding keeps its table row and posts its
+  // inline — rather than rendering in the section while its inline
+  // posts (the two-stages-disagree drift the consolidation closes).
+  const stampedIdless = { ...finding({ id: "S-2" }), id: undefined };
+  const findings = [stampedIded, stampedIdless];
+  const ids = preExistingStampedIds(findings);
+  assert.deepEqual([...ids], ["S-1"]);
+  assert.deepEqual(stampedPreExistingFindings(findings).map((f) => f.id), ["S-1"]);
 });
 
 test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {

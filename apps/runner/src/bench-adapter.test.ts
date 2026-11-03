@@ -793,6 +793,16 @@ test("BOOP-471: a demoted pre-existing finding is labeled in the summary and sti
     env.BOOP_BENCH_KEY_PATH = join(dir, "key");
     const fsImpl = await import("node:fs/promises");
     const keyPath = await stageOpenRouterKey(env, fsImpl);
+    // PR #835 review round 2 (F1): the composition must observe WHICH
+    // inline comments post. The adapter's owned makeOctokit seam keeps
+    // the run on the no-op client (no caller override can give the bench
+    // run a live GitHub client), so the recording happens through the
+    // one seam the adapter does not own: deps.setOctokit reaches the
+    // handshake stage, which calls it with state.octokit in hand — the
+    // test mutates the no-op client's createReviewComment in place and
+    // records every post into this array. No bench-adapter change; the
+    // recording sink is test-only and posts nowhere.
+    const postedReviewComments: Array<{ path: string; line?: number }> = [];
 
     // The head-side checkout the gate's readHead reads through the
     // runner's file seam: src/extract.go is byte-identical to base
@@ -935,6 +945,20 @@ test("BOOP-471: a demoted pre-existing finding is labeled in the summary and sti
           confidence: "high",
         };
       },
+      // PR #835 review round 2 (F1): record the posts on the no-op
+      // client the adapter installs. state.octokit already holds the
+      // reference when the handshake calls setOctokit, so the in-place
+      // mutation is what the inlines stage later calls. setOctokit is
+      // not an owned seam; the owned-seams guard covers makeOctokit and
+      // cloneRepo only.
+      setOctokit: (octokit: { rest: { pulls: { createReviewComment: unknown } } }) => {
+        octokit.rest.pulls.createReviewComment = async (
+          args: { path: string; line?: number },
+        ) => {
+          postedReviewComments.push(args);
+          return { data: { id: postedReviewComments.length } };
+        };
+      },
       cleanupPriorReview: async () => ({ resolved: 0, minimized: 0, errors: 0 }),
     } as never;
 
@@ -992,15 +1016,24 @@ test("BOOP-471: a demoted pre-existing finding is labeled in the summary and sti
       file.findings.some((f) => f.file === "src/lock.ts" && f.start_line === 7),
     );
 
-    // (c) The posting half (PR #835 review F1): the demoted inline is
-    // not in the posted set — the postable list the inlines stage
-    // handed to postInlineComments carries only the kept finding's
-    // comment — while the review's own inlineComments list still holds
-    // both (the serializer's input, asserted above). The bench client
-    // is a no-op by contract, so the stage's recorded attempt count is
-    // the posted-set observable here; the recording-octokit check that
-    // pins WHICH path is withheld lives in the executor test
-    // (workflow-review-executor.test.ts, BOOP-471).
+    // (c) The posting half (PR #835 review F1 + round 2): the demoted
+    // inline is not in the POSTED set — the recorder shows exactly one
+    // review comment created, and it is the kept finding's, at its
+    // changed line — while the review's own inlineComments list still
+    // holds both (the serializer's input, asserted above). This is the
+    // coupled invariant: the summary's row-drop (b) and the inlines
+    // filter resolve through the same kept list, and the recorder pins
+    // that they agree — the demoted finding loses its row AND its
+    // comment, the kept one keeps both.
+    assert.deepEqual(
+      postedReviewComments.map((p) => p.path),
+      ["src/lock.ts"],
+      "the demoted finding's inline must not post; the kept finding's does, at its changed line",
+    );
+    assert.deepEqual(
+      postedReviewComments.map((p) => p.line),
+      [7],
+    );
     assert.equal(state.review?.inlineComments?.length, 2, "the review keeps both comments");
     assert.equal(
       state.inlinePostCounts?.attempted,
