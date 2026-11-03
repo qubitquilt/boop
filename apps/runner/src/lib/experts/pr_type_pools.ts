@@ -29,8 +29,13 @@ export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
   // A non-functional restructuring: responsibilities, size and
   // branching, and how the next reader experiences the code.
   "refactor": ["mixed-responsibilities", "complexity-hotspots", "naming-clarity"],
-  // Prose changes: light passes only.
-  "docs": ["naming-clarity", "clarity-patterns", "magic-values"],
+  // Prose changes: docs-vs-code accuracy first, then the light passes.
+  // A pool holds exactly three entries — the pickExperts cap — and
+  // classify.test.ts's pool-integrity test asserts the length, so
+  // adding doc-accuracy drops clarity-patterns: it stays in the
+  // catalog and reachable through other pools/complexity dispatch;
+  // only the docs-type default pool changed.
+  "docs": ["doc-accuracy", "naming-clarity", "magic-values"],
   // Tests-only: are the assertions real, are the gaps
   // categorised, do skips hide unverified paths.
   "test-only": ["assertion-intent", "test-gap-taxonomy", "conditional-test-absence"],

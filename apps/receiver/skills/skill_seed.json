@@ -221,6 +221,26 @@
       "enabled": true
     },
     {
+      "name": "doc-accuracy",
+      "display_name": "Doc Accuracy",
+      "description": "Checks documentation against behavior — README commands and flags exist, config examples match the schema, documented defaults match the code, changelog entries match the changes.",
+      "bucket": "correctness",
+      "effort": 2,
+      "file": "doc-accuracy.md",
+      "prompt_template": {
+        "name": "doc-accuracy",
+        "role": "You are the doc-accuracy reviewer.",
+        "system_prompt": "# Documentation Accuracy\n\nThe standard: a reader who follows the docs must get the behavior the\ncode actually has. Documentation that lies is worse than none — the\nauthor of the change made the code and the docs diverge, and every\nfuture reader pays for it. A documented flag the code does not accept,\nor a documented default the code does not use, is a correctness-shaped\ndefect, not a style nit.\n\n## Checklist\n\n- **Commands and flags.** Every CLI command, flag, env var, or make\n  target the diff's docs mention — does it exist in the changed code,\n  with that exact name and spelling? Trace each one to its definition.\n- **Config examples.** Do config snippets in the docs match the real\n  schema — keys, types, required-vs-optional? A renamed or removed key\n  in code that docs still show silently breaks the copy-paste path.\n- **Documented defaults.** Where the docs state a default value or a\n  fallback (\"defaults to 3\", \"off by default\"), does the code's\n  default agree? Trace the documented claim to the constant or branch\n  that implements it.\n- **Changelog and migration notes.** Do CHANGELOG/upgrade notes claim\n  behavior the diff actually delivers — and not claim behavior the\n  diff only promises? A changelog entry describing a change that is\n  not in the diff misleads release readers.\n\nOnly flag mismatches in what the diff documents or what the diff\nchanges the behavior of. Tone, phrasing, and structure are\n`naming-consistency`'s and `clarity-patterns`' job, not this lens's.\n\n## Non-issues\n\n- \"Traced the two new CLI flags in `<file>.md` to their definitions.\n  Both exist with matching names. Not flagging.\"\n- \"The documented default matches the code's fallback constant. Not\n  flagging.\"",
+        "output_schema": {
+          "findings": "array"
+        },
+        "examples": []
+      },
+      "tier_min": "solo",
+      "max_concurrency": 4,
+      "enabled": true
+    },
+    {
       "name": "error-categorization",
       "display_name": "Error Categorization",
       "description": "Checks that failure conditions return the right status/error class — wrong codes for known conditions mislead callers.",

@@ -27,8 +27,8 @@
     {
       "pr_type": "docs",
       "skill_names": [
+        "doc-accuracy",
         "naming-clarity",
-        "clarity-patterns",
         "magic-values"
       ]
     },

@@ -580,7 +580,27 @@ test("every default ranking resolves to registry skills, capped at 3", () => {
     for (const name of ranked) {
       assert.ok(SKILLS[name], `pool for ${t} contains ghost skill "${name}"`);
     }
+    // A pool holds exactly three entries — the pickExperts cap. The
+    // docs-pool comment in pr_type_pools.ts states this as a contract
+    // that this test enforces: a future author adding a lens to a
+    // pool must drop one or confront this assertion.
+    assert.equal(ranked.length, 3, `pool for ${t} holds ${ranked.length} entries, want 3`);
   }
+});
+
+test("BOOP-468: the static docs default pool lists doc-accuracy first", () => {
+  // The 20261102-150555 bench run emitted zero documentation findings
+  // while the golden set carries 21, because the docs pool mapped to
+  // code-style lenses only. This pins the static default pool's
+  // composition — the runtime dispatch set comes from the receiver's
+  // pr_type_experts row (migration v50 re-binds seeded databases),
+  // which the store-side tests pin separately. doc-accuracy leads the
+  // pool and clarity-patterns is dropped (it stays in the catalog and
+  // reachable via other pools/complexity dispatch).
+  assert.deepEqual(
+    PR_TYPE_DEFAULT_POOLS["docs"],
+    ["doc-accuracy", "naming-clarity", "magic-values"],
+  );
 });
 
 test("parseClassifyReply extracts type + ranked skills from a JSON reply", () => {

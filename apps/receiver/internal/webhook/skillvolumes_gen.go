@@ -23,6 +23,7 @@ var boopReviewSkillItems = []corev1.KeyToPath{
 		{Key: "skill-boop-review-coupled-invariants", Path: "skills/boop/review/coupled-invariants.md"},
 		{Key: "skill-boop-review-cross-module-coupling", Path: "skills/boop/review/cross-module-coupling.md"},
 		{Key: "skill-boop-review-dependency-testability", Path: "skills/boop/review/dependency-testability.md"},
+		{Key: "skill-boop-review-doc-accuracy", Path: "skills/boop/review/doc-accuracy.md"},
 		{Key: "skill-boop-review-error-categorization", Path: "skills/boop/review/error-categorization.md"},
 		{Key: "skill-boop-review-error-info-hygiene", Path: "skills/boop/review/error-info-hygiene.md"},
 		{Key: "skill-boop-review-factory-closure-capture", Path: "skills/boop/review/factory-closure-capture.md"},

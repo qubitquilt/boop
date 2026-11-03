@@ -51,10 +51,28 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
     assert.equal(r?.temperature, null);
     assert.equal(r?.temperatureSource, "default");
   }
-  // All six registry experts listed.
+  // The preflight expert pool is pinned by name, not by count: the
+  // pin fails on a dropped lens, an added lens, and a swapped lens
+  // (same count, different names). The name list is read from a
+  // hand-maintained fixture shared with the receiver's tenant-API
+  // catalog test — one edit point per catalog change, not two
+  // hand-copied lists. The fixture is the pin, not a mirror of the
+  // generator's output: a lens dropped or swapped in the catalog
+  // fails here even when the count is unchanged. (The generator's
+  // own drift suite, apps/runner/scripts/gen-skill-index.test.ts,
+  // byte-checks the generated index against the .md sources; this
+  // pin is the preflight side of that same contract.)
   const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
-  assert.equal(expertSites.length, 28); // one row per skill in the registry
-  assert.ok(expertSites.includes("expert:silent-fallbacks"));
+  const pinUrl = new URL(
+    "../../k8s/base/runner-config/skills/boop/review/_catalog-pin.json",
+    import.meta.url,
+  );
+  const pin = JSON.parse(await fs.readFile(pinUrl, "utf8")) as {
+    purpose: string;
+    skills: string[];
+  };
+  const wantExperts = pin.skills.map((n) => `expert:${n}`).sort();
+  assert.deepEqual([...expertSites].sort(), wantExperts);
   await fs.rm(configSrc, { recursive: true, force: true });
 });
 

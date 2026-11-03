@@ -75,6 +75,7 @@ configMapGenerator:
       - skill-boop-review-coupled-invariants=runner-config/skills/boop/review/coupled-invariants.md
       - skill-boop-review-cross-module-coupling=runner-config/skills/boop/review/cross-module-coupling.md
       - skill-boop-review-dependency-testability=runner-config/skills/boop/review/dependency-testability.md
+      - skill-boop-review-doc-accuracy=runner-config/skills/boop/review/doc-accuracy.md
       - skill-boop-review-error-categorization=runner-config/skills/boop/review/error-categorization.md
       - skill-boop-review-error-info-hygiene=runner-config/skills/boop/review/error-info-hygiene.md
       - skill-boop-review-factory-closure-capture=runner-config/skills/boop/review/factory-closure-capture.md

@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -317,6 +318,35 @@ func TestTenantRunDetail_TelemetryStoreFailure(t *testing.T) {
 	_ = sessions
 }
 
+// readCatalogPin reads the shared, hand-maintained fixture that pins
+// the review catalog's member names. Both this test and the runner's
+// preflight test (apps/runner/scripts/status.test.ts) read the same
+// file, so a catalog change edits one place — not two hand-copied
+// lists. The file's own "purpose" field documents who reads it and
+// that it is not generator output.
+//
+// The path is relative to the package directory, which is the working
+// directory `go test` guarantees for tests in this package.
+func readCatalogPin(t *testing.T) []string {
+	t.Helper()
+	const pinPath = "../../../k8s/base/runner-config/skills/boop/review/_catalog-pin.json"
+	data, err := os.ReadFile(pinPath)
+	if err != nil {
+		t.Fatalf("read catalog pin %s: %v", pinPath, err)
+	}
+	var pin struct {
+		Purpose string   `json:"purpose"`
+		Skills  []string `json:"skills"`
+	}
+	if err := json.Unmarshal(data, &pin); err != nil {
+		t.Fatalf("parse catalog pin %s: %v", pinPath, err)
+	}
+	if len(pin.Skills) == 0 {
+		t.Fatalf("catalog pin %s holds no skills", pinPath)
+	}
+	return pin.Skills
+}
+
 // TestTenantSkillsCatalog is BOOP-39 D4: the catalog the
 // runner mounts is what the API returns.
 func TestTenantSkillsCatalog(t *testing.T) {
@@ -331,8 +361,20 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(got.Skills) != 28 {
-		t.Errorf("skills = %d, want 28", len(got.Skills))
+	// The tenant-facing catalog is pinned by name, not by count: the
+	// pin fails on a dropped lens, an added lens, and a swapped lens
+	// (same count, different names). The name list is read from a
+	// hand-maintained fixture shared with the runner's preflight test
+	// — one edit point per catalog change, not two hand-copied lists.
+	// The fixture is the pin, not a mirror of the generator's output:
+	// a lens dropped or swapped in the catalog fails here even when
+	// the count is unchanged. (The generator's own drift suite,
+	// apps/runner/scripts/gen-skill-index.test.ts, byte-checks
+	// skillvolumes_gen.go against the .md sources; this pin is the
+	// tenant-API side of that same contract.)
+	wantSkills := make(map[string]bool)
+	for _, id := range readCatalogPin(t) {
+		wantSkills[id] = true
 	}
 	ids := map[string]bool{}
 	for _, s := range got.Skills {
@@ -341,9 +383,14 @@ func TestTenantSkillsCatalog(t *testing.T) {
 			t.Errorf("skill %q has an empty title", s.ID)
 		}
 	}
-	for _, want := range []string{"silent-fallbacks", "unhandled-failures", "scenario-walk"} {
-		if !ids[want] {
-			t.Errorf("skill %q missing from catalog", want)
+	for id := range wantSkills {
+		if !ids[id] {
+			t.Errorf("skill %q missing from catalog", id)
+		}
+	}
+	for id := range ids {
+		if !wantSkills[id] {
+			t.Errorf("unexpected skill %q in catalog", id)
 		}
 	}
 	if ids["contract"] {
@@ -846,7 +893,6 @@ func assertEnvValue(t *testing.T, env []corev1.EnvVar, name, want string) {
 	t.Errorf("%s missing from the Job env", name)
 }
 
-
 // The member-facing run carries the run's stages, and it carries the
 // fields the console draws — not the store's row. The persistence
 // `meta` blob does not belong on the less-trusted surface, and a
@@ -893,7 +939,6 @@ func TestTenantRunDetail_StagesAreProjected(t *testing.T) {
 		t.Errorf("the response carries the store's meta blob: %s", body)
 	}
 }
-
 
 // A stage with no scope has no scope key: the member-facing shape
 // omits it rather than sending an empty string, and a consumer that

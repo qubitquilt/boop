@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 50
+const currentSchemaVersion = 51
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1168,6 +1168,19 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 50: %w", err)
 		}
 		v = 50
+	}
+	// BOOP-468: the docs pool now leads with the doc-accuracy lens.
+	// The seed is insert-only (`ON CONFLICT (pr_type) DO NOTHING`), so a
+	// database seeded before the lens landed keeps the pre-fix pool and
+	// docs PRs stay on the code-style fallback — the exact symptom the
+	// bench run surfaced. This migration rewrites that one row only
+	// while it still byte-matches the old seed, so a pool an operator
+	// PATCHed by hand is left alone.
+	if v < 51 {
+		if err := applyBlock(ctx, db, 51, "migrateV51", migrateV51); err != nil {
+			return fmt.Errorf("migration 51: %w", err)
+		}
+		v = 51
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3164,5 +3177,44 @@ func migrateV50(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v50")
 	m.addColumn("tenant_repos", "provisioning_since", "TIMESTAMPTZ")
 	m.exec(`UPDATE tenant_repos SET provisioning_since = now() WHERE onboarding_state = 'provisioning' AND provisioning_since IS NULL`)
+	return m.migrationError()
+}
+
+// docsPoolOldSeedV51 is the pool the `docs` row holds on any database
+// seeded before BOOP-468 landed. The guard in migrateV51 rewrites the
+// row only while it still holds this exact value, so a pool an operator
+// PATCHed by hand keeps its edit (SeedPRTypeExperts' deliberate
+// no-clobber guarantee, pinned by the store test).
+const docsPoolOldSeedV51 = `["naming-clarity","clarity-patterns","magic-values"]`
+
+// docsPoolNewSeedV51 is the docs pool after BOOP-468: doc-accuracy leads
+// it, clarity-patterns drops out of the docs-type default (it stays in
+// the catalog and reachable via other pools/complexity dispatch).
+const docsPoolNewSeedV51 = `["doc-accuracy","naming-clarity","magic-values"]`
+
+// migrateV51 (BOOP-468) re-binds the seeded `docs` PR-type pool to the
+// doc-accuracy lens on databases that predate the lens.
+//
+// The runtime source of truth for docs dispatch is the table row:
+// PRTypeExpertsJSON threads it to the Job as
+// BOOP_PR_TYPE_EXPERTS_JSON, and the runner prefers it over the static
+// map. Because SeedPRTypeExperts re-seeds with `ON CONFLICT (pr_type) DO
+// NOTHING`, a row seeded before this PR is never refreshed — it keeps
+// ["naming-clarity","clarity-patterns","magic-values"], and docs PRs on
+// the classifier-fallback path keep dispatching code-style lenses. That
+// is the BOOP-468 symptom surviving in production while the catalog
+// tests read green.
+//
+// The UPDATE is scoped to the exact old seed, so a row an operator edited
+// no longer matches and is left alone; a re-run finds no match at all.
+func migrateV51(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v51")
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE pr_type_experts
+		SET skill_names = $2::jsonb, updated_at = now()
+		WHERE pr_type = 'docs' AND skill_names = $1::jsonb
+	`, docsPoolOldSeedV51, docsPoolNewSeedV51); err != nil {
+		return fmt.Errorf("migration v51: re-bind the docs pool: %w", err)
+	}
 	return m.migrationError()
 }
