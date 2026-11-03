@@ -178,6 +178,25 @@ boop runs get boop-acme-boop-42-a1b2c3d
 boop runs get boop-acme-boop-42-a1b2c3d --json
 ```
 
+### `boop runs prompt <run-id>`
+
+One review's findings rendered as the instructional prompt a
+coding agent works from
+(`GET /api/tenants/<id>/runs/<runID>/fix-prompt`, BOOP-481).
+The default filter is `actionable`: the findings that survived
+the kill filter and the validator, whether or not they were
+posted inline. The default mode prints the prompt text and
+nothing else, so an agent pipes or captures it; `--json` prints
+the full response envelope (findings, coverage counts, filter
+echo):
+
+```sh
+boop runs prompt boop-acme-boop-42-a1b2c3d > fix-prompt.md
+boop runs prompt boop-acme-boop-42-a1b2c3d --include all      # rejected rows ride along, labeled
+boop runs prompt boop-acme-boop-42-a1b2c3d --include posted   # only what was posted to GitHub
+boop runs prompt boop-acme-boop-42-a1b2c3d --json | jq .counts
+```
+
 ### `boop prs list`
 
 The active tenant's tracked PRs:
@@ -197,6 +216,22 @@ head SHA with 409. The response carries the new run id:
 boop prs review qubitquilt/boop#191
 # run accepted: boop-acme-boop-191-beef123
 # follow up with: boop runs get boop-acme-boop-191-beef123
+```
+
+### `boop prs prompt <owner>/<repo>#<number>`
+
+The PR's findings across every review rendered as the agent
+fix-prompt (`GET /api/tenants/<id>/prs/<owner>/<repo>/<number>/fix-prompt`,
+BOOP-481). Reads `pr_findings`, so the rows carry the verbatim
+code snippet (BOOP-301) and their lifecycle state. Default
+filter is `state=open` with every severity; text-only stdout
+like `runs prompt`:
+
+```sh
+boop prs prompt qubitquilt/boop#191 > fix-prompt.md
+boop prs prompt qubitquilt/boop#191 --state all
+boop prs prompt qubitquilt/boop#191 --severity blocking,follow-up
+boop prs prompt qubitquilt/boop#191 --json | jq '.findings[].fingerprint'
 ```
 
 ### `boop feedback post <run-id>`
@@ -295,6 +330,11 @@ Session requests replay once after a successful refresh on a 401. Retry attempts
 
 - `boop runs list --json | jq -r '.runs[] | select(.status=="failed") | .id'`
   -> feed into `boop runs get`.
+- Start a remediation task with `boop prs prompt <owner>/<repo>#<number>`
+  or `boop runs prompt <run-id>` (BOOP-481): the prompt names every
+  finding with severity and path:line, and asks for a final report
+  keyed by finding id. On a run, the pk printed beside each finding is
+  the value `boop feedback post --finding` takes, so results map back.
 - Set `BOOP_API_URL` per invocation for agents; the session
   file path follows `BOOP_SESSION_FILE`.
 - `--json` errors are structured: parse `{"error":{"status":N,"body":"..."}}`.

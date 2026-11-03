@@ -14,6 +14,7 @@
 //	boop runs list [flags]             list runs (filterable)
 //	boop runs get <run-id>             show a single run + telemetry
 //	boop runs rerun <run-id> --reason  re-run a terminal run
+//	boop runs prompt <run-id>          a review's findings as an agent fix-prompt (BOOP-481)
 //	boop stats [flags]                 dashboard aggregations
 //	boop config show                   show resolved config
 //	boop config path                   show the config file path
@@ -273,7 +274,7 @@ func (c *cli) cmdInstallations(ctx context.Context, args []string) error {
 
 func (c *cli) cmdRuns(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errUsage("boop runs: expected `list`, `get`, or `rerun` (see `boop runs --help`)")
+		return errUsage("boop runs: expected `list`, `get`, `rerun`, or `prompt` (see `boop runs --help`)")
 	}
 	switch args[0] {
 	case "list":
@@ -282,11 +283,13 @@ func (c *cli) cmdRuns(ctx context.Context, args []string) error {
 		return c.cmdRunsGet(ctx, args[1:])
 	case "rerun":
 		return c.cmdRunsRerun(ctx, args[1:])
+	case "prompt":
+		return c.cmdRunsPrompt(ctx, args[1:])
 	case "-h", "--help", "help":
 		printRunsUsage(c.stdout)
 		return nil
 	default:
-		return errUsage(fmt.Sprintf("boop runs: unknown subcommand %q (expected list, get, rerun)", args[0]))
+		return errUsage(fmt.Sprintf("boop runs: unknown subcommand %q (expected list, get, rerun, prompt)", args[0]))
 	}
 }
 
@@ -412,6 +415,74 @@ func (c *cli) cmdRunsGet(ctx context.Context, args []string) error {
 		return err
 	}
 	return render.Render(c.stdout, resp, c.asJSON)
+}
+
+// splitPositional lifts an optional leading positional argument out
+// of a subcommand's args. flag.Parse stops at the first non-flag
+// argument, so `cmd <arg> --flag v` would leave the flag unparsed and
+// `cmd --flag v <arg>` would leave the positional buried; lifting the
+// leading positional out first lets both orders parse the same way —
+// the audience here is agents, which type flags in either order.
+func splitPositional(args []string) (head, rest []string) {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[:1], args[1:]
+	}
+	return nil, args
+}
+
+// cmdRunsPrompt fetches the run-scope agent fix prompt
+// (GET /api/tenants/<id>/runs/<runID>/fix-prompt, BOOP-481) and
+// writes the prompt text — and nothing else — to stdout, so an agent
+// can pipe or capture it. --json prints the full response envelope
+// (findings, counts, filter echo) instead.
+func (c *cli) cmdRunsPrompt(ctx context.Context, args []string) error {
+	head, rest := splitPositional(args)
+	fs := flag.NewFlagSet("runs prompt", flag.ContinueOnError)
+	// Errors land in a discard; errUsage prints our usage instead.
+	fs.SetOutput(io.Discard)
+	var include string
+	fs.StringVar(&include, "include", "", "actionable|posted|all (default actionable)")
+	if err := fs.Parse(rest); err != nil {
+		return errUsage("boop runs prompt: " + err.Error())
+	}
+	positionals := append(append([]string{}, head...), fs.Args()...)
+	if len(positionals) != 1 {
+		return errUsage("boop runs prompt: expected exactly one <run-id> argument")
+	}
+	runID := positionals[0]
+	switch include {
+	case "", "actionable", "posted", "all":
+	default:
+		return errUsage("boop runs prompt: --include must be one of: actionable, posted, all")
+	}
+
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	tenant, err := sc.activeTenant()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	resp, err := cli.GetTenantRunFixPrompt(ctx, tenant, runID, include)
+	if err != nil {
+		if apiErr, ok := err.(*client.ErrAPI); ok && apiErr.StatusCode == 404 && !c.asJSON {
+			return fmt.Errorf("boop: run %q not found on tenant %q (check the id; runs are GC'd after retention)", runID, tenant)
+		}
+		return err
+	}
+	if c.asJSON {
+		return render.Render(c.stdout, resp, true)
+	}
+	// Prompt text only: the agent pipes or captures stdout.
+	_, err = fmt.Fprint(c.stdout, resp.Prompt)
+	return err
 }
 
 func (c *cli) cmdRunsRerun(ctx context.Context, args []string) error {
@@ -740,6 +811,7 @@ Usage:
   boop runs list [flags]
   boop runs get <run-id>
   boop runs rerun <run-id> --reason <text> [--yes]
+  boop runs prompt <run-id> [--include actionable|posted|all]
 
 Flags for "runs list" (tenant-scoped; requires a session — see "boop auth login"):
   --owner       Filter by owner (exact match)
@@ -755,6 +827,13 @@ Flags for "runs list" (tenant-scoped; requires a session — see "boop auth logi
 Flags for "runs rerun":
   --reason   Required. Why you're re-running (audit log).
   --yes      Skip the preview and confirm directly.
+
+"runs prompt" (BOOP-481): one review's findings rendered as the
+instructional prompt a coding agent works from. Default prints the
+prompt text only (pipe or capture it); --json prints the full
+response envelope (findings, counts, filter echo). Default filter
+is actionable: the findings that survived the kill filter and the
+validator, posted or not.
 `)
 }
 

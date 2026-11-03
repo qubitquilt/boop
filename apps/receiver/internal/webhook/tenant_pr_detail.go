@@ -12,9 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	openapi "github.com/michaelruelas/boop-receiver/internal/api"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -282,4 +285,259 @@ func rfc3339OrNull(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// --- the PR-scope fix prompt (BOOP-481) ---
+
+// fixPromptSeverityLadder is the canonical severity order the
+// prompt orders by and the severity filter validates against —
+// the runner's SEVERITY_ORDER (apps/runner/src/types.ts), spelled
+// once here.
+var fixPromptSeverityLadder = []string{"blocking", "follow-up", "optional", "info"}
+
+// validFixPromptState is the PR-scope state whitelist. Empty means
+// the default (open); anything not listed is a 400 naming the field.
+func validFixPromptState(s string) bool {
+	switch s {
+	case "", "open", "resolved", "not-verifiable", "all":
+		return true
+	}
+	return false
+}
+
+// parseFixPromptSeverities parses the comma-separated severity
+// filter. Empty means every severity; each named element must be on
+// the canonical ladder or the parse fails naming the offender (the
+// BOOP-76 400 shape's message half). The echo comes back in
+// canonical order regardless of how the caller spelled it, so the
+// same filter always echoes the same way.
+func parseFixPromptSeverities(raw string) ([]string, error) {
+	if raw == "" {
+		return slices.Clone(fixPromptSeverityLadder), nil
+	}
+	wanted := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		sev := strings.TrimSpace(part)
+		if !slices.Contains(fixPromptSeverityLadder, sev) {
+			return nil, fmt.Errorf("unknown severity %q (must be a comma-separated subset of: %s)",
+				sev, strings.Join(fixPromptSeverityLadder, ", "))
+		}
+		wanted[sev] = true
+	}
+	kept := make([]string, 0, len(wanted))
+	for _, sev := range fixPromptSeverityLadder {
+		if wanted[sev] {
+			kept = append(kept, sev)
+		}
+	}
+	return kept, nil
+}
+
+// TenantPRFixPrompt serves GET
+// /api/tenants/{id}/prs/{owner}/{repo}/{number}/fix-prompt
+// (BOOP-481). RBAC: tenant member — the same gate as the PRs
+// feed and the detail view above; a PR belonging to another
+// tenant is simply unknown (404, the cross-tenant shape the
+// detail endpoint's GetPR key gives).
+//
+// The rows come from pr_findings across every review of the PR
+// (BOOP-120/301 — the rows carry the verbatim snippet). The state
+// filter is the pr_findings lifecycle; the severity filter is the
+// canonical ladder subset. Both apply here rather than in the
+// store, so the coverage counts answer over the full fetched set
+// and one read serves any filter combination. The read caps at the
+// 200 newest-seen rows, the same ceiling the detail view's
+// findings array has — a PR-scoped list is small by construction.
+//
+// Like the run-scope handler, the pr_summaries read is part of the
+// answer: an unexpected failure there is a store failure and 500s;
+// a missing row (no run has summarized this PR yet) renders the
+// prompt without the summary block.
+func (h *Handler) TenantPRFixPrompt(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	owner := r.PathValue("owner")
+	repo := r.PathValue("repo")
+	numberStr := r.PathValue("number")
+	if tenantID == "" || owner == "" || repo == "" || numberStr == "" {
+		http.Error(w, "missing path params", http.StatusBadRequest)
+		return
+	}
+	number, err := strconv.Atoi(numberStr)
+	if err != nil || number <= 0 {
+		http.Error(w, "invalid PR number", http.StatusBadRequest)
+		return
+	}
+	state := r.URL.Query().Get("state")
+	if !validFixPromptState(state) {
+		writeListParamError(w, "state", "must be one of: open, resolved, not-verifiable, all")
+		return
+	}
+	if state == "" {
+		state = "open"
+	}
+	severities, err := parseFixPromptSeverities(r.URL.Query().Get("severity"))
+	if err != nil {
+		writeListParamError(w, "severity", err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+
+	// The cached row is the answer's backbone; a cross-tenant
+	// probe lands here as unknown (the key includes the path
+	// tenant) and 404s before any read is spent.
+	cached, err := h.store.GetPR(ctx, tenantID, owner, repo, number)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownPR) {
+			http.Error(w, "unknown pr", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant pr fix prompt", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	rows, err := h.store.ListPRFindings(ctx, tenantID, owner, repo, number, "", 200)
+	if err != nil {
+		h.logger.Warn("tenant pr fix prompt findings", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+
+	kept := make([]FixPromptFinding, 0, len(rows))
+	for _, f := range rows {
+		if state != "all" && string(f.State) != state {
+			continue
+		}
+		if !slices.Contains(severities, f.Severity) {
+			continue
+		}
+		kept = append(kept, fixPromptFindingFromPR(f))
+	}
+	counts := FixPromptCounts{
+		Total:    len(rows),
+		Included: len(kept),
+		Excluded: len(rows) - len(kept),
+	}
+
+	var summary *FixPromptSummary
+	su, err := h.store.LatestPRSummary(ctx, tenantID, owner, repo, number)
+	switch {
+	case err == nil:
+		summary = &FixPromptSummary{
+			RunID:     su.RunID,
+			Verdict:   su.Verdict,
+			Narrative: su.Narrative,
+			CreatedAt: su.CreatedAt,
+		}
+	case errors.Is(err, store.ErrUnknownPRSummary):
+		// No run has summarized this PR yet — the prompt renders
+		// without it.
+	default:
+		h.logger.Warn("tenant pr fix prompt summary", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+
+	now := time.Now().UTC()
+	prompt, ordered := renderFixPrompt(FixPromptHeader{
+		Scope:       FixPromptScopePR,
+		Owner:       owner,
+		Repo:        repo,
+		PRNumber:    number,
+		HeadSHA:     cached.HeadSHA,
+		State:       state,
+		Severities:  severities,
+		Counts:      counts,
+		GeneratedAt: now,
+	}, summary, kept)
+
+	out := make([]openapi.TenantPRFixPromptFinding, 0, len(ordered))
+	for _, f := range ordered {
+		row := openapi.TenantPRFixPromptFinding{
+			Fingerprint: f.Fingerprint,
+			Lens:        f.Lens,
+			Severity:    f.Severity,
+			Path:        f.Path,
+			Line:        f.Line,
+			Headline:    f.Headline,
+			Rationale:   f.Rationale,
+			State:       openapi.TenantPRFixPromptFindingState(f.State),
+		}
+		if f.Snippet != "" {
+			snippet := f.Snippet
+			row.Snippet = &snippet
+		}
+		if f.FindingKey != "" {
+			key := f.FindingKey
+			row.FindingKey = &key
+		}
+		if f.LastSeenRunID != "" {
+			runID := f.LastSeenRunID
+			row.LastSeenRunId = &runID
+		}
+		if seen := rfc3339OrNull(f.LastSeenAt); seen != "" {
+			row.LastSeenAt = &seen
+		}
+		out = append(out, row)
+	}
+	resp := openapi.TenantPRFixPromptResponse{
+		Owner:       owner,
+		Repo:        repo,
+		PrNumber:    number,
+		State:       openapi.TenantPRFixPromptResponseState(state),
+		Severity:    severityEcho(severities),
+		Summary:     fixPromptSummaryOut(summary),
+		Findings:    out,
+		Counts:      openapi.FixPromptCounts{Total: counts.Total, Included: counts.Included, Excluded: counts.Excluded},
+		Prompt:      prompt,
+		GeneratedAt: now,
+	}
+	if cached.HeadSHA != "" {
+		sha := cached.HeadSHA
+		resp.HeadSha = &sha
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// fixPromptFindingFromPR projects one pr_findings row into the
+// renderer's scope-neutral shape. The row's empty-string path and
+// zero line mean "not anchored" — they wrap into nils so the echo
+// keeps absent distinct from zero (the detail table's convention).
+func fixPromptFindingFromPR(f store.PRFinding) FixPromptFinding {
+	out := FixPromptFinding{
+		Fingerprint:   f.Fingerprint,
+		FindingKey:    f.FindingKey,
+		Lens:          f.Lens,
+		Severity:      f.Severity,
+		Headline:      f.Headline,
+		Rationale:     f.Rationale,
+		Snippet:       f.Snippet,
+		State:         string(f.State),
+		LastSeenRunID: f.LastSeenRunID,
+		LastSeenAt:    f.LastSeenAt,
+	}
+	if f.Path != "" {
+		path := f.Path
+		out.Path = &path
+	}
+	if f.Line != 0 {
+		line := int(f.Line)
+		out.Line = &line
+	}
+	return out
+}
+
+// severityEcho builds the response's severity array: the applied
+// filter, in canonical order, as the generated enum values.
+func severityEcho(severities []string) []openapi.TenantPRFixPromptResponseSeverity {
+	out := make([]openapi.TenantPRFixPromptResponseSeverity, 0, len(severities))
+	for _, s := range severities {
+		out = append(out, openapi.TenantPRFixPromptResponseSeverity(s))
+	}
+	return out
 }

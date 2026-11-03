@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/michaelruelas/boop-cli/internal/api"
 	"github.com/michaelruelas/boop-cli/internal/client"
@@ -21,18 +22,20 @@ import (
 
 func (c *cli) cmdPRs(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errUsage("boop prs: expected `list` or `review` (see --help)")
+		return errUsage("boop prs: expected `list`, `review`, or `prompt` (see --help)")
 	}
 	switch args[0] {
 	case "list":
 		return c.cmdPRsList(ctx, args[1:])
 	case "review":
 		return c.cmdPRsReview(ctx, args[1:])
+	case "prompt":
+		return c.cmdPRsPrompt(ctx, args[1:])
 	case "-h", "--help", "help":
 		printPRsUsage(c.stdout)
 		return nil
 	default:
-		return errUsage(fmt.Sprintf("boop prs: unknown subcommand %q (expected list, review)", args[0]))
+		return errUsage(fmt.Sprintf("boop prs: unknown subcommand %q (expected list, review, prompt)", args[0]))
 	}
 }
 
@@ -119,6 +122,73 @@ func (c *cli) cmdPRsReview(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.stdout, "run accepted: %s (status %s)\n", orNone3(deref(resp.RunId)), orNone3(deref(resp.Status)))
 	fmt.Fprintf(c.stdout, "follow up with: boop runs get %s\n", orNone3(deref(resp.RunId)))
 	return nil
+}
+
+// cmdPRsPrompt fetches the PR-scope agent fix prompt
+// (GET /api/tenants/<id>/prs/<owner>/<repo>/<number>/fix-prompt,
+// BOOP-481) and writes the prompt text — and nothing else — to
+// stdout, so an agent can pipe or capture it. --json prints the full
+// response envelope instead.
+func (c *cli) cmdPRsPrompt(ctx context.Context, args []string) error {
+	head, rest := splitPositional(args)
+	fs := flag.NewFlagSet("prs prompt", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var state, severity string
+	fs.StringVar(&state, "state", "", "open|resolved|not-verifiable|all (default open)")
+	fs.StringVar(&severity, "severity", "", "comma-separated subset of blocking,follow-up,optional,info (default all)")
+	if err := fs.Parse(rest); err != nil {
+		return errUsage("boop prs prompt: " + err.Error())
+	}
+	positionals := append(append([]string{}, head...), fs.Args()...)
+	if len(positionals) != 1 {
+		return errUsage(`boop prs prompt: expected <owner>/<repo>#<number> (e.g. qubitquilt/boop#191)`)
+	}
+	owner, repo, number, err := parsePRRef(positionals[0])
+	if err != nil {
+		return errUsage("boop prs prompt: " + err.Error())
+	}
+	switch state {
+	case "", "open", "resolved", "not-verifiable", "all":
+	default:
+		return errUsage("boop prs prompt: --state must be one of: open, resolved, not-verifiable, all")
+	}
+	if severity != "" {
+		for _, part := range strings.Split(severity, ",") {
+			switch strings.TrimSpace(part) {
+			case "blocking", "follow-up", "optional", "info":
+			default:
+				return errUsage(fmt.Sprintf("boop prs prompt: --severity: unknown severity %q (must be a comma-separated subset of: blocking, follow-up, optional, info)", part))
+			}
+		}
+	}
+
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	tenant, err := sc.activeTenant()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	resp, err := cli.GetTenantPRFixPrompt(ctx, tenant, owner, repo, number, state, severity)
+	if err != nil {
+		if apiErr, ok := err.(*client.ErrAPI); ok && apiErr.StatusCode == 404 && !c.asJSON {
+			return fmt.Errorf("boop: PR %s not found on tenant %q (the PR must have been reviewed at least once)", positionals[0], tenant)
+		}
+		return err
+	}
+	if c.asJSON {
+		return render.Render(c.stdout, resp, true)
+	}
+	// Prompt text only: the agent pipes or captures stdout.
+	_, err = fmt.Fprint(c.stdout, resp.Prompt)
+	return err
 }
 
 // parsePRRef splits `owner/repo#123` into its three parts.
@@ -262,14 +332,21 @@ func (m *multiFlag) values() *[]int {
 var _ = json.Marshal
 
 func printPRsUsage(w io.Writer) {
-	fmt.Fprint(w, `boop prs — tracked PRs and the on-demand review trigger
+	fmt.Fprint(w, `boop prs — tracked PRs, the on-demand review trigger, and the fix prompt
 
 Usage:
   boop prs list [--repo R] [--status S] [--limit N]
   boop prs review <owner>/<repo>#<number>
+  boop prs prompt <owner>/<repo>#<number> [--state open|resolved|not-verifiable|all] [--severity blocking,follow-up,optional,info]
 
 "prs review" posts to the tenant's review trigger; the
 receiver rate-limits at 10 reviews/hour/tenant and answers
 with the new run id.
+
+"prs prompt" (BOOP-481) renders the PR's findings across every
+review as the instructional prompt a coding agent works from.
+Default prints the prompt text only (pipe or capture it);
+--json prints the full response envelope. Default filter is
+state=open with every severity.
 `)
 }

@@ -380,6 +380,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/runs/{runID}/fix-prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run's findings rendered as an agent fix-prompt
+         *     (BOOP-481; member). One review's findings from the
+         *     per-run findings table; default include=actionable
+         *     (the rows that survived the kill filter and the
+         *     validator, posted or not).
+         */
+        get: operations["getTenantRunFixPrompt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/prs": {
         parameters: {
             query?: never;
@@ -435,6 +458,28 @@ export interface paths {
          *     is 409.
          */
         post: operations["triggerOnDemandReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/prs/{owner}/{repo}/{number}/fix-prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The PR's findings across every review rendered as an
+         *     agent fix-prompt (BOOP-481; member). Reads pr_findings
+         *     (BOOP-301 stores the snippets there); default
+         *     state=open with every severity.
+         */
+        get: operations["getTenantPRFixPrompt"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1907,6 +1952,101 @@ export interface components {
         TenantFindingsResponse: {
             run_id: string;
             findings: components["schemas"]["TenantFinding"][];
+        };
+        /**
+         * @description The pr_summaries row the prompt carries (BOOP-124). Omitted
+         *     when the scope has no summary row yet.
+         */
+        FixPromptSummary: {
+            /** @description The run that produced the summary. */
+            run_id: string;
+            verdict?: string;
+            narrative?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name. */
+        FixPromptCounts: {
+            /** @description Every finding row in scope, before the filter. */
+            total: number;
+            /** @description The rows the filter kept; these are the ones the prompt names. */
+            included: number;
+            /** @description total minus included — the rows the filter dropped. */
+            excluded: number;
+        };
+        /** @description One findings row in the run-scope fix prompt (BOOP-481). */
+        TenantRunFixPromptFinding: {
+            /** @description The findings row's pk — the value `boop feedback post --finding` takes. */
+            pk: number;
+            id: string;
+            lens: string;
+            severity: string;
+            path?: string;
+            line?: number;
+            headline: string;
+            rationale: string;
+            posted: boolean;
+            /** @description The drop reason; present only on rows the pipeline rejected, which appear only under include=all. */
+            rejected_reason?: string;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        /** @description The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts. */
+        TenantRunFixPromptResponse: {
+            run_id: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            /** @description The reviewed commit (the run row's commit_sha). */
+            head_sha: string;
+            /** @enum {string} */
+            include: "actionable" | "posted" | "all";
+            summary?: components["schemas"]["FixPromptSummary"];
+            /** @description The filter's rows in the prompt's order (blocking, follow-up, optional, info). */
+            findings: components["schemas"]["TenantRunFixPromptFinding"][];
+            counts: components["schemas"]["FixPromptCounts"];
+            /** @description The rendered fix prompt — the text an agent works from. */
+            prompt: string;
+            /** Format: date-time */
+            generated_at: string;
+        };
+        /** @description One pr_findings row in the PR-scope fix prompt (BOOP-481); carries the BOOP-301 snippet. */
+        TenantPRFixPromptFinding: {
+            /** @description The pr_findings identity — the v1 fingerprint; a k2-prefixed row carries the BOOP-301 key in finding_key. */
+            fingerprint: string;
+            /** @description The BOOP-301 line-independent identity, when the row has one. */
+            finding_key?: string;
+            lens: string;
+            severity: string;
+            path?: string;
+            line?: number;
+            headline: string;
+            rationale: string;
+            snippet?: string;
+            /** @enum {string} */
+            state: "open" | "resolved" | "not-verifiable";
+            last_seen_run_id?: string;
+            last_seen_at?: string;
+        };
+        /** @description The PR-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts. */
+        TenantPRFixPromptResponse: {
+            owner: string;
+            repo: string;
+            pr_number: number;
+            /** @description The PR's last-seen head SHA (the prs row), when one is stamped. */
+            head_sha?: string;
+            /** @enum {string} */
+            state: "open" | "resolved" | "not-verifiable" | "all";
+            /** @description The severities the filter kept, in canonical order. */
+            severity: ("blocking" | "follow-up" | "optional" | "info")[];
+            summary?: components["schemas"]["FixPromptSummary"];
+            /** @description The filter's rows in the prompt's order (blocking, follow-up, optional, info). */
+            findings: components["schemas"]["TenantPRFixPromptFinding"][];
+            counts: components["schemas"]["FixPromptCounts"];
+            /** @description The rendered fix prompt — the text an agent works from. */
+            prompt: string;
+            /** Format: date-time */
+            generated_at: string;
         };
         /** @description Per-skill telemetry row (the lens_telemetry store table). */
         LensTelemetry: {
@@ -3871,6 +4011,36 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    getTenantRunFixPrompt: {
+        parameters: {
+            query?: {
+                /** @description actionable = the rows that survived the kill filter and the validator, whether or not they were posted inline; posted = only the rows that were posted; all = every row, the rejected ones labeled with their drop reason. An unknown value is a 400. */
+                include?: "actionable" | "posted" | "all";
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rendered prompt + the filter echo and coverage counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRunFixPromptResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     listTenantPRs: {
         parameters: {
             query?: {
@@ -3963,6 +4133,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["NotFound"];
             429: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantPRFixPrompt: {
+        parameters: {
+            query?: {
+                /** @description The pr_findings lifecycle filter; unknown value is a 400. */
+                state?: "open" | "resolved" | "not-verifiable" | "all";
+                /** @description Comma-separated subset of blocking,follow-up,optional,info. Absent or empty means every severity; an unknown element is a 400 naming it. */
+                severity?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rendered prompt + the filter echo and coverage counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPRFixPromptResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

@@ -418,3 +418,174 @@ func TestAuthLogin_LoopbackFlow(t *testing.T) {
 		t.Errorf("session = %+v", s)
 	}
 }
+
+// --- BOOP-481: the fix-prompt commands ---
+
+// The run-scope prompt: the right path, the include flag forwarded,
+// and prompt TEXT only on stdout in the default mode — an agent pipes
+// or captures it, so no header, no table, no trailing chatter.
+func TestRunsPrompt_PrintsPromptText(t *testing.T) {
+	var gotPath, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		if c, err := r.Cookie("boop_session"); err != nil || c.Value != "test-session-jwt" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"run_id":"boop-acme-boop-7-aaaaaaa","owner":"acme","repo":"boop","pr_number":7,"head_sha":"aaaaaaa","include":"posted","findings":[],"counts":{"total":3,"included":1,"excluded":2},"prompt":"# Fix the Boop review findings on acme/boop#7\n","generated_at":"2026-11-03T12:00:00Z"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "admin")
+
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"runs", "prompt", "boop-acme-boop-7-aaaaaaa", "--include", "posted"}); err != nil {
+		t.Fatalf("runs prompt: %v (stderr: %s)", err, stderr.String())
+	}
+	if gotPath != "/api/tenants/acme/runs/boop-acme-boop-7-aaaaaaa/fix-prompt" {
+		t.Errorf("path = %q", gotPath)
+	}
+	if gotQuery != "include=posted" {
+		t.Errorf("query = %q, want include=posted", gotQuery)
+	}
+	if got := stdout.String(); got != "# Fix the Boop review findings on acme/boop#7\n" {
+		t.Errorf("stdout = %q, want the prompt text and nothing else", got)
+	}
+}
+
+// Flags may lead the positional too — agents type them in either
+// order.
+func TestRunsPrompt_FlagsBeforePositional(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"run_id":"r","owner":"o","repo":"boop","pr_number":1,"head_sha":"a","include":"all","findings":[],"counts":{"total":0,"included":0,"excluded":0},"prompt":"p","generated_at":"2026-11-03T12:00:00Z"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "admin")
+
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"runs", "prompt", "--include", "all", "boop-acme-boop-1-aaaaaaa"}); err != nil {
+		t.Fatalf("runs prompt: %v (stderr: %s)", err, stderr.String())
+	}
+	if gotQuery != "include=all" {
+		t.Errorf("query = %q, want include=all", gotQuery)
+	}
+	if got := stdout.String(); got != "p" {
+		t.Errorf("stdout = %q, want the prompt text", got)
+	}
+}
+
+func TestRunsPrompt_JSONEnvelope(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"run_id":"r1","owner":"acme","repo":"boop","pr_number":7,"head_sha":"a","include":"actionable","findings":[{"pk":1,"id":"F-1","lens":"economy","severity":"blocking","headline":"h","rationale":"r","posted":true,"recorded_at":"2026-11-03T12:00:00Z"}],"counts":{"total":1,"included":1,"excluded":0},"prompt":"the prompt","generated_at":"2026-11-03T12:00:00Z"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "admin")
+
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"--json", "runs", "prompt", "r1"}); err != nil {
+		t.Fatalf("runs prompt: %v (stderr: %s)", err, stderr.String())
+	}
+	var resp struct {
+		RunID   string `json:"run_id"`
+		Include string `json:"include"`
+		Prompt  string `json:"prompt"`
+		Counts  struct{ Total, Included, Excluded int }
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v (%s)", err, stdout.String())
+	}
+	if resp.RunID != "r1" || resp.Include != "actionable" || resp.Prompt != "the prompt" {
+		t.Errorf("envelope = %+v", resp)
+	}
+}
+
+func TestRunsPrompt_FlagValidation(t *testing.T) {
+	newSessionFixture(t, "acme", "admin")
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"runs", "prompt", "r1", "--include", "everything"}); err == nil {
+		t.Fatal("expected a usage error for an unknown --include")
+	} else if !strings.Contains(err.Error(), "actionable") {
+		t.Errorf("error = %v, want the whitelist named", err)
+	}
+}
+
+// The PR-scope prompt: the ref parses, state + severity ride the
+// query, and the prompt text is the whole stdout.
+func TestPRsPrompt_QueryAndText(t *testing.T) {
+	var gotPath, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"owner":"qubitquilt","repo":"boop","pr_number":191,"head_sha":"beef123","state":"open","severity":["blocking"],"findings":[],"counts":{"total":2,"included":1,"excluded":1},"prompt":"# Fix the Boop review findings on qubitquilt/boop#191\n","generated_at":"2026-11-03T12:00:00Z"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "member")
+
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"prs", "prompt", "qubitquilt/boop#191", "--severity", "blocking"}); err != nil {
+		t.Fatalf("prs prompt: %v (stderr: %s)", err, stderr.String())
+	}
+	if gotPath != "/api/tenants/acme/prs/qubitquilt/boop/191/fix-prompt" {
+		t.Errorf("path = %q", gotPath)
+	}
+	if gotQuery != "severity=blocking" {
+		t.Errorf("query = %q, want severity=blocking (state rides the default)", gotQuery)
+	}
+	if got := stdout.String(); got != "# Fix the Boop review findings on qubitquilt/boop#191\n" {
+		t.Errorf("stdout = %q, want the prompt text and nothing else", got)
+	}
+}
+
+func TestPRsPrompt_FlagValidation(t *testing.T) {
+	newSessionFixture(t, "acme", "member")
+	t.Run("unknown severity is a usage error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		c := &cli{stdout: &stdout, stderr: &stderr}
+		if err := runMain(c, []string{"prs", "prompt", "qubitquilt/boop#191", "--severity", "blocking,bananas"}); err == nil {
+			t.Fatal("expected a usage error for an unknown severity")
+		} else if !strings.Contains(err.Error(), "bananas") {
+			t.Errorf("error = %v, want the offender named", err)
+		}
+	})
+	t.Run("unknown state is a usage error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		c := &cli{stdout: &stdout, stderr: &stderr}
+		if err := runMain(c, []string{"prs", "prompt", "qubitquilt/boop#191", "--state", "closed"}); err == nil {
+			t.Fatal("expected a usage error for an unknown state")
+		}
+	})
+}
+
+// A 404 in the default mode reads like the other run commands'
+// refusals, not like a raw JSON error dump.
+func TestRunsPrompt_404HumanMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unknown run", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "admin")
+
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	if err := runMain(c, []string{"runs", "prompt", "boop-gone"}); err == nil {
+		t.Fatal("expected the 404 to surface")
+	} else if !strings.Contains(err.Error(), "not found on tenant") {
+		t.Errorf("error = %v, want the friendly 404 line", err)
+	}
+}

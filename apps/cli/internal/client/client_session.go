@@ -305,6 +305,46 @@ func tenantConfigPatchPath(tenantID, field string) string {
 	return "/api/tenants/" + url.PathEscape(tenantID) + "/config/" + url.PathEscape(field)
 }
 
+// GetTenantRunFixPrompt fetches the run-scope agent fix
+// prompt (BOOP-481): one review's findings rendered as the
+// instructional prompt a coding agent works from. include ""
+// means the receiver's default (actionable).
+func (c *Client) GetTenantRunFixPrompt(ctx context.Context, tenantID, runID, include string) (*api.TenantRunFixPromptResponse, error) {
+	path := "/api/tenants/" + url.PathEscape(tenantID) + "/runs/" + url.PathEscape(runID) + "/fix-prompt"
+	if include != "" {
+		path += "?include=" + url.QueryEscape(include)
+	}
+	var out api.TenantRunFixPromptResponse
+	if err := c.doSession(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetTenantPRFixPrompt fetches the PR-scope agent fix prompt
+// (BOOP-481): the PR's findings across every review, from
+// pr_findings. state / severity "" mean the receiver's
+// defaults (open / every severity).
+func (c *Client) GetTenantPRFixPrompt(ctx context.Context, tenantID, owner, repo string, number int, state, severity string) (*api.TenantPRFixPromptResponse, error) {
+	q := url.Values{}
+	if state != "" {
+		q.Set("state", state)
+	}
+	if severity != "" {
+		q.Set("severity", severity)
+	}
+	path := fmt.Sprintf("/api/tenants/%s/prs/%s/%s/%d/fix-prompt",
+		url.PathEscape(tenantID), url.PathEscape(owner), url.PathEscape(repo), number)
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out api.TenantPRFixPromptResponse
+	if err := c.doSession(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // PostLogout revokes the session jti via POST /auth/logout
 // (BOOP-24) with the session attached as the cookie. The
 // route is unauthenticated by design; an already-dead

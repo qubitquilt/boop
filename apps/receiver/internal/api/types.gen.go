@@ -218,9 +218,32 @@ const (
 
 // Defines values for TenantPRFindingState.
 const (
-	NotVerifiable TenantPRFindingState = "not-verifiable"
-	Open          TenantPRFindingState = "open"
-	Resolved      TenantPRFindingState = "resolved"
+	TenantPRFindingStateNotVerifiable TenantPRFindingState = "not-verifiable"
+	TenantPRFindingStateOpen          TenantPRFindingState = "open"
+	TenantPRFindingStateResolved      TenantPRFindingState = "resolved"
+)
+
+// Defines values for TenantPRFixPromptFindingState.
+const (
+	TenantPRFixPromptFindingStateNotVerifiable TenantPRFixPromptFindingState = "not-verifiable"
+	TenantPRFixPromptFindingStateOpen          TenantPRFixPromptFindingState = "open"
+	TenantPRFixPromptFindingStateResolved      TenantPRFixPromptFindingState = "resolved"
+)
+
+// Defines values for TenantPRFixPromptResponseSeverity.
+const (
+	Blocking TenantPRFixPromptResponseSeverity = "blocking"
+	FollowUp TenantPRFixPromptResponseSeverity = "follow-up"
+	Info     TenantPRFixPromptResponseSeverity = "info"
+	Optional TenantPRFixPromptResponseSeverity = "optional"
+)
+
+// Defines values for TenantPRFixPromptResponseState.
+const (
+	TenantPRFixPromptResponseStateAll           TenantPRFixPromptResponseState = "all"
+	TenantPRFixPromptResponseStateNotVerifiable TenantPRFixPromptResponseState = "not-verifiable"
+	TenantPRFixPromptResponseStateOpen          TenantPRFixPromptResponseState = "open"
+	TenantPRFixPromptResponseStateResolved      TenantPRFixPromptResponseState = "resolved"
 )
 
 // Defines values for TenantRepoOnboardingState.
@@ -230,6 +253,13 @@ const (
 	TenantRepoOnboardingStateProvisioning TenantRepoOnboardingState = "provisioning"
 	TenantRepoOnboardingStateReady        TenantRepoOnboardingState = "ready"
 	TenantRepoOnboardingStateStale        TenantRepoOnboardingState = "stale"
+)
+
+// Defines values for TenantRunFixPromptResponseInclude.
+const (
+	TenantRunFixPromptResponseIncludeActionable TenantRunFixPromptResponseInclude = "actionable"
+	TenantRunFixPromptResponseIncludeAll        TenantRunFixPromptResponseInclude = "all"
+	TenantRunFixPromptResponseIncludePosted     TenantRunFixPromptResponseInclude = "posted"
 )
 
 // Defines values for TierSkillQuotaTier.
@@ -314,6 +344,14 @@ const (
 	ListTenantPRsParamsTriggeredByTrue ListTenantPRsParamsTriggeredBy = "true"
 )
 
+// Defines values for GetTenantPRFixPromptParamsState.
+const (
+	GetTenantPRFixPromptParamsStateAll           GetTenantPRFixPromptParamsState = "all"
+	GetTenantPRFixPromptParamsStateNotVerifiable GetTenantPRFixPromptParamsState = "not-verifiable"
+	GetTenantPRFixPromptParamsStateOpen          GetTenantPRFixPromptParamsState = "open"
+	GetTenantPRFixPromptParamsStateResolved      GetTenantPRFixPromptParamsState = "resolved"
+)
+
 // Defines values for GetTenantReportParamsDimension.
 const (
 	GetTenantReportParamsDimensionByModel GetTenantReportParamsDimension = "by-model"
@@ -332,6 +370,13 @@ const (
 const (
 	ListTenantRunsParamsTriggeredByN1   ListTenantRunsParamsTriggeredBy = "1"
 	ListTenantRunsParamsTriggeredByTrue ListTenantRunsParamsTriggeredBy = "true"
+)
+
+// Defines values for GetTenantRunFixPromptParamsInclude.
+const (
+	GetTenantRunFixPromptParamsIncludeActionable GetTenantRunFixPromptParamsInclude = "actionable"
+	GetTenantRunFixPromptParamsIncludeAll        GetTenantRunFixPromptParamsInclude = "all"
+	GetTenantRunFixPromptParamsIncludePosted     GetTenantRunFixPromptParamsInclude = "posted"
 )
 
 // Defines values for StartTenantLoginParamsCli.
@@ -919,6 +964,29 @@ type FieldDocument0 = map[string]interface{}
 
 // FieldDocument1 defines model for .
 type FieldDocument1 = []string
+
+// FixPromptCounts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
+type FixPromptCounts struct {
+	// Excluded total minus included — the rows the filter dropped.
+	Excluded int `json:"excluded"`
+
+	// Included The rows the filter kept; these are the ones the prompt names.
+	Included int `json:"included"`
+
+	// Total Every finding row in scope, before the filter.
+	Total int `json:"total"`
+}
+
+// FixPromptSummary The pr_summaries row the prompt carries (BOOP-124). Omitted
+// when the scope has no summary row yet.
+type FixPromptSummary struct {
+	CreatedAt time.Time `json:"created_at"`
+	Narrative *string   `json:"narrative,omitempty"`
+
+	// RunId The run that produced the summary.
+	RunId   string  `json:"run_id"`
+	Verdict *string `json:"verdict,omitempty"`
+}
 
 // KpiBlock defines model for KpiBlock.
 type KpiBlock struct {
@@ -1696,6 +1764,61 @@ type TenantPRFinding struct {
 // TenantPRFindingState defines model for TenantPRFinding.State.
 type TenantPRFindingState string
 
+// TenantPRFixPromptFinding One pr_findings row in the PR-scope fix prompt (BOOP-481); carries the BOOP-301 snippet.
+type TenantPRFixPromptFinding struct {
+	// FindingKey The BOOP-301 line-independent identity, when the row has one.
+	FindingKey *string `json:"finding_key,omitempty"`
+
+	// Fingerprint The pr_findings identity — the v1 fingerprint; a k2-prefixed row carries the BOOP-301 key in finding_key.
+	Fingerprint   string                        `json:"fingerprint"`
+	Headline      string                        `json:"headline"`
+	LastSeenAt    *string                       `json:"last_seen_at,omitempty"`
+	LastSeenRunId *string                       `json:"last_seen_run_id,omitempty"`
+	Lens          string                        `json:"lens"`
+	Line          *int                          `json:"line,omitempty"`
+	Path          *string                       `json:"path,omitempty"`
+	Rationale     string                        `json:"rationale"`
+	Severity      string                        `json:"severity"`
+	Snippet       *string                       `json:"snippet,omitempty"`
+	State         TenantPRFixPromptFindingState `json:"state"`
+}
+
+// TenantPRFixPromptFindingState defines model for TenantPRFixPromptFinding.State.
+type TenantPRFixPromptFindingState string
+
+// TenantPRFixPromptResponse The PR-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts.
+type TenantPRFixPromptResponse struct {
+	// Counts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
+	Counts FixPromptCounts `json:"counts"`
+
+	// Findings The filter's rows in the prompt's order (blocking, follow-up, optional, info).
+	Findings    []TenantPRFixPromptFinding `json:"findings"`
+	GeneratedAt time.Time                  `json:"generated_at"`
+
+	// HeadSha The PR's last-seen head SHA (the prs row), when one is stamped.
+	HeadSha  *string `json:"head_sha,omitempty"`
+	Owner    string  `json:"owner"`
+	PrNumber int     `json:"pr_number"`
+
+	// Prompt The rendered fix prompt — the text an agent works from.
+	Prompt string `json:"prompt"`
+	Repo   string `json:"repo"`
+
+	// Severity The severities the filter kept, in canonical order.
+	Severity []TenantPRFixPromptResponseSeverity `json:"severity"`
+	State    TenantPRFixPromptResponseState      `json:"state"`
+
+	// Summary The pr_summaries row the prompt carries (BOOP-124). Omitted
+	// when the scope has no summary row yet.
+	Summary *FixPromptSummary `json:"summary,omitempty"`
+}
+
+// TenantPRFixPromptResponseSeverity defines model for TenantPRFixPromptResponse.Severity.
+type TenantPRFixPromptResponseSeverity string
+
+// TenantPRFixPromptResponseState defines model for TenantPRFixPromptResponse.State.
+type TenantPRFixPromptResponseState string
+
 // TenantPauseAction defines model for TenantPauseAction.
 type TenantPauseAction struct {
 	Paused   bool   `json:"paused"`
@@ -1758,6 +1881,53 @@ type TenantRun struct {
 	TenantId    *string           `json:"tenant_id,omitempty"`
 	TotalTokens int               `json:"total_tokens"`
 }
+
+// TenantRunFixPromptFinding One findings row in the run-scope fix prompt (BOOP-481).
+type TenantRunFixPromptFinding struct {
+	Headline string  `json:"headline"`
+	Id       string  `json:"id"`
+	Lens     string  `json:"lens"`
+	Line     *int    `json:"line,omitempty"`
+	Path     *string `json:"path,omitempty"`
+
+	// Pk The findings row's pk — the value `boop feedback post --finding` takes.
+	Pk         int       `json:"pk"`
+	Posted     bool      `json:"posted"`
+	Rationale  string    `json:"rationale"`
+	RecordedAt time.Time `json:"recorded_at"`
+
+	// RejectedReason The drop reason; present only on rows the pipeline rejected, which appear only under include=all.
+	RejectedReason *string `json:"rejected_reason,omitempty"`
+	Severity       string  `json:"severity"`
+}
+
+// TenantRunFixPromptResponse The run-scope fix prompt (BOOP-481) — the rendered text plus the filter echo and coverage counts.
+type TenantRunFixPromptResponse struct {
+	// Counts Coverage counts over the scope's findings: what the filter kept and what it excluded, so a consumer sees what the prompt does not name.
+	Counts FixPromptCounts `json:"counts"`
+
+	// Findings The filter's rows in the prompt's order (blocking, follow-up, optional, info).
+	Findings    []TenantRunFixPromptFinding `json:"findings"`
+	GeneratedAt time.Time                   `json:"generated_at"`
+
+	// HeadSha The reviewed commit (the run row's commit_sha).
+	HeadSha  string                            `json:"head_sha"`
+	Include  TenantRunFixPromptResponseInclude `json:"include"`
+	Owner    string                            `json:"owner"`
+	PrNumber int                               `json:"pr_number"`
+
+	// Prompt The rendered fix prompt — the text an agent works from.
+	Prompt string `json:"prompt"`
+	Repo   string `json:"repo"`
+	RunId  string `json:"run_id"`
+
+	// Summary The pr_summaries row the prompt carries (BOOP-124). Omitted
+	// when the scope has no summary row yet.
+	Summary *FixPromptSummary `json:"summary,omitempty"`
+}
+
+// TenantRunFixPromptResponseInclude defines model for TenantRunFixPromptResponse.Include.
+type TenantRunFixPromptResponseInclude string
 
 // TenantRunStage One stage of a run, as the member-facing surface draws it. The store's row carries a persistence `meta` blob and every column the table has; this shape carries the fields the console reads.
 type TenantRunStage struct {
@@ -2079,6 +2249,18 @@ type ListTenantPRsParamsMine string
 // ListTenantPRsParamsTriggeredBy defines parameters for ListTenantPRs.
 type ListTenantPRsParamsTriggeredBy string
 
+// GetTenantPRFixPromptParams defines parameters for GetTenantPRFixPrompt.
+type GetTenantPRFixPromptParams struct {
+	// State The pr_findings lifecycle filter; unknown value is a 400.
+	State *GetTenantPRFixPromptParamsState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Severity Comma-separated subset of blocking,follow-up,optional,info. Absent or empty means every severity; an unknown element is a 400 naming it.
+	Severity *string `form:"severity,omitempty" json:"severity,omitempty"`
+}
+
+// GetTenantPRFixPromptParamsState defines parameters for GetTenantPRFixPrompt.
+type GetTenantPRFixPromptParamsState string
+
 // GetTenantReportParams defines parameters for GetTenantReport.
 type GetTenantReportParams struct {
 	From   *time.Time `form:"from,omitempty" json:"from,omitempty"`
@@ -2113,6 +2295,15 @@ type ListTenantRunsParamsMine string
 
 // ListTenantRunsParamsTriggeredBy defines parameters for ListTenantRuns.
 type ListTenantRunsParamsTriggeredBy string
+
+// GetTenantRunFixPromptParams defines parameters for GetTenantRunFixPrompt.
+type GetTenantRunFixPromptParams struct {
+	// Include actionable = the rows that survived the kill filter and the validator, whether or not they were posted inline; posted = only the rows that were posted; all = every row, the rejected ones labeled with their drop reason. An unknown value is a 400.
+	Include *GetTenantRunFixPromptParamsInclude `form:"include,omitempty" json:"include,omitempty"`
+}
+
+// GetTenantRunFixPromptParamsInclude defines parameters for GetTenantRunFixPrompt.
+type GetTenantRunFixPromptParamsInclude string
 
 // FinishAdminLoginParams defines parameters for FinishAdminLogin.
 type FinishAdminLoginParams struct {
