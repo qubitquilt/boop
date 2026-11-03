@@ -234,6 +234,14 @@ const onboardingGrace = 10 * time.Minute
 // Two seconds covers both and stays three orders of magnitude below a
 // real leftover's age: a resync follows an attempt that has already run
 // to its deadline or been TTL'd out.
+//
+// The tolerance is one-sided on purpose. It absorbs a Job that reads
+// OLDER than it is, which is what a lagging API server clock and the
+// whole-second truncation both produce. If the receiver's clock instead
+// runs ahead of the API server by more than this, a genuine failure is
+// not attributed here; it is reported when the Job reaches its TTL and
+// the row falls into the not-found branch. Late, never wrong - which is
+// the direction to fail in, so there is no symmetric correction.
 const onboardingClockSkew = 2 * time.Second
 
 // reconcileOnboardingsOnce is the onboarding half of a reconciler
@@ -322,7 +330,6 @@ func (h *Handler) reconcileOneOnboarding(ctx context.Context, row store.TenantRe
 		// a terminal Job says, and the string a review run's row
 		// carries; an init Job's receipt should read the same way.
 		status, errMsg, _ := deriveTerminalState(job)
-		reason = fmt.Sprintf("init job %s finished without completing onboarding", jobName)
 		if status == store.StatusSucceeded {
 			reason = fmt.Sprintf("init job %s succeeded but its completion callback never landed", jobName)
 		} else {
