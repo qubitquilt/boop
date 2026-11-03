@@ -6,7 +6,9 @@ package webhook
 // tenant_runs_detail.go, TenantPRFixPrompt in tenant_pr_detail.go)
 // project their store rows into its input and echo the result.
 //
-// The renderer owns no I/O: no store, no clock, no rand. The
+// The renderer owns no I/O: no store reads, no clock, no rand. (It
+// does read the store package's severity ladder — a constant, not a
+// query — so the order cannot drift from the filter's.) The
 // generated-at timestamp and the coverage counts ride the input, so a
 // test can pin them and a re-render of the same findings is
 // byte-identical.
@@ -25,6 +27,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
 // FixPromptScope discriminates the two surfaces the one renderer
@@ -123,23 +127,16 @@ type FixPromptFinding struct {
 	RecordedAt time.Time
 }
 
-// fixPromptSeverityRank mirrors the runner's SEVERITY_ORDER
-// (apps/runner/src/types.ts) and the store's ORDER BY CASE: blocking,
-// follow-up, optional, info. An unrecognized value sorts last — the
-// same place the store's CASE puts it — so a legacy row can never
-// jump ahead of a blocking one.
+// fixPromptSeverityRank orders by the store's one severity ladder
+// (store.PRFindingSeverities — the runner's SEVERITY_ORDER), so a
+// reorder or rename lands in one place. An unrecognized value sorts
+// last — the same place the store's ORDER BY CASE puts it — so a
+// legacy row can never jump ahead of a blocking one.
 func fixPromptSeverityRank(severity string) int {
-	switch severity {
-	case "blocking":
-		return 0
-	case "follow-up":
-		return 1
-	case "optional":
-		return 2
-	case "info":
-		return 3
+	if i := slices.Index(store.PRFindingSeverities, severity); i >= 0 {
+		return i
 	}
-	return 4
+	return len(store.PRFindingSeverities)
 }
 
 // orderFixPromptFindings returns the findings in the prompt's order:

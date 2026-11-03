@@ -736,6 +736,97 @@ func TestBOOP481_PRFixPrompt_TruncatedAtCap(t *testing.T) {
 	}
 }
 
+// The cap boundary is exact (review F1 on review round 2): a
+// matching set of EXACTLY 200 rows is not truncated, in the plain
+// case and under a severity subset that fills the cap. The 205-row
+// test above pins the >cap side; this pins ==cap, so an off-by-one
+// in the `>=`/`>` pair cannot pass the suite.
+func TestBOOP481_PRFixPrompt_ExactCapIsNotTruncated(t *testing.T) {
+	srv, st := newBOOP481Fixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertPR(ctx, store.PR{
+		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 10, State: store.PRStateOpen,
+	}); err != nil {
+		t.Fatalf("seed pr 10: %v", err)
+	}
+	// 200 open blocking + 2 open info + 3 resolved blocking = 205.
+	seed := func(path, severity string, state store.PRFindingState) {
+		fp := store.PRFindingFingerprint("lens", path, 1, "cap")
+		if _, err := st.UpsertPRFinding(ctx, store.PRFinding{
+			TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 10,
+			Fingerprint: fp, Lens: "lens", Severity: severity, Path: path, Line: 1,
+			Headline: "cap", Rationale: "r", State: state,
+			FirstSeenRunID: "boop-acme-boop-7-aaaaaaa", LastSeenRunID: "boop-acme-boop-7-aaaaaaa",
+		}); err != nil {
+			t.Fatalf("seed %s: %v", path, err)
+		}
+	}
+	for i := 1; i <= 200; i++ {
+		seed(fmt.Sprintf("src/cap-%d.go", i), "blocking", store.PRFindingOpen)
+	}
+	for i := 1; i <= 2; i++ {
+		seed(fmt.Sprintf("src/info-%d.go", i), "info", store.PRFindingOpen)
+	}
+	for i := 1; i <= 3; i++ {
+		seed(fmt.Sprintf("src/done-%d.go", i), "blocking", store.PRFindingResolved)
+	}
+	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
+	member := tokenFor(t, sessions, "acme", 4242, store.RoleAdmin)
+
+	get := func(query string) (truncated bool, included int, findings int, prompt string) {
+		t.Helper()
+		status, body := issueGet(t, srv, member, "/api/tenants/acme/prs/acme/boop/10/fix-prompt"+query)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d; body=%s", status, body)
+		}
+		var got struct {
+			Truncated bool `json:"truncated"`
+			Counts    struct{ Total, Included, Excluded int }
+			Findings  []struct{} `json:"findings"`
+			Prompt    string     `json:"prompt"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.Counts.Total != 205 {
+			t.Errorf("%s: total = %d, want 205 (the whole PR)", query, got.Counts.Total)
+		}
+		return got.Truncated, got.Counts.Included, len(got.Findings), got.Prompt
+	}
+
+	// A severity subset that fills the cap exactly: 200 open
+	// blocking rows match, no more.
+	truncated, included, findings, prompt := get("?severity=blocking")
+	if truncated {
+		t.Error("severity=blocking matches exactly 200 rows; truncated must be false")
+	}
+	if included != 200 || findings != 200 {
+		t.Errorf("included/findings = %d/%d, want 200/200", included, findings)
+	}
+	if strings.Contains(prompt, "TRUNCATED") {
+		t.Error("an exact-cap prompt must not claim truncation")
+	}
+
+	// The default filter (open, every severity) matches 202 — over
+	// the cap by two.
+	truncated, included, _, prompt = get("")
+	if !truncated {
+		t.Error("202 matching rows against a 200 cap must be truncated")
+	}
+	if included != 200 {
+		t.Errorf("included = %d, want the capped 200", included)
+	}
+	if !strings.Contains(prompt, "TRUNCATED") {
+		t.Error("an over-cap prompt must say it is truncated")
+	}
+
+	// A filter under the cap stays clean.
+	truncated, included, findings, _ = get("?state=resolved")
+	if truncated || included != 3 || findings != 3 {
+		t.Errorf("state=resolved: truncated=%v included=%d findings=%d, want false/3/3", truncated, included, findings)
+	}
+}
+
 // A PR whose runs never produced a summary renders without one — the
 // expected miss, not an error. Seeded here as a second PR with
 // findings and no pr_summaries row.

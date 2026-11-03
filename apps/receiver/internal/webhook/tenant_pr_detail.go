@@ -289,12 +289,6 @@ func rfc3339OrNull(t time.Time) string {
 
 // --- the PR-scope fix prompt (BOOP-481) ---
 
-// fixPromptSeverityLadder is the canonical severity order the
-// prompt orders by and the severity filter validates against —
-// the runner's SEVERITY_ORDER (apps/runner/src/types.ts), spelled
-// once here.
-var fixPromptSeverityLadder = []string{"blocking", "follow-up", "optional", "info"}
-
 // validFixPromptState is the PR-scope state whitelist. Empty means
 // the default (open); anything not listed is a 400 naming the field.
 func validFixPromptState(s string) bool {
@@ -313,19 +307,19 @@ func validFixPromptState(s string) bool {
 // same filter always echoes the same way.
 func parseFixPromptSeverities(raw string) ([]string, error) {
 	if raw == "" {
-		return slices.Clone(fixPromptSeverityLadder), nil
+		return slices.Clone(store.PRFindingSeverities), nil
 	}
 	wanted := map[string]bool{}
 	for _, part := range strings.Split(raw, ",") {
 		sev := strings.TrimSpace(part)
-		if !slices.Contains(fixPromptSeverityLadder, sev) {
+		if !slices.Contains(store.PRFindingSeverities, sev) {
 			return nil, fmt.Errorf("unknown severity %q (must be a comma-separated subset of: %s)",
-				sev, strings.Join(fixPromptSeverityLadder, ", "))
+				sev, strings.Join(store.PRFindingSeverities, ", "))
 		}
 		wanted[sev] = true
 	}
 	kept := make([]string, 0, len(wanted))
-	for _, sev := range fixPromptSeverityLadder {
+	for _, sev := range store.PRFindingSeverities {
 		if wanted[sev] {
 			kept = append(kept, sev)
 		}

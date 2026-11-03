@@ -62,6 +62,16 @@ func validPRFindingState(s PRFindingState) bool {
 	return false
 }
 
+// PRFindingSeverities is the canonical severity ladder — the
+// runner's SEVERITY_ORDER (apps/runner/src/types.ts), most severe
+// first. It is THE receiver-side list (review F2 on BOOP-481): the
+// filtered reads validate against it, the fix-prompt handler parses
+// its ?severity= filter against it, and the renderer orders by its
+// index. A rename lands here and reaches every consumer; the
+// generated OpenAPI enum is the one copy this package cannot reach
+// (the spec owns that one, and a rename there regenerates it).
+var PRFindingSeverities = []string{"blocking", "follow-up", "optional", "info"}
+
 // PRFindingIdentity chooses the stable identity for a row: the
 // line-independent BOOP-301 key when the runner supplied one, the v1
 // fingerprint otherwise. The open-set wire and the thread mapping both
@@ -577,14 +587,6 @@ func (s *Store) ListPRFindings(ctx context.Context, tenantID, owner, repo string
 		`ORDER BY last_seen_at DESC, fingerprint ASC`, limit)
 }
 
-// prFindingSeverities is the canonical severity ladder the
-// filtered reads validate against — the runner's SEVERITY_ORDER
-// (apps/runner/src/types.ts). The findings table itself stores
-// free text (legacy rows may carry other values); the FILTER is
-// the ladder, so an unknown element is a boundary error rather
-// than a silently-empty result.
-var prFindingSeverities = []string{"blocking", "follow-up", "optional", "info"}
-
 // prFindingsFilteredWhere builds the WHERE clause the filtered
 // list and count share: the tenant key, then the lifecycle state
 // when set, then the severity subset when given. The severities
@@ -600,7 +602,7 @@ func prFindingsFilteredWhere(tenantID, owner, repo string, prNumber int, state P
 		return "", nil, fmt.Errorf("store: pr findings filter: invalid state %q", state)
 	}
 	for _, sev := range severities {
-		if !slices.Contains(prFindingSeverities, sev) {
+		if !slices.Contains(PRFindingSeverities, sev) {
 			return "", nil, fmt.Errorf("store: pr findings filter: invalid severity %q", sev)
 		}
 	}
