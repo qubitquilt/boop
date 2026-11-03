@@ -413,6 +413,13 @@ async function seeFailedSubmit(I, comment) {
   await I.usePlaywrightTo(
     "a failed submit claims nothing and loses nothing",
     async ({ page }) => {
+      // The outcome line's text is part of the contract, not just its
+      // presence: a testid landing on the wrong element would otherwise
+      // pass.
+      const outcome = await page.getByTestId("feedback-not-submitted").textContent();
+      if (outcome !== "Not submitted. Nothing was saved.") {
+        throw new Error(`the outcome line reads "${outcome}"`);
+      }
       for (const claim of ["✓ Submitted", "Feedback recorded — thank you."]) {
         if ((await page.getByText(claim, { exact: false }).count()) > 0) {
           throw new Error(`a failed submit rendered "${claim}"`);
@@ -515,16 +522,17 @@ Scenario("a network failure reports the connection copy and never a save", async
     return route.abort("connectionfailed");
   });
 
-  // The console tolerance further down is text-only, so the request
-  // side needs its own record: this listener proves which request
-  // failed, URL included.
+  // The record mirrors the noise filter the console helper applies
+  // (favicon URLs, aborted prefetches): a prefetch abort inside this
+  // window is the dev server's normal churn, not a failure the scenario
+  // introduced. Anything else that fails lands in the record.
   const failedRequests = [];
   await I.usePlaywrightTo("watch for failed requests", async ({ page }) => {
     page.on("requestfailed", (request) => {
-      failedRequests.push({
-        url: request.url(),
-        text: request.failure()?.errorText ?? "",
-      });
+      const url = request.url();
+      const text = request.failure()?.errorText ?? "";
+      if (text.includes("ERR_ABORTED") || /favicon/i.test(url)) return;
+      failedRequests.push({ url, text });
     });
   });
 
@@ -539,38 +547,82 @@ Scenario("a network failure reports the connection copy and never a save", async
   await seeFailedSubmit(I, comment);
 
   // The positive copy is not enough: a tab that rendered both the copy
-  // and the raw rejection would pass the assertion above. What the page
-  // hands the reader is text nodes and attribute values, hidden ones
-  // included — innerText would miss both. Script and style bodies are
-  // the app's own code, not rendered content, and a full-document scan
-  // would fail on bundle strings such as "TypeError" with no leak
-  // anywhere on the page, so those subtrees are skipped.
+  // and the raw rejection would pass the assertion above. What the
+  // document hands the reader is text nodes and attribute values, hidden
+  // ones included — innerText would miss both — from the title in <head>
+  // down. Script and style bodies are the app's own code, not rendered
+  // content, and a bundle ships strings like "TypeError" inside them, so
+  // those subtrees are skipped.
   await I.usePlaywrightTo("no raw fetch text reaches the page", async ({ page }) => {
-    const leaks = await page.evaluate(() => {
-      const banned = ["TypeError", "Failed to fetch"];
-      const hits = new Set();
-      const isCode = (el) =>
+    const result = await page.evaluate(() => {
+      const isScriptOrStyle = (el) =>
         el instanceof HTMLScriptElement || el instanceof HTMLStyleElement;
-      for (const el of [document.body, ...document.body.querySelectorAll("*")]) {
-        if (isCode(el)) continue;
-        for (const name of el.getAttributeNames()) {
-          for (const text of banned) {
-            if (el.getAttribute(name)?.includes(text)) hits.add(text);
+      const scan = (banned) => {
+        const hits = new Set();
+        for (const el of [
+          document.documentElement,
+          ...document.documentElement.querySelectorAll("*"),
+        ]) {
+          if (isScriptOrStyle(el)) continue;
+          for (const name of el.getAttributeNames()) {
+            for (const text of banned) {
+              if (el.getAttribute(name)?.includes(text)) hits.add(text);
+            }
           }
         }
-      }
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const parent = node.parentElement;
-        if (!parent || isCode(parent)) continue;
-        for (const text of banned) {
-          if (node.textContent?.includes(text)) hits.add(text);
+        const walker = document.createTreeWalker(
+          document.documentElement,
+          NodeFilter.SHOW_TEXT,
+        );
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const parent = node.parentElement;
+          if (!parent || isScriptOrStyle(parent)) continue;
+          for (const text of banned) {
+            if (node.textContent?.includes(text)) hits.add(text);
+          }
         }
+        return [...hits].sort();
+      };
+
+      // Negative control: the scan has to fire on a planted text leak
+      // and a planted attribute leak, and stay quiet on a string that
+      // exists only inside a script body. Without this, a walker that
+      // stopped matching would keep the scenario green. The probe is
+      // removed before anything else reads the page, and the probe
+      // script carries type="text/plain" so the browser never runs it.
+      const probe = document.createElement("p");
+      probe.textContent = "TypeError";
+      probe.setAttribute("title", "Failed to fetch");
+      const probeScript = document.createElement("script");
+      probeScript.type = "text/plain";
+      probeScript.textContent = "Unexpected token";
+      document.body.append(probe, probeScript);
+      const control = scan(["TypeError", "Failed to fetch", "Unexpected token"]);
+      probe.remove();
+      probeScript.remove();
+
+      // The two planted strings must be found; the script-only one must
+      // not be. No length check: a real page leak would also appear
+      // here, and the real scan below reports it with its own message.
+      const controlOk =
+        control.includes("TypeError") &&
+        control.includes("Failed to fetch") &&
+        !control.includes("Unexpected token");
+      if (!controlOk) {
+        return { controlFailed: true, control };
       }
-      return [...hits];
+      return {
+        controlFailed: false,
+        leaks: scan(["TypeError", "Failed to fetch"]),
+      };
     });
-    if (leaks.length > 0) {
-      throw new Error(`the page shows raw error text: ${leaks.join(", ")}`);
+    if (result.controlFailed) {
+      throw new Error(
+        `the leak scan failed its own control (found ${JSON.stringify(result.control)})`,
+      );
+    }
+    if (result.leaks.length > 0) {
+      throw new Error(`the page shows raw error text: ${result.leaks.join(", ")}`);
     }
   });
 
@@ -581,12 +633,13 @@ Scenario("a network failure reports the connection copy and never a save", async
   failing = false;
   await submitRetryAndSeeSuccess(I);
 
-  // Checked at the end so it covers both phases: the aborted first
-  // submit, and anything that fails while the retry runs — the route
-  // regressing into aborts, or an unrelated request — lands in the same
-  // record and trips the count or the URL. The console tolerance below
-  // is text-only and cannot make that distinction, which is why the
-  // request side is asserted here and not there.
+  // Two different guards cover a retry-phase failure, and they catch
+  // different cases. If the route regressed into aborts, the retry POST
+  // never lands and submitRetryAndSeeSuccess fails first at its success
+  // wait — this step does not run for that case. What this step catches
+  // is a request that fails without taking the form down: an unrelated
+  // asset or API call failing in either phase lands in the record and
+  // trips the count or the URL.
   await I.usePlaywrightTo("the aborted POST is the only failed request", async () => {
     const [failedRequest] = failedRequests;
     if (!failedRequest) {
@@ -606,11 +659,13 @@ Scenario("a network failure reports the connection copy and never a save", async
   });
 
   // The aborted request is the one console line this scenario expects:
-  // Chromium logs it as net::ERR_CONNECTION_FAILED. The tolerance is
-  // text-only — it lets any console error containing that code through,
-  // whatever request logged it — so the requestfailed assertion above
-  // is what scopes the failure to the feedback POST. This tolerance
-  // exists so the abort's own line does not fail the no-errors check.
+  // Chromium logs it as net::ERR_CONNECTION_FAILED. The argument is a
+  // tolerance, not an assertion: it lets any console error whose text
+  // contains that code through, whatever request logged it — the
+  // requestfailed record above is what ties the failure to the feedback
+  // POST. The tolerance exists so the abort's own line does not fail
+  // the no-errors check; a wrong string here fails loudly, never
+  // vacuously.
   I.seeNoConsoleErrors("net::ERR_CONNECTION_FAILED");
 });
 
