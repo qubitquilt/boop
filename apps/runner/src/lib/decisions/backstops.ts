@@ -36,18 +36,17 @@
 
 import { decisionLensRow, resolveDecider } from "./client.ts";
 import { clearsThreshold, isDecisionEnabled } from "./policy.ts";
-import type { Ctx, Deps, Finding, Review } from "../../types.ts";
+import {
+  SEVERITY_CRITERIA,
+  SEVERITY_ORDER,
+  type Ctx,
+  type Deps,
+  type Finding,
+  type Review,
+} from "../../types.ts";
 import type { DecisionQuestion, DecisionsResponse } from "./types.ts";
 
-const SEVERITIES = ["blocking", "follow-up", "optional", "info"] as const;
 const CONFIDENCES = ["high", "medium", "low"] as const;
-
-const SEVERITY_CRITERIA: Record<string, string> = {
-  blocking: "would survive an honest 'I disagree' and must be fixed before merge",
-  "follow-up": "real, fix soon",
-  optional: "nice to have",
-  info: "context, no action required",
-};
 
 const CONFIDENCE_CRITERIA: Record<string, string> = {
   high: "the review is thorough and its findings are well supported by the diff",
@@ -175,7 +174,7 @@ export async function decideSeverities(
     const answer = response.answers[`sev_${i}`];
     if (
       choice &&
-      (SEVERITIES as readonly string[]).includes(choice) &&
+      (SEVERITY_ORDER as readonly string[]).includes(choice) &&
       clearsThreshold(answer, "expert_severity", env)
     ) {
       resolved.set(f.id, choice as Finding["severity"]);

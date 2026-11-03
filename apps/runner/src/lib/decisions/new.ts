@@ -1,7 +1,7 @@
 // New decisions, all default-off (BOOP-94).
 //
 // BOOP-90 through BOOP-93 replace parsing — like-for-like, the
-// same questions asked through a cheaper transport. These seven are
+// same questions asked through a cheaper transport. These nine are
 // different: each adds behaviour that did not exist, and each has
 // a new failure mode. So each ships dark behind its own
 // `BOOP_DECISION_<NAME>` switch, the same posture
@@ -11,7 +11,7 @@
 // today's behaviour byte for byte. That is the property
 // `every decision defaults off` in decisions.test.ts pins.
 //
-// Two of the seven have a measured justification:
+// Two of the first seven have a measured justification:
 //   - Meaning drift is the real risk of a text-rewriting
 //     polisher, and nothing checked it. The 2026-09-17 canon#5 run
 //     shipped a two-iteration small-drift loop that ended where it
@@ -23,7 +23,7 @@
 //     "this fix does not address the finding it claims to fix".
 //
 // One convention for "unavailable", spelled the same way in all
-// seven so a reader does not have to learn it per entry:
+// nine so a reader does not have to learn it per entry:
 //
 //   - A scalar answer (`decideComplexityTier`, `isBotBump`,
 //     `hasSameClaims`) has an arm for "no answer": `null` for the
@@ -53,7 +53,14 @@
 
 import { decisionLensRow, resolveDecider } from "./client.ts";
 import { clearsThreshold, isDecisionEnabled, type DecisionName } from "./policy.ts";
-import type { Ctx, Deps } from "../../types.ts";
+import {
+  SEVERITY_CRITERIA,
+  SEVERITY_ORDER,
+  type Ctx,
+  type Deps,
+  type Finding,
+  type Severity,
+} from "../../types.ts";
 import type {
   DecisionQuestion,
   DecisionsResponse,
@@ -534,4 +541,193 @@ export async function decideStageVerdict(
   }
   if (answer.choice === "complete") return "complete";
   return null;
+}
+
+// --- 8. project-rule escalation severity (BOOP-484) ----------------------
+
+/**
+ * The change an escalation is judged against.
+ *
+ * The runner holds no full diff where the escalator runs: the diff is
+ * a tool artifact, and re-reading it to feed one judgment would cost
+ * more than the judgment is worth. So the state carries what the
+ * pipeline already has — the changed-file set the walkthrough
+ * computed (BOOP-327) and that walkthrough's own account of the
+ * change.
+ */
+export type EscalateChange = {
+  /** Repo-relative paths this change touches. */
+  files?: readonly string[];
+  /** The walkthrough's one-paragraph account of the change. */
+  summary?: string;
+};
+
+const ESCALATE_MAX_FILES = 40;
+const ESCALATE_MAX_SUMMARY_CHARS = 2_000;
+const ESCALATE_MAX_BODY_CHARS = 800;
+
+/**
+ * Which severity a project-rule violation should carry.
+ *
+ * The escalator's regex asks "is there an emoji on a code path in
+ * this body?" — a narrow proxy for the question it actually needs
+ * answered: "is this severity right for this change?". This asks that
+ * question: a `choice` over the canonical ladder, judged from the
+ * change and the finding's own body. The answer may name a tier ABOVE
+ * the reported one (an escalation, what the regex would have said) or
+ * one below it (the model does not think this rises to Blocking) —
+ * and preventing that false Blocking is the point of the decision.
+ *
+ * Returns the findings the gate cleared, keyed by id. An absent id
+ * carries no signal — the switch is off, the call failed, the answer
+ * was below threshold, or it named a tier we did not ask for — and
+ * the caller escalates it the way it always has.
+ */
+export async function decideRuleEscalation(
+  candidates: Finding[],
+  change: EscalateChange,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<Map<string, Severity>> {
+  const env = deps.env ?? {};
+  const cleared = new Map<string, Severity>();
+  if (!isDecisionEnabled("rule_escalate", env)) return cleared;
+  const targets = candidates.filter((f) => f && f.id && f.body);
+  if (targets.length === 0) return cleared;
+
+  const questions: Record<string, DecisionQuestion> = {};
+  for (const [i] of targets.entries()) {
+    questions[`sev_${i}`] = {
+      type: "choice",
+      instructions:
+        `The finding at \`findings[${i}]\` reports a violation of the project's own ` +
+        `SKILL.md rule. What severity should it carry, judged from \`change\` and its body?`,
+      criteria: SEVERITY_CRITERIA,
+    };
+  }
+  const response = await ask(
+    {
+      state: {
+        // The diff as the pipeline carries it: the touched-file set
+        // plus the walkthrough. The full text is never inlined — it
+        // is a tool artifact, and a review-size diff would dwarf
+        // every question in the request.
+        diff: {
+          files: (change.files ?? []).slice(0, ESCALATE_MAX_FILES),
+          summary: (change.summary ?? "").slice(0, ESCALATE_MAX_SUMMARY_CHARS),
+        },
+        findings: targets.map(escalationStateFor),
+      },
+      questions,
+    },
+    "rule_escalate",
+    ctx,
+    deps,
+  );
+  if (!response) return cleared;
+
+  targets.forEach((f, i) => {
+    const answer = response.answers[`sev_${i}`];
+    if (!answer || answer.type !== "choice") return;
+    if (!clearsThreshold(answer, "rule_escalate", env)) return;
+    if (!isSeverity(answer.choice)) return;
+    cleared.set(f.id, answer.choice);
+    deps.log?.("decisions", "rule escalation severity decided", {
+      id: f.id,
+      reported: f.severity,
+      decided: answer.choice,
+    });
+  });
+  return cleared;
+}
+
+function escalationStateFor(f: Finding) {
+  return {
+    id: f.id,
+    expert: f.expert,
+    title: f.title,
+    severity: f.severity,
+    path: f.path ?? "",
+    line: f.line ?? 0,
+    body: (f.body || "").slice(0, ESCALATE_MAX_BODY_CHARS),
+  };
+}
+
+function isSeverity(value: string): value is Severity {
+  return (SEVERITY_ORDER as readonly string[]).includes(value);
+}
+
+// --- 9. mined-rule promotion gate (BOOP-484) -----------------------------
+
+/** What the gate reads off a candidate: the rule text and nothing else. */
+type MinedRuleLike = { rule_body: string };
+
+const MINED_RULE_MAX_BODY_CHARS = 2_000;
+
+/**
+ * Does this mined rule deserve a place on the panel?
+ *
+ * The miner's answer is already parsed defensively — a malformed
+ * document, a candidate with no body, one with no source PRs, and a
+ * confidence outside 0..1 never become candidates. What nothing
+ * asked is whether a WELL-FORMED rule is worth promoting: a weak
+ * mine emits five fluent, correctly shaped rules about nothing, and
+ * today all five reach the receiver and every later lens.
+ *
+ * One `noul` per candidate. Above threshold the rule is promoted; at
+ * or below it the rule is HELD, which is the conservative direction
+ * — a rule that should not be on the panel costs attention every
+ * review, a held rule costs one missed suggestion.
+ *
+ * Fail-forward the way every decision here does: a null response —
+ * the switch is off, the call threw, the breaker is open — is not a
+ * low answer, and the caller promotes everything, which is what the
+ * pipeline did before this existed.
+ */
+export async function shouldPromoteMinedRules<T extends MinedRuleLike>(
+  candidates: T[],
+  ctx: Ctx,
+  deps: Deps,
+): Promise<{ promoted: T[]; held: T[] }> {
+  const env = deps.env ?? {};
+  if (!isDecisionEnabled("mined_rule_promote", env)) {
+    return { promoted: candidates, held: [] };
+  }
+  const targets = candidates.filter((c) => c && typeof c.rule_body === "string" && c.rule_body.trim() !== "");
+  if (targets.length === 0) return { promoted: candidates, held: [] };
+
+  const questions: Record<string, DecisionQuestion> = {};
+  for (const [i] of targets.entries()) {
+    questions[`promote_${i}`] = {
+      type: "noul",
+      instructions:
+        `Is \`candidates[${i}].rule_body\` a durable project rule — a convention ` +
+        `this team actually follows — rather than a one-off remark about a single fix?`,
+    };
+  }
+  const response = await ask(
+    {
+      state: {
+        candidates: targets.map((c) => ({
+          rule_body: c.rule_body.slice(0, MINED_RULE_MAX_BODY_CHARS),
+        })),
+      },
+      questions,
+    },
+    "mined_rule_promote",
+    ctx,
+    deps,
+  );
+  // No answer is not a "no": promote, which is today's behaviour.
+  if (!response) return { promoted: candidates, held: [] };
+
+  const cleared = new Set<T>();
+  targets.forEach((c, i) => {
+    const answer = response.answers[`promote_${i}`];
+    if (clearsThreshold(answer, "mined_rule_promote", env)) cleared.add(c);
+  });
+  return {
+    promoted: candidates.filter((c) => cleared.has(c) || !targets.includes(c)),
+    held: targets.filter((c) => !cleared.has(c)),
+  };
 }

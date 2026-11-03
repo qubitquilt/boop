@@ -40,8 +40,18 @@
 // promoting a finding about emoji in the README's chrome
 // (which is correct usage) or in a comment that already
 // documents the rule.
+//
+// BOOP-484: a typed question can answer what the heuristic only
+// approximates — "is this severity right for this change?" — so the
+// `rule_escalate` decision sits in front of the regex, default off.
+// The regex is the fallback, not the other way round: it decides
+// every finding the decision did not clearly answer, and it decides
+// all of them whenever the switch is off.
 
-import type { Finding } from "../types.ts";
+import { SEVERITY_ORDER, type Ctx, type Deps, type Finding, type Severity } from "../types.ts";
+import { TIER_WORD } from "./table_row.ts";
+import { isDecisionEnabled } from "./decisions/policy.ts";
+import { decideRuleEscalation, type EscalateChange } from "./decisions/new.ts";
 
 // EMOJI_CODEPOINT_RE matches a single non-ASCII emoji code
 // point. We intentionally don't try to match the full
@@ -66,12 +76,62 @@ export type EscalateReport = {
   samples: Array<{ id: string; path: string; line: number; reason: string }>;
 };
 
-// escalateFindings walks the kill-filter output and re-tags
-// findings whose bodies violate SKILL.md's payload-emoji
-// rule. Returns the (possibly mutated) findings list plus a
-// small report the caller can log.
-export function escalateFindings(
+const REGEX_REASON =
+  "SKILL.md: emoji in code payload (chrome-only, no emote exception)";
+
+const DECIDED_REASON =
+  "SKILL.md payload rule; severity chosen by the rule_escalate decision";
+
+// The note appended to an escalated body. Written once so the regex
+// path and the decision path cannot drift into two notices that read
+// differently in the same posted comment.
+const ESCALATION_NOTE =
+  `SKILL.md says "No emoji in any comment body. Emoji belongs only in chrome — the status thread, the review header, the README — not in user-visible payloads." ` +
+  `The 🐾 here is in a code path that builds a payload string; strip all emoji from payloads; there is no emote exception for user-visible strings.`;
+
+/**
+ * Does the regex say this finding violates the payload-emoji rule?
+ *
+ * The heuristic, and the fallback for every finding the
+ * `rule_escalate` decision does not answer (BOOP-484). Callers pass
+ * a finding they have already checked for `body`.
+ */
+function triggersEscalation(f: Finding): boolean {
+  return (
+    f.severity !== "blocking" &&
+    EMOJI_CODEPOINT_RE.test(f.body) &&
+    typeof f.path === "string" &&
+    CODE_PATH_RE.test(f.path) &&
+    Number.isInteger(f.line) &&
+    STRING_LITERAL_HINT_RE.test(f.body)
+  );
+}
+
+/** Is `candidate` higher on the ladder than `current`? Most severe first. */
+function isPromotion(current: Severity, candidate: Severity): boolean {
+  const from = SEVERITY_ORDER.indexOf(current);
+  const to = SEVERITY_ORDER.indexOf(candidate);
+  return from >= 0 && to >= 0 && to < from;
+}
+
+function escalationNote(severity: Severity): string {
+  // TIER_WORD is the runner's canonical tier spelling; table_row.ts
+  // owns it, and an unknown tier falls back to the raw value rather
+  // than rendering "undefined" in a posted comment.
+  return `\n\n> **Escalated to ${TIER_WORD[severity] ?? severity} by runner:** ${ESCALATION_NOTE}`;
+}
+
+/**
+ * One pass over the kill-filter output.
+ *
+ * `chosen` carries the severities the `rule_escalate` decision
+ * cleared, keyed by finding id. A finding the decision answered is
+ * tagged with the severity it named; every other finding is decided
+ * by the regex, which is what every run before BOOP-484 did.
+ */
+function escalatePass(
   findings: Finding[],
+  chosen: ReadonlyMap<string, Severity>,
 ): { findings: Finding[]; report: EscalateReport } {
   const samples: EscalateReport["samples"] = [];
   let escalated = 0;
@@ -88,33 +148,106 @@ export function escalateFindings(
       out.push(f);
       continue;
     }
-    if (
-      f.severity !== "blocking" &&
-      EMOJI_CODEPOINT_RE.test(f.body) &&
-      typeof f.path === "string" &&
-      CODE_PATH_RE.test(f.path) &&
-      Number.isInteger(f.line) &&
-      STRING_LITERAL_HINT_RE.test(f.body)
-    ) {
+    const decided = chosen.get(f.id);
+    if (decided !== undefined) {
+      // The decision is authoritative: it named the tier this
+      // finding should carry, and the regex never second-guesses
+      // an answer it has. Naming the tier the expert already
+      // reported is an answer too — it says "no escalation here".
+      //
+      // It is an escalation when that tier is higher, and a
+      // de-escalation when it is lower — a confident "this is not
+      // a Blocking finding" is exactly the false positive the
+      // regex cannot tell apart. Only a promotion is counted, and
+      // only a promotion is annotated: a de-escalated finding is
+      // not a rule violation, so it ships as the expert wrote it.
+      const promotion = isPromotion(f.severity, decided);
+      if (promotion) {
+        escalated += 1;
+        if (samples.length < 5) {
+          samples.push({
+            id: f.id,
+            path: f.path ?? "",
+            line: f.line ?? 0,
+            reason: DECIDED_REASON,
+          });
+        }
+      }
+      out.push({
+        ...f,
+        severity: decided,
+        body: promotion ? `${f.body}${escalationNote(decided)}` : f.body,
+      });
+      continue;
+    }
+    if (triggersEscalation(f)) {
       escalated += 1;
       if (samples.length < 5) {
         samples.push({
           id: f.id,
-          path: f.path,
-          line: f.line as number,
-          reason: "SKILL.md: emoji in code payload (chrome-only, no emote exception)",
+          path: f.path ?? "",
+          line: f.line ?? 0,
+          reason: REGEX_REASON,
         });
       }
       out.push({
         ...f,
         severity: "blocking",
-        body:
-          `${f.body}\n\n` +
-          `> **Escalated to Blocking by runner:** SKILL.md says "No emoji in any comment body. Emoji belongs only in chrome — the status thread, the review header, the README — not in user-visible payloads." The 🐾 here is in a code path that builds a payload string; strip all emoji from payloads; there is no emote exception for user-visible strings.`,
+        body: `${f.body}${escalationNote("blocking")}`,
       });
       continue;
     }
     out.push(f);
   }
   return { findings: out, report: { examined: findings?.length || 0, escalated, samples } };
+}
+
+// escalateFindings walks the kill-filter output and re-tags
+// findings whose bodies violate SKILL.md's payload-emoji
+// rule. Returns the (possibly mutated) findings list plus a
+// small report the caller can log.
+//
+// The regex-only pass: this is today's behaviour, untouched, and
+// what `escalateFindingsWithDecision` falls back to whenever the
+// decision says nothing.
+export function escalateFindings(
+  findings: Finding[],
+): { findings: Finding[]; report: EscalateReport } {
+  return escalatePass(findings, new Map());
+}
+
+/**
+ * The same pass, with the `rule_escalate` decision in front of it.
+ *
+ * Default off. With `BOOP_DECISION_RULE_ESCALATE` unset no request
+ * is issued and the result is byte-for-byte what
+ * `escalateFindings` returns today.
+ *
+ * Only findings the regex already flagged are asked about — the
+ * decision judges a violation, it does not go looking for one — so
+ * a run whose findings are all clean still costs zero calls.
+ */
+export async function escalateFindingsWithDecision(
+  findings: Finding[],
+  change: EscalateChange,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<{ findings: Finding[]; report: EscalateReport }> {
+  const chosen = new Map<string, Severity>();
+  if (isDecisionEnabled("rule_escalate", deps?.env ?? {})) {
+    const candidates = (findings || []).filter(
+      (f) => f && f.body && f.kind !== "non-issue" && triggersEscalation(f),
+    );
+    if (candidates.length > 0) {
+      for (const [id, severity] of await decideRuleEscalation(
+        candidates,
+        change,
+        ctx,
+        deps,
+      )) {
+        chosen.set(id, severity);
+      }
+    }
+  }
+  return escalatePass(findings, chosen);
 }

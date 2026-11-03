@@ -25,7 +25,7 @@ import {
   findBorderlineDrops,
   reviewBorderlineDrops,
 } from "./decisions/backstops.ts";
-import { escalateFindings } from "./rule_escalate.ts";
+import { escalateFindingsWithDecision } from "./rule_escalate.ts";
 import {
   adversaryEnabled,
   adversaryThreshold,
@@ -67,7 +67,7 @@ export async function gatherSubStage(_ctx: Ctx, deps: Deps, overrides: Overrides
 
 
 export async function killFilterSubStage(
-  _ctx: Ctx,
+  ctx: Ctx,
   deps: Deps,
   _overrides: Overrides,
   state: State,
@@ -79,7 +79,7 @@ export async function killFilterSubStage(
   // the ones that missed by a word or two.
   const borderline = await reviewBorderlineDrops(
     findBorderlineDrops(result.rejected),
-    _ctx,
+    ctx,
     deps,
   );
   state.findings = [...result.findings, ...borderline.reinstated];
@@ -96,7 +96,12 @@ export async function killFilterSubStage(
   // Optional / Follow-up. Both run before the narrator sees
   // the findings, so the summary's triage table reflects
   // the rule-aware severity.
-  const escalated = escalateFindings(state.findings);
+  const escalated = await escalateFindingsWithDecision(
+    state.findings,
+    { files: ctx.changedPaths, summary: state.walkthrough },
+    ctx,
+    deps,
+  );
   state.findings = escalated.findings;
   deps.log("kill-filter", "applied mechanical gate", {
     emitted: (state.findings || []).length + result.rejectedCount,

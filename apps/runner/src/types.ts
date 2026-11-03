@@ -1273,6 +1273,24 @@ export const SEVERITY_ORDER = [
 ] as const;
 export type Severity = (typeof SEVERITY_ORDER)[number];
 
+/**
+ * What each severity means, for a decision that has to choose one.
+ *
+ * Lives beside the ladder it describes and is checked against it
+ * (`satisfies`), so a fifth severity added to `SEVERITY_ORDER`
+ * breaks the build here instead of drifting into a second, quietly
+ * incomplete copy. Both decision call sites that ask "which
+ * severity is right?" — the `expert_severity` backstop
+ * (lib/decisions/backstops.ts) and the `rule_escalate` decision
+ * (lib/decisions/new.ts) — read this table.
+ */
+export const SEVERITY_CRITERIA: Record<string, string> = {
+  blocking: "would survive an honest 'I disagree' and must be fixed before merge",
+  "follow-up": "real, fix soon",
+  optional: "nice to have",
+  info: "context, no action required",
+} satisfies Record<Severity, string>;
+
 export type Finding = {
   id: string;
   expert: string;

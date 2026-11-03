@@ -9,8 +9,11 @@ import {
   creditNotVerifiable,
   checkAttribution,
   decideStageVerdict,
+  shouldPromoteMinedRules,
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
+import { escalateFindings, escalateFindingsWithDecision } from "./rule_escalate.ts";
+import { runMinedRulesMiner } from "./mined_rules.ts";
 import {
   configureDispatchCeiling,
   configureResolvedSkills,
@@ -564,4 +567,274 @@ test("the stage verdict ships dark in the policy table", async () => {
     false,
     "stage_verdict must ship dark",
   );
+});
+
+// --- BOOP-484: the project-rule escalation severity ----------------------
+
+const CHANGE = { files: ["apps/receiver/internal/webhook/handler.go"], summary: "adds a rate-limit reply" };
+
+// The boop-210 shape: an emoji in a payload built on a code path.
+const PAYLOAD_FINDING: Finding = {
+  id: "O-1",
+  expert: "readability",
+  severity: "optional",
+  title: "emoji in reply body",
+  body:
+    "The reply body embeds a 🐾 emoji. Keep it if the voice is intentional, " +
+    "but the rest of the codebase keeps emoji in chrome, not payloads — " +
+    "the reply is built via fmt.Sprintf so it ends up in the comment.",
+  path: "apps/receiver/internal/webhook/handler.go",
+  line: 789,
+};
+
+function escDeps(over: Record<string, unknown>): Deps {
+  return depsWith({
+    decide: async () => choiceAnswer("sev_0", "blocking"),
+    ...over,
+  });
+}
+
+test("rule escalation is off by default and issues no request", async () => {
+  let called = 0;
+  const deps = escDeps({
+    decide: async () => {
+      called += 1;
+      return choiceAnswer("sev_0", "follow-up");
+    },
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(called, 0);
+  assert.equal(out.findings[0]!.severity, "blocking", "the regex decides");
+  assert.equal(out.report.escalated, 1);
+});
+
+test("a cleared escalation choice names the severity the finding gets", async () => {
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("sev_0", "follow-up"),
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(out.findings[0]!.severity, "follow-up");
+  assert.match(out.findings[0]!.body, /Escalated to Follow-up by runner/);
+  assert.equal(out.report.escalated, 1);
+  assert.equal(out.report.samples[0]!.reason, "SKILL.md payload rule; severity chosen by the rule_escalate decision");
+});
+
+test("a cleared escalation can hold a finding BELOW Blocking", async () => {
+  // The point of the decision: the regex cannot tell a real payload
+  // violation from a passing mention, and it always says Blocking.
+  // A confident milder tier wins and no escalation is counted.
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("sev_0", "info"),
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(out.findings[0]!.severity, "info");
+  assert.equal(out.findings[0]!.body, PAYLOAD_FINDING.body, "no escalation note");
+  assert.equal(out.report.escalated, 0);
+  assert.equal(out.report.samples.length, 0);
+});
+
+test("a decision naming the reported tier is an answer, not silence", async () => {
+  // The candidate set is only what the regex flagged, so silence
+  // here would escalate to Blocking anyway. "Optional is right" has
+  // to mean the regex stands down.
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("sev_0", "optional"),
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(out.findings[0]!.severity, "optional");
+  assert.equal(out.findings[0]!.body, PAYLOAD_FINDING.body, "no escalation note");
+  assert.equal(out.report.escalated, 0);
+});
+
+test("an escalation below the threshold leaves the regex path in charge", async () => {
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("sev_0", "follow-up", 0.1),
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(out.findings[0]!.severity, "blocking", "the regex decides as today");
+  assert.equal(out.report.escalated, 1);
+  assert.equal(
+    out.report.samples[0]!.reason,
+    "SKILL.md: emoji in code payload (chrome-only, no emote exception)",
+  );
+});
+
+test("an escalation that names a tier we did not ask for is no answer", async () => {
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("sev_0", "catastrophic"),
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(out.findings[0]!.severity, "blocking", "the regex decides");
+});
+
+test("a throwing escalation call escalates the way the regex always has", async () => {
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => {
+      throw new Error("decisions: breaker open");
+    },
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(out.findings[0]!.severity, "blocking");
+  assert.equal(out.report.escalated, 1);
+});
+
+test("with the switch off the result is byte-for-byte escalateFindings", async () => {
+  const findings: Finding[] = [
+    PAYLOAD_FINDING,
+    { id: "F-2", expert: "design-pattern", severity: "follow-up", title: "magic number", body: "The literal 50 should be a constant. It calls fmt.Sprintf.", path: "apps/receiver/internal/webhook/handler.go", line: 42 },
+    { id: "N-3", expert: "load-performance", severity: "info", title: "load output identical", body: "The 🐾 marker is unchanged; built via fmt.Sprintf.", path: "apps/runner/scripts/k6.smoke.ts", line: 10, kind: "non-issue" },
+  ];
+  const deps = escDeps({});
+  const viaDecision = await escalateFindingsWithDecision(findings, CHANGE, ctx(), deps);
+  const viaRegex = escalateFindings(findings);
+  assert.deepEqual(viaDecision, viaRegex);
+});
+
+test("a finding the regex did not flag issues no escalation request", async () => {
+  let called = 0;
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => {
+      called += 1;
+      return choiceAnswer("sev_0", "blocking");
+    },
+  });
+  const clean: Finding = {
+    id: "F-1",
+    expert: "design-pattern",
+    severity: "follow-up",
+    title: "magic number",
+    body: "The literal 50 should be a constant.",
+    path: "apps/receiver/internal/webhook/handler.go",
+    line: 42,
+  };
+  const out = await escalateFindingsWithDecision([clean], CHANGE, ctx(), deps);
+  assert.equal(called, 0, "the decision judges a violation, it does not go looking for one");
+  assert.equal(out.findings[0]!.severity, "follow-up");
+});
+
+test("a served escalation decision logs its lens row", async () => {
+  const rows: import("../types.ts").LensTelemetry[] = [];
+  const deps = escDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decideLensTelemetry: rows,
+    decide: async () => ({
+      ...choiceAnswer("sev_0", "blocking"),
+      usage: { input_tokens: 5, output_tokens: 2, cost: 0.000002 },
+    }),
+  });
+  const out = await escalateFindingsWithDecision([PAYLOAD_FINDING], CHANGE, ctx(), deps);
+  assert.equal(out.findings[0]!.severity, "blocking");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.lens, "decisions:rule_escalate");
+  assert.equal(rows[0]!.inputTokens, 5);
+});
+
+// --- BOOP-484: the mined-rule promotion gate ------------------------------
+
+const MINER_ANSWER = JSON.stringify({
+  candidates: [
+    { rule_body: "Keep payloads emoji-free.", source_prs: [418], confidence: 0.8 },
+  ],
+});
+
+const CONFIRMED: Finding = {
+  id: "F-1",
+  expert: "readability",
+  severity: "optional",
+  title: "emoji in payload",
+  body: "b",
+  validatorVerdict: "confirmed",
+} as unknown as Finding;
+
+function minerCtx(): Ctx {
+  return {
+    ...ctx(),
+    dashboardUrl: "https://dash",
+    dashboardToken: "tok",
+    openrouterModel: "m",
+  } as unknown as Ctx;
+}
+
+function minerDeps(over: Record<string, unknown>): Deps {
+  return depsWith({
+    callOpenRouter: async () => ({
+      text: MINER_ANSWER,
+      durationMs: 1,
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }),
+    ...over,
+  });
+}
+
+test("the mined-rule promotion gate is off by default", async () => {
+  let called = 0;
+  const deps = minerDeps({
+    decide: async () => {
+      called += 1;
+      return noulAnswer("promote_0", 0.99);
+    },
+  });
+  const out = await runMinedRulesMiner(minerCtx(), deps, [CONFIRMED]);
+  assert.equal(called, 0);
+  assert.equal(out.length, 1, "the candidate is promoted as today");
+});
+
+test("a noul above threshold promotes the mined rule", async () => {
+  const deps = minerDeps({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async () => noulAnswer("promote_0", 0.95),
+  });
+  const out = await runMinedRulesMiner(minerCtx(), deps, [CONFIRMED]);
+  assert.equal(out.length, 1);
+});
+
+test("a noul below threshold leaves the mined rule unpromoted", async () => {
+  const deps = minerDeps({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async () => noulAnswer("promote_0", 0.05),
+  });
+  const out = await runMinedRulesMiner(minerCtx(), deps, [CONFIRMED]);
+  assert.equal(out.length, 0, "it stays unpromoted");
+});
+
+test("a failed promotion call promotes the way it always has", async () => {
+  // A null response is not a low answer: fail forward to today's
+  // behaviour rather than silently losing a rule.
+  const deps = minerDeps({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async () => {
+      throw new Error("decisions unreachable");
+    },
+  });
+  const out = await runMinedRulesMiner(minerCtx(), deps, [CONFIRMED]);
+  assert.equal(out.length, 1);
+});
+
+test("the promotion gate keys its answer per candidate", async () => {
+  const answer = {
+    answers: {
+      promote_0: { type: "noul", noul: 0.95 },
+      promote_1: { type: "noul", noul: 0.02 },
+    },
+    model: "m",
+    usage: { input_tokens: 1, output_tokens: 1 },
+  };
+  const deps = depsWith({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async () => answer,
+  });
+  const out = await shouldPromoteMinedRules(
+    [{ rule_body: "a real convention" }, { rule_body: "a one-off remark" }],
+    ctx(),
+    deps,
+  );
+  assert.deepEqual(out.promoted, [{ rule_body: "a real convention" }]);
+  assert.deepEqual(out.held, [{ rule_body: "a one-off remark" }]);
 });
