@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Shared evidence-integrity validation for the golden-miss analysis.
+"""Run-input evidence-integrity checks for the golden-miss analysis.
 
 classify.py (classification + writes) and make_tables.py (rendering) both
 reconcile their inputs against a run-fingerprint.json before producing
-output. This module is the single implementation of that reconciliation —
-run identity, candidate statuses, covered entries, and the derived evidence
-the renderer reads — so the two scripts cannot drift apart when the
-fingerprint schema changes.
+output. This module holds the loaders and the RUN-INPUT checks — results.json
+aggregates, the micro grounded recall, candidate statuses, covered entries,
+and changed_files.json — which change when the scoring schema changes. The
+checks over the DERIVED evidence the renderer reads (coverage-map.json,
+miss-classification.json) live in derived_evidence.py, because they change
+when the table layout or the derived-JSON schema changes; the two triggers
+are independent, so the two modules are.
 
 A fingerprint file describes exactly one run and must carry:
 
@@ -21,16 +24,6 @@ A fingerprint missing any of these fails loudly at load. A partial
 fingerprint must never narrow the checks to the subset it happens to carry:
 that fallback is the silent-regeneration bug this guard exists to stop.
 
-The module has two job groups with different triggers:
-
-  run-input checks      check_aggregates, check_micro_recall,
-                        check_changed_files, check_candidate_statuses,
-                        check_covered_entries — they change when the
-                        scoring schema changes
-  derived-evidence      check_coverage_map, check_classification_records —
-  checks                they change when the table layout or the derived
-                        JSON schema changes
-
 Contract: loaders (load_fingerprint, load_changed_files) raise SystemExit
 for an unreadable or incomplete input, because there is no partial result
 to return; every check_* helper is pure (takes already-loaded data) and
@@ -44,6 +37,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 REQUIRED_AGGREGATE_KEYS = (
     "pr_count",
@@ -59,6 +53,16 @@ REQUIRED_AGGREGATE_KEYS = (
 VALID_CANDIDATE_STATUSES = frozenset(
     {"matched_tp", "matched_fp", "novel_tp", "novel_fp"}
 )
+
+
+class ChangedFiles(NamedTuple):
+    """The parsed changed_files.json and the sha256 of the exact bytes it
+    was parsed from, as one value: a caller cannot separate them, so the
+    hash the guard checks always belongs to the object the caller
+    classifies with."""
+
+    data: dict
+    sha256: str
 
 
 def sha256_of(path: Path) -> str:
@@ -174,10 +178,10 @@ def check_micro_recall(results: dict, fingerprint: dict) -> list[str]:
     return []
 
 
-def load_changed_files(changed_path: Path) -> tuple[dict, str]:
+def load_changed_files(changed_path: Path) -> ChangedFiles:
     """Load changed_files.json once: the same bytes feed both the parsed
-    object and its sha256, so the hash a caller checks is the hash of the
-    object it will classify with.
+    object and its sha256, returned as one ChangedFiles value so the
+    pairing is a property of the type.
 
     Raises SystemExit for a missing or unparseable file (a loader, not a
     check): there is no partial result to return, and a caller that
@@ -197,31 +201,32 @@ def load_changed_files(changed_path: Path) -> tuple[dict, str]:
             "fetch_changed_files.py rather than classifying from a "
             "corrupt diff input"
         ) from error
-    return changed, hashlib.sha256(raw).hexdigest()
+    return ChangedFiles(data=changed, sha256=hashlib.sha256(raw).hexdigest())
 
 
 def check_changed_files(
-    changed: dict, actual_sha256: str, results: dict, fingerprint: dict
+    changed_files: ChangedFiles, results: dict, fingerprint: dict
 ) -> list[str]:
     """changed_files.json identity: the sha256 pinned in the fingerprint,
     and a PR-key set exactly equal to results.json's per-PR keys.
 
     changed_files.json decides every scope classification (class a vs
     b/c/d), so it must be bound to the recorded run before anything is
-    written or rendered. Takes the object and its hash from
+    written or rendered. Takes the ChangedFiles snapshot from
     load_changed_files, so the data checked here is exactly the data the
-    caller classifies with. Returns failure strings.
+    caller classifies with, under the hash it is checked under. Returns
+    failure strings.
     """
     failures = []
     expected_hash = fingerprint["changed_files_sha256"]
-    if actual_sha256 != expected_hash:
+    if changed_files.sha256 != expected_hash:
         failures.append(
-            f"changed_files.json sha256 mismatch: {actual_sha256} != recorded "
-            f"{expected_hash} — the diff inputs changed since the committed "
-            "analysis was derived"
+            f"changed_files.json sha256 mismatch: {changed_files.sha256} != "
+            f"recorded {expected_hash} — the diff inputs changed since the "
+            "committed analysis was derived"
         )
     results_pr_keys = {pr["pr_key"] for pr in results["per_pr"]}
-    changed_pr_keys = set(changed.keys())
+    changed_pr_keys = set(changed_files.data.keys())
     if results_pr_keys != changed_pr_keys:
         missing = sorted(results_pr_keys - changed_pr_keys)
         extra = sorted(changed_pr_keys - results_pr_keys)
@@ -328,7 +333,9 @@ def check_candidate_statuses(
             f"{recorded_total}"
         )
     # Compared directly, like candidate_count above: a per-PR block missing
-    # the key must fail, never skip the check.
+    # the key must fail, never skip the check. results.json records the
+    # novel-FP candidate count under the name unmatched_fp_count — the
+    # different name is results.json's, not a different value.
     if novel_tp_count != recorded_metrics.get("novel_tp_count"):
         failures.append(
             f"{pr_key}: novel_tp candidates ({novel_tp_count}) != recorded "
@@ -342,141 +349,3 @@ def check_candidate_statuses(
     return failures
 
 
-def check_coverage_map(coverage_rows: list[dict], fingerprint: dict) -> list[str]:
-    """Bind the rendered coverage-map totals to the fingerprint: the sum of
-    every per-PR row must reproduce the recorded aggregates, so a
-    coverage-map.json derived from a different run cannot be rendered with
-    a fingerprint that happens to match results.json. Returns failure
-    strings."""
-    failures = []
-    totals = {
-        key: sum(row[key] for row in coverage_rows)
-        for key in (
-            "golden_tp",
-            "candidates",
-            "matched_tp",
-            "novel_tp",
-            "covered_golden_tp",
-            "matched_fp",
-            "unmatched_fp",
-        )
-    }
-    fingerprint_aggregates = fingerprint["aggregates"]
-    bindings = {
-        "golden_tp": fingerprint_aggregates["golden_tp_count"],
-        "candidates": fingerprint_aggregates["candidate_count"],
-        "matched_tp": fingerprint_aggregates["matched_tp_count"],
-        "novel_tp": fingerprint_aggregates["novel_tp_count"],
-        "unmatched_fp": fingerprint_aggregates["novel_fp_count"],
-        # covered_golden_tp counts golden TP entries, not candidates; the
-        # recorded aggregate for it is golden_covered_count.
-        "covered_golden_tp": fingerprint_aggregates["golden_covered_count"],
-    }
-    for rendered_key, expected_value in bindings.items():
-        if totals[rendered_key] != expected_value:
-            failures.append(
-                f"coverage-map.json total {rendered_key} "
-                f"({totals[rendered_key]}) does not reconcile with the "
-                f"fingerprint ({expected_value}) for run "
-                f"{fingerprint['run']} — the rendered evidence belongs to "
-                "a different run"
-            )
-    matched_fp_expected = (
-        fingerprint_aggregates["matched_count"]
-        - fingerprint_aggregates["matched_tp_count"]
-    )
-    if totals["matched_fp"] != matched_fp_expected:
-        failures.append(
-            f"coverage-map.json total matched_fp "
-            f"({totals['matched_fp']}) does not reconcile with "
-            f"matched_count - matched_tp_count ({matched_fp_expected}) for "
-            f"run {fingerprint['run']}"
-        )
-    return failures
-
-
-# The miss-classification class label -> the coverage-row column that
-# renders it. The "matched" class counts golden TP entries (not candidates),
-# which is why the coverage column is called covered_golden_tp.
-CLASS_TO_COVERAGE_COLUMN = {
-    "matched": "covered_golden_tp",
-    "a": "miss_a_scope",
-    "b": "miss_b_coverage",
-    "c": "miss_c_matching",
-    "d": "miss_d_on_file_other_issue",
-}
-
-
-def check_classification_records(
-    classification_records: dict, coverage_rows: list[dict], fingerprint: dict
-) -> list[str]:
-    """Bind the rendered per-PR class counts to the coverage-map rows they
-    sit beside: for every rendered PR the miss-classification records must
-    produce exactly the a/b/c/d counts and the covered-entry count the row
-    displays, AND their sum must equal the row's golden TP total. A PR
-    missing from the records fails instead of counting as zero; a PR
-    present only in the records fails instead of going uncounted; a record
-    whose class was moved (d to matched, say) fails even though its TP
-    count is unchanged; and offsetting golden_tp edits across rows fail the
-    per-PR total check even though the run-wide sum holds.
-
-    Returns failure strings.
-    """
-    failures = []
-    rendered_pr_keys = {row["pr_key"] for row in coverage_rows}
-    unrendered_pr_keys = sorted(set(classification_records) - rendered_pr_keys)
-    if unrendered_pr_keys:
-        failures.append(
-            "miss-classification.json holds PRs coverage-map.json does not "
-            f"render ({', '.join(unrendered_pr_keys)}) — the derived "
-            "evidence disagrees with itself"
-        )
-
-    for row in coverage_rows:
-        pr_key = row["pr_key"]
-        if pr_key not in classification_records:
-            failures.append(
-                f"miss-classification.json has no records for {pr_key}, "
-                "but coverage-map.json renders it — the derived evidence "
-                "disagrees with itself"
-            )
-            continue
-        class_counts = {key: 0 for key in CLASS_TO_COVERAGE_COLUMN}
-        for record in classification_records[pr_key]:
-            if record["tp_fp"] == "tp":
-                class_counts[record["class"]] += 1
-        rendered_row = {
-            class_key: row[column]
-            for class_key, column in CLASS_TO_COVERAGE_COLUMN.items()
-        }
-        for class_key, expected_value in rendered_row.items():
-            if class_counts[class_key] != expected_value:
-                failures.append(
-                    f"miss-classification.json holds {class_counts[class_key]} "
-                    f"class-{class_key} golden TPs for {pr_key}, "
-                    f"coverage-map.json renders {expected_value} — the "
-                    "derived evidence disagrees with itself"
-                )
-        classified_total = sum(class_counts.values())
-        if classified_total != row["golden_tp"]:
-            failures.append(
-                f"miss-classification.json holds {classified_total} golden "
-                f"TPs for {pr_key}, coverage-map.json renders "
-                f"{row['golden_tp']} — the derived evidence disagrees with "
-                "itself"
-            )
-
-    total_classified_tps = sum(
-        1
-        for pr_records in classification_records.values()
-        for record in pr_records
-        if record["tp_fp"] == "tp"
-    )
-    if total_classified_tps != fingerprint["aggregates"]["golden_tp_count"]:
-        failures.append(
-            f"miss-classification.json holds {total_classified_tps} golden "
-            f"TPs across the run, the fingerprint says "
-            f"{fingerprint['aggregates']['golden_tp_count']} for run "
-            f"{fingerprint['run']}"
-        )
-    return failures

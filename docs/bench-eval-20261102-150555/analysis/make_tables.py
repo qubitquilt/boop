@@ -33,6 +33,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import derived_evidence
 import evidence_guard
 
 HERE = Path(__file__).resolve().parent
@@ -284,11 +285,15 @@ def missed_category_all25(records: dict, golden_tp_count: int) -> str:
 
 def render_tables(
     classification_records: dict, coverage_rows: list[dict],
-    changed_files: dict, micro_recall: float, fingerprint_aggregates: dict,
+    changed_files: dict, fingerprint: dict,
 ) -> str:
     """Assemble the markdown tables from validated evidence. Rendering only:
     it never loads or checks a file, so a new table or column cannot change
-    the integrity gate."""
+    the integrity gate. Every run-level value comes from the fingerprint in
+    one consistent form; check_micro_recall has already established that
+    the recorded recall equals the fingerprint's."""
+    fingerprint_aggregates = fingerprint["aggregates"]
+    micro_recall = fingerprint["micro_grounded_recall"]
     out: list[str] = []
     out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
     for pk in ZERO_RECALL_PRS:
@@ -338,7 +343,6 @@ def main() -> None:
 
     derived_dir = Path(args.analysis_dir)
     fingerprint = evidence_guard.load_fingerprint(Path(args.fingerprint_file))
-    fingerprint_aggregates = fingerprint["aggregates"]
     results = json.loads(Path(args.results_json).read_text())
 
     # Run identity: results.json must be the fingerprinted run's, in
@@ -346,18 +350,17 @@ def main() -> None:
     integrity_failures = evidence_guard.check_aggregates(results, fingerprint)
     integrity_failures.extend(evidence_guard.check_micro_recall(results, fingerprint))
 
-    # The rendered evidence must belong to the same run. All derived-evidence
-    # reconciliation lives in evidence_guard (the single implementation both
-    # scripts share): changed_files.json pinned by sha256, the coverage-map
-    # totals bound to the fingerprint, and the miss-classification class
-    # counts bound to the coverage rows they render beside.
-    changed_files, changed_sha256 = evidence_guard.load_changed_files(
+    # The rendered evidence must belong to the same run. The run-input
+    # checks live in evidence_guard, the derived-evidence checks in
+    # derived_evidence (one implementation each, shared by both scripts):
+    # changed_files.json pinned by sha256, the coverage-map totals bound to
+    # the fingerprint, and the miss-classification class counts bound to
+    # the coverage rows they render beside.
+    changed_files_snapshot = evidence_guard.load_changed_files(
         derived_dir / "changed_files.json"
     )
     integrity_failures.extend(
-        evidence_guard.check_changed_files(
-            changed_files, changed_sha256, results, fingerprint
-        )
+        evidence_guard.check_changed_files(changed_files_snapshot, results, fingerprint)
     )
 
     coverage_path = derived_dir / "coverage-map.json"
@@ -368,7 +371,9 @@ def main() -> None:
             "--analysis-dir)"
         )
     coverage_rows = json.loads(coverage_path.read_text())
-    integrity_failures.extend(evidence_guard.check_coverage_map(coverage_rows, fingerprint))
+    integrity_failures.extend(
+        derived_evidence.check_coverage_map(coverage_rows, fingerprint)
+    )
 
     classification_path = derived_dir / "miss-classification.json"
     if not classification_path.exists():
@@ -379,7 +384,7 @@ def main() -> None:
         )
     classification_records = json.loads(classification_path.read_text())
     integrity_failures.extend(
-        evidence_guard.check_classification_records(
+        derived_evidence.check_classification_records(
             classification_records, coverage_rows, fingerprint
         )
     )
@@ -394,11 +399,10 @@ def main() -> None:
         )
         raise SystemExit(1)
 
-    micro_recall = evidence_guard.recorded_micro_recall(results)
     print(
         render_tables(
-            classification_records, coverage_rows, changed_files,
-            micro_recall, fingerprint_aggregates,
+            classification_records, coverage_rows, changed_files_snapshot.data,
+            fingerprint,
         )
     )
 

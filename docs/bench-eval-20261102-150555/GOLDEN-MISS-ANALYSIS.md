@@ -101,11 +101,15 @@ the FP column. Golden `scope` labels (`introduced-by-pr` / `pre-existing` /
 
 **Scripts** (checked in under `analysis/`, each re-runnable; `--run-dir`
 defaults to this directory and errors with directions until the artifacts
-land here via PR #830). Evidence integrity lives in
-`analysis/evidence_guard.py`, one implementation shared by `classify.py`
-and `make_tables.py`; `--fingerprint-file` names a per-run configuration
-file (default: `analysis/run-fingerprint.json`, the fingerprint of run
-20261102-150555) in both scripts:
+land here via PR #830). Evidence integrity lives in two modules shared by
+`classify.py` and `make_tables.py`, split by what changes them:
+`analysis/evidence_guard.py` holds the loaders and the run-input checks
+(fingerprint schema, results.json aggregates, candidate statuses, covered
+entries, `changed_files.json` identity), and `analysis/derived_evidence.py`
+holds the derived-evidence checks (coverage-map totals and row schema,
+miss-classification class counts). `--fingerprint-file` names a per-run
+configuration file (default: `analysis/run-fingerprint.json`, the
+fingerprint of run 20261102-150555) in both scripts:
 
 ```sh
 python3 analysis/fetch_changed_files.py --corpus-dir <ReviewBench>/corpus \
@@ -116,8 +120,9 @@ python3 analysis/make_tables.py --results-json scoring/results.json
 #   the tables below from those JSONs (same-issue calls encoded there)
 ```
 
-The checks are fatal, and every one of them is implemented once in
-`evidence_guard.py`. The fingerprint file describes exactly one run and
+The checks are fatal, and every one of them is implemented once — run-input
+checks in `evidence_guard.py`, derived-evidence checks in
+`derived_evidence.py`. The fingerprint file describes exactly one run and
 must carry `run`, all eight `aggregates` keys (`pr_count`,
 `candidate_count`, `matched_count`, `matched_tp_count`, `novel_tp_count`,
 `novel_fp_count`, `golden_tp_count`, `golden_covered_count`),

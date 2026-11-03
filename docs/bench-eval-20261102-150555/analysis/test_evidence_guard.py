@@ -26,6 +26,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import derived_evidence
 import evidence_guard
 
 HERE = Path(__file__).resolve().parent
@@ -107,6 +108,7 @@ def coverage_rows() -> list[dict]:
     return [{
         "pr_key": PR_KEY,
         "golden_tp": 3,
+        "golden_fp_entries": 0,
         "candidates": 2,
         "matched_tp": 1,
         "matched_fp": 0,
@@ -246,8 +248,11 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(evidence_guard.check_micro_recall(results, complete_fingerprint()))
 
     def test_check_changed_files_detects_hash_mismatch(self):
+        snapshot = evidence_guard.ChangedFiles(
+            data={PR_KEY: ["src/a.py"]}, sha256="0" * 64
+        )
         failures = evidence_guard.check_changed_files(
-            {PR_KEY: ["src/a.py"]}, "0" * 64, results_document(), complete_fingerprint()
+            snapshot, results_document(), complete_fingerprint()
         )
         self.assertTrue(any("sha256 mismatch" in f for f in failures))
 
@@ -258,12 +263,11 @@ class CheckTests(unittest.TestCase):
             "pr_key": "other-owner_other-repo_9-00000000",
             "metrics": {"overall": dict(recorded_metrics())},
         })
-        failures = evidence_guard.check_changed_files(
-            {PR_KEY: ["src/a.py"]},
-            fingerprint["changed_files_sha256"],
-            results,
-            fingerprint,
+        snapshot = evidence_guard.ChangedFiles(
+            data={PR_KEY: ["src/a.py"]},
+            sha256=fingerprint["changed_files_sha256"],
         )
+        failures = evidence_guard.check_changed_files(snapshot, results, fingerprint)
         self.assertTrue(any("PR keys do not match" in f for f in failures))
 
     def test_load_changed_files_missing_exits(self):
@@ -277,17 +281,35 @@ class CheckTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 evidence_guard.load_changed_files(path)
 
-    def test_load_changed_files_returns_hash_of_the_parsed_object(self):
+    def test_load_changed_files_hashes_the_raw_bytes(self):
+        """The hash must be of the file's raw bytes, not of a
+        re-serialization of the parsed object: the fixture carries
+        non-canonical whitespace, so the two differ and a regression that
+        hashed json.dumps(changed) would fail here."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "changed_files.json"
-            content = json.dumps({PR_KEY: ["src/a.py"]})
-            path.write_text(content)
-            changed, actual_hash = evidence_guard.load_changed_files(path)
-        self.assertEqual(changed, {PR_KEY: ["src/a.py"]})
-        self.assertEqual(
-            actual_hash,
-            hashlib.sha256(content.encode("utf-8")).hexdigest(),
-        )
+            raw = '{ "%s" : [ "src/a.py" ] }' % PR_KEY  # non-canonical bytes
+            path.write_text(raw)
+            snapshot = evidence_guard.load_changed_files(path)
+        self.assertEqual(snapshot.data, {PR_KEY: ["src/a.py"]})
+        raw_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        self.assertEqual(snapshot.sha256, raw_hash)
+        reserialized_hash = hashlib.sha256(
+            json.dumps(snapshot.data).encode("utf-8")
+        ).hexdigest()
+        self.assertNotEqual(snapshot.sha256, reserialized_hash)
+
+    def test_check_coverage_map_rejects_unknown_column(self):
+        rows = coverage_rows()
+        rows[0]["made_up_column"] = 1
+        failures = derived_evidence.check_coverage_map(rows, complete_fingerprint())
+        self.assertTrue(any("does not match the row schema" in f for f in failures))
+
+    def test_check_coverage_map_rejects_missing_column(self):
+        rows = coverage_rows()
+        del rows[0]["covered_golden_tp"]
+        failures = derived_evidence.check_coverage_map(rows, complete_fingerprint())
+        self.assertTrue(any("does not match the row schema" in f for f in failures))
 
     def test_check_candidate_statuses_rejects_unknown_status(self):
         candidates_list = candidates()
@@ -326,12 +348,12 @@ class CheckTests(unittest.TestCase):
     def test_check_coverage_map_detects_drift(self):
         rows = coverage_rows()
         rows[0]["candidates"] = 999
-        failures = evidence_guard.check_coverage_map(rows, complete_fingerprint())
+        failures = derived_evidence.check_coverage_map(rows, complete_fingerprint())
         self.assertTrue(any("total candidates (999)" in f for f in failures))
 
     def test_check_coverage_map_passes_when_bound(self):
         self.assertEqual(
-            evidence_guard.check_coverage_map(coverage_rows(), complete_fingerprint()),
+            derived_evidence.check_coverage_map(coverage_rows(), complete_fingerprint()),
             [],
         )
 
@@ -343,7 +365,7 @@ class CheckTests(unittest.TestCase):
         moved = dict(records[PR_KEY][1])
         moved["class"] = "matched"  # b -> matched, no compensating change
         records[PR_KEY][1] = moved
-        failures = evidence_guard.check_classification_records(
+        failures = derived_evidence.check_classification_records(
             records, coverage_rows(), complete_fingerprint()
         )
         self.assertTrue(any("class-b golden TPs" in f for f in failures))
@@ -352,7 +374,7 @@ class CheckTests(unittest.TestCase):
     def test_check_classification_records_missing_pr_fails(self):
         records = classification_records()
         del records[PR_KEY]
-        failures = evidence_guard.check_classification_records(
+        failures = derived_evidence.check_classification_records(
             records, coverage_rows(), complete_fingerprint()
         )
         self.assertTrue(any("no records for" in f for f in failures))
@@ -365,7 +387,7 @@ class CheckTests(unittest.TestCase):
             {"golden_index": 0, "file": "src/z.py", "category": "testing",
              "severity": "low", "tp_fp": "tp", "class": "b"}
         ]
-        failures = evidence_guard.check_classification_records(
+        failures = derived_evidence.check_classification_records(
             records, coverage_rows(), complete_fingerprint()
         )
         self.assertTrue(any("does not render" in f for f in failures))
@@ -383,14 +405,14 @@ class CheckTests(unittest.TestCase):
         rows[1]["golden_tp"] = 2
         fingerprint = complete_fingerprint()
         fingerprint["aggregates"]["golden_tp_count"] = 6
-        failures = evidence_guard.check_classification_records(records, rows, fingerprint)
+        failures = derived_evidence.check_classification_records(records, rows, fingerprint)
         per_pr_total_failures = [f for f in failures if "golden TPs for" in f]
         self.assertEqual(len(per_pr_total_failures), 2)
         self.assertFalse(any("golden TPs across the run" in f for f in failures))
 
     def test_check_classification_records_passes_when_bound(self):
         self.assertEqual(
-            evidence_guard.check_classification_records(
+            derived_evidence.check_classification_records(
                 classification_records(), coverage_rows(), complete_fingerprint()
             ),
             [],

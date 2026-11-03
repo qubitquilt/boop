@@ -57,6 +57,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import derived_evidence
 import evidence_guard
 
 
@@ -196,17 +197,25 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
 
 
 def build_coverage_row(
-    pr_key: str, records: list[dict], recorded_metrics: dict,
-    matched_fp_count: int,
+    pr_key: str, records: list[dict], candidates: list[dict],
+    recorded_metrics: dict,
 ) -> dict:
     """The coverage-map row schema for one PR. Only this function decides
-    what a row holds, so a schema change touches it and nothing else."""
-    class_counts = {key: 0 for key in ("matched", "a", "b", "c", "d")}
+    what a row holds: recorded values come from recorded_metrics, golden
+    counts come from the classification records, and candidate counts come
+    from the candidate findings — every derived field names its source in
+    the signature. The class columns are composed from
+    derived_evidence.CLASS_TO_COVERAGE_COLUMN, so the class-to-column
+    pairing is declared once."""
+    class_counts = {key: 0 for key in derived_evidence.CLASS_TO_COVERAGE_COLUMN}
     for record in records:
         if record["tp_fp"] == "tp":
             class_counts[record["class"]] += 1
     golden_fp_entries = sum(1 for record in records if record["tp_fp"] == "fp")
-    return {
+    matched_fp_count = sum(
+        1 for candidate in candidates if candidate.get("status") == "matched_fp"
+    )
+    row = {
         "pr_key": pr_key,
         "golden_tp": recorded_metrics["golden_tp_count"],
         "golden_fp_entries": golden_fp_entries,
@@ -214,14 +223,14 @@ def build_coverage_row(
         "matched_tp": recorded_metrics["matched_tp_count"],
         "matched_fp": matched_fp_count,
         "novel_tp": recorded_metrics["novel_tp_count"],
+        # novel-FP candidates; results.json records the value as
+        # unmatched_fp_count.
         "unmatched_fp": recorded_metrics["unmatched_fp_count"],
         "grounded_recall": recorded_metrics["grounded_recall"],
-        "miss_a_scope": class_counts["a"],
-        "miss_b_coverage": class_counts["b"],
-        "miss_c_matching": class_counts["c"],
-        "miss_d_on_file_other_issue": class_counts["d"],
-        "covered_golden_tp": class_counts["matched"],
     }
+    for class_key, column in derived_evidence.CLASS_TO_COVERAGE_COLUMN.items():
+        row[column] = class_counts[class_key]
+    return row
 
 
 def classify_all_prs(
@@ -276,15 +285,8 @@ def classify_all_prs(
             pr_key, golden_doc, details[pr_key], changed[pr_key]
         )
         all_records[pr_key] = records
-
-        # matched_fp per PR is not in the per-PR overall block; read details.
-        matched_fp_count = sum(
-            1
-            for candidate in details[pr_key]
-            if candidate.get("status") == "matched_fp"
-        )
         coverage_rows.append(
-            build_coverage_row(pr_key, records, recorded_metrics, matched_fp_count)
+            build_coverage_row(pr_key, records, details[pr_key], recorded_metrics)
         )
 
     if sum_covered_tp_entries != fingerprint["aggregates"]["golden_covered_count"]:
@@ -333,8 +335,8 @@ def main() -> int:
     golden_dir = Path(args.golden_dir)
 
     # One read of changed_files.json: the guard checks the hash and PR keys
-    # of exactly the object the classifier consumes.
-    changed, changed_sha256 = evidence_guard.load_changed_files(
+    # of exactly the snapshot object the classifier consumes.
+    changed_files_snapshot = evidence_guard.load_changed_files(
         analysis / "changed_files.json"
     )
 
@@ -345,13 +347,11 @@ def main() -> int:
     # b/c/d), so it is pinned to the fingerprint by sha256 and its PR-key
     # set must equal the run's.
     failures.extend(
-        evidence_guard.check_changed_files(
-            changed, changed_sha256, results, fingerprint
-        )
+        evidence_guard.check_changed_files(changed_files_snapshot, results, fingerprint)
     )
 
     all_records, coverage_rows, classification_failures = classify_all_prs(
-        results, details, changed, golden_dir, fingerprint
+        results, details, changed_files_snapshot.data, golden_dir, fingerprint
     )
     failures.extend(classification_failures)
 
