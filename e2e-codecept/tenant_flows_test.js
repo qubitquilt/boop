@@ -402,6 +402,32 @@ async function rateFeedback(I, rating) {
   });
 }
 
+/**
+ * BOOP-475: the outcome assertions both submit-failure scenarios share.
+ * The form must state the failure, claim neither success line, and keep
+ * what the reader typed — whatever the receiver said or whether it
+ * answered at all.
+ */
+async function seeFailedSubmit(I, comment) {
+  I.seeElement('[data-testid="feedback-not-submitted"]');
+  await I.usePlaywrightTo(
+    "a failed submit claims nothing and loses nothing",
+    async ({ page }) => {
+      for (const claim of ["✓ Submitted", "Feedback recorded — thank you."]) {
+        if ((await page.getByText(claim, { exact: false }).count()) > 0) {
+          throw new Error(`a failed submit rendered "${claim}"`);
+        }
+      }
+      const kept = await page
+        .locator('textarea[placeholder="What could be better?"]')
+        .inputValue();
+      if (kept !== comment) {
+        throw new Error(`the comment was cleared on failure: "${kept}"`);
+      }
+    },
+  );
+}
+
 Feature("Tenant feedback truth");
 
 Scenario("a failed feedback submit reports the error and never the confirmation", async ({ I }) => {
@@ -413,6 +439,8 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
   // BOOP-475 the tab swallowed this error, FeedbackForm's await
   // resolved, and the form painted "✓ Submitted" beside it.
   let failing = true;
+  // `failing` is the retry toggle: while true the POST answers 500,
+  // once false it passes through to the fixture's 201 handler.
   I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
     if (route.request().method() !== "POST" || !failing) return route.continue();
     return route.fulfill({
@@ -428,26 +456,13 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
 
   // The tab's alert carries the receiver's answer.
   await seeTextLoose(I, "The receiver rejected the feedback (500).");
-  // The form states the outcome without claiming a save.
-  I.seeElement('[data-testid="feedback-not-submitted"]');
-
-  await I.usePlaywrightTo("no success line and no lost input", async ({ page }) => {
-    for (const claim of ["✓ Submitted", "Feedback recorded — thank you."]) {
-      if ((await page.getByText(claim, { exact: false }).count()) > 0) {
-        throw new Error(`a failed submit rendered "${claim}"`);
-      }
-    }
-    const kept = await page
-      .locator('textarea[placeholder="What could be better?"]')
-      .inputValue();
-    if (kept !== comment) {
-      throw new Error(`the comment was cleared on failure: "${kept}"`);
-    }
-  });
+  await seeFailedSubmit(I, comment);
 
   // The retry is part of the contract the form's doc comment promises:
   // the next attempt clears the outcome line, and a write that lands
-  // does claim the save and clear the form.
+  // does claim the save and clear the form. The flip below is that
+  // toggle — this is the moment the route starts passing the POST
+  // through instead of answering 500.
   failing = false;
   I.click({ role: "button", name: "Submit feedback", exact: true });
   await seeTextLoose(I, "Feedback recorded — thank you.");
@@ -471,6 +486,35 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
   // page error (an unhandled rejection was the old bug's shape) still
   // fails the run.
   I.seeNoConsoleErrors("status of 500");
+});
+
+Scenario("a network failure reports the connection copy and never a save", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=feedback" });
+  I.waitForElement('[data-testid="feedback-form"]', 20);
+  await rateFeedback(I, 4);
+
+  // Abort before the proxy: the fetch rejects with a TypeError instead
+  // of a receiver status, so the tab takes its non-BoopApiError branch.
+  // The 500 scenario above cannot reach that branch — this one pins the
+  // connection copy and the same rethrow path.
+  I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    return route.abort("connectionfailed");
+  });
+
+  const comment = "the branch must not name the implementation";
+  I.fillField('textarea[placeholder="What could be better?"]', comment);
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+
+  await seeTextLoose(
+    I,
+    "We could not send the feedback. Check your connection and try again.",
+  );
+  await seeFailedSubmit(I, comment);
+
+  // The aborted request logs its own network failure to the console;
+  // that is the expectation, not a page error.
+  I.seeNoConsoleErrors("Failed to load resource");
 });
 
 Feature("Tenant settings loading states");

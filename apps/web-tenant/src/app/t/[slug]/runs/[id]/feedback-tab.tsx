@@ -57,8 +57,7 @@ export function FeedbackTab({
         );
       } else {
         // Not a receiver answer: a network drop or a client-side throw.
-        // String(err) here put "TypeError: Failed to fetch" in front of
-        // the reader, which names an implementation, not a next step.
+        // Name the next step, not the implementation.
         setError(
           "We could not send the feedback. Check your connection and try again.",
         );
