@@ -26,14 +26,14 @@ images:
   # (dropping newTag) on every build. Until the first build
   # publishes, the Deployment runs :latest.
   - name: ghcr.io/qubitquilt/boop-web-site
-    digest: sha256:4586945f4785d4e3cc1de05149d505eb7953eb447ff11ba17007f6cf4b4590c1
+    digest: sha256:6de99897492357fb114dee5b3c13a668dbe9995c83b59b481b458a71c68facf8
   # boop-web-tenant / boop-web-admin ride the same lifecycle:
   # seeded at newTag: latest until their first build publishes,
   # then sync-image-digests converts each to a digest pin.
   - name: ghcr.io/qubitquilt/boop-web-tenant
-    digest: sha256:65d4bdb9bb9f0a516119604a94e10857ddf2d69ccc3f2c071e07918c5fa6b5ee
+    digest: sha256:03834b91985d6ed605d2a7522e517f27af83cc759ea65aa5c7c13406d5a19920
   - name: ghcr.io/qubitquilt/boop-web-admin
-    digest: sha256:782a26bed335307b74590169d99450d333d177f312e845a570cd435fb540ca6b
+    digest: sha256:c3c68a786cccff3d46fc8fb2d2e5bd9086f58ae373af212ded9bf05680222bd4
 labels:
   - includeSelectors: false
     pairs:
