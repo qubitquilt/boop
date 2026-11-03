@@ -3032,7 +3032,14 @@ serialized — with the pool-side counts measured under every profile;
 `BenchAdapterResult` carries the same four counts for the BOOP-403
 run envelope to lift.
 
-**Exit codes** follow the contract: exit 0 with a valid file,
+**Exit status and output atomicity.** The wall-clock bound covers
+the whole run — the pipeline, the pool-anchor verification against
+the checkout, and the findings write — and the timer is cleared only
+after the write completes. The write itself is atomic: the bytes go
+to a sibling `.tmp` path and a rename puts them at `RB_OUT`, so a
+mid-write kill leaves no truncated findings file for a harness that
+reads the directory without checking the exit code. **Exit codes**
+follow the contract: exit 0 with a valid file,
 `"findings": []` accepted, non-zero exit or a missing/malformed file
 or a wrong head/PR number fails the pull request.
 

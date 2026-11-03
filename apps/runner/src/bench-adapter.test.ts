@@ -7,8 +7,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, readFile, stat, rm, mkdir, symlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 import {
   BENCH_DEFAULT_WALL_CLOCK_MS,
@@ -697,9 +698,12 @@ test("pool anchors are verified against the checkout: beyond-EOF, missing, escap
   //   - line 61 on a 60-line file is past the EOF edge (the bound is
   //     inclusive; the trailing newline is popped before counting);
   //   - src/ghost.ts does not exist;
-  //   - ../outside.ts resolves to a REAL file staged outside the
-  //     checkout — only the `..` guard stops it from being read and
-  //     serialized (removing the guard fails this test);
+  //   - ../outside.ts points at a REAL file staged outside the
+  //     checkout. Two independent checks keep it unserialized: the
+  //     lexical `..` guard rejects it before any fs access (pinned by
+  //     "the interior-`..` guard rejects a path before any fs access"),
+  //     and the resolved-path containment rejects it even if the guard
+  //     is removed (this row);
   //   - src/link.ts is a committed symlink to that same outside file —
   //     readFile follows it, so containment is checked on the resolved
   //     path (removing the realpath check fails this test too).
@@ -728,6 +732,139 @@ test("pool anchors are verified against the checkout: beyond-EOF, missing, escap
     assert.equal(result.keptFindingsCount, 6);
     assert.equal(result.keptWithAnchor, 2);
     assert.deepEqual(validateBenchFindingsFile(result.file), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unresolvable checkout root fails closed: every anchor is counted, none serialized", async () => {
+  // repoRootReal is null when realpath(RB_REPO) rejects — a checkout
+  // that cannot even be resolved must not yield serialized anchors.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    env.RB_REPO = join(dir, "missing-checkout");
+    const { runImpl } = fakeRun({
+      review: { summary: "summary", inlineComments: [], confidence: "medium" },
+      findings: [
+        { id: "R-1", expert: "x", severity: "blocking", title: "t", body: "Would pass on a real checkout.", path: "src/pool.ts", line: 42 },
+      ],
+    });
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10 });
+    assert.equal(result.keptFindingsCount, 1);
+    assert.equal(result.keptWithAnchor, 0);
+    assert.equal(result.serializedFindings, 0);
+    assert.deepEqual(result.file.findings, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the interior-`..` guard rejects a path before any fs access", async () => {
+  // The lexical guard's purpose is that an escape path never reaches
+  // the fs at all (not even a realpath). With the guard removed, the
+  // spy below sees a `..` argument and fails — the funnel outcome
+  // alone cannot distinguish the two checks.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    const realFs = await import("node:fs/promises");
+    const probeArgs: string[] = [];
+    const spyFs = {
+      readFile: async (p: string, enc?: unknown) => {
+        probeArgs.push(`readFile:${p}`);
+        return (realFs.readFile as (a: string, b: unknown) => Promise<string>)(p, enc);
+      },
+      realpath: async (p: string) => {
+        probeArgs.push(`realpath:${p}`);
+        return realFs.realpath(p);
+      },
+      mkdir: realFs.mkdir,
+      writeFile: realFs.writeFile,
+      rename: realFs.rename,
+      chmod: realFs.chmod,
+    } as unknown as typeof realFs;
+    const { runImpl } = fakeRun({
+      review: { summary: "summary", inlineComments: [], confidence: "medium" },
+      findings: [
+        { id: "R-5", expert: "x", severity: "optional", title: "t", body: "Escapes.", path: "../outside.ts", line: 1 },
+      ],
+    });
+    const result = await runBenchAdapter(env, { runImpl, now: () => 10, fs: spyFs });
+    assert.equal(result.serializedFindings, 0);
+    // The root resolution is the one legitimate call; the escape path
+    // itself must never appear in a probe argument.
+    assert.ok(
+      probeArgs.every((arg) => !arg.split(":")[1]?.includes("..")),
+      `an escape path reached the fs: ${JSON.stringify(probeArgs)}`,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the wall-clock bound covers the anchor verification, and the write lands atomically", async () => {
+  // runImpl resolves immediately; the PROBE then stalls past the 1s
+  // budget. If the timer were cleared before the verification (the
+  // pre-fd41733b shape), onDeadline would never fire. Timing the fire
+  // here proves the bound covers the post-run work — and with the
+  // atomic write, nothing sits half-written at RB_OUT while the timer
+  // is still armed.
+  const dir = await mkdtemp(join(tmpdir(), "boop465-"));
+  try {
+    const env = await envFor(dir);
+    env.BOOP_BENCH_WALL_CLOCK_MS = "1000"; // clamps to the 1s timer floor
+    const outPath = env.RB_OUT as string;
+    const realFs = await import("node:fs/promises");
+    const writeTargets: string[] = [];
+    const renames: Array<[string, string]> = [];
+    const spyFs = {
+      readFile: realFs.readFile,
+      realpath: async (p: string) => {
+        // Stall only the probe's file paths (under repo/src), not the
+        // checkout-root resolution.
+        if (p.includes(`${sep}repo${sep}src${sep}`)) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        return realFs.realpath(p);
+      },
+      mkdir: realFs.mkdir,
+      writeFile: async (p: string, data: string, opts?: unknown) => {
+        writeTargets.push(p);
+        return (realFs.writeFile as (a: string, b: string, c?: unknown) => Promise<void>)(p, data, opts);
+      },
+      rename: async (from: string, to: string) => {
+        renames.push([from, to]);
+        return realFs.rename(from, to);
+      },
+      chmod: realFs.chmod,
+    } as unknown as typeof realFs;
+    let deadlineFired = false;
+    let outExistedAtDeadline: boolean | null = null;
+    const { runImpl } = fakeRun(stateWithPool());
+    const result = await runBenchAdapter(env, {
+      runImpl,
+      now: () => 10,
+      fs: spyFs,
+      onDeadline: () => {
+        deadlineFired = true;
+        outExistedAtDeadline = existsSync(outPath);
+      },
+    });
+    assert.equal(deadlineFired, true, "the bound must still be armed during anchor verification");
+    assert.equal(outExistedAtDeadline, false, "no findings file may exist while the deadline is armed");
+    // The atomic write: bytes go to a sibling temp path, then rename.
+    assert.ok(
+      writeTargets.some((p) => p === `${outPath}.tmp`),
+      `the findings bytes must land at the temp path first: ${JSON.stringify(writeTargets)}`,
+    );
+    assert.ok(
+      !writeTargets.includes(outPath),
+      "the findings file must only appear via rename, never a direct write",
+    );
+    assert.deepEqual(renames, [[`${outPath}.tmp`, outPath]]);
+    assert.equal(result.serializedFindings, 3);
+    assert.deepEqual(JSON.parse(await readFile(outPath, "utf8")), result.file);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

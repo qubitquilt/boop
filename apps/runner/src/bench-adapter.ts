@@ -350,31 +350,49 @@ export function makeBenchOctokit(): OctokitLike {
 // --- the adapter -----------------------------------------------------------------
 
 /**
+ * CheckoutProbe is the resolved checkout the anchor verification reads
+ * against: the mounted directory (RB_REPO), its realpath (null when
+ * the root cannot be resolved — containment then fails closed for
+ * every path), and the filesystem seam the run uses.
+ */
+type CheckoutProbe = {
+  repoDir: string;
+  realRoot: string | null;
+  fsImpl: typeof fs;
+};
+
+/**
  * fileLineCountAtHead reads one checkout file and returns its
  * editor-accurate line count, or null when the file cannot be read —
  * the caller treats null as "anchor unresolvable at pr.head" and
  * counts the row instead of serializing it. A path with an interior
- * `..` segment returns null without touching the fs, and containment
- * is enforced on the RESOLVED path: readFile follows symlinks, so a
+ * `..` segment returns null before any fs access. Containment is
+ * enforced on the RESOLVED path: readFile follows symlinks, so a
  * committed symlink pointing outside the checkout must not turn into
- * a read outside it. An unresolvable checkout root fails closed.
+ * a read outside it. A non-ENOENT read failure (permissions, I/O) is
+ * the operator's signal and is logged once per path; ENOENT is the
+ * ordinary hallucinated-path case and stays quiet, though either way
+ * the row is counted, never serialized.
  */
 async function fileLineCountAtHead(
+  probe: CheckoutProbe,
   relPath: string,
-  repoDir: string,
-  repoRootReal: string | null,
-  fsImpl: typeof fs,
 ): Promise<number | null> {
-  if (!repoRootReal) return null;
+  if (!probe.realRoot) return null;
   if (relPath.split("/").includes("..")) return null;
   try {
-    const real = await fsImpl.realpath(path.join(repoDir, relPath));
-    if (real !== repoRootReal && !real.startsWith(repoRootReal + path.sep)) return null;
-    const content = await fsImpl.readFile(real, "utf8");
+    const real = await probe.fsImpl.realpath(path.join(probe.repoDir, relPath));
+    const insideRoot = real === probe.realRoot || real.startsWith(probe.realRoot + path.sep);
+    if (!insideRoot) return null;
+    const content = await probe.fsImpl.readFile(real, "utf8");
     const lines = content.split("\n");
     if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
     return lines.length;
-  } catch {
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") {
+      console.error(`[bench] anchor probe could not read ${relPath} (${code ?? "unknown"}); the row is counted, never serialized`);
+    }
     return null;
   }
 }
@@ -397,6 +415,13 @@ export type BenchAdapterOptions = {
   now?: () => number;
   /** Fires when the hard wall-clock bound trips. Defaults to process.exit(1). */
   onDeadline?: () => void;
+  /**
+   * The adapter's own filesystem seam (contract reads, the key stage,
+   * the checkout probe, the findings write). Tests inject spies or
+   * stalls — the deadline-coverage and anchor-containment tests need
+   * both. Defaults to the real node fs.
+   */
+  fs?: typeof fs;
 };
 
 export type BenchAdapterResult = {
@@ -605,14 +630,15 @@ export async function runBenchAdapter(
   const runImpl = opts.runImpl ?? run;
   const now = opts.now ?? (() => Date.now());
   const onDeadline = opts.onDeadline ?? (() => process.exit(1));
+  const fsImpl = opts.fs ?? fs;
 
   const inputs = parseBenchInputs(env);
   const { identity, title, body } = await readBenchPrJson(
     inputs.prJsonPath,
     { nwo: inputs.nwo, prNumber: inputs.prNumber, base: inputs.base, head: inputs.head },
-    fs,
+    fsImpl,
   );
-  const keyPath = await stageOpenRouterKey(env, fs);
+  const keyPath = await stageOpenRouterKey(env, fsImpl);
 
   const runnerEnv = buildBenchRunnerEnv({
     nwo: inputs.nwo,
@@ -702,12 +728,16 @@ export async function runBenchAdapter(
     // pointing outside the checkout must not turn into a read outside
     // it. A checkout whose root cannot be resolved fails closed too —
     // every anchor is then counted, none serialized.
-    const repoRootReal = await fs.realpath(inputs.repoDir).catch(() => null);
+    const probe: CheckoutProbe = {
+      repoDir: inputs.repoDir,
+      realRoot: await fsImpl.realpath(inputs.repoDir).catch(() => null),
+      fsImpl,
+    };
     const lineCounts = new Map<string, number | null>();
     await Promise.all(
       [...new Set(keptFindings.map((f) => (f ? normalizeBenchPath(f.path) : null)).filter((p): p is string => p !== null))].map(
         async (relPath) => {
-          lineCounts.set(relPath, await fileLineCountAtHead(relPath, inputs.repoDir, repoRootReal, fs));
+          lineCounts.set(relPath, await fileLineCountAtHead(probe, relPath));
         },
       ),
     );
@@ -737,8 +767,18 @@ export async function runBenchAdapter(
       );
     }
 
-    await fs.mkdir(path.dirname(inputs.outPath), { recursive: true });
-    await fs.writeFile(inputs.outPath, `${JSON.stringify(file, null, 2)}\n`);
+    // The write is atomic: write the bytes to a sibling temp path, then
+    // rename it into place. The armed deadline can fire mid-write (a
+    // slow mount is exactly what the bound exists for), and a
+    // non-atomic write would leave a truncated findings file at
+    // RB_OUT for a harness that reads the directory without checking
+    // the exit code. With the rename, a mid-write kill leaves only an
+    // ignored `.tmp` sibling — RB_OUT is either absent or the previous
+    // complete file, never a partial JSON document.
+    const tmpPath = `${inputs.outPath}.tmp`;
+    await fsImpl.mkdir(path.dirname(inputs.outPath), { recursive: true });
+    await fsImpl.writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`);
+    await fsImpl.rename(tmpPath, inputs.outPath);
 
     // One funnel line per pull request (BOOP-465): raw -> kept ->
     // anchored -> inlined -> serialized. The pool-side counts are
