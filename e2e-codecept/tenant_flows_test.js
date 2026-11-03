@@ -429,11 +429,12 @@ async function seeFailedSubmit(I, comment) {
 }
 
 /**
- * The retry assertions both submit-failure scenarios share. The click
+ * The retry assertions both submit-failure scenarios share. The submit
  * is part of the contract: the failure has to have reset the busy state,
- * or the button stays disabled and the second submit never runs.
+ * or the button stays disabled and the second submit never runs. The
+ * name says so because the call site performs a write.
  */
-async function seeRetrySuccess(I) {
+async function submitRetryAndSeeSuccess(I) {
   I.click({ role: "button", name: "Submit feedback", exact: true });
   await seeTextLoose(I, "Feedback recorded — thank you.");
   await I.usePlaywrightTo("the retry reports success and clears the form", async ({ page }) => {
@@ -488,7 +489,7 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
   // lets the POST through to the fixture's 201 handler, so the submit
   // below is the retry.
   failing = false;
-  await seeRetrySuccess(I);
+  await submitRetryAndSeeSuccess(I);
 
   // The 500 is the point of this scenario, and the browser logs every
   // failed response to the console; tolerate that one line so a real
@@ -538,18 +539,54 @@ Scenario("a network failure reports the connection copy and never a save", async
   await seeFailedSubmit(I, comment);
 
   // The positive copy is not enough: a tab that rendered both the copy
-  // and the raw rejection would pass the assertion above. Nothing on
-  // the page may name the implementation, and page.content() covers
-  // attributes and hidden nodes that innerText would miss.
+  // and the raw rejection would pass the assertion above. What the page
+  // hands the reader is text nodes and attribute values, hidden ones
+  // included — innerText would miss both. Script and style bodies are
+  // the app's own code, not rendered content, and a full-document scan
+  // would fail on bundle strings such as "TypeError" with no leak
+  // anywhere on the page, so those subtrees are skipped.
   await I.usePlaywrightTo("no raw fetch text reaches the page", async ({ page }) => {
-    const html = await page.content();
-    for (const raw of ["TypeError", "Failed to fetch"]) {
-      if (html.includes(raw)) {
-        throw new Error(`the page shows raw error text: "${raw}"`);
+    const leaks = await page.evaluate(() => {
+      const banned = ["TypeError", "Failed to fetch"];
+      const hits = new Set();
+      const isCode = (el) =>
+        el instanceof HTMLScriptElement || el instanceof HTMLStyleElement;
+      for (const el of [document.body, ...document.body.querySelectorAll("*")]) {
+        if (isCode(el)) continue;
+        for (const name of el.getAttributeNames()) {
+          for (const text of banned) {
+            if (el.getAttribute(name)?.includes(text)) hits.add(text);
+          }
+        }
       }
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (!parent || isCode(parent)) continue;
+        for (const text of banned) {
+          if (node.textContent?.includes(text)) hits.add(text);
+        }
+      }
+      return [...hits];
+    });
+    if (leaks.length > 0) {
+      throw new Error(`the page shows raw error text: ${leaks.join(", ")}`);
     }
   });
 
+  // The retry after a dropped connection is the path a user takes: the
+  // failure has to have reset the busy state for the second submit to
+  // run at all. Setting `failing` to false makes the submit below the
+  // retry.
+  failing = false;
+  await submitRetryAndSeeSuccess(I);
+
+  // Checked at the end so it covers both phases: the aborted first
+  // submit, and anything that fails while the retry runs — the route
+  // regressing into aborts, or an unrelated request — lands in the same
+  // record and trips the count or the URL. The console tolerance below
+  // is text-only and cannot make that distinction, which is why the
+  // request side is asserted here and not there.
   await I.usePlaywrightTo("the aborted POST is the only failed request", async () => {
     const [failedRequest] = failedRequests;
     if (!failedRequest) {
@@ -567,13 +604,6 @@ Scenario("a network failure reports the connection copy and never a save", async
       throw new Error(`the failure text was ${failedRequest.text}`);
     }
   });
-
-  // The retry after a dropped connection is the path a user takes: the
-  // failure has to have reset the busy state for the second submit to
-  // run at all. Setting `failing` to false makes the submit below the
-  // retry.
-  failing = false;
-  await seeRetrySuccess(I);
 
   // The aborted request is the one console line this scenario expects:
   // Chromium logs it as net::ERR_CONNECTION_FAILED. The tolerance is
