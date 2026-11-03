@@ -28,9 +28,10 @@ ZERO_RECALL_PR_KEYS = [
 ]
 
 # The zero-recall PR that carries the fixture's class-c row. make_tables.py
-# has a SAME_ISSUE_CALLS entry for agents-config#3, so this is the
-# renders-successfully shape; pass a key with no entry (simnaut/emdash#2)
-# to exercise the guard's failure path.
+# must have a SAME_ISSUE_CALLS entry for this key at golden index 3 —
+# agents-config#3 is the one that does. Passing a key without an entry
+# (simnaut/emdash#2) exercises the guard's failure path instead; the
+# valid-input CLI test fails if the entry disappears.
 DEFAULT_CLASS_C_PR_KEY = "scotthamilton77_agents-config_1-1fc78970"
 
 
@@ -246,6 +247,10 @@ def build_fake_run(
     results = results_document()
     results["pr_count"] = len(all_pr_keys)
     results["macro"] = {"overall": macro}
+    # The micro recall must agree with the expanded totals: results_document()
+    # carries the single-PR 1/3, which would flow into the fingerprint and
+    # let the success tests pass on contradictory numbers.
+    results["micro"] = {"overall": {"grounded_recall": macro["grounded_recall"]}}
     results["per_pr"] = (
         [
             {"pr_key": PR_KEY, "metrics": {"overall": dict(recorded_metrics())}},

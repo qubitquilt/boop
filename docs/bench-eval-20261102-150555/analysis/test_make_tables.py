@@ -214,7 +214,7 @@ class RenderableEvidenceTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             make_tables.RenderableEvidence(
-                object(),  # not the module token
+                token=object(),  # not the module token
                 classification_records={},
                 coverage_rows=[],
                 changed_files_snapshot=evidence_guard.ChangedFiles(data={}, sha256=""),

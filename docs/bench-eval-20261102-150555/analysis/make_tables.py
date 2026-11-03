@@ -293,6 +293,11 @@ class RenderableEvidence:
     cannot reach render_tables: only load_validated_evidence() can create
     one. The public accessors are the supported surface; the underscore
     attributes are not.
+
+    This was a NamedTuple; the tuple semantics (unpacking, equality, repr)
+    were dropped deliberately when the token guard arrived — equality over
+    a bundle would compare fingerprints, and repr would print them. A
+    fingerprint-free __repr__ replaces the last of those.
     """
 
     __slots__ = (
@@ -303,7 +308,7 @@ class RenderableEvidence:
     )
 
     def __init__(
-        self, token, *, classification_records: dict, coverage_rows: list[dict],
+        self, *, token, classification_records: dict, coverage_rows: list[dict],
         changed_files_snapshot: evidence_guard.ChangedFiles, fingerprint: dict,
     ):
         if token is not _EVIDENCE_TOKEN:
@@ -316,6 +321,16 @@ class RenderableEvidence:
         self._coverage_rows = coverage_rows
         self._changed_files_snapshot = changed_files_snapshot
         self._fingerprint = fingerprint
+
+    def __repr__(self) -> str:
+        # Deliberately fingerprint-free: the accessors are the surface.
+        return (
+            f"RenderableEvidence(pr_count={self.pr_count}, "
+            f"golden_tp_count={self.golden_tp_count}, "
+            f"micro_recall={self.micro_recall:.3f}, "
+            f"coverage_rows={len(self._coverage_rows)}, "
+            f"classification_prs={len(self._classification_records)})"
+        )
 
     @property
     def classification_records(self) -> dict:
@@ -409,7 +424,7 @@ def load_validated_evidence(
         raise SystemExit(1)
 
     return RenderableEvidence(
-        _EVIDENCE_TOKEN,
+        token=_EVIDENCE_TOKEN,
         classification_records=classification_records,
         coverage_rows=coverage_rows,
         changed_files_snapshot=changed_files_snapshot,
