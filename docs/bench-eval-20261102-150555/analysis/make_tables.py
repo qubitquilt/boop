@@ -294,10 +294,8 @@ class RenderableEvidence:
     one. The public accessors are the supported surface; the underscore
     attributes are not.
 
-    This was a NamedTuple; the tuple semantics (unpacking, equality, repr)
-    were dropped deliberately when the token guard arrived — equality over
-    a bundle would compare fingerprints, and repr would print them. A
-    fingerprint-free __repr__ replaces the last of those.
+    Lasting shape: no tuple semantics — no unpacking, no equality — and the
+    repr is fingerprint-free by design.
     """
 
     __slots__ = (
@@ -323,14 +321,20 @@ class RenderableEvidence:
         self._fingerprint = fingerprint
 
     def __repr__(self) -> str:
-        # Deliberately fingerprint-free: the accessors are the surface.
-        return (
-            f"RenderableEvidence(pr_count={self.pr_count}, "
-            f"golden_tp_count={self.golden_tp_count}, "
-            f"micro_recall={self.micro_recall:.3f}, "
-            f"coverage_rows={len(self._coverage_rows)}, "
-            f"classification_prs={len(self._classification_records)})"
-        )
+        # Deliberately fingerprint-free: the accessors are the surface. A
+        # half-built object must still repr cleanly, so the failure that put
+        # it there is not buried under a KeyError from repr itself.
+        try:
+            detail = (
+                f"pr_count={self.pr_count}, "
+                f"golden_tp_count={self.golden_tp_count}, "
+                f"micro_recall={self.micro_recall:.3f}, "
+                f"coverage_rows={len(self._coverage_rows)}, "
+                f"classification_prs={len(self._classification_records)}"
+            )
+        except (AttributeError, KeyError, TypeError):
+            return "RenderableEvidence(<partially constructed>)"
+        return f"RenderableEvidence({detail})"
 
     @property
     def classification_records(self) -> dict:

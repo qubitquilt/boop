@@ -31,7 +31,8 @@ ZERO_RECALL_PR_KEYS = [
 # must have a SAME_ISSUE_CALLS entry for this key at golden index 3 —
 # agents-config#3 is the one that does. Passing a key without an entry
 # (simnaut/emdash#2) exercises the guard's failure path instead; the
-# valid-input CLI test fails if the entry disappears.
+# valid-input CLI test asserts the class-c row line, so the entry
+# disappearing fails the test.
 DEFAULT_CLASS_C_PR_KEY = "scotthamilton77_agents-config_1-1fc78970"
 
 

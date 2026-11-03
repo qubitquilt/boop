@@ -90,12 +90,40 @@ class MakeTablesEndToEndTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("## Coverage map", result.stdout)
             self.assertIn("### scotthamilton77/agents-config#1", result.stdout)
-            self.assertIn("`install.sh:504`", result.stdout)
-            self.assertIn("c (matching)", result.stdout)
-            self.assertIn("`install.sh:493` (novel_tp)", result.stdout)
-            self.assertIn("| no |", result.stdout)
+            # The exact class-c row: this ties the rendered "no" cell and the
+            # candidate to the SAME_ISSUE_CALLS lookup, not just to any line
+            # in the output.
+            self.assertIn(
+                "| 3 | `install.sh:504` | reliability | low | c (matching) | "
+                "`install.sh:493` (novel_tp) | no | yes |",
+                result.stdout,
+            )
+            # The recorded micro recall renders in the totals row.
+            self.assertIn("0.143 (micro, recorded)", result.stdout)
             # A zero-data zero-recall PR still renders its section.
             self.assertIn("### simnaut/emdash#2", result.stdout)
+
+    def test_bundle_micro_recall_matches_the_derived_evidence(self):
+        """Reverting the fixture's micro-recall recompute must fail here: the
+        bundle's recall has to equal covered/golden from the coverage rows,
+        and the pinned counts must match the recorded aggregates."""
+        import make_tables
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir, _, analysis_dir, fingerprint_path = self.prepare_analysis(base)
+            evidence = make_tables.load_validated_evidence(
+                run_dir / "scoring" / "results.json", analysis_dir, fingerprint_path
+            )
+            covered = sum(row["covered_golden_tp"] for row in evidence.coverage_rows)
+            golden = sum(row["golden_tp"] for row in evidence.coverage_rows)
+            macro_recall = json.loads(
+                (run_dir / "scoring" / "results.json").read_text()
+            )["macro"]["overall"]["grounded_recall"]
+            self.assertEqual(evidence.micro_recall, covered / golden)
+            self.assertEqual(evidence.micro_recall, macro_recall)
+            self.assertEqual(evidence.pr_count, 6)
+            self.assertEqual(evidence.golden_tp_count, 7)
 
     def test_recall_only_mismatch_rejects_before_rendering(self):
         """Only results.json's micro recall changes (the fingerprint and all
