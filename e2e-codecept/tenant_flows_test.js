@@ -460,9 +460,9 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
 
   // The retry is part of the contract the form's doc comment promises:
   // the next attempt clears the outcome line, and a write that lands
-  // does claim the save and clear the form. The flip below is that
-  // toggle — this is the moment the route starts passing the POST
-  // through instead of answering 500.
+  // does claim the save and clear the form. Setting `failing` to false
+  // lets the POST through to the fixture's 201 handler, so the submit
+  // below is the retry.
   failing = false;
   I.click({ role: "button", name: "Submit feedback", exact: true });
   await seeTextLoose(I, "Feedback recorded — thank you.");
@@ -512,9 +512,23 @@ Scenario("a network failure reports the connection copy and never a save", async
   );
   await seeFailedSubmit(I, comment);
 
-  // The aborted request logs its own network failure to the console;
-  // that is the expectation, not a page error.
-  I.seeNoConsoleErrors("Failed to load resource");
+  // The positive copy is not enough: a tab that rendered both the copy
+  // and the raw rejection would pass the assertion above. Nothing on
+  // the page may name the implementation.
+  await I.usePlaywrightTo("no raw fetch text reaches the page", async ({ page }) => {
+    const body = await page.locator("body").innerText();
+    for (const raw of ["TypeError", "Failed to fetch"]) {
+      if (body.includes(raw)) {
+        throw new Error(`the page shows raw error text: "${raw}"`);
+      }
+    }
+  });
+
+  // The aborted request is the one console line this scenario expects:
+  // Chromium logs it as net::ERR_CONNECTION_FAILED. Matching the error
+  // code, not "Failed to load resource", keeps a broken asset or an
+  // unrelated 404 loud.
+  I.seeNoConsoleErrors("net::ERR_CONNECTION_FAILED");
 });
 
 Feature("Tenant settings loading states");
