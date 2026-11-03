@@ -56,7 +56,12 @@ export function FeedbackTab({
             : `The receiver rejected the feedback (${err.status}).`,
         );
       } else {
-        setError(String(err));
+        // Not a receiver answer: a network drop or a client-side throw.
+        // String(err) here put "TypeError: Failed to fetch" in front of
+        // the reader, which names an implementation, not a next step.
+        setError(
+          "We could not send the feedback. Check your connection and try again.",
+        );
       }
       // BOOP-475: rethrow so the form learns the write failed. It used
       // to resolve here, so FeedbackForm painted "✓ Submitted" next to

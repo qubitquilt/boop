@@ -409,11 +409,12 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
   I.waitForElement('[data-testid="feedback-form"]', 20);
   await rateFeedback(I, 4);
 
-  // The receiver refuses the write. Before BOOP-475 the tab swallowed
-  // this error, FeedbackForm's await resolved, and the form painted
-  // "✓ Submitted" beside it.
+  // The receiver refuses the write until `failing` flips. Before
+  // BOOP-475 the tab swallowed this error, FeedbackForm's await
+  // resolved, and the form painted "✓ Submitted" beside it.
+  let failing = true;
   I.mockRoute("**/api/tenants/acme/runs/run-99/feedback", (route) => {
-    if (route.request().method() !== "POST") return route.continue();
+    if (route.request().method() !== "POST" || !failing) return route.continue();
     return route.fulfill({
       status: 500,
       contentType: "application/json",
@@ -443,6 +444,28 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
       throw new Error(`the comment was cleared on failure: "${kept}"`);
     }
   });
+
+  // The retry is part of the contract the form's doc comment promises:
+  // the next attempt clears the outcome line, and a write that lands
+  // does claim the save and clear the form.
+  failing = false;
+  I.click({ role: "button", name: "Submit feedback", exact: true });
+  await seeTextLoose(I, "Feedback recorded — thank you.");
+  await I.usePlaywrightTo("the retry reports success and clears the form", async ({ page }) => {
+    if ((await page.getByTestId("feedback-not-submitted").count()) > 0) {
+      throw new Error("the not-submitted line survived a successful retry");
+    }
+    if ((await page.getByText("✓ Submitted", { exact: false }).count()) === 0) {
+      throw new Error("the retry did not render the success line");
+    }
+    const cleared = await page
+      .locator('textarea[placeholder="What could be better?"]')
+      .inputValue();
+    if (cleared !== "") {
+      throw new Error(`the form did not clear after the retry: "${cleared}"`);
+    }
+  });
+
   // The 500 is the point of this scenario, and the browser logs every
   // failed response to the console; tolerate that one line so a real
   // page error (an unhandled rejection was the old bug's shape) still
