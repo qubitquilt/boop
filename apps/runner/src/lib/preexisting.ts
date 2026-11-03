@@ -60,13 +60,28 @@ import type { Finding } from "../types.ts";
 // anchor's own neighborhood.
 export const PREEXISTING_WINDOW_RADIUS = 2;
 
+// The window must carry at least this much normalized content before
+// the gate will match it. Near a file's edge (the window clamps to as
+// few as one line) or around blank lines (blanks are dropped), the
+// window can shrink to a `}`-shaped neighborhood that matches ANYWHERE
+// in the base file — a match that would demote a finding sitting on a
+// line the diff changed. Below the floor the window cannot identify a
+// location, so the finding is unevaluable and stays untouched (the
+// conservative direction: doubt keeps). ~20 characters is roughly one
+// non-trivial code line plus change; a real flagged neighborhood
+// carries far more.
+export const PREEXISTING_MIN_WINDOW_CHARS = 20;
+
 /**
  * anchorWindowTargets extracts the finding's flagged lines from the
  * file at HEAD: the ±radius window around the anchor, each line
  * whitespace- and diff-marker-normalized (line_anchor's shared
  * normalizer), blank lines dropped. Returns null when the anchor says
- * nothing this gate can evaluate — the line is outside the file, or
- * the window holds no content — and the caller keeps the finding.
+ * nothing this gate can evaluate — the line is outside the file, the
+ * window holds no content, or the window's content is under
+ * PREEXISTING_MIN_WINDOW_CHARS (a `}`-shaped neighborhood near a file
+ * edge or between blanks matches anywhere in the base file, so it can
+ * never demote) — and the caller keeps the finding.
  */
 export function anchorWindowTargets(headText: string, line: number): string[] | null {
   if (!Number.isInteger(line) || line < 1) return null;
@@ -75,7 +90,26 @@ export function anchorWindowTargets(headText: string, line: number): string[] | 
   const start = Math.max(1, line - PREEXISTING_WINDOW_RADIUS);
   const end = Math.min(lines.length, line + PREEXISTING_WINDOW_RADIUS);
   const targets = splitAndNormalizeAnchor(lines.slice(start - 1, end).join("\n"));
-  return targets.length > 0 ? targets : null;
+  if (targets.length === 0) return null;
+  const chars = targets.reduce((n, t) => n + t.length, 0);
+  return chars >= PREEXISTING_MIN_WINDOW_CHARS ? targets : null;
+}
+
+/**
+ * preExistingStampedIds is the one builder for "which findings did the
+ * gate stamp" — the summary stage's row surgery and the inlines
+ * stage's posted-set filter both read it, so the two stages cannot
+ * disagree about which findings were demoted because one copy drifted
+ * (PR #835 review O1).
+ */
+export function preExistingStampedIds(
+  findings: Finding[] | undefined,
+): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const f of findings || []) {
+    if (f?.id && f.preExisting === true) out.add(f.id);
+  }
+  return out;
 }
 
 /**

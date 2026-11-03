@@ -937,7 +937,11 @@ the approximation:
   window: the ±2-line window around the anchor in the file at HEAD,
   each line whitespace- and diff-marker-normalized (`line_anchor.ts`'s
   shared normalizer — the same one the inline anchor resolver and the
-  BOOP-381 re-anchor use).
+  BOOP-381 re-anchor use). A window whose normalized content is under
+  20 characters — a `}`-shaped neighborhood where the window clamps at
+  a file edge or around blank lines — cannot identify a location in
+  the file and would match anywhere in the base file, so it is
+  unevaluable and the finding stays untouched (PR #835 review O2).
 - The gate reads the base-side file with `git show <base>:<path>`,
   where `<base>` is the merge base of the review range's two sides —
   the commit the three-dot diff is computed against. On a narrowed

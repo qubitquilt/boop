@@ -44,6 +44,7 @@ import {
 import { hasChunkCoverage, renderChunkCoverage } from "./chunking.ts";
 import {
   hasPreExistingSection,
+  preExistingStampedIds,
   renderPreExistingSection,
 } from "./preexisting.ts";
 import {
@@ -521,7 +522,11 @@ function applyPreExistingDemotion(state: State): void {
   if (!review?.summary) return;
   const stamped = (state.findings || []).filter((f) => f?.preExisting === true);
   if (stamped.length === 0) return;
-  const stampedIds = new Set(stamped.map((f) => f.id));
+  // The one stamped-id builder (preexisting.ts) — the inlines stage's
+  // posted-set filter reads the same set, so the two stages cannot
+  // disagree about which findings were demoted because one copy drifted
+  // (PR #835 review O1).
+  const stampedIds = preExistingStampedIds(state.findings);
   // BOOP-438: the fold section already renders a stamped finding whose
   // inline was unanchorable. Skipping those here keeps every stamped
   // finding rendered exactly once.
@@ -705,15 +710,12 @@ export async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, 
   // untouched: the benchmark's serializer reads it (serialization
   // as-usual — the findings file carries the demoted finding), and the
   // posted/attempted counts describe what the stage actually posted.
-  // The match goes through the same positional label map the summary
-  // surgery used, so the two stages cannot disagree about which
-  // finding was demoted; a comment that names no finding (untagged,
-  // legacy output) posts — doubt keeps.
-  const stampedIds = new Set(
-    (state.findings || [])
-      .filter((f) => f?.preExisting === true)
-      .map((f) => f.id),
-  );
+  // The match goes through the same stamped-id builder the summary
+  // surgery uses (preexisting.ts, PR #835 review O1), so the two
+  // stages cannot disagree about which finding was demoted; a comment
+  // that names no finding (untagged, legacy output) posts — doubt
+  // keeps.
+  const stampedIds = preExistingStampedIds(state.findings);
   const postable = stampedIds.size
     ? inlineComments.filter((c) => {
         const canonical = narratorTagToCanonicalId(c.narratorId, state.findings || []);

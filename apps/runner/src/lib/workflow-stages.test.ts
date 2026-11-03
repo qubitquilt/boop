@@ -106,8 +106,10 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, prior
   //   - pre-existing-gate (BOOP-471): mechanical demote of
   //     findings whose flagged code is present unchanged at the
   //     base commit — labeled in the summary's pre-existing
-  //     section, never a silent drop; fail-soft; held off in
-  //     bench runs by the bench adapter's switch default.
+  //     section, never a silent drop; fail-soft. The demoted
+  //     finding stays a kept finding, so the bench findings file
+  //     still carries it (the maintainer's 2026-11-03 decision;
+  //     PR #832) — there is no bench switch.
   //   - prior-findings: the BOOP-318 addressed-signal half —
   //     deprioritize findings from lenses the tenant repeatedly
   //     left unaddressed (classification moved to

@@ -991,6 +991,27 @@ test("BOOP-471: a demoted pre-existing finding is labeled in the summary and sti
     assert.ok(
       file.findings.some((f) => f.file === "src/lock.ts" && f.start_line === 7),
     );
+
+    // (c) The posting half (PR #835 review F1): the demoted inline is
+    // not in the posted set — the postable list the inlines stage
+    // handed to postInlineComments carries only the kept finding's
+    // comment — while the review's own inlineComments list still holds
+    // both (the serializer's input, asserted above). The bench client
+    // is a no-op by contract, so the stage's recorded attempt count is
+    // the posted-set observable here; the recording-octokit check that
+    // pins WHICH path is withheld lives in the executor test
+    // (workflow-review-executor.test.ts, BOOP-471).
+    assert.equal(state.review?.inlineComments?.length, 2, "the review keeps both comments");
+    assert.equal(
+      state.inlinePostCounts?.attempted,
+      1,
+      "the demoted finding's inline must not reach the posted set",
+    );
+    assert.equal(
+      state.inlinePostCounts?.unanchored,
+      0,
+      "the withheld inline is a posting filter, not an anchor fold",
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -30,6 +30,7 @@ import {
   hasPreExistingSection,
   isPreExistingInBase,
   PRE_EXISTING_HEADING,
+  PREEXISTING_MIN_WINDOW_CHARS,
   PREEXISTING_WINDOW_RADIUS,
   renderPreExistingSection,
 } from "./preexisting.ts";
@@ -54,18 +55,42 @@ function finding(over: Partial<Finding> = {}): Finding {
 // --- anchorWindowTargets ---------------------------------------------------
 
 test("anchorWindowTargets extracts the ±radius window, normalized (BOOP-471)", () => {
-  const text = ["", "  alpha  ", "+beta", "", "gamma", "delta", "omega", "zeta"].join("\n");
-  // Anchor line 5 (gamma); the window is lines 3..7, blank lines
+  const text = [
+    "",
+    "  prepare(dataSource)  ",
+    "+flushMetrics(sink)",
+    "",
+    "auditTrail(log)",
+    "closeSession(db)",
+    "releaseLocks(all)",
+    "exitCleanup(0)",
+  ].join("\n");
+  // Anchor line 5 (auditTrail); the window is lines 3..7, blank lines
   // dropped, each line normalized (trim + one leading diff marker
   // stripped).
   const targets = anchorWindowTargets(text, 5);
-  assert.deepEqual(targets, ["beta", "gamma", "delta", "omega"]);
+  assert.deepEqual(targets, [
+    "flushMetrics(sink)",
+    "auditTrail(log)",
+    "closeSession(db)",
+    "releaseLocks(all)",
+  ]);
 });
 
 test("anchorWindowTargets clamps at the file's edges (BOOP-471)", () => {
-  const text = ["one", "two"].join("\n");
-  assert.deepEqual(anchorWindowTargets(text, 1), ["one", "two"]);
-  assert.deepEqual(anchorWindowTargets(text, 2), ["one", "two"]);
+  const text = ["prepare(dataSource)", "flushMetrics(sink)"].join("\n");
+  assert.deepEqual(anchorWindowTargets(text, 1), ["prepare(dataSource)", "flushMetrics(sink)"]);
+  assert.deepEqual(anchorWindowTargets(text, 2), ["prepare(dataSource)", "flushMetrics(sink)"]);
+});
+
+test("a window under the content floor is unevaluable (BOOP-471)", () => {
+  // PR #835 review O2: a `}`-shaped neighborhood cannot identify a
+  // location in the file, so it must never demote — the window's
+  // normalized content is under the floor and the caller keeps the
+  // finding.
+  assert.equal(anchorWindowTargets("}\n}", 1), null);
+  // A window whose blank neighbors leave two short lines is the same.
+  assert.equal(anchorWindowTargets("{\n}\n\nif (x) {\n}", 2), null);
 });
 
 test("anchorWindowTargets returns null for an anchor outside the file (BOOP-471)", () => {
@@ -79,6 +104,12 @@ test("the window radius is the documented ±2 (BOOP-471)", () => {
   // The radius is the gate's stated approximation; a change to it is a
   // docs change (docs/runner.md) made deliberately.
   assert.equal(PREEXISTING_WINDOW_RADIUS, 2);
+});
+
+test("the content floor is the documented 20 characters (BOOP-471)", () => {
+  // Same discipline as the radius: the floor is the gate's stated
+  // approximation (PR #835 review O2), documented in docs/runner.md.
+  assert.equal(PREEXISTING_MIN_WINDOW_CHARS, 20);
 });
 
 // --- isPreExistingInBase ---------------------------------------------------
@@ -128,14 +159,35 @@ test("a modified flagged line does not match base — the regression survives (B
   assert.equal(v?.preExisting, false);
 });
 
-test("a window the base only partially holds does not demote (BOOP-471)", () => {
-  // Two of the window's three content lines exist at base — but not
-  // consecutively. The match is a contiguous run, so the verdict is
-  // "not at base" (keep), the conservative direction.
-  const head = ["alpha", "NEW", "gamma"].join("\n");
-  const base = ["x", "alpha", "beta", "gamma", "y"].join("\n");
-  const v = isPreExistingInBase(head, base, 2);
+test("a window whose lines exist at base but never adjacently does not demote (BOOP-471)", () => {
+  // The contiguity requirement's own fixture: every line of the window
+  // exists in the base file — a per-line matcher would demote — but
+  // they never sit adjacent there (beta sits between). Only the
+  // contiguous-run match can answer "present at base", and it does
+  // not, so the finding survives.
+  const head = ["alphaMetrics(dataSource)", "gammaMetrics(sink)"].join("\n");
+  const base = [
+    "alphaMetrics(dataSource)",
+    "betaMetrics(mid)",
+    "gammaMetrics(sink)",
+  ].join("\n");
+  const v = isPreExistingInBase(head, base, 1);
   assert.equal(v?.preExisting, false);
+});
+
+test("a boilerplate window below the content floor is unevaluable (BOOP-471)", () => {
+  // PR #835 review O2: near a file edge (the ±2 window clamps to as
+  // few as one line) or around blank lines, the window can shrink to a
+  // `}`-shaped neighborhood that matches ANYWHERE in the base file —
+  // a match that would demote a finding sitting on a changed line.
+  // Below the floor the window cannot identify a location: unevaluable,
+  // the finding stays untouched. A per-line matcher would still call
+  // both braces present at base, so this pins the floor, not just
+  // contiguity.
+  const head = ["}", "}"].join("\n");
+  const base = ["func f() {", "}", "}", "func g() {", "}"].join("\n");
+  const v = isPreExistingInBase(head, base, 1);
+  assert.equal(v, null, "a window that cannot identify a location must not evaluate");
 });
 
 test("an unevaluable window (anchor outside the file) yields null (BOOP-471)", () => {
@@ -232,8 +284,8 @@ test("findings without a path and line, and verified non-issues, are not checked
 });
 
 test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {
-  const head = ["a", "b", "c"].join("\n");
-  const base = ["a", "b", "c"].join("\n");
+  const head = ["const cap = 100;", "const re = /(a+)+$/;", "match(re, input);"].join("\n");
+  const base = ["const cap = 100;", "const re = /(a+)+$/;", "match(re, input);"].join("\n");
   const first = finding({ id: "F-1", line: 1, title: "first" });
   const second = finding({ id: "F-2", line: 2, title: "second" });
   const third = finding({ id: "F-3", line: 3, title: "third" });
@@ -501,7 +553,7 @@ test("a base read failure is fail-soft keep (BOOP-471)", async () => {
   const ctx = stageCtx();
   const deps = stageDeps({
     baseFiles: {},
-    workFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+    workFiles: { "src/extract.go": "prepare(dataSource)\nflushMetrics(sink)\nauditTrail(log)\ncloseSession(db)\nreleaseLocks(all)" },
     showExitCode: 1,
   });
   const state = {
@@ -522,7 +574,7 @@ test("a file the PR created is left untouched — absent at base is the new-at-b
   const ctx = stageCtx();
   const deps = stageDeps({
     baseFiles: {},
-    workFiles: { "src/new.go": "a\nb\nc\nd\ne" },
+    workFiles: { "src/new.go": "prepare(dataSource)\nflushMetrics(sink)\nauditTrail(log)\ncloseSession(db)\nreleaseLocks(all)" },
   });
   const state = {
     findings: [finding({ id: "N-9", path: "src/new.go", line: 2 })],
@@ -602,8 +654,8 @@ test("the stage records nothing to check when no finding is checkable (BOOP-471)
 test("a re-run re-stamps the same findings and does not duplicate or drop anything (BOOP-471)", async () => {
   const ctx = stageCtx();
   const deps = stageDeps({
-    baseFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
-    workFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+    baseFiles: { "src/extract.go": "prepare(dataSource)\nflushMetrics(sink)\nauditTrail(log)\ncloseSession(db)\nreleaseLocks(all)" },
+    workFiles: { "src/extract.go": "prepare(dataSource)\nflushMetrics(sink)\nauditTrail(log)\ncloseSession(db)\nreleaseLocks(all)" },
   });
   const state = {
     findings: [finding({ id: "F-1", line: 2 }), finding({ id: "F-2", line: 4 })],
@@ -621,8 +673,8 @@ test("the stage logs one aggregate line plus one line per demote (BOOP-471)", as
   const logs: Array<{ stage: string; msg: string }> = [];
   const ctx = stageCtx();
   const deps = stageDeps({
-    baseFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
-    workFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+    baseFiles: { "src/extract.go": "prepare(dataSource)\nflushMetrics(sink)\nauditTrail(log)\ncloseSession(db)\nreleaseLocks(all)" },
+    workFiles: { "src/extract.go": "prepare(dataSource)\nflushMetrics(sink)\nauditTrail(log)\ncloseSession(db)\nreleaseLocks(all)" },
   });
   (deps as { log: (s: string, m: string, e?: Record<string, unknown>) => void }).log = (
     stage,
