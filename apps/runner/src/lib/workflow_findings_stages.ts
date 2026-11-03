@@ -21,6 +21,14 @@ import {
   type PriorFindingInput,
 } from "./prior_findings.ts";
 import { detectTestGapClusters, killFilter } from "./kill_filter.ts";
+import { gatePreExistingFindings } from "./preexisting.ts";
+import { readRepoFileText } from "./line_anchor.ts";
+import { assertSafeRef, assertSafeSha } from "./security.ts";
+import {
+  scopeDepsFrom,
+  scopeForRun,
+} from "./diff_scope.ts";
+import { repoDirFor } from "./workflow_context_stages.ts";
 import {
   findBorderlineDrops,
   reviewBorderlineDrops,
@@ -121,6 +129,211 @@ export async function killFilterSubStage(
         ids: c.ids,
       });
     }
+  }
+}
+
+
+// BOOP-471: the pre-existing gate. A finding whose flagged code is
+// present, unchanged, at the base commit targets pre-existing code —
+// the 20261102-150555 retro's §4.7: the run's matched security FPs
+// were all pre-existing-shape. The gate is the mechanical "is the
+// flagged code unchanged at base?" check (retro plan P2-9): content
+// match, no LLM call, the ADR-RETRO-C-02 sub-stage shape.
+//
+// The demotion is presentational and never silent (the maintainer's
+// 2026-11-03 decision): the finding STAYS a kept finding, stamped
+// `preExisting` with the base evidence; the summary stage moves its
+// row into the labeled pre-existing section and the inlines stage does
+// not post it. The narrator still sees the finding, so the benchmark's
+// serialization-as-usual still carries it — the bench path is
+// untouched (PR #832: the golden set counts pre-existing findings as
+// TPs, so the bench-serialization half of the demotion is the A/B's
+// decision, not this PR's). The docs state the approximation and the
+// label's no-causal-claim rule. Fail-soft: any read failure leaves the
+// finding untouched, and the stage never throws.
+const TAG_PRE_EXISTING = "pre-existing-gate";
+
+// The git read bounds, one pair for both readers: the base blob read
+// uses the same ceiling the prior-findings classifier's `git show`
+// uses (a 1 MB blob cap — findings target source files, not bundles)
+// and the scope's 30 s timeout.
+const PREEXISTING_GIT_TIMEOUT_MS = 30_000;
+const PREEXISTING_MAX_BUFFER = 1 << 20;
+
+// resolveGateBaseCommit resolves the base commit the gate compares
+// against: the merge base of the review range's two sides — the commit
+// the three-dot diff is computed against, which is what "present at
+// base" means for this review (a narrowed re-review's base is the
+// previous head, the checkpoint gate having verified the ancestry).
+// Null on any failure — an unresolvable base skips the gate (fail-soft
+// keep), it never invents one. The sides of a scope-resolved range were
+// already vetted when the range was built; the re-asserts here are the
+// same defense-in-depth ensureMergeBase applies.
+async function resolveGateBaseCommit(
+  deps: Deps,
+  repoDir: string,
+  range: string,
+): Promise<string | null> {
+  const sep = range.indexOf("...");
+  if (sep <= 0) return null;
+  const baseSide = range.slice(0, sep);
+  const headSide = range.slice(sep + 3);
+  if (!baseSide || !headSide) return null;
+  let baseRef: string;
+  let headRef: string;
+  try {
+    baseRef = assertSafeRef("review range base", baseSide);
+    headRef = assertSafeSha("review range head", headSide);
+  } catch {
+    return null;
+  }
+  try {
+    const out = await deps.execFile(
+      "git",
+      ["merge-base", baseRef, headRef],
+      { cwd: repoDir, timeout: PREEXISTING_GIT_TIMEOUT_MS, maxBuffer: PREEXISTING_MAX_BUFFER },
+    );
+    if (typeof out?.exitCode === "number" && out.exitCode !== 0) return null;
+    const sha = String(out?.stdout ?? "").trim();
+    return assertSafeSha("merge base", sha);
+  } catch {
+    return null;
+  }
+}
+
+// makeBaseContentReader memoizes one `git show <base>:<path>` per path
+// for this stage run — findings on the same file share the read. Every
+// failure mode resolves null; the stage logs the per-finding reasons
+// and the aggregate count. A fake that resolves with an exit code must
+// not read as content (the same guard gitChangedFiles applies).
+function makeBaseContentReader(
+  deps: Deps,
+  repoDir: string,
+  baseSha: string,
+): (path: string) => Promise<string | null> {
+  const cache = new Map<string, string | null>();
+  return async (path: string): Promise<string | null> => {
+    if (cache.has(path)) return cache.get(path) ?? null;
+    let text: string | null = null;
+    try {
+      const out = await deps.execFile(
+        "git",
+        ["show", `${baseSha}:${path}`],
+        { cwd: repoDir, timeout: PREEXISTING_GIT_TIMEOUT_MS, maxBuffer: PREEXISTING_MAX_BUFFER },
+      );
+      if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
+        deps.log(TAG_PRE_EXISTING, "base content unavailable; finding kept", {
+          path,
+          err: (out.stderr || `git show exited ${out.exitCode}`).trim().slice(0, 200),
+        });
+      } else {
+        text = String(out?.stdout ?? "");
+      }
+    } catch (err) {
+      deps.log(TAG_PRE_EXISTING, "base content unavailable; finding kept", {
+        path,
+        err: String(err instanceof Error ? err.message : err).slice(0, 200),
+      });
+    }
+    cache.set(path, text);
+    return text;
+  };
+}
+
+export async function preExistingGateSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const findings = state.findings || [];
+  const candidates = findings.filter(
+    (f) => f && f.id && f.path && Number.isInteger(f.line) && f.kind !== "non-issue",
+  );
+  const record = (
+    ran: boolean,
+    checked: number,
+    demoted: number,
+    reason?: string,
+  ): void => {
+    state.preExistingSummary = {
+      ran,
+      checked,
+      demoted,
+      ...(reason ? { reason } : {}),
+    };
+  };
+  if (candidates.length === 0) {
+    record(false, 0, 0);
+    deps.log(TAG_PRE_EXISTING, "nothing to check", { findings: findings.length });
+    return;
+  }
+  const repoDir = repoDirFor(ctx, deps);
+  if (!repoDir) {
+    record(false, 0, 0, "no repo directory was available");
+    deps.log(TAG_PRE_EXISTING, "skipped (fail-soft)", { reason: "no repo directory" });
+    return;
+  }
+  try {
+    // The scope is memoized on ctx; a pod that resumes past the scope
+    // sub-stage resolves it here through the same resolver the other
+    // consumers use, so the gate never walks a different range.
+    const scope = await scopeForRun(ctx, scopeDepsFrom(deps, ctx));
+    if (!scope) {
+      record(false, 0, 0, "the review scope could not be resolved");
+      deps.log(TAG_PRE_EXISTING, "skipped (fail-soft)", { reason: "no scope" });
+      return;
+    }
+    const baseCommit = await resolveGateBaseCommit(deps, repoDir, scope.range);
+    if (!baseCommit) {
+      record(false, 0, 0, "the base commit could not be resolved");
+      deps.log(TAG_PRE_EXISTING, "skipped (fail-soft)", { reason: "no base commit" });
+      return;
+    }
+    const baseLabel = baseCommit.slice(0, 7);
+    const readBase = makeBaseContentReader(deps, repoDir, baseCommit);
+    // The head side reads the checkout through the same guarded reader
+    // the anchor resolver uses; memoized per path like the base side.
+    const headCache = new Map<string, Promise<string | null>>();
+    const readHead = (path: string): Promise<string | null> => {
+      if (!headCache.has(path)) {
+        headCache.set(path, readRepoFileText(deps.fs, repoDir, path));
+      }
+      return headCache.get(path)!;
+    };
+    const result = await gatePreExistingFindings(findings, {
+      readHead,
+      readBase,
+      baseLabel,
+    });
+    // The stamped findings stay in the kept list, in order — the demotion
+    // is presentational (the summary stage + the inlines stage own it),
+    // and the narrator still sees them so the benchmark's serialization
+    // carries them. Re-runs are naturally idempotent: stamping the same
+    // finding twice stamps the same copy.
+    state.findings = result.findings;
+    record(true, result.checked, result.demoted.length);
+    deps.log(TAG_PRE_EXISTING, "applied pre-existing gate", {
+      checked: result.checked,
+      demoted: result.demoted.length,
+      kept: state.findings.length,
+      base: baseLabel,
+      read_failures: result.readFailures,
+      unevaluable: result.unevaluable,
+    });
+    for (const f of result.demoted) {
+      deps.log(TAG_PRE_EXISTING, "demoted: flagged code present at base", {
+        id: f.id,
+        path: f.path,
+        line: f.line,
+        reason: f.preExistingReason,
+      });
+    }
+  } catch (err) {
+    deps.errlog(TAG_PRE_EXISTING, "gate failed; findings unchanged (fail-soft)", {
+      err: String(err instanceof Error ? err.message : err).slice(0, 200),
+    });
+    record(false, 0, 0, "gate failed (fail-soft)");
   }
 }
 
@@ -823,14 +1036,14 @@ export async function adversaryTrapsSubStage(
     record(false, 0, 0, 0);
     return;
   }
-  const rejectedIds = new Set(
-    (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
-  );
   // PR #738 review O1: the TRAP-N ids are minted per parse, so a
   // restored-state rerun of this stage can re-mint an id the ledger
   // already holds. The filter below is what keeps a re-gated death
   // dead, but the drop was silent — a fresh trap vanished with no log
   // and no count. The collision is logged so the counts stay honest.
+  const rejectedIds = new Set(
+    (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
+  );
   const collided = (result.traps || []).filter(
     (f) => f && f.id && rejectedIds.has(f.id),
   );

@@ -131,6 +131,11 @@ const STAGE_OUTCOMES: Record<string, StageOutcomeDescriber> = {
   gather: (state) => `${findingsCount(state)} findings after de-duplication`,
   "kill-filter": (state) =>
     `${findingsCount(state)} findings kept, ${state.rejectedFindings?.length ?? 0} rejected`,
+  "pre-existing-gate": (state) => {
+    const s = state.preExistingSummary;
+    if (!s || !s.ran) return "no findings were checked for pre-existing code";
+    return `${s.checked} checked, ${s.demoted} demoted as pre-existing`;
+  },
   "meta-review": (state) =>
     `${findingsCount(state)} findings after the challenge loop`,
   adversary: (state) =>

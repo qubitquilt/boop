@@ -1125,7 +1125,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
   // meta-review, adversary, adversary-traps, narrate,
   // ste-lint-mechanical, ste-lint-polisher, reflection,
   // mined-rules-miner, record-provenance, record-risk-areas). All
-  // thirty-one are recorded in state.sub.sniff on a clean run —
+  // thirty-two are recorded in state.sub.sniff on a clean run —
   // including `learnings` and `reflection`, both of which pass
   // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
@@ -1149,6 +1149,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "obligations",
       "static-analysis",
       "kill-filter",
+      "pre-existing-gate",
       "prior-findings",
       "relevance-provenance",
       "meta-review",

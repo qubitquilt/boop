@@ -1,0 +1,639 @@
+// BOOP-471: the pre-existing gate's tests.
+//
+// The pinned behaviors, one per seeded shape the bench retro (§4.7)
+// produced and the exit criterion asks for:
+//   - a pre-existing defect (the flagged code present at base) is
+//     demoted with the explicit stamp — never silently dropped;
+//   - a genuine regression (a line the diff introduced or modified)
+//     survives the gate;
+//   - a base read failure (and a file absent at base — the "the PR
+//     created it" answer) keeps the finding: fail-soft;
+//   - the demote's label survives: the summary section renders, and
+//     the stage's state carries the demote ledger.
+//
+// The git-side readers are exercised against a fake execFile that
+// dispatches on the git argv — the same fixture shape
+// checkpoint.test.ts uses — plus a real temp git repo for the
+// end-to-end base read (`git show <sha>:<path>`).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile as execFileCb } from "node:child_process";
+import { promisify } from "node:util";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import {
+  anchorWindowTargets,
+  gatePreExistingFindings,
+  hasPreExistingSection,
+  isPreExistingInBase,
+  PRE_EXISTING_HEADING,
+  PREEXISTING_WINDOW_RADIUS,
+  renderPreExistingSection,
+} from "./preexisting.ts";
+import { preExistingGateSubStage } from "./workflow_findings_stages.ts";
+import type { Ctx, Deps, Finding, State } from "../types.ts";
+
+const execFileAsync = promisify(execFileCb);
+
+function finding(over: Partial<Finding> = {}): Finding {
+  return {
+    id: "B-1",
+    expert: "security",
+    severity: "blocking",
+    title: "path traversal via symlink",
+    body: "The extraction does not canonicalize the target path; a symlink escapes the destination.",
+    path: "src/extract.go",
+    line: 40,
+    ...over,
+  };
+}
+
+// --- anchorWindowTargets ---------------------------------------------------
+
+test("anchorWindowTargets extracts the ±radius window, normalized (BOOP-471)", () => {
+  const text = ["", "  alpha  ", "+beta", "", "gamma", "delta", "omega", "zeta"].join("\n");
+  // Anchor line 5 (gamma); the window is lines 3..7, blank lines
+  // dropped, each line normalized (trim + one leading diff marker
+  // stripped).
+  const targets = anchorWindowTargets(text, 5);
+  assert.deepEqual(targets, ["beta", "gamma", "delta", "omega"]);
+});
+
+test("anchorWindowTargets clamps at the file's edges (BOOP-471)", () => {
+  const text = ["one", "two"].join("\n");
+  assert.deepEqual(anchorWindowTargets(text, 1), ["one", "two"]);
+  assert.deepEqual(anchorWindowTargets(text, 2), ["one", "two"]);
+});
+
+test("anchorWindowTargets returns null for an anchor outside the file (BOOP-471)", () => {
+  assert.equal(anchorWindowTargets("one\ntwo", 9), null);
+  assert.equal(anchorWindowTargets("one\ntwo", 0), null);
+  assert.equal(anchorWindowTargets("", 1), null);
+  assert.equal(anchorWindowTargets("one\ntwo", Number.NaN), null);
+});
+
+test("the window radius is the documented ±2 (BOOP-471)", () => {
+  // The radius is the gate's stated approximation; a change to it is a
+  // docs change (docs/runner.md) made deliberately.
+  assert.equal(PREEXISTING_WINDOW_RADIUS, 2);
+});
+
+// --- isPreExistingInBase ---------------------------------------------------
+
+test("flagged code present at base demotes, even at a different position or indent (BOOP-471)", () => {
+  const head = [
+    "func Extract(dst string) error {",
+    "    target := filepath.Join(dst, r.Name)",
+    "    // unchanged defect: no canonicalization",
+    "    return copyFile(r.Body, target)",
+    "}",
+  ].join("\n");
+  // The base file holds the same five lines at a different position,
+  // with different indentation — the match is content, not position.
+  const base = [
+    "package old",
+    "",
+    "// years of history above the defect",
+    "// more of it",
+    "func Extract(dst string) error {",
+    "  target := filepath.Join(dst, r.Name)",
+    "  // unchanged defect: no canonicalization",
+    "  return copyFile(r.Body, target)",
+    "}",
+  ].join("\n");
+  const v = isPreExistingInBase(head, base, 3);
+  assert.equal(v?.preExisting, true);
+  assert.equal(v?.matchedBaseLine, 5);
+});
+
+test("a modified flagged line does not match base — the regression survives (BOOP-471)", () => {
+  const head = [
+    "func Extract(dst string) error {",
+    "    target := filepath.Join(dst, r.Name)",
+    "    target = filepath.Clean(target) // the PR's fix-shaped change",
+    "    return copyFile(r.Body, target)",
+    "}",
+  ].join("\n");
+  const base = [
+    "func Extract(dst string) error {",
+    "    target := filepath.Join(dst, r.Name)",
+    "    // unchanged defect: no canonicalization",
+    "    return copyFile(r.Body, target)",
+    "}",
+  ].join("\n");
+  const v = isPreExistingInBase(head, base, 3);
+  assert.equal(v?.preExisting, false);
+});
+
+test("a window the base only partially holds does not demote (BOOP-471)", () => {
+  // Two of the window's three content lines exist at base — but not
+  // consecutively. The match is a contiguous run, so the verdict is
+  // "not at base" (keep), the conservative direction.
+  const head = ["alpha", "NEW", "gamma"].join("\n");
+  const base = ["x", "alpha", "beta", "gamma", "y"].join("\n");
+  const v = isPreExistingInBase(head, base, 2);
+  assert.equal(v?.preExisting, false);
+});
+
+test("an unevaluable window (anchor outside the file) yields null (BOOP-471)", () => {
+  assert.equal(isPreExistingInBase("one\ntwo", "one\ntwo", 9), null);
+});
+
+// --- gatePreExistingFindings ------------------------------------------------
+
+test("a seeded pre-existing defect is stamped in place, never removed (BOOP-471)", async () => {
+  const head = ["const cap = 100;", "const re = /(a+)+$/;", "match(re, input);"].join("\n");
+  const base = ["const cap = 100;", "const re = /(a+)+$/;", "match(re, input);"].join("\n");
+  const f = finding({ line: 2 });
+  const r = await gatePreExistingFindings([f], {
+    readHead: async () => head,
+    readBase: async () => base,
+    baseLabel: "abc1234",
+  });
+  assert.equal(r.checked, 1);
+  assert.equal(r.readFailures, 0);
+  assert.equal(r.demoted.length, 1);
+  // The maintainer's 2026-11-03 decision: the demoted finding stays a
+  // kept finding — the stamp is explicit, the removal is not the gate's.
+  assert.equal(r.findings.length, 1);
+  const d = r.findings[0]!;
+  assert.equal(d.preExisting, true);
+  assert.match(d.preExistingReason ?? "", /present at base abc1234/);
+  assert.match(d.preExistingReason ?? "", /matched base line/);
+  assert.equal(r.demoted[0]!.preExisting, true);
+});
+
+test("a genuine regression (introduced by the diff) survives untouched (BOOP-471)", async () => {
+  const head = ["const cap = 100;", "const re = /(.*)*$/;", "match(re, input);"].join("\n");
+  const base = ["const cap = 100;", "const re = /(a+)+$/;", "match(re, input);"].join("\n");
+  const f = finding({ line: 2 });
+  const r = await gatePreExistingFindings([f], {
+    readHead: async () => head,
+    readBase: async () => base,
+  });
+  assert.equal(r.demoted.length, 0);
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.findings[0]!.preExisting, undefined, "a surviving finding carries no demote stamp");
+});
+
+test("a base read failure leaves the finding untouched (fail-soft) and is counted (BOOP-471)", async () => {
+  const head = ["a", "b", "c"].join("\n");
+  const f = finding({ line: 2 });
+  const r = await gatePreExistingFindings([f], {
+    readHead: async () => head,
+    readBase: async () => null,
+  });
+  assert.equal(r.demoted.length, 0);
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.readFailures, 1);
+});
+
+test("a head read failure leaves the finding untouched (fail-soft) and is counted (BOOP-471)", async () => {
+  const f = finding({ line: 2 });
+  const r = await gatePreExistingFindings([f], {
+    readHead: async () => null,
+    readBase: async () => "content",
+  });
+  assert.equal(r.demoted.length, 0);
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.readFailures, 1);
+});
+
+test("an anchor outside the file is unevaluable and leaves the finding untouched (BOOP-471)", async () => {
+  const f = finding({ line: 99 });
+  const r = await gatePreExistingFindings([f], {
+    readHead: async () => "a\nb",
+    readBase: async () => "a\nb",
+  });
+  assert.equal(r.demoted.length, 0);
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.unevaluable, 1);
+  assert.equal(r.checked, 1);
+});
+
+test("findings without a path and line, and verified non-issues, are not checked (BOOP-471)", async () => {
+  const orphan = finding({ id: "O-1", path: undefined, line: undefined });
+  const nonIssue = finding({ id: "N-1", kind: "non-issue" });
+  let reads = 0;
+  const r = await gatePreExistingFindings([orphan, nonIssue], {
+    readHead: async () => {
+      reads += 1;
+      return "a\nb\nc";
+    },
+    readBase: async () => "a\nb\nc",
+  });
+  assert.equal(reads, 0, "the gate reads nothing for an uncheckable finding");
+  assert.equal(r.checked, 0);
+  assert.equal(r.findings.length, 2);
+  assert.equal(r.demoted.length, 0);
+});
+
+test("the list's order is preserved (the reconciler's positional contract) (BOOP-471)", async () => {
+  const head = ["a", "b", "c"].join("\n");
+  const base = ["a", "b", "c"].join("\n");
+  const first = finding({ id: "F-1", line: 1, title: "first" });
+  const second = finding({ id: "F-2", line: 2, title: "second" });
+  const third = finding({ id: "F-3", line: 3, title: "third" });
+  const r = await gatePreExistingFindings([first, second, third], {
+    readHead: async () => head,
+    readBase: async () => base,
+  });
+  // F-2's window (lines 1-3) is fully present at base; all three stamp,
+  // in place, in input order.
+  assert.deepEqual(r.findings.map((f) => f.id), ["F-1", "F-2", "F-3"]);
+  assert.equal(r.findings.every((f) => f.preExisting === true), true);
+});
+
+// --- renderPreExistingSection ------------------------------------------------
+
+test("the pre-existing section renders the labeled note list (BOOP-471)", () => {
+  const block = renderPreExistingSection([
+    finding({ id: "sec-1", path: "src/extract.go", line: 40 }),
+    finding({ id: "sec-2", path: "src/re.go", title: "", body: "first line of body\nsecond" }),
+  ]);
+  const headingRe = new RegExp(
+    `^## ${PRE_EXISTING_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+    "m",
+  );
+  assert.match(block, headingRe);
+  assert.match(block, /- `sec-1` \(src\/extract\.go\) path traversal via symlink/);
+  assert.match(block, /- `sec-2` \(src\/re\.go\) first line of body/);
+  // The label states only what the mechanism knows: the code is
+  // unchanged at base and the PR may still worsen it — never who
+  // introduced the defect.
+  assert.match(block, /text comparison, not a semantic proof/);
+  assert.match(block, /may still worsen/);
+  assert.doesNotMatch(block, /did not introduce|not introduced|was not introduced/);
+  // No `path:line` token: postReview's placement check strips those.
+  assert.doesNotMatch(block, /\.go:\d/);
+});
+
+test("the section never renders empty (BOOP-471)", () => {
+  assert.equal(renderPreExistingSection([]), "");
+  assert.equal(renderPreExistingSection(undefined as unknown as Finding[]), "");
+});
+
+test("hasPreExistingSection matches the exact heading line (BOOP-471)", () => {
+  const block = renderPreExistingSection([finding()]);
+  assert.equal(hasPreExistingSection(`## TL;DR\n\n${block}`), true);
+  // Narrator prose that merely mentions the phrase does not count —
+  // the same anchored-marker rule the coverage footer applies.
+  assert.equal(hasPreExistingSection(`prose about ${PRE_EXISTING_HEADING.toLowerCase()}`), false);
+  assert.equal(hasPreExistingSection(""), false);
+});
+
+// --- the git-side readers, end to end -------------------------------------
+
+// A real throwaway git repo exercises the whole stage path the way a
+// clone does: merge-base, `git show <base>:<path>`, and the checkout
+// read — one seeded pre-existing defect (the flagged window is
+// unchanged at base) and one genuine regression (the flagged line the
+// diff rewrote), in the same file.
+async function seedRepo(): Promise<{ dir: string; base: string; head: string }> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop471-"));
+  const run = async (args: string[]) => {
+    await execFileAsync("git", args, { cwd: dir });
+  };
+  await run(["init", "-b", "main"]);
+  await run(["config", "user.email", "test@example.com"]);
+  await run(["config", "user.name", "test"]);
+  await run(["config", "commit.gpgsign", "false"]);
+  // Base: the defect's neighborhood is already there (ten lines).
+  await fs.writeFile(
+    path.join(dir, "src.txt"),
+    Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n",
+  );
+  await run(["add", "src.txt"]);
+  await run(["commit", "-m", "base"]);
+  const base = (await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: dir })).stdout.trim();
+  // Head: the PR appends one line below the unchanged defect block.
+  await fs.writeFile(
+    path.join(dir, "src.txt"),
+    Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") +
+      "\nline eleven appended\n",
+  );
+  await run(["add", "src.txt"]);
+  await run(["commit", "-m", "head"]);
+  const head = (await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: dir })).stdout.trim();
+  return { dir, base, head };
+}
+
+test("the stage end to end on a real repo: seeded pre-existing defect demoted, regression kept (BOOP-471)", async () => {
+  const repo = await seedRepo();
+  const ctx = stageCtx({
+    repoDir: repo.dir,
+    scope: {
+      range: `${repo.base}...${repo.head}`,
+      changedFiles: ["src.txt"],
+      crossChecked: true,
+    },
+  } as unknown as Partial<Ctx>);
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: {},
+    fs: await import("node:fs/promises"),
+    execFile: async (cmd: string, args: string[], opts?: Record<string, unknown>) => {
+      try {
+        const { stdout } = await execFileAsync(cmd, args, opts as never);
+        return { stdout };
+      } catch (err) {
+        const e = err as { stderr?: string; code?: number };
+        return { stdout: "", stderr: e.stderr ?? String(e), exitCode: e.code ?? 1 };
+      }
+    },
+  } as unknown as Deps;
+  // The defect: the flagged window (head lines 3-7) is verbatim at
+  // base → stamped. The regression: the appended line's window (head
+  // lines 9-11) carries the line the diff introduced → untouched.
+  const preExisting = finding({ id: "PRE-1", path: "src.txt", line: 5, title: "the old defect" });
+  const regression = finding({ id: "REG-1", path: "src.txt", line: 11, title: "the new defect" });
+  const state = {
+    findings: [preExisting, regression],
+    rejectedFindings: [],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  // Both stay kept (the maintainer's stamp-in-place contract); only
+  // the pre-existing one carries the stamp.
+  assert.deepEqual(
+    (state.findings as Finding[]).map((f) => f.id),
+    ["PRE-1", "REG-1"],
+  );
+  assert.equal(state.findings?.[0]!.preExisting, true);
+  assert.equal(state.findings?.[1]!.preExisting, undefined);
+  assert.deepEqual(state.preExistingSummary, { ran: true, checked: 2, demoted: 1 });
+  assert.match(
+    state.findings?.[0]!.preExistingReason ?? "",
+    /matched base line 3/,
+  );
+});
+
+// --- the stage -------------------------------------------------------------
+
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+const MERGE_BASE = "abcdef0123456789abcdef0123456789abcdef01";
+
+function stageCtx(over: Partial<Ctx> = {}): Ctx {
+  return {
+    prOwner: "acme",
+    prRepo: "boop",
+    prNumber: 7,
+    prHeadSha: HEAD,
+    prBaseRef: "main",
+    reviewNumber: 1,
+    repoDir: "/work/repo",
+    scope: {
+      range: `main...${HEAD}`,
+      changedFiles: ["src/extract.go", "src/new.go"],
+      crossChecked: true,
+    },
+    ...over,
+  } as unknown as Ctx;
+}
+
+// A deps whose execFile dispatches on git argv:
+//   merge-base <base> <head> -> MERGE_BASE
+//   show <sha>:<path>        -> the fixture's base file content (or the error shape)
+function stageDeps(over: {
+  baseFiles?: Record<string, string>;
+  workFiles?: Record<string, string>;
+  mergeBase?: string | null;
+  showExitCode?: number;
+  onExec?: (cmd: string, args: string[]) => void;
+} = {}): Deps {
+  const baseFiles = over.baseFiles ?? {};
+  const workFiles = over.workFiles ?? {};
+  return {
+    log: () => {},
+    errlog: () => {},
+    env: {},
+    fs: {
+      readFile: async (p: string) => {
+        const hit = Object.entries(workFiles).find(([k]) => p.endsWith(k));
+        if (hit) return hit[1];
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+      },
+      writeFile: async () => {},
+      unlink: async () => {},
+      rm: async () => {},
+      mkdir: async () => {},
+    },
+    execFile: async (cmd: string, args: string[]) => {
+      over.onExec?.(cmd, args);
+      if (args[0] === "merge-base") {
+        if (over.mergeBase === null) {
+          return { stdout: "", stderr: "fatal: not a valid object name", exitCode: 1 };
+        }
+        return { stdout: `${over.mergeBase ?? MERGE_BASE}\n` };
+      }
+      if (args[0] === "show") {
+        const spec = args[1] ?? "";
+        const at = spec.indexOf(":");
+        const p = at >= 0 ? spec.slice(at + 1) : "";
+        if (over.showExitCode !== undefined) {
+          return { stdout: "", stderr: "fatal: boom", exitCode: over.showExitCode };
+        }
+        if (p in baseFiles) return { stdout: baseFiles[p] };
+        return { stdout: "", stderr: `fatal: path '${p}' does not exist in '${MERGE_BASE}'`, exitCode: 128 };
+      }
+      throw new Error(`unexpected exec: ${cmd} ${args.join(" ")}`);
+    },
+  } as unknown as Deps;
+}
+
+test("the stage stamps a pre-existing finding in place and records the audit trail (BOOP-471)", async () => {
+  const ctx = stageCtx();
+  const deps = stageDeps({
+    baseFiles: {
+      "src/extract.go": "line one\nline two\nline three\nline four\nline five\n",
+    },
+    workFiles: {
+      "src/extract.go": "line one\nline two\nline three\nline four\nline five\n",
+    },
+  });
+  const state = {
+    findings: [finding({ line: 2 })],
+    rejectedFindings: [],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  // The maintainer's 2026-11-03 decision: the stamped finding STAYS a
+  // kept finding — the narrator still sees it, so the benchmark's
+  // serialization-as-usual carries it; the summary stage demotes its
+  // presentation.
+  assert.equal(state.findings?.length, 1);
+  assert.equal(state.findings?.[0]!.preExisting, true);
+  assert.match(state.findings?.[0]!.preExistingReason ?? "", /present at base abcdef0/);
+  assert.deepEqual(state.preExistingSummary, {
+    ran: true,
+    checked: 1,
+    demoted: 1,
+  });
+});
+
+test("the stage leaves a genuine regression untouched (BOOP-471)", async () => {
+  const ctx = stageCtx();
+  const deps = stageDeps({
+    baseFiles: {
+      "src/extract.go": "line one\nOLD two\nline three\nline four\nline five\n",
+    },
+    workFiles: {
+      "src/extract.go": "line one\nline two\nline three\nline four\nline five\n",
+    },
+  });
+  const state = {
+    findings: [finding({ line: 2 })],
+    rejectedFindings: [],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  assert.equal(state.findings?.length, 1, "the regression survives, unstamped");
+  assert.equal(state.findings?.[0]!.preExisting, undefined);
+  assert.deepEqual(state.preExistingSummary, {
+    ran: true,
+    checked: 1,
+    demoted: 0,
+  });
+});
+
+test("a base read failure is fail-soft keep (BOOP-471)", async () => {
+  const ctx = stageCtx();
+  const deps = stageDeps({
+    baseFiles: {},
+    workFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+    showExitCode: 1,
+  });
+  const state = {
+    findings: [finding({ line: 2 })],
+    rejectedFindings: [],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  assert.equal(state.findings?.length, 1, "the finding survives the failed read");
+  assert.equal(state.findings?.[0]!.preExisting, undefined, "no stamp without the base evidence");
+  assert.deepEqual(state.preExistingSummary, {
+    ran: true,
+    checked: 1,
+    demoted: 0,
+  });
+});
+
+test("a file the PR created is left untouched — absent at base is the new-at-base answer (BOOP-471)", async () => {
+  const ctx = stageCtx();
+  const deps = stageDeps({
+    baseFiles: {},
+    workFiles: { "src/new.go": "a\nb\nc\nd\ne" },
+  });
+  const state = {
+    findings: [finding({ id: "N-9", path: "src/new.go", line: 2 })],
+    rejectedFindings: [],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  assert.equal(state.findings?.length, 1);
+  assert.equal(state.findings?.[0]!.preExisting, undefined);
+  assert.deepEqual(state.preExistingSummary, {
+    ran: true,
+    checked: 1,
+    demoted: 0,
+  });
+});
+
+test("the stage skips visibly when the base commit cannot be resolved (BOOP-471)", async () => {
+  const ctx = stageCtx();
+  const deps = stageDeps({ mergeBase: null });
+  const state = {
+    findings: [finding()],
+    rejectedFindings: [],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  assert.equal(state.findings?.length, 1, "fail-soft: the finding stays kept");
+  assert.deepEqual(state.preExistingSummary, {
+    ran: false,
+    checked: 0,
+    demoted: 0,
+    reason: "the base commit could not be resolved",
+  });
+});
+
+test("the stage skips visibly without a repo directory or a scope (BOOP-471)", async () => {
+  const deps = stageDeps();
+  const state = { findings: [finding()] } as unknown as State;
+  await preExistingGateSubStage(stageCtx({ repoDir: undefined } as Partial<Ctx>), deps, {} as never, state);
+  assert.deepEqual(state.preExistingSummary, {
+    ran: false,
+    checked: 0,
+    demoted: 0,
+    reason: "no repo directory was available",
+  });
+  assert.equal(state.findings?.length, 1);
+
+  const state2 = { findings: [finding()] } as unknown as State;
+  await preExistingGateSubStage(stageCtx({ scope: null } as Partial<Ctx>), deps, {} as never, state2);
+  assert.deepEqual(state2.preExistingSummary, {
+    ran: false,
+    checked: 0,
+    demoted: 0,
+    reason: "the review scope could not be resolved",
+  });
+  assert.equal(state2.findings?.length, 1);
+});
+
+test("the stage records nothing to check when no finding is checkable (BOOP-471)", async () => {
+  const ctx = stageCtx();
+  const deps = stageDeps();
+  const state = { findings: [] } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  assert.deepEqual(state.preExistingSummary, {
+    ran: false,
+    checked: 0,
+    demoted: 0,
+  });
+  const state2 = {
+    findings: [finding({ kind: "non-issue" })],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state2);
+  assert.deepEqual(state2.preExistingSummary, {
+    ran: false,
+    checked: 0,
+    demoted: 0,
+  });
+});
+
+test("a re-run re-stamps the same findings and does not duplicate or drop anything (BOOP-471)", async () => {
+  const ctx = stageCtx();
+  const deps = stageDeps({
+    baseFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+    workFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+  });
+  const state = {
+    findings: [finding({ id: "F-1", line: 2 }), finding({ id: "F-2", line: 4 })],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  const first = state.findings as Finding[];
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  const second = state.findings as Finding[];
+  assert.deepEqual(second.map((f) => f.id), ["F-1", "F-2"], "the kept list is untouched by the re-run");
+  assert.deepEqual(second.map((f) => f.preExisting), first.map((f) => f.preExisting));
+  assert.deepEqual(state.preExistingSummary, { ran: true, checked: 2, demoted: 2 });
+});
+
+test("the stage logs one aggregate line plus one line per demote (BOOP-471)", async () => {
+  const logs: Array<{ stage: string; msg: string }> = [];
+  const ctx = stageCtx();
+  const deps = stageDeps({
+    baseFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+    workFiles: { "src/extract.go": "a\nb\nc\nd\ne" },
+  });
+  (deps as { log: (s: string, m: string, e?: Record<string, unknown>) => void }).log = (
+    stage,
+    msg,
+  ) => logs.push({ stage, msg });
+  const state = {
+    findings: [finding({ line: 2 })],
+  } as unknown as State;
+  await preExistingGateSubStage(ctx, deps, {} as never, state);
+  const applied = logs.filter((l) => l.stage === "pre-existing-gate" && l.msg === "applied pre-existing gate");
+  assert.equal(applied.length, 1, "one aggregate line, like the kill filter's");
+  const demoteLines = logs.filter((l) => l.msg === "demoted: flagged code present at base");
+  assert.equal(demoteLines.length, 1);
+});
