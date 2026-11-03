@@ -331,8 +331,18 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(got.Skills) != 29 {
-		t.Errorf("skills = %d, want 29", len(got.Skills))
+	// The catalog count derives from the generated ConfigMap items,
+	// not a literal: every generated skill key except the _contract
+	// fragment must surface, so a new lens cannot strand this pin.
+	wantCount := 0
+	for _, item := range boopReviewSkillItems {
+		if item.Key == "skill-boop-review-contract" {
+			continue
+		}
+		wantCount++
+	}
+	if len(got.Skills) != wantCount {
+		t.Errorf("skills = %d, want %d", len(got.Skills), wantCount)
 	}
 	ids := map[string]bool{}
 	for _, s := range got.Skills {

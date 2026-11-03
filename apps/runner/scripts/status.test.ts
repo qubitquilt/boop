@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { collectPreflight, formatPreflight, scopeMismatch } from "./status.ts";
+import { SKILL_NAMES } from "../src/lib/experts/registry.ts";
 
 async function fakeConfigSrc(withAgents: string | null): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "boop-status-"));
@@ -52,9 +53,13 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
     assert.equal(r?.temperatureSource, "default");
   }
   // All registry experts listed: one row per skill in the catalog.
+  // The count derives from SKILL_NAMES (the generated registry) so a
+  // new lens does not hand-edit this pin; the membership check pins
+  // the doc-accuracy lens itself (BOOP-468).
   const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
-  assert.equal(expertSites.length, 29);
+  assert.equal(expertSites.length, SKILL_NAMES.length);
   assert.ok(expertSites.includes("expert:silent-fallbacks"));
+  assert.ok(expertSites.includes("expert:doc-accuracy"));
   await fs.rm(configSrc, { recursive: true, force: true });
 });
 
