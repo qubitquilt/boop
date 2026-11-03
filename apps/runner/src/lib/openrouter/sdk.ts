@@ -1150,13 +1150,19 @@ export { callModel };
  * (`callOpenRouter`) and the Decisions API client
  * (`decisions/client.ts`) — and the guard must not drift between
  * them: an empty string is absent, a null/undefined is absent, and
- * the value is capped at the 256 chars the Broadcast docs allow.
+ * the value is capped at the 256 characters the Broadcast docs
+ * allow. The cap counts code points, so a non-BMP character at
+ * the boundary cannot leave a lone surrogate on the wire.
+ *
+ * The cut is silent: an over-long input returns its truncated
+ * form rather than throwing, so a caller comparing input with
+ * output must not assume the two are equal.
  */
 export function broadcastSessionId(
   value: string | null | undefined,
 ): string | undefined {
   if (typeof value !== "string" || value === "") return undefined;
-  return value.slice(0, 256);
+  return [...value].slice(0, 256).join("");
 }
 
 /**

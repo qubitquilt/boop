@@ -19,6 +19,10 @@ import {
   isPermanent402,
   rethrowIfPermanent402,
 } from "./openrouter.ts";
+// Per the shim's own guidance: new code imports from the focused
+// module directly. The decisions client does the same
+// (decisions/client.ts).
+import { broadcastSessionId } from "./openrouter/sdk.ts";
 import { loadConfig } from "./config.ts";
 import { REAL_BRIEFING } from "./codegraph.test.ts";
 import { buildExpertPrompt } from "./experts.ts";
@@ -1418,6 +1422,23 @@ test("callOpenRouter omits sessionId when deps value is empty string", async () 
   });
   const req = sent.calls[0].request;
   assert.equal("sessionId" in req, false);
+});
+
+test("broadcastSessionId: absent inputs, the ASCII cap, and code-point cutting", async () => {
+  // O2 from re-review #3: the shared guard had no direct unit
+  // test — only indirect coverage through the two clients.
+  // Direct pins: the absent cases, the 256 cap, and the
+  // code-point cut (O3) — a 300-code-point non-BMP input must
+  // come back exactly 256 code points long, never a lone
+  // surrogate.
+  assert.equal(broadcastSessionId(null), undefined);
+  assert.equal(broadcastSessionId(undefined), undefined);
+  assert.equal(broadcastSessionId(""), undefined);
+  assert.equal(broadcastSessionId("x".repeat(400)).length, 256);
+  const capped = broadcastSessionId("𝄞".repeat(300))!;
+  assert.equal([...capped].length, 256);
+  // Every code point survived: no half of a surrogate pair.
+  assert.equal(capped.includes(String.fromCodePoint(0xd834)), true);
 });
 
 test("callOpenRouter sends session_id on the wire through the real SDK encoder", async () => {
