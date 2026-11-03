@@ -4,7 +4,7 @@ changed-file set (three-dot diff) per PR.
 
 Read-only inputs:
 - the run's scoring/results.json (to list the 25 PRs; --run-dir)
-- the ReviewBench checkout's corpus/manifest.json (--golden-dir)
+- the ReviewBench checkout's corpus/manifest.json (--corpus-dir)
 
 Writes (into --analysis-dir, which defaults to this script's directory):
 - changed_files.json  { pr_key: [changed file paths] }
@@ -16,7 +16,7 @@ upstream repository when the mirror lacks a required commit. Re-runnable:
 existing clones are reused and only missing commits are fetched.
 
 Usage:
-  python3 fetch_changed_files.py --golden-dir <ReviewBench>/corpus \
+  python3 fetch_changed_files.py --corpus-dir <ReviewBench>/corpus \
       --scratch /path/outside/this/repo [--run-dir DIR] [--analysis-dir DIR]
 
 --run-dir defaults to this script's grandparent (the bench-eval directory,
@@ -27,6 +27,7 @@ and errors with directions when they are not there.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -110,7 +111,7 @@ def fetch_commit(git_dir: str, nwo: str, sha: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--golden-dir", required=True,
+        "--corpus-dir", required=True,
         help="ReviewBench corpus/ directory (external checkout; required)",
     )
     parser.add_argument(
@@ -136,7 +137,7 @@ def main() -> int:
     results = json.loads((run_dir / "scoring" / "results.json").read_text())
     manifest = {
         f"{e['nwo']}#{e['pr_number']}": e
-        for e in json.loads((Path(args.golden_dir) / "manifest.json").read_text())
+        for e in json.loads((Path(args.corpus_dir) / "manifest.json").read_text())
     }
 
     changed: dict[str, list[str]] = {}
@@ -164,8 +165,10 @@ def main() -> int:
         print(f"  {len(files)} changed files")
 
     out_path = out_dir / "changed_files.json"
-    out_path.write_text(json.dumps(changed, indent=2, sort_keys=True) + "\n")
+    content = json.dumps(changed, indent=2, sort_keys=True) + "\n"
+    out_path.write_text(content)
     print(f"wrote {out_path} ({len(changed)} PRs)")
+    print(f"changed_files.json sha256: {hashlib.sha256(content.encode('utf-8')).hexdigest()}")
     return 0
 
 

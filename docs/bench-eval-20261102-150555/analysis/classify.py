@@ -21,12 +21,18 @@ scoring/results.details.json, findings/*.json), the ReviewBench golden
 directory (--golden-dir), and changed_files.json produced by
 fetch_changed_files.py (in --analysis-dir).
 
-The run fingerprint (results.json aggregates of 20261102-150555) and the
-per-PR covered-entry metrics are checked against the recorded values, and
-ANY mismatch exits non-zero BEFORE anything is written: these scripts
-produce the committed evidence, so a changed or partially-regenerated input
-must fail the run rather than overwrite the outputs with plausible-looking
-data.
+Evidence integrity: the run fingerprint (--fingerprint, defaulting to the
+run-fingerprint.json beside this script) records the run's quoted aggregates,
+the micro grounded recall, and the sha256 of the changed_files.json this
+analysis was derived from. The recorded values are checked against the
+inputs — results.json aggregates, per-PR covered-entry metrics, candidate
+statuses (every status must be one of matched_tp / matched_fp / novel_tp /
+novel_fp, and the status partition must reconcile with candidate_count),
+the changed_files.json PR-key set, and its sha256 — and ANY mismatch exits
+non-zero BEFORE anything is written: these scripts produce the committed
+evidence, so a changed or partially-regenerated input must fail the run
+rather than overwrite the outputs with plausible-looking data. To analyze a
+different run, pass that run's own fingerprint file.
 
 Writes, next to this script:
   miss-classification.json - one record per golden finding, all 25 PRs
@@ -34,7 +40,7 @@ Writes, next to this script:
 
 Usage:
   python3 classify.py --golden-dir <ReviewBench>/golden
-                      [--run-dir DIR] [--analysis-dir DIR]
+                      [--run-dir DIR] [--analysis-dir DIR] [--fingerprint FILE]
 
 --run-dir defaults to this script's grandparent (the bench-eval directory,
 which holds scoring/ and findings/ once the artifacts land beside this note)
@@ -44,21 +50,12 @@ and errors with directions when they are not there.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
 
-# Recorded aggregate fingerprint of run 20261102-150555 (results.json macro
-# block, quoted in GOLDEN-MISS-ANALYSIS.md §2). Quoted, not re-derived: the
-# join must reconcile against the judge's own numbers or fail loudly.
-EXPECTED_RUN_20261102_150555 = {
-    "pr_count": 25,
-    "candidate_count": 75,
-    "novel_tp_count": 20,
-    "novel_fp_count": 4,
-    "golden_tp_count": 352,
-    "golden_covered_count": 51,
-}
+EXPECTED_FINGERPRINT_KEY = "aggregates"
 
 
 def resolve_run_dir(path: str | None) -> Path:
@@ -199,6 +196,12 @@ def classify_pr(pr_key: str, golden_doc: dict, candidates: list[dict],
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
+        "--fingerprint", default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
+        help="run-fingerprint.json path (default: this script's directory, "
+        "the fingerprint of run 20261102-150555; pass another run's "
+        "fingerprint to analyze that run instead)",
+    )
+    parser.add_argument(
         "--golden-dir", required=True,
         help="ReviewBench golden/ directory (external checkout; required)",
     )
@@ -222,6 +225,15 @@ def main() -> int:
         )
     changed = json.loads(changed_path.read_text())
 
+    fingerprint_path = Path(args.fingerprint)
+    if not fingerprint_path.exists():
+        raise SystemExit(
+            f"no fingerprint file at {fingerprint_path}\n"
+            "  --fingerprint must point at the run's run-fingerprint.json "
+            "(the default is this script's directory)"
+        )
+    fingerprint = json.loads(fingerprint_path.read_text())
+
     results = json.loads((run_dir / "scoring" / "results.json").read_text())
     details = {
         d["pr_key"]: d["candidate_findings"]
@@ -243,12 +255,81 @@ def main() -> int:
         "golden_tp_count": agg["golden_tp_count"],
         "golden_covered_count": agg["golden_covered_count"],
     }
-    for name, want in EXPECTED_RUN_20261102_150555.items():
+    run_name = fingerprint.get("run", "unknown-run")
+    fp_aggregates = fingerprint.get("aggregates", {})
+    for name, want in fp_aggregates.items():
         if got[name] != want:
             failures.append(
-                f"recorded {name} = {got[name]}, fingerprint says {want} — "
-                "these outputs describe run 20261102-150555; a different "
+                f"recorded {name} = {got[name]}, fingerprint ({run_name}) says {want} — "
+                "these outputs describe the fingerprinted run; a different "
                 "input must not overwrite them"
+            )
+
+    # F3: Validate changed_files.json integrity against the fingerprint.
+    actual_sha256 = hashlib.sha256(changed_path.read_bytes()).hexdigest()
+    expected_sha256 = fingerprint.get("changed_files_sha256")
+    if expected_sha256 is None:
+        failures.append(
+            "fingerprint missing 'changed_files_sha256' — cannot verify that "
+            "changed_files.json is the one this analysis was built from"
+        )
+    elif actual_sha256 != expected_sha256:
+        failures.append(
+            f"changed_files.json sha256 mismatch: {actual_sha256} != "
+            f"recorded {expected_sha256} — the diff inputs changed since "
+            "the committed analysis was derived"
+        )
+    # F3: Key set must match the PR keys recorded in the run results.
+    results_pr_keys = {pr["pr_key"] for pr in results["per_pr"]}
+    changed_pr_keys = set(changed.keys())
+    if results_pr_keys != changed_pr_keys:
+        missing = sorted(results_pr_keys - changed_pr_keys)
+        extra = sorted(changed_pr_keys - results_pr_keys)
+        failures.append(
+            f"changed_files.json PR keys do not match results.json "
+            f"(missing: {missing or 'none'}, extra: {extra or 'none'})"
+        )
+
+    # F2: Validate per-PR candidate statuses and partition integrity.
+    valid_statuses = {"matched_tp", "matched_fp", "novel_tp", "novel_fp"}
+    for pr in results["per_pr"]:
+        pr_key = pr["pr_key"]
+        m = pr["metrics"]["overall"]
+        pr_candidates = details.get(pr_key, [])
+
+        for idx, c in enumerate(pr_candidates):
+            status = c.get("status")
+            if status not in valid_statuses:
+                failures.append(
+                    f"{pr_key}: candidate #{idx} has invalid status "
+                    f"{status!r} — expected one of {sorted(valid_statuses)}"
+                )
+
+        matched_count = sum(
+            1 for c in pr_candidates if c.get("status") in ("matched_tp", "matched_fp")
+        )
+        novel_tp_count = sum(1 for c in pr_candidates if c.get("status") == "novel_tp")
+        novel_fp_count = sum(1 for c in pr_candidates if c.get("status") == "novel_fp")
+        partition_total = matched_count + novel_tp_count + novel_fp_count
+        recorded_total = m.get("candidate_count")
+        if partition_total != recorded_total:
+            failures.append(
+                f"{pr_key}: partition check failed — matched ({matched_count}) + "
+                f"novel_tp ({novel_tp_count}) + novel_fp ({novel_fp_count}) = "
+                f"{partition_total}, but recorded candidate_count is "
+                f"{recorded_total}"
+            )
+        # Internal novel counts check: the candidate-level counts must match
+        # the per-PR recorded metrics.
+        if m.get("novel_tp_count") is not None and novel_tp_count != m.get("novel_tp_count"):
+            failures.append(
+                f"{pr_key}: novel_tp candidates ({novel_tp_count}) != recorded "
+                f"novel_tp_count ({m['novel_tp_count']})"
+            )
+        if m.get("unmatched_fp_count") is not None and novel_fp_count != m.get("unmatched_fp_count"):
+            failures.append(
+                f"{pr_key}: novel_fp candidates ({novel_fp_count}) != recorded "
+                f"unmatched_fp_count ({m['unmatched_fp_count']})"
             )
 
     all_records: dict[str, list[dict]] = {}

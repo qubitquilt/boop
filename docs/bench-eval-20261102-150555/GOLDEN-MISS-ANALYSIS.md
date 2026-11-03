@@ -101,22 +101,33 @@ the FP column. Golden `scope` labels (`introduced-by-pr` / `pre-existing` /
 
 **Scripts** (checked in under `analysis/`, each re-runnable; `--run-dir`
 defaults to this directory and errors with directions until the artifacts
-land here via PR #830):
+land here via PR #830; the run's evidence fingerprint,
+`analysis/run-fingerprint.json`, is the default for `--fingerprint` in both
+downstream scripts):
 
 ```sh
-python3 analysis/fetch_changed_files.py --golden-dir <ReviewBench>/corpus \
-    --scratch <dir outside this repo>   # mirrors -> git diff --name-only -> changed_files.json
+python3 analysis/fetch_changed_files.py --corpus-dir <ReviewBench>/corpus \
+    --scratch <dir outside this repo>   # mirrors -> git diff --name-only -> changed_files.json (+ its sha256)
 python3 analysis/classify.py --golden-dir <ReviewBench>/golden
 #   golden x candidates x changed files -> miss-classification.json, coverage-map.json
 python3 analysis/make_tables.py --results-json scoring/results.json
 #   the tables below from those JSONs (same-issue calls encoded there)
 ```
 
-The checks are fatal: the script verifies the run's recorded aggregate
-fingerprint (the "Recorded" column below) and the per-PR covered-entry
-metrics before writing, and any mismatch exits non-zero with nothing
-written. The committed JSONs cannot be silently regenerated from a changed
-or partial input.
+The checks are fatal. `--fingerprint` names a per-run configuration file
+(default: `run-fingerprint.json`, the fingerprint of run 20261102-150555)
+that records the run's quoted aggregates, the micro grounded recall, and the
+sha256 of the `changed_files.json` this analysis was derived from.
+`classify.py` verifies the results.json aggregates against the fingerprint,
+validates every candidate status (`matched_tp` / `matched_fp` / `novel_tp` /
+`novel_fp`) and the per-PR status partition against `candidate_count`,
+reconciles the per-PR covered-entry metrics, checks the
+`changed_files.json` PR-key set against `results.json`, and pins its sha256
+to the fingerprint; `make_tables.py` re-checks the same aggregates and the
+micro recall before rendering the totals row. Any mismatch exits non-zero
+with nothing written — the committed JSONs cannot be silently regenerated
+from a changed or partial input, and analyzing a different run means
+passing that run's own fingerprint file.
 
 **Cross-checks** — every total below is quoted from the recorded aggregates
 and matched by the join, not re-derived:

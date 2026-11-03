@@ -12,9 +12,11 @@ without its human judgments.
 
 Usage: python3 make_tables.py --results-json <run-dir>/scoring/results.json
 (writes the markdown tables to stdout; the GOLDEN-MISS-ANALYSIS.md tables
-are this output, spliced in verbatim. --results-json supplies only the
-recorded micro grounded recall quoted in the totals row — quoted, not
-re-derived.)
+are this output, spliced in verbatim. --results-json supplies the recorded
+micro grounded recall quoted in the totals row — quoted, not re-derived —
+and --fingerprint (default: the run-fingerprint.json beside this script)
+validates that results.json's aggregates and recall belong to the
+fingerprinted run before anything renders; a mismatch exits non-zero.)
 """
 
 from __future__ import annotations
@@ -266,14 +268,63 @@ def main() -> None:
         help="the run's scoring/results.json; supplies the recorded micro "
         "grounded recall quoted in the totals row (quoted, not re-derived)",
     )
+    parser.add_argument(
+        "--fingerprint", default=str(Path(__file__).resolve().parent / "run-fingerprint.json"),
+        help="run-fingerprint.json path (default: this script's directory); "
+        "the micro recall and aggregate counts read from --results-json are "
+        "validated against this file before the tables are rendered, so an "
+        "unrelated run cannot change the totals row",
+    )
     args = parser.parse_args()
+
+    fingerprint_path = Path(args.fingerprint)
+    if not fingerprint_path.exists():
+        raise SystemExit(
+            f"no fingerprint file at {fingerprint_path}\n"
+            "  --fingerprint must point at the run's run-fingerprint.json "
+            "(the default is this script's directory)"
+        )
+    fingerprint = json.loads(fingerprint_path.read_text())
+    run_results = json.loads(Path(args.results_json).read_text())
+    run_name = fingerprint.get("run", "unknown-run")
+
+    fp_micro_recall = fingerprint.get("micro_grounded_recall")
+    run_micro_recall = run_results["micro"]["overall"]["grounded_recall"]
+    if fp_micro_recall is None:
+        raise SystemExit(
+            "fingerprint missing 'micro_grounded_recall' — cannot validate "
+            "the totals row"
+        )
+    if run_micro_recall != fp_micro_recall:
+        raise SystemExit(
+            f"results.json micro grounded_recall ({run_micro_recall}) does "
+            f"not match the fingerprint ({fp_micro_recall}) for run "
+            f"{run_name} — refusing to render totals from an unrelated run"
+        )
+
+    fp_aggregates = fingerprint.get("aggregates", {})
+    run_aggregates = run_results.get("macro", {}).get("overall", {})
+    mapped_aggregates = {
+        "pr_count": run_results.get("pr_count"),
+        "candidate_count": run_aggregates.get("candidate_count"),
+        "novel_tp_count": run_aggregates.get("novel_tp_count"),
+        "novel_fp_count": run_aggregates.get("unmatched_fp_count"),
+        "golden_tp_count": run_aggregates.get("golden_tp_count"),
+        "golden_covered_count": run_aggregates.get("golden_covered_count"),
+    }
+    for name, want in fp_aggregates.items():
+        got = mapped_aggregates.get(name)
+        if got != want:
+            raise SystemExit(
+                f"results.json {name} ({got}) does not match the fingerprint "
+                f"({want}) for run {run_name} — refusing to render totals "
+                "from an unrelated run"
+            )
 
     recs = json.loads((HERE / "miss-classification.json").read_text())
     cov = json.loads((HERE / "coverage-map.json").read_text())
     changed = json.loads((HERE / "changed_files.json").read_text())
-    micro_recall = json.loads(Path(args.results_json).read_text())["micro"][
-        "overall"
-    ]["grounded_recall"]
+    micro_recall = run_micro_recall
 
     out: list[str] = []
     out.append("## Per-PR classified tables (the five zero-recall PRs)\n")
