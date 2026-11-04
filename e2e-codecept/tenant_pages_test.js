@@ -9,9 +9,21 @@ import {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The run-scoped paths the mock receiver recorded since the last reset. */
-async function runRequestPaths() {
-  const { requests } = await (await fetch(`${MOCK_RECEIVER}/mock/requests`)).json();
+/**
+ * The run-scoped paths the mock receiver recorded since the last reset.
+ * A failed log read names the scenario and the status instead of
+ * surfacing a destructuring error (BOOP-479 review #6).
+ */
+async function runRequestPaths(label = "request log") {
+  const res = await fetch(`${MOCK_RECEIVER}/mock/requests`);
+  if (!res.ok) {
+    throw new Error(`${label}: the mock request log answered ${res.status}`);
+  }
+  const body = await res.json();
+  const requests = body?.requests;
+  if (!Array.isArray(requests)) {
+    throw new Error(`${label}: the mock request log returned no requests array`);
+  }
   return [...new Set(requests.map((r) => r.path))].filter(
     (path) =>
       path === "/api/tenants/acme/runs" ||
@@ -40,7 +52,7 @@ async function expectRunRequests({
   let completeSince = null;
   let last = [];
   for (;;) {
-    last = await runRequestPaths();
+    last = await runRequestPaths(label);
     const bad = forbid.find((path) => last.includes(path));
     if (bad) throw new Error(`${label}: ${bad} was fetched (${JSON.stringify(last)})`);
     const unexpected = last.find((path) => !expect.includes(path));

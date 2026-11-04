@@ -17,18 +17,39 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type PagedList<T> = {
   items: T[];
+  /**
+   * The next page position for the current filter set, or null when
+   * there is none. Two situations produce null: the server reported no
+   * further pages, and a filter change invalidated the previous cursor
+   * while the debounced refetch is pending. Load more is unavailable in
+   * both; the value becomes non-null again once the refetch lands with
+   * another page.
+   */
   cursor: string | null;
   error: string | null;
   loading: boolean;
   /** Refetch the first page now: the retry button and a successful write. */
   reload: () => void;
-  /** Append the next page, when the cursor exists. */
+  /**
+   * Append the next page. A no-op while `cursor` is null, which
+   * includes the window after a filter change and before its refetch
+   * lands.
+   */
   loadMore: () => void;
 };
 
 export type ListPage<T> = {
   items: T[];
   nextCursor: string | null;
+};
+
+type LoadOptions = {
+  /** The cursor to fetch with: null for a first page. */
+  nextCursor: string | null;
+  /** Replace the rows (a first page) or append to them (Load more). */
+  mode: "replace" | "append";
+  /** The filter key this request belongs to; defaults to the live one. */
+  requestKey?: string;
 };
 
 export function usePagedList<T>({
@@ -65,11 +86,7 @@ export function usePagedList<T>({
   const mountedRef = useRef(false);
 
   const load = useCallback(
-    async (
-      nextCursor: string | null,
-      append: boolean,
-      requestKey = queryKeyRef.current,
-    ) => {
+    async ({ nextCursor, mode, requestKey = queryKeyRef.current }: LoadOptions) => {
       const requestId = ++requestIdRef.current;
       setLoading(true);
       setError(null);
@@ -79,7 +96,9 @@ export function usePagedList<T>({
         // has since changed, must not touch the list (review #6 F1).
         if (requestId !== requestIdRef.current) return;
         if (requestKey !== queryKeyRef.current) return;
-        setItems((prev) => (append ? [...prev, ...page.items] : page.items));
+        setItems((prev) =>
+          mode === "append" ? [...prev, ...page.items] : page.items,
+        );
         setCursor(page.nextCursor);
         setCursorKey(requestKey);
       } catch (err) {
@@ -102,21 +121,31 @@ export function usePagedList<T>({
       mountedRef.current = true;
       return;
     }
-    const t = setTimeout(() => void load(null, false), 150);
+    const t = setTimeout(
+      () => void load({ nextCursor: null, mode: "replace" }),
+      150,
+    );
     return () => clearTimeout(t);
   }, [queryKey, load]);
 
-  const reload = useCallback(() => void load(null, false), [load]);
+  const reload = useCallback(
+    () => void load({ nextCursor: null, mode: "replace" }),
+    [load],
+  );
   // While the debounced refetch for a new filter set is in flight, the
   // old cursor is not a valid position in that set.
-  const pageCursor = cursorKey === queryKey ? cursor : null;
+  const validCursor = cursorKey === queryKey ? cursor : null;
   const loadMore = useCallback(() => {
     // The cursor belongs to `cursorKey`. A stale handler (one captured
     // before a filter change re-rendered) must not page the new filter
     // set with it, and the response is tagged with that key anyway.
-    if (!pageCursor || cursorKey !== queryKeyRef.current) return;
-    void load(pageCursor, true, cursorKey);
-  }, [pageCursor, cursorKey, load]);
+    if (!validCursor || cursorKey !== queryKeyRef.current) return;
+    void load({
+      nextCursor: validCursor,
+      mode: "append",
+      requestKey: cursorKey,
+    });
+  }, [validCursor, cursorKey, load]);
 
-  return { items, cursor: pageCursor, error, loading, reload, loadMore };
+  return { items, cursor: validCursor, error, loading, reload, loadMore };
 }
