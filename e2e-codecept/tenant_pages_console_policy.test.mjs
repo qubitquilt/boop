@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 
 import ConsoleErrors from "./console_errors.js";
+import { observedChromium409, waitForChromium409 } from "./tenant-console-policy.js";
 
 // Console-gate tests for tenant_pages_test.js, not browser assertions.
 // Capture the real scenario callbacks without starting workspace servers.
@@ -67,16 +68,31 @@ for (const [name, scenario] of [["title loop", titleScenario], ["duplicate trigg
   }
 }
 
-// Observed 2026-11-04 with Playwright 1.64.1 / Chromium 156.0.8078.4:
-// a local HTTP server answered POST /api/tenants/acme/prs/qubitquilt/boop/357/review
-// with 409 JSON; page.on('console') supplied this exact error text. The
-// original capture log was not retained. The duplicate-trigger browser
-// scenario now asserts this exact text against actual console events.
-const observedChromium409 =
-  "Failed to load resource: the server responded with a status of 409 (Conflict)";
-
-test("only the duplicate console gate accepts the observed Chromium 409 message", async () => {
+// Unit contract only: this feeds copied text to the gate, not a browser.
+// The CodeceptJS duplicate-trigger scenario separately checks real events.
+test("only the duplicate console gate accepts the copied Chromium 409 text", async () => {
   const input = { text: observedChromium409 };
   await duplicateScenario({ I: harness(input) });
   await assert.rejects(titleScenario({ I: harness(input) }), /Unexpected console errors/);
+});
+
+for (const messages of [[], [resource(404, "Not Found")]]) {
+  test(`the emission wait rejects missing or wrong text: ${JSON.stringify(messages)}`, async () => {
+    await assert.rejects(
+      waitForChromium409(messages, { timeoutMs: 0 }),
+      /Missing Chromium 409 console message/,
+    );
+  });
+}
+
+test("the emission wait accepts an already delivered message", async () => {
+  await waitForChromium409([observedChromium409], { timeoutMs: 0 });
+});
+
+test("the emission wait accepts console delivery after the check starts", async () => {
+  const messages = [];
+  const pending = waitForChromium409(messages);
+  // The helper has yielded to wait for delivery, as the browser can do.
+  messages.push(observedChromium409);
+  await pending;
 });

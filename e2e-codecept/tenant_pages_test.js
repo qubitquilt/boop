@@ -8,6 +8,8 @@ import {
   SURFACES,
 } from "./support.js";
 
+import { waitForChromium409 } from "./tenant-console-policy.js";
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -225,12 +227,9 @@ Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
   await seeTextLoose(I, "This commit is already queued or reviewed.");
   I.seeElement('a[href="/t/acme/runs/run-99"]');
   await I.usePlaywrightTo("verify Chromium's emitted 409 message", async () => {
-    // Verify the real event, not a message generated from the tolerance regex.
-    const observed =
-      "Failed to load resource: the server responded with a status of 409 (Conflict)";
-    if (!resourceErrors.includes(observed)) {
-      throw new Error(`Missing Chromium 409 console message: ${JSON.stringify(resourceErrors)}`);
-    }
+    // Wording check only: as with the tolerance below, this does not
+    // attribute the event to a URL. Console delivery may trail the UI.
+    await waitForChromium409(resourceErrors);
   });
   // The POST /api/tenants/acme/prs/qubitquilt/boop/357/review above
   // deliberately returns 409. This scenario-local allowance matches only
