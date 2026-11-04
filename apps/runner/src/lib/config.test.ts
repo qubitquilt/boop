@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   STE_POLISHER_TIMEOUT_MS,
@@ -10,6 +11,10 @@ import {
   stePolisherWorstCaseMs,
 } from "./config.ts";
 import { isEnabled } from "./flags.ts";
+
+const openrouterContract = JSON.parse(
+  readFileSync(new URL("./testdata/boop443-openrouter-env-contract.json", import.meta.url), "utf8"),
+) as { envName: string; platformPath: string; tenantPath: string };
 
 const validEnv = {
   PR_OWNER: "qubitquilt",
@@ -93,7 +98,19 @@ test("loadConfig parses BOOP_BENCH_EMISSION verbatim (BOOP-465)", () => {
 test("loadConfig falls back to default secret paths", () => {
   const ctx = loadConfig(validEnv);
   assert.equal(ctx.privateKeyPath, "/secrets/github-app-private-key");
-  assert.equal(ctx.openrouterKeyPath, "/secrets/openrouter-api-key");
+  assert.equal(ctx.openrouterKeyPath, openrouterContract.platformPath);
+});
+
+test("loadConfig reads the shared OpenRouter Job contract in review and retro modes", () => {
+  const { envName, platformPath, tenantPath } = openrouterContract;
+  assert.ok(envName && platformPath && tenantPath);
+  assert.notEqual(platformPath, tenantPath);
+  for (const env of [validEnv, { BOOP_RETRO_MODE: "1" }]) {
+    for (const path of [platformPath, tenantPath, "/custom/contract-check"]) {
+      assert.equal(loadConfig({ ...env, [envName]: path }).openrouterKeyPath, path);
+    }
+    assert.equal(loadConfig(env).openrouterKeyPath, platformPath);
+  }
 });
 
 test("loadConfig honours explicit secret paths", () => {

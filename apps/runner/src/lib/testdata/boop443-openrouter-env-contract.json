@@ -1,0 +1,5 @@
+{
+  "envName": "BOOP_OPENROUTER_API_KEY_PATH",
+  "platformPath": "/secrets/openrouter-api-key",
+  "tenantPath": "/secrets/tenant-openrouter-api-key"
+}

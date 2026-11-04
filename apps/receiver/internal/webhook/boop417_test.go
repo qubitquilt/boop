@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -35,6 +36,64 @@ import (
 )
 
 const boop417Key = "sk-or-byok-417"
+
+// The runner config test reads this same fixture. Test rendered Jobs rather
+// than constants so a one-sided change to either builder fails here.
+func TestBOOP443OpenRouterEnvContract(t *testing.T) {
+	data, err := os.ReadFile("../../../runner/src/lib/testdata/boop443-openrouter-env-contract.json")
+	if err != nil {
+		t.Fatalf("read OpenRouter contract fixture: %v", err)
+	}
+	var contract struct {
+		EnvName      string `json:"envName"`
+		PlatformPath string `json:"platformPath"`
+		TenantPath   string `json:"tenantPath"`
+	}
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatalf("parse OpenRouter contract fixture: %v", err)
+	}
+	if contract.EnvName == "" || contract.PlatformPath == "" || contract.TenantPath == "" || contract.PlatformPath == contract.TenantPath {
+		t.Fatal("OpenRouter contract must name an env var and two distinct paths")
+	}
+
+	for _, tc := range []struct {
+		name    string
+		withKey bool
+		path    string
+	}{
+		{"platform", false, contract.PlatformPath},
+		{"tenant", true, contract.TenantPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vars := boop345Vars()
+			if tc.withKey {
+				vars.TenantOpenRouterKey = boop417Key
+			}
+			retro, err := buildRetrospectiveJob(vars, "dev-tools", boop345Candidate(), "seed-1")
+			if err != nil {
+				t.Fatalf("build retrospective Job: %v", err)
+			}
+			for name, job := range map[string]*batchv1.Job{
+				"review": byokJob(t, tc.withKey),
+				"retro":  retro,
+			} {
+				t.Run(name, func(t *testing.T) {
+					container := byokContainer(t, job)
+					assertEnvValue(t, container.Env, contract.EnvName, tc.path)
+					if findMount(container, tc.path) == nil {
+						t.Errorf("selected key path %q is not mounted", tc.path)
+					}
+					if findMount(container, contract.PlatformPath) == nil {
+						t.Error("platform key path is not mounted")
+					}
+					if (findMount(container, contract.TenantPath) != nil) != tc.withKey {
+						t.Errorf("tenant key mount presence does not match withKey=%t", tc.withKey)
+					}
+				})
+			}
+		})
+	}
+}
 
 // byokJob builds the Job the submit path would build for this
 // tenant, with or without a stored BYOK key.
