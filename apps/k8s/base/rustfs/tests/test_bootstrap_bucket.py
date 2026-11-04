@@ -55,7 +55,11 @@ def job_script():
 
 
 class BootstrapBucketTest(unittest.TestCase):
-    def run_job(self, **overrides):
+    def run_job_env(self, **overrides):
+        allowed = {"HEAD_RESULT", "LOCK_RESULT", "BUCKET_LIST", "FAIL_OPERATION", "RETENTION_DAYS"}
+        unknown = overrides.keys() - allowed
+        if unknown:
+            raise ValueError(f"unknown test overrides: {sorted(unknown)}")
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
             aws = path / "aws"
@@ -78,10 +82,14 @@ class BootstrapBucketTest(unittest.TestCase):
             invocations = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
             return result, invocations
 
+    def test_unknown_override_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "LOCK_RESULTS"):
+            self.run_job_env(LOCK_RESULTS="False")
+
     def test_missing_bucket_is_created_locked_and_verified(self):
         for missing in ("missing", "missing-named"):
             with self.subTest(missing=missing):
-                result, calls = self.run_job(HEAD_RESULT=missing)
+                result, calls = self.run_job_env(HEAD_RESULT=missing)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([c["operation"] for c in calls], [
                     "head-bucket", "list-buckets", "create-bucket", "put-object-lock-configuration",
@@ -98,36 +106,36 @@ class BootstrapBucketTest(unittest.TestCase):
                     self.assertIn("http://rustfs.test:9000", call["args"])
 
     def test_existing_bucket_is_read_only(self):
-        result, calls = self.run_job()
+        result, calls = self.run_job_env()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([c["operation"] for c in calls], ["head-bucket", "get-object-lock-configuration"])
 
     def test_false_query_result_fails_without_writes(self):
         for value in ("False", "None", ""):
             with self.subTest(value=value):
-                result, calls = self.run_job(LOCK_RESULT=value)
+                result, calls = self.run_job_env(LOCK_RESULT=value)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual([c["operation"] for c in calls], ["head-bucket", "get-object-lock-configuration"])
 
     def test_lookup_failures_do_not_create(self):
         for value in ("denied", "transport"):
             with self.subTest(value=value):
-                result, calls = self.run_job(HEAD_RESULT=value)
+                result, calls = self.run_job_env(HEAD_RESULT=value)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual([c["operation"] for c in calls], ["head-bucket"])
 
     def test_inaccessible_listed_bucket_never_creates(self):
-        result, calls = self.run_job(HEAD_RESULT="missing", BUCKET_LIST="other\tboop-artifacts\tthird")
+        result, calls = self.run_job_env(HEAD_RESULT="missing", BUCKET_LIST="other\tboop-artifacts\tthird")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([c["operation"] for c in calls], ["head-bucket", "list-buckets"])
 
     def test_failed_bucket_list_never_creates(self):
-        result, calls = self.run_job(HEAD_RESULT="missing", FAIL_OPERATION="list-buckets")
+        result, calls = self.run_job_env(HEAD_RESULT="missing", FAIL_OPERATION="list-buckets")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([c["operation"] for c in calls], ["head-bucket", "list-buckets"])
 
     def test_read_failure_fails_closed(self):
-        result, calls = self.run_job(FAIL_OPERATION="get-object-lock-configuration")
+        result, calls = self.run_job_env(FAIL_OPERATION="get-object-lock-configuration")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([c["operation"] for c in calls], ["head-bucket", "get-object-lock-configuration"])
 
@@ -135,26 +143,26 @@ class BootstrapBucketTest(unittest.TestCase):
         for operation, expected in (("create-bucket", ["head-bucket", "list-buckets", "create-bucket"]),
                                     ("put-object-lock-configuration", ["head-bucket", "list-buckets", "create-bucket", "put-object-lock-configuration"])):
             with self.subTest(operation=operation):
-                result, calls = self.run_job(HEAD_RESULT="missing", FAIL_OPERATION=operation)
+                result, calls = self.run_job_env(HEAD_RESULT="missing", FAIL_OPERATION=operation)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual([c["operation"] for c in calls], expected)
 
     def test_retention_boundaries_are_accepted(self):
         for value in ("1", "3650"):
             with self.subTest(value=value):
-                result, calls = self.run_job(RETENTION_DAYS=value)
+                result, calls = self.run_job_env(RETENTION_DAYS=value)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([c["operation"] for c in calls], ["head-bucket", "get-object-lock-configuration"])
 
     def test_bad_retention_never_calls_aws(self):
         for value in ("", "0", "090", "-1", "abc", "3651", "999999999999999999999"):
             with self.subTest(value=value):
-                result, calls = self.run_job(RETENTION_DAYS=value)
+                result, calls = self.run_job_env(RETENTION_DAYS=value)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(calls, [])
 
     def test_new_bucket_verification_failure_is_not_success(self):
-        result, calls = self.run_job(HEAD_RESULT="missing", LOCK_RESULT="False")
+        result, calls = self.run_job_env(HEAD_RESULT="missing", LOCK_RESULT="False")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls[-1]["operation"], "get-object-lock-configuration")
 

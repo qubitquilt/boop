@@ -482,9 +482,19 @@ Other lookup failures stop the Job.
 It sets Compliance retention for a new bucket, then reads the policy
 back. An existing bucket is read-only: the Job fails if Object Lock,
 Compliance mode, or the configured number of days does not match.
-The configured default is 90 days. To change it, an operator must
-update the existing bucket policy separately, verify it, and then set
-the matching ConfigMap value. The Job does not update existing policies.
+The configured default is 90 days. A retention change requires a
+maintainer-approved maintenance window with artifact uploads paused.
+Update the existing bucket policy separately and verify it. Set
+`BOOP_RUSTFS_BUCKET_RETENTION_DAYS` in both the `rustfs` namespace's
+`rustfs-config` and the receiver namespace's separate `rustfs-config`
+(`dev-tools` in pugquilt). The receiver maps the latter to
+`RUSTFS_BUCKET_RETENTION_DAYS` and reads it at startup, so an operator
+must restart the receiver through the approved deployment process.
+Verify that a newly presigned upload carries the intended retain-until
+date before resuming uploads. Also check callers supplying per-artifact
+retention overrides: those bypass the receiver default. Updating the
+bucket default alone does not override explicit upload retention.
+The Job does not update existing policies or existing object versions.
 
 The Job pod template is immutable, and its TTL can retain a completed
 Job for 24 hours. For this rollout, a maintainer should pause the sync,

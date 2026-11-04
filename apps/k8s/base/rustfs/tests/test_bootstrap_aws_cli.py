@@ -44,9 +44,11 @@ class S3Stub(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        enabled = "" if self.server.enabled is None else f"<ObjectLockEnabled>{self.server.enabled}</ObjectLockEnabled>"
+        years = "" if self.server.years is None else f"<Years>{self.server.years}</Years>"
         body = ("<ObjectLockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
-                "<ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention>"
-                f"<Mode>{self.server.mode}</Mode><Days>{self.server.days}</Days>"
+                f"{enabled}<Rule><DefaultRetention>"
+                f"<Mode>{self.server.mode}</Mode><Days>{self.server.days}</Days>{years}"
                 "</DefaultRetention></Rule></ObjectLockConfiguration>").encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/xml")
@@ -61,7 +63,8 @@ class AWSCLIWireTest(unittest.TestCase):
         if not shutil.which("aws"):
             raise RuntimeError("AWS CLI is required for the wire tests")
 
-    def run_job(self, head_status=200, mode="COMPLIANCE", days=90, bucket_names=(), list_status=200):
+    def run_job_stub(self, head_status=200, mode="COMPLIANCE", days=90, bucket_names=(), list_status=200,
+                     enabled="Enabled", years=None):
         server = HTTPServer(("127.0.0.1", 0), S3Stub)
         server.calls = []
         server.head_status = head_status
@@ -69,6 +72,8 @@ class AWSCLIWireTest(unittest.TestCase):
         server.days = days
         server.bucket_names = bucket_names
         server.list_status = list_status
+        server.enabled = enabled
+        server.years = years
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         env = os.environ.copy()
@@ -92,7 +97,7 @@ class AWSCLIWireTest(unittest.TestCase):
             server.server_close()
 
     def test_create_and_verify_with_real_cli(self):
-        result, calls = self.run_job(head_status=404)
+        result, calls = self.run_job_stub(head_status=404)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([(method, path.split("?")[0]) for method, path, _ in calls], [
             ("HEAD", "/boop-artifacts"), ("GET", "/"), ("PUT", "/boop-artifacts"),
@@ -106,29 +111,42 @@ class AWSCLIWireTest(unittest.TestCase):
         self.assertEqual(values["Days"], "90")
 
     def test_existing_policy_is_verified_without_writes(self):
-        result, calls = self.run_job()
+        result, calls = self.run_job_stub()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([call[0] for call in calls], ["HEAD", "GET"])
 
     def test_wrong_policy_fails_without_writes(self):
         for mode, days in (("GOVERNANCE", 90), ("COMPLIANCE", 89), ("COMPLIANCE", 100)):
             with self.subTest(mode=mode, days=days):
-                result, calls = self.run_job(mode=mode, days=days)
+                result, calls = self.run_job_stub(mode=mode, days=days)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual([call[0] for call in calls], ["HEAD", "GET"])
 
+    def test_missing_or_disabled_lock_fails_without_writes(self):
+        for enabled in (None, "Disabled"):
+            with self.subTest(enabled=enabled):
+                result, calls = self.run_job_stub(enabled=enabled)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual([call[0] for call in calls], ["HEAD", "GET"])
+
+    def test_unexpected_years_fails_without_writes(self):
+        # Deliberately malformed policy: Days matches, but Years must be absent.
+        result, calls = self.run_job_stub(years=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([call[0] for call in calls], ["HEAD", "GET"])
+
     def test_denied_lookup_does_not_create(self):
-        result, calls = self.run_job(head_status=403)
+        result, calls = self.run_job_stub(head_status=403)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([call[0] for call in calls], ["HEAD"])
 
     def test_listed_bucket_after_404_does_not_create(self):
-        result, calls = self.run_job(head_status=404, bucket_names=("other", "boop-artifacts"))
+        result, calls = self.run_job_stub(head_status=404, bucket_names=("other", "boop-artifacts"))
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([call[0] for call in calls], ["HEAD", "GET"])
 
     def test_denied_list_after_404_does_not_create(self):
-        result, calls = self.run_job(head_status=404, list_status=403)
+        result, calls = self.run_job_stub(head_status=404, list_status=403)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([call[0] for call in calls], ["HEAD", "GET"])
 

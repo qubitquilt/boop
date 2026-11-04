@@ -123,12 +123,12 @@ spec:
 
               # Never repair an existing bucket automatically: changing the
               # default could weaken retention or hide a partial creation.
-              if ! lock_check_output=$(aws --no-cli-pager --endpoint-url "$RUSTFS_ENDPOINT" s3api get-object-lock-configuration --bucket "$BUCKET_NAME" \
+              if ! lock_query_result=$(aws --no-cli-pager --endpoint-url "$RUSTFS_ENDPOINT" s3api get-object-lock-configuration --bucket "$BUCKET_NAME" \
                 --output text --query "ObjectLockConfiguration.ObjectLockEnabled == 'Enabled' && ObjectLockConfiguration.Rule.DefaultRetention.Mode == 'COMPLIANCE' && ObjectLockConfiguration.Rule.DefaultRetention.Days == \`$RETENTION_DAYS\` && ObjectLockConfiguration.Rule.DefaultRetention.Years == \`null\`"); then
                 echo "could not read object lock configuration for $BUCKET_NAME" >&2
                 exit 1
               fi
-              if [ "$lock_check_output" != "True" ]; then
+              if [ "$lock_query_result" != "True" ]; then
                 echo "bucket $BUCKET_NAME does not have the required Compliance retention of $RETENTION_DAYS days" >&2
                 exit 1
               fi
