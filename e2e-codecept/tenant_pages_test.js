@@ -207,7 +207,11 @@ Scenario("Review now queues a run and links to it", async ({ I }) => {
 
 Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
   await openTenant(I, { path: "/prs" });
+  const resourceErrors = [];
   await I.usePlaywrightTo("mock a duplicate trigger", async ({ page }) => {
+    page.on("console", (msg) => {
+      if (msg.type() === "error") resourceErrors.push(msg.text());
+    });
     await page.route("**/api/tenants/acme/prs/qubitquilt/boop/357/review", (route) =>
       route.fulfill({
         status: 409,
@@ -220,6 +224,14 @@ Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
   I.click({ role: "button", name: "Review now", exact: true });
   await seeTextLoose(I, "This commit is already queued or reviewed.");
   I.seeElement('a[href="/t/acme/runs/run-99"]');
+  await I.usePlaywrightTo("verify Chromium's emitted 409 message", async () => {
+    // Verify the real event, not a message generated from the tolerance regex.
+    const observed =
+      "Failed to load resource: the server responded with a status of 409 (Conflict)";
+    if (!resourceErrors.includes(observed)) {
+      throw new Error(`Missing Chromium 409 console message: ${JSON.stringify(resourceErrors)}`);
+    }
+  });
   // The POST /api/tenants/acme/prs/qubitquilt/boop/357/review above
   // deliberately returns 409. This scenario-local allowance matches only
   // the resource message text, which has no URL: another resource's 409

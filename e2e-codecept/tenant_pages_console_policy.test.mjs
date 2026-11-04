@@ -69,7 +69,9 @@ for (const [name, scenario] of [["title loop", titleScenario], ["duplicate trigg
 
 // Observed 2026-11-04 with Playwright 1.64.1 / Chromium 156.0.8078.4:
 // a local HTTP server answered POST /api/tenants/acme/prs/qubitquilt/boop/357/review
-// with 409 JSON; page.on('console') supplied this exact error text.
+// with 409 JSON; page.on('console') supplied this exact error text. The
+// original capture log was not retained. The duplicate-trigger browser
+// scenario now asserts this exact text against actual console events.
 const observedChromium409 =
   "Failed to load resource: the server responded with a status of 409 (Conflict)";
 
