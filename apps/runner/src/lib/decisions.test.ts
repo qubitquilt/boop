@@ -1,4 +1,4 @@
-import { test, beforeEach } from "node:test";
+import { test, beforeEach, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
 import {
@@ -27,7 +27,7 @@ type Captured = { url: string; opts: Record<string, unknown> };
 
 /** A fake fetch that records the request and replays queued responses. */
 function fakeFetch(
-  responses: Array<{ status: number; body: unknown } | { throws: string }>,
+  responses: Array<({ status: number; retryAfter?: string } & ({ body: unknown } | { rawBody: string })) | { throws: string }>,
 ): { fetch: CallDecisionsDeps["fetch"]; calls: Captured[] } {
   const calls: Captured[] = [];
   let i = 0;
@@ -37,10 +37,11 @@ function fakeFetch(
     i += 1;
     if (!next) throw new Error("no queued response");
     if ("throws" in next) throw new Error(next.throws);
-    const body = JSON.stringify(next.body);
+    const body = "rawBody" in next ? next.rawBody : JSON.stringify(next.body);
     return {
       ok: next.status >= 200 && next.status < 300,
       status: next.status,
+      headers: new Headers(next.retryAfter === undefined ? {} : { "Retry-After": next.retryAfter }),
       text: async () => body,
       json: async () => JSON.parse(body),
     };
@@ -313,21 +314,144 @@ test("usage defaults to zero when the provider omits it", () => {
 
 // --- retry ---------------------------------------------------------------
 
-test("429 then 200 serves one response and surfaces no error", async () => {
+// Official OpenRouter limits example: classification lives in metadata,
+// never in the human-readable message or an invented string error code.
+const IN_FLIGHT_402 = {
+  error: {
+    code: 402,
+    message: "Retry after in-flight requests settle",
+    metadata: { reason: "in_flight_budget_exhausted", limit_source: "openrouter_in_flight_budget" },
+  },
+};
+
+function retryClock(t: TestContext, random = 0.5) {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  t.mock.method(Math, "random", () => random);
+  const waits: number[] = [];
+  const sleep = async (ms: number) => {
+    waits.push(ms);
+    t.mock.timers.tick(ms);
+  };
+  return { sleep, waits };
+}
+
+test("429 then 200 serves one response and surfaces no error", async (t) => {
+  const { sleep, waits } = retryClock(t);
   const { fetch, calls } = fakeFetch([
     { status: 429, body: { error: { code: 429, message: "Rate limit exceeded" } } },
     { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1, cost: 0.5 } } },
   ]);
   const res = await callDecisions(
     { state: "s", questions: CHOICE_Q },
-    deps(fetch, { retryBudgetMs: 10_000 }),
+    deps(fetch, { retryBudgetMs: 10_000, sleep: async (ms) => {
+      assert.equal(calls.length, 1, "backoff happens before the second request");
+      await sleep(ms);
+    } }),
   );
   assert.equal(calls.length, 2);
+  assert.deepEqual(waits, [500], "the first retry uses the base at zero jitter");
   assert.equal(res.answers.team?.type, "choice");
   assert.equal(res.usage.cost, 0.5);
 });
 
-test("a 401 is not retried — a caller error cannot be fixed by trying again", async () => {
+test("the first retry preserves the clamped +/-1s jitter range", async (t) => {
+  for (const [random, expected] of [[0, 0], [0.5, 500], [0.9995, 1499]]) {
+    const { sleep, waits } = retryClock(t, random);
+    const { fetch, calls } = fakeFetch([
+      { status: 429, body: {} },
+      { status: 400, body: {} },
+    ]);
+    await assert.rejects(callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000, sleep })), /HTTP 400/);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(waits, expected === 0 ? [] : [expected]);
+    t.mock.restoreAll();
+    t.mock.timers.reset();
+  }
+});
+
+test("backoff doubles from the first retry and caps its base at 4s", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const { fetch, calls } = fakeFetch([
+    ...Array.from({ length: 5 }, () => ({ status: 503, body: {} })),
+    { status: 400, body: {} },
+  ]);
+  await assert.rejects(callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 20_000, sleep })), /HTTP 400/);
+  assert.equal(calls.length, 6);
+  assert.deepEqual(waits, [500, 1_000, 2_000, 4_000, 4_000]);
+});
+
+test("a backoff that cannot fit the remaining budget sends no retry", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const { fetch, calls } = fakeFetch([{ status: 429, body: {} }]);
+  await assert.rejects(callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 500, sleep })), /HTTP 429/);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test("only a classified in-flight 402 retries, respecting Retry-After", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const { fetch, calls } = fakeFetch([
+    { status: 402, body: IN_FLIGHT_402, retryAfter: "2" },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } } } },
+  ]);
+  const res = await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000, sleep }));
+  assert.equal(calls.length, 2);
+  assert.equal(res.answers.team?.type, "choice");
+  assert.deepEqual(waits, [2_000]);
+});
+
+test("a 402 Retry-After beyond the budget ends immediately", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const { fetch, calls } = fakeFetch([{ status: 402, body: IN_FLIGHT_402, retryAfter: "20" }]);
+  await assert.rejects(callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 20_000, sleep })), (err: unknown) => err instanceof DecisionCallError && err.status === 402);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test("permanent, unknown and malformed 402s never retry", async (t) => {
+  const cases = [
+    { body: { error: { code: 402, message: "insufficient credits", metadata: { limit_source: "openrouter_credits" } } }, retryAfter: "1" },
+    { body: { error: { metadata: { limit_source: "openrouter_key_limit" } } }, retryAfter: "1" },
+    { body: { error: { message: "in_flight_budget_exhausted", limit_source: "openrouter_credits" } }, retryAfter: "1" },
+    { body: { error: { code: 402 } }, retryAfter: "1" },
+    { body: { error: { metadata: { reason: "in_flight_budget_exhausted" } } }, retryAfter: "1" },
+    { body: null, retryAfter: "1" },
+    { rawBody: "<html>payment required</html>", retryAfter: "1" },
+    { body: IN_FLIGHT_402 },
+    ...["", "invalid", "0", "-1", "Infinity"].map((retryAfter) => ({ body: IN_FLIGHT_402, retryAfter })),
+  ];
+  for (const response of cases) {
+    resetDecisionBreaker();
+    const { fetch, calls } = fakeFetch([{ status: 402, ...response }]);
+    const { sleep, waits } = retryClock(t);
+    await assert.rejects(callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 20_000, sleep })), (err: unknown) => err instanceof DecisionCallError && err.status === 402);
+    assert.equal(calls.length, 1, JSON.stringify(response));
+    assert.deepEqual(waits, []);
+    t.mock.restoreAll();
+    t.mock.timers.reset();
+  }
+});
+
+test("a non-JSON 200 body is terminal, with exactly one attempt", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const { fetch, calls } = fakeFetch([{ status: 200, rawBody: "<html>not JSON</html>" }]);
+  await assert.rejects(callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 20_000, sleep })), /decisions: malformed response:/);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test("a transport failure still retries with backoff", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const { fetch, calls } = fakeFetch([
+    { throws: "socket reset" },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } } } },
+  ]);
+  await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000, sleep }));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(waits, [500]);
+});
+
+test("a 401 is not retried: a caller error cannot be fixed by trying again", async () => {
   const { fetch, calls } = fakeFetch([
     { status: 401, body: { error: { code: 401, message: "Missing Authentication header" } } },
   ]);
@@ -584,15 +708,16 @@ test("a named decision's success resets only its own counter", async () => {
   assert.equal(calls.length, 8);
 });
 
-test("a multi-attempt call counts one failure at its outcome, not one per attempt", async () => {
+test("a multi-attempt call counts one failure at its outcome, not one per attempt", async (t) => {
+  const { sleep } = retryClock(t);
   const { fetch, calls } = fakeFetch([
-    { status: 402, body: { error: { code: 402 } } },
+    { status: 402, body: IN_FLIGHT_402, retryAfter: "1" },
     { status: 400, body: { error: { code: 400 } } },
   ]);
   const call = () =>
     callDecisions(
       { state: "s", questions: CHOICE_Q },
-      deps(fetch, { retryBudgetMs: 30_000, decisionName: "pr_type" }),
+      deps(fetch, { retryBudgetMs: 30_000, decisionName: "pr_type", sleep }),
     );
 
   // 402 is retried inside the budget; 400 is terminal. Two attempts,
@@ -648,23 +773,19 @@ test("401/402/403 failures on different decisions open the run-wide breaker", as
   }
 });
 
-test("a 402 burst that outlives its retry budget feeds the run-wide breaker", async () => {
-  // Each attempt is slow enough to spend the whole budget, so 402 is
-  // the call's terminal status — the 2026-08-29 cascade's shape, with
-  // the retry loop actually in play. One budgeted call is one
-  // failure, on both the decision's counter and the run-wide one.
-  const { fetch, calls } = fakeFetch([{ status: 402, body: { error: { code: 402 } } }]);
-  const slow = (async (url: string, opts: Record<string, unknown>) => {
-    await new Promise((r) => setTimeout(r, 15));
-    return fetch(url, opts);
-  }) as NonNullable<CallDecisionsDeps["fetch"]>;
+test("a 402 burst that outlives its retry budget feeds the run-wide breaker", async (t) => {
+  // One retry fits, then Retry-After no longer fits the remaining
+  // budget. Each call counts once on both breakers, not per attempt.
+  const { sleep, waits } = retryClock(t);
+  const { fetch, calls } = fakeFetch([{ status: 402, body: IN_FLIGHT_402, retryAfter: "1" }]);
   const call = (name: DecisionName) =>
-    callDecisions({ state: "s", questions: CHOICE_Q }, deps(slow, { retryBudgetMs: 10, decisionName: name }));
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 1_500, decisionName: name, sleep }));
 
-  await assert.rejects(call("pr_type"), /HTTP 402/);
-  await assert.rejects(call("verdict"), /HTTP 402/);
-  await assert.rejects(call("adversary"), /HTTP 402/);
-  assert.equal(calls.length, 3, "each call issued one attempt inside its dead budget");
+  await assert.rejects(call("pr_type"), (err: unknown) => err instanceof DecisionCallError && err.status === 402);
+  await assert.rejects(call("verdict"), (err: unknown) => err instanceof DecisionCallError && err.status === 402);
+  await assert.rejects(call("adversary"), (err: unknown) => err instanceof DecisionCallError && err.status === 402);
+  assert.equal(calls.length, 6, "each call retried once within its budget");
+  assert.deepEqual(waits, [1_000, 1_000, 1_000]);
 
   // Three auth-class failures with no success between them: the
   // run-wide breaker is open, and a decision that never failed
@@ -676,28 +797,26 @@ test("a 402 burst that outlives its retry budget feeds the run-wide breaker", as
       err.breaker?.kind === "run-wide" &&
       /breaker open \(run-wide\)/.test(err.message),
   );
-  assert.equal(calls.length, 3, "the run-wide breaker must issue no request");
+  assert.equal(calls.length, 6, "the run-wide breaker must issue no request");
 });
 
-test("a 402 that ends in a 5xx advances the decision's counter, never run-wide", async () => {
-  // Attempt one is a 402 (retryable, immediate); attempt two is a
-  // 5xx that lands after the budget is spent, so the call ends on
-  // the 5xx status. The run-wide counter reads that terminal status
-  // only: it must stay closed while the decision's own counter takes
-  // the failure.
+test("a 402 that ends in a 5xx advances the decision's counter, never run-wide", async (t) => {
+  // Final policy (BOOP-485): a transient hold followed by a 5xx
+  // counts only toward the decision, not as a dead account.
+  const { sleep } = retryClock(t);
   const mixedCalls: number[] = [];
   let attempt = 0;
   const mixed = (async () => {
     mixedCalls.push(1);
     attempt += 1;
     if (attempt % 2 === 1) {
-      return { ok: false, status: 402, text: async () => "" };
+      return { ok: false, status: 402, text: async () => JSON.stringify(IN_FLIGHT_402), headers: new Headers({ "Retry-After": "1" }) };
     }
-    await new Promise((r) => setTimeout(r, 15));
+    t.mock.timers.tick(500);
     return { ok: false, status: 503, text: async () => "" };
   }) as NonNullable<CallDecisionsDeps["fetch"]>;
   const call = (name: DecisionName) =>
-    callDecisions({ state: "s", questions: CHOICE_Q }, deps(mixed, { retryBudgetMs: 10, decisionName: name }));
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(mixed, { retryBudgetMs: 1_500, decisionName: name, sleep }));
 
   await assert.rejects(call("pr_type"), /HTTP 503/);
   await assert.rejects(call("verdict"), /HTTP 503/);
@@ -770,7 +889,8 @@ test("a success resets the run-wide auth counter, whichever decision served it",
   assert.equal(calls.length, 6);
 });
 
-test("a breaker opening between attempts does not abort a call; a late success clears run-wide", async () => {
+test("a breaker opening between attempts does not abort a call; a late success clears run-wide", async (t) => {
+  const { sleep } = retryClock(t);
   // Call A enters while every breaker is closed. Its first attempt
   // trips three auth failures on another decision, opening the
   // run-wide breaker between A's attempts. A call in flight is not
@@ -805,7 +925,7 @@ test("a breaker opening between attempts does not abort a call; a late success c
 
   const res = await callDecisions(
     { state: "s", questions: CHOICE_Q },
-    deps(inFlight, { retryBudgetMs: 60_000, decisionName: "pr_type" }),
+    deps(inFlight, { retryBudgetMs: 60_000, decisionName: "pr_type", sleep }),
   );
   assert.equal(outerCalls.length, 2, "a call in flight finished its attempts");
   assert.equal(res.answers.team?.type, "choice");

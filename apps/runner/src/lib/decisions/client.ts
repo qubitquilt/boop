@@ -24,16 +24,19 @@
 //       one already in flight when the breaker opened.
 //     - One call is one outcome: a call that retries twice before
 //       failing counts one failure, not one per attempt, and the
-//       run-wide counter reads the terminal attempt's status only —
-//       a 402 burst that ends in a 5xx feeds that decision's own
-//       breaker, not the run-wide one.
+//       run-wide counter reads the terminal attempt's status only.
+//       This is final (BOOP-485): a transient 402 that ends in a 5xx
+//       feeds only that decision's breaker. A transient budget hold
+//       is not evidence of a dead account; intermediate statuses
+//       must not disable healthy decisions.
 //     - The isolation has a price: a 5xx outage spends each enabled
 //       decision's own three failed calls (each within its retry
 //       budget) before that decision's breaker opens — non-auth
 //       failures feed no run-wide counter.
-//   - Retry on the same code list as sdk.ts:355-375 (402, 429,
-//     5xx, 524, 529), bounded by one wall-clock budget rather than
-//     per-attempt.
+//   - Retry 429 and 5xx (including 524/529), plus only a 402 whose
+//     body identifies an in-flight budget hold and supplies a usable
+//     Retry-After. Permanent and unknown 402s fail immediately.
+//     Retries share one wall-clock budget, not one per attempt.
 
 import type { Deps, FetchLike, LensTelemetry } from "../../types.ts";
 import { buildAppIdentity, broadcastSessionId } from "../openrouter/sdk.ts";
@@ -42,7 +45,6 @@ import type {
   DecisionAnswer,
   DecisionCriteria,
   DecisionQuestion,
-  DecisionsErrorBody,
   DecisionsRequest,
   DecisionsResponse,
 } from "./types.ts";
@@ -213,12 +215,10 @@ function recordFailure(decisionName?: DecisionName, status?: number): void {
 }
 
 /**
- * Retryable status codes. Mirrors the SDK's list at
- * `openrouter/sdk.ts:355-375` — 402 is the in-flight-budget
- * exhaustion the 2026-08-29 cascade hit. 400/401/403/404 are not
- * retried: they are caller errors, and retrying cannot fix them.
+ * 402 needs body classification in readError, not status-only retries.
+ * Other 4xx errors except 429 are caller errors; retrying cannot fix them.
  */
-const RETRYABLE_STATUS = new Set([402, 429, 524, 529]);
+const RETRYABLE_STATUS = new Set([429, 524, 529]);
 
 function isRetryable(status: number): boolean {
   return RETRYABLE_STATUS.has(status) || (status >= 500 && status < 600);
@@ -249,8 +249,10 @@ function backoffDelay(attempt: number): number {
     DECISION_RETRY_INITIAL_MS * 2 ** attempt,
     DECISION_RETRY_MAX_MS,
   );
-  // ±1s jitter, matching the SDK's policy, so a burst of
-  // concurrent stages does not retry in lockstep.
+  // Apply the same curve from the FIRST retry: base 500ms, doubling
+  // to 4s, with +/-1s jitter clamped at zero. The first delay is
+  // [0, 1500)ms, not a guaranteed 500ms minimum. Preserve this
+  // SDK-style jitter policy rather than silently changing its range.
   const jitter = Math.random() * 2_000 - 1_000;
   return Math.max(0, base + jitter);
 }
@@ -405,6 +407,8 @@ export type CallDecisionsDeps = {
   sessionId?: string | null;
   timeoutMs?: number;
   retryBudgetMs?: number;
+  /** Test seam for observing backoff without real sleeps. */
+  sleep?: (ms: number) => Promise<void>;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
 
@@ -528,7 +532,7 @@ export async function callDecisions(
     }
 
     lastError = outcome.error;
-    const delay = attempt === 0 ? 0 : backoffDelay(attempt - 1);
+    const delay = Math.max(backoffDelay(attempt), outcome.retryAfterMs ?? 0);
     // The clock is read AFTER the attempt, not before it. The
     // elapsed measured at the top of the loop is stale: a request
     // that consumed the rest of the budget would otherwise buy one
@@ -547,14 +551,14 @@ export async function callDecisions(
     });
     attempt += 1;
     if (delay > 0) {
-      await sleep(Math.min(delay, Math.max(budgetMs - (Date.now() - startedAt), 0)));
+      await (deps.sleep ?? sleep)(Math.min(delay, Math.max(budgetMs - (Date.now() - startedAt), 0)));
     }
   }
 }
 
 type AttemptOutcome =
   | { ok: true; response: DecisionsResponse }
-  | { ok: false; error: DecisionCallError; retryable: boolean; status?: number };
+  | { ok: false; error: DecisionCallError; retryable: boolean; status?: number; retryAfterMs?: number };
 
 async function attemptOnce(
   fetchImpl: FetchLike,
@@ -570,23 +574,23 @@ async function attemptOnce(
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(Math.min(timeoutMs, remaining)),
     });
-    if (!response.ok) {
+    if (!response.ok) return readError(response);
+    // Both invalid JSON and invalid answers are terminal, not transport
+    // failures. Keep decoding inside its own catch (BOOP-485).
+    try {
+      return {
+        ok: true,
+        response: parseDecisionsResponse(await response.json(), body.questions),
+      };
+    } catch (err) {
       return {
         ok: false,
-        error: await readError(response),
-        // A retryable status is worth another attempt; 400/401/403
-        // and 404 are not — retrying a caller error cannot fix it.
-        retryable: isRetryable(response.status),
-        status: response.status,
+        error: err instanceof DecisionCallError
+          ? err
+          : new DecisionCallError(`decisions: malformed response: ${String(err instanceof Error ? err.message : err)}`),
+        retryable: false,
       };
     }
-    // A malformed body is never retried: the request went through
-    // and the provider answered, so a second identical call would
-    // answer identically.
-    return {
-      ok: true,
-      response: parseDecisionsResponse(await response.json(), body.questions),
-    };
   } catch (err) {
     if (err instanceof DecisionCallError) {
       return { ok: false, error: err, retryable: false };
@@ -606,16 +610,46 @@ async function attemptOnce(
 }
 
 async function readError(
-  response: { status: number; text: () => Promise<string> },
-): Promise<DecisionCallError> {
+  response: {
+    status: number;
+    text: () => Promise<string>;
+    headers?: { get: (name: string) => string | null };
+  },
+): Promise<Extract<AttemptOutcome, { ok: false }>> {
   let message = `decisions: HTTP ${response.status}`;
+  let inFlightBudget = false;
   try {
-    const body = JSON.parse(await response.text()) as DecisionsErrorBody;
-    if (body?.error?.message) message = `decisions: ${body.error.message}`;
+    const body: unknown = JSON.parse(await response.text());
+    if (body && typeof body === "object" && "error" in body) {
+      const error = body.error;
+      if (error && typeof error === "object") {
+        if ("message" in error && typeof error.message === "string" && error.message) {
+          message = `decisions: ${error.message}`;
+        }
+        if ("metadata" in error) {
+          const metadata = error.metadata;
+          inFlightBudget = metadata !== null && typeof metadata === "object" &&
+            "limit_source" in metadata && metadata.limit_source === "openrouter_in_flight_budget";
+        }
+      }
+    }
   } catch {
-    // Non-JSON error body; the status alone is the useful part.
+    // Unknown or unreadable 402s fail closed, never guessed transient.
   }
-  return new DecisionCallError(message, { status: response.status });
+  // Official limits/error docs classify via metadata.limit_source, not
+  // message text. A 402 without Retry-After is not a wait-and-retry case.
+  // https://openrouter.ai/docs/api/reference/limits
+  const retryAfterMs = response.status === 402 && inFlightBudget
+    ? Number(response.headers?.get("Retry-After")) * 1_000
+    : 0;
+  const transient402 = Number.isFinite(retryAfterMs) && retryAfterMs > 0;
+  return {
+    ok: false,
+    error: new DecisionCallError(message, { status: response.status }),
+    retryable: isRetryable(response.status) || transient402,
+    status: response.status,
+    ...(transient402 ? { retryAfterMs } : {}),
+  };
 }
 
 function sleep(ms: number): Promise<void> {
