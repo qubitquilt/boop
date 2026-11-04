@@ -18,18 +18,19 @@
 //     three 401/402/403s with no success between them — the
 //     failures that mean the account or the endpoint is dead —
 //     open the run-wide breaker, which short-circuits every
-//     decision for the rest of the Job. A decision's counter
-//     clears on that decision's own success; the run-wide counter
-//     clears on any success, even one already in flight when the
-//     breaker opened. One call is one outcome: a call that retries
-//     twice before failing counts one failure, not one per
-//     attempt, and the run-wide counter reads the terminal
-//     attempt's status only — a 402 burst that ends in a 5xx feeds
-//     that decision's own breaker, not the run-wide one. The
-//     isolation has a price: a 5xx outage spends each
-//     enabled decision's own three failed calls (each within its
-//     retry budget) before that decision's breaker opens —
-//     non-auth failures feed no run-wide counter.
+//     decision for the rest of the Job.
+//     - A decision's counter clears on that decision's own
+//       success; the run-wide counter clears on any success, even
+//       one already in flight when the breaker opened.
+//     - One call is one outcome: a call that retries twice before
+//       failing counts one failure, not one per attempt, and the
+//       run-wide counter reads the terminal attempt's status only —
+//       a 402 burst that ends in a 5xx feeds that decision's own
+//       breaker, not the run-wide one.
+//     - The isolation has a price: a 5xx outage spends each enabled
+//       decision's own three failed calls (each within its retry
+//       budget) before that decision's breaker opens — non-auth
+//       failures feed no run-wide counter.
 //   - Retry on the same code list as sdk.ts:355-375 (402, 429,
 //     5xx, 524, 529), bounded by one wall-clock budget rather than
 //     per-attempt.
@@ -114,7 +115,18 @@ type BreakerState = {
 const decisionBreakers = new Map<string, BreakerState>();
 
 /** The fallback key for a call that does not name its decision. */
-export const UNSPECIFIED_DECISION_KEY = "unnamed";
+const UNSPECIFIED_DECISION_KEY = "unnamed";
+
+/**
+ * True when a name would share the fallback breaker's Map entry.
+ * Exported instead of the key so the spelling stays out of the
+ * module's contract, while a test can still prove that no decision
+ * name collides with the fallback — the one invariant the shared Map
+ * makes worth checking.
+ */
+export function sharesFallbackBreaker(name: string): boolean {
+  return name === UNSPECIFIED_DECISION_KEY;
+}
 
 /**
  * Which breaker short-circuited a call. A discriminated union rather
@@ -148,7 +160,9 @@ export function resetDecisionBreaker(): void {
   runWideBreaker.open = false;
 }
 
-function breakerKey(decisionName?: DecisionName): DecisionName | "unnamed" {
+function breakerKey(
+  decisionName?: DecisionName,
+): DecisionName | typeof UNSPECIFIED_DECISION_KEY {
   return decisionName ?? UNSPECIFIED_DECISION_KEY;
 }
 

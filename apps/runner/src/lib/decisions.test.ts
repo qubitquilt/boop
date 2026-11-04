@@ -10,7 +10,7 @@ import {
   DecisionCallError,
   DEFAULT_DECISION_MODEL,
   DECISIONS_URL,
-  UNSPECIFIED_DECISION_KEY,
+  sharesFallbackBreaker,
   type CallDecisionsDeps,
 } from "./decisions/client.ts";
 import {
@@ -457,11 +457,13 @@ test("a call that names no decision logs that it shares the fallback breaker", a
 
 test("no decision shares the fallback breaker key", () => {
   // The fallback key lives in the same Map as the decision keys, so
-  // the DecisionName union is the namespace. The check reads the
-  // real constant, not a copy of its spelling, so renaming the key
-  // keeps this honest. A future decision named like the fallback
-  // would silently share the fallback breaker.
-  assert.ok(!(UNSPECIFIED_DECISION_KEY in DECISION_POLICY));
+  // the DecisionName union is the namespace. The predicate keeps the
+  // spelling private and derives it from the constant, so renaming
+  // the key keeps this honest. A future decision named like the
+  // fallback would silently share the fallback breaker.
+  for (const name of Object.keys(DECISION_POLICY)) {
+    assert.equal(sharesFallbackBreaker(name), false, name);
+  }
 });
 
 // --- per-decision breakers (BOOP-483) --------------------------------------
@@ -658,6 +660,57 @@ test("a 402 burst that outlives its retry budget feeds the run-wide breaker", as
       /breaker open \(run-wide\)/.test(err.message),
   );
   assert.equal(calls.length, 3, "the run-wide breaker must issue no request");
+});
+
+test("a 402 that ends in a 5xx advances the decision's counter, never run-wide", async () => {
+  // Attempt one is a 402 (retryable, immediate); attempt two is a
+  // 5xx that lands after the budget is spent, so the call ends on
+  // the 5xx status. The run-wide counter reads that terminal status
+  // only: it must stay closed while the decision's own counter takes
+  // the failure.
+  const mixedCalls: number[] = [];
+  let attempt = 0;
+  const mixed = (async () => {
+    mixedCalls.push(1);
+    attempt += 1;
+    if (attempt % 2 === 1) {
+      return { ok: false, status: 402, text: async () => "" };
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    return { ok: false, status: 503, text: async () => "" };
+  }) as NonNullable<CallDecisionsDeps["fetch"]>;
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(mixed, { retryBudgetMs: 10, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), /HTTP 503/);
+  await assert.rejects(call("verdict"), /HTTP 503/);
+  await assert.rejects(call("adversary"), /HTTP 503/);
+  assert.equal(mixedCalls.length, 6, "each call retried its 402 once");
+
+  // Three 402s across three decisions would have opened the
+  // run-wide breaker had they fed it; they did not, so a decision
+  // that never failed goes out.
+  const fresh = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fresh.fetch, { retryBudgetMs: 0, decisionName: "evidence" }),
+  );
+  assert.equal(fresh.calls.length, 1, "the run-wide counter saw no auth failure");
+
+  // The terminal 5xx did advance pr_type's own counter: two more
+  // single-attempt failures reach the threshold and open it.
+  const singles = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const single = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(singles.fetch, { retryBudgetMs: 0, decisionName: "pr_type" }),
+    );
+  await assert.rejects(single(), DecisionCallError);
+  await assert.rejects(single(), DecisionCallError);
+  await assert.rejects(single(), /breaker open \(pr_type\)/);
+  assert.equal(singles.calls.length, 2, "the mixed call counted one failure");
 });
 
 test("a 5xx never opens the run-wide breaker — only the failing decision's own", async () => {
