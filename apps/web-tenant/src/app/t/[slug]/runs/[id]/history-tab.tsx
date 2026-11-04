@@ -1,23 +1,27 @@
 import Link from "next/link";
 import { RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
-import type { TenantRun } from "@boop/api-client/tenant";
+import type { TenantRunsResponse, TenantRun } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
+import { serverGet } from "@/lib/server-api";
+import { runHistoryPath } from "./_run-api";
 
 /**
  * BOOP-38 / D2: the history tab. No lineage endpoint:
  * the runs list for the same owner/repo, filtered to this
  * PR's number and ordered by started_at, IS the lineage.
+ * BOOP-479: the tab fetches that list itself when rendered.
  */
+export async function HistoryTab({ slug, run }: { slug: string; run: TenantRun }) {
+  const recentRuns = await serverGet<TenantRunsResponse>(
+    runHistoryPath(slug, run),
+  );
+  const history = recentRuns.runs
+    .filter((r) => r.pr_number === run.pr_number)
+    .sort(
+      (a, b) =>
+        new Date(a.started_at).getTime() - new Date(b.started_at).getTime(),
+    );
 
-export function HistoryTab({
-  slug,
-  runID,
-  history,
-}: {
-  slug: string;
-  runID: string;
-  history: TenantRun[];
-}) {
   if (history.length === 0) {
     return (
       <p
@@ -30,7 +34,7 @@ export function HistoryTab({
       </p>
     );
   }
-  const idx = history.findIndex((r) => r.id === runID);
+  const idx = history.findIndex((r) => r.id === run.id);
   return (
     <Surface
       header={
@@ -47,23 +51,20 @@ export function HistoryTab({
           margin: "0 0 var(--boop-spacing-md)",
         }}
       >
-        Earlier rows fed this run&apos;s context; later rows
+        Earlier rows fed this run's context; later rows
         superseded it. <code>review_number</code> disambiguates
         re-reviews.
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
         {history.map((r, i) => {
-          const isCurrent = r.id === runID;
-          const relation =
-            !isCurrent && idx >= 0
-              ? i < idx
-                ? "parent"
-                : i > idx
-                  ? "superseded by"
-                  : ""
-              : isCurrent
-                ? "→ this run"
-                : "";
+          const isCurrent = r.id === run.id;
+          let relation = "";
+          if (isCurrent) {
+            relation = "→ this run";
+          } else if (idx >= 0) {
+            if (i < idx) relation = "parent";
+            else if (i > idx) relation = "superseded by";
+          }
           return (
             <div
               key={r.id}

@@ -1,4 +1,67 @@
-import { openTenant, seeKpi, seeTextLoose, SURFACES } from "./support.js";
+import {
+  MOCK_RECEIVER,
+  clickUntilSelected,
+  openTenant,
+  seeKpi,
+  seeTextLoose,
+  SURFACES,
+} from "./support.js";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The run-scoped paths the mock receiver recorded since the last reset. */
+async function runRequestPaths() {
+  const { requests } = await (await fetch(`${MOCK_RECEIVER}/mock/requests`)).json();
+  return [...new Set(requests.map((r) => r.path))].filter(
+    (path) =>
+      path === "/api/tenants/acme/runs" ||
+      path.startsWith("/api/tenants/acme/runs/run-99"),
+  );
+}
+
+/**
+ * Wait for the run-scoped request set to settle on `expect`, failing if
+ * a `forbid` path (or any path outside `expect`) appears before the
+ * settle window closes (BOOP-479 review F1/F2). The window is
+ * `settleMs` (600ms by default) measured from the moment the expected
+ * set is first complete; the log is polled throughout it, and every
+ * poll rejects an unexpected path, so a deferred request inside that
+ * bound still fails the test. A request issued after the window closes
+ * is outside what a bounded check can see.
+ */
+async function expectRunRequests({
+  expect,
+  forbid = [],
+  label,
+  timeoutMs = 5000,
+  settleMs = 600,
+}) {
+  const deadline = Date.now() + timeoutMs;
+  let completeSince = null;
+  let last = [];
+  for (;;) {
+    last = await runRequestPaths();
+    const bad = forbid.find((path) => last.includes(path));
+    if (bad) throw new Error(`${label}: ${bad} was fetched (${JSON.stringify(last)})`);
+    const unexpected = last.find((path) => !expect.includes(path));
+    if (unexpected) {
+      throw new Error(`${label}: unexpected ${unexpected} (${JSON.stringify(last)})`);
+    }
+    const missing = expect.filter((path) => !last.includes(path));
+    if (missing.length > 0) {
+      completeSince = null;
+    } else {
+      completeSince = completeSince ?? Date.now();
+      if (Date.now() - completeSince >= settleMs) return last;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(
+        `${label}: log ${JSON.stringify(last)}; missing ${JSON.stringify(missing)}`,
+      );
+    }
+    await sleep(100);
+  }
+}
 
 /**
  * The tenant pages outside the settings tree: the dashboard, billing,
@@ -178,6 +241,78 @@ Scenario("the runs status filter lists the badge labels", async ({ I }) => {
   I.seeNoConsoleErrors();
 });
 
+Scenario("Load more appends the next page, then End of list", async ({ I }) => {
+  await openTenant(I, { path: "/runs" });
+  // The server-rendered first page: the fixture's single run, no
+  // cursor, so the served state is "End of list".
+  await seeTextLoose(I, "1 total");
+  I.see("End of list");
+
+  // BOOP-479: the Load more path. The browser route gives the filtered
+  // refetch a cursor and the cursor fetch a second page, so the append
+  // and the terminal state are exercised the way a receiver with more
+  // rows paginates. The unfiltered mount refetch still falls through to
+  // the fixture.
+  const runRow = (id, pr, overrides) => ({
+    id,
+    owner: "qubitquilt",
+    repo: "boop",
+    pr_number: pr,
+    commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+    review_number: 27,
+    status: "succeeded",
+    started_at: "2026-09-01T12:00:00Z",
+    ended_at: "2026-09-01T12:05:00Z",
+    duration_ms: 300000,
+    model: "claude-3-opus",
+    input_tokens: 100,
+    output_tokens: 50,
+    total_tokens: 150,
+    cost_usd: 0.42,
+    step_count: 4,
+    ...overrides,
+  });
+  let cursorUrl = null;
+  I.mockRoute(/\/api\/tenants\/acme\/runs\?/, (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("cursor")) {
+      cursorUrl = url;
+      // O1: page 2 is only served to a query that still carries the
+      // repo filter, so dropping the filter cannot fake the append.
+      if (url.searchParams.get("repo") !== "qubitquilt/boop") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          runs: [runRow("run-360", 360, { status: "failed", cost_usd: 0.31 })],
+        }),
+      });
+    }
+    if (!url.searchParams.has("repo")) return route.continue();
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        runs: [runRow("run-99", 357)],
+        next_cursor: "2026-09-01T12:05:00Z",
+      }),
+    });
+  });
+
+  I.fillField('input[aria-label="Filter by repo"]', "qubitquilt/boop");
+  await seeTextLoose(I, "1 + more");
+  I.click({ role: "button", name: "Load more", exact: true });
+  await seeTextLoose(I, "2 total");
+  if (cursorUrl?.searchParams.get("repo") !== "qubitquilt/boop") {
+    throw new Error(`the Load more fetch lost the repo filter: ${cursorUrl}`);
+  }
+  I.see("qubitquilt/boop#360");
+  I.see("End of list");
+  I.seeNoConsoleErrors();
+});
+
 Feature("Tenant run detail");
 
 Scenario("the summary tab names the PR and links to the GitHub thread", async ({ I }) => {
@@ -290,6 +425,62 @@ Scenario("the history tab shows this run on its own PR lineage", async ({ I }) =
   await seeTextLoose(I, "→ this run");
   I.seeNoConsoleErrors();
 });
+
+Scenario("each tab switch fetches only that tab's upstream reads", async ({ I }) => {
+  // BOOP-479's exit criterion: opening a run and switching tabs issues
+  // only that tab's calls. The tab reads ride the server render, so
+  // Playwright's request mocks never see them; the mock receiver's
+  // request log is the record of what each render fetched.
+  const runBase = "/api/tenants/acme/runs/run-99";
+
+  // Reset before the first paint (review F1): the open itself is
+  // measured, so an eager fetch of the other tabs fails below.
+  await fetch(`${MOCK_RECEIVER}/mock/requests/reset`, { method: "POST" });
+  await openTenant(I, { path: "/runs/run-99" });
+  await seeTextLoose(I, "Review summary");
+
+  // The open-time set: the run plus the summary tab's three slices.
+  await expectRunRequests({
+    label: "the run open",
+    expect: [
+      runBase,
+      `${runBase}/artifacts`,
+      `${runBase}/findings`,
+      `${runBase}/telemetry`,
+    ],
+    forbid: [`${runBase}/feedback`],
+  });
+
+  // The switches below start from a clean log.
+  await fetch(`${MOCK_RECEIVER}/mock/requests/reset`, { method: "POST" });
+
+  await clickUntilSelected(I, '[data-testid="boop-tab-findings"]');
+  await seeTextLoose(I, "Vague phrasing");
+  await expectRunRequests({
+    label: "the findings switch",
+    expect: [runBase, `${runBase}/findings`],
+    forbid: [
+      `${runBase}/artifacts`,
+      `${runBase}/telemetry`,
+      `${runBase}/feedback`,
+      "/api/tenants/acme/runs",
+    ],
+  });
+
+  await clickUntilSelected(I, '[data-testid="boop-tab-telemetry"]');
+  await seeTextLoose(I, "Run totals");
+  await expectRunRequests({
+    label: "the telemetry switch",
+    expect: [runBase, `${runBase}/findings`, `${runBase}/telemetry`],
+    forbid: [
+      `${runBase}/artifacts`,
+      `${runBase}/feedback`,
+      "/api/tenants/acme/runs",
+    ],
+  });
+  I.seeNoConsoleErrors();
+});
+
 
 Feature("Tenant page identity");
 

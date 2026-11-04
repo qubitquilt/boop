@@ -1,7 +1,7 @@
 import { serverGet } from "@/lib/server-api";
 import type {
   TenantArtifactsResponse,
-  TenantFinding,
+  TenantFindingsResponse,
   TenantRun,
   TenantRunTelemetry,
 } from "@boop/api-client/tenant";
@@ -9,6 +9,7 @@ import { fmtUSD } from "@/lib/client-api";
 import { githubPullURL } from "@/lib/github";
 import { filesTouchedLine } from "@/lib/summary-files";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { runArtifactDownloadPath, runSlicePath } from "./_run-api";
 
 /**
  * BOOP-38 D3, reshaped by BOOP-131: the summary tab renders the
@@ -19,6 +20,10 @@ import { Surface, SurfaceHeaderTitle } from "@boop/ui";
  * no summary artifact, which is the case for every run predating
  * BOOP-124. The GitHub thread stays the canonical copy: a plain
  * link, not the primary content.
+ *
+ * BOOP-479: the tab fetches the three reads it needs when it
+ * renders, then the summary artifact's presign; the presign +
+ * artifact fetch stays server-side.
  */
 
 type SummaryArtifact = {
@@ -42,17 +47,18 @@ export async function SummaryTab({
   slug,
   runID,
   run,
-  artifacts,
-  findings,
-  telemetry,
 }: {
   slug: string;
   runID: string;
   run: TenantRun;
-  artifacts: TenantArtifactsResponse;
-  findings: TenantFinding[];
-  telemetry: TenantRunTelemetry | null;
 }) {
+  const [artifacts, findingsRes, telemetry] = await Promise.all([
+    serverGet<TenantArtifactsResponse>(runSlicePath(slug, runID, "artifacts")),
+    serverGet<TenantFindingsResponse>(runSlicePath(slug, runID, "findings")),
+    serverGet<TenantRunTelemetry>(runSlicePath(slug, runID, "telemetry")),
+  ]);
+  const findings = findingsRes.findings;
+
   const summaryArtifact = artifacts.artifacts.find(
     (a) => a.kind === "summary" && a.uploaded,
   );
@@ -61,7 +67,7 @@ export async function SummaryTab({
   if (summaryArtifact) {
     try {
       const presigned = await serverGet<{ url: string }>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts/${summaryArtifact.id}/download`,
+        runArtifactDownloadPath(slug, runID, summaryArtifact.id),
       );
       const res = await fetch(presigned.url, { cache: "no-store" });
       if (res.ok) {
@@ -78,7 +84,7 @@ export async function SummaryTab({
     const key = f.severity || "info";
     severityCounts[key] = (severityCounts[key] || 0) + 1;
   }
-  const lensesRun = (telemetry?.lenses || [])
+  const lensesRun = telemetry.lenses
     .filter((l) => !l.lens.startsWith("decisions:"))
     .map((l) => l.lens);
   const filesTouched = Array.from(

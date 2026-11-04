@@ -18,6 +18,7 @@ import { createServer } from "node:http";
 
 import { sendJSON } from "./http.mjs";
 import { ROUTES } from "./routes.mjs";
+import { createRequestLog } from "./request-log.mjs";
 import { adminWriteHandlers } from "./handlers/admin.mjs";
 import { miscHandlers } from "./handlers/misc.mjs";
 import { systemHandlers } from "./handlers/system.mjs";
@@ -43,10 +44,17 @@ const HANDLERS = [
  * and side-effect free; `handle` owns the response.
  */
 export function createMockServer() {
+  // BOOP-479: the recent-request log the tab-isolation spec reads lives
+  // in ./request-log.mjs, so this server stays a route table plus
+  // handlers.
+  const requestLog = createRequestLog();
+
   return createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
     /** @type {MockContext} */
     const ctx = { req, res, pathname, searchParams };
+
+    if (requestLog.handle(ctx)) return;
 
     for (const handler of HANDLERS) {
       if (handler.match(ctx)) {
