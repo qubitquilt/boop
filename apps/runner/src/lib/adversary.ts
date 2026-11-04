@@ -244,7 +244,7 @@ export async function defaultAdversaryPass(
   try {
     response = await decide(
       { state, questions: buildQuestions(batch.length) },
-      { env, log: deps.log },
+      { env, log: deps.log, decisionName: "adversary" },
     );
   } catch (err) {
     deps.log?.("adversary", "decision call failed; fail-open keep", {

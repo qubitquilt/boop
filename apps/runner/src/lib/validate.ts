@@ -373,7 +373,7 @@ async function llmPass(
   try {
     response = await decide(
       { state, questions: buildValidateQuestions(state) },
-      { env, log: deps.log },
+      { env, log: deps.log, decisionName: "verdict" },
     );
   } catch (err) {
     deps.log?.("validate", "decision call failed; fail-forward confirm", {

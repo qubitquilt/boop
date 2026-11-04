@@ -1230,7 +1230,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_CHECKPOINT_ENABLED`                                                                                                                 | Job template                                     | `1` (default) to run the fail-closed re-review checkpoint gate. `0` or `false` forces a full review and leaves `ctx.checkpointAllowsNarrowing` false. The kill switch for a bad gate.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `BOOP_ADVERSARY_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to run the independent adversary pass after meta-review. `0` or `false` skips it and every finding stands. `BOOP_DECISION_ADVERSARY=0` and `BOOP_DECISIONS_ENABLED=0` also skip it. Fail-open either way. The same switches gate the adversary trap pass (BOOP-380), which shares this one — there is no separate trap switch.                                                                                                                                                                                                                                                                                                                            |
 | `BOOP_DECISIONS_ENABLED`                                                                                                                  | Job template                                     | `1` (default) to use the OpenRouter Decisions API (Jev) for the narrow, closed questions in the pipeline; `0` disables the module. With `0` the classifier returns its `unknown` fallback and the validator fail-forwards to `confirmed` — a loud routing fallback, not a silent one. The backstops in `lib/decisions/backstops.ts` keep today's exact behaviour. See [Decisions API](#decisions-api-jev).                                                                                                                                                                                                                                                              |
-| `BOOP_DECISION_MODEL`                                                                                                                     | Job template                                     | Model id for the Decisions API. Default `typesafe/jev-1.13`; a response records the dated snapshot it actually served (`typesafe/jev-1.13-20260917`) on the `decisions:<name>` lens row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `BOOP_DECISION_MODEL`                                                                                                                     | Job template                                     | Model id for the Decisions API. Default `typesafe/jev-1.13`; a response records the dated snapshot it actually served (`typesafe/jev-1.13-20260917`) on the `decisions:<name>` lens row. This pin beats a per-decision `model` in `lib/decisions/policy.ts` (BOOP-483).                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `BOOP_DECISION_MIN_CONFIDENCE`                                                                                                            | Job template                                     | Global threshold override (0–1) applied to every decision. Individual decisions default to their own value in `lib/decisions/policy.ts`. An answer below its threshold means "no usable signal" and the caller takes its fallback — for `noul`, the threshold is compared against the noul value itself (a noul answer carries no separate confidence field).                                                                                                                                                                                                                                                                                                           |
 | `BOOP_DECISION_<NAME>`                                                                                                                    | Job template                                     | Per-decision switch: `1` or `0` overrides the table default. Names are upper-cased (`BOOP_DECISION_BOT_BUMP`). The `BOOP_DECISIONS_ENABLED=0` brake wins over every one of them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BOOP_META_REVIEW_PASSES`                                                                                                                 | Job template                                     | Hard cap on the challenge → refine loop iterations (default `2`, floored at `1`). Fail-forward: after the cap, the run posts whatever findings survived the last challenge.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1816,22 +1816,49 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
 - **No new secret, no manifest change.** Same account and key as the
   chat path; `openrouter.ai` is already in the runner's egress
   allowlist (`apps/k8s/base/network-policy.yaml`).
-- **Retry** on `413`, `429`, `5xx`, `524`, `529` — the same code list
+- **Retry** on `402`, `429`, `5xx`, `524`, `529` — the same code list
   as the chat path — bounded by one wall-clock budget. A malformed
   body is never retried: the provider answered, so a second identical
   call would answer identically.
-- **Breaker.** Three consecutive failures open the circuit for the
-  rest of the Job and every later call short-circuits without issuing
-  a request. `/api/alpha` is an alpha endpoint; one bad ten minutes
-  must not add forty failed calls to a single run.
+- **Breaker.** Per decision (BOOP-483): three failures on one
+  decision open that decision's circuit, and every later call for
+  that decision short-circuits without issuing a request — a flaky
+  question disables only itself, and the healthy decisions keep
+  issuing requests. The failures that mean the account or the
+  endpoint is dead (401/402/403) also count toward a run-wide
+  breaker: three such failures with no success between them
+  short-circuit every decision for the rest of the Job. A decision's
+  counter clears on that decision's own success; the run-wide
+  counter clears on any success — a call still in flight when the
+  breaker opened can succeed and clear it again. One call is one
+  outcome: a call that retries twice before failing counts one
+  failure, not one per attempt, and the run-wide counter reads the
+  terminal attempt's status only — a 402 burst that ends in a 5xx
+  feeds that decision's own breaker, not the run-wide one. The
+  isolation has a price: a 5xx
+  outage spends each enabled decision's own three failed calls
+  (each within its retry budget) before that decision's breaker
+  opens — non-auth failures feed no run-wide counter, deliberately,
+  until an outage is seen to outlive the per-decision breakers.
+  `/api/alpha` is an alpha endpoint; one bad ten minutes must not
+  add forty failed calls to a single run.
+- **Model routing.** Each row in `lib/decisions/policy.ts` carries
+  an optional `model` (BOOP-483), so a cheap binary question can
+  route to a cheaper decision model. The client resolves the model
+  per call: the call's own `model` wins, then the run-wide
+  `BOOP_DECISION_MODEL` pin (`ctx.decisionModel`), then the
+  decision's policy row, then the default `typesafe/jev-1.13`. No
+  row names a model yet — a model move is tuning done against the
+  recorded `decisions:<name>` lens rows, like a threshold.
 - **Telemetry.** One `decisions:<name>` lens row per served decision,
   posted on the same endpoint as the expert rows, with the provider's
   `usage.cost` verbatim and the resolved model snapshot recorded. This
   is the measurement surface for tuning the thresholds.
 - **Thresholds are data.** `lib/decisions/policy.ts` is the single
-  table; TypeSafe documents that numeric score spacing on `jev-1.13`
-  is weakly calibrated, so thresholds belong somewhere an operator can
-  read them and tune against the recorded distribution.
+  table — thresholds, and since BOOP-483 the optional per-decision
+  `model` column; TypeSafe documents that numeric score spacing on
+  `jev-1.13` is weakly calibrated, so thresholds belong somewhere an
+  operator can read them and tune against the recorded distribution.
 
 The decision knob reaching the runner is a Job-template env var, not a
 receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and

@@ -1,16 +1,19 @@
 // Decision policy (BOOP-90).
 //
-// Two things live here and nowhere else:
+// Three things live here and nowhere else:
 //
 //   1. Which decisions exist and whether each is on by default.
 //   2. The probability below which an answer is treated as "no
 //      usable signal".
+//   3. The model a decision routes to when nothing above it names
+//      one (optional, BOOP-483).
 //
-// Both are data. TypeSafe documents that numeric score spacing on
-// `jev-1.13` is weakly calibrated, so the honest place for a
+// All three are data. TypeSafe documents that numeric score spacing
+// on `jev-1.13` is weakly calibrated, so the honest place for a
 // threshold is a table an operator can read and later tune against
 // the recorded `decisions:<name>` lens rows — not a comparison
-// scattered through five call sites.
+// scattered through five call sites. A model move is the same kind
+// of tuning, so the column lives in the same table.
 //
 // There is deliberately no `fallback` field. Each call site already
 // has a different fallback shape (a Classification, a Finding
@@ -70,6 +73,20 @@ export type DecisionPolicy = {
    * `answerProbability` — never compared against a raw field here.
    */
   minConfidence: number;
+  /**
+   * Optional model override for this decision (BOOP-483). A cheap
+   * binary question can route to a cheaper decision model while the
+   * semantic ones stay on the default. `callDecisions` reads it last
+   * in the model precedence — the call's own model and the run-wide
+   * `ctx.decisionModel` pin (`resolveDecider` passes both through)
+   * win over it, and a row without one gets
+   * `DEFAULT_DECISION_MODEL`.
+   *
+   * Deliberately unset on every row today. Like a threshold, a
+   * model move is tuning done against the recorded
+   * `decisions:<name>` lens rows, not a hunch made in code.
+   */
+  model?: string;
 };
 
 /**

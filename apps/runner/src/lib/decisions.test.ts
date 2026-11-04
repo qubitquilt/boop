@@ -86,6 +86,20 @@ function deps(fetchImpl: CallDecisionsDeps["fetch"], over: Partial<CallDecisions
   };
 }
 
+/**
+ * Pin a policy model for one test and restore the shared row as it
+ * was found. `delete` would drop a key another test saved, so the
+ * restore puts the prior value back, including "was unset".
+ */
+function setPolicyModel(name: DecisionName, model: string): () => void {
+  const saved = DECISION_POLICY[name].model;
+  DECISION_POLICY[name].model = model;
+  return () => {
+    if (saved === undefined) delete DECISION_POLICY[name].model;
+    else DECISION_POLICY[name].model = saved;
+  };
+}
+
 beforeEach(() => {
   resetDecisionBreaker();
 });
@@ -371,6 +385,12 @@ test("the retry budget is a ceiling — the call ends with it, not one timeout l
 
 // --- breaker -------------------------------------------------------------
 
+// These three pin the fallback breaker: a `callDecisions` call that
+// names no decision shares one key, which is the single global
+// breaker the per-decision keys replaced (BOOP-483). The pipeline
+// call sites all name their decision, so the named tests below are
+// the production path.
+
 test("three consecutive 500s open the breaker; the fourth call issues no request", async () => {
   const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
   const call = () => callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0 }));
@@ -380,8 +400,15 @@ test("three consecutive 500s open the breaker; the fourth call issues no request
   await assert.rejects(call(), DecisionCallError);
   assert.equal(calls.length, 3);
 
-  // Fourth call: the breaker is open, so nothing is sent.
-  await assert.rejects(call(), /breaker open/);
+  // Fourth call: the breaker is open, so nothing is sent. The error
+  // carries the fallback breaker in a field, not only the message.
+  await assert.rejects(
+    call(),
+    (err: unknown) =>
+      err instanceof DecisionCallError &&
+      err.breaker?.kind === "fallback" &&
+      /breaker open \(unnamed\)/.test(err.message),
+  );
   assert.equal(calls.length, 3, "an open breaker must issue no request");
 });
 
@@ -401,6 +428,530 @@ test("a success resets the breaker", async () => {
   // Failure count is 2 after the reset, so the next call still goes out.
   await call();
   assert.equal(calls.length, 5);
+});
+
+test("a call that names no decision logs that it shares the fallback breaker", async () => {
+  const { fetch } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const log: Array<[string, string]> = [];
+  await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fetch, { log: (stage, msg) => log.push([stage, msg]) }),
+  );
+  assert.deepEqual(log, [["decisions", "decisionName unset; sharing the fallback breaker"]]);
+
+  // A call that names its decision — every pipeline call site —
+  // stays silent.
+  const named = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const namedLog: Array<[string, string]> = [];
+  await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(named.fetch, { decisionName: "pr_type", log: (stage, msg) => namedLog.push([stage, msg]) }),
+  );
+  assert.equal(namedLog.length, 0);
+});
+
+test("no decision shares the fallback breaker key", async () => {
+  // The fallback key lives in the same Map as the decision keys. Open
+  // the fallback breaker with three unnamed failures, then prove every
+  // named decision still issues its request: a decision whose name
+  // collided with the fallback key would be short-circuited here. A
+  // future decision named like the fallback would fail this test.
+  const unnamed = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const callUnnamed = () =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(unnamed.fetch, { retryBudgetMs: 0 }));
+  await assert.rejects(callUnnamed(), DecisionCallError);
+  await assert.rejects(callUnnamed(), DecisionCallError);
+  await assert.rejects(callUnnamed(), DecisionCallError);
+  await assert.rejects(callUnnamed(), /breaker open \(unnamed\)/);
+  assert.equal(unnamed.calls.length, 3, "the fallback breaker is open");
+
+  const names = Object.keys(DECISION_POLICY) as DecisionName[];
+  assert.ok(names.length > 0, "the policy table must not be empty");
+  for (const name of names) {
+    const healthy = fakeFetch([
+      { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    ]);
+    await callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(healthy.fetch, { retryBudgetMs: 0, decisionName: name }),
+    );
+    assert.equal(healthy.calls.length, 1, name);
+  }
+});
+
+// --- per-decision breakers (BOOP-483) --------------------------------------
+
+test("three consecutive failures on one decision open only that decision's breaker", async () => {
+  const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const prType = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { retryBudgetMs: 0, decisionName: "pr_type" }),
+    );
+
+  await assert.rejects(prType(), DecisionCallError);
+  await assert.rejects(prType(), DecisionCallError);
+  await assert.rejects(prType(), DecisionCallError);
+  assert.equal(calls.length, 3);
+
+  // Fourth pr_type call: its breaker is open, so nothing is sent.
+  await assert.rejects(
+    prType(),
+    (err: unknown) =>
+      err instanceof DecisionCallError &&
+      err.breaker?.kind === "decision" &&
+      err.breaker.name === "pr_type" &&
+      /breaker open \(pr_type\)/.test(err.message),
+  );
+  assert.equal(calls.length, 3, "an open breaker must issue no request");
+
+  // Another decision keeps issuing requests: the breaker is
+  // pr_type's, not the run's.
+  const healthy = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const res = await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(healthy.fetch, { retryBudgetMs: 0, decisionName: "verdict" }),
+  );
+  assert.equal(healthy.calls.length, 1, "a decision with its own breaker closed must still be served");
+  assert.equal(res.answers.team?.type, "choice");
+});
+
+test("a success on one decision leaves another decision's counter alone", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    { status: 500, body: { error: { code: 500 } } },
+  ]);
+  const call = (name: DecisionName) =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { retryBudgetMs: 0, decisionName: name }),
+    );
+
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  // A success on verdict resets verdict only. A reset that cleared
+  // every entry in the map would zero pr_type's two failures here.
+  await call("verdict");
+  // pr_type's third failure opens its own breaker: the counter
+  // survived a success on a decision it never shared state with.
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("pr_type"), /breaker open \(pr_type\)/);
+  assert.equal(calls.length, 4, "an open breaker must issue no request");
+});
+
+test("a named decision's success resets only its own counter", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = (name: DecisionName) =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { retryBudgetMs: 0, decisionName: name }),
+    );
+
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  // pr_type's success resets pr_type and only pr_type: verdict stays
+  // at two failures, one short of its threshold.
+  await call("pr_type");
+  // pr_type's counter was reset: the next call goes out instead of
+  // short-circuiting.
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  // verdict, untouched by pr_type's success, trips on its next
+  // failure — its third.
+  await assert.rejects(call("verdict"), DecisionCallError);
+  await assert.rejects(call("verdict"), /breaker open \(verdict\)/);
+  assert.equal(calls.length, 7, "an open breaker must issue no request");
+  // pr_type still served with verdict's breaker open.
+  await call("pr_type");
+  assert.equal(calls.length, 8);
+});
+
+test("a multi-attempt call counts one failure at its outcome, not one per attempt", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 402, body: { error: { code: 402 } } },
+    { status: 400, body: { error: { code: 400 } } },
+  ]);
+  const call = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { retryBudgetMs: 30_000, decisionName: "pr_type" }),
+    );
+
+  // 402 is retried inside the budget; 400 is terminal. Two attempts,
+  // one recorded failure.
+  await assert.rejects(call(), /HTTP 400/);
+  assert.equal(calls.length, 2, "the 402 was retried within the budget");
+
+  // One failure stands where per-attempt accounting would already
+  // have two: the next two single-attempt failures open pr_type's
+  // breaker, and the call after that short-circuits.
+  const singles = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const single = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(singles.fetch, { retryBudgetMs: 0, decisionName: "pr_type" }),
+    );
+  await assert.rejects(single(), DecisionCallError);
+  await assert.rejects(single(), DecisionCallError);
+  await assert.rejects(single(), /breaker open \(pr_type\)/);
+  assert.equal(singles.calls.length, 2, "the multi-attempt call counted once");
+});
+
+// --- the run-wide breaker (auth-class failures only) ----------------------
+
+test("401/402/403 failures on different decisions open the run-wide breaker", async () => {
+  for (const status of [401, 402, 403]) {
+    // A fresh breaker per status: each status must open the run-wide
+    // breaker on its own three failures, not piggyback on another's.
+    resetDecisionBreaker();
+    const { fetch, calls } = fakeFetch([
+      { status, body: { error: { code: status, message: `HTTP ${status}` } } },
+    ]);
+    const call = (name: DecisionName) =>
+      callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0, decisionName: name }));
+
+    await assert.rejects(call("pr_type"), DecisionCallError);
+    await assert.rejects(call("verdict"), DecisionCallError);
+    await assert.rejects(call("adversary"), DecisionCallError);
+    assert.equal(calls.length, 3);
+
+    // A decision that never failed short-circuits too: the account
+    // is dead, not one question. The message names the run-wide
+    // breaker, not the calling decision, and the error carries that
+    // in a field.
+    await assert.rejects(
+      call("evidence"),
+      (err: unknown) =>
+        err instanceof DecisionCallError &&
+        err.breaker?.kind === "run-wide" &&
+        /breaker open \(run-wide\)/.test(err.message),
+    );
+    assert.equal(calls.length, 3, "the run-wide breaker must issue no request");
+  }
+});
+
+test("a 402 burst that outlives its retry budget feeds the run-wide breaker", async () => {
+  // Each attempt is slow enough to spend the whole budget, so 402 is
+  // the call's terminal status — the 2026-08-29 cascade's shape, with
+  // the retry loop actually in play. One budgeted call is one
+  // failure, on both the decision's counter and the run-wide one.
+  const { fetch, calls } = fakeFetch([{ status: 402, body: { error: { code: 402 } } }]);
+  const slow = (async (url: string, opts: Record<string, unknown>) => {
+    await new Promise((r) => setTimeout(r, 15));
+    return fetch(url, opts);
+  }) as NonNullable<CallDecisionsDeps["fetch"]>;
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(slow, { retryBudgetMs: 10, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), /HTTP 402/);
+  await assert.rejects(call("verdict"), /HTTP 402/);
+  await assert.rejects(call("adversary"), /HTTP 402/);
+  assert.equal(calls.length, 3, "each call issued one attempt inside its dead budget");
+
+  // Three auth-class failures with no success between them: the
+  // run-wide breaker is open, and a decision that never failed
+  // short-circuits without a request.
+  await assert.rejects(
+    call("evidence"),
+    (err: unknown) =>
+      err instanceof DecisionCallError &&
+      err.breaker?.kind === "run-wide" &&
+      /breaker open \(run-wide\)/.test(err.message),
+  );
+  assert.equal(calls.length, 3, "the run-wide breaker must issue no request");
+});
+
+test("a 402 that ends in a 5xx advances the decision's counter, never run-wide", async () => {
+  // Attempt one is a 402 (retryable, immediate); attempt two is a
+  // 5xx that lands after the budget is spent, so the call ends on
+  // the 5xx status. The run-wide counter reads that terminal status
+  // only: it must stay closed while the decision's own counter takes
+  // the failure.
+  const mixedCalls: number[] = [];
+  let attempt = 0;
+  const mixed = (async () => {
+    mixedCalls.push(1);
+    attempt += 1;
+    if (attempt % 2 === 1) {
+      return { ok: false, status: 402, text: async () => "" };
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    return { ok: false, status: 503, text: async () => "" };
+  }) as NonNullable<CallDecisionsDeps["fetch"]>;
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(mixed, { retryBudgetMs: 10, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), /HTTP 503/);
+  await assert.rejects(call("verdict"), /HTTP 503/);
+  await assert.rejects(call("adversary"), /HTTP 503/);
+  assert.equal(mixedCalls.length, 6, "each call retried its 402 once");
+
+  // Three 402s across three decisions would have opened the
+  // run-wide breaker had they fed it; they did not, so a decision
+  // that never failed goes out.
+  const fresh = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fresh.fetch, { retryBudgetMs: 0, decisionName: "evidence" }),
+  );
+  assert.equal(fresh.calls.length, 1, "the run-wide counter saw no auth failure");
+
+  // The terminal 5xx did advance pr_type's own counter: two more
+  // single-attempt failures reach the threshold and open it.
+  const singles = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const single = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(singles.fetch, { retryBudgetMs: 0, decisionName: "pr_type" }),
+    );
+  await assert.rejects(single(), DecisionCallError);
+  await assert.rejects(single(), DecisionCallError);
+  await assert.rejects(single(), /breaker open \(pr_type\)/);
+  assert.equal(singles.calls.length, 2, "the mixed call counted one failure");
+});
+
+test("a 5xx never opens the run-wide breaker — only the failing decision's own", async () => {
+  const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  await assert.rejects(call("adversary"), DecisionCallError);
+  assert.equal(calls.length, 3);
+
+  // Every decision is at one failure; none has tripped, and the
+  // run-wide breaker has not moved. The fake keeps answering 500,
+  // so the rejection names the HTTP status, not the breaker.
+  await assert.rejects(call("evidence"), /HTTP 500/);
+  assert.equal(calls.length, 4, "a 5xx burst must not take the whole run's decisions down");
+});
+
+test("a success resets the run-wide auth counter, whichever decision served it", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 401, body: { error: { code: 401 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = (name: DecisionName) =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0, decisionName: name }));
+
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  await call("adversary");
+  await assert.rejects(call("pr_type"), DecisionCallError);
+  await assert.rejects(call("verdict"), DecisionCallError);
+  // Two consecutive auth failures since the reset are not three:
+  // the next call still goes out.
+  await call("evidence");
+  assert.equal(calls.length, 6);
+});
+
+test("a breaker opening between attempts does not abort a call; a late success clears run-wide", async () => {
+  // Call A enters while every breaker is closed. Its first attempt
+  // trips three auth failures on another decision, opening the
+  // run-wide breaker between A's attempts. A call in flight is not
+  // short-circuited mid-loop — the entry check is the only one — and
+  // its second attempt succeeds, which clears the run-wide breaker
+  // again (the reopen the recordSuccess comment describes).
+  const inner = fakeFetch([{ status: 401, body: { error: { code: 401 } } }]);
+  const authFailure = () =>
+    callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(inner.fetch, { retryBudgetMs: 0, decisionName: "evidence" }),
+    );
+  const outerCalls: Captured[] = [];
+  let attempt = 0;
+  const inFlight = (async (url: string, opts: Record<string, unknown>) => {
+    outerCalls.push({ url, opts });
+    attempt += 1;
+    if (attempt === 1) {
+      // Swallow the rejections: the failures' job is to move the
+      // counters, not to fail this call's attempt.
+      await authFailure().catch(() => {});
+      await authFailure().catch(() => {});
+      await authFailure().catch(() => {});
+      return { ok: false, status: 503, text: async () => "" };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } }),
+    };
+  }) as NonNullable<CallDecisionsDeps["fetch"]>;
+
+  const res = await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(inFlight, { retryBudgetMs: 60_000, decisionName: "pr_type" }),
+  );
+  assert.equal(outerCalls.length, 2, "a call in flight finished its attempts");
+  assert.equal(res.answers.team?.type, "choice");
+
+  // The late success cleared the run-wide breaker: a decision that
+  // never failed goes out instead of short-circuiting.
+  const fresh = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fresh.fetch, { retryBudgetMs: 0, decisionName: "verdict" }),
+  );
+  assert.equal(fresh.calls.length, 1, "the run-wide breaker was cleared by the in-flight success");
+});
+
+// --- model routing (BOOP-483) --------------------------------------------
+
+test("a policy model applies when neither the call nor the config names one", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const restore = setPolicyModel("pr_type", "cheap/decision-model");
+  try {
+    const call = await resolveDecider({}, {}, fetch);
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type" },
+    );
+    assert.equal(
+      JSON.parse(calls[0]!.opts.body as string).model,
+      "cheap/decision-model",
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("the routed pin (ctx.decisionModel) beats the policy model", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const restore = setPolicyModel("pr_type", "cheap/decision-model");
+  try {
+    const call = await resolveDecider({}, { model: "routed/model" }, fetch);
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type" },
+    );
+    assert.equal(
+      JSON.parse(calls[0]!.opts.body as string).model,
+      "routed/model",
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("a per-call model beats the routed pin and the policy model", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const restore = setPolicyModel("pr_type", "cheap/decision-model");
+  try {
+    const call = await resolveDecider({}, { model: "routed/model" }, fetch);
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      {
+        env: { OPENROUTER_API_KEY: "sk-test" },
+        decisionName: "pr_type",
+        model: "per-call/model",
+      },
+    );
+    assert.equal(
+      JSON.parse(calls[0]!.opts.body as string).model,
+      "per-call/model",
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("a decision with no policy model falls through to the built-in default", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, {}, fetch);
+  await call(
+    { state: "s", questions: CHOICE_Q },
+    { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "verdict" },
+  );
+  assert.equal(JSON.parse(calls[0]!.opts.body as string).model, DEFAULT_DECISION_MODEL);
+});
+
+test("a direct callDecisions caller gets the decision's policy model too", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const restore = setPolicyModel("pr_type", "cheap/decision-model");
+  try {
+    await callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { decisionName: "pr_type" }),
+    );
+    assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "cheap/decision-model");
+  } finally {
+    restore();
+  }
+});
+
+test("an empty call model falls through to the policy row", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const restore = setPolicyModel("pr_type", "cheap/decision-model");
+  try {
+    // "" is not a model id: the `||` chain must treat it as unset. A
+    // `??` here would send `model: ""` to the provider instead.
+    await callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { decisionName: "pr_type", model: "" }),
+    );
+    assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "cheap/decision-model");
+  } finally {
+    restore();
+  }
+});
+
+test("an empty per-call model keeps the routed pin ahead of a set policy row", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const restore = setPolicyModel("pr_type", "cheap/decision-model");
+  try {
+    const call = await resolveDecider({}, { model: "routed/model" }, fetch);
+    // Both layers normalize "" to unset, and the pin outranks a set
+    // policy row: a regression that let the row win would send
+    // "cheap/decision-model" here.
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type", model: "" },
+    );
+    assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "routed/model");
+  } finally {
+    restore();
+  }
 });
 
 // --- telemetry -----------------------------------------------------------
@@ -521,6 +1072,10 @@ test("every decision name has an env key and a policy row", () => {
     const policy = DECISION_POLICY[name];
     assert.equal(typeof policy.enabled, "boolean", name);
     assert.ok(policy.minConfidence >= 0 && policy.minConfidence <= 1, name);
+    if (policy.model !== undefined) {
+      assert.equal(typeof policy.model, "string", name);
+      assert.ok(policy.model.trim().length > 0, `${name}: policy model must not be an empty string`);
+    }
   }
 });
 

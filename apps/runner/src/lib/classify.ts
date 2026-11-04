@@ -253,7 +253,7 @@ export async function defaultClassify(
   try {
     response = await decide(
       { state: fingerprint, questions: buildClassifyQuestions() },
-      { env, log: deps.log },
+      { env, log: deps.log, decisionName: "pr_type" },
     );
   } catch (err) {
     deps.log?.("classify", "decision call failed; defaulting to unknown", {

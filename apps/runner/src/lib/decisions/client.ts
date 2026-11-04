@@ -11,16 +11,33 @@
 //   - No agent loop, no tools, no thinking tokens to burn. A
 //     decision is one HTTP round trip, so the ceiling is 5s, not
 //     the 30-120s the chat call sites carry.
-//   - A circuit breaker. The endpoint is `/api/alpha`; one bad
+//   - Circuit breakers. The endpoint is `/api/alpha`; one bad
 //     ten minutes must not add forty failed calls to a single run.
-//     Three consecutive failures open the breaker for the rest of
-//     the Job and every later call short-circuits.
+//     Three failures on one decision open that decision's own
+//     breaker, which short-circuits only that decision (BOOP-483);
+//     three 401/402/403s with no success between them — the
+//     failures that mean the account or the endpoint is dead —
+//     open the run-wide breaker, which short-circuits every
+//     decision for the rest of the Job.
+//     - A decision's counter clears on that decision's own
+//       success; the run-wide counter clears on any success, even
+//       one already in flight when the breaker opened.
+//     - One call is one outcome: a call that retries twice before
+//       failing counts one failure, not one per attempt, and the
+//       run-wide counter reads the terminal attempt's status only —
+//       a 402 burst that ends in a 5xx feeds that decision's own
+//       breaker, not the run-wide one.
+//     - The isolation has a price: a 5xx outage spends each enabled
+//       decision's own three failed calls (each within its retry
+//       budget) before that decision's breaker opens — non-auth
+//       failures feed no run-wide counter.
 //   - Retry on the same code list as sdk.ts:355-375 (402, 429,
 //     5xx, 524, 529), bounded by one wall-clock budget rather than
 //     per-attempt.
 
 import type { Deps, FetchLike, LensTelemetry } from "../../types.ts";
 import { buildAppIdentity, broadcastSessionId } from "../openrouter/sdk.ts";
+import { DECISION_POLICY, type DecisionName } from "./policy.ts";
 import type {
   DecisionAnswer,
   DecisionCriteria,
@@ -60,11 +77,140 @@ const DECISION_RETRY_INITIAL_MS = 500;
 const DECISION_RETRY_MAX_MS = 4_000;
 
 /**
- * Consecutive failures that open the breaker for the rest of the
- * Job. Not overridable per call: the breaker is per process, so a
- * threshold that moved mid-Job would be a different breaker.
+ * Failures that open a breaker. A per-decision counter clears on that
+ * decision's own success; the run-wide auth counter clears on any
+ * success, and a non-auth failure between two auth failures does not
+ * reset it. Not overridable per call: the breaker is per process, so
+ * a threshold that moved mid-Job would be a different breaker.
  */
 const DECISION_BREAKER_THRESHOLD = 3;
+
+/**
+ * The failures that mean the account or endpoint is dead rather
+ * than one decision being flaky: a bad key (401), an exhausted
+ * account (402 — the 2026-08-29 cascade), or a forbidden caller
+ * (403). They count toward the run-wide breaker on top of the
+ * failing decision's own breaker; every other status counts only
+ * toward the decision that failed.
+ */
+const AUTH_FAILURE_STATUS = new Set([401, 402, 403]);
+
+type BreakerState = {
+  consecutiveFailures: number;
+  open: boolean;
+};
+
+/**
+ * Per-decision breaker state, keyed by decision name. Module-level
+ * because the Job is the process: one run, one set of breakers,
+ * mirroring `ArtifactState` (`artifacts.ts:268`). A fresh Job
+ * starts fresh because it is a fresh process.
+ *
+ * A call that names no decision (`decisionName` unset — direct
+ * `callDecisions` callers, tests) shares one fallback key, which is
+ * the single global breaker this map replaced. Every pipeline call
+ * site names its decision, so the fallback exists for safety, not
+ * for the pipeline.
+ */
+const decisionBreakers = new Map<string, BreakerState>();
+
+/** The fallback key for a call that does not name its decision. */
+const UNSPECIFIED_DECISION_KEY = "unnamed";
+
+/**
+ * Which breaker short-circuited a call. A discriminated union rather
+ * than a bare string, so the fallback key stays private: renaming
+ * `UNSPECIFIED_DECISION_KEY` or naming a decision after it cannot
+ * change what callers switch on. `DecisionCallError.breaker` carries
+ * it; `breakerLabel` is the only place the fallback spelling escapes,
+ * into the message.
+ */
+export type BreakerRef =
+  | { kind: "run-wide" }
+  | { kind: "decision"; name: DecisionName }
+  | { kind: "fallback" };
+
+function breakerLabel(breaker: BreakerRef): string {
+  // A switch with no default: adding a BreakerRef kind fails
+  // compilation here instead of silently labeling it as the fallback
+  // key.
+  switch (breaker.kind) {
+    case "decision":
+      return breaker.name;
+    case "run-wide":
+      return "run-wide";
+    case "fallback":
+      return UNSPECIFIED_DECISION_KEY;
+  }
+}
+
+/**
+ * The account-or-endpoint breaker. Only 401/402/403 count toward
+ * it; any success resets it, because a success is evidence the
+ * account is alive.
+ */
+const runWideBreaker: BreakerState = { consecutiveFailures: 0, open: false };
+
+/** Test seam: reset every breaker so one test's failures do not leak. */
+export function resetDecisionBreaker(): void {
+  decisionBreakers.clear();
+  runWideBreaker.consecutiveFailures = 0;
+  runWideBreaker.open = false;
+}
+
+function breakerKey(
+  decisionName?: DecisionName,
+): DecisionName | typeof UNSPECIFIED_DECISION_KEY {
+  return decisionName ?? UNSPECIFIED_DECISION_KEY;
+}
+
+/**
+ * Which breaker is open, or null while calls can go out. The name
+ * lands in the error the call site logs: "run-wide" is an account
+ * or endpoint problem; a decision name is one flaky question.
+ */
+function openBreaker(decisionName?: DecisionName): BreakerRef | null {
+  if (runWideBreaker.open) return { kind: "run-wide" };
+  if (decisionBreakers.get(breakerKey(decisionName))?.open) {
+    return decisionName !== undefined
+      ? { kind: "decision", name: decisionName }
+      : { kind: "fallback" };
+  }
+  return null;
+}
+
+function recordSuccess(decisionName?: DecisionName): void {
+  // A success is evidence the account and endpoint are alive, so it
+  // clears the run-wide breaker — the same clearing a success did
+  // when the breaker was one global counter (a call still in flight
+  // when the breaker opened can succeed and reopen it).
+  runWideBreaker.consecutiveFailures = 0;
+  runWideBreaker.open = false;
+  const state = decisionBreakers.get(breakerKey(decisionName));
+  if (state) {
+    state.consecutiveFailures = 0;
+    state.open = false;
+  }
+}
+
+function recordFailure(decisionName?: DecisionName, status?: number): void {
+  const key = breakerKey(decisionName);
+  const state = decisionBreakers.get(key) ?? {
+    consecutiveFailures: 0,
+    open: false,
+  };
+  decisionBreakers.set(key, state);
+  state.consecutiveFailures += 1;
+  if (state.consecutiveFailures >= DECISION_BREAKER_THRESHOLD) {
+    state.open = true;
+  }
+  if (status !== undefined && AUTH_FAILURE_STATUS.has(status)) {
+    runWideBreaker.consecutiveFailures += 1;
+    if (runWideBreaker.consecutiveFailures >= DECISION_BREAKER_THRESHOLD) {
+      runWideBreaker.open = true;
+    }
+  }
+}
 
 /**
  * Retryable status codes. Mirrors the SDK's list at
@@ -80,42 +226,21 @@ function isRetryable(status: number): boolean {
 
 export class DecisionCallError extends Error {
   readonly status?: number;
+  /**
+   * Which breaker short-circuited the call, when this error is the
+   * breaker's. Absent on every other failure. The union keeps the
+   * internal fallback key out of the public contract.
+   */
+  readonly breaker?: BreakerRef;
 
-  constructor(message: string, status?: number) {
+  constructor(
+    message: string,
+    options: { status?: number; breaker?: BreakerRef } = {},
+  ) {
     super(message);
     this.name = "DecisionCallError";
-    this.status = status;
-  }
-}
-
-/**
- * Per-Job breaker state. Module-level because the Job is the
- * process: one run, one breaker, mirroring `ArtifactState`
- * (`artifacts.ts:268`). A fresh Job starts fresh because it is a
- * fresh process.
- */
-let consecutiveFailures = 0;
-let breakerOpen = false;
-
-/** Test seam: reset the breaker so one test's failures do not leak. */
-export function resetDecisionBreaker(): void {
-  consecutiveFailures = 0;
-  breakerOpen = false;
-}
-
-function breakerIsOpen(): boolean {
-  return breakerOpen;
-}
-
-function recordSuccess(): void {
-  consecutiveFailures = 0;
-  breakerOpen = false;
-}
-
-function recordFailure(): void {
-  consecutiveFailures += 1;
-  if (consecutiveFailures >= DECISION_BREAKER_THRESHOLD) {
-    breakerOpen = true;
+    this.status = options.status;
+    this.breaker = options.breaker;
   }
 }
 
@@ -267,6 +392,15 @@ export type CallDecisionsDeps = {
   fetch?: FetchLike;
   env: Record<string, string | undefined>;
   model?: string;
+  /**
+   * Which decision this request serves — the same name the call
+   * site records on its `decisions:<name>` lens row. Keys the
+   * per-decision circuit breaker, so three failures on one question
+   * disable only that question, and selects the decision's policy
+   * model when nothing above it names one. A call that names none
+   * shares the fallback breaker and gets the module default model.
+   */
+  decisionName?: DecisionName;
   /** Groups this run's decisions in OpenRouter Broadcast. */
   sessionId?: string | null;
   timeoutMs?: number;
@@ -290,16 +424,33 @@ export async function callDecisions(
   if (!apiKey) {
     throw new DecisionCallError("callDecisions: OPENROUTER_API_KEY is not set");
   }
-  if (breakerIsOpen()) {
+  // The fallback breaker exists for direct callers and tests that
+  // name no decision; every pipeline call site names one. A call
+  // without a name silently shares the "unnamed" breaker, so make
+  // that visible when the caller can hear it.
+  if (deps.decisionName === undefined) {
+    deps.log?.("decisions", "decisionName unset; sharing the fallback breaker");
+  }
+  const openBreakerRef = openBreaker(deps.decisionName);
+  if (openBreakerRef !== null) {
     throw new DecisionCallError(
-      "callDecisions: breaker open; skipping request",
+      `callDecisions: breaker open (${breakerLabel(openBreakerRef)}); skipping request`,
+      { breaker: openBreakerRef },
     );
   }
   const fetchImpl = deps.fetch;
   if (!fetchImpl) {
     throw new DecisionCallError("callDecisions: `fetch` is required");
   }
-  const model = deps.model || DEFAULT_DECISION_MODEL;
+  // Model precedence: the call's own `model`, then the decision's
+  // policy row (BOOP-483), then the module default. The policy step
+  // lives here and not in `resolveDecider` so a direct caller that
+  // names a decision gets the same routing the wrapper provides.
+  const policyModel =
+    deps.decisionName !== undefined
+      ? DECISION_POLICY[deps.decisionName].model
+      : undefined;
+  const model = deps.model || policyModel || DEFAULT_DECISION_MODEL;
   // session_id is capped at 256 chars by the API and is only ever a
   // grouping label, so a truncation is harmless. broadcastSessionId
   // is the shared guard: the chat path applies the identical
@@ -333,7 +484,9 @@ export async function callDecisions(
   // Assigned on every non-success path below before it is read; the
   // initializer only satisfies the compiler and names the message a
   // caller sees if the loop is ever restructured.
-  let lastError = new DecisionCallError("decisions: retry budget exhausted", 500);
+  let lastError = new DecisionCallError("decisions: retry budget exhausted", {
+    status: 500,
+  });
 
   // The first attempt always runs: `retryBudgetMs: 0` means "one
   // attempt, no retries", matching how BOOP_OPENROUTER_RETRY_WINDOW_MS
@@ -348,7 +501,7 @@ export async function callDecisions(
     // matching how BOOP_OPENROUTER_RETRY_WINDOW_MS reads elsewhere
     // in the runner), so the guard skips it.
     if (attempt > 0 && remaining <= 0) {
-      recordFailure();
+      recordFailure(deps.decisionName, lastError.status);
       throw lastError;
     }
 
@@ -364,7 +517,7 @@ export async function callDecisions(
       remaining > 0 ? remaining : timeoutMs,
     );
     if (outcome.ok) {
-      recordSuccess();
+      recordSuccess(deps.decisionName);
       // Stamp the id that actually went out. A response names the
       // served snapshot; when it names none, the lens row falls back
       // to this, and only this is correct after resolveDecider's
@@ -384,7 +537,7 @@ export async function callDecisions(
     // polisher's budget gate counts this budget per attempt).
     const spentMs = Date.now() - startedAt;
     if (!outcome.retryable || spentMs + delay >= budgetMs) {
-      recordFailure();
+      recordFailure(deps.decisionName, lastError.status);
       throw lastError;
     }
     deps.log?.("decisions", "retrying decision call", {
@@ -462,7 +615,7 @@ async function readError(
   } catch {
     // Non-JSON error body; the status alone is the useful part.
   }
-  return new DecisionCallError(message, response.status);
+  return new DecisionCallError(message, { status: response.status });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -522,11 +675,15 @@ export function decisionLensRow(
  * routes. The run-wide defaults.
  *
  * Precedence is per field: a value in the per-call `callDeps`
- * wins over this one, and a field absent from both falls back to
- * the module default (`DEFAULT_DECISION_MODEL`, no session id).
+ * wins over this one, and a field absent from both falls back —
+ * for the model, to the decision's `model` in `DECISION_POLICY`
+ * (BOOP-483), then to the module default `DEFAULT_DECISION_MODEL`.
  * So a `callDeps.model` overrides the routed pin for that single
- * call, and a routed pin still applies to every call that does not
- * name one. Neither channel is discarded silently.
+ * call, a routed pin still applies to every call that does not
+ * name one, and a policy model routes the cheap binary questions
+ * that neither channel named. The policy and default steps live
+ * in `callDecisions`, so a direct caller that names a decision
+ * gets the same routing. Neither channel is discarded silently.
  */
 export type DeciderConfig = {
   model?: string | null;
@@ -550,19 +707,26 @@ export async function resolveDecider(
   if (deps.decide) return deps.decide;
   const fetchForCall = fetchImpl ?? ((globalThis.fetch as FetchLike | undefined) ?? undefined);
   const envForCall = process.env as Record<string, string | undefined>;
-  // Precedence is `callDeps`, then `config`, then the module
-  // default — documented on DeciderConfig. `config` is what the
-  // call site resolved from Ctx; `callDeps` is what this one call
-  // asks for, so a call that names a model overrides the routed
-  // pin for that call only. The reverse order would discard a
-  // type-legal argument with no error and no log, which is the
-  // bug this replaced.
+  // Precedence is `callDeps`, then `config`, then — inside
+  // `callDecisions` — the decision's policy row, then the module
+  // default, documented on DeciderConfig. `config` is what the call
+  // site resolved from Ctx; `callDeps` is what this one call asks
+  // for, so a call that names a model overrides the routed pin for
+  // that call only. The decision's `model` in `DECISION_POLICY`
+  // sits below the routed pin (BOOP-483): a per-decision routing
+  // choice loses to anything a call or the run named. The reverse
+  // order would discard a type-legal argument with no error and no
+  // log, which is the bug the precedence replaced.
   return (req, callDeps = {}) =>
     callDecisions(req, {
       ...callDeps,
       fetch: callDeps.fetch ?? fetchForCall,
       env: callDeps.env ?? envForCall,
-      model: callDeps.model ?? config.model ?? DEFAULT_DECISION_MODEL,
+      // `||`, not `??`, so an empty-string model is treated as unset
+      // here exactly as it is in `callDecisions`: a per-call "" can
+      // never shadow the routed pin, and both layers agree on what
+      // "absent" means.
+      model: callDeps.model || config.model || undefined,
       sessionId: callDeps.sessionId ?? config.sessionId ?? null,
     });
 }
