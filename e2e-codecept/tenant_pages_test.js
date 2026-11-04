@@ -2,7 +2,7 @@ import {
   MOCK_RECEIVER,
   clickUntilSelected,
   openTenant,
-  runRequestPaths,
+  acmeRunSlicePaths,
   seeKpi,
   seeTextLoose,
   SURFACES,
@@ -31,7 +31,7 @@ async function expectRunRequests({
   let completeSince = null;
   let last = [];
   for (;;) {
-    last = await runRequestPaths(label);
+    last = await acmeRunSlicePaths(label);
     const bad = forbid.find((path) => last.includes(path));
     if (bad) throw new Error(`${label}: ${bad} was fetched (${JSON.stringify(last)})`);
     const unexpected = last.find((path) => !expect.includes(path));

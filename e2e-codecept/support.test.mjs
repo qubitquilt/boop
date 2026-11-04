@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   dontSeeTextLoose,
   gotoTolerant,
-  runRequestPaths,
+  acmeRunSlicePaths,
   seeElementVisible,
   seeKpi,
   seeTextLoose,
@@ -329,7 +329,7 @@ test("a failed log read names the label and status", async () => {
   });
   try {
     await assert.rejects(
-      runRequestPaths("the run open"),
+      acmeRunSlicePaths("the run open"),
       /the run open: the mock request log answered 503/,
     );
   } finally {
@@ -341,7 +341,7 @@ test("a log body without a requests array is rejected", async () => {
   const restore = stubFetch({ ok: true, status: 200, json: async () => ({}) });
   try {
     await assert.rejects(
-      runRequestPaths("the findings switch"),
+      acmeRunSlicePaths("the findings switch"),
       /the findings switch: the mock request log returned no requests array/,
     );
   } finally {
@@ -364,7 +364,7 @@ test("a good log is deduped and narrowed to the run", async () => {
     }),
   });
   try {
-    assert.deepEqual(await runRequestPaths(), [
+    assert.deepEqual(await acmeRunSlicePaths(), [
       "/api/tenants/acme/runs/run-99",
       "/api/tenants/acme/runs/run-99/findings",
       "/api/tenants/acme/runs",
