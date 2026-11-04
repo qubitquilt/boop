@@ -562,6 +562,10 @@ type AttemptOutcome =
   | { ok: true; response: DecisionsResponse }
   | { ok: false; error: DecisionCallError; retryable: boolean; status?: number; retryAfterMs?: number };
 
+function errorMessage(err: unknown): string {
+  return String(err instanceof Error ? err.message : err);
+}
+
 async function attemptOnce(
   fetchImpl: FetchLike,
   headers: Record<string, string>,
@@ -584,7 +588,11 @@ async function attemptOnce(
       raw = await response.json();
     } catch (err) {
       if (!(err instanceof SyntaxError)) throw err;
-      throw new DecisionCallError(`decisions: malformed response: ${err.message}`);
+      return {
+        ok: false,
+        error: new DecisionCallError(`decisions: malformed response: ${err.message}`),
+        retryable: false,
+      };
     }
     try {
       return {
@@ -596,7 +604,7 @@ async function attemptOnce(
         ok: false,
         error: err instanceof DecisionCallError
           ? err
-          : new DecisionCallError(`decisions: malformed response: ${String(err instanceof Error ? err.message : err)}`),
+          : new DecisionCallError(`decisions: malformed response: ${errorMessage(err)}`),
         retryable: false,
       };
     }
@@ -608,11 +616,7 @@ async function attemptOnce(
     // the same way a 5xx is, bounded by the same budget.
     return {
       ok: false,
-      error: new DecisionCallError(
-        `decisions: request failed: ${String(
-          err instanceof Error ? err.message : err,
-        )}`,
-      ),
+      error: new DecisionCallError(`decisions: request failed: ${errorMessage(err)}`),
       retryable: true,
     };
   }
