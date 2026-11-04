@@ -69,6 +69,41 @@ export const modelsSchema = z
   });
 export type ModelsDoc = z.infer<typeof modelsSchema>;
 
+/**
+ * One stage row as the models screen edits it: the screen's `rows`
+ * state, keyed by stage. BOOP-478 review: this type lives beside
+ * `modelsSchema` because `modelsDocFromRows` is what the schema
+ * validates — a page-level revert to stage names read from another
+ * source cannot bypass it.
+ */
+export type ModelRowState = {
+  model: string;
+  temperature?: number;
+  maxTokens?: number;
+};
+
+/**
+ * Builds the `models` document from the screen's row state. Empty rows
+ * drop out — a stage with nothing set inherits the runner default.
+ */
+export function modelsDocFromRows(
+  rows: Record<string, ModelRowState>,
+): ModelsDoc {
+  return Object.entries(rows)
+    .filter(
+      ([, r]) =>
+        r.model || r.temperature !== undefined || r.maxTokens !== undefined,
+    )
+    .map(([stage, r]) => ({
+      stage,
+      ...(r.model ? { model: r.model } : {}),
+      ...(r.temperature !== undefined && r.temperature !== 0
+        ? { temperature: r.temperature }
+        : {}),
+      ...(r.maxTokens ? { max_tokens: r.maxTokens } : {}),
+    }));
+}
+
 export const defaultSkillSetSchema = z.array(z.string().min(1));
 export type DefaultSkillSetDoc = z.infer<typeof defaultSkillSetSchema>;
 

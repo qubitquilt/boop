@@ -124,7 +124,13 @@ export function TenantDetail({
           activeKey={tab}
           onChange={(k) => setTab(k as TabKey)}
         />
-        <div style={{ paddingTop: "var(--boop-spacing-lg)" }}>
+        {/* BOOP-478: the panel id the Tabs bar's aria-controls points at. */}
+        <div
+          id={`boop-tabpanel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`boop-tab-${tab}`}
+          style={{ paddingTop: "var(--boop-spacing-lg)" }}
+        >
           {renderTab(tab, tenantId, summary)}
         </div>
       </div>

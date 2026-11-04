@@ -2,6 +2,15 @@
 
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+
 /**
  * FeedbackForm — the run-feedback primitive (BOOP-35 278h).
  *
@@ -209,7 +218,10 @@ export function FeedbackForm({
         </span>
       </div>
 
-      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {/* BOOP-478: the Radix Select — the queues already use it — so the
+          category is operable with the same keyboard contract as every
+          other dropdown and no native control ships. */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         <span
           style={{
             color: "var(--boop-fg-soft)",
@@ -219,18 +231,27 @@ export function FeedbackForm({
         >
           Category
         </span>
-        <select
+        <Select
           value={category}
-          onChange={(e) => setCategory(e.target.value as Category)}
-          style={inputBase}
+          disabled={disabled}
+          onValueChange={(v) => {
+            if (v in CATEGORY_LABEL) setCategory(v as Category);
+          }}
         >
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {CATEGORY_LABEL[c]}
-            </option>
-          ))}
-        </select>
-      </label>
+          <SelectTrigger aria-label="Category" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {CATEGORIES.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {CATEGORY_LABEL[c]}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
 
       <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         <span

@@ -254,7 +254,10 @@ Scenario("removing a member requires an explicit confirmation", async ({ I }) =>
     route.continue();
   });
 
-  I.click("table tbody tr:nth-child(2) button");
+  // BOOP-478: the role column is the Radix Select — its trigger is a
+  // button too, so the Remove button is reached through the actions
+  // cell, the last one in the row.
+  I.click("table tbody tr:nth-child(2) td:last-child button");
   await seeTextLoose(I, "Remove @pug-friend?");
   await seeTextLoose(I, "They will lose access to this workspace.");
   if (deletes !== 0) throw new Error(`DELETE sent before confirmation (${deletes})`);
@@ -276,7 +279,7 @@ Scenario("a failed member removal reports the error inside the open dialog", asy
       headers: { ...route.request().headers(), "x-boop-fail-delete": "500" },
     }),
   );
-  I.click("table tbody tr:nth-child(2) button");
+  I.click("table tbody tr:nth-child(2) td:last-child button");
   await seeTextLoose(I, "Remove @pug-friend?");
   I.click({ role: "button", name: "Remove member", exact: true });
 
@@ -302,7 +305,7 @@ Scenario("a last-admin refusal keeps its explanation inside the dialog", async (
       headers: { ...route.request().headers(), "x-boop-fail-delete": "409" },
     }),
   );
-  I.click("table tbody tr:nth-child(2) button");
+  I.click("table tbody tr:nth-child(2) td:last-child button");
   await seeTextLoose(I, "Remove @pug-friend?");
   I.click({ role: "button", name: "Remove member", exact: true });
 
@@ -326,7 +329,7 @@ Scenario("the dialog cannot be dismissed while a removal is in flight", async ({
   const held = holdDeletes(I, "**/api/tenants/acme/members/**");
 
   try {
-    I.click("table tbody tr:nth-child(2) button");
+    I.click("table tbody tr:nth-child(2) td:last-child button");
     await seeTextLoose(I, "Remove @pug-friend?");
     I.click({ role: "button", name: "Remove member", exact: true });
 
@@ -377,11 +380,15 @@ Scenario("changing a member's role PATCHes that member", async ({ I }) => {
   });
 
   await I.usePlaywrightTo("change the member row's role", async ({ page }) => {
+    // BOOP-478: the role select is the Radix Select (role=combobox);
+    // the trigger opens a portal list, and the option click is the
+    // change. `locator("select").selectOption` does not apply.
     await page
       .locator("table tbody tr")
       .nth(1)
-      .locator("select")
-      .selectOption("admin");
+      .getByRole("combobox", { name: /^Role for @/ })
+      .click();
+    await page.getByRole("option", { name: "Admin", exact: true }).click();
   });
   await waitFor(I, () => patch !== null, "the member PATCH");
   if (!patch.url.endsWith("/members/5151")) {

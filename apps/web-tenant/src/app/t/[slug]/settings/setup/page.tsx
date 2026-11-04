@@ -188,13 +188,24 @@ export default function SetupSettingsPage(props: {
             </div>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              disabled
-              title="A sample-PR test endpoint is not available yet."
-            >
-              Test on a sample PR
-            </Button>
+            {/* BOOP-478: the reason is helper text, not a title — a
+                permanently disabled control must be readable without
+                hover. */}
+            <div className="flex flex-col items-start gap-1">
+              <Button
+                variant="secondary"
+                disabled
+                aria-describedby="setup-sample-pr-reason"
+              >
+                Test on a sample PR
+              </Button>
+              <p
+                id="setup-sample-pr-reason"
+                className="m-0 text-xs text-muted-foreground"
+              >
+                A sample-PR test endpoint is not available yet.
+              </p>
+            </div>
             <Button
               variant="secondary"
               onClick={runValidation}

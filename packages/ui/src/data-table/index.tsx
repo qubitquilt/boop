@@ -262,7 +262,10 @@ export function DataTable<T>({
                     "cursor-pointer select-none",
                   )}
                 >
-                  {c.header}{" "}
+                  {/* An icon-only column (the row actions) has no header
+                      text; the column key names it for screen readers —
+                      BOOP-478, the empty-table-header axe rule. */}
+                  {c.header ? c.header : <span className="sr-only">{c.key}</span>}{" "}
                   {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}
                 </TableHead>
               ))}

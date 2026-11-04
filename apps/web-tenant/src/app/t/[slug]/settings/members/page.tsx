@@ -15,6 +15,12 @@ import {
   DialogTitle,
   Input,
   PageContainer,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Skeleton,
   Surface,
   SurfaceHeaderTitle,
@@ -210,23 +216,45 @@ export default function MembersSettingsPage(props: {
                 render: (m) => {
                   const guard = isLastAdminGuard && m.role === "admin";
                   return (
-                    <select
-                      value={m.role}
-                      disabled={guard || busy === m.user_id}
-                      aria-label={`Role for @${m.login}`}
-                      title={
-                        guard
-                          ? "The last admin's role cannot change (the tenant would have no admin)"
-                          : undefined
-                      }
-                      onChange={(e) =>
-                        void changeRole(m, e.target.value as "admin" | "member")
-                      }
-                      className="min-h-8 rounded-sm border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <option value="admin">Admin</option>
-                      <option value="member">Member</option>
-                    </select>
+                    <div className="flex flex-col items-start gap-1">
+                      <Select
+                        value={m.role}
+                        disabled={guard || busy === m.user_id}
+                        onValueChange={(v) => {
+                          // Only a real change triggers the PATCH — the
+                          // native select never fired on re-selecting the
+                          // same option.
+                          if (v !== m.role && (v === "admin" || v === "member"))
+                            void changeRole(m, v);
+                        }}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="min-h-8"
+                          aria-label={`Role for @${m.login}`}
+                          aria-describedby={
+                            guard ? `role-guard-${m.user_id}` : undefined
+                          }
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="admin">Admin</SelectItem>
+                            <SelectItem value="member">Member</SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      {guard ? (
+                        <span
+                          id={`role-guard-${m.user_id}`}
+                          className="text-xs text-muted-foreground"
+                        >
+                          The last admin&apos;s role cannot change (the tenant
+                          would have no admin)
+                        </span>
+                      ) : null}
+                    </div>
                   );
                 },
               },
@@ -247,22 +275,31 @@ export default function MembersSettingsPage(props: {
                 render: (m) => {
                   const guard = isLastAdminGuard && m.role === "admin";
                   return (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      disabled={guard || busy === m.user_id}
-                      title={
-                        guard
-                          ? "The last admin cannot be removed (the tenant would have no admin)"
-                          : undefined
-                      }
-                      onClick={() => {
-                        setRemoveError(null);
-                        setSelectedMember(m);
-                      }}
-                    >
-                      Remove
-                    </Button>
+                    <div className="flex flex-col items-end gap-1">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={guard || busy === m.user_id}
+                        aria-describedby={
+                          guard ? `remove-guard-${m.user_id}` : undefined
+                        }
+                        onClick={() => {
+                          setRemoveError(null);
+                          setSelectedMember(m);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                      {guard ? (
+                        <span
+                          id={`remove-guard-${m.user_id}`}
+                          className="text-right text-xs text-muted-foreground"
+                        >
+                          The last admin cannot be removed (the tenant would
+                          have no admin)
+                        </span>
+                      ) : null}
+                    </div>
                   );
                 },
               },

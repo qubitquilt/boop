@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
+import { useEffect, useRef, useState, use } from "react";
 import {
   Alert,
   AlertDescription,
   Button,
+  FormField,
   Input,
   PageContainer,
   Select,
@@ -47,6 +48,14 @@ export default function BudgetSettingsPage(props: {
     kind: "ok" | "err";
     text: string;
   } | null>(null);
+  // BOOP-478: the zod issues that name a field render under that field
+  // and mark it aria-invalid; the first one takes focus. Issues without
+  // a field path (or a server rejection) stay in the form-level status.
+  const [fieldErrors, setFieldErrors] = useState<
+    { field: "cap" | "alert"; text: string }[]
+  >([]);
+  const capRef = useRef<HTMLInputElement | null>(null);
+  const alertRef = useRef<HTMLInputElement | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">(
     "loading",
@@ -113,14 +122,28 @@ export default function BudgetSettingsPage(props: {
     };
     const parsed = budgetSchema.safeParse(doc);
     if (!parsed.success) {
-      setStatus({
-        kind: "err",
-        text: parsed.error.issues
-          .map((i) => `${i.path.join(".")}: ${i.message}`)
-          .join("; "),
-      });
+      const fieldErrors: { field: "cap" | "alert"; text: string }[] = [];
+      const loose: string[] = [];
+      for (const issue of parsed.error.issues) {
+        const text = `${issue.path.join(".")}: ${issue.message}`;
+        if (issue.path[0] === "monthly_usd_cap")
+          fieldErrors.push({ field: "cap", text });
+        else if (issue.path[0] === "alert_threshold_pct")
+          fieldErrors.push({ field: "alert", text });
+        else loose.push(text);
+      }
+      setFieldErrors(fieldErrors);
+      setStatus(
+        loose.length > 0 ? { kind: "err", text: loose.join("; ") } : null,
+      );
+      // The first invalid field takes focus, so the failure is
+      // announced at the field instead of only printed near the button.
+      const first = fieldErrors[0];
+      if (first?.field === "cap") capRef.current?.focus();
+      else if (first?.field === "alert") alertRef.current?.focus();
       return;
     }
+    setFieldErrors([]);
     setSaving(true);
     try {
       await tenantApi().patchTenantConfigField(slug, "budget", parsed.data);
@@ -129,6 +152,10 @@ export default function BudgetSettingsPage(props: {
         text: "Budget saved. The new cap applies to incoming review requests.",
       });
     } catch (e) {
+      // The receiver's 422 names the config document ("budget"), not a
+      // control, so there is no field to mark: the rejection stays at
+      // the form level, where the alert is announced. The zod mirror
+      // above is the field-precise path by design (config-schemas.ts).
       setStatus({
         kind: "err",
         text:
@@ -155,6 +182,7 @@ export default function BudgetSettingsPage(props: {
           <>
             <SpendingBar
               value={previewUsage.ratio ?? 0}
+              ariaLabel="Budget usage"
               color={
                 previewUsage.state === "over"
                   ? "var(--boop-blocking)"
@@ -221,12 +249,14 @@ export default function BudgetSettingsPage(props: {
         }
       >
         <div className="flex max-w-2xl flex-col gap-4">
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
-            Monthly spend limit
-            <span className="text-xs font-normal text-muted-foreground">
-              Leave blank for no monthly cap.
-            </span>
+          <FormField
+            id="budget-cap"
+            label="Monthly spend limit"
+            description="Leave blank for no monthly cap."
+            error={fieldErrors.find((e) => e.field === "cap")?.text}
+          >
             <Input
+              ref={capRef}
               type="number"
               min={0}
               step="1"
@@ -236,15 +266,18 @@ export default function BudgetSettingsPage(props: {
               onChange={(e) => {
                 setCap(e.target.value);
                 setStatus(null);
+                setFieldErrors([]);
               }}
             />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
-            Alert threshold
-            <span className="text-xs font-normal text-muted-foreground">
-              Warn when this share of the cap is used.
-            </span>
+          </FormField>
+          <FormField
+            id="budget-alert"
+            label="Alert threshold"
+            description="Warn when this share of the cap is used."
+            error={fieldErrors.find((e) => e.field === "alert")?.text}
+          >
             <Input
+              ref={alertRef}
               type="number"
               min={0}
               max={100}
@@ -255,9 +288,10 @@ export default function BudgetSettingsPage(props: {
               onChange={(e) => {
                 setAlertPct(e.target.value);
                 setStatus(null);
+                setFieldErrors([]);
               }}
             />
-          </label>
+          </FormField>
           <div className="flex flex-col gap-1.5 text-sm font-medium text-foreground">
             When the limit is reached
             <Select

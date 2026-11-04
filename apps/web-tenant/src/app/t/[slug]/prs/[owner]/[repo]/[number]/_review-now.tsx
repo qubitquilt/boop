@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Button } from "@boop/ui";
 import {
   ReviewTriggerNotice,
@@ -12,6 +13,10 @@ import type { PRState } from "@/lib/pr-state";
  * (useReviewTrigger) and mirrors the feed's gate: a merged or closed
  * PR cannot be queued from the hub either. The receiver accepts the
  * request, so the UI is the only place this rule lives.
+ *
+ * BOOP-478: the reason a closed PR cannot be queued is helper text
+ * under the button — a `title` is hover-only, invisible to touch and
+ * screen readers.
  */
 export function ReviewNowButton({
   slug,
@@ -27,6 +32,7 @@ export function ReviewNowButton({
   state: PRState;
 }) {
   const { pendingKey, notice, trigger } = useReviewTrigger(slug);
+  const reasonId = useId();
   const busy = pendingKey !== null;
   const disabled = busy || state !== "open";
 
@@ -35,11 +41,18 @@ export function ReviewNowButton({
       <Button
         size="sm"
         disabled={disabled}
-        title={state === "open" ? undefined : "Only open pull requests can be reviewed."}
+        aria-describedby={
+          state !== "open" ? reasonId : undefined
+        }
         onClick={() => void trigger(owner, repo, number)}
       >
         {busy ? "Queuing…" : "Review now"}
       </Button>
+      {state !== "open" ? (
+        <p id={reasonId} className="m-0 text-xs text-muted-foreground">
+          Only open pull requests can be reviewed.
+        </p>
+      ) : null}
       <ReviewTriggerNotice notice={notice} slug={slug} className="max-w-sm" />
     </div>
   );

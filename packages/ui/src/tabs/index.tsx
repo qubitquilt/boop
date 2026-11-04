@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "../lib/utils";
 
@@ -15,6 +15,14 @@ import { cn } from "../lib/utils";
  * is a filled pill, and the console's tab bar is an underline rule on
  * a bordered bar. The shadcn component is in the registry for the
  * surfaces that want the pill.
+ *
+ * BOOP-478: the bar is a real tablist. Arrow keys (with wrap) plus
+ * Home/End move the selection, focus follows with a roving tabindex
+ * (the pattern the FeedbackForm rating radiogroup uses), every tab
+ * carries an `id`, and `aria-controls` points at the panel. The panel
+ * id convention is `boop-tabpanel-<key>`: the page that renders the
+ * bar gives the visible panel that id with `role="tabpanel"` and
+ * `aria-labelledby` — the run detail page in both consoles does.
  */
 export type Tab = {
   key: string;
@@ -29,20 +37,49 @@ export type TabsProps = {
 };
 
 export function Tabs({ tabs, activeKey, onChange }: TabsProps): ReactNode {
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const move = (index: number) => {
+    const tab = tabs[index];
+    if (!tab) return;
+    buttonRefs.current[index]?.focus();
+    onChange(tab.key);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = tabs.length - 1;
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = index === last ? 0 : index + 1;
+    else if (e.key === "ArrowLeft") next = index === 0 ? last : index - 1;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = last;
+    if (next === null) return;
+    e.preventDefault();
+    move(next);
+  };
+
   return (
     <div
       role="tablist"
+      aria-orientation="horizontal"
       className="flex min-h-10 items-stretch gap-5 border-y border-border bg-background px-6"
     >
-      {tabs.map((t) => {
+      {tabs.map((t, i) => {
         const active = t.key === activeKey;
         return (
           <button
             key={t.key}
+            ref={(el) => {
+              buttonRefs.current[i] = el;
+            }}
+            id={`boop-tab-${t.key}`}
             type="button"
             role="tab"
             aria-selected={active}
+            aria-controls={`boop-tabpanel-${t.key}`}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(t.key)}
+            onKeyDown={(e) => onKeyDown(e, i)}
             data-testid={`boop-tab-${t.key}`}
             className={cn(
               "relative inline-flex cursor-pointer items-center gap-1.5 bg-transparent p-0",

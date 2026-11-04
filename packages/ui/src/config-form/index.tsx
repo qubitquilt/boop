@@ -1,14 +1,25 @@
 "use client";
 
-import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import {
+  useRef,
+  useState,
+  useId,
+  type AriaAttributes,
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+
+import { FormField } from "../form-field";
 
 /**
- * Generic server-validated form: per-key field stack of <label>s with
- * one auto control (checkbox for boolean, number input for number,
- * textarea for string). Field error messages in --boop-blocking
- * under the field; a form-level message under the button row for
- * non-field rejections. Optional `reason` field for admin overrides.
- * Save button at the bottom. Optional `preview` slot on the right.
+ * Generic server-validated form: per-key field stack composed from
+ * FormField (persistent label, help line, error wiring) with one auto
+ * control per value shape (checkbox for boolean, number input for
+ * number, textarea for string). A form-level message sits under the
+ * button row for non-field rejections. Optional `reason` field for
+ * admin overrides. Save button at the bottom. Optional `preview` slot
+ * on the right.
  *
  * Validation is entirely server-side (BOOP-36 D5): the caller's
  * onSubmit receives the raw values and throws on rejection.
@@ -17,6 +28,11 @@ import { useState, type CSSProperties, type FormEvent, type ReactNode } from "re
  * errors. Throw anything else — Error, string, a rejected response
  * object — and the form renders it as a form-level message; a
  * rejection is never swallowed silently.
+ *
+ * BOOP-478: a field error wires the control to its message —
+ * `aria-invalid` plus `aria-describedby` — and focus moves to the
+ * first invalid field, so the failure is announced at the field, not
+ * only tinted.
  *
  * The fields render inside a real <form>, so Enter in a text input
  * submits (type="submit" button).
@@ -45,20 +61,40 @@ export type ConfigFormProps<T> = {
   disabled?: boolean;
 };
 
+/**
+ * The one control ConfigForm renders per field. It takes the label and
+ * error wiring from `FormField` as props (id, aria-invalid,
+ * aria-describedby) and puts them on the focusable element — the
+ * forwarding FormField's contract requires.
+ */
+type AutoControlProps = {
+  value: unknown;
+  onChange(v: unknown): void;
+  disabled: boolean;
+  controlRef(el: HTMLElement | null): void;
+  id?: string;
+  /**
+   * Boolean, not the full ARIA union: FormField is the only producer
+   * and it sets `true` for an invalid field. Narrowing keeps the border
+   * test and the type saying the same thing.
+   */
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: AriaAttributes["aria-describedby"];
+};
+
 function AutoControl({
   value,
   onChange,
-  hasError,
   disabled,
-}: {
-  value: unknown;
-  onChange(v: unknown): void;
-  hasError: boolean;
-  disabled: boolean;
-}) {
+  controlRef,
+  id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": describedBy,
+}: AutoControlProps) {
+  const invalid = ariaInvalid === true;
   const inputBase: CSSProperties = {
     background: "var(--boop-surface-3)",
-    border: `1px solid ${hasError ? "var(--boop-blocking)" : "var(--boop-border)"}`,
+    border: `1px solid ${invalid ? "var(--boop-blocking)" : "var(--boop-border)"}`,
     borderRadius: "var(--boop-radius-sm)",
     color: "var(--boop-fg)",
     padding: "6px 10px",
@@ -74,8 +110,12 @@ function AutoControl({
     return (
       <input
         type="checkbox"
+        id={id}
+        ref={controlRef}
         checked={value}
         disabled={disabled}
+        aria-invalid={ariaInvalid}
+        aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.checked)}
         style={{ width: 16, height: 16, accentColor: "var(--boop-accent)" }}
       />
@@ -85,8 +125,12 @@ function AutoControl({
     return (
       <input
         type="number"
+        id={id}
+        ref={controlRef}
         value={value}
         disabled={disabled}
+        aria-invalid={ariaInvalid}
+        aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
         style={inputBase}
       />
@@ -95,8 +139,12 @@ function AutoControl({
   // string
   return (
     <textarea
+      id={id}
+      ref={controlRef}
       value={value == null ? "" : String(value)}
       disabled={disabled}
+      aria-invalid={ariaInvalid}
+      aria-describedby={describedBy}
       onChange={(e) => onChange(e.target.value)}
       style={{
         ...inputBase,
@@ -141,6 +189,11 @@ export function ConfigForm<T extends Record<string, unknown>>({
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<ServerFieldError[]>(serverErrors);
   const [formError, setFormError] = useState<string | null>(null);
+  // BOOP-478: stable per-field ids for the help + error text, so the
+  // control's aria-describedby names the message a failed save put
+  // under it.
+  const idPrefix = useId();
+  const controlRefs = useRef(new Map<string, HTMLElement | null>());
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -154,6 +207,13 @@ export function ConfigForm<T extends Record<string, unknown>>({
       const { fieldErrors, formError: msg } = toErrors(err);
       setErrors(fieldErrors);
       setFormError(msg);
+      // A field error moves focus to the first invalid control —
+      // screen readers announce the field with its message instead of
+      // leaving the reader on the button that just failed.
+      const firstInvalid = fields.find((f) =>
+        fieldErrors.some((e) => e.field === f.key),
+      );
+      if (firstInvalid) controlRefs.current.get(firstInvalid.key)?.focus();
     } finally {
       setBusy(false);
     }
@@ -183,53 +243,27 @@ export function ConfigForm<T extends Record<string, unknown>>({
       >
         {fields.map((f) => {
           const err = errors.find((e) => e.field === f.key);
+          // FormField owns the label, the help line, the error, and the
+          // aria wiring; AutoControl forwards what it hands over.
           return (
-            <label
+            <FormField
               key={f.key}
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "var(--boop-spacing-xs)",
-              }}
+              id={`${idPrefix}-${f.key}`}
+              label={f.label}
+              description={f.help}
+              error={err?.message}
             >
-              <span
-                style={{
-                  color: "var(--boop-fg-soft)",
-                  fontSize: "var(--boop-font-size-sm)",
-                  fontWeight: 540,
-                }}
-              >
-                {f.label}
-              </span>
               <AutoControl
                 value={values[f.key]}
                 onChange={(v) =>
                   setValues((prev) => ({ ...prev, [f.key]: v }))
                 }
-                hasError={Boolean(err)}
                 disabled={disabled}
+                controlRef={(el) => {
+                  controlRefs.current.set(f.key, el);
+                }}
               />
-              {f.help ? (
-                <span
-                  style={{
-                    color: "var(--boop-fg-faint)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                  }}
-                >
-                  {f.help}
-                </span>
-              ) : null}
-              {err ? (
-                <span
-                  style={{
-                    color: "var(--boop-blocking)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                  }}
-                >
-                  ⚠ {err.message}
-                </span>
-              ) : null}
-            </label>
+            </FormField>
           );
         })}
         {reasonUsed ? (

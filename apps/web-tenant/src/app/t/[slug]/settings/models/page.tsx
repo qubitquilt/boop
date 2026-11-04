@@ -1,11 +1,17 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
+import { useEffect, useRef, useState, use } from "react";
 import {
+  modelsDocFromRows,
   modelsSchema,
   MODEL_STAGES,
+  type ModelRowState,
   type ModelsDoc,
 } from "@/lib/config-schemas";
+import {
+  modelsFieldIssues,
+  type ModelFieldIssue,
+} from "@/lib/models-field-issues";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 import {
   Alert,
@@ -31,7 +37,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * merge).
  */
 
-type RowState = { model: string; temperature?: number; maxTokens?: number };
+type RowState = ModelRowState;
 
 export default function ModelsSettingsPage(props: {
   params: Promise<{ slug: string }>;
@@ -50,6 +56,10 @@ export default function ModelsSettingsPage(props: {
     "loading",
   );
   const [saving, setSaving] = useState(false);
+  // BOOP-478: the zod issues that name a stage's control render under
+  // that control and mark it aria-invalid; the first one takes focus.
+  const [fieldIssues, setFieldIssues] = useState<ModelFieldIssue[]>([]);
+  const controls = useRef(new Map<string, HTMLInputElement | null>());
 
   useEffect(() => {
     let alive = true;
@@ -100,11 +110,13 @@ export default function ModelsSettingsPage(props: {
     setDirty(true);
     setSaved(false);
     setSaveError(null);
+    setFieldIssues([]);
     setRows((prev) => ({ ...prev, [stage]: { ...prev[stage], ...patch } }));
   }
 
   function resetRow(stage: string) {
     setDirty(true);
+    setFieldIssues([]);
     setRows((prev) => {
       const next = { ...prev };
       delete next[stage];
@@ -145,34 +157,37 @@ export default function ModelsSettingsPage(props: {
     if (loadState !== "ready" || saving) return;
     setSaveError(null);
     setSaved(false);
-    const doc: ModelsDoc = Object.entries(rows)
-      .filter(
-        ([, r]) =>
-          r.model || r.temperature !== undefined || r.maxTokens !== undefined,
-      )
-      .map(([stage, r]) => ({
-        stage,
-        ...(r.model ? { model: r.model } : {}),
-        ...(r.temperature !== undefined && r.temperature !== 0
-          ? { temperature: r.temperature }
-          : {}),
-        ...(r.maxTokens ? { max_tokens: r.maxTokens } : {}),
-      }));
+    const doc: ModelsDoc = modelsDocFromRows(rows);
     const parsed = modelsSchema.safeParse(doc);
     if (!parsed.success) {
-      setSaveError(
-        parsed.error.issues
-          .map((i) => `${i.path.join(".")}: ${i.message}`)
-          .join("; "),
+      // The zod path indexes the document that was sent — the filtered
+      // `doc` — so the mapping reads the stage names from the same list
+      // (lib/models-field-issues.ts). Issues without a control, like the
+      // duplicate-stage refine, stay in the form-level line.
+      const { fieldIssues, unmapped } = modelsFieldIssues(
+        parsed.error.issues,
+        doc,
       );
+      setFieldIssues(fieldIssues);
+      setSaveError(
+        unmapped.map((i) => `${i.path}: ${i.message}`).join("; ") || null,
+      );
+      const first = fieldIssues[0];
+      if (first) controls.current.get(`${first.stage}:${first.field}`)?.focus();
       return;
     }
+    setFieldIssues([]);
     setSaving(true);
     try {
       await tenantApi().patchTenantConfigField(slug, "models", parsed.data);
       setSaved(true);
       setDirty(false);
     } catch (e) {
+      // The receiver's 422 names the config document ("models"), not a
+      // control, so no field can be marked from it — the rejection stays
+      // at the form level. The zod mirror above is the field-precise
+      // path by design (config-schemas.ts).
+      setFieldIssues([]);
       setSaveError(
         e instanceof BoopApiError && e.param
           ? `${e.param.field}: ${e.param.message}`
@@ -214,6 +229,15 @@ export default function ModelsSettingsPage(props: {
               {MODEL_STAGES.map((stage) => {
                 const row = rows[stage];
                 const test = testState[stage];
+                const modelIssue = fieldIssues.find(
+                  (f) => f.stage === stage && f.field === "model",
+                );
+                const tempIssue = fieldIssues.find(
+                  (f) => f.stage === stage && f.field === "temperature",
+                );
+                const tokensIssue = fieldIssues.find(
+                  (f) => f.stage === stage && f.field === "max_tokens",
+                );
                 return (
                   <fieldset
                     key={stage}
@@ -222,58 +246,126 @@ export default function ModelsSettingsPage(props: {
                     <legend className="px-1 font-mono text-sm font-medium text-foreground">
                       {stage}
                     </legend>
-                    <label className="flex flex-col gap-1.5 text-sm text-foreground">
-                      Model ID
-                      <input
-                        aria-label={`Model for ${stage}`}
-                        value={row?.model ?? ""}
-                        placeholder="Use default"
-                        onChange={(e) =>
-                          setRow(stage, { model: e.target.value })
-                        }
-                        className="min-h-9 w-full min-w-0 rounded-sm border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      />
-                    </label>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="flex flex-col gap-1.5 text-sm text-foreground">
+                        Model ID
+                        <input
+                          aria-label={`Model for ${stage}`}
+                          value={row?.model ?? ""}
+                          placeholder="Use default"
+                          ref={(el) => {
+                            controls.current.set(`${stage}:model`, el);
+                          }}
+                          aria-invalid={modelIssue ? true : undefined}
+                          aria-describedby={
+                            modelIssue
+                              ? `models-error-${stage}-model`
+                              : undefined
+                          }
+                          onChange={(e) =>
+                            setRow(stage, { model: e.target.value })
+                          }
+                          className="min-h-9 w-full min-w-0 rounded-sm border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                      </label>
+                      {/* The issue renders outside the label: a span
+                          inside it would join the accessible name. */}
+                      {modelIssue ? (
+                        <span
+                          id={`models-error-${stage}-model`}
+                          role="alert"
+                          className="text-xs text-destructive"
+                        >
+                          {modelIssue.path}: {modelIssue.message}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
-                        Temperature
-                        <Input
-                          aria-label={`Temperature for ${stage}`}
-                          type="number"
-                          min={0}
-                          max={2}
-                          step={0.1}
-                          value={row?.temperature ?? ""}
-                          placeholder="Default"
-                          onChange={(e) =>
-                            setRow(stage, {
-                              temperature:
-                                e.target.value === ""
-                                  ? undefined
-                                  : Number(e.target.value),
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
-                        Max tokens
-                        <Input
-                          aria-label={`Max tokens for ${stage}`}
-                          type="number"
-                          min={1}
-                          step={256}
-                          value={row?.maxTokens ?? ""}
-                          placeholder="Default"
-                          onChange={(e) =>
-                            setRow(stage, {
-                              maxTokens:
-                                e.target.value === ""
-                                  ? undefined
-                                  : Number(e.target.value),
-                            })
-                          }
-                        />
-                      </label>
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
+                          Temperature
+                          <Input
+                            ref={(el) => {
+                              controls.current.set(
+                                `${stage}:temperature`,
+                                el,
+                              );
+                            }}
+                            aria-label={`Temperature for ${stage}`}
+                            type="number"
+                            min={0}
+                            max={2}
+                            step={0.1}
+                            value={row?.temperature ?? ""}
+                            placeholder="Default"
+                            aria-invalid={tempIssue ? true : undefined}
+                            aria-describedby={
+                              tempIssue
+                                ? `models-error-${stage}-temperature`
+                                : undefined
+                            }
+                            onChange={(e) =>
+                              setRow(stage, {
+                                temperature:
+                                  e.target.value === ""
+                                    ? undefined
+                                    : Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        {tempIssue ? (
+                          <span
+                            id={`models-error-${stage}-temperature`}
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {tempIssue.path}: {tempIssue.message}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
+                          Max tokens
+                          <Input
+                            ref={(el) => {
+                              controls.current.set(
+                                `${stage}:max_tokens`,
+                                el,
+                              );
+                            }}
+                            aria-label={`Max tokens for ${stage}`}
+                            type="number"
+                            min={1}
+                            step={256}
+                            value={row?.maxTokens ?? ""}
+                            placeholder="Default"
+                            aria-invalid={tokensIssue ? true : undefined}
+                            aria-describedby={
+                              tokensIssue
+                                ? `models-error-${stage}-max_tokens`
+                                : undefined
+                            }
+                            onChange={(e) =>
+                              setRow(stage, {
+                                maxTokens:
+                                  e.target.value === ""
+                                    ? undefined
+                                    : Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        {tokensIssue ? (
+                          <span
+                            id={`models-error-${stage}-max_tokens`}
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {tokensIssue.path}: {tokensIssue.message}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button
