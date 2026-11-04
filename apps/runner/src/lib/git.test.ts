@@ -9,6 +9,9 @@ import { promisify } from "node:util";
 
 import {
   createCleanupRegistry,
+  createCredentialPaths,
+  writeCredentialFile,
+  writeGitconfig,
   cloneRepo,
   countDiffHunks,
   postProcessRangeDiff,
@@ -61,6 +64,40 @@ test("CleanupRegistry surfaces failures via errlog", async () => {
   assert.equal(logs[0].stage, "cleanup");
   assert.equal(logs[0].msg, "cleanup step failed");
   assert.match(logs[0].extra.err, /kaboom/);
+});
+
+test("credential directories are private, unique, and independently cleaned", async () => {
+  const first = createCleanupRegistry({ errlog: () => {} });
+  const second = createCleanupRegistry({ errlog: () => {} });
+  const [a, b] = await Promise.all([createCredentialPaths(first), createCredentialPaths(second)]);
+  const aDir = join(a.netrc, "..");
+  const bDir = join(b.netrc, "..");
+  try {
+    assert.notEqual(aDir, bDir);
+    assert.equal((await fsPromises.stat(aDir)).mode & 0o777, 0o700);
+    await writeCredentialFile("test-token", fsPromises, first, a);
+    await writeGitconfig(fsPromises, first, a);
+    await writeCredentialFile("other-test-token", fsPromises, second, b);
+    await writeGitconfig(fsPromises, second, b);
+    for (const path of [a.netrc, a.gitconfig, b.netrc, b.gitconfig]) {
+      assert.equal((await fsPromises.stat(path)).mode & 0o777, 0o600);
+    }
+    await first.runAll();
+    await assert.rejects(fsPromises.stat(aDir), { code: "ENOENT" });
+    assert.ok(await fsPromises.stat(b.netrc));
+  } finally {
+    await first.runAll();
+    await second.runAll();
+  }
+  await assert.rejects(fsPromises.stat(bDir), { code: "ENOENT" });
+});
+
+test("credential directory cleanup removes a partial write", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  const paths = await createCredentialPaths(cleanup);
+  await fsPromises.writeFile(paths.netrc, "partial", { mode: 0o600 });
+  await cleanup.runAll();
+  await assert.rejects(fsPromises.stat(join(paths.netrc, "..")), { code: "ENOENT" });
 });
 
 // --- cloneRepo ----------------------------------------------------------
@@ -516,6 +553,25 @@ test("cloneRepo skips LFS pull cleanly when install fails and diff has no LFS pa
   const lfsCalls = deps.execFile.calls.filter((c) => c[1][0] === "lfs");
   assert.equal(lfsCalls.length, 1, "expected exactly the install attempt");
   assert.deepEqual(lfsCalls[0][1], ["lfs", "install", "--local"]);
+});
+
+test("written gitconfig reads credentials from paths with shell metacharacters", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "boop git's $path-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = { netrc: join(root, "netrc"), gitconfig: join(root, "gitconfig") };
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  await writeCredentialFile("test-token", fsPromises, cleanup, paths);
+  await writeGitconfig(fsPromises, cleanup, paths);
+  try {
+    const result = execFileSync("git", ["credential", "fill"], {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: paths.gitconfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", HOME: root },
+      input: "url=https://github.com\n\n",
+      encoding: "utf8",
+    });
+    assert.ok(result.includes("password=test-token"));
+  } finally {
+    await cleanup.runAll();
+  }
 });
 
 // --- E2E credential helper regression (QUB-116) ------------------------

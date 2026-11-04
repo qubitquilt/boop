@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fsPromises from "node:fs/promises";
+import { dirname } from "node:path";
 
 import { run, buildOrchestratorLensRow } from "./index.ts";
-import { createCleanupRegistry } from "./lib/git.ts";
+import { createCleanupRegistry, writeCredentialFile, writeGitconfig } from "./lib/git.ts";
 import type { FetchLike } from "./types.ts";
 
 // Integration tests for the runner pipeline.
@@ -336,6 +338,55 @@ test("run: init mode keeps installation-token env overrides for local runs", asy
     );
     assert.equal(initToken, "local-installation-token");
   }
+});
+
+test("run: init removes its credential directory on success and failure", async () => {
+  for (const fail of [false, true]) {
+    let dir = "";
+    const task = run({
+      BOOP_INIT_MODE: "1", PR_OWNER: "owner", PR_REPO: "repo", PR_BASE_REF: "main",
+      BOOP_LOCAL_INSTALLATION_TOKEN: "test-token", BOOP_TENANT_ID: "acme",
+      BOOP_WORKDIR: "/fixture/checkout",
+    }, {
+      runInitMode: async ({ paths }) => {
+        dir = dirname(paths.netrc);
+        assert.equal(paths.repoDir, "/fixture/checkout");
+        assert.equal(dirname(paths.gitconfig), dir);
+        await fsPromises.writeFile(paths.netrc, "partial", { mode: 0o600 });
+        if (fail) throw new Error("init failed");
+      },
+    });
+    if (fail) await assert.rejects(task, /init failed/);
+    else await task;
+    assert.ok(dir);
+    await assert.rejects(fsPromises.stat(dir), { code: "ENOENT" });
+  }
+});
+
+test("run: review threads private credential paths and cleans them on success and failure", async () => {
+  const dirs: string[] = [];
+  for (const fail of [false, true]) {
+    let dir = "";
+    const overrides = standardOverrides({
+      cloneRepo: async (_token, ctx, deps) => {
+        dir = dirname(deps.paths.netrc);
+        dirs.push(dir);
+        assert.equal(ctx.repoDir, "/fixture/repo");
+        assert.equal(deps.paths.configSrc, "/fixture/config");
+        assert.equal(dirname(deps.paths.gitconfig), dir);
+        await writeCredentialFile("test-token", fsPromises, deps.cleanup, deps.paths);
+        await writeGitconfig(fsPromises, deps.cleanup, deps.paths);
+        assert.equal((await fsPromises.stat(dir)).mode & 0o777, 0o700);
+        if (fail) throw new Error("clone failed");
+      },
+    });
+    const task = run({ ...env, BOOP_REPO_DIR: "/fixture/repo", BOOP_CONFIG_SRC: "/fixture/config" }, overrides);
+    if (fail) await assert.rejects(task, /clone failed/);
+    else await task;
+    assert.ok(dir);
+    await assert.rejects(fsPromises.stat(dir), { code: "ENOENT" });
+  }
+  assert.notEqual(dirs[0], dirs[1]);
 });
 
 // --- happy path ---------------------------------------------------------

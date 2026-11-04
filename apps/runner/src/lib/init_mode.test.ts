@@ -144,6 +144,8 @@ test("runInitMode writes credential + gitconfig before any git calls", async () 
   assert.equal(fsCalls[1], "mkdir");
   assert.equal(fsCalls[2], "writeFile");
   assert.equal(fsCalls[3], "writeFile");
+  assert.deepEqual(fs.calls.filter((c) => c[0] === "unlink").map((c) => c[1][0]).sort(),
+    [opts.paths.gitconfig, opts.paths.netrc].sort());
 
   // 9 execFile calls: clone, lfs install, fetch, checkout,
   // lfs fetch, lfs checkout, codegraph init, codegraph status,
@@ -167,6 +169,17 @@ test("runInitMode writes credential + gitconfig before any git calls", async () 
 
   // The complete POST lands last.
   assert.equal(fetchCalls, 1);
+});
+
+test("runInitMode cleans a credential after gitconfig creation fails", async () => {
+  const opts = makeInitOpts();
+  const fs = opts.fs as ReturnType<typeof makeMockFs>;
+  fs.writeFile = async (...args: unknown[]) => {
+    fs.calls.push(["writeFile", args]);
+    if (args[0] === opts.paths.gitconfig) throw new Error("write failed");
+  };
+  await assert.rejects(runInitMode(opts), /write failed/);
+  assert.deepEqual(fs.calls.filter((c) => c[0] === "unlink").map((c) => c[1][0]), [opts.paths.netrc]);
 });
 
 test("runInitMode uses cwd locked to repoDir for the cwd-bound git calls", async () => {

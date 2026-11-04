@@ -13,6 +13,9 @@
 // after it is a positional ref. The
 // refnames have already been regex-validated by the caller.
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
 import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike, ReviewDeltaStatus } from "../types.ts";
@@ -38,6 +41,13 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
       );
     },
   };
+}
+
+// Allocate before any credential writes so cleanup also covers partial writes.
+export async function createCredentialPaths(cleanup: CleanupRegistry): Promise<{ netrc: string; gitconfig: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "boop-credentials-"));
+  cleanup.register(() => rm(dir, { recursive: true, force: true }));
+  return { netrc: join(dir, "netrc"), gitconfig: join(dir, "gitconfig") };
 }
 
 // writeCredentialFile drops a short-lived git-credential "store"
@@ -88,9 +98,13 @@ export async function writeGitconfig(
   cleanup: CleanupRegistry,
   paths: { netrc: string; gitconfig: string },
 ): Promise<void> {
+  // Git invokes credential helpers through a shell. Quote the path for
+  // that shell, then quote the complete helper value for gitconfig.
+  const shellPath = `'${paths.netrc.replace(/'/g, `'\\''`)}'`;
+  const helper = JSON.stringify(`store --file=${shellPath}`);
   const body = [
     "[credential]",
-    `    helper = store --file=${paths.netrc}`,
+    `    helper = ${helper}`,
     "[safe]",
     "    directory = *",
     "",
