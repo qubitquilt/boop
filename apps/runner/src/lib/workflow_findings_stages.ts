@@ -98,6 +98,8 @@ export async function killFilterSubStage(
   // the rule-aware severity.
   const escalated = await escalateFindingsWithDecision(
     state.findings,
+    // The walkthrough is the one input ctx does not carry; the changed
+    // paths come from ctx.changedPaths inside the decision.
     state.walkthrough,
     ctx,
     deps,

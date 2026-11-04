@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   decideComplexityTier,
+  decideRuleEscalation,
   isBotBump,
   scanForSecrets,
   hasSameClaims,
@@ -684,6 +685,37 @@ test("a throwing escalation call escalates the way the regex always has", async 
   assert.equal(out.report.escalated, 1);
 });
 
+test("a throw while building the escalation request is logged and leaves the regex in charge", async () => {
+  // The request build runs before ask(), so its throw reaches the
+  // outer catch, not the one inside ask(). The kill-filter stage has
+  // no catch around the call, so this guard is what keeps a
+  // malformed finding from failing the review.
+  let bodyReads = 0;
+  const hostile = {
+    id: "E-1",
+    expert: "readability",
+    severity: "optional",
+    title: "hostile body",
+    get body() {
+      bodyReads += 1;
+      if (bodyReads > 1) throw new Error("body exploded");
+      return "The 🐾 payload is built via fmt.Sprintf on this line.";
+    },
+    path: "apps/receiver/internal/webhook/handler.go",
+    line: 1,
+  } as unknown as Finding;
+  const errs: unknown[][] = [];
+  const deps = depsWith({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    errlog: (...args: unknown[]) => errs.push(args),
+  });
+  const out = await decideRuleEscalation([hostile], undefined, ctx(), deps);
+  assert.equal(out.size, 0, "no answers, so the regex path decides");
+  assert.equal(errs.length, 1);
+  assert.equal(errs[0]?.[0], "decisions");
+  assert.match(String(errs[0]?.[1]), /request failed/);
+});
+
 test("with the switch off the result is byte-for-byte escalateFindingsRegexOnly", async () => {
   const findings: Finding[] = [
     PAYLOAD_FINDING,
@@ -879,6 +911,52 @@ test("held candidates are logged with their rule text", async () => {
   assert.deepEqual((held.extra as { rule_bodies?: string[] }).rule_bodies, [
     "Keep payloads emoji-free.",
   ]);
+});
+
+test("the hold log truncates a long rule body to its 200-char prefix", async () => {
+  // The docs say the run log carries each held rule's text,
+  // truncated; a short fixture would never exercise the cap.
+  const longBody = `keep payloads emoji-free: ${"x".repeat(240)}`;
+  const logs: Array<{ stage: string; msg: string; extra?: unknown }> = [];
+  const deps = minerDeps({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async () => noulAnswer("promote_0", 0.05),
+    callOpenRouter: async () => ({
+      text: JSON.stringify({
+        candidates: [{ rule_body: longBody, source_prs: [1], confidence: 0.8 }],
+      }),
+      durationMs: 1,
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }),
+    log: (stage: string, msg: string, extra?: unknown) => {
+      logs.push({ stage, msg, extra });
+    },
+  });
+  const out = await runMinedRulesMiner(minerCtx(), deps, [CONFIRMED]);
+  assert.equal(out.length, 0, "the low answer holds the candidate");
+  const held = logs.find((l) => l.msg === "the promotion gate held candidates back");
+  const bodies = (held?.extra as { rule_bodies?: string[] } | undefined)?.rule_bodies ?? [];
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0]?.length, 200);
+  assert.equal(bodies[0], longBody.slice(0, 200));
+});
+
+test("a failed decision call logs to errlog, not log", async () => {
+  const infos: unknown[][] = [];
+  const errs: unknown[][] = [];
+  const deps = depsWith({
+    env: { BOOP_DECISION_COMPLEXITY: "1" },
+    log: (...args: unknown[]) => infos.push(args),
+    errlog: (...args: unknown[]) => errs.push(args),
+    decide: async () => {
+      throw new Error("decisions unreachable");
+    },
+  });
+  assert.equal(await decideComplexityTier(FINGERPRINT, ctx(), deps), null);
+  assert.equal(infos.length, 0, "the info channel stays quiet");
+  assert.equal(errs.length, 1);
+  assert.equal(errs[0]?.[0], "decisions");
+  assert.match(String(errs[0]?.[1]), /complexity decision failed/);
 });
 
 test("a candidate with no rule text is not gated and keeps its place", async () => {

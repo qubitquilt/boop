@@ -68,6 +68,18 @@ import type {
   ScoreAnswer,
 } from "./types.ts";
 
+// A failed decision goes to the error stream so an operator can
+// filter decision failures out of it. Either logger may be absent on
+// a test seam, and a failure to log must never throw from inside the
+// catch that is already handling a failure.
+function logDecisionFailure(
+  deps: Deps,
+  msg: string,
+  extra: Record<string, unknown>,
+): void {
+  (deps.errlog ?? deps.log)?.("decisions", msg, extra);
+}
+
 async function ask(
   req: { state: DecisionState; questions: Record<string, DecisionQuestion> },
   name: DecisionName,
@@ -85,14 +97,9 @@ async function ask(
     deps.decideLensTelemetry?.push(decisionLensRow(name, response));
     return response;
   } catch (err) {
-    // The error stream, not info: a failed decision call is an
-    // operational failure an operator filters for, and the miner's
-    // call sites already report failures this way.
-    (deps.errlog || deps.log)(
-      "decisions",
-      `${name} decision failed; using today's behaviour`,
-      { err: String(err instanceof Error ? err.message : err) },
-    );
+    logDecisionFailure(deps, `${name} decision failed; using today's behaviour`, {
+      err: String(err instanceof Error ? err.message : err),
+    });
     return null;
   }
 }
@@ -629,8 +636,8 @@ export async function decideRuleEscalation(
       deps,
     );
   } catch (err) {
-    (deps.errlog || deps.log)(
-      "decisions",
+    logDecisionFailure(
+      deps,
       "rule escalation request failed; using today's behaviour",
       { err: String(err instanceof Error ? err.message : err) },
     );
