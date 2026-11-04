@@ -20,6 +20,33 @@ export const SURFACES = {
 export const MOCK_RECEIVER = `http://127.0.0.1:${PORT_RECEIVER}`;
 
 /**
+ * The acme run-slice paths the mock receiver recorded since the last
+ * reset: the tenant's runs list plus run-99's slices, which is what this
+ * suite's tab-isolation spec watches. The name carries the scope so a
+ * second caller does not find it only in this comment. A failed read
+ * names the caller's label and the status instead of surfacing a
+ * destructuring error (BOOP-479 review #868).
+ */
+export async function acmeRunSlicePaths(label = "request log") {
+  const res = await fetch(`${MOCK_RECEIVER}/mock/requests`);
+  if (!res.ok) {
+    throw new Error(`${label}: the mock request log answered ${res.status}`);
+  }
+  const body = await res.json();
+  const requests = body?.requests;
+  if (!Array.isArray(requests)) {
+    throw new Error(`${label}: the mock request log returned no requests array`);
+  }
+  const run99 = "/api/tenants/acme/runs/run-99";
+  return [...new Set(requests.map((r) => r.path))].filter(
+    (path) =>
+      path === "/api/tenants/acme/runs" ||
+      path === run99 ||
+      path.startsWith(`${run99}/`),
+  );
+}
+
+/**
  * Session JWT secrets the apps' middleware verify against. These MUST
  * match the `dev:e2e` script in package.json — change one, change both.
  */

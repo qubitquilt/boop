@@ -2,22 +2,13 @@ import {
   MOCK_RECEIVER,
   clickUntilSelected,
   openTenant,
+  acmeRunSlicePaths,
   seeKpi,
   seeTextLoose,
   SURFACES,
 } from "./support.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The run-scoped paths the mock receiver recorded since the last reset. */
-async function runRequestPaths() {
-  const { requests } = await (await fetch(`${MOCK_RECEIVER}/mock/requests`)).json();
-  return [...new Set(requests.map((r) => r.path))].filter(
-    (path) =>
-      path === "/api/tenants/acme/runs" ||
-      path.startsWith("/api/tenants/acme/runs/run-99"),
-  );
-}
 
 /**
  * Wait for the run-scoped request set to settle on `expect`, failing if
@@ -40,7 +31,7 @@ async function expectRunRequests({
   let completeSince = null;
   let last = [];
   for (;;) {
-    last = await runRequestPaths();
+    last = await acmeRunSlicePaths(label);
     const bad = forbid.find((path) => last.includes(path));
     if (bad) throw new Error(`${label}: ${bad} was fetched (${JSON.stringify(last)})`);
     const unexpected = last.find((path) => !expect.includes(path));

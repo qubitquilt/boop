@@ -17,18 +17,39 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type PagedList<T> = {
   items: T[];
+  /**
+   * The next page position for the current filter set, or null when
+   * there is none. Two situations produce null: the server reported no
+   * further pages, and a filter change invalidated the previous cursor
+   * while the debounced refetch is pending. Load more is unavailable in
+   * both; the value becomes non-null again once the refetch lands with
+   * another page.
+   */
   cursor: string | null;
   error: string | null;
   loading: boolean;
   /** Refetch the first page now: the retry button and a successful write. */
   reload: () => void;
-  /** Append the next page, when the cursor exists. */
+  /**
+   * Append the next page. A no-op while `cursor` is null, which
+   * includes the window after a filter change and before its refetch
+   * lands.
+   */
   loadMore: () => void;
 };
 
 export type ListPage<T> = {
   items: T[];
   nextCursor: string | null;
+};
+
+type LoadOptions = {
+  /** The cursor to fetch from: null for a first page. */
+  fromCursor: string | null;
+  /** Replace the rows (a first page) or append to them (Load more). */
+  mode: "replace" | "append";
+  /** The filter key this request belongs to; defaults to the live one. */
+  requestKey?: string;
 };
 
 export function usePagedList<T>({
@@ -62,24 +83,25 @@ export function usePagedList<T>({
   const queryKeyRef = useRef(queryKey);
   queryKeyRef.current = queryKey;
   const requestIdRef = useRef(0);
-  const mountedRef = useRef(false);
+  // The filter key the last refetch was scheduled for. Comparing keys
+  // instead of a one-shot mounted flag keeps the mount skip correct
+  // under React's dev-mode effect replay (review #868 TRAP-1).
+  const lastQueryKeyRef = useRef(queryKey);
 
   const load = useCallback(
-    async (
-      nextCursor: string | null,
-      append: boolean,
-      requestKey = queryKeyRef.current,
-    ) => {
+    async ({ fromCursor, mode, requestKey = queryKeyRef.current }: LoadOptions) => {
       const requestId = ++requestIdRef.current;
       setLoading(true);
       setError(null);
       try {
-        const page = await fetchRef.current(nextCursor);
+        const page = await fetchRef.current(fromCursor);
         // A superseded request, or one issued under a filter set that
         // has since changed, must not touch the list (review #6 F1).
         if (requestId !== requestIdRef.current) return;
         if (requestKey !== queryKeyRef.current) return;
-        setItems((prev) => (append ? [...prev, ...page.items] : page.items));
+        setItems((prev) =>
+          mode === "append" ? [...prev, ...page.items] : page.items,
+        );
         setCursor(page.nextCursor);
         setCursorKey(requestKey);
       } catch (err) {
@@ -95,28 +117,37 @@ export function usePagedList<T>({
 
   useEffect(() => {
     // The server page already rendered the default-filter first page,
-    // so the mount run is skipped; every later filter change still
-    // refetches through the same 150ms debounce the all-client pages
-    // used, minus the redundant first fetch.
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return;
-    }
-    const t = setTimeout(() => void load(null, false), 150);
+    // so the first effect run is skipped. Comparing the key (rather
+    // than a one-shot mounted flag) also skips React's dev-mode effect
+    // replay; every later filter change still refetches through the
+    // same 150ms debounce the all-client pages used.
+    if (lastQueryKeyRef.current === queryKey) return;
+    lastQueryKeyRef.current = queryKey;
+    const t = setTimeout(
+      () => void load({ fromCursor: null, mode: "replace" }),
+      150,
+    );
     return () => clearTimeout(t);
   }, [queryKey, load]);
 
-  const reload = useCallback(() => void load(null, false), [load]);
+  const reload = useCallback(
+    () => void load({ fromCursor: null, mode: "replace" }),
+    [load],
+  );
   // While the debounced refetch for a new filter set is in flight, the
   // old cursor is not a valid position in that set.
-  const pageCursor = cursorKey === queryKey ? cursor : null;
+  const validCursor = cursorKey === queryKey ? cursor : null;
   const loadMore = useCallback(() => {
     // The cursor belongs to `cursorKey`. A stale handler (one captured
     // before a filter change re-rendered) must not page the new filter
     // set with it, and the response is tagged with that key anyway.
-    if (!pageCursor || cursorKey !== queryKeyRef.current) return;
-    void load(pageCursor, true, cursorKey);
-  }, [pageCursor, cursorKey, load]);
+    if (!validCursor || cursorKey !== queryKeyRef.current) return;
+    void load({
+      fromCursor: validCursor,
+      mode: "append",
+      requestKey: cursorKey,
+    });
+  }, [validCursor, cursorKey, load]);
 
-  return { items, cursor: pageCursor, error, loading, reload, loadMore };
+  return { items, cursor: validCursor, error, loading, reload, loadMore };
 }
