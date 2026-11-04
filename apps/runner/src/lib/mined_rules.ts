@@ -4,12 +4,19 @@
 // The rule miner runs at end-of-run, analyzes the findings that
 // were addressed (accepted fixes), and proposes candidate rules.
 // Approved rules are injected as lenses in subsequent reviews.
+//
+// BOOP-484: a well-formed candidate used to leave for the receiver
+// unquestioned, so a weak mine's five fluent rules all became lenses.
+// What leaves the miner now runs through a `noul` gate that ships
+// dark — see `shouldPromoteMinedRules`. Only the promotion path is
+// gated; the miner itself is untouched.
 
 import { fetchRunJson, postRunJson } from "./dashboard.ts";
 import { jsonFenceBody } from "./json_shape.ts";
 import { callOpenRouter } from "./openrouter/sdk.ts";
 import type { Ctx, Deps, Finding } from "../types.ts";
 import { buildMinedRulesPrompt } from "./mined_rules_prompt.ts";
+import { shouldPromoteMinedRules } from "./decisions/new.ts";
 
 /**
  * MINED_RULES_MAX_LINES caps the rule body the miner emits.
@@ -36,6 +43,14 @@ export const MINED_RULES_MAX_STEPS = 1;
  * finite: a hung call must not hold the Job open.
  */
 export const MINED_RULES_TIMEOUT_MS = 120_000;
+
+/**
+ * HELD_RULE_LOG_MAX_CHARS truncates each held rule body in the
+ * miner's hold log. The log carries the evidence a hold decision
+ * was made on, not the full text: the candidate cap bounds how
+ * many entries a hold can have, this bounds each one.
+ */
+const HELD_RULE_LOG_MAX_CHARS = 200;
 
 /**
  * MinedRuleCandidate is a rule proposed by the miner.
@@ -289,5 +304,21 @@ export async function runMinedRulesMiner(
 	deps.log?.("mined-rules", "the miner answered", {
 		candidates: candidates.length,
 	});
-	return candidates;
+	const gate = await shouldPromoteMinedRules(candidates, ctx, deps);
+	if (gate.held.length > 0) {
+		deps.log?.("mined-rules", "the promotion gate held candidates back", {
+			held: gate.held.length,
+			promoted: gate.promoted.length,
+			// The held rule text rides the run log so a hold is
+			// reviewable evidence rather than a count: the gate
+			// keeps a weak rule off the panel, and an operator who
+			// disagrees should be able to see what was held back
+			// without re-running the miner. Truncated per body —
+			// the log is not the store.
+			rule_bodies: gate.held.map((c) =>
+				c.rule_body.slice(0, HELD_RULE_LOG_MAX_CHARS),
+			),
+		});
+	}
+	return gate.promoted;
 }

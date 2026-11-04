@@ -25,7 +25,7 @@ import {
   buildNarratorFailureReview,
   placeholderNarrate,
 } from "./experts.ts";
-import { walkthroughCoverageGaps } from "./walkthrough.ts";
+import { startsWithPlaceholderSentinel, walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
   renderReadingCoverageNudge,
   unreadReviewedPaths,
@@ -219,9 +219,7 @@ async function prepareNarrateReview(
 ): Promise<NarrateReviewPlan> {
   const findings = narratorFindings(state);
   const walkthrough = state.walkthrough || "";
-  const walkthroughIsPlaceholder = walkthrough.startsWith(
-    "(walkthrough unavailable",
-  );
+  const walkthroughIsPlaceholder = startsWithPlaceholderSentinel(walkthrough);
   // Thread failed experts through deps so walkthroughCoverageGaps
   // can surface them in the narrator's TL;DR ("expert api-design
   // skipped: no lens file mapped"). The dispatch stage populates

@@ -382,5 +382,20 @@ export function walkthroughCoverageGaps(ctx: Ctx, deps: Deps): string[] {
   return gaps;
 }
 
+const PLACEHOLDER_PREFIX = "(walkthrough unavailable";
+
 const PLACEHOLDER_WALKTHROUGH =
-  "(walkthrough unavailable — experts are reading the diff directly)";
+  `${PLACEHOLDER_PREFIX} — experts are reading the diff directly)`;
+
+/**
+ * Does this text start with the walkthrough placeholder sentinel?
+ *
+ * Every stage that special-cases the placeholder reads the same
+ * prefix; this predicate is the one place the literal lives. Its
+ * match is a prefix match: the full placeholder and anything shaped
+ * like it are placeholders, and a real walkthrough that merely
+ * mentions the sentinel later in its text is not.
+ */
+export function startsWithPlaceholderSentinel(text: string | undefined): boolean {
+  return typeof text === "string" && text.startsWith(PLACEHOLDER_PREFIX);
+}

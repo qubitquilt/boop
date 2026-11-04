@@ -1091,7 +1091,7 @@ apps/runner/
 │       │   ├── client.ts           #   callDecisions: fetch + retry + circuit breaker + lens row
 │       │   ├── policy.ts           #   per-decision switches and thresholds (the tunable table)
 │       │   ├── backstops.ts        # BOOP-93 decisions behind prose stages
-│       │   └── new.ts              # BOOP-94 new decisions, all default-off
+│       │   └── new.ts              # New decisions, all default-off (BOOP-94; BOOP-484 adds entries 8 and 9)
 │       ├── experts.ts              # expert dispatch (sequential, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
 │       │   ├── registry.ts         # SKILLS catalog registry
@@ -1785,6 +1785,19 @@ walkthrough-only gate, a credential-redaction guardrail on finding
 bodies, STE meaning-drift detection, prior-findings credit for the
 `not-verifiable` bucket, and summary attribution. With a switch off,
 no request is issued and the stage behaves exactly as it did.
+
+**New decisions (BOOP-484).** Two more joined the list, same
+posture — each behind its own `BOOP_DECISION_<NAME>` switch,
+**default off**: `rule_escalate` chooses the severity a
+project-rule violation should carry (a `choice` over the canonical
+ladder, with the change and the finding's body as `state`), and
+`mined_rule_promote` gates promoting a mined rule behind a `noul`.
+Both sit alongside the behaviour they judge, never instead of it:
+the escalator's regex stays as the fallback for every finding the
+decision does not clearly answer. A held-back rule is not
+promoted and is not persisted: the gate logs each held rule's
+text, truncated, into the run log, which is the only record of
+it, so a hold is reviewable evidence and not just a count.
 
 **The stage verdict (BOOP-371).** A stage's completion is a verdict.
 The local gate answer is the default: the stage ran and its gate

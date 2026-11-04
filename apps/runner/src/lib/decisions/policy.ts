@@ -55,7 +55,11 @@ export type DecisionName =
   | "prior_findings_credit"
   | "summary_attribution"
   // BOOP-371 — the stage-completion verdict. Default-off.
-  | "stage_verdict";
+  | "stage_verdict"
+  // BOOP-484 — the project-rule escalation severity and the
+  // mined-rule promotion gate. Both default-off.
+  | "rule_escalate"
+  | "mined_rule_promote";
 
 export type DecisionPolicy = {
   /** Whether the decision issues a request when nothing overrides it. */
@@ -104,6 +108,13 @@ export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
   // off, no request is issued and every stage keeps the verdict its
   // gate gave it.
   stage_verdict: { enabled: false, minConfidence: 0.5 },
+
+  // BOOP-484: both gate something the pipeline did not ask before,
+  // so both ship dark, and both sit at a high bar. A wrong
+  // escalation posts a Blocking comment a human reads as a
+  // requirement; an unpromoted rule costs one lost suggestion.
+  rule_escalate: { enabled: false, minConfidence: 0.7 },
+  mined_rule_promote: { enabled: false, minConfidence: 0.7 },
 };
 
 /** `pr_type` → `BOOP_DECISION_PR_TYPE`. */

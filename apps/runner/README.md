@@ -124,6 +124,8 @@ per-arch rtk tarball is selected from the GitHub release via
 | `BOOP_DECISION_MODEL` | optional; model id for the Decisions API (default `typesafe/jev-1.13`) |
 | `BOOP_DECISION_MIN_CONFIDENCE` | optional; global 0-1 threshold override for every decision |
 | `BOOP_DECISION_<NAME>` | optional; per-decision switch, e.g. `BOOP_DECISION_BOT_BUMP=1`. The BOOP-94 decisions all default off |
+| `BOOP_DECISION_RULE_ESCALATE` | optional; `1` (BOOP-484) asks Jev which severity a project-rule violation should carry, applying it only when the answer clears the threshold. Default `0`: the escalator's regex decides every finding, exactly as it did before |
+| `BOOP_DECISION_MINED_RULE_PROMOTE` | optional; `1` (BOOP-484) gates the rule miner's candidates behind a `noul`, promoting only the ones above threshold. Default `0`: every well-formed candidate is promoted, exactly as it was before |
 | `BOOP_STE_MAX_DRIFT` | optional; maximum drift count the polisher accepts (default `0`, strict) |
 | `BOOP_STE_MAX_ITERATIONS` | optional; hard cap on the polisher's adaptive loop (default `5`; the loop also stops early on no-improvement plateau) |
 | `BOOP_LEARNINGS_FILE` | optional; where the repo-learnings document is seeded (default `/work/.boop/learnings.md`). Deliberately outside `/work/repo` — it is a BoopPr artifact, not part of the PR. |

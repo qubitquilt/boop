@@ -38,6 +38,7 @@ import {
 import { fetchPriorSummary } from "./dashboard.ts";
 import {
   generateWalkthrough as defaultGenerateWalkthrough,
+  startsWithPlaceholderSentinel,
 } from "./walkthrough.ts";
 import {
   buildCodeGraphBriefing,
@@ -699,7 +700,7 @@ export async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overr
   state.walkthroughTelemetry = telemetry;
   deps.log("walkthrough", "walkthrough generated", {
     chars: (walkthrough || "").length,
-    isPlaceholder: walkthrough.startsWith("(walkthrough unavailable"),
+    isPlaceholder: startsWithPlaceholderSentinel(walkthrough),
     changedPaths: changedPaths.length,
   });
 }
