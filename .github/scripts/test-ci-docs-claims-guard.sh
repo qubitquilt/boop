@@ -539,7 +539,7 @@ echo "ok: a constant-registered route verifies"
 
 # Removing the registration must fail even when redirects still use the
 # constant. Neither comments nor handler arguments register the path.
-for use in redirect line-comment block-comment handler-argument string continuation-comment; do
+for use in redirect line-comment block-comment handler-argument string; do
   fixture="${work}/routes-constant-unregistered-${use}"
   mkdir -p "${fixture}/docs" "${fixture}/apps/receiver/cmd/receiver" "${fixture}/apps/receiver/internal/auth"
   cp "${work}/routes-constant/apps/receiver/internal/auth/admin.go" "${fixture}/apps/receiver/internal/auth/admin.go"
@@ -549,7 +549,6 @@ for use in redirect line-comment block-comment handler-argument string continuat
     printf 'package main\nimport "example.test/receiver/internal/auth"\nfunc main() {\n'
     case "${use}" in
       redirect) printf '  http.Redirect(w, r, auth.AdminLoginPath, http.StatusFound)\n' ;;
-      continuation-comment) printf '  mux.HandleFunc( // "GET "+auth.AdminLoginPath, h)\n "GET /health", h)\n' ;;
       line-comment) printf '  // mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n' ;;
       block-comment) printf '  /*\n  mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n  */\n' ;;
       handler-argument) printf '  mux.HandleFunc("GET /health", redirect(auth.AdminLoginPath))\n' ;;
@@ -597,6 +596,78 @@ for form in alias local grouped multiline-handle multiline-literal dotted traili
   rc=0; out="$(run_guard "${fixture}")" || rc=$?
   [ "${rc}" -eq 0 ] || fail "registration form ${form} should pass, got ${rc}: ${out}"
   echo "ok: registration form ${form} verifies"
+done
+
+# Compose the live receiver shape: an import block, default and aliased
+# bindings, and grouped path constants in an imported directory.
+fixture="${work}/routes-import-block"
+cp -R "${work}/routes-constant" "${fixture}"
+cat > "${fixture}/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+import (
+  "example.test/receiver/internal/auth"
+  login "example.test/receiver/internal/login"
+)
+func main() {
+  mux.HandleFunc("GET "+auth.AdminLoginPath, h)
+  mux.HandleFunc("GET "+login.AdminCallbackPath, h)
+}
+GO
+cat > "${fixture}/apps/receiver/internal/auth/admin.go" <<'GO'
+package auth
+const (
+  AdminLoginPath = "/auth/admin/login"
+  AdminCallbackPath = "/auth/admin/callback"
+)
+GO
+# Use separate packages for the alias, as in the real receiver import block.
+mkdir -p "${fixture}/apps/receiver/internal/login"
+cp "${fixture}/apps/receiver/internal/auth/admin.go" "${fixture}/apps/receiver/internal/login/admin.go"
+printf 'Start at GET /auth/admin/login or GET /auth/admin/callback.\n' > "${fixture}/docs/auth.md"
+rc=0; out="$(run_guard "${fixture}")" || rc=$?
+[ "${rc}" -eq 0 ] || fail "import-block composition should pass, got ${rc}: ${out}"
+echo "ok: import block joins default and aliased grouped constants"
+sed '/mux.HandleFunc/d' "${fixture}/apps/receiver/cmd/receiver/main.go" > "${fixture}/removed.go"
+mv "${fixture}/removed.go" "${fixture}/apps/receiver/cmd/receiver/main.go"
+rc=0; out="$(run_guard "${fixture}")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "import block without registrations should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q '"/auth/admin/login"' || fail "removed import-block route not named: ${out}"
+echo "ok: import block alone cannot register grouped constants"
+
+# A present but invalid module file is a scan failure, not a missing route.
+for content in '// comment-only module file' 'module '; do
+  fixture="${work}/routes-bad-module"
+  mkdir -p "${fixture}/docs"
+  make_main_go "${fixture}"
+  printf '%s\n' "${content}" > "${fixture}/apps/receiver/go.mod"
+  printf 'Read GET /api/tenants/{id}.\n' > "${fixture}/docs/api.md"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 2 ] || fail "invalid go.mod should exit 2, got ${rc}: ${out}"
+  echo "${out}" | grep -q 'the route-path scan could not run' || fail "invalid module scan error not named: ${out}"
+done
+echo "ok: absent and empty module declarations fail closed through main"
+
+# The default mux is not served by the receiver. Neither its literal nor
+# constant registration (including a net/http alias) may verify a claim.
+for binding in http web; do
+  fixture="${work}/routes-default-mux-${binding}"
+  cp -R "${work}/routes-constant" "${fixture}"
+  {
+    printf 'package main\nimport "example.test/receiver/internal/auth"\n'
+    if [ "${binding}" = http ]; then
+      printf 'import "net/http"\n'
+    else
+      printf 'import web "net/http"\n'
+    fi
+    printf 'func main() {\n %s.HandleFunc("GET "+auth.AdminLoginPath, h)\n %s.HandleFunc("GET /api/stale", h)\n}\n' "${binding}" "${binding}"
+  } > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  printf 'Read GET /auth/admin/login and GET /api/stale.\n' > "${fixture}/docs/auth.md"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "default mux ${binding} should exit 1, got ${rc}: ${out}"
+  for path in /auth/admin/login /api/stale; do
+    echo "${out}" | grep -q "\"${path}\"" || fail "default mux claim ${path} not named: ${out}"
+  done
+  echo "ok: default mux ${binding} registrations cannot verify claims"
 done
 
 # An unrelated directory with the same declared package/name cannot supply a

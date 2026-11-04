@@ -309,6 +309,15 @@ scan_routes() {
         constants[identity SUBSEP name] = path
       }
       if (code ~ /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*([[:space:]]*\.[[:space:]]*[A-Za-z_][A-Za-z0-9_]*)*[[:space:]]*\.[[:space:]]*Handle(Func)?[[:space:]]*\(/) {
+        # net/http package calls register on the unserved default mux.
+        receiver = code; sub(/\.[[:space:]]*Handle(Func)?[[:space:]]*\(.*/, "", receiver)
+        gsub(/[[:space:]]/, "", receiver)
+        httpkey = file SUBSEP "net/http"
+        if (httpkey in imports) {
+          httpalias = imports[httpkey]
+          if (httpalias == "") httpalias = "http"
+          if (receiver == httpalias) { open_call = 0; pending = ""; next }
+        }
         open_call = 1
         pending = code; sub(/^[^(]*\([[:space:]]*/, "", pending)
       } else if (open_call) { pending = pending " " code }
