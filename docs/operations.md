@@ -517,7 +517,13 @@ Update the existing bucket policy separately and verify it. Set
 not enforce the bootstrap Job's 1..3650 range. Before restarting it,
 validate both namespace values as integers within that range and confirm
 they match the verified bucket default. An operator must restart the
-receiver through the approved deployment process.
+receiver through the approved deployment process. Empty or unparseable
+receiver values use 90 days at startup (parse errors log a warning).
+Nonpositive configured values fall back to 90 when presigning; positive
+values have no upper bound. After restart, check the new receiver's
+`rustfs` startup log: its `retention_days` must be positive, within the
+approved range, and equal to the verified bucket policy. Do not resume
+on a fallback or mismatched value.
 Issue a controlled test presign and verify that its upload carries the
 intended retain-until date before resuming presigns and review admission.
 Before resuming, require evidence that callers supplying per-artifact
@@ -552,7 +558,24 @@ check and create are not atomic; do not run concurrent bucket creators.
 
 Run the offline contract tests with
 `python3 -m unittest discover -s apps/k8s/base/rustfs/tests -v`.
-The AWS CLI is required for the wire tests. When changing the pinned CLI
+The AWS CLI is required for the wire tests. The `script-check` workflow
+runs the suite on the existing remote BuildKit builder using
+`tests/Dockerfile` and the same pinned AWS CLI image as the Job. It uses
+`--no-cache-filter test` so every gate executes the tests, with no network
+access beyond loopback in the test step. Fork PRs do not access the
+remote builder; their wire coverage requires a maintainer-controlled
+trusted-branch run. Locally, with a Buildx builder available, run:
+
+```sh
+docker buildx build --platform linux/arm64 --progress plain \
+  --no-cache-filter test --target test --output type=cacheonly \
+  --file apps/k8s/base/rustfs/tests/Dockerfile apps/k8s/base/rustfs
+```
+
+This non-root build stage does not reproduce `docker run --read-only`.
+It proves CLI behavior against stubs, not production security parity.
+The production Job still uses `readOnlyRootFilesystem: true` and writable
+scratch space at `/tmp`. When changing the pinned CLI
 image, run those tests with the new image: the create test checks that
 its HeadBucket 404 wording reaches the creation branch.
 After an approved deployment, check the Job result and use

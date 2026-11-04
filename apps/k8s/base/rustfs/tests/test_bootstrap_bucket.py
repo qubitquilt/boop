@@ -82,6 +82,14 @@ class BootstrapBucketTest(unittest.TestCase):
             invocations = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
             return result, invocations
 
+    def test_ci_image_matches_job_pin(self):
+        job_image = next(line.strip().split("image: ", 1)[1]
+                         for line in JOB.read_text().splitlines() if line.strip().startswith("image: "))
+        dockerfile = Path(__file__).with_name("Dockerfile").read_text()
+        test_image = next(line.split()[1] for line in dockerfile.splitlines() if line.startswith("FROM "))
+        self.assertEqual(test_image, job_image)
+        self.assertIn("@sha256:", test_image)
+
     def test_unknown_override_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "LOCK_RESULTS"):
             self.run_job_env(LOCK_RESULTS="False")
