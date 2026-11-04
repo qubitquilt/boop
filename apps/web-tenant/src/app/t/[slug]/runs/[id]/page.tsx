@@ -24,6 +24,7 @@ import { StagesTab } from "./stages-tab";
 import { RunTabsNav } from "./_run-tabs-nav";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 import { runApiPath } from "./_run-api";
+import { PromptAgentDialog } from "@/app/_components/prompt-agent-dialog";
 
 // Static page title. The page renders as "Run detail" via the root
 // layout's "%s · <app>" template.
@@ -89,6 +90,7 @@ export default async function RunDetailPage(props: {
         actions={
           <>
             <RunStatusBadge status={run.status} />
+            <PromptAgentDialog slug={slug} source={{ kind: "run", runID }} />
             <Link
               href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}
               className="inline-flex min-h-8 items-center rounded-sm border border-input px-2.5 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground"

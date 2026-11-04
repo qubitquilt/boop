@@ -134,7 +134,9 @@ tabs (BOOP-38, BOOP-375).
 **Header bar:** repo#PR + title (link to the PR hub and GitHub),
 `<RunStatusBadge>`, model, cost in `code`, started→ended, and the
 commit / review number / trigger line. The PR link is the way back to
-the entity; the run is not a destination of its own.
+the entity; the run is not a destination of its own. `Prompt agent`
+sits with the header actions and opens the fix-prompt dialog described
+under the PR hub, scoped to this review.
 
 | Tab           | Content                                                                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,6 +197,16 @@ The review hub. One fetch (BOOP-122) answers the page.
   lifecycle badge, and the GitHub thread. A resolved row names the
   run that closed it. Capped at the 200 newest rows; the subtitle
   says so when truncated.
+- **Prompt agent:** BOOP-482, the header action beside the findings
+  ledger. It opens a dialog with the generated fix prompt (BOOP-481)
+  in a scrollable block, the coverage count ("N of M findings
+  shown"), a `Copy prompt` action, and the CLI equivalent
+  (`boop prs prompt <owner>/<repo>#N --state <state>`). The dialog
+  carries its own `Open` / `Resolved` / `All` filter; switching it
+  refetches, so the prompt text and the coverage count describe the
+  same filter. The run detail opens the same dialog scoped to one
+  review, with the receiver's default (`include=actionable`) and the
+  `boop runs prompt <run-id>` hint. Nothing is posted to GitHub.
 - **Reviews:** every review of the PR, newest first (started, review
   `#N`, status, trigger, cost, duration, commit); row click → run
   detail. This is the review timeline, below the findings it explains.
