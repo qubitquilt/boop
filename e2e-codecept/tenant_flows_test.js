@@ -30,7 +30,9 @@ async function waitFor(I, predicate, label, timeoutMs = 10000) {
  * Everything else is a regression the record has to see. A prefetch is
  * identified by the header Next sets or Chrome's purpose hint — never by
  * the bare ERR_ABORTED code, which also covers a genuinely aborted API
- * or asset request.
+ * or asset request. That last part is deliberate: the older filter
+ * dropped every ERR_ABORTED and could not tell a prefetch from a real
+ * abort, which is what the record exists to catch.
  */
 function isFailureNoise(request) {
   if (/favicon/i.test(request.url())) return true;
@@ -38,6 +40,20 @@ function isFailureNoise(request) {
   if (!text.includes("ERR_ABORTED")) return false;
   const headers = request.headers();
   return headers["next-router-prefetch"] === "1" || headers["purpose"] === "prefetch";
+}
+
+/**
+ * Attach the failed-request listener and fill `record` with the failures
+ * the filter kept, as `{ url, text }`. `seen`, when given, receives every
+ * failed URL before the filter, so a scenario can prove an exempted event
+ * actually happened instead of mistaking a miss for an exemption.
+ */
+function recordFailures(page, record, seen = null) {
+  page.on("requestfailed", (request) => {
+    seen?.push(request.url());
+    if (isFailureNoise(request)) return;
+    record.push({ url: request.url(), text: request.failure()?.errorText ?? "" });
+  });
 }
 
 Feature("Tenant audit detail");
@@ -541,16 +557,10 @@ Scenario("a network failure reports the connection copy and never a save", async
   });
 
   // The record's noise rules live in isFailureNoise, used here and
-  // exercised on both of its abort branches by the scenario below.
+  // exercised on every branch by the scenario below.
   const failedRequests = [];
   await I.usePlaywrightTo("watch for failed requests", async ({ page }) => {
-    page.on("requestfailed", (request) => {
-      if (isFailureNoise(request)) return;
-      failedRequests.push({
-        url: request.url(),
-        text: request.failure()?.errorText ?? "",
-      });
-    });
+    recordFailures(page, failedRequests);
   });
 
   const comment = "the branch must not name the implementation";
@@ -701,70 +711,105 @@ Scenario("a network failure reports the connection copy and never a save", async
 
 Feature("Tenant failed-request record");
 
-Scenario("a prefetch abort is exempt and any other abort is counted", async ({ I }) => {
+Scenario("the record exempts favicon and prefetch aborts and counts the rest", async ({ I }) => {
   await openTenant(I, { path: "/runs/run-99?tab=feedback" });
   I.waitForElement('[data-testid="feedback-form"]', 20);
 
-  // `seenFailures` proves both aborts reached the listener;
+  // `seenFailures` proves every abort reached the listener;
   // `recordedFailures` is what the shared filter kept. Without the first
   // list, a filter that dropped every abort would look the same as a
   // working exemption.
   const seenFailures = [];
   const recordedFailures = [];
   await I.usePlaywrightTo("record failures through the shared filter", async ({ page }) => {
-    page.on("requestfailed", (request) => {
-      seenFailures.push(request.url());
-      if (isFailureNoise(request)) return;
-      recordedFailures.push({
-        url: request.url(),
-        text: request.failure()?.errorText ?? "",
+    recordFailures(page, recordedFailures, seenFailures);
+  });
+
+  // Four aborted requests from the page, one per rule the filter has: the
+  // plain one must be counted; the favicon URL, the header Next sets, and
+  // Chrome's purpose hint must be exempt. Each abort waits until
+  // Playwright has seen the request dispatched — aborting in the same
+  // task as the fetch can reject it before a request exists, and then no
+  // requestfailed event ever arrives.
+  await I.usePlaywrightTo("abort one plain request and three exempt ones", async ({ page }) => {
+    const dispatched = (marker) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          page.off("request", onRequest);
+          reject(new Error(`${marker} was never dispatched`));
+        }, 5000);
+        const onRequest = (request) => {
+          if (!request.url().includes(marker)) return;
+          clearTimeout(timer);
+          page.off("request", onRequest);
+          resolve();
+        };
+        page.on("request", onRequest);
       });
+
+    const abortAfterDispatch = async (path, headers) => {
+      const seenRequest = dispatched(path);
+      await page.evaluate(
+        ({ path, headers }) => {
+          const controller = new AbortController();
+          window.__boopProbes = window.__boopProbes ?? {};
+          window.__boopProbes[path] = {
+            controller,
+            settled: fetch(path, {
+              signal: controller.signal,
+              headers,
+            }).catch(() => {}),
+          };
+        },
+        { path, headers },
+      );
+      await seenRequest;
+      await page.evaluate(async ({ path }) => {
+        const probe = window.__boopProbes[path];
+        probe.controller.abort();
+        await probe.settled;
+        delete window.__boopProbes[path];
+      }, { path });
+    };
+
+    await abortAfterDispatch("/api/tenants/acme/config?probe=plain", {});
+    await abortAfterDispatch("/api/tenants/acme/kpis?probe=router", {
+      "Next-Router-Prefetch": "1",
+    });
+    await abortAfterDispatch("/favicon.ico?probe=favicon", {});
+    await abortAfterDispatch("/api/tenants/acme/kpis?probe=purpose", {
+      Purpose: "prefetch",
     });
   });
 
-  // Two aborted fetches from the page, both failing with ERR_ABORTED: a
-  // plain request the record must count, and one carrying the header
-  // Next sets on a router prefetch, which it must exempt. The probe
-  // query strings keep the two apart whatever else the page requests.
-  await I.usePlaywrightTo("abort a plain request and a prefetch", async ({ page }) => {
-    await page.evaluate(async () => {
-      const abort = async (path, headers) => {
-        const controller = new AbortController();
-        const request = fetch(path, {
-          signal: controller.signal,
-          headers,
-        }).catch(() => {});
-        controller.abort();
-        await request;
-      };
-      await abort("/api/tenants/acme/config?probe=plain");
-      await abort("/api/tenants/acme/kpis?probe=prefetch", {
-        "Next-Router-Prefetch": "1",
-      });
-    });
-  });
-
-  await I.usePlaywrightTo("both aborts fired and only the plain one counts", async () => {
-    const sawBoth = () =>
-      seenFailures.some((url) => url.includes("probe=plain")) &&
-      seenFailures.some((url) => url.includes("probe=prefetch"));
+  const markers = ["probe=plain", "probe=router", "probe=favicon", "probe=purpose"];
+  await I.usePlaywrightTo("only the plain abort reached the record", async () => {
+    const sawEveryAbort = () =>
+      markers.every((marker) => seenFailures.some((url) => url.includes(marker)));
     const deadline = Date.now() + 5000;
-    while (!sawBoth() && Date.now() < deadline) {
+    while (!sawEveryAbort() && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    if (!sawBoth()) {
+    if (!sawEveryAbort()) {
       throw new Error(`the listener missed an abort: ${JSON.stringify(seenFailures)}`);
     }
-    if (recordedFailures.length !== 1) {
+
+    // Scoped to the probes: an unrelated failure elsewhere on the page
+    // has its own guard in the feedback scenario, and listing it here
+    // would point the message away from the filter.
+    const recorded = recordedFailures.filter((failure) =>
+      failure.url.includes("probe="),
+    );
+    if (recorded.length !== 1) {
       throw new Error(
-        `expected only the plain abort in the record, got ${JSON.stringify(recordedFailures)}`,
+        `expected only the plain abort in the record, got ${JSON.stringify(recorded)}`,
       );
     }
-    if (!recordedFailures[0].url.includes("probe=plain")) {
-      throw new Error(`the recorded abort was ${recordedFailures[0].url}`);
+    if (!recorded[0].url.includes("probe=plain")) {
+      throw new Error(`the recorded abort was ${recorded[0].url}`);
     }
-    if (!recordedFailures[0].text.includes("ERR_ABORTED")) {
-      throw new Error(`the recorded failure was ${recordedFailures[0].text}`);
+    if (!recorded[0].text.includes("ERR_ABORTED")) {
+      throw new Error(`the recorded failure was ${recorded[0].text}`);
     }
   });
 
