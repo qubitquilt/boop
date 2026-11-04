@@ -358,6 +358,8 @@ test("a good log is deduped and narrowed to the run", async () => {
         { path: "/api/tenants/acme/runs/run-99" },
         { path: "/api/tenants/acme/runs/run-99" },
         { path: "/api/tenants/acme/runs/run-99/findings" },
+        { path: "/api/tenants/acme/runs/run-990" },
+        { path: "/api/tenants/acme/runs/run-990/findings" },
         { path: "/api/tenants/acme/runs" },
         { path: "/api/tenants/acme" },
       ],

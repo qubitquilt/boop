@@ -37,10 +37,12 @@ export async function acmeRunSlicePaths(label = "request log") {
   if (!Array.isArray(requests)) {
     throw new Error(`${label}: the mock request log returned no requests array`);
   }
+  const run99 = "/api/tenants/acme/runs/run-99";
   return [...new Set(requests.map((r) => r.path))].filter(
     (path) =>
       path === "/api/tenants/acme/runs" ||
-      path.startsWith("/api/tenants/acme/runs/run-99"),
+      path === run99 ||
+      path.startsWith(`${run99}/`),
   );
 }
 
