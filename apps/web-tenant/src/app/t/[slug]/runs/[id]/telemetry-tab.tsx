@@ -1,5 +1,6 @@
 import type { TenantRunTelemetry } from "@boop/api-client/tenant";
 import { serverGet } from "@/lib/server-api";
+import { runSlicePath } from "./_run-api";
 import { TelemetryView } from "./_telemetry-view";
 
 /**
@@ -16,7 +17,7 @@ export async function TelemetryTab({
   runID: string;
 }) {
   const telemetry = await serverGet<TenantRunTelemetry>(
-    `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/telemetry`,
+    runSlicePath(slug, runID, "telemetry"),
   );
   return <TelemetryView telemetry={telemetry} />;
 }

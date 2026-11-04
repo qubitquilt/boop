@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -39,15 +39,11 @@ import {
 } from "@boop/ui";
 import type { RunStatus, TenantRunsResponse } from "@boop/api-client/tenant";
 import { rowActivationProps } from "@boop/ui/lib/row-activation";
-import {
-  fmtDateTime,
-  fmtDuration,
-  fmtUSD,
-  runDurationMs,
-  tenantApi,
-} from "@/lib/client-api";
+import { fmtDuration, fmtUSD, runDurationMs, tenantApi } from "@/lib/client-api";
+import { LocalTime } from "@/app/_components/local-time";
 import { tenantActionError } from "@/lib/action-error";
 import { prTitleMap } from "@/lib/pr-titles";
+import { usePagedList } from "@/lib/use-paged-list";
 
 /**
  * The runs feed's client view: the toolbar, the two responsive row
@@ -79,15 +75,10 @@ export function RunsView({
   const [mine, setMine] = useState(false);
   const [triggeredByMe, setTriggeredByMe] = useState(false);
 
-  const [runs, setRuns] = useState(initialRuns);
-  const [cursor, setCursor] = useState(initialCursor);
-  const [error, setError] = useState<string | null>(initialError);
-  const [loading, setLoading] = useState(false);
   // BOOP-130: PR titles joined from the PRs feed, keyed
   // owner/repo#N. Best-effort: a failed or paginated-away feed
   // leaves the map thin and the cell falls back to the bare key.
   const [prTitles, setPrTitles] = useState<Record<string, string>>({});
-  const mountedRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -106,45 +97,36 @@ export function RunsView({
 
   const hasFilters = Boolean(repo || status || mine || triggeredByMe);
 
-  const load = useCallback(
-    async (nextCursor: string | null, append: boolean) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const q = new URLSearchParams();
-        if (repo) q.set("repo", repo);
-        if (status) q.set("status", status);
-        if (mine) q.set("mine", "true");
-        if (triggeredByMe) q.set("triggered_by", "true");
-        q.set("limit", "25");
-        if (nextCursor) q.set("cursor", nextCursor);
-        const body = (await tenantApi().tenantRuns(
-          slug,
-          q.toString(),
-        )) as TenantRunsResponse;
-        setRuns((prev) => (append ? [...prev, ...body.runs] : body.runs));
-        setCursor(body.next_cursor ?? null);
-      } catch (err) {
-        setError(tenantActionError(err, "load runs"));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [slug, repo, status, mine, triggeredByMe],
-  );
+  const query = new URLSearchParams();
+  if (repo) query.set("repo", repo);
+  if (status) query.set("status", status);
+  if (mine) query.set("mine", "true");
+  if (triggeredByMe) query.set("triggered_by", "true");
 
-  useEffect(() => {
-    // The server page already rendered the default-filter first page,
-    // so the mount run is skipped; every later filter change still
-    // refetches through the same 150ms debounce the all-client page
-    // used, minus the redundant first fetch.
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return;
-    }
-    const t = setTimeout(() => void load(null, false), 150);
-    return () => clearTimeout(t);
-  }, [load]);
+  const {
+    items: runs,
+    cursor,
+    error,
+    loading,
+    reload,
+    loadMore,
+  } = usePagedList<TenantRunsResponse["runs"][number]>({
+    initialItems: initialRuns,
+    initialCursor,
+    initialError,
+    queryKey: query.toString(),
+    fetchPage: async (nextCursor) => {
+      const q = new URLSearchParams(query);
+      q.set("limit", "25");
+      if (nextCursor) q.set("cursor", nextCursor);
+      const body = (await tenantApi().tenantRuns(
+        slug,
+        q.toString(),
+      )) as TenantRunsResponse;
+      return { items: body.runs, nextCursor: body.next_cursor ?? null };
+    },
+    errorFor: (err) => tenantActionError(err, "load runs"),
+  });
 
   function clearFilters() {
     setRepo("");
@@ -168,7 +150,7 @@ export function RunsView({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => void load(null, false)}
+              onClick={reload}
             >
               Try again
             </Button>
@@ -307,7 +289,9 @@ export function RunsView({
                     <CardContent className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
                       <span>{fmtUSD(run.cost_usd)}</span>
                       <span>{ms != null ? fmtDuration(ms) : "-"}</span>
-                      <span>{fmtDateTime(run.started_at)}</span>
+                      <span>
+                        <LocalTime iso={run.started_at} />
+                      </span>
                     </CardContent>
                     <CardFooter>
                       <Badge variant="outline" className="font-mono">
@@ -369,7 +353,7 @@ export function RunsView({
                             {ms != null ? fmtDuration(ms) : "-"}
                           </TableCell>
                           <TableCell className="whitespace-nowrap">
-                            {fmtDateTime(run.started_at)}
+                            <LocalTime iso={run.started_at} />
                           </TableCell>
                         </TableRow>
                       );
@@ -384,7 +368,7 @@ export function RunsView({
 
       <div className="flex justify-end">
         {cursor ? (
-          <Button disabled={loading} onClick={() => void load(cursor, true)}>
+          <Button disabled={loading} onClick={loadMore}>
             {loading ? "Loading…" : "Load more"}
           </Button>
         ) : runs.length > 0 ? (

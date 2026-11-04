@@ -3,6 +3,7 @@ import { RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantRunsResponse, TenantRun } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 import { serverGet } from "@/lib/server-api";
+import { runHistoryPath } from "./_run-api";
 
 /**
  * BOOP-38 / D2: the history tab. No lineage endpoint:
@@ -12,7 +13,7 @@ import { serverGet } from "@/lib/server-api";
  */
 export async function HistoryTab({ slug, run }: { slug: string; run: TenantRun }) {
   const recentRuns = await serverGet<TenantRunsResponse>(
-    `/api/tenants/${encodeURIComponent(slug)}/runs?owner=${encodeURIComponent(run.owner)}&repo=${encodeURIComponent(run.repo)}&limit=200`,
+    runHistoryPath(slug, run),
   );
   const history = recentRuns.runs
     .filter((r) => r.pr_number === run.pr_number)

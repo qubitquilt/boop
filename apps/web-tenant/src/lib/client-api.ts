@@ -56,3 +56,20 @@ export function fmtDateTime(iso: string): string {
     minute: "2-digit",
   });
 }
+
+/**
+ * fmtDateTimeUTC is fmtDateTime's deterministic twin: a pinned locale
+ * and time zone, so server HTML and the hydration render agree on the
+ * text. LocalTime uses it for the pre-hydration snapshot; a client-only
+ * row never needs it (BOOP-479 review O2).
+ */
+export function fmtDateTimeUTC(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  });
+}

@@ -23,6 +23,7 @@ import { HistoryTab } from "./history-tab";
 import { StagesTab } from "./stages-tab";
 import { RunTabsNav } from "./_run-tabs-nav";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
+import { runApiPath } from "./_run-api";
 
 // Static page title. The page renders as "Run detail" via the root
 // layout's "%s · <app>" template.
@@ -65,9 +66,7 @@ export default async function RunDetailPage(props: {
 
   let run: TenantRun;
   try {
-    run = await serverGet<TenantRun>(
-      `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}`,
-    );
+    run = await serverGet<TenantRun>(runApiPath(slug, runID));
   } catch (err) {
     if (
       err instanceof ServerApiError &&

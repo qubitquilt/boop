@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   Alert,
   AlertDescription,
@@ -19,9 +19,21 @@ import {
   TimeRangePicker,
 } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
-import { downloadAuditCsv, type AuditEvent } from "@/lib/audit-csv";
-import { fmtDateTime, tenantApi } from "@/lib/client-api";
+import { auditToCsv, type AuditEvent } from "@/lib/audit-csv";
+import { tenantApi } from "@/lib/client-api";
+import { LocalTime } from "@/app/_components/local-time";
 import { tenantActionError } from "@/lib/action-error";
+import { usePagedList } from "@/lib/use-paged-list";
+
+/** downloadAuditCsv writes the filtered rows to a file in the browser. */
+function downloadAuditCsv(events: AuditEvent[], filename: string): void {
+  const blob = new Blob([auditToCsv(events)], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 
 /**
  * The audit log's client view: the filter toolbar, the event table,
@@ -50,55 +62,39 @@ export function AuditView({
     from: "",
     to: "",
   });
-  const [events, setEvents] = useState<AuditEvent[]>(initialEvents);
-  const [cursor, setCursor] = useState(initialCursor);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
-  const [error, setError] = useState<string | null>(initialError);
-  const [loading, setLoading] = useState(false);
-  const mountedRef = useRef(false);
 
-  const load = useCallback(
-    async (nextCursor: string | null, append: boolean) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const q = new URLSearchParams();
-        if (actor) q.set("actor", actor);
-        if (action) q.set("action", action);
-        if (targetID) q.set("target_id", targetID);
-        if (range.from) q.set("from", new Date(range.from).toISOString());
-        if (range.to) q.set("to", new Date(range.to).toISOString());
-        q.set("limit", "50");
-        if (nextCursor) q.set("cursor", nextCursor);
-        const body = (await tenantApi().tenantAudit(
-          slug,
-          q.toString(),
-        )) as TenantAuditResponse;
-        setEvents((prev) =>
-          append ? [...prev, ...(body.events ?? [])] : (body.events ?? []),
-        );
-        setCursor(body.next_cursor ?? null);
-      } catch (e) {
-        setError(tenantActionError(e, "load audit events"));
-      } finally {
-        setLoading(false);
-      }
+  const query = new URLSearchParams();
+  if (actor) query.set("actor", actor);
+  if (action) query.set("action", action);
+  if (targetID) query.set("target_id", targetID);
+  if (range.from) query.set("from", new Date(range.from).toISOString());
+  if (range.to) query.set("to", new Date(range.to).toISOString());
+
+  const {
+    items: events,
+    cursor,
+    error,
+    loading,
+    reload,
+    loadMore,
+  } = usePagedList<AuditEvent>({
+    initialItems: initialEvents,
+    initialCursor,
+    initialError,
+    queryKey: query.toString(),
+    fetchPage: async (nextCursor) => {
+      const q = new URLSearchParams(query);
+      q.set("limit", "50");
+      if (nextCursor) q.set("cursor", nextCursor);
+      const body = (await tenantApi().tenantAudit(
+        slug,
+        q.toString(),
+      )) as TenantAuditResponse;
+      return { items: body.events ?? [], nextCursor: body.next_cursor ?? null };
     },
-    [slug, actor, action, targetID, range],
-  );
-
-  useEffect(() => {
-    // The server page already rendered the default-filter first page,
-    // so the mount run is skipped; every later filter change still
-    // refetches through the same 150ms debounce the all-client page
-    // used, minus the redundant first fetch.
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return;
-    }
-    const t = setTimeout(() => void load(null, false), 150);
-    return () => clearTimeout(t);
-  }, [load]);
+    errorFor: (e) => tenantActionError(e, "load audit events"),
+  });
 
   const hasFilters = Boolean(
     actor || action || targetID || range.from || range.to,
@@ -164,7 +160,7 @@ export function AuditView({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => void load(null, false)}
+              onClick={reload}
             >
               Try again
             </Button>
@@ -199,7 +195,7 @@ export function AuditView({
                 value: (ev) => ev.OccurredAt,
                 render: (ev) => (
                   <span className="whitespace-nowrap">
-                    {fmtDateTime(ev.OccurredAt)}
+                    <LocalTime iso={ev.OccurredAt} />
                   </span>
                 ),
               },
@@ -235,7 +231,7 @@ export function AuditView({
 
       <div className="flex justify-end">
         {cursor ? (
-          <Button disabled={loading} onClick={() => void load(cursor, true)}>
+          <Button disabled={loading} onClick={loadMore}>
             {loading ? "Loading…" : "Load more"}
           </Button>
         ) : events.length > 0 ? (

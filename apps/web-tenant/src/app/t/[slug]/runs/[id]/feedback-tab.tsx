@@ -3,6 +3,7 @@ import type {
   TenantFindingsResponse,
 } from "@boop/api-client/tenant";
 import { serverGet } from "@/lib/server-api";
+import { runSlicePath } from "./_run-api";
 import { FeedbackView } from "./_feedback-view";
 
 /**
@@ -18,10 +19,9 @@ export async function FeedbackTab({
   slug: string;
   runID: string;
 }) {
-  const runBase = `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}`;
   const [feedback, findings] = await Promise.all([
-    serverGet<FeedbackListResponse>(`${runBase}/feedback`),
-    serverGet<TenantFindingsResponse>(`${runBase}/findings`),
+    serverGet<FeedbackListResponse>(runSlicePath(slug, runID, "feedback")),
+    serverGet<TenantFindingsResponse>(runSlicePath(slug, runID, "findings")),
   ]);
   return (
     <FeedbackView

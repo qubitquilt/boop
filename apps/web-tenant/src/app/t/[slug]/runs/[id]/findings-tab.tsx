@@ -1,5 +1,6 @@
 import type { TenantFindingsResponse, TenantRun } from "@boop/api-client/tenant";
 import { serverGet } from "@/lib/server-api";
+import { runSlicePath } from "./_run-api";
 import { FindingsTable } from "./_findings-table";
 
 /**
@@ -18,7 +19,7 @@ export async function FindingsTab({
   run: TenantRun;
 }) {
   const findings = await serverGet<TenantFindingsResponse>(
-    `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/findings`,
+    runSlicePath(slug, runID, "findings"),
   );
   return <FindingsTable run={run} findings={findings.findings} />;
 }

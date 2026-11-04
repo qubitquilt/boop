@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   Alert,
@@ -44,9 +44,11 @@ import {
   ReviewTriggerNotice,
   useReviewTrigger,
 } from "@/app/_components/review-trigger";
-import { fmtDateTime, tenantApi } from "@/lib/client-api";
+import { tenantApi } from "@/lib/client-api";
+import { LocalTime } from "@/app/_components/local-time";
 import { tenantActionError } from "@/lib/action-error";
 import { PR_STATE_LABELS } from "@/lib/pr-state";
+import { usePagedList } from "@/lib/use-paged-list";
 
 /**
  * The PR feed's client view: the toolbar, the two responsive row
@@ -78,51 +80,37 @@ export function PrsView({
   const [mine, setMine] = useState(false);
   const [triggeredByMe, setTriggeredByMe] = useState(false);
 
-  const [prs, setPrs] = useState(initialPrs);
-  const [cursor, setCursor] = useState(initialCursor);
-  const [error, setError] = useState<string | null>(initialError);
-  const [loading, setLoading] = useState(false);
-  const mountedRef = useRef(false);
   const { pendingKey, notice, trigger } = useReviewTrigger(slug);
 
   const hasFilters = Boolean(repo || status || mine || triggeredByMe);
 
-  const load = useCallback(
-    async (nextCursor: string | null, append: boolean) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const q = new URLSearchParams();
-        if (repo) q.set("repo", repo);
-        if (status) q.set("status", status);
-        if (mine) q.set("mine", "true");
-        if (triggeredByMe) q.set("triggered_by", "true");
-        q.set("limit", "25");
-        if (nextCursor) q.set("cursor", nextCursor);
-        const body = await tenantApi().tenantPRs(slug, q.toString());
-        setPrs((prev) => (append ? [...prev, ...body.prs] : body.prs));
-        setCursor(body.next_cursor ?? null);
-      } catch (e) {
-        setError(tenantActionError(e, "load pull requests"));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [slug, repo, status, mine, triggeredByMe],
-  );
+  const query = new URLSearchParams();
+  if (repo) query.set("repo", repo);
+  if (status) query.set("status", status);
+  if (mine) query.set("mine", "true");
+  if (triggeredByMe) query.set("triggered_by", "true");
 
-  useEffect(() => {
-    // The server page already rendered the default-filter first page,
-    // so the mount run is skipped; every later filter change still
-    // refetches through the same 150ms debounce the all-client page
-    // used, minus the redundant first fetch.
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return;
-    }
-    const t = setTimeout(() => void load(null, false), 150);
-    return () => clearTimeout(t);
-  }, [load]);
+  const {
+    items: prs,
+    cursor,
+    error,
+    loading,
+    reload,
+    loadMore,
+  } = usePagedList<PRsResponse["prs"][number]>({
+    initialItems: initialPrs,
+    initialCursor,
+    initialError,
+    queryKey: query.toString(),
+    fetchPage: async (nextCursor) => {
+      const q = new URLSearchParams(query);
+      q.set("limit", "25");
+      if (nextCursor) q.set("cursor", nextCursor);
+      const body = await tenantApi().tenantPRs(slug, q.toString());
+      return { items: body.prs, nextCursor: body.next_cursor ?? null };
+    },
+    errorFor: (e) => tenantActionError(e, "load pull requests"),
+  });
 
   function clearFilters() {
     setRepo("");
@@ -133,7 +121,7 @@ export function PrsView({
 
   async function reviewNow(pr: PRsResponse["prs"][number]) {
     const ok = await trigger(pr.owner, pr.repo, pr.pr_number);
-    if (ok) void load(null, false);
+    if (ok) reload();
   }
 
   return (
@@ -146,7 +134,7 @@ export function PrsView({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => void load(null, false)}
+              onClick={reload}
             >
               Try again
             </Button>
@@ -288,7 +276,7 @@ export function PrsView({
                           ? `@${pr.author_login}`
                           : "Unknown author"}
                         {" · "}
-                        Last seen {fmtDateTime(pr.last_seen_at)}
+                        Last seen <LocalTime iso={pr.last_seen_at} />
                       </span>
                       {pr.triggered_by_login ? (
                         <span className="text-muted-foreground">
@@ -354,7 +342,7 @@ export function PrsView({
                             <PrStatusBadge status={pr.review_status} />
                           </TableCell>
                           <TableCell className="text-[length:var(--boop-font-size-xs)] text-muted-foreground">
-                            {fmtDateTime(pr.last_seen_at)}
+                            <LocalTime iso={pr.last_seen_at} />
                           </TableCell>
                           <TableCell>
                             {pr.triggered_by_login
@@ -390,7 +378,7 @@ export function PrsView({
 
       <div className="flex justify-end">
         {cursor ? (
-          <Button disabled={loading} onClick={() => void load(cursor, true)}>
+          <Button disabled={loading} onClick={loadMore}>
             {loading ? "Loading…" : "Load more"}
           </Button>
         ) : prs.length > 0 ? (

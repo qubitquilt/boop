@@ -1,6 +1,7 @@
 import { StageTimeline, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantArtifactsResponse, TenantRun } from "@boop/api-client/tenant";
 import { serverGet } from "@/lib/server-api";
+import { runSlicePath } from "./_run-api";
 
 /**
  * BOOP-375: the stages tab.
@@ -27,7 +28,7 @@ export async function StagesTab({
   run: TenantRun;
 }) {
   const artifacts = await serverGet<TenantArtifactsResponse>(
-    `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts`,
+    runSlicePath(slug, runID, "artifacts"),
   );
   return (
     <Surface

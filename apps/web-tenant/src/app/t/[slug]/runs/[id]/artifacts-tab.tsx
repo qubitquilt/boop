@@ -1,5 +1,6 @@
 import type { TenantArtifactsResponse } from "@boop/api-client/tenant";
 import { serverGet } from "@/lib/server-api";
+import { runSlicePath } from "./_run-api";
 import { ArtifactsView } from "./_artifacts-view";
 
 /**
@@ -16,7 +17,7 @@ export async function ArtifactsTab({
   runID: string;
 }) {
   const artifacts = await serverGet<TenantArtifactsResponse>(
-    `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts`,
+    runSlicePath(slug, runID, "artifacts"),
   );
   return <ArtifactsView slug={slug} runID={runID} artifacts={artifacts} />;
 }

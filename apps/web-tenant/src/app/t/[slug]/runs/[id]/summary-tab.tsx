@@ -9,6 +9,7 @@ import { fmtUSD } from "@/lib/client-api";
 import { githubPullURL } from "@/lib/github";
 import { filesTouchedLine } from "@/lib/summary-files";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { runArtifactDownloadPath, runSlicePath } from "./_run-api";
 
 /**
  * BOOP-38 D3, reshaped by BOOP-131: the summary tab renders the
@@ -51,11 +52,10 @@ export async function SummaryTab({
   runID: string;
   run: TenantRun;
 }) {
-  const runBase = `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}`;
   const [artifacts, findingsRes, telemetry] = await Promise.all([
-    serverGet<TenantArtifactsResponse>(`${runBase}/artifacts`),
-    serverGet<TenantFindingsResponse>(`${runBase}/findings`),
-    serverGet<TenantRunTelemetry>(`${runBase}/telemetry`),
+    serverGet<TenantArtifactsResponse>(runSlicePath(slug, runID, "artifacts")),
+    serverGet<TenantFindingsResponse>(runSlicePath(slug, runID, "findings")),
+    serverGet<TenantRunTelemetry>(runSlicePath(slug, runID, "telemetry")),
   ]);
   const findings = findingsRes.findings;
 
@@ -67,7 +67,7 @@ export async function SummaryTab({
   if (summaryArtifact) {
     try {
       const presigned = await serverGet<{ url: string }>(
-        `${runBase}/artifacts/${summaryArtifact.id}/download`,
+        runArtifactDownloadPath(slug, runID, summaryArtifact.id),
       );
       const res = await fetch(presigned.url, { cache: "no-store" });
       if (res.ok) {
