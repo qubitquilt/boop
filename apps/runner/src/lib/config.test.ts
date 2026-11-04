@@ -105,8 +105,6 @@ test("loadConfig reads shared OpenRouter paths with review and retro inputs", ()
   const { envName, platformPath, tenantPath } = openrouterContract;
   assert.ok(envName && platformPath && tenantPath);
   assert.notEqual(platformPath, tenantPath);
-  // Retro inputs have no PR coordinates; without retro mode they are invalid.
-  assert.throws(() => loadConfig({ [envName]: tenantPath }), /PR_OWNER/);
   for (const env of [validEnv, { BOOP_RETRO_MODE: "1" }]) {
     for (const path of [platformPath, tenantPath, "/custom/contract-check"]) {
       assert.equal(loadConfig({ ...env, [envName]: path }).openrouterKeyPath, path);
@@ -167,12 +165,13 @@ test("loadConfig init mode still requires PR_OWNER, PR_REPO, and PR_BASE_REF", (
   }
 });
 
-test("loadConfig retro mode requires no PR coordinates", () => {
-  const ctx = loadConfig({
+test("loadConfig allows missing PR coordinates only with retro mode", () => {
+  const env = {
     BOOP_RETRO_MODE: "1",
-    BOOP_OPENROUTER_API_KEY_PATH: "/secrets/tenant-openrouter-api-key",
-  });
-  assert.equal(ctx.openrouterKeyPath, "/secrets/tenant-openrouter-api-key");
+    [openrouterContract.envName]: openrouterContract.tenantPath,
+  };
+  assert.throws(() => loadConfig({ ...env, BOOP_RETRO_MODE: "0" }), /PR_OWNER/);
+  assert.doesNotThrow(() => loadConfig(env));
 });
 
 test("loadConfig retro mode does not weaken init mode's PR requirements", () => {
