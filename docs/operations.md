@@ -473,6 +473,34 @@ main.go:323-331) shows the state without firing a webhook.
 Populate the Secret and restart; the endpoints recover
 without any other action.
 
+### RustFS bucket bootstrap (BOOP-399)
+
+The `bootstrap-bucket` Job uses the AWS CLI with the `rustfs-admin`
+credentials. It creates the configured bucket with Object Lock only
+when `HeadBucket` returns 404 and the admin's bucket list omits it.
+Other lookup failures stop the Job.
+It sets Compliance retention for a new bucket, then reads the policy
+back. An existing bucket is read-only: the Job fails if Object Lock,
+Compliance mode, or the configured number of days does not match.
+The configured default is 90 days.
+
+A failed policy write after bucket creation leaves a bucket without
+verified default retention. A retry will not change that bucket. Check
+Job logs and the existing lock configuration, then have an operator
+resolve the policy before retrying. Do not delete or recreate the bucket
+to clear the error. A longer existing retention also fails verification;
+the Job never shortens it automatically. `HeadBucket` can return 404
+when a caller lacks access. If the bucket list contains the name or a
+create fails, inspect permissions and bucket ownership. The absence
+check and create are not atomic; do not run concurrent bucket creators.
+
+Run the offline contract tests with
+`python3 -m unittest discover -s apps/k8s/base/rustfs/tests -v`.
+The AWS CLI wire tests skip if the CLI is not installed.
+After an approved deployment, check the Job result and use
+`aws s3api get-object-lock-configuration` against RustFS to verify the
+live policy. These local tests do not prove live storage health.
+
 ### Per-Job token rotation
 
 Runner POSTs authenticate with a per-Job HMAC token minted
