@@ -1816,10 +1816,34 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
 - **No new secret, no manifest change.** Same account and key as the
   chat path; `openrouter.ai` is already in the runner's egress
   allowlist (`apps/k8s/base/network-policy.yaml`).
-- **Retry** on `402`, `429`, `5xx`, `524`, `529` — the same code list
-  as the chat path — bounded by one wall-clock budget. A malformed
-  body is never retried: the provider answered, so a second identical
-  call would answer identically.
+- **Retry (BOOP-485).** Retry `429` and `5xx` (including `524` and
+  `529`) within one 20s wall-clock budget. Retry a `402` only when
+  `error.metadata.limit_source` is `openrouter_in_flight_budget` and
+  `Retry-After` supplies a finite, positive number of seconds. Wait
+  at least that long; if the delay cannot fit the remaining budget,
+  fail immediately without another attempt. Permanent credit or key
+  exhaustion (`openrouter_credits`, `openrouter_key_limit`), unknown
+  classifications, unreadable bodies, and missing or invalid retry
+  hints never make a `402` retryable. Classification follows the
+  [OpenRouter limits documentation](https://openrouter.ai/docs/api/reference/limits#in-flight-spending-budget),
+  whose JSON example was verified on 2026-11-04: `metadata.reason` is
+  `in_flight_budget_exhausted`, while `metadata.limit_source` is
+  `openrouter_in_flight_budget`. These are different fields, not
+  competing source values. No live 402 was induced. The client does
+  not classify by message text or the chat wrapper's broader legacy predicate.
+  Every retry, including the first, uses exponential backoff: a
+  500ms base doubles to a 4s cap, with +/-1s jitter clamped at zero.
+  The first retry's delay is therefore at least zero and below 1500ms,
+  not a guaranteed 500ms minimum. This preserves the existing jitter
+  range while removing the unconditional immediate first retry.
+  Transport failures retry within the same budget, including a body
+  read interrupted after `200` headers arrive. The provider may have
+  already billed that attempt; retrying can incur another charge.
+  This is not an exactly-once billing guarantee: the existing bounded
+  transport retry policy favors recovering an unreadable answer.
+  A malformed `200` body, whether invalid JSON or invalid answers, never retries:
+  the provider answered, so a second identical call would answer
+  identically. A zero retry budget still permits one initial attempt.
 - **Breaker.** Per decision (BOOP-483): three failures on one
   decision open that decision's circuit, and every later call for
   that decision short-circuits without issuing a request — a flaky
@@ -1833,8 +1857,15 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
   breaker opened can succeed and clear it again. One call is one
   outcome: a call that retries twice before failing counts one
   failure, not one per attempt, and the run-wide counter reads the
-  terminal attempt's status only — a 402 burst that ends in a 5xx
-  feeds that decision's own breaker, not the run-wide one. The
+  terminal attempt's status only. This is the final policy (BOOP-485),
+  not a deferred cross-attempt option: a transient `402` followed by
+  a `5xx` feeds only that decision's breaker. Intermediate auth
+  statuses do not disable healthy decisions when the final failure
+  is non-auth. A terminal `402` still feeds both breakers once,
+  including a classified in-flight hold whose retry budget runs out.
+  The run-wide breaker bounds repeated unresolved account-level
+  failures, including persistent budget contention; it does not prove
+  the account is permanently dead. This trade-off is intentional. The
   isolation has a price: a 5xx
   outage spends each enabled decision's own three failed calls
   (each within its retry budget) before that decision's breaker
