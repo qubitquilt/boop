@@ -112,6 +112,8 @@ serialization as an optional final-suite reminder:
 RECEIVER DATABASE TEST SCHEDULING:
 All sessions sharing this Postgres instance use one queue and lock.
 Shared wrapper: <absolute path to the orchestrator's lock wrapper>
+Use this exact wrapper, never a worktree copy or replacement. It pins
+one absolute lock-file path internally, independent of working directory.
 Working directories: <repo root for make; apps/receiver for go test>
 Wrap EVERY database-backed receiver test command, including focused
 `go test -run`, package tests, and full `make -C apps/receiver test`:
@@ -119,8 +121,10 @@ python3 <shared wrapper> <command> <args...>
 Do not run an unlocked retry or start another Postgres instance.
 While queued, continue edits, review, or non-database checks such as
 Go vet. Waiting for the lock is not a stall. Report queue wait and
-execution time separately, plus exact commands and results. A queued,
-cancelled, skipped, or missing-database test is not a pass.
+execution time from RECEIVER_TEST_RESULT, plus exact commands and
+results. Missing output means incomplete validation, not an inferred
+pass. A queued, cancelled, skipped, or missing-database test is not a
+pass, even when the child exits zero.
 If interrupted, report any surviving test processes to the
 orchestrator before another command receives the database slot.
 ```
@@ -130,10 +134,25 @@ orchestrator before another command receives the database slot.
 Before dispatching receiver work, identify the shared Postgres
 instance without printing private DSNs. Assign one queue and one
 absolute lock-wrapper path to it across all sessions and worktrees,
-including overlapping waves. Different schemas or database names on
-the same instance still share capacity. Record the queue, holder,
-command, and waiting sessions in persistent wave state outside the
-repository. Do not commit the wrapper or lock.
+including overlapping waves. The wrapper must pin one absolute
+lock-file path internally, independent of the caller's working
+directory. Do not copy the wrapper or derive a lock from a worktree.
+Different schemas or database names on the same instance still share
+capacity. Verify the wrapper meets the output contract below before
+dispatch; an older wave wrapper may need its owner to update it.
+Do not commit the wrapper or lock.
+
+Persist `receiver_test_queues` outside the repository, keyed by the
+exact absolute wrapper path used in briefs. Each entry has `holder`
+(null when idle) and `waiting` (an array). Each holder or waiter records
+`session_id`, `wrapper_pid`, `command` (argument array), and `cwd`
+(absolute path). Register a request before launching it, with
+`wrapper_pid: null` until known. Move it from `waiting` to `holder`
+when the lock is acquired; remove it only after its processes exit.
+Keep command arguments free of secrets. Across waves, share this
+queue state rather than starting another registry for the instance.
+Reconcile these records with live processes after a restart; stale or
+missing state does not prove that Postgres is idle.
 
 The wrapper must hold a process-held OS lock for the entire command
 and its child test processes, then release it on completion or
@@ -151,6 +170,31 @@ Do not recover a session merely because it is waiting for its turn.
 The validation report must distinguish queue time from execution,
 name incomplete checks, and never count skipped database tests as
 passing. See [receiver test scheduling](../../../apps/receiver/README.md#shared-database-test-scheduling-boop-487).
+
+### Receiver lock wrapper output
+
+This is a requirement for the external orchestration wrapper, not an
+implementation supplied by this repository. Preserve child output.
+Emit exactly one additional stdout line on normal completion or a
+handled wrapper error, prefixed `RECEIVER_TEST_RESULT ` followed by
+one JSON object. Its fields are:
+
+- `queue_wait_seconds`: monotonic elapsed time from lock request to
+  acquisition (or failure while waiting), or null if no request began.
+- `execution_seconds`: monotonic elapsed time from child start to
+  exit, or null if no child started.
+- `child_exit_code`: child status, or null if no child completed.
+  Map a child signal to `128 + signal_number`.
+- `wrapper_error`: null for a completed child, otherwise a sanitized
+  wrapper error string. Do not include a DSN or secret.
+
+For a completed child, exit with `child_exit_code`, including nonzero
+statuses. For a wrapper failure, exit nonzero and set `wrapper_error`;
+this field distinguishes wrapper errors even if exit codes overlap.
+Do not manufacture child success on lock acquisition. An interrupted
+wrapper may leave no result line: reconcile its processes and report
+validation incomplete. A zero child status alone does not prove that
+database tests ran; inspect test output for skips and setup failures.
 
 ## The loop
 
@@ -200,12 +244,22 @@ not patience.
   ```
 
   A newest assistant message with `finish: "tool-calls"` and no
-  successor means the stream died mid-run. Idle + a final text report
-  means done. History beyond the newest 50 pages back via the
-  response's cursor.
+  successor can also be a live wrapper waiting or executing. Check
+  the receiver queue before declaring the stream dead. Idle + a final
+  text report means done. History beyond the newest 50 pages back via
+  the response's cursor.
 
-- **Stalled or restart-cut sessions**: frozen timestamps plus
-  uncommitted work (or an open PR with no report) — resume the same
+- **Stalled or restart-cut sessions**: before any resume, look up the
+  session's `session_id` in every `receiver_test_queues` entry's
+  `holder` and `waiting` records. Check `wrapper_pid`, the recorded
+  `command` and `cwd`, and surviving child test processes. A live
+  waiter or holder is not a stalled session: do not re-prompt it or
+  launch a duplicate command. After a restart, reconcile the shared
+  registry with live processes even if its records are absent or
+  stale. An unknown process state blocks recovery, not the lock
+  holder. Remove dead records only after confirming the wrapper and
+  child tests have exited. Then, for frozen timestamps plus
+  uncommitted work (or an open PR with no report), resume the same
   session, never re-dispatch blind: "your run was cut off; your
   worktree has uncommitted changes in <files>; review, finish,
   validate, commit, push, report; do not expand scope." Recovery keeps

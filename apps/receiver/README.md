@@ -69,13 +69,18 @@ alongside it.
 Before dispatch, the orchestrator assigns one shared queue and lock
 wrapper for that Postgres instance. Every session's brief must name
 the same absolute wrapper path and the correct working directory.
+The wrapper must pin one absolute lock-file path internally,
+independent of the caller's working directory. Invoke that exact
+wrapper; do not copy it into a worktree or create a replacement.
 Use the wrapper for each test invocation, not just the final suite:
 
 ```sh
-# From the repository root; replace the path with the brief's shared wrapper.
-python3 /absolute/path/to/receiver-test-lock.py make -C apps/receiver test
+# Set once to the exact absolute wrapper path supplied in the brief.
+RECEIVER_TEST_WRAPPER='<shared wrapper path from the brief>'
+# From the repository root:
+python3 "$RECEIVER_TEST_WRAPPER" make -C apps/receiver test
 # From apps/receiver, using that same wrapper:
-python3 /absolute/path/to/receiver-test-lock.py go test ./internal/store/ -run 'TestBOOP372' -count=1
+python3 "$RECEIVER_TEST_WRAPPER" go test ./internal/store/ -run 'TestBOOP372' -count=1
 ```
 
 The wrapper and lock are orchestration state outside the repository,
@@ -90,9 +95,15 @@ While queued, continue editing, reviewing, or running non-database
 checks. Do not start an unlocked retry or another Postgres instance.
 A queued command is waiting, not stalled. If its owner disappears,
 the orchestrator checks the holder and child processes before
-recovering the queue. Report queue wait separately from test runtime,
-with the exact command, result, and any remaining validation. Queued,
-cancelled, skipped, or missing-database tests are not passes.
+recovering the queue. Use the wrapper's `RECEIVER_TEST_RESULT` line
+for queue wait, execution time, child exit code, and wrapper errors,
+not the total duration of the Python process. The orchestrator must
+verify that the wrapper meets the
+[output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output)
+before dispatch. Report missing output as incomplete validation, not
+an inferred result. Include the exact command and remaining checks.
+Queued, cancelled, skipped, or missing-database tests are not passes,
+even if a test command exits zero.
 
 ## Container
 
