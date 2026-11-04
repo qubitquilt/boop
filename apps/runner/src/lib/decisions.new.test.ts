@@ -994,6 +994,57 @@ test("the escalation file list truncates at 40 and logs the cut", async () => {
   assert.deepEqual(truncated[2], { total: 45, sent: 40, cap: 40 });
 });
 
+test("the scope branch truncates and logs the cut", async () => {
+  // The scope is the primary production source; the cap and its log
+  // must run on that branch too, not only on the changedPaths
+  // fallback.
+  const logs: unknown[][] = [];
+  const deps = depsWith({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    log: (...args: unknown[]) => logs.push(args),
+    decide: async () => choiceAnswer("sev_0", "blocking"),
+  });
+  const many = Array.from({ length: 45 }, (_, i) => `src/f${i}.ts`);
+  await decideRuleEscalation(
+    [PAYLOAD_FINDING],
+    undefined,
+    {
+      ...ctx(),
+      scope: { changedFiles: many },
+      changedPaths: ["only-the-selection.ts"],
+    } as unknown as Ctx,
+    deps,
+  );
+  const truncated = logs.find((l) => String(l[1]).includes("truncated"));
+  assert.ok(truncated, "the cut is logged on the scope branch");
+  assert.deepEqual(truncated[2], { total: 45, sent: 40, cap: 40 });
+});
+
+test("an empty scope falls back to the recorded changed paths", async () => {
+  // An empty-but-present scope.changedFiles is resolved-but-empty,
+  // not an answer: the decision must fall back rather than send no
+  // files at all.
+  let files: string[] | undefined;
+  const deps = depsWith({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async (req: { state: { diff: { files: string[] } } }) => {
+      files = req.state.diff.files;
+      return choiceAnswer("sev_0", "blocking");
+    },
+  });
+  await decideRuleEscalation(
+    [PAYLOAD_FINDING],
+    undefined,
+    {
+      ...ctx(),
+      scope: { changedFiles: [] },
+      changedPaths: ["selection.ts"],
+    } as unknown as Ctx,
+    deps,
+  );
+  assert.deepEqual(files, ["selection.ts"]);
+});
+
 test("a candidate with no rule text is not gated and keeps its place", async () => {
   // The partition is what keeps a blank candidate from disappearing:
   // it never enters the request, and it comes back in `promoted`

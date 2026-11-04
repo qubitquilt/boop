@@ -581,6 +581,12 @@ const ESCALATE_MAX_BODY_CHARS = 800;
  * rises to Blocking) — and preventing that false Blocking is the
  * point of the decision.
  *
+ * `diff.files` is the scope's changed set when it resolved with
+ * files, otherwise the selection subset recorded on
+ * `ctx.changedPaths`; the request carries at most
+ * `ESCALATE_MAX_FILES` of them, and a cut is logged where the
+ * request is built.
+ *
  * Returns the findings the gate cleared, keyed by id. An absent id
  * carries no signal — the switch is off, the call failed, the answer
  * was below threshold, or it named a tier we did not ask for — and
@@ -614,18 +620,35 @@ export async function decideRuleEscalation(
     // transport failure, but this state build runs before it. A throw
     // here would escape into the kill-filter stage, which has no
     // catch, and an enhancement must never fail a review.
+    //
+    // The scope owns the PR's changed set; the selection can narrow
+    // to a reviewed subset, so the scope wins when it resolved with
+    // files. An empty scope is resolved-but-empty, not an answer, so
+    // it falls back to the recorded paths. The cut is logged here,
+    // where the request is built, rather than inside a helper that
+    // reads like a getter.
+    const scopeFiles = ctx.scope?.changedFiles;
+    const changed =
+      scopeFiles && scopeFiles.length > 0
+        ? scopeFiles
+        : (ctx.changedPaths ?? []);
+    const files = changed.slice(0, ESCALATE_MAX_FILES);
+    if (changed.length > files.length) {
+      deps.log?.("decisions", "escalation file list truncated", {
+        total: changed.length,
+        sent: files.length,
+        cap: ESCALATE_MAX_FILES,
+      });
+    }
     response = await ask(
       {
         state: {
-          // The diff as the pipeline carries it: the touched-file set
-          // plus the walkthrough. The full text is never inlined — it
-          // is a tool artifact, and a review-size diff would dwarf
-          // every question in the request.
+          // The diff as the pipeline carries it: the files above plus
+          // the walkthrough. The full text is never inlined — it is a
+          // tool artifact, and a review-size diff would dwarf every
+          // question in the request.
           diff: {
-            // The full changed set when the scope resolved it: the
-            // selection can review a narrower subset, and the model
-            // should judge the change, not the reviewed slice.
-            files: escalationFiles(ctx, deps),
+            files,
             summary: (summary ?? "").slice(0, ESCALATE_MAX_SUMMARY_CHARS),
           },
           findings: targets.map(escalationStateFor),
@@ -671,24 +694,6 @@ function escalationStateFor(f: Finding) {
     line: f.line ?? 0,
     body: (f.body || "").slice(0, ESCALATE_MAX_BODY_CHARS),
   };
-}
-
-// The file list the decision sees. The scope owns the PR's changed
-// set; the selection can narrow to a reviewed subset, so prefer the
-// scope and fall back to whatever the pipeline recorded. A cut is
-// logged: a silent truncation would leave the model judging a
-// partial list with no signal anywhere.
-function escalationFiles(ctx: Ctx, deps: Deps): readonly string[] {
-  const all = ctx.scope?.changedFiles ?? ctx.changedPaths ?? [];
-  const files = all.slice(0, ESCALATE_MAX_FILES);
-  if (all.length > files.length) {
-    deps.log?.("decisions", "escalation file list truncated", {
-      total: all.length,
-      sent: files.length,
-      cap: ESCALATE_MAX_FILES,
-    });
-  }
-  return files;
 }
 
 function isSeverity(value: string): value is Severity {

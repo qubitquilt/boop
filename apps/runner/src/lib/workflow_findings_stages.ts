@@ -26,6 +26,7 @@ import {
   reviewBorderlineDrops,
 } from "./decisions/backstops.ts";
 import { escalateFindingsWithDecision } from "./rule_escalate.ts";
+import { isPlaceholderWalkthrough } from "./walkthrough.ts";
 import {
   adversaryEnabled,
   adversaryThreshold,
@@ -99,8 +100,8 @@ export async function killFilterSubStage(
   // A placeholder walkthrough says nothing about the change, so it
   // must not reach the decision as if it did. The narrate stage sets
   // ctx.walkthroughIsPlaceholder, but that runs after this stage; the
-  // sentinel prefix is the signal available here.
-  const walkthroughSummary = state.walkthrough?.startsWith("(walkthrough unavailable")
+  // sentinel predicate is the signal available here.
+  const walkthroughSummary = isPlaceholderWalkthrough(state.walkthrough)
     ? undefined
     : state.walkthrough;
   const escalated = await escalateFindingsWithDecision(

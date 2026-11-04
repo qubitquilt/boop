@@ -382,5 +382,19 @@ export function walkthroughCoverageGaps(ctx: Ctx, deps: Deps): string[] {
   return gaps;
 }
 
+const PLACEHOLDER_PREFIX = "(walkthrough unavailable";
+
 const PLACEHOLDER_WALKTHROUGH =
-  "(walkthrough unavailable — experts are reading the diff directly)";
+  `${PLACEHOLDER_PREFIX} — experts are reading the diff directly)`;
+
+/**
+ * Is this the walkthrough placeholder (or text shaped like it)?
+ *
+ * Every stage that special-cases the placeholder reads the same
+ * prefix; this predicate is the one place the literal lives. A
+ * placeholder or a string starting with its sentinel says nothing
+ * about the change, so consumers must not present it as if it did.
+ */
+export function isPlaceholderWalkthrough(text: string | undefined): boolean {
+  return typeof text === "string" && text.startsWith(PLACEHOLDER_PREFIX);
+}
