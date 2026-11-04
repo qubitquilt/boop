@@ -386,8 +386,15 @@ test("three consecutive 500s open the breaker; the fourth call issues no request
   await assert.rejects(call(), DecisionCallError);
   assert.equal(calls.length, 3);
 
-  // Fourth call: the breaker is open, so nothing is sent.
-  await assert.rejects(call(), /breaker open/);
+  // Fourth call: the breaker is open, so nothing is sent. The error
+  // carries the fallback breaker in a field, not only the message.
+  await assert.rejects(
+    call(),
+    (err: unknown) =>
+      err instanceof DecisionCallError &&
+      err.breaker === "unnamed" &&
+      /breaker open \(unnamed\)/.test(err.message),
+  );
   assert.equal(calls.length, 3, "an open breaker must issue no request");
 });
 
@@ -447,7 +454,13 @@ test("three consecutive failures on one decision open only that decision's break
   assert.equal(calls.length, 3);
 
   // Fourth pr_type call: its breaker is open, so nothing is sent.
-  await assert.rejects(prType(), /breaker open \(pr_type\)/);
+  await assert.rejects(
+    prType(),
+    (err: unknown) =>
+      err instanceof DecisionCallError &&
+      err.breaker === "pr_type" &&
+      /breaker open \(pr_type\)/.test(err.message),
+  );
   assert.equal(calls.length, 3, "an open breaker must issue no request");
 
   // Another decision keeps issuing requests: the breaker is
@@ -545,8 +558,15 @@ test("401/402/403 failures on different decisions open the run-wide breaker", as
 
     // A decision that never failed short-circuits too: the account
     // is dead, not one question. The message names the run-wide
-    // breaker, not the calling decision.
-    await assert.rejects(call("evidence"), /breaker open \(run-wide\)/);
+    // breaker, not the calling decision, and the error carries that
+    // in a field.
+    await assert.rejects(
+      call("evidence"),
+      (err: unknown) =>
+        err instanceof DecisionCallError &&
+        err.breaker === "run-wide" &&
+        /breaker open \(run-wide\)/.test(err.message),
+    );
     assert.equal(calls.length, 3, "the run-wide breaker must issue no request");
   }
 });
@@ -687,6 +707,39 @@ test("a direct callDecisions caller gets the decision's policy model too", async
   } finally {
     delete policy.model;
   }
+});
+
+test("an empty call model falls through to the policy row", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const policy = DECISION_POLICY.pr_type;
+  policy.model = "cheap/decision-model";
+  try {
+    // "" is not a model id: the `||` chain must treat it as unset. A
+    // `??` here would send `model: ""` to the provider instead.
+    await callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(fetch, { decisionName: "pr_type", model: "" }),
+    );
+    assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "cheap/decision-model");
+  } finally {
+    delete policy.model;
+  }
+});
+
+test("an empty per-call model does not shadow the routed decisionModel pin", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, { model: "routed/model" }, fetch);
+  // Both layers normalize "" to unset, so the pin survives an empty
+  // per-call model instead of sinking to the policy row or default.
+  await call(
+    { state: "s", questions: CHOICE_Q },
+    { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type", model: "" },
+  );
+  assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "routed/model");
 });
 
 // --- telemetry -----------------------------------------------------------

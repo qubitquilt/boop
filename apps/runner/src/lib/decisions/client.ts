@@ -67,9 +67,11 @@ const DECISION_RETRY_INITIAL_MS = 500;
 const DECISION_RETRY_MAX_MS = 4_000;
 
 /**
- * Consecutive failures that open a breaker. Not overridable per
- * call: the breaker is per process, so a threshold that moved
- * mid-Job would be a different breaker.
+ * Failures that open a breaker. A per-decision counter clears on that
+ * decision's own success; the run-wide auth counter clears on any
+ * success, and a non-auth failure between two auth failures does not
+ * reset it. Not overridable per call: the breaker is per process, so
+ * a threshold that moved mid-Job would be a different breaker.
  */
 const DECISION_BREAKER_THRESHOLD = 3;
 
@@ -106,6 +108,14 @@ const decisionBreakers = new Map<string, BreakerState>();
 const UNSPECIFIED_DECISION_KEY = "unnamed";
 
 /**
+ * Which breaker a call hit: the account-or-endpoint breaker, the
+ * fallback shared by calls that name no decision, or a decision's own
+ * name. `DecisionCallError.breaker` carries it so a caller never has
+ * to parse the message to tell run-wide from per-decision.
+ */
+export type BreakerName = DecisionName | "run-wide" | "unnamed";
+
+/**
  * The account-or-endpoint breaker. Only 401/402/403 count toward
  * it; any success resets it, because a success is evidence the
  * account is alive.
@@ -119,7 +129,7 @@ export function resetDecisionBreaker(): void {
   runWideBreaker.open = false;
 }
 
-function breakerKey(decisionName?: DecisionName): string {
+function breakerKey(decisionName?: DecisionName): DecisionName | "unnamed" {
   return decisionName ?? UNSPECIFIED_DECISION_KEY;
 }
 
@@ -128,7 +138,7 @@ function breakerKey(decisionName?: DecisionName): string {
  * lands in the error the call site logs: "run-wide" is an account
  * or endpoint problem; a decision name is one flaky question.
  */
-function openBreaker(decisionName?: DecisionName): string | null {
+function openBreaker(decisionName?: DecisionName): BreakerName | null {
   if (runWideBreaker.open) return "run-wide";
   if (decisionBreakers.get(breakerKey(decisionName))?.open) {
     return breakerKey(decisionName);
@@ -183,11 +193,19 @@ function isRetryable(status: number): boolean {
 
 export class DecisionCallError extends Error {
   readonly status?: number;
+  /**
+   * Which breaker short-circuited the call, when this error is the
+   * breaker's: "run-wide" for the account breaker, "unnamed" for the
+   * fallback shared by calls that name no decision, otherwise the
+   * decision's own name. Read this instead of parsing `message`.
+   */
+  readonly breaker?: BreakerName;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, breaker?: BreakerName) {
     super(message);
     this.name = "DecisionCallError";
     this.status = status;
+    this.breaker = breaker;
   }
 }
 
@@ -382,6 +400,8 @@ export async function callDecisions(
   if (openBreakerName !== null) {
     throw new DecisionCallError(
       `callDecisions: breaker open (${openBreakerName}); skipping request`,
+      undefined,
+      openBreakerName,
     );
   }
   const fetchImpl = deps.fetch;
@@ -666,7 +686,11 @@ export async function resolveDecider(
       ...callDeps,
       fetch: callDeps.fetch ?? fetchForCall,
       env: callDeps.env ?? envForCall,
-      model: callDeps.model ?? config.model ?? undefined,
+      // `||`, not `??`, so an empty-string model is treated as unset
+      // here exactly as it is in `callDecisions`: a per-call "" can
+      // never shadow the routed pin, and both layers agree on what
+      // "absent" means.
+      model: callDeps.model || config.model || undefined,
       sessionId: callDeps.sessionId ?? config.sessionId ?? null,
     });
 }

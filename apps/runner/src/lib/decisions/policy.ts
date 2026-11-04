@@ -72,10 +72,11 @@ export type DecisionPolicy = {
   /**
    * Optional model override for this decision (BOOP-483). A cheap
    * binary question can route to a cheaper decision model while the
-   * semantic ones stay on the default. `resolveDecider` reads it
-   * last in the model precedence — a per-call model and the
-   * run-wide `ctx.decisionModel` pin both win over it, and a row
-   * without one gets `DEFAULT_DECISION_MODEL`.
+   * semantic ones stay on the default. `callDecisions` reads it last
+   * in the model precedence — the call's own model and the run-wide
+   * `ctx.decisionModel` pin (`resolveDecider` passes both through)
+   * win over it, and a row without one gets
+   * `DEFAULT_DECISION_MODEL`.
    *
    * Deliberately unset on every row today. Like a threshold, a
    * model move is tuning done against the recorded
