@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Button,
   Dialog,
@@ -51,12 +51,96 @@ type LoadedPrompt = {
 
 type CopyNotice = { kind: "ok" | "err"; text: string };
 
+/**
+ * One scope's fetch. Both callers build their props inline, so each
+ * scope component memoises this on its primitive coordinates: the
+ * shell's effect depends on the loader alone, and a parent re-render
+ * with unchanged coordinates cannot clear and refetch the prompt.
+ */
+type PromptLoader = (state: PromptState) => Promise<LoadedPrompt>;
+
 export function PromptAgentDialog({
   slug,
   source,
 }: {
   slug: string;
   source: PromptSource;
+}) {
+  if (source.kind === "run") {
+    return <RunPromptAgentDialog slug={slug} runID={source.runID} />;
+  }
+  return (
+    <PRPromptAgentDialog
+      slug={slug}
+      owner={source.owner}
+      repo={source.repo}
+      number={source.number}
+    />
+  );
+}
+
+function RunPromptAgentDialog({ slug, runID }: { slug: string; runID: string }) {
+  const load = useCallback<PromptLoader>(
+    async () => {
+      const res = await tenantApi().getTenantRunFixPrompt(slug, runID);
+      return { text: res.prompt, counts: res.counts, truncated: false };
+    },
+    [slug, runID],
+  );
+
+  return (
+    <PromptDialog
+      load={load}
+      cliCommand={() => `boop runs prompt ${runID}`}
+      showStateFilter={false}
+    />
+  );
+}
+
+function PRPromptAgentDialog({
+  slug,
+  owner,
+  repo,
+  number,
+}: {
+  slug: string;
+  owner: string;
+  repo: string;
+  number: number;
+}) {
+  const load = useCallback<PromptLoader>(
+    async (state) => {
+      const res = await tenantApi().getTenantPRFixPrompt(
+        slug,
+        owner,
+        repo,
+        number,
+        state,
+      );
+      return { text: res.prompt, counts: res.counts, truncated: res.truncated };
+    },
+    [slug, owner, repo, number],
+  );
+
+  return (
+    <PromptDialog
+      load={load}
+      cliCommand={(state) =>
+        `boop prs prompt ${owner}/${repo}#${number} --state ${state}`
+      }
+      showStateFilter
+    />
+  );
+}
+
+function PromptDialog({
+  load,
+  cliCommand,
+  showStateFilter,
+}: {
+  load: PromptLoader;
+  cliCommand: (state: PromptState) => string;
+  showStateFilter: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<PromptState>("open");
@@ -65,19 +149,8 @@ export function PromptAgentDialog({
   const [loading, setLoading] = useState(false);
   const [copyNotice, setCopyNotice] = useState<CopyNotice | null>(null);
 
-  // Both callers build `source` inline, so its identity changes on any
-  // parent render while the coordinates do not. The effect keys on
-  // `scopeKey` and reads the object through a ref (the usePagedList
-  // pattern): an identity dependency would clear and refetch the prompt
-  // under the reader for a re-render that moved no input.
-  const sourceRef = useRef(source);
-  sourceRef.current = source;
-  const scopeKey =
-    source.kind === "run"
-      ? `run:${source.runID}`
-      : `pr:${source.owner}/${source.repo}#${source.number}`;
-
-  // One fetch per open, and one per filter change. The receiver applies
+  // One fetch per open, and one per filter change: `load` is stable
+  // for as long as the scope's coordinates are. The receiver applies
   // the filter, so the prompt text and the counts cannot disagree about
   // what was left out. `cancelled` keeps a slow answer to the previous
   // filter from overwriting the current one.
@@ -88,35 +161,11 @@ export function PromptAgentDialog({
     setError(null);
     setPrompt(null);
     setCopyNotice(null);
-    const current = sourceRef.current;
 
     void (async () => {
       try {
-        if (current.kind === "run") {
-          const res = await tenantApi().getTenantRunFixPrompt(slug, current.runID);
-          if (!cancelled) {
-            setPrompt({
-              text: res.prompt,
-              counts: res.counts,
-              truncated: false,
-            });
-          }
-        } else {
-          const res = await tenantApi().getTenantPRFixPrompt(
-            slug,
-            current.owner,
-            current.repo,
-            current.number,
-            state,
-          );
-          if (!cancelled) {
-            setPrompt({
-              text: res.prompt,
-              counts: res.counts,
-              truncated: res.truncated,
-            });
-          }
-        }
+        const loaded = await load(state);
+        if (!cancelled) setPrompt(loaded);
       } catch (err) {
         if (!cancelled) setError(tenantActionError(err, "load the fix prompt"));
       } finally {
@@ -127,7 +176,7 @@ export function PromptAgentDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, state, slug, scopeKey]);
+  }, [open, state, load]);
 
   async function copyPrompt() {
     if (!prompt) return;
@@ -141,11 +190,6 @@ export function PromptAgentDialog({
       });
     }
   }
-
-  const cliCommand =
-    source.kind === "run"
-      ? `boop runs prompt ${source.runID}`
-      : `boop prs prompt ${source.owner}/${source.repo}#${source.number} --state ${state}`;
 
   return (
     <>
@@ -162,7 +206,7 @@ export function PromptAgentDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {source.kind === "pr" ? (
+          {showStateFilter ? (
             <ToggleGroup
               type="single"
               variant="outline"
@@ -212,7 +256,7 @@ export function PromptAgentDialog({
               <p className="m-0 text-xs text-muted-foreground">
                 Or ask the CLI:{" "}
                 <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[length:var(--boop-font-size-2xs)] text-foreground">
-                  {cliCommand}
+                  {cliCommand(state)}
                 </code>
               </p>
             </>

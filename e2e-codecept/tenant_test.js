@@ -227,9 +227,24 @@ Scenario("the prompt dialog follows the findings state filter", async ({ I }) =>
       .waitFor();
     await dialog.getByText("boop prs prompt qubitquilt/boop#357 --state open").waitFor();
 
-    // Switching refetches: the text moves to the resolved finding. The
-    // single-select ToggleGroup renders radio items, not buttons.
-    await dialog.getByRole("radio", { name: "Resolved", exact: true }).click();
+    // Positive control for the run-scope check below: the same locator
+    // matches here, so a count of 0 there cannot mean "the locator is
+    // wrong". The single-select ToggleGroup root is also a named
+    // radiogroup, with the radios inside it.
+    const filter = dialog.getByLabel("Findings to include");
+    if ((await filter.count()) !== 1) {
+      throw new Error("the PR dialog is missing its findings filter");
+    }
+    if (
+      (await dialog
+        .getByRole("radiogroup", { name: "Findings to include" })
+        .count()) !== 1
+    ) {
+      throw new Error("the findings filter is not a named radiogroup");
+    }
+
+    // Switching refetches: the text moves to the resolved finding.
+    await filter.getByRole("radio", { name: "Resolved", exact: true }).click();
     await prompt
       .filter({ hasText: "Wasteful duplicate call" })
       .waitFor({ timeout: 15000 });
@@ -238,7 +253,7 @@ Scenario("the prompt dialog follows the findings state filter", async ({ I }) =>
     }
 
     // All carries both rows and its own coverage count.
-    await dialog.getByRole("radio", { name: "All", exact: true }).click();
+    await filter.getByRole("radio", { name: "All", exact: true }).click();
     await dialog.getByText("Coverage: 2 of 2 findings shown.").waitFor({ timeout: 15000 });
     const all = await prompt.textContent();
     for (const headline of [
@@ -289,13 +304,11 @@ Scenario("the run prompt dialog shows the actionable prompt", async ({ I }) => {
     await dialog.getByText("Coverage: 1 of 1 finding shown.").waitFor();
     // The hint is the CLI command for this run, default include.
     await dialog.getByText("boop runs prompt run-99").waitFor();
-    // The run scope keeps the actionables: no lifecycle filter at all,
-    // not merely no radio with that label.
-    if (
-      (await dialog
-        .getByRole("radiogroup", { name: "Findings to include" })
-        .count()) !== 0
-    ) {
+    // The run scope keeps the actionables: no lifecycle filter at all.
+    // The locator is the label, not a role, so it cannot pass vacuously
+    // on a role this dialog never renders; the PR scenario's positive
+    // control proves the same locator does match when the filter exists.
+    if ((await dialog.getByLabel("Findings to include").count()) !== 0) {
       throw new Error("the run dialog offered a state filter");
     }
   });
