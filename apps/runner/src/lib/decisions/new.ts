@@ -85,9 +85,14 @@ async function ask(
     deps.decideLensTelemetry?.push(decisionLensRow(name, response));
     return response;
   } catch (err) {
-    deps.log?.("decisions", `${name} decision failed; using today's behaviour`, {
-      err: String(err instanceof Error ? err.message : err),
-    });
+    // The error stream, not info: a failed decision call is an
+    // operational failure an operator filters for, and the miner's
+    // call sites already report failures this way.
+    (deps.errlog || deps.log)(
+      "decisions",
+      `${name} decision failed; using today's behaviour`,
+      { err: String(err instanceof Error ? err.message : err) },
+    );
     return null;
   }
 }
@@ -545,20 +550,11 @@ export async function decideStageVerdict(
 
 // --- 8. project-rule escalation severity (BOOP-484) ----------------------
 
-/**
- * The change an escalation is judged against.
- *
- * The runner holds no full diff where the escalator runs: the diff is
- * a tool artifact, and re-reading it to feed one judgment would cost
- * more than the judgment is worth. So the state carries what the
- * pipeline already has — the changed-file set the walkthrough
- * computed (BOOP-327) and that walkthrough's own account of the
- * change.
- */
-export type EscalateChange = {
-  /** The walkthrough's one-paragraph account of the change. */
-  summary?: string;
-};
+// The escalator judges a violation from what the pipeline already
+// holds where it runs: the changed-file set on `ctx` (BOOP-327) and
+// the walkthrough's own account of the change, which is not on ctx.
+// The full diff is a tool artifact; re-reading it to feed one
+// judgment would cost more than the judgment is worth.
 
 const ESCALATE_MAX_FILES = 40;
 const ESCALATE_MAX_SUMMARY_CHARS = 2_000;
@@ -571,10 +567,12 @@ const ESCALATE_MAX_BODY_CHARS = 800;
  * this body?" — a narrow proxy for the question it actually needs
  * answered: "is this severity right for this change?". This asks that
  * question: a `choice` over the canonical ladder, judged from the
- * change and the finding's own body. The answer may name a tier ABOVE
- * the reported one (an escalation, what the regex would have said) or
- * one below it (the model does not think this rises to Blocking) —
- * and preventing that false Blocking is the point of the decision.
+ * walkthrough's summary (`summary`, which ctx does not carry), the
+ * changed paths on `ctx`, and the finding's own body. The answer may
+ * name a tier ABOVE the reported one (an escalation, what the regex
+ * would have said) or one below it (the model does not think this
+ * rises to Blocking) — and preventing that false Blocking is the
+ * point of the decision.
  *
  * Returns the findings the gate cleared, keyed by id. An absent id
  * carries no signal — the switch is off, the call failed, the answer
@@ -583,7 +581,7 @@ const ESCALATE_MAX_BODY_CHARS = 800;
  */
 export async function decideRuleEscalation(
   candidates: Finding[],
-  change: EscalateChange,
+  summary: string | undefined,
   ctx: Ctx,
   deps: Deps,
 ): Promise<Map<string, Severity>> {
@@ -599,33 +597,45 @@ export async function decideRuleEscalation(
       type: "choice",
       instructions:
         `The finding at \`findings[${i}]\` reports a violation of the project's own ` +
-        `SKILL.md rule. What severity should it carry, judged from \`change\` and its body?`,
+        `SKILL.md rule. What severity should it carry, judged from the change and its body?`,
       criteria: SEVERITY_CRITERIA,
     };
   }
-  const response = await ask(
-    {
-      state: {
-        // The diff as the pipeline carries it: the touched-file set
-        // plus the walkthrough. The full text is never inlined — it
-        // is a tool artifact, and a review-size diff would dwarf
-        // every question in the request.
-        diff: {
-          // The file set comes from the run's ctx, not the caller: a
-          // second copy on `change` could disagree with it (PR #853
-          // O3). The walkthrough summary is the part ctx does not
-          // carry, so only it rides the change object.
-          files: (ctx.changedPaths ?? []).slice(0, ESCALATE_MAX_FILES),
-          summary: (change.summary ?? "").slice(0, ESCALATE_MAX_SUMMARY_CHARS),
+  let response: DecisionsResponse | null;
+  try {
+    // The request is built inside the guard: `ask` catches its own
+    // transport failure, but this state build runs before it. A throw
+    // here would escape into the kill-filter stage, which has no
+    // catch, and an enhancement must never fail a review.
+    response = await ask(
+      {
+        state: {
+          // The diff as the pipeline carries it: the touched-file set
+          // plus the walkthrough. The full text is never inlined — it
+          // is a tool artifact, and a review-size diff would dwarf
+          // every question in the request.
+          diff: {
+            // The paths come from ctx alone: a second copy on the
+            // caller's side could disagree with it.
+            files: (ctx.changedPaths ?? []).slice(0, ESCALATE_MAX_FILES),
+            summary: (summary ?? "").slice(0, ESCALATE_MAX_SUMMARY_CHARS),
+          },
+          findings: targets.map(escalationStateFor),
         },
-        findings: targets.map(escalationStateFor),
+        questions,
       },
-      questions,
-    },
-    "rule_escalate",
-    ctx,
-    deps,
-  );
+      "rule_escalate",
+      ctx,
+      deps,
+    );
+  } catch (err) {
+    (deps.errlog || deps.log)(
+      "decisions",
+      "rule escalation request failed; using today's behaviour",
+      { err: String(err instanceof Error ? err.message : err) },
+    );
+    return cleared;
+  }
   if (!response) return cleared;
 
   targets.forEach((f, i) => {
@@ -741,7 +751,7 @@ export async function shouldPromoteMinedRules<T extends MinedRuleLike>(
   // that should not be on the panel costs attention every review, a
   // held rule costs one missed suggestion — and it is defense in
   // depth: a response missing a key throws in
-  // `parseDecisionsResponse` and never reaches this loop (PR #853 F3).
+  // `parseDecisionsResponse` and never reaches this loop.
   const promoted: T[] = [...ungated];
   const held: T[] = [];
   targets.forEach((c, i) => {

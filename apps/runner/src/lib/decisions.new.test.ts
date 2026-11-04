@@ -571,7 +571,7 @@ test("the stage verdict ships dark in the policy table", async () => {
 
 // --- BOOP-484: the project-rule escalation severity ----------------------
 
-const CHANGE = { summary: "adds a rate-limit reply" };
+const CHANGE = "adds a rate-limit reply";
 
 // The boop-210 shape: an emoji in a payload built on a code path.
 const PAYLOAD_FINDING: Finding = {
@@ -846,7 +846,7 @@ test("a partial answer holds the candidates it did not answer", async () => {
   // candidate is held. Defense in depth — the real client throws on
   // a missing key, so this shape cannot reach the gate today — and
   // the hold is the conservative side for a gate that decides what
-  // reaches every later review (PR #853 F3, settled on review).
+  // reaches every later review.
   const deps = depsWith({
     env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
     decide: async () => noulAnswer("promote_0", 0.95),
@@ -863,8 +863,7 @@ test("a partial answer holds the candidates it did not answer", async () => {
 test("held candidates are logged with their rule text", async () => {
   // A hold must leave evidence: the gate's job is to keep a weak
   // rule off the panel, and the run log is where an operator can
-  // see what was held back without re-running the miner
-  // (PR #853 F1, settled on review).
+  // see what was held back without re-running the miner.
   const logs: Array<{ stage: string; msg: string; extra?: unknown }> = [];
   const deps = minerDeps({
     env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
@@ -880,4 +879,26 @@ test("held candidates are logged with their rule text", async () => {
   assert.deepEqual((held.extra as { rule_bodies?: string[] }).rule_bodies, [
     "Keep payloads emoji-free.",
   ]);
+});
+
+test("a candidate with no rule text is not gated and keeps its place", async () => {
+  // The partition is what keeps a blank candidate from disappearing:
+  // it never enters the request, and it comes back in `promoted`
+  // ahead of the gated ones, in input order. Without this test a
+  // partition that dropped ungated candidates would pass every
+  // other gate test.
+  const blank = { rule_body: "   " };
+  const real = { rule_body: "a real convention" };
+  let asked: string[] = [];
+  const deps = depsWith({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async (req: { state: { candidates: Array<{ rule_body: string }> } }) => {
+      asked = req.state.candidates.map((c) => c.rule_body);
+      return noulAnswer("promote_0", 0.95);
+    },
+  });
+  const out = await shouldPromoteMinedRules([blank, real], ctx(), deps);
+  assert.deepEqual(asked, ["a real convention"], "only the judgeable candidate is sent");
+  assert.deepEqual(out.promoted, [blank, real], "the blank keeps its place, first");
+  assert.deepEqual(out.held, []);
 });

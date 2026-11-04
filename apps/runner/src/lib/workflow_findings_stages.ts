@@ -98,7 +98,7 @@ export async function killFilterSubStage(
   // the rule-aware severity.
   const escalated = await escalateFindingsWithDecision(
     state.findings,
-    { summary: state.walkthrough },
+    state.walkthrough,
     ctx,
     deps,
   );

@@ -51,7 +51,7 @@
 import { SEVERITY_ORDER, type Ctx, type Deps, type Finding, type Severity } from "../types.ts";
 import { TIER_WORD } from "./table_row.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
-import { decideRuleEscalation, type EscalateChange } from "./decisions/new.ts";
+import { decideRuleEscalation } from "./decisions/new.ts";
 
 // EMOJI_CODEPOINT_RE matches a single non-ASCII emoji code
 // point. We intentionally don't try to match the full
@@ -89,7 +89,7 @@ const DECIDED_REASON =
 // The second sentence is worded as the runner's judgment, not as a
 // fact about the line: the regex is a loose heuristic and the
 // decision names a tier from a bounded body, so neither path may
-// state as fact what it only judged (PR #853 F2).
+// state as fact what it only judged.
 const ESCALATION_NOTE =
   `SKILL.md says "No emoji in any comment body. Emoji belongs only in chrome — the status thread, the review header, the README — not in user-visible payloads." ` +
   `The runner judged this body to be emoji in a user-visible payload, not chrome; strip all emoji from payloads; there is no emote exception for user-visible strings.`;
@@ -168,8 +168,7 @@ function escalatePass(
       // not a rule violation, so it ships as the expert wrote it.
       // An equal tier is the same shape: the regex flagged the
       // finding, the model judged the reported tier right, and the
-      // note — which marks severity changes only — stays off
-      // (PR #853 F4, settled on review).
+      // note — which marks severity changes only — stays off.
       const promotion = isPromotion(f.severity, decided);
       if (promotion) {
         escalated += 1;
@@ -211,17 +210,15 @@ function escalatePass(
   return { findings: out, report: { examined: findings?.length || 0, escalated, samples } };
 }
 
-// escalateFindingsRegexOnly walks the kill-filter output and re-tags
-// findings whose bodies violate SKILL.md's payload-emoji
-// rule. Returns the (possibly mutated) findings list plus a
-// small report the caller can log.
+// The mechanical half of the escalator: walks the kill-filter output
+// and re-tags findings whose bodies violate SKILL.md's payload-emoji
+// rule, returning the (possibly mutated) findings plus a small
+// report the caller can log. It never consults the decision.
 //
-// The regex-only pass, and the name says so: it never consults the
-// decision. `escalateFindingsWithDecision` is the production entry
-// point — with its switch off the result is exactly this pass, and
-// it is what that function falls back to whenever the decision says
-// nothing. Exported because the unit tests pin the regex behavior
-// on its own.
+// `escalateFindingsWithDecision` is the production entry point: with
+// its switch off the result is exactly this pass, and it is what
+// that function falls back to whenever the decision says nothing.
+// Exported because the unit tests pin the regex behavior on its own.
 export function escalateFindingsRegexOnly(
   findings: Finding[],
 ): { findings: Finding[]; report: EscalateReport } {
@@ -235,13 +232,15 @@ export function escalateFindingsRegexOnly(
  * is issued and the result is byte-for-byte what
  * `escalateFindingsRegexOnly` returns.
  *
- * Only findings the regex already flagged are asked about — the
- * decision judges a violation, it does not go looking for one — so
- * a run whose findings are all clean still costs zero calls.
+ * `summary` is the walkthrough's account of the change; the file set
+ * is read from `ctx.changedPaths`. Only findings the regex already
+ * flagged are asked about — the decision judges a violation, it does
+ * not go looking for one — so a run whose findings are all clean
+ * still costs zero calls.
  */
 export async function escalateFindingsWithDecision(
   findings: Finding[],
-  change: EscalateChange,
+  summary: string | undefined,
   ctx: Ctx,
   deps: Deps,
 ): Promise<{ findings: Finding[]; report: EscalateReport }> {
@@ -253,7 +252,7 @@ export async function escalateFindingsWithDecision(
     if (candidates.length > 0) {
       for (const [id, severity] of await decideRuleEscalation(
         candidates,
-        change,
+        summary,
         ctx,
         deps,
       )) {

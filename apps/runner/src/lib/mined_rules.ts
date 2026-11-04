@@ -310,11 +310,11 @@ export async function runMinedRulesMiner(
 			held: gate.held.length,
 			promoted: gate.promoted.length,
 			// The held rule text rides the run log so a hold is
-			// reviewable evidence rather than a count (PR #853 F1):
-			// the gate keeps a weak rule off the panel, and an
-			// operator who disagrees should be able to see what was
-			// held back without re-running the miner. Truncated per
-			// body — the log is not the store.
+			// reviewable evidence rather than a count: the gate
+			// keeps a weak rule off the panel, and an operator who
+			// disagrees should be able to see what was held back
+			// without re-running the miner. Truncated per body —
+			// the log is not the store.
 			rule_bodies: gate.held.map((c) =>
 				c.rule_body.slice(0, HELD_RULE_LOG_MAX_CHARS),
 			),

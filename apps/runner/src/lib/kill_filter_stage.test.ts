@@ -2,15 +2,15 @@
 // escalator.
 //
 // kill_filter.test.ts owns the pure gate; this suite owns the
-// sub-stage in workflow_findings_stages.ts. CT-1 / PR #853 F5: the
-// escalator's unit tests call `escalateFindingsWithDecision` with a
-// hand-built change object, so a swapped argument or a dropped `ctx`
-// field at the call site could not fail any suite. The first test
-// runs the sub-stage itself with the `rule_escalate` switch on and a
-// fake decider, and pins that the decision state carries the run's
-// real changed paths and walkthrough. The rest pin the stage-level
-// behavior of the switch-off, equal-tier and lower-tier paths
-// (PR #853 O1), none of which the unit tests drive through the stage.
+// sub-stage in workflow_findings_stages.ts. The escalator's unit
+// tests call `escalateFindingsWithDecision` directly, so a swapped
+// argument or a dropped `ctx` field at the call site could not fail
+// any suite. The first test runs the sub-stage itself with the
+// `rule_escalate` switch on and a fake decider, and pins that the
+// decision state carries the run's real changed paths and
+// walkthrough. The rest pin the stage-level behavior of the
+// switch-off, equal-tier and lower-tier paths, none of which the
+// unit tests drive through the stage.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -83,9 +83,9 @@ function gateLog(deps: ReturnType<typeof recordingDeps>) {
   );
 }
 
-// The request shape `escalateFindingsWithDecision` builds: the diff
-// (files + walkthrough summary) plus one finding per question. Typed
-// here so the assertions read against the contract, not `any`.
+// The request shape `decideRuleEscalation` builds: the diff (files +
+// walkthrough summary) plus one finding per question. Typed here so
+// the assertions read against the contract, not `any`.
 type EscalateRequest = {
   state: {
     diff: { files: string[]; summary: string };
@@ -109,9 +109,9 @@ test("the kill-filter stage passes the real paths and walkthrough to the escalat
 
   assert.ok(captured, "the escalator issued its decision request");
   assert.deepEqual(captured.state.diff.files, CHANGED_PATHS,
-    "the change object carries ctx.changedPaths, not a stand-in");
+    "the request carries ctx.changedPaths, not a stand-in");
   assert.equal(captured.state.diff.summary, WALKTHROUGH,
-    "the change object carries state.walkthrough, not a stand-in");
+    "the request carries state.walkthrough, not a stand-in");
   assert.deepEqual(
     Object.keys(captured.questions),
     ["sev_0"],
