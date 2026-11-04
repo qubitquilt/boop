@@ -7,14 +7,7 @@ import {
   SurfaceHeaderTitle,
 } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
-import type {
-  FeedbackListResponse,
-  TenantArtifactsResponse,
-  TenantFindingsResponse,
-  TenantRun,
-  TenantRunTelemetry,
-  TenantRunsResponse,
-} from "@boop/api-client/tenant";
+import type { TenantRun } from "@boop/api-client/tenant";
 import {
   fmtDateTime,
   fmtDuration,
@@ -37,10 +30,14 @@ export const metadata = { title: "Run detail" };
 
 /**
  * BOOP-38: the run-detail shell: header bar + tab
- * navigation. Reads are server components; the artifacts
- * (click-to-presign) and feedback (form) tabs are client
- * components. History derives from the runs list (D2) and
- * summary deep-links to GitHub (D3).
+ * navigation. BOOP-479: each tab is a server component that
+ * fetches its own slice when rendered, so a tab switch costs
+ * one upstream read (plus the run itself) instead of the
+ * seven the eager fetch used to pay. The artifacts
+ * (click-to-presign) and feedback (form) tabs render client
+ * components below their server data fetch. History derives
+ * from the runs list (D2) and summary deep-links to GitHub
+ * (D3).
  */
 
 const TABS = [
@@ -79,31 +76,6 @@ export default async function RunDetailPage(props: {
       notFound();
     throw err;
   }
-  const [findings, telemetry, artifacts, feedback, recentRuns] =
-    await Promise.all([
-      serverGet<TenantFindingsResponse>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/findings`,
-      ),
-      serverGet<TenantRunTelemetry>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/telemetry`,
-      ),
-      serverGet<TenantArtifactsResponse>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts`,
-      ),
-      serverGet<FeedbackListResponse>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/feedback`,
-      ),
-      serverGet<TenantRunsResponse>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs?owner=${encodeURIComponent(run.owner)}&repo=${encodeURIComponent(run.repo)}&limit=200`,
-      ),
-    ]);
-
-  const prHistory = recentRuns.runs
-    .filter((r) => r.pr_number === run.pr_number)
-    .sort(
-      (a, b) =>
-        new Date(a.started_at).getTime() - new Date(b.started_at).getTime(),
-    );
   const runDuration = runDurationMs(run);
 
   return (
@@ -150,36 +122,18 @@ export default async function RunDetailPage(props: {
 
       <div className="pt-2">
         {tab === "summary" ? (
-          <SummaryTab
-            slug={slug}
-            runID={runID}
-            run={run}
-            artifacts={artifacts}
-            findings={findings.findings}
-            telemetry={telemetry}
-          />
+          <SummaryTab slug={slug} runID={runID} run={run} />
         ) : null}
         {tab === "stages" ? (
-          <StagesTab run={run} artifacts={artifacts} />
+          <StagesTab slug={slug} runID={runID} run={run} />
         ) : null}
         {tab === "findings" ? (
-          <FindingsTab run={run} findings={findings.findings} />
+          <FindingsTab slug={slug} runID={runID} run={run} />
         ) : null}
-        {tab === "telemetry" ? <TelemetryTab telemetry={telemetry} /> : null}
-        {tab === "artifacts" ? (
-          <ArtifactsTab slug={slug} runID={runID} artifacts={artifacts} />
-        ) : null}
-        {tab === "feedback" ? (
-          <FeedbackTab
-            slug={slug}
-            runID={runID}
-            initial={feedback}
-            findings={findings.findings}
-          />
-        ) : null}
-        {tab === "history" ? (
-          <HistoryTab slug={slug} runID={runID} history={prHistory} />
-        ) : null}
+        {tab === "telemetry" ? <TelemetryTab slug={slug} runID={runID} /> : null}
+        {tab === "artifacts" ? <ArtifactsTab slug={slug} runID={runID} /> : null}
+        {tab === "feedback" ? <FeedbackTab slug={slug} runID={runID} /> : null}
+        {tab === "history" ? <HistoryTab slug={slug} run={run} /> : null}
       </div>
     </PageContainer>
   );

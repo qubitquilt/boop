@@ -397,3 +397,25 @@ test("the non-POST rerun still answers 405 without CORS", async () => {
   assert.equal(res.status, 405);
   assert.equal(res.headers.get("access-control-allow-origin"), null);
 });
+
+test("the request log records reads and the reset clears it", async () => {
+  await fetch(`${base}/mock/requests/reset`, { method: "POST" });
+  await fetch(`${base}/api/tenants/acme/runs/run-99`);
+  await fetch(`${base}/api/tenants/acme/runs/run-99/findings`);
+
+  const logged = await (await fetch(`${base}/mock/requests`)).json();
+  // The log's own endpoints never enter the log, so the reset POST is
+  // absent and the two reads are the only entries.
+  assert.deepEqual(logged.requests, [
+    { method: "GET", path: "/api/tenants/acme/runs/run-99" },
+    { method: "GET", path: "/api/tenants/acme/runs/run-99/findings" },
+  ]);
+
+  // A GET on the reset path is a usage error, not a silent clear.
+  const wrongMethod = await fetch(`${base}/mock/requests/reset`);
+  assert.equal(wrongMethod.status, 405);
+
+  await fetch(`${base}/mock/requests/reset`, { method: "POST" });
+  const cleared = await (await fetch(`${base}/mock/requests`)).json();
+  assert.deepEqual(cleared.requests, []);
+});

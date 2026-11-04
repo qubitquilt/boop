@@ -1,8 +1,6 @@
-"use client";
-
 import { StageTimeline, Surface, SurfaceHeaderTitle } from "@boop/ui";
-import type { TenantRun } from "@boop/api-client/tenant";
-import type { TenantArtifactsResponse } from "@boop/api-client/tenant";
+import type { TenantArtifactsResponse, TenantRun } from "@boop/api-client/tenant";
+import { serverGet } from "@/lib/server-api";
 
 /**
  * BOOP-375: the stages tab.
@@ -14,14 +12,23 @@ import type { TenantArtifactsResponse } from "@boop/api-client/tenant";
  * The stage's telemetry is not on this tab: the tenant's telemetry
  * read is a run-level block, and the per-lens rows are admin-only.
  * The stage list still carries each stage's outcome and artifacts.
+ *
+ * BOOP-479: the tab fetches the artifact list it reads when it
+ * renders; StageTimeline has no client state, so the whole tab is a
+ * server component.
  */
-export function StagesTab({
+export async function StagesTab({
+  slug,
+  runID,
   run,
-  artifacts,
 }: {
+  slug: string;
+  runID: string;
   run: TenantRun;
-  artifacts: TenantArtifactsResponse;
 }) {
+  const artifacts = await serverGet<TenantArtifactsResponse>(
+    `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts`,
+  );
   return (
     <Surface
       header={

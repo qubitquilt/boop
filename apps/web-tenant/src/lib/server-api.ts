@@ -1,4 +1,6 @@
 import { cookies, headers } from "next/headers";
+import { BoopApiError } from "@boop/api-client";
+import { tenantActionError } from "@/lib/client-api";
 
 /**
  * BOOP-37 server-side data access. Next.js server
@@ -98,4 +100,22 @@ export async function serverGetTyped<T>(path: string): Promise<{ status: number;
 /** Batched GETs the home page runs in parallel. */
 export function serverGetAll<T>(paths: string[]): Promise<T[]> {
   return Promise.all(paths.map((p) => serverGet<T>(p)));
+}
+
+/**
+ * tenantServerError re-expresses a ServerApiError as the
+ * BoopApiError tenantActionError maps, so a server-rendered first
+ * page surfaces the same alert copy the client fetch path does
+ * (BOOP-479) instead of a second, drifting wording table. Lives
+ * here because ServerApiError is this module's type and the
+ * mapping stays one import away from both.
+ */
+export function tenantServerError(error: unknown, action: string): string {
+  if (error instanceof ServerApiError) {
+    return tenantActionError(
+      new BoopApiError(error.status, error.message, error.param),
+      action,
+    );
+  }
+  return tenantActionError(error, action);
 }
