@@ -392,7 +392,7 @@ test("three consecutive 500s open the breaker; the fourth call issues no request
     call(),
     (err: unknown) =>
       err instanceof DecisionCallError &&
-      err.breaker === "unnamed" &&
+      err.breaker?.kind === "fallback" &&
       /breaker open \(unnamed\)/.test(err.message),
   );
   assert.equal(calls.length, 3, "an open breaker must issue no request");
@@ -458,7 +458,8 @@ test("three consecutive failures on one decision open only that decision's break
     prType(),
     (err: unknown) =>
       err instanceof DecisionCallError &&
-      err.breaker === "pr_type" &&
+      err.breaker?.kind === "decision" &&
+      err.breaker.name === "pr_type" &&
       /breaker open \(pr_type\)/.test(err.message),
   );
   assert.equal(calls.length, 3, "an open breaker must issue no request");
@@ -564,7 +565,7 @@ test("401/402/403 failures on different decisions open the run-wide breaker", as
       call("evidence"),
       (err: unknown) =>
         err instanceof DecisionCallError &&
-        err.breaker === "run-wide" &&
+        err.breaker?.kind === "run-wide" &&
         /breaker open \(run-wide\)/.test(err.message),
     );
     assert.equal(calls.length, 3, "the run-wide breaker must issue no request");
@@ -728,18 +729,25 @@ test("an empty call model falls through to the policy row", async () => {
   }
 });
 
-test("an empty per-call model does not shadow the routed decisionModel pin", async () => {
+test("an empty per-call model keeps the routed pin ahead of a set policy row", async () => {
   const { fetch, calls } = fakeFetch([
     { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
   ]);
-  const call = await resolveDecider({}, { model: "routed/model" }, fetch);
-  // Both layers normalize "" to unset, so the pin survives an empty
-  // per-call model instead of sinking to the policy row or default.
-  await call(
-    { state: "s", questions: CHOICE_Q },
-    { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type", model: "" },
-  );
-  assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "routed/model");
+  const policy = DECISION_POLICY.pr_type;
+  policy.model = "cheap/decision-model";
+  try {
+    const call = await resolveDecider({}, { model: "routed/model" }, fetch);
+    // Both layers normalize "" to unset, and the pin outranks a set
+    // policy row: a regression that let the row win would send
+    // "cheap/decision-model" here.
+    await call(
+      { state: "s", questions: CHOICE_Q },
+      { env: { OPENROUTER_API_KEY: "sk-test" }, decisionName: "pr_type", model: "" },
+    );
+    assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "routed/model");
+  } finally {
+    delete policy.model;
+  }
 });
 
 // --- telemetry -----------------------------------------------------------

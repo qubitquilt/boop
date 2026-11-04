@@ -108,12 +108,22 @@ const decisionBreakers = new Map<string, BreakerState>();
 const UNSPECIFIED_DECISION_KEY = "unnamed";
 
 /**
- * Which breaker a call hit: the account-or-endpoint breaker, the
- * fallback shared by calls that name no decision, or a decision's own
- * name. `DecisionCallError.breaker` carries it so a caller never has
- * to parse the message to tell run-wide from per-decision.
+ * Which breaker short-circuited a call. A discriminated union rather
+ * than a bare string, so the fallback key stays private: renaming
+ * `UNSPECIFIED_DECISION_KEY` or naming a decision after it cannot
+ * change what callers switch on. `DecisionCallError.breaker` carries
+ * it; `breakerLabel` is the only place the fallback spelling escapes,
+ * into the message.
  */
-export type BreakerName = DecisionName | "run-wide" | "unnamed";
+export type BreakerRef =
+  | { kind: "run-wide" }
+  | { kind: "decision"; name: DecisionName }
+  | { kind: "fallback" };
+
+function breakerLabel(breaker: BreakerRef): string {
+  if (breaker.kind === "decision") return breaker.name;
+  return breaker.kind === "run-wide" ? "run-wide" : UNSPECIFIED_DECISION_KEY;
+}
 
 /**
  * The account-or-endpoint breaker. Only 401/402/403 count toward
@@ -138,10 +148,12 @@ function breakerKey(decisionName?: DecisionName): DecisionName | "unnamed" {
  * lands in the error the call site logs: "run-wide" is an account
  * or endpoint problem; a decision name is one flaky question.
  */
-function openBreaker(decisionName?: DecisionName): BreakerName | null {
-  if (runWideBreaker.open) return "run-wide";
+function openBreaker(decisionName?: DecisionName): BreakerRef | null {
+  if (runWideBreaker.open) return { kind: "run-wide" };
   if (decisionBreakers.get(breakerKey(decisionName))?.open) {
-    return breakerKey(decisionName);
+    return decisionName !== undefined
+      ? { kind: "decision", name: decisionName }
+      : { kind: "fallback" };
   }
   return null;
 }
@@ -195,17 +207,19 @@ export class DecisionCallError extends Error {
   readonly status?: number;
   /**
    * Which breaker short-circuited the call, when this error is the
-   * breaker's: "run-wide" for the account breaker, "unnamed" for the
-   * fallback shared by calls that name no decision, otherwise the
-   * decision's own name. Read this instead of parsing `message`.
+   * breaker's. Absent on every other failure. The union keeps the
+   * internal fallback key out of the public contract.
    */
-  readonly breaker?: BreakerName;
+  readonly breaker?: BreakerRef;
 
-  constructor(message: string, status?: number, breaker?: BreakerName) {
+  constructor(
+    message: string,
+    options: { status?: number; breaker?: BreakerRef } = {},
+  ) {
     super(message);
     this.name = "DecisionCallError";
-    this.status = status;
-    this.breaker = breaker;
+    this.status = options.status;
+    this.breaker = options.breaker;
   }
 }
 
@@ -396,12 +410,11 @@ export async function callDecisions(
   if (deps.decisionName === undefined) {
     deps.log?.("decisions", "decisionName unset; sharing the fallback breaker");
   }
-  const openBreakerName = openBreaker(deps.decisionName);
-  if (openBreakerName !== null) {
+  const openBreakerRef = openBreaker(deps.decisionName);
+  if (openBreakerRef !== null) {
     throw new DecisionCallError(
-      `callDecisions: breaker open (${openBreakerName}); skipping request`,
-      undefined,
-      openBreakerName,
+      `callDecisions: breaker open (${breakerLabel(openBreakerRef)}); skipping request`,
+      { breaker: openBreakerRef },
     );
   }
   const fetchImpl = deps.fetch;
@@ -450,7 +463,9 @@ export async function callDecisions(
   // Assigned on every non-success path below before it is read; the
   // initializer only satisfies the compiler and names the message a
   // caller sees if the loop is ever restructured.
-  let lastError = new DecisionCallError("decisions: retry budget exhausted", 500);
+  let lastError = new DecisionCallError("decisions: retry budget exhausted", {
+    status: 500,
+  });
 
   // The first attempt always runs: `retryBudgetMs: 0` means "one
   // attempt, no retries", matching how BOOP_OPENROUTER_RETRY_WINDOW_MS
@@ -579,7 +594,7 @@ async function readError(
   } catch {
     // Non-JSON error body; the status alone is the useful part.
   }
-  return new DecisionCallError(message, response.status);
+  return new DecisionCallError(message, { status: response.status });
 }
 
 function sleep(ms: number): Promise<void> {
