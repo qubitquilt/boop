@@ -8,7 +8,7 @@ import {
   SURFACES,
 } from "./support.js";
 
-import { waitForChromium409 } from "./tenant-console-policy.js";
+import { chromium409Pattern, waitForChromium409 } from "./tenant-console-policy.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -236,9 +236,7 @@ Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
   // the resource message text, which has no URL: another resource's 409
   // with identical wording would also be tolerated. It is not request-bound.
   // Other statuses, application logs, and exceptions still fail.
-  I.seeNoConsoleErrors(
-    "^Failed to load resource: the server responded with a status of 409 \\(Conflict\\)$",
-  );
+  I.seeNoConsoleErrors(chromium409Pattern);
 });
 
 Feature("Tenant runs feed");

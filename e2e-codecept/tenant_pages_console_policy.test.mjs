@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 
 import ConsoleErrors from "./console_errors.js";
-import { observedChromium409, waitForChromium409 } from "./tenant-console-policy.js";
+import { expectedChromium409, waitForChromium409 } from "./tenant-console-policy.js";
 
 // Console-gate tests for tenant_pages_test.js, not browser assertions.
 // Capture the real scenario callbacks without starting workspace servers.
@@ -70,8 +70,8 @@ for (const [name, scenario] of [["title loop", titleScenario], ["duplicate trigg
 
 // Unit contract only: this feeds copied text to the gate, not a browser.
 // The CodeceptJS duplicate-trigger scenario separately checks real events.
-test("only the duplicate console gate accepts the copied Chromium 409 text", async () => {
-  const input = { text: observedChromium409 };
+test("only the duplicate gate accepts copied 409 text (browser listener not exercised)", async () => {
+  const input = { text: expectedChromium409 };
   await duplicateScenario({ I: harness(input) });
   await assert.rejects(titleScenario({ I: harness(input) }), /Unexpected console errors/);
 });
@@ -86,13 +86,13 @@ for (const messages of [[], [resource(404, "Not Found")]]) {
 }
 
 test("the emission wait accepts an already delivered message", async () => {
-  await waitForChromium409([observedChromium409], { timeoutMs: 0 });
+  await waitForChromium409([expectedChromium409], { timeoutMs: 0 });
 });
 
 test("the emission wait accepts console delivery after the check starts", async () => {
   const messages = [];
   const pending = waitForChromium409(messages);
   // The helper has yielded to wait for delivery, as the browser can do.
-  messages.push(observedChromium409);
+  messages.push(expectedChromium409);
   await pending;
 });
