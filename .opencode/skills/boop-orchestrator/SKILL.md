@@ -104,6 +104,54 @@ contract (PR URL, surfaces, what ran / what didn't). Old tickets cite
 code shapes that have moved — tell the session to treat references as
 pointers, not gospel.
 
+For any session that may run database-backed receiver tests, include
+this block with concrete paths and working directories. Do not leave
+serialization as an optional final-suite reminder:
+
+```text
+RECEIVER DATABASE TEST SCHEDULING:
+All sessions sharing this Postgres instance use one queue and lock.
+Shared wrapper: <absolute path to the orchestrator's lock wrapper>
+Working directories: <repo root for make; apps/receiver for go test>
+Wrap EVERY database-backed receiver test command, including focused
+`go test -run`, package tests, and full `make -C apps/receiver test`:
+python3 <shared wrapper> <command> <args...>
+Do not run an unlocked retry or start another Postgres instance.
+While queued, continue edits, review, or non-database checks such as
+Go vet. Waiting for the lock is not a stall. Report queue wait and
+execution time separately, plus exact commands and results. A queued,
+cancelled, skipped, or missing-database test is not a pass.
+If interrupted, report any surviving test processes to the
+orchestrator before another command receives the database slot.
+```
+
+### Receiver database queue
+
+Before dispatching receiver work, identify the shared Postgres
+instance without printing private DSNs. Assign one queue and one
+absolute lock-wrapper path to it across all sessions and worktrees,
+including overlapping waves. Different schemas or database names on
+the same instance still share capacity. Record the queue, holder,
+command, and waiting sessions in persistent wave state outside the
+repository. Do not commit the wrapper or lock.
+
+The wrapper must hold a process-held OS lock for the entire command
+and its child test processes, then release it on completion or
+failure. A persistent "busy" file is not a lock: a dead session must
+not block the queue forever. On interruption or restart, check the
+holder and surviving test processes before recovering the queue.
+Wait for those processes to exit before giving the slot to the next
+session. Never delete a lock file to bypass a live holder, since a
+replacement file can create a second lock domain.
+
+Serialize all database-backed receiver invocations, not just full
+suites. Keep Go's internal package/test parallelism unchanged. Let
+queued sessions do edits, review, Go vet, or other non-database work.
+Do not recover a session merely because it is waiting for its turn.
+The validation report must distinguish queue time from execution,
+name incomplete checks, and never count skipped database tests as
+passing. See [receiver test scheduling](../../../apps/receiver/README.md#shared-database-test-scheduling-boop-487).
+
 ## The loop
 
 ### 1. Check

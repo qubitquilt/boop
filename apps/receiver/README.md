@@ -55,6 +55,45 @@ go test ./internal/store/ ./internal/webhook/ -count=1  # the packages touched: 
   migration touches every store-backed test, and webhook handler
   changes exercise the store through their fixtures.
 
+### Shared database test scheduling (BOOP-487)
+
+Serialize **all database-backed receiver test commands** that use the
+same Postgres instance, across sessions and worktrees. This includes
+focused `go test -run` commands, package tests, and full `make test`
+runs. Per-test schemas isolate data, not Postgres capacity. Separate
+worktrees, schemas, or database names on that instance do not remove
+this rule. It does not change Go's package or test parallelism inside
+one command. `go vet` and checks that do not use Postgres can run
+alongside it.
+
+Before dispatch, the orchestrator assigns one shared queue and lock
+wrapper for that Postgres instance. Every session's brief must name
+the same absolute wrapper path and the correct working directory.
+Use the wrapper for each test invocation, not just the final suite:
+
+```sh
+# From the repository root; replace the path with the brief's shared wrapper.
+python3 /absolute/path/to/receiver-test-lock.py make -C apps/receiver test
+# From apps/receiver, using that same wrapper:
+python3 /absolute/path/to/receiver-test-lock.py go test ./internal/store/ -run 'TestBOOP372' -count=1
+```
+
+The wrapper and lock are orchestration state outside the repository,
+not files to commit. The lock must cover the entire command and its
+child test processes. Use a process-held OS lock that releases when
+the holder exits, not a persistent "busy" flag. On cancellation or a
+crash, confirm the test processes have stopped before granting the
+next turn. Never delete a lock file to bypass a holder: that can let
+two commands run under different locks.
+
+While queued, continue editing, reviewing, or running non-database
+checks. Do not start an unlocked retry or another Postgres instance.
+A queued command is waiting, not stalled. If its owner disappears,
+the orchestrator checks the holder and child processes before
+recovering the queue. Report queue wait separately from test runtime,
+with the exact command, result, and any remaining validation. Queued,
+cancelled, skipped, or missing-database tests are not passes.
+
 ## Container
 
 ```
