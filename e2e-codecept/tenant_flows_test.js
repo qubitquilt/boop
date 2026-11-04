@@ -403,14 +403,15 @@ async function rateFeedback(I, rating) {
 }
 
 /**
- * The submitted badge's locator. packages/ui renders the word behind a
- * check glyph today, and the glyph is banned chrome (the lucide swap is
- * BOOP-480), so the assertion anchors on the word: case-sensitive and
- * end-anchored, which the failure line cannot match ("submitted" is
- * lowercase there and the sentence ends in "saved.").
+ * The submitted badge's locator, scoped to the form root so no unrelated
+ * page element can decide either assertion. packages/ui renders the
+ * word behind a check glyph today, and the glyph is banned chrome (the
+ * lucide swap is BOOP-480), so the match anchors on the word:
+ * case-sensitive and end-anchored, which the failure line cannot match
+ * ("submitted" is lowercase there and the sentence ends in "saved.").
  */
 function submittedBadge(page) {
-  return page.getByText(/Submitted\s*$/);
+  return page.getByTestId("feedback-form").getByText(/Submitted\s*$/);
 }
 
 /**
