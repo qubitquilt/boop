@@ -402,16 +402,18 @@ async function rateFeedback(I, rating) {
   });
 }
 
+/** The feedback form root, the scope both badge checks run inside. */
+function feedbackForm(page) {
+  return page.getByTestId("feedback-form");
+}
+
 /**
- * The submitted badge's locator, scoped to the form root so no unrelated
- * page element can decide either assertion. packages/ui renders the
- * word behind a check glyph today, and the glyph is banned chrome (the
- * lucide swap is BOOP-480), so the match anchors on the word:
- * case-sensitive and end-anchored, which the failure line cannot match
- * ("submitted" is lowercase there and the sentence ends in "saved.").
+ * Case-sensitive and end-anchored so it matches the badge's "Submitted"
+ * and never the failure line's "Not submitted. Nothing was saved."
+ * (lowercase there, and the sentence ends in "saved.").
  */
 function submittedBadge(page) {
-  return page.getByTestId("feedback-form").getByText(/Submitted\s*$/);
+  return feedbackForm(page).getByText(/Submitted\s*$/);
 }
 
 /**
@@ -431,6 +433,11 @@ async function seeFailedSubmit(I, comment) {
       const outcome = await page.getByTestId("feedback-not-submitted").textContent();
       if (outcome !== "Not submitted. Nothing was saved.") {
         throw new Error(`the outcome line reads "${outcome}"`);
+      }
+      // The negative check is only meaningful with its scope present: a
+      // renamed testid would match nothing and pass vacuously.
+      if ((await feedbackForm(page).count()) === 0) {
+        throw new Error("the feedback form root is missing");
       }
       if ((await submittedBadge(page).count()) > 0) {
         throw new Error("a failed submit rendered the submitted badge");
