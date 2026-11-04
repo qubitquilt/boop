@@ -569,7 +569,7 @@ done
 
 # Positive coverage for import aliases, local/grouped constants, continuation
 # arguments and receivers whose names are not exactly mux.
-for form in alias local grouped multiline-handle multiline-literal dotted trailing-comment; do
+for form in alias local grouped multiline-handle multiline-literal dotted trailing-comment open-call-comment; do
   fixture="${work}/routes-form-${form}"
   cp -R "${work}/routes-constant" "${fixture}"
   case "${form}" in
@@ -579,6 +579,8 @@ for form in alias local grouped multiline-handle multiline-literal dotted traili
     multiline-literal) registration=$'router.HandleFunc(\n "GET /auth/admin/login", h)' ;;
     dotted) registration='s.mux.HandleFunc("GET "+auth.AdminLoginPath, h)' ;;
     trailing-comment) registration=$'router.HandleFunc( // ignored first-argument text\n "GET "+auth.AdminLoginPath, h)' ;;
+    # Unlike trailing-comment, open_call is already set on the comment line.
+    open-call-comment) registration=$'router.HandleFunc(\n // ignored text inside an open call\n "GET "+auth.AdminLoginPath, h)' ;;
   esac
   {
     printf 'package main\n'
@@ -668,6 +670,27 @@ for binding in http web; do
     echo "${out}" | grep -q "\"${path}\"" || fail "default mux claim ${path} not named: ${out}"
   done
   echo "ok: default mux ${binding} registrations cannot verify claims"
+
+  # Direct DefaultServeMux methods are the same unserved mux. Exercise both
+  # method names and both literal/constant paths through each import binding.
+  printf 'package main\nimport "example.test/receiver/internal/auth"\nimport %s "net/http"\nfunc main() {\n %s.DefaultServeMux.Handle("GET "+auth.AdminLoginPath, h)\n %s.DefaultServeMux.HandleFunc("GET /api/stale", h)\n}\n' \
+    "${binding}" "${binding}" "${binding}" > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "explicit DefaultServeMux ${binding} should exit 1, got ${rc}: ${out}"
+  for path in /auth/admin/login /api/stale; do
+    echo "${out}" | grep -q "\"${path}\"" || fail "explicit default mux claim ${path} not named: ${out}"
+  done
+  echo "ok: explicit DefaultServeMux ${binding} registrations cannot verify claims"
+
+  # Scope resolution is outside this source-shape scanner. A local variable
+  # shadowing the import alias is deliberately excluded rather than guessed.
+  printf 'package main\nimport %s "net/http"\nfunc main() {\n %s := %s.NewServeMux()\n %s.HandleFunc("GET /api/stale", h)\n}\n' \
+    "${binding}" "${binding}" "${binding}" "${binding}" > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  printf 'Read GET /api/stale.\n' > "${fixture}/docs/auth.md"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "unsupported alias shadow ${binding} should fail closed, got ${rc}: ${out}"
+  echo "${out}" | grep -q '"/api/stale"' || fail "unsupported shadow claim not named: ${out}"
+  echo "ok: unsupported import-alias shadow ${binding} fails closed"
 done
 
 # An unrelated directory with the same declared package/name cannot supply a
