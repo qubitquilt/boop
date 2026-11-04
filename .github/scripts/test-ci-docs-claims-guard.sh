@@ -518,8 +518,10 @@ echo "ok: docs under plans/ do not make claims"
 
 # A route registered through a `…Path` constant verifies.
 mkdir -p "${work}/routes-constant/docs" "${work}/routes-constant/apps/receiver/cmd/receiver" "${work}/routes-constant/apps/receiver/internal/auth"
+printf 'module example.test/receiver\n' > "${work}/routes-constant/apps/receiver/go.mod"
 cat > "${work}/routes-constant/apps/receiver/cmd/receiver/main.go" <<'GO'
 package main
+import "example.test/receiver/internal/auth"
 func main() {
   mux.HandleFunc("GET "+auth.AdminLoginPath, h)
 }
@@ -534,6 +536,185 @@ MD
 rc=0; out="$(run_guard "${work}/routes-constant")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "routes-constant should pass, got ${rc}: ${out}"
 echo "ok: a constant-registered route verifies"
+
+# Removing the registration must fail even when redirects still use the
+# constant. Neither comments nor handler arguments register the path.
+for use in redirect line-comment block-comment handler-argument string; do
+  fixture="${work}/routes-constant-unregistered-${use}"
+  mkdir -p "${fixture}/docs" "${fixture}/apps/receiver/cmd/receiver" "${fixture}/apps/receiver/internal/auth"
+  cp "${work}/routes-constant/apps/receiver/internal/auth/admin.go" "${fixture}/apps/receiver/internal/auth/admin.go"
+  cp "${work}/routes-constant/docs/auth.md" "${fixture}/docs/auth.md"
+  cp "${work}/routes-constant/apps/receiver/go.mod" "${fixture}/apps/receiver/go.mod"
+  {
+    printf 'package main\nimport "example.test/receiver/internal/auth"\nfunc main() {\n'
+    case "${use}" in
+      redirect) printf '  http.Redirect(w, r, auth.AdminLoginPath, http.StatusFound)\n' ;;
+      line-comment) printf '  // mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n' ;;
+      block-comment) printf '  /*\n  mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n  */\n' ;;
+      handler-argument) printf '  mux.HandleFunc("GET /health", redirect(auth.AdminLoginPath))\n' ;;
+      string)
+        # Literal Go raw string, not shell command substitution.
+        # shellcheck disable=SC2016
+        printf '  example := `\n  mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n  `\n'
+        ;;
+    esac
+    printf '}\n'
+  } > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "unregistered constant (${use}) should exit 1, got ${rc}: ${out}"
+  echo "${out}" | grep -q 'file=.*docs/auth.md,line=1.*"/auth/admin/login"' \
+    || fail "the unregistered constant claim (${use}) was not named at its site: ${out}"
+  echo "ok: an unregistered constant used in ${use} is caught and named"
+done
+
+# Positive coverage for import aliases, local/grouped constants, continuation
+# arguments and receivers whose names are not exactly mux.
+for form in alias local grouped multiline-handle multiline-literal dotted trailing-comment open-call-comment; do
+  fixture="${work}/routes-form-${form}"
+  cp -R "${work}/routes-constant" "${fixture}"
+  case "${form}" in
+    alias) registration='router.HandleFunc("GET "+login.AdminLoginPath, h)' ;;
+    local|grouped) registration='router.HandleFunc("GET "+AdminLoginPath, h)' ;;
+    multiline-handle) registration=$'router.Handle(\n "GET "+auth.AdminLoginPath, h)' ;;
+    multiline-literal) registration=$'router.HandleFunc(\n "GET /auth/admin/login", h)' ;;
+    dotted) registration='s.mux.HandleFunc("GET "+auth.AdminLoginPath, h)' ;;
+    trailing-comment) registration=$'router.HandleFunc( // ignored first-argument text\n "GET "+auth.AdminLoginPath, h)' ;;
+    # Unlike trailing-comment, open_call is already set on the comment line.
+    open-call-comment) registration=$'router.HandleFunc(\n // ignored text inside an open call\n "GET "+auth.AdminLoginPath, h)' ;;
+  esac
+  {
+    printf 'package main\n'
+    if [ "${form}" = alias ]; then
+      printf 'import login "example.test/receiver/internal/auth"\n'
+    else
+      printf 'import "example.test/receiver/internal/auth"\n'
+    fi
+    case "${form}" in
+      local) printf 'const AdminLoginPath = "/auth/admin/login"\n' ;;
+      grouped) printf 'const (\n AdminLoginPath = "/auth/admin/login"\n)\n' ;;
+    esac
+    printf 'func main() {\n %s\n}\n' "${registration}"
+  } > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 0 ] || fail "registration form ${form} should pass, got ${rc}: ${out}"
+  echo "ok: registration form ${form} verifies"
+done
+
+# Compose the live receiver shape: an import block, default and aliased
+# bindings, and grouped path constants in an imported directory.
+fixture="${work}/routes-import-block"
+cp -R "${work}/routes-constant" "${fixture}"
+cat > "${fixture}/apps/receiver/cmd/receiver/main.go" <<'GO'
+package main
+import (
+  "example.test/receiver/internal/auth"
+  login "example.test/receiver/internal/login"
+)
+func main() {
+  mux.HandleFunc("GET "+auth.AdminLoginPath, h)
+  mux.HandleFunc("GET "+login.AdminCallbackPath, h)
+}
+GO
+cat > "${fixture}/apps/receiver/internal/auth/admin.go" <<'GO'
+package auth
+const (
+  AdminLoginPath = "/auth/admin/login"
+  AdminCallbackPath = "/auth/admin/callback"
+)
+GO
+# Use separate packages for the alias, as in the real receiver import block.
+mkdir -p "${fixture}/apps/receiver/internal/login"
+cp "${fixture}/apps/receiver/internal/auth/admin.go" "${fixture}/apps/receiver/internal/login/admin.go"
+printf 'Start at GET /auth/admin/login or GET /auth/admin/callback.\n' > "${fixture}/docs/auth.md"
+rc=0; out="$(run_guard "${fixture}")" || rc=$?
+[ "${rc}" -eq 0 ] || fail "import-block composition should pass, got ${rc}: ${out}"
+echo "ok: import block joins default and aliased grouped constants"
+sed '/mux.HandleFunc/d' "${fixture}/apps/receiver/cmd/receiver/main.go" > "${fixture}/removed.go"
+mv "${fixture}/removed.go" "${fixture}/apps/receiver/cmd/receiver/main.go"
+rc=0; out="$(run_guard "${fixture}")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "import block without registrations should exit 1, got ${rc}: ${out}"
+echo "${out}" | grep -q '"/auth/admin/login"' || fail "removed import-block route not named: ${out}"
+echo "ok: import block alone cannot register grouped constants"
+
+# A present but invalid module file is a scan failure, not a missing route.
+for content in '// comment-only module file' 'module '; do
+  fixture="${work}/routes-bad-module"
+  mkdir -p "${fixture}/docs"
+  make_main_go "${fixture}"
+  printf '%s\n' "${content}" > "${fixture}/apps/receiver/go.mod"
+  printf 'Read GET /api/tenants/{id}.\n' > "${fixture}/docs/api.md"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 2 ] || fail "invalid go.mod should exit 2, got ${rc}: ${out}"
+  echo "${out}" | grep -q 'the route-path scan could not run' || fail "invalid module scan error not named: ${out}"
+done
+echo "ok: absent and empty module declarations fail closed through main"
+
+# The default mux is not served by the receiver. Neither its literal nor
+# constant registration (including a net/http alias) may verify a claim.
+for binding in http web; do
+  fixture="${work}/routes-default-mux-${binding}"
+  cp -R "${work}/routes-constant" "${fixture}"
+  {
+    printf 'package main\nimport "example.test/receiver/internal/auth"\n'
+    if [ "${binding}" = http ]; then
+      printf 'import "net/http"\n'
+    else
+      printf 'import web "net/http"\n'
+    fi
+    printf 'func main() {\n %s.HandleFunc("GET "+auth.AdminLoginPath, h)\n %s.HandleFunc("GET /api/stale", h)\n}\n' "${binding}" "${binding}"
+  } > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  printf 'Read GET /auth/admin/login and GET /api/stale.\n' > "${fixture}/docs/auth.md"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "default mux ${binding} should exit 1, got ${rc}: ${out}"
+  for path in /auth/admin/login /api/stale; do
+    echo "${out}" | grep -q "\"${path}\"" || fail "default mux claim ${path} not named: ${out}"
+  done
+  echo "ok: default mux ${binding} registrations cannot verify claims"
+
+  # Direct DefaultServeMux methods are the same unserved mux. Exercise both
+  # method names and both literal/constant paths through each import binding.
+  printf 'package main\nimport "example.test/receiver/internal/auth"\nimport %s "net/http"\nfunc main() {\n %s.DefaultServeMux.Handle("GET "+auth.AdminLoginPath, h)\n %s.DefaultServeMux.HandleFunc("GET /api/stale", h)\n}\n' \
+    "${binding}" "${binding}" "${binding}" > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "explicit DefaultServeMux ${binding} should exit 1, got ${rc}: ${out}"
+  for path in /auth/admin/login /api/stale; do
+    echo "${out}" | grep -q "\"${path}\"" || fail "explicit default mux claim ${path} not named: ${out}"
+  done
+  echo "ok: explicit DefaultServeMux ${binding} registrations cannot verify claims"
+
+  # Scope resolution is outside this source-shape scanner. A local variable
+  # shadowing the import alias is deliberately excluded rather than guessed.
+  printf 'package main\nimport %s "net/http"\nfunc main() {\n %s := %s.NewServeMux()\n %s.HandleFunc("GET /api/stale", h)\n}\n' \
+    "${binding}" "${binding}" "${binding}" "${binding}" > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  printf 'Read GET /api/stale.\n' > "${fixture}/docs/auth.md"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "unsupported alias shadow ${binding} should fail closed, got ${rc}: ${out}"
+  echo "${out}" | grep -q '"/api/stale"' || fail "unsupported shadow claim not named: ${out}"
+  echo "ok: unsupported import-alias shadow ${binding} fails closed"
+done
+
+# An unrelated directory with the same declared package/name cannot supply a
+# path for the imported package, regardless of source traversal order.
+for location in aaa zzz; do
+  fixture="${work}/routes-collision-${location}"
+  cp -R "${work}/routes-constant" "${fixture}"
+  mkdir -p "${fixture}/apps/receiver/${location}"
+  cp "${fixture}/apps/receiver/internal/auth/admin.go" "${fixture}/apps/receiver/${location}/admin.go"
+  printf 'package auth\nconst AdminLoginPath = "/auth/current"\n' > "${fixture}/apps/receiver/internal/auth/admin.go"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "package collision ${location} should fail, got ${rc}: ${out}"
+  echo "${out}" | grep -q '"/auth/admin/login"' || fail "collision claim not named: ${out}"
+  echo "ok: unrelated same-named package ${location} cannot satisfy a claim"
+done
+
+# Unsupported constant expressions must not register a truncated prefix.
+fixture="${work}/routes-concatenated"
+cp -R "${work}/routes-constant" "${fixture}"
+printf 'package auth\nconst AdminLoginPath = "/auth/admin/login" + "/new"\n' > "${fixture}/apps/receiver/internal/auth/admin.go"
+rc=0; out="$(run_guard "${fixture}")" || rc=$?
+[ "${rc}" -eq 1 ] || fail "concatenated constant should reject stale prefix, got ${rc}: ${out}"
+echo "${out}" | grep -q '"/auth/admin/login"' || fail "concatenated prefix not named: ${out}"
+echo "ok: concatenated constants cannot verify their first literal"
 
 # ... and a constant the receiver never defines is caught.
 mkdir -p "${work}/routes-constant-missing/docs" "${work}/routes-constant-missing/apps/receiver/cmd/receiver"

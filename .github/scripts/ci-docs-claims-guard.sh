@@ -234,31 +234,135 @@ scan_routes() {
     return 2
   fi
 
-  # Registered routes: the HandleFunc literals anywhere in the receiver, plus
-  # the `XxxPath = "/…"` constants those calls reference.  Each grep's status
-  # is captured on its own, so a broken grep reads as a broken scan, never as
-  # an empty registry.
-  local literals consts
-  literals="$(grep -rhoE '"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+/[^"]+"' "${receiver_dir}" --include='*.go' 2>/dev/null)" || status=$?
-  if [ "${status:-0}" -gt 1 ]; then
-    echo "route scan failed (grep exit ${status})" >&2
-    return 2
+  # Read shipped Go source separately from parsing so read failures cannot
+  # disappear behind a successful pipeline. Test fixtures are not live routes.
+  local source paths module=""
+  if [ -f "${receiver_dir}/go.mod" ]; then
+    module="$(sed -nE 's/^module[[:space:]]+([^[:space:]]+).*$/\1/p' "${receiver_dir}/go.mod")" || return 2
+    [ -n "${module}" ] || return 2
   fi
-  consts="$(grep -rhoE '[A-Za-z]*Path[[:space:]]*=[[:space:]]*"/[^"]+"' "${receiver_dir}" --include='*.go' 2>/dev/null)" || status=$?
-  if [ "${status:-0}" -gt 1 ]; then
+  status=0
+  source="$(grep -rH '^' "${receiver_dir}" --include='*.go' --exclude='*_test.go' 2>/dev/null)" || status=$?
+  if [ "${status}" -gt 1 ]; then
     echo "route scan failed (grep exit ${status})" >&2
     return 2
   fi
 
-  local registered
-  registered="$(printf '%s\n%s\n' "${literals}" "${consts}" \
-    | sed -E 's/^"[^[:space:]]+[[:space:]]+//' \
-    | grep -oE '/[^"]+' \
-    | strip_unbalanced_bracket | route_variants | normalise_route | sort -u)" || status=$?
-  if [ "${status:-0}" -gt 1 ]; then
-    echo "route scan failed (sed exit ${status})" >&2
+  # Recognise Handle/HandleFunc first arguments on dotted identifier receivers:
+  # "VERB /path" and "VERB "+pkg.XxxPath (or a local XxxPath).
+  # Join definitions by source directory and references by file-local imports,
+  # never by a mention in a redirect, handler argument, comment or raw string.
+  # This is a source-shape scan, not a Go evaluator; unsupported expressions
+  # do not add routes. Preserve quoted paths while stripping Go comments.
+  paths="$(awk -v root="${receiver_dir}/" -v module="${module}" '
+    BEGIN { rune = sprintf("%c", 39) }
+    {
+      file = substr($0, 1, index($0, ":") - 1)
+      $0 = substr($0, index($0, ":") + 1)
+      if (file != previous) {
+        block = raw = inimport = open_call = 0; pending = ""
+        previous = file
+      }
+      dir = file; sub(/\/[^\/]*$/, "", dir)
+      rel = substr(dir, length(root) + 1)
+      identity = module
+      if (rel != "") identity = identity "/" rel
+      code = ""; quoted = 0
+      for (i = 1; i <= length($0); i++) {
+        c = substr($0, i, 1); pair = substr($0, i, 2)
+        if (block) {
+          if (pair == "*/") { block = 0; i++; code = code " " }
+        } else if (raw) {
+          if (c == "`") raw = 0
+        } else if (quoted) {
+          code = code c
+          if (c == "\\") { code = code substr($0, ++i, 1) }
+          else if (c == quoted) quoted = 0
+        } else if (pair == "//") { break
+        } else if (pair == "/*") { block = 1; i++
+        } else if (c == "`") { raw = 1; code = code " "
+        } else {
+          code = code c
+          if (c == "\"" || c == rune) quoted = c
+        }
+      }
+      if (code ~ /^[[:space:]]*package[[:space:]]+/) {
+        pkg = code; sub(/^[[:space:]]*package[[:space:]]+/, "", pkg)
+        sub(/[[:space:];].*$/, "", pkg)
+        packages[identity] = pkg
+      }
+      entry = code
+      if (entry ~ /^[[:space:]]*import[[:space:]]*\(/) { inimport = 1; next }
+      if (inimport && entry ~ /^[[:space:]]*\)/) { inimport = 0; next }
+      if (inimport || entry ~ /^[[:space:]]*import[[:space:]]+/) {
+        sub(/^[[:space:]]*import[[:space:]]+/, "", entry)
+        if (entry ~ /^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*[[:space:]]+)?"[^"]+"[[:space:]]*$/) {
+          target = entry; sub(/^[^"]*"/, "", target); sub(/".*$/, "", target)
+          alias = entry; sub(/".*$/, "", alias); gsub(/[[:space:]]/, "", alias)
+          imports[file SUBSEP target] = alias
+        }
+      }
+      if (code ~ /^[[:space:]]*(const[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*Path[[:space:]]*=[[:space:]]*"\/[^\"]*"[[:space:]]*;?[[:space:]]*$/) {
+        name = code; sub(/^[[:space:]]*(const[[:space:]]+)?/, "", name)
+        sub(/[[:space:]]*=.*/, "", name)
+        path = code; sub(/^[^"]*"/, "", path); sub(/".*$/, "", path)
+        constants[identity SUBSEP name] = path
+      }
+      if (code ~ /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*([[:space:]]*\.[[:space:]]*[A-Za-z_][A-Za-z0-9_]*)*[[:space:]]*\.[[:space:]]*Handle(Func)?[[:space:]]*\(/) {
+        # net/http package calls and DefaultServeMux methods register on the
+        # unserved default mux. This name-based exclusion does not resolve Go
+        # lexical scopes: a local mux shadowing the import alias is unsupported
+        # and remains excluded (fail closed). Use a distinct mux identifier.
+        receiver = code; sub(/\.[[:space:]]*Handle(Func)?[[:space:]]*\(.*/, "", receiver)
+        gsub(/[[:space:]]/, "", receiver)
+        httpkey = file SUBSEP "net/http"
+        if (httpkey in imports) {
+          httpalias = imports[httpkey]
+          if (httpalias == "") httpalias = "http"
+          if (receiver == httpalias || receiver == httpalias ".DefaultServeMux") {
+            open_call = 0; pending = ""; next
+          }
+        }
+        open_call = 1
+        pending = code; sub(/^[^(]*\([[:space:]]*/, "", pending)
+      } else if (open_call) { pending = pending " " code }
+      if (!open_call || pending !~ /,/) next
+      arg = pending; sub(/,.*/, "", arg); pending = ""; open_call = 0
+      sub(/^[[:space:]]*/, "", arg); sub(/[[:space:]]*$/, "", arg)
+      if (arg ~ /^"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+\/[^\"]+"$/) {
+        sub(/^"[^[:space:]]+[[:space:]]+/, "", arg); sub(/"$/, "", arg)
+        print arg
+      } else if (arg ~ /^"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+"[[:space:]]*\+[[:space:]]*([A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-z0-9_]*Path$/) {
+        sub(/^[^+]*\+[[:space:]]*/, "", arg)
+        if (arg !~ /\./) localrefs[identity SUBSEP arg] = 1
+        else references[file SUBSEP arg] = 1
+      }
+    }
+    END {
+      for (ref in localrefs) if (ref in constants) print constants[ref]
+      for (ref in references) {
+        split(ref, parts, SUBSEP); split(parts[2], symbol, ".")
+        for (imp in imports) {
+          split(imp, binding, SUBSEP)
+          if (binding[1] != parts[1]) continue
+          alias = imports[imp]
+          if (alias == "") alias = packages[binding[2]]
+          key = binding[2] SUBSEP symbol[2]
+          if (alias == symbol[1] && key in constants) print constants[key]
+        }
+      }
+    }
+  ' <<< "${source}")" || {
+    echo "route scan failed (awk could not extract registrations)" >&2
     return 2
-  fi
+  }
+
+  local registered
+  registered="$(printf '%s\n' "${paths}" \
+    | strip_unbalanced_bracket | route_variants | normalise_route | sort -u)" || {
+    echo "route scan failed (route normalization failed)" >&2
+    return 2
+  }
 
   local ok=0 route matched reg site
   while IFS= read -r route; do
