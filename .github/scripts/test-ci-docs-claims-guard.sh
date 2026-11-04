@@ -535,6 +535,35 @@ rc=0; out="$(run_guard "${work}/routes-constant")" || rc=$?
 [ "${rc}" -eq 0 ] || fail "routes-constant should pass, got ${rc}: ${out}"
 echo "ok: a constant-registered route verifies"
 
+# Removing the registration must fail even when redirects still use the
+# constant. Neither comments nor handler arguments register the path.
+for use in redirect line-comment block-comment handler-argument string; do
+  fixture="${work}/routes-constant-unregistered-${use}"
+  mkdir -p "${fixture}/docs" "${fixture}/apps/receiver/cmd/receiver" "${fixture}/apps/receiver/internal/auth"
+  cp "${work}/routes-constant/apps/receiver/internal/auth/admin.go" "${fixture}/apps/receiver/internal/auth/admin.go"
+  cp "${work}/routes-constant/docs/auth.md" "${fixture}/docs/auth.md"
+  {
+    printf 'package main\nfunc main() {\n'
+    case "${use}" in
+      redirect) printf '  http.Redirect(w, r, auth.AdminLoginPath, http.StatusFound)\n' ;;
+      line-comment) printf '  // mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n' ;;
+      block-comment) printf '  /*\n  mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n  */\n' ;;
+      handler-argument) printf '  mux.HandleFunc("GET /health", redirect(auth.AdminLoginPath))\n' ;;
+      string)
+        # Literal Go raw string, not shell command substitution.
+        # shellcheck disable=SC2016
+        printf '  example := `\n  mux.HandleFunc("GET "+auth.AdminLoginPath, h)\n  `\n'
+        ;;
+    esac
+    printf '}\n'
+  } > "${fixture}/apps/receiver/cmd/receiver/main.go"
+  rc=0; out="$(run_guard "${fixture}")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "unregistered constant (${use}) should exit 1, got ${rc}: ${out}"
+  echo "${out}" | grep -q 'file=.*docs/auth.md,line=1.*"/auth/admin/login"' \
+    || fail "the unregistered constant claim (${use}) was not named at its site: ${out}"
+  echo "ok: an unregistered constant used in ${use} is caught and named"
+done
+
 # ... and a constant the receiver never defines is caught.
 mkdir -p "${work}/routes-constant-missing/docs" "${work}/routes-constant-missing/apps/receiver/cmd/receiver"
 cat > "${work}/routes-constant-missing/apps/receiver/cmd/receiver/main.go" <<'GO'

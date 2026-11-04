@@ -234,31 +234,83 @@ scan_routes() {
     return 2
   fi
 
-  # Registered routes: the HandleFunc literals anywhere in the receiver, plus
-  # the `XxxPath = "/…"` constants those calls reference.  Each grep's status
-  # is captured on its own, so a broken grep reads as a broken scan, never as
-  # an empty registry.
-  local literals consts
-  literals="$(grep -rhoE '"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+/[^"]+"' "${receiver_dir}" --include='*.go' 2>/dev/null)" || status=$?
-  if [ "${status:-0}" -gt 1 ]; then
-    echo "route scan failed (grep exit ${status})" >&2
-    return 2
-  fi
-  consts="$(grep -rhoE '[A-Za-z]*Path[[:space:]]*=[[:space:]]*"/[^"]+"' "${receiver_dir}" --include='*.go' 2>/dev/null)" || status=$?
-  if [ "${status:-0}" -gt 1 ]; then
+  # Read shipped Go source separately from parsing so read failures cannot
+  # disappear behind a successful pipeline. Test fixtures are not live routes.
+  local source paths
+  status=0
+  source="$(grep -rh '^' "${receiver_dir}" --include='*.go' --exclude='*_test.go' 2>/dev/null)" || status=$?
+  if [ "${status}" -gt 1 ]; then
     echo "route scan failed (grep exit ${status})" >&2
     return 2
   fi
 
-  local registered
-  registered="$(printf '%s\n%s\n' "${literals}" "${consts}" \
-    | sed -E 's/^"[^[:space:]]+[[:space:]]+//' \
-    | grep -oE '/[^"]+' \
-    | strip_unbalanced_bracket | route_variants | normalise_route | sort -u)" || status=$?
-  if [ "${status:-0}" -gt 1 ]; then
-    echo "route scan failed (sed exit ${status})" >&2
+  # Recognise the receiver's current mux.Handle/HandleFunc first-argument
+  # forms: "VERB /path" and "VERB "+pkg.XxxPath (or a local XxxPath).
+  # Join constant definitions to registration references by package and name,
+  # never by a mention in a redirect, handler argument, comment or raw string.
+  # This is a source-shape scan, not a Go evaluator; unsupported expressions
+  # do not add routes. Preserve quoted paths while stripping Go comments.
+  paths="$(awk '
+    BEGIN { rune = sprintf("%c", 39) }
+    {
+      code = ""; quoted = 0
+      for (i = 1; i <= length($0); i++) {
+        c = substr($0, i, 1); pair = substr($0, i, 2)
+        if (block) {
+          if (pair == "*/") { block = 0; i++; code = code " " }
+        } else if (raw) {
+          if (c == "`") raw = 0
+        } else if (quoted) {
+          code = code c
+          if (c == "\\") { code = code substr($0, ++i, 1) }
+          else if (c == quoted) quoted = 0
+        } else if (pair == "//") { break
+        } else if (pair == "/*") { block = 1; i++
+        } else if (c == "`") { raw = 1; code = code " "
+        } else {
+          code = code c
+          if (c == "\"" || c == rune) quoted = c
+        }
+      }
+      if (code ~ /^[[:space:]]*package[[:space:]]+/) {
+        pkg = code; sub(/^[[:space:]]*package[[:space:]]+/, "", pkg)
+        sub(/[[:space:];].*$/, "", pkg); pending = ""
+      }
+      if (code ~ /^[[:space:]]*(const[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*Path[[:space:]]*=[[:space:]]*"\//) {
+        name = code; sub(/^[[:space:]]*(const[[:space:]]+)?/, "", name)
+        sub(/[[:space:]]*=.*/, "", name)
+        path = code; sub(/^[^"]*"/, "", path); sub(/".*$/, "", path)
+        constants[pkg "." name] = path
+      }
+      if (code ~ /^[[:space:]]*mux[[:space:]]*\.[[:space:]]*Handle(Func)?[[:space:]]*\(/) {
+        pending = code; sub(/^[^(]*\([[:space:]]*/, "", pending)
+      } else if (pending != "") { pending = pending " " code }
+      if (pending == "" || pending !~ /,/) next
+      arg = pending; sub(/,.*/, "", arg); pending = ""
+      sub(/^[[:space:]]*/, "", arg); sub(/[[:space:]]*$/, "", arg)
+      if (arg ~ /^"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+\/[^\"]+"$/) {
+        sub(/^"[^[:space:]]+[[:space:]]+/, "", arg); sub(/"$/, "", arg)
+        print arg
+      } else if (arg ~ /^"(GET|POST|PUT|PATCH|DELETE|OPTIONS)[[:space:]]+"[[:space:]]*\+[[:space:]]*([A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-z0-9_]*Path$/) {
+        sub(/^[^+]*\+[[:space:]]*/, "", arg)
+        if (arg !~ /\./) arg = pkg "." arg
+        references[arg] = 1
+      }
+    }
+    END {
+      for (ref in references) if (ref in constants) print constants[ref]
+    }
+  ' <<< "${source}")" || {
+    echo "route scan failed (awk could not extract registrations)" >&2
     return 2
-  fi
+  }
+
+  local registered
+  registered="$(printf '%s\n' "${paths}" \
+    | strip_unbalanced_bracket | route_variants | normalise_route | sort -u)" || {
+    echo "route scan failed (route normalization failed)" >&2
+    return 2
+  }
 
   local ok=0 route matched reg site
   while IFS= read -r route; do
