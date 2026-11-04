@@ -838,3 +838,46 @@ test("the promotion gate keys its answer per candidate", async () => {
   assert.deepEqual(out.promoted, [{ rule_body: "a real convention" }]);
   assert.deepEqual(out.held, [{ rule_body: "a one-off remark" }]);
 });
+
+test("a partial answer holds the candidates it did not answer", async () => {
+  // The null branch above promotes everything, but a response that
+  // EXISTS and is missing one candidate's key is the opposite
+  // direction: `clearsThreshold(undefined)` does not clear, so that
+  // candidate is held. Defense in depth — the real client throws on
+  // a missing key, so this shape cannot reach the gate today — and
+  // the hold is the conservative side for a gate that decides what
+  // reaches every later review (PR #853 F3, settled on review).
+  const deps = depsWith({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async () => noulAnswer("promote_0", 0.95),
+  });
+  const out = await shouldPromoteMinedRules(
+    [{ rule_body: "answered candidate" }, { rule_body: "unanswered candidate" }],
+    ctx(),
+    deps,
+  );
+  assert.deepEqual(out.promoted, [{ rule_body: "answered candidate" }]);
+  assert.deepEqual(out.held, [{ rule_body: "unanswered candidate" }]);
+});
+
+test("held candidates are logged with their rule text", async () => {
+  // A hold must leave evidence: the gate's job is to keep a weak
+  // rule off the panel, and the run log is where an operator can
+  // see what was held back without re-running the miner
+  // (PR #853 F1, settled on review).
+  const logs: Array<{ stage: string; msg: string; extra?: unknown }> = [];
+  const deps = minerDeps({
+    env: { BOOP_DECISION_MINED_RULE_PROMOTE: "1" },
+    decide: async () => noulAnswer("promote_0", 0.05),
+    log: (stage: string, msg: string, extra?: unknown) => {
+      logs.push({ stage, msg, extra });
+    },
+  });
+  const out = await runMinedRulesMiner(minerCtx(), deps, [CONFIRMED]);
+  assert.equal(out.length, 0, "the low answer holds the candidate");
+  const held = logs.find((l) => l.msg === "the promotion gate held candidates back");
+  assert.ok(held, "the hold is logged");
+  assert.deepEqual((held.extra as { rule_bodies?: string[] }).rule_bodies, [
+    "Keep payloads emoji-free.",
+  ]);
+});

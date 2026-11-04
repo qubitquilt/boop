@@ -718,9 +718,19 @@ export async function shouldPromoteMinedRules<T extends MinedRuleLike>(
     ctx,
     deps,
   );
-  // No answer is not a "no": promote, which is today's behaviour.
+  // A null response is not a "no": the switch is off, the call
+  // threw, the breaker is open — promote, which is today's
+  // behaviour. This branch is whole-call; the per-candidate branch
+  // below is the opposite direction.
   if (!response) return { promoted: candidates, held: [] };
 
+  // Per candidate the direction flips: `clearsThreshold` reads an
+  // absent or unreadable answer as NOT clearing, so that candidate
+  // is held. That is this gate's conservative direction — a rule
+  // that should not be on the panel costs attention every review, a
+  // held rule costs one missed suggestion — and it is defense in
+  // depth: a response missing a key throws in
+  // `parseDecisionsResponse` and never reaches this loop (PR #853 F3).
   const cleared = new Set<T>();
   targets.forEach((c, i) => {
     const answer = response.answers[`promote_${i}`];

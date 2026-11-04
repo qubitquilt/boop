@@ -85,9 +85,14 @@ const DECIDED_REASON =
 // The note appended to an escalated body. Written once so the regex
 // path and the decision path cannot drift into two notices that read
 // differently in the same posted comment.
+//
+// The second sentence is worded as the runner's judgment, not as a
+// fact about the line: the regex is a loose heuristic and the
+// decision names a tier from a bounded body, so neither path may
+// state as fact what it only judged (PR #853 F2).
 const ESCALATION_NOTE =
   `SKILL.md says "No emoji in any comment body. Emoji belongs only in chrome — the status thread, the review header, the README — not in user-visible payloads." ` +
-  `The 🐾 here is in a code path that builds a payload string; strip all emoji from payloads; there is no emote exception for user-visible strings.`;
+  `The runner judged this body to be emoji in a user-visible payload, not chrome; strip all emoji from payloads; there is no emote exception for user-visible strings.`;
 
 /**
  * Does the regex say this finding violates the payload-emoji rule?
@@ -161,6 +166,10 @@ function escalatePass(
       // regex cannot tell apart. Only a promotion is counted, and
       // only a promotion is annotated: a de-escalated finding is
       // not a rule violation, so it ships as the expert wrote it.
+      // An equal tier is the same shape: the regex flagged the
+      // finding, the model judged the reported tier right, and the
+      // note — which marks severity changes only — stays off
+      // (PR #853 F4, settled on review).
       const promotion = isPromotion(f.severity, decided);
       if (promotion) {
         escalated += 1;

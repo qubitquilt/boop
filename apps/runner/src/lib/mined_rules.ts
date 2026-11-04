@@ -45,6 +45,14 @@ export const MINED_RULES_MAX_STEPS = 1;
 export const MINED_RULES_TIMEOUT_MS = 120_000;
 
 /**
+ * HELD_RULE_LOG_MAX_CHARS truncates each held rule body in the
+ * miner's hold log. The log carries the evidence a hold decision
+ * was made on, not the full text: the candidate cap bounds how
+ * many entries a hold can have, this bounds each one.
+ */
+const HELD_RULE_LOG_MAX_CHARS = 200;
+
+/**
  * MinedRuleCandidate is a rule proposed by the miner.
  */
 export type MinedRuleCandidate = {
@@ -301,6 +309,15 @@ export async function runMinedRulesMiner(
 		deps.log?.("mined-rules", "the promotion gate held candidates back", {
 			held: gate.held.length,
 			promoted: gate.promoted.length,
+			// The held rule text rides the run log so a hold is
+			// reviewable evidence rather than a count (PR #853 F1):
+			// the gate keeps a weak rule off the panel, and an
+			// operator who disagrees should be able to see what was
+			// held back without re-running the miner. Truncated per
+			// body — the log is not the store.
+			rule_bodies: gate.held.map((c) =>
+				c.rule_body.slice(0, HELD_RULE_LOG_MAX_CHARS),
+			),
 		});
 	}
 	return gate.promoted;
