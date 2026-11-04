@@ -461,9 +461,14 @@ test("no decision shares the fallback breaker key", () => {
   // spelling private and derives it from the constant, so renaming
   // the key keeps this honest. A future decision named like the
   // fallback would silently share the fallback breaker.
-  for (const name of Object.keys(DECISION_POLICY)) {
+  const names = Object.keys(DECISION_POLICY);
+  assert.ok(names.length > 0, "the policy table must not be empty");
+  for (const name of names) {
     assert.equal(sharesFallbackBreaker(name), false, name);
   }
+  // The positive case pins the predicate to the real key. If the key
+  // is ever renamed, this line fails and the test moves with it.
+  assert.equal(sharesFallbackBreaker("unnamed"), true);
 });
 
 // --- per-decision breakers (BOOP-483) --------------------------------------

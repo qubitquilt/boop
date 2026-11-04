@@ -118,11 +118,11 @@ const decisionBreakers = new Map<string, BreakerState>();
 const UNSPECIFIED_DECISION_KEY = "unnamed";
 
 /**
- * True when a name would share the fallback breaker's Map entry.
- * Exported instead of the key so the spelling stays out of the
- * module's contract, while a test can still prove that no decision
- * name collides with the fallback — the one invariant the shared Map
- * makes worth checking.
+ * Test seam: answers whether a name would share the fallback
+ * breaker's Map entry, so a test can prove that no decision name
+ * collides with the fallback. The key itself stays private — no
+ * production caller exists; production keys the Map only through
+ * `breakerKey`.
  */
 export function sharesFallbackBreaker(name: string): boolean {
   return name === UNSPECIFIED_DECISION_KEY;
@@ -142,8 +142,17 @@ export type BreakerRef =
   | { kind: "fallback" };
 
 function breakerLabel(breaker: BreakerRef): string {
-  if (breaker.kind === "decision") return breaker.name;
-  return breaker.kind === "run-wide" ? "run-wide" : UNSPECIFIED_DECISION_KEY;
+  // A switch with no default: adding a BreakerRef kind fails
+  // compilation here instead of silently labeling it as the fallback
+  // key.
+  switch (breaker.kind) {
+    case "decision":
+      return breaker.name;
+    case "run-wide":
+      return "run-wide";
+    case "fallback":
+      return UNSPECIFIED_DECISION_KEY;
+  }
 }
 
 /**
