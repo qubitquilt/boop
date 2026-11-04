@@ -52,6 +52,17 @@ export type TenantMember = components["schemas"]["TenantMember"];
 export type TenantAuditResponse = components["schemas"]["TenantAuditResponse"];
 export type RunStatus = components["schemas"]["RunStatus"];
 export type TrackedPRReviewStatus = components["schemas"]["TrackedPRReviewStatus"];
+export type FixPromptCounts = components["schemas"]["FixPromptCounts"];
+export type TenantRunFixPromptResponse = components["schemas"]["TenantRunFixPromptResponse"];
+export type TenantPRFixPromptResponse = components["schemas"]["TenantPRFixPromptResponse"];
+// The filters, read off the operations' query parameters (the request
+// contract) rather than the response's echo of them.
+export type RunFixPromptInclude = NonNullable<
+  NonNullable<operations["getTenantRunFixPrompt"]["parameters"]["query"]>["include"]
+>;
+export type PRFixPromptState = NonNullable<
+  NonNullable<operations["getTenantPRFixPrompt"]["parameters"]["query"]>["state"]
+>;
 
 /**
  * tenantLoginURL builds the receiver OAuth entry point for
@@ -77,12 +88,40 @@ export class TenantApiClient extends BoopApiClient {
     )) as TenantRun;
   }
 
+  /** GET .../runs/{runID}/fix-prompt — one review's findings as an agent prompt (BOOP-481). Omitted include takes the receiver's default, actionable. */
+  async getTenantRunFixPrompt(
+    id: string,
+    runId: string,
+    include?: RunFixPromptInclude,
+  ): Promise<TenantRunFixPromptResponse> {
+    const query = include ? `?include=${encodeURIComponent(include)}` : "";
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/fix-prompt${query}`,
+    )) as TenantRunFixPromptResponse;
+  }
+
   /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number} — the one-fetch PR detail (BOOP-122). */
   async getTenantPRDetail(id: string, owner: string, repo: string, number: number): Promise<TenantPRDetailResponse> {
     return (await this.dispatchJSON(
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}`,
     )) as TenantPRDetailResponse;
+  }
+
+  /** GET .../prs/{owner}/{repo}/{number}/fix-prompt — the PR's findings across reviews as an agent prompt (BOOP-481). Omitted state takes the receiver's default, open. */
+  async getTenantPRFixPrompt(
+    id: string,
+    owner: string,
+    repo: string,
+    number: number,
+    state?: PRFixPromptState,
+  ): Promise<TenantPRFixPromptResponse> {
+    const query = state ? `?state=${encodeURIComponent(state)}` : "";
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/fix-prompt${query}`,
+    )) as TenantPRFixPromptResponse;
   }
 
   /** GET .../runs/{runID}/findings — the findings tab. */

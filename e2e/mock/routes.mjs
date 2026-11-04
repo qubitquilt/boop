@@ -38,6 +38,7 @@ import {
   RUN_99_ARTIFACTS,
   RUN_99_FEEDBACK,
   RUN_99_FINDINGS,
+  RUN_99_FIX_PROMPT,
   RUN_99_TELEMETRY,
   SKILLS,
   TENANT_CONFIG,
@@ -52,6 +53,7 @@ import {
   TENANT_SKILLS,
   TENANT_SUMMARY,
   tenantAuditFixture,
+  tenantPrFixPrompt,
   tenantPrsFixture,
   tenantReportFixture,
 } from "./fixtures/tenant.mjs";
@@ -75,10 +77,14 @@ export const ROUTES = new Map([
   ["/api/tenants/acme/runs/run-99/telemetry", RUN_99_TELEMETRY],
   ["/api/tenants/acme/runs/run-99/artifacts", RUN_99_ARTIFACTS],
   ["/api/tenants/acme/runs/run-99/feedback", RUN_99_FEEDBACK],
+  ["/api/tenants/acme/runs/run-99/fix-prompt", RUN_99_FIX_PROMPT],
   ["/api/tenants/acme/prs", tenantPrsFixture],
   // BOOP-129: the one-fetch PR aggregate. The path segments are the
   // PR's owner/repo, not the tenant slug.
   ["/api/tenants/acme/prs/qubitquilt/boop/357", TENANT_PR_357],
+  // BOOP-482: function-valued so the dialog's state filter narrows the
+  // prompt and its counts the way the receiver's query does.
+  ["/api/tenants/acme/prs/qubitquilt/boop/357/fix-prompt", tenantPrFixPrompt],
   ["/api/tenants/acme/audit", tenantAuditFixture],
   ["/api/tenants/acme/repos", TENANT_REPOS],
   ["/api/tenants/acme/members", TENANT_MEMBERS],

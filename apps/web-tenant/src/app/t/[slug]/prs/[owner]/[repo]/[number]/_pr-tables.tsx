@@ -20,6 +20,7 @@ import type { TenantPRDetailResponse, TenantPRFinding } from "@boop/api-client/t
 import { fmtDateTime, fmtDuration, fmtUSD, runDurationMs } from "@/lib/client-api";
 import { githubPullURL } from "@/lib/github";
 import { cn } from "@boop/ui/lib/utils";
+import { PromptAgentDialog } from "@/app/_components/prompt-agent-dialog";
 
 const mono: React.CSSProperties = {
   fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
@@ -148,6 +149,12 @@ export function PRDetailTables({
                 ? ` · showing the 200 newest of ${detail.findings_total}`
                 : ""
             }`}
+          />
+        }
+        actions={
+          <PromptAgentDialog
+            slug={slug}
+            source={{ kind: "pr", owner, repo, number }}
           />
         }
       >

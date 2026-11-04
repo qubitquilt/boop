@@ -198,6 +198,84 @@ Scenario("a severity tag filters the findings table", async ({ I }) => {
   });
 });
 
+Scenario("the prompt dialog follows the findings state filter", async ({ I }) => {
+  await openTenant(I, { path: "/prs/qubitquilt/boop/357" });
+  await I.usePlaywrightTo("settle the PR page", async ({ page }) => {
+    await page.waitForLoadState("networkidle");
+  });
+  await I.usePlaywrightTo("grant clipboard access", async ({ page }) => {
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: SURFACES.tenant,
+      });
+  });
+
+  I.click({ role: "button", name: "Prompt agent", exact: true });
+
+  await I.usePlaywrightTo("the prompt follows the state filter", async ({ page }) => {
+    const dialog = page.getByRole("dialog", { name: "Prompt agent" });
+    const prompt = dialog.locator("pre");
+
+    // The API's default state is open: the first prompt names the open
+    // finding and says what the filter left out.
+    await prompt
+      .filter({ hasText: "Blocking: the loop skips the last element" })
+      .waitFor({ timeout: 15000 });
+    await dialog
+      .getByText("Coverage: 1 of 2 findings shown (1 excluded by the filter).")
+      .waitFor();
+    await dialog.getByText("boop prs prompt qubitquilt/boop#357 --state open").waitFor();
+
+    // Positive control for the run-scope check below: the same locator
+    // matches here, so a count of 0 there cannot mean "the locator is
+    // wrong". The single-select ToggleGroup root is also a named
+    // radiogroup, with the radios inside it.
+    const filter = dialog.getByLabel("Findings to include");
+    if ((await filter.count()) !== 1) {
+      throw new Error("the PR dialog is missing its findings filter");
+    }
+    if (
+      (await dialog
+        .getByRole("radiogroup", { name: "Findings to include" })
+        .count()) !== 1
+    ) {
+      throw new Error("the findings filter is not a named radiogroup");
+    }
+
+    // Switching refetches: the text moves to the resolved finding.
+    await filter.getByRole("radio", { name: "Resolved", exact: true }).click();
+    await prompt
+      .filter({ hasText: "Wasteful duplicate call" })
+      .waitFor({ timeout: 15000 });
+    if ((await prompt.textContent()).includes("the loop skips the last element")) {
+      throw new Error("the resolved prompt still names the open finding");
+    }
+
+    // All carries both rows and its own coverage count.
+    await filter.getByRole("radio", { name: "All", exact: true }).click();
+    await dialog.getByText("Coverage: 2 of 2 findings shown.").waitFor({ timeout: 15000 });
+    const all = await prompt.textContent();
+    for (const headline of [
+      "the loop skips the last element",
+      "Wasteful duplicate call",
+    ]) {
+      if (!all.includes(headline)) throw new Error(`the all prompt is missing "${headline}"`);
+    }
+
+    await dialog.getByRole("button", { name: "Copy prompt", exact: true }).click();
+    await dialog.getByText("Copied to the clipboard.").waitFor({ timeout: 5000 });
+    // The notice alone only proves the button fired. The clipboard must
+    // hold the prompt on screen, for the filter that is on screen.
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    if (copied !== all) {
+      throw new Error("the clipboard does not hold the prompt that is shown");
+    }
+  });
+
+  I.seeNoConsoleErrors();
+});
+
 Feature("Run detail tabs");
 
 Scenario("findings and telemetry tabs load without an error boundary", async ({ I }) => {
@@ -210,6 +288,32 @@ Scenario("findings and telemetry tabs load without an error boundary", async ({ 
   I.waitForText("Total tokens", 15);
   I.see("6,000");
   I.see("$0.4200");
+});
+
+Scenario("the run prompt dialog shows the actionable prompt", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99" });
+  I.waitForText("Review summary", 20);
+  I.click({ role: "button", name: "Prompt agent", exact: true });
+
+  await I.usePlaywrightTo("the run prompt opens", async ({ page }) => {
+    const dialog = page.getByRole("dialog", { name: "Prompt agent" });
+    await dialog
+      .locator("pre")
+      .filter({ hasText: "Vague phrasing" })
+      .waitFor({ timeout: 15000 });
+    await dialog.getByText("Coverage: 1 of 1 finding shown.").waitFor();
+    // The hint is the CLI command for this run, default include.
+    await dialog.getByText("boop runs prompt run-99").waitFor();
+    // The run scope keeps the actionables: no lifecycle filter at all.
+    // The locator is the label, not a role, so it cannot pass vacuously
+    // on a role this dialog never renders; the PR scenario's positive
+    // control proves the same locator does match when the filter exists.
+    if ((await dialog.getByLabel("Findings to include").count()) !== 0) {
+      throw new Error("the run dialog offered a state filter");
+    }
+  });
+
+  I.seeNoConsoleErrors();
 });
 
 Feature("Tenant responsive");

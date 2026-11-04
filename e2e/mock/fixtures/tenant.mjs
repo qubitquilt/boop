@@ -538,6 +538,96 @@ export const TENANT_PR_357 = {
 };
 
 /**
+ * BOOP-482: the agent fix-prompt routes. The PR scope applies the
+ * dialog's state filter and moves its coverage counts with it, so a
+ * spec can switch the control and see both the prompt text and the
+ * counts change. Severity is unfiltered, so the echo is the full
+ * ladder, the way the receiver replies when severity is absent.
+ */
+export const RUN_99_FIX_PROMPT = {
+  run_id: "run-99",
+  owner: "qubitquilt",
+  repo: "boop",
+  pr_number: 357,
+  head_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+  include: "actionable",
+  findings: [
+    {
+      pk: 1,
+      id: "f-1",
+      lens: "clarity-patterns",
+      severity: "info",
+      path: "src/example.ts",
+      line: 9,
+      headline: "Vague phrasing",
+      rationale: "Reword for clarity.",
+      posted: false,
+      recorded_at: "2026-09-01T12:01:00Z",
+    },
+  ],
+  counts: { total: 1, included: 1, excluded: 0 },
+  prompt: [
+    "# Fix the Boop review findings on qubitquilt/boop#357",
+    "",
+    "- Scope: run run-99 (the findings from this one review)",
+    "- Filter: include=actionable",
+    "Coverage: 1 of 1 findings shown",
+    "",
+    "# Findings (most severe first)",
+    "",
+    "## Finding f-1 (pk 1, not posted)",
+    "headline: Vague phrasing",
+  ].join("\n"),
+  generated_at: "2026-10-12T09:00:00Z",
+};
+
+export function tenantPrFixPrompt(searchParams) {
+  const state = searchParams.get("state") ?? "open";
+  const matching = TENANT_PR_357.findings.filter(
+    (finding) => state === "all" || finding.state === state,
+  );
+  const total = TENANT_PR_357.findings.length;
+  const included = matching.length;
+  const findingBlocks = matching.map(
+    (finding) => `## Finding ${finding.fingerprint}\nheadline: ${finding.headline}`,
+  );
+  return {
+    owner: "qubitquilt",
+    repo: "boop",
+    pr_number: 357,
+    head_sha: "27a1e98ecbdef56",
+    state,
+    severity: ["blocking", "follow-up", "optional", "info"],
+    findings: matching.map((finding) => ({
+      fingerprint: finding.fingerprint,
+      lens: finding.lens,
+      severity: finding.severity,
+      path: finding.path,
+      line: finding.line,
+      headline: finding.headline,
+      rationale: finding.rationale,
+      state: finding.state,
+      last_seen_run_id: finding.last_seen_run_id,
+      last_seen_at: finding.last_seen_at,
+    })),
+    counts: { total, included, excluded: total - included },
+    truncated: false,
+    prompt: [
+      "# Fix the Boop review findings on qubitquilt/boop#357",
+      "",
+      "- Scope: the whole PR (findings across every review)",
+      `- Filter: state=${state}`,
+      `Coverage: ${included} of ${total} findings shown`,
+      "",
+      "# Findings (most severe first)",
+      "",
+      ...findingBlocks,
+    ].join("\n"),
+    generated_at: "2026-10-12T09:00:00Z",
+  };
+}
+
+/**
  * The tenant reports page fetches one dimension per card:
  * /api/tenants/<id>/reports/<dimension>, each returning a bucketed
  * series (openapi ReportByModel/BySkill/ByUser/ByRepo). A singleton
