@@ -18,6 +18,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   parseFrontmatter,
@@ -27,6 +28,36 @@ import {
 } from "./prompt_parts.ts";
 
 // --- untrusted content ---------------------------------------------------
+
+// BOOP-486: the receiver's fix_prompt_test.go reads this same golden
+// fixture. Expected bytes are checked in, not built by either wrapper.
+const UNTRUSTED_FIXTURE = JSON.parse(
+  readFileSync(
+    new URL("./prompt_parts/testdata/wrap_untrusted.json", import.meta.url),
+    "utf8",
+  ),
+) as {
+  cases: Array<{
+    name: string;
+    bodies: string[];
+    delimiters: { open: string; close: string };
+    wrapped: string[];
+  }>;
+};
+
+assert.ok(UNTRUSTED_FIXTURE.cases.length > 0, "the shared fixture has no cases");
+for (const c of UNTRUSTED_FIXTURE.cases) {
+  test(`untrusted framing shared fixture: ${c.name}`, () => {
+    assert.ok(c.bodies.length > 0, "the fixture case has no bodies");
+    assert.equal(c.wrapped.length, c.bodies.length, "one expected block per body");
+    const delimiters = untrustedDelimiters(c.bodies.join("\n"));
+    assert.deepEqual(delimiters, c.delimiters);
+    assert.deepEqual(
+      c.bodies.map((body) => wrapUntrusted(body, delimiters)),
+      c.wrapped,
+    );
+  });
+}
 
 test("a hostile body cannot close the delimiter", () => {
   const hostile = [

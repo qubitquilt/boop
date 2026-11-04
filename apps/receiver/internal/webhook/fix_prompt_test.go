@@ -7,10 +7,55 @@ package webhook
 // (auth, filters, counts over real rows) is boop481_test.go's job.
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// BOOP-486: the runner's prompt_parts.test.ts reads this same golden
+// fixture. Expected bytes are checked in, not built by either wrapper.
+func TestFixPromptUntrustedSharedFixture(t *testing.T) {
+	const fixturePath = "../../../runner/src/lib/prompt_parts/testdata/wrap_untrusted.json"
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read the shared fixture %s: %v", fixturePath, err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Name       string   `json:"name"`
+			Bodies     []string `json:"bodies"`
+			Delimiters struct {
+				Open  string `json:"open"`
+				Close string `json:"close"`
+			} `json:"delimiters"`
+			Wrapped []string `json:"wrapped"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("parse the shared fixture: %v", err)
+	}
+	if len(fixture.Cases) == 0 {
+		t.Fatal("the shared fixture has no cases")
+	}
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			if len(c.Bodies) == 0 || len(c.Wrapped) != len(c.Bodies) {
+				t.Fatal("the fixture case must have bodies and one expected block per body")
+			}
+			open, close := fixPromptUntrustedDelimiters(c.Bodies...)
+			if open != c.Delimiters.Open || close != c.Delimiters.Close {
+				t.Errorf("delimiters = %q, %q; want %q, %q", open, close, c.Delimiters.Open, c.Delimiters.Close)
+			}
+			for i, body := range c.Bodies {
+				if got := wrapUntrusted(body, open, close); got != c.Wrapped[i] {
+					t.Errorf("block %d = %q; want %q", i, got, c.Wrapped[i])
+				}
+			}
+		})
+	}
+}
 
 func fixPromptTestHeader(scope FixPromptScope) FixPromptHeader {
 	return FixPromptHeader{
