@@ -622,9 +622,10 @@ export async function decideRuleEscalation(
           // is a tool artifact, and a review-size diff would dwarf
           // every question in the request.
           diff: {
-            // The paths come from ctx alone: a second copy on the
-            // caller's side could disagree with it.
-            files: (ctx.changedPaths ?? []).slice(0, ESCALATE_MAX_FILES),
+            // The full changed set when the scope resolved it: the
+            // selection can review a narrower subset, and the model
+            // should judge the change, not the reviewed slice.
+            files: escalationFiles(ctx, deps),
             summary: (summary ?? "").slice(0, ESCALATE_MAX_SUMMARY_CHARS),
           },
           findings: targets.map(escalationStateFor),
@@ -670,6 +671,24 @@ function escalationStateFor(f: Finding) {
     line: f.line ?? 0,
     body: (f.body || "").slice(0, ESCALATE_MAX_BODY_CHARS),
   };
+}
+
+// The file list the decision sees. The scope owns the PR's changed
+// set; the selection can narrow to a reviewed subset, so prefer the
+// scope and fall back to whatever the pipeline recorded. A cut is
+// logged: a silent truncation would leave the model judging a
+// partial list with no signal anywhere.
+function escalationFiles(ctx: Ctx, deps: Deps): readonly string[] {
+  const all = ctx.scope?.changedFiles ?? ctx.changedPaths ?? [];
+  const files = all.slice(0, ESCALATE_MAX_FILES);
+  if (all.length > files.length) {
+    deps.log?.("decisions", "escalation file list truncated", {
+      total: all.length,
+      sent: files.length,
+      cap: ESCALATE_MAX_FILES,
+    });
+  }
+  return files;
 }
 
 function isSeverity(value: string): value is Severity {

@@ -96,11 +96,18 @@ export async function killFilterSubStage(
   // Optional / Follow-up. Both run before the narrator sees
   // the findings, so the summary's triage table reflects
   // the rule-aware severity.
+  // A placeholder walkthrough says nothing about the change, so it
+  // must not reach the decision as if it did. The narrate stage sets
+  // ctx.walkthroughIsPlaceholder, but that runs after this stage; the
+  // sentinel prefix is the signal available here.
+  const walkthroughSummary = state.walkthrough?.startsWith("(walkthrough unavailable")
+    ? undefined
+    : state.walkthrough;
   const escalated = await escalateFindingsWithDecision(
     state.findings,
     // The walkthrough is the one input ctx does not carry; the changed
-    // paths come from ctx.changedPaths inside the decision.
-    state.walkthrough,
+    // paths come from ctx.scope / ctx.changedPaths inside the decision.
+    walkthroughSummary,
     ctx,
     deps,
   );

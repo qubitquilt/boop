@@ -959,6 +959,41 @@ test("a failed decision call logs to errlog, not log", async () => {
   assert.match(String(errs[0]?.[1]), /complexity decision failed/);
 });
 
+test("a failed decision with neither logger resolves to null instead of throwing", async () => {
+  // The failure path logs through a helper whose call is optional;
+  // a seam that supplies no logger must still get the fallback
+  // answer, not a TypeError from inside the catch.
+  const deps = depsWith({
+    env: { BOOP_DECISION_COMPLEXITY: "1" },
+    log: undefined,
+    errlog: undefined,
+    decide: async () => {
+      throw new Error("decisions unreachable");
+    },
+  });
+  assert.equal(await decideComplexityTier(FINGERPRINT, ctx(), deps), null);
+});
+
+test("the escalation file list truncates at 40 and logs the cut", async () => {
+  const logs: unknown[][] = [];
+  const deps = depsWith({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    log: (...args: unknown[]) => logs.push(args),
+    decide: async () => choiceAnswer("sev_0", "blocking"),
+  });
+  const many = Array.from({ length: 45 }, (_, i) => `src/f${i}.ts`);
+  const out = await decideRuleEscalation(
+    [PAYLOAD_FINDING],
+    undefined,
+    { ...ctx(), changedPaths: many } as Ctx,
+    deps,
+  );
+  assert.equal(out.get("O-1"), "blocking");
+  const truncated = logs.find((l) => String(l[1]).includes("truncated"));
+  assert.ok(truncated, "the cut is logged");
+  assert.deepEqual(truncated[2], { total: 45, sent: 40, cap: 40 });
+});
+
 test("a candidate with no rule text is not gated and keeps its place", async () => {
   // The partition is what keeps a blank candidate from disappearing:
   // it never enters the request, and it comes back in `promoted`

@@ -16,8 +16,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { killFilterSubStage } from "./workflow_findings_stages.ts";
+import { REVIEW_SUB_STAGES, runSubWorkflow } from "./workflow.ts";
 import type { Ctx, Finding, State } from "../types.ts";
-import { recordingDeps } from "./workflow_test_helpers.ts";
+import { fakeCtx, recordingDeps } from "./workflow_test_helpers.ts";
 
 // The boop-210 shape: emoji in a payload built on a code path. The
 // body clears the kill filter (path + line + five words) so the
@@ -186,4 +187,84 @@ test("a decided tier below the reported one leaves the finding unannotated", asy
       .rule_escalations?.escalated,
     0,
   );
+});
+
+test("the escalator judges from the full changed set when the scope has it", async () => {
+  // ctx.changedPaths is the selection subset when selection ran; the
+  // scope owns the PR's changed files. The decision must see the
+  // change, not the reviewed slice.
+  let captured: EscalateRequest | undefined;
+  const deps = recordingDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async (req: EscalateRequest) => {
+      captured = req;
+      return choiceAnswer("blocking");
+    },
+  });
+  const ctx = {
+    ...stageCtx(),
+    scope: { changedFiles: ["a.ts", "b.ts", "c.ts"] },
+  } as unknown as Ctx;
+  const state = stageState();
+
+  await killFilterSubStage(ctx, deps, {}, state);
+
+  assert.deepEqual(captured?.state.diff.files, ["a.ts", "b.ts", "c.ts"]);
+});
+
+test("a placeholder walkthrough is not sent as the change summary", async () => {
+  // The sentinel prefix is the only placeholder signal available at
+  // this stage; a sentence that says nothing about the change must
+  // not be handed to the decision as if it did.
+  let captured: EscalateRequest | undefined;
+  const deps = recordingDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async (req: EscalateRequest) => {
+      captured = req;
+      return choiceAnswer("blocking");
+    },
+  });
+  const state = {
+    ...stageState(),
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+  } as unknown as State;
+
+  await killFilterSubStage(stageCtx(), deps, {}, state);
+
+  assert.ok(captured, "the decision still runs");
+  assert.equal(captured?.state.diff.summary, "");
+});
+
+test("an escalated finding reaches the narrator with its decided tier and note", async () => {
+  // The stage tests stop at state.findings; this carries the
+  // escalation through the rest of the review sub-workflow into the
+  // narrator's input, which is what the posted summary renders from.
+  let narrated: Finding[] = [];
+  const deps = recordingDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("blocking"),
+  });
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: WALKTHROUGH, telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({ findings: [FLAGGED], lensTelemetry: [], failed: [] }),
+    gather: (findings: Finding[]) => findings,
+    narrate: async (findings: Finding[]) => {
+      narrated = findings;
+      return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
+    },
+  };
+
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    { ...fakeCtx, changedPaths: CHANGED_PATHS },
+    deps,
+    overrides as never,
+    { openrouterApiKey: "fake" } as never,
+  );
+
+  assert.equal(narrated.length, 1);
+  assert.equal(narrated[0]?.severity, "blocking");
+  assert.match(narrated[0]?.body ?? "", /Escalated to Blocking by runner/);
 });
