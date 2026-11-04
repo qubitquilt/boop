@@ -35,7 +35,7 @@ and interleaves anywhere. Track 5 cannot start until its gate lands.
 | --- | ---------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------- |
 | 1   | Evidence chain (runner + receiver) | 168, 169, 167, 80, 83, 77, 466, 469, 470, 472, 408                            | Serial inside the track; see the critical path    |
 | 2   | Infra (k8s + homelab)              | 399, 397, 398, 401, then 441, 379 under the 490 umbrella                      | Parallel-safe with tracks 1, 3, 4; serial inside  |
-| 3   | Tenant console                     | 478, 482 (in flight), then 480, 444, 427, 477                                 | Parallel-safe with tracks 1, 2, 4; 480 before 444 |
+| 3   | Tenant console                     | 478, 482 (in flight), then BOOP-495, 444, 427, 477                            | Parallel-safe with tracks 1, 2, 4; 480 before 444 |
 | 4   | CI and docs (small)                | 487, 486, 443, 485, 442, 364, 434, 493, 494, 332                              | Interleaves with any track; 487 first             |
 | 5   | Gated chains                       | pricing 331-340; harbor 458-466; sonar 445-452; live acceptance 430, 488, 174 | Dispatch only after each chain's gate lands       |
 
@@ -62,7 +62,7 @@ and logs:
 - Infra: 399 (unblock the bootstrap job) -> 397 (one erasure-coded
   pool) -> 398 (migrate and cut over) -> 401 (public endpoint on the
   new topology); then 441 and 379 under BOOP-490.
-- Console: 478 and 482 finish first; then 480 (the `packages/ui`
+- Console: 478 and 482 finish first; then BOOP-495 (the `packages/ui`
   primitives) before 444 (one cursor feed and list idiom); then 427 and 477.
 - Sonar: 446 (credential paths) -> 448, 449, 450 in parallel -> 452
   (false-positive dispositions) -> 451 last, so the gate pins the state
@@ -100,7 +100,7 @@ and logs:
 1. One worktree and one session per ticket, per the orchestrator skill.
 2. Same file means sequence: `apps/runner/src/lib/experts.ts` is touched
    by 80, 83, 167, 469 and 470; `apps/receiver/internal/webhook/` by
-   117, 118, 170, 171, 442 and 486; `packages/ui` by 480 and 427.
+   117, 118, 170, 171, 442 and 486; `packages/ui` by BOOP-495 and 427.
 3. Cross-surface contracts (Job env vars, API shapes, fixtures) update
    both sides in the same commit, which is why 486 and 443 are their
    own PRs.
@@ -112,7 +112,7 @@ and logs:
 ## Dependency edges
 
 Added by this plan (the prose said so; the board did not):
-398 <- 397; 401 <- 398; 390 <- 392; 167 <- 169; 444 <- 480;
+398 <- 397; 401 <- 398; 390 <- 392; 167 <- 169; 444 <- BOOP-495;
 451 <- 446, 448, 449, 450, 452; 333 <- 332, 334; 335, 336, 337, 338,
 339, 340 <- 334.
 
