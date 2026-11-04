@@ -171,7 +171,11 @@ test("loadConfig allows missing PR coordinates only with retro mode", () => {
     [openrouterContract.envName]: openrouterContract.tenantPath,
   };
   assert.throws(() => loadConfig({ ...env, BOOP_RETRO_MODE: "0" }), /PR_OWNER/);
-  assert.doesNotThrow(() => loadConfig(env));
+  const ctx = loadConfig(env);
+  assert.equal(ctx.openrouterKeyPath, openrouterContract.tenantPath);
+  for (const field of ["prOwner", "prRepo", "prNumber", "prHeadSha", "prBaseRef"] as const) {
+    assert.equal(ctx[field], undefined);
+  }
 });
 
 test("loadConfig retro mode does not weaken init mode's PR requirements", () => {
