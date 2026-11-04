@@ -221,7 +221,7 @@ export async function run(
         },
       );
     }
-    const credentialPaths = await createCredentialPaths(cleanup);
+    const credentialPaths = await createCredentialPaths(cleanup, env.BOOP_WORKDIR || "/work/repo");
     try {
       const runInit = overrides.runInitMode ?? runInitMode;
       await runInit({
@@ -291,7 +291,7 @@ export async function run(
   ctx.reviewId = env.BOOP_REVIEW_ID || env.BOOP_JOB_NAME || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
-  const credentialPaths = await createCredentialPaths(cleanup);
+  const credentialPaths = await createCredentialPaths(cleanup, ctx.repoDir);
   try {
     return await runReview(env, overrides, ctx, log, cleanup, credentialPaths);
   } finally {

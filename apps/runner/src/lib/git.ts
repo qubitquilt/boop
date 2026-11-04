@@ -13,41 +13,66 @@
 // after it is a positional ref. The
 // refnames have already been regex-validated by the caller.
 
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
 import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike, ReviewDeltaStatus } from "../types.ts";
 
 export function createCleanupRegistry(opts: { errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void }): CleanupRegistry {
   const actions: Array<() => Promise<void> | void> = [];
+  let running: Promise<void> | undefined;
   return {
     register(fn) {
       actions.push(fn);
     },
-    async runAll() {
-      const pending = actions.splice(0);
-      await Promise.allSettled(
-        pending.map(async (fn) => {
-          try {
-            await fn();
-          } catch (err) {
-            opts.errlog("cleanup", "cleanup step failed", {
-              err: String(err instanceof Error ? err.message : err),
-            });
-          }
-        }),
-      );
+    runAll() {
+      if (running) return running;
+      running = (async () => {
+        while (actions.length > 0) {
+          const pending = actions.splice(0);
+          await Promise.allSettled(
+            pending.map(async (fn) => {
+              try {
+                await fn();
+              } catch (err) {
+                opts.errlog("cleanup", "cleanup step failed", {
+                  err: String(err instanceof Error ? err.message : err),
+                });
+              }
+            }),
+          );
+        }
+      })().finally(() => { running = undefined; });
+      return running;
     },
   };
 }
 
 // Allocate before any credential writes so cleanup also covers partial writes.
-export async function createCredentialPaths(cleanup: CleanupRegistry): Promise<{ netrc: string; gitconfig: string }> {
+export async function createCredentialPaths(cleanup: CleanupRegistry, repoDir: string): Promise<{ netrc: string; gitconfig: string }> {
   const dir = await mkdtemp(join(tmpdir(), "boop-credentials-"));
-  cleanup.register(() => rm(dir, { recursive: true, force: true }));
-  return { netrc: join(dir, "netrc"), gitconfig: join(dir, "gitconfig") };
+  try {
+    // Resolve symlinks: TMPDIR can name a checkout through another path.
+    let repo: string | undefined;
+    try {
+      repo = await realpath(repoDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    if (repo) {
+      const within = relative(repo, await realpath(dir));
+      if (within === "" || (!within.startsWith(`..${sep}`) && within !== ".." && !isAbsolute(within))) {
+        throw new Error("system temp directory must be outside the repository checkout; set TMPDIR to a directory outside it");
+      }
+    }
+    cleanup.register(() => rm(dir, { recursive: true, force: true }));
+    return { netrc: join(dir, "netrc"), gitconfig: join(dir, "gitconfig") };
+  } catch (err) {
+    await rm(dir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 // writeCredentialFile drops a short-lived git-credential "store"
@@ -101,7 +126,10 @@ export async function writeGitconfig(
   // Git invokes credential helpers through a shell. Quote the path for
   // that shell, then quote the complete helper value for gitconfig.
   const shellPath = `'${paths.netrc.replace(/'/g, `'\\''`)}'`;
-  const helper = JSON.stringify(`store --file=${shellPath}`);
+  const helperValue = `store --file=${shellPath}`;
+  const helper = `"${helperValue.replace(/[\\"\n\t\b]/g, (char) => ({
+    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\b": "\\b",
+  })[char]!)}"`;
   const body = [
     "[credential]",
     `    helper = ${helper}`,

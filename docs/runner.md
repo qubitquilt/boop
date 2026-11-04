@@ -1574,7 +1574,9 @@ against flag-shaped paths). Falls back to a full LFS pull when the
 
 **Credentials.** The clone authenticates through a
 `credential.helper = store` file and a gitconfig (both mode 0600)
-inside a private per-run temporary directory. The runner sets
+inside a private per-run temporary directory. If the system temp directory
+is inside the checkout, the runner fails before clone cleanup; set `TMPDIR`
+to a directory outside the checkout. The runner sets
 `GIT_CONFIG_GLOBAL` to that gitconfig, so the token never reaches the
 clone URL, `.git/config`, or argv. Review and init cleanup remove the
 directory on completion or failure. Review SIGTERM cleanup is

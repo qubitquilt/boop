@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 
@@ -69,7 +69,7 @@ test("CleanupRegistry surfaces failures via errlog", async () => {
 test("credential directories are private, unique, and independently cleaned", async () => {
   const first = createCleanupRegistry({ errlog: () => {} });
   const second = createCleanupRegistry({ errlog: () => {} });
-  const [a, b] = await Promise.all([createCredentialPaths(first), createCredentialPaths(second)]);
+  const [a, b] = await Promise.all([createCredentialPaths(first, "/work/repo"), createCredentialPaths(second, "/work/repo")]);
   const aDir = join(a.netrc, "..");
   const bDir = join(b.netrc, "..");
   try {
@@ -94,10 +94,52 @@ test("credential directories are private, unique, and independently cleaned", as
 
 test("credential directory cleanup removes a partial write", async () => {
   const cleanup = createCleanupRegistry({ errlog: () => {} });
-  const paths = await createCredentialPaths(cleanup);
+  const paths = await createCredentialPaths(cleanup, "/work/repo");
   await fsPromises.writeFile(paths.netrc, "partial", { mode: 0o600 });
   await cleanup.runAll();
   await assert.rejects(fsPromises.stat(join(paths.netrc, "..")), { code: "ENOENT" });
+});
+
+test("concurrent cleanup callers wait for in-flight removals", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  cleanup.register(async () => { await gate; });
+  const first = cleanup.runAll();
+  let finished = false;
+  const second = cleanup.runAll().then(() => { finished = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(finished, false);
+  release();
+  await Promise.all([first, second]);
+  assert.equal(finished, true);
+});
+
+test("credential paths reject TMPDIR inside a checkout, including symlink aliases", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "boop-contained-"));
+  const repo = join(root, "repo");
+  const temp = join(repo, "temp");
+  const sibling = join(root, "repo-other");
+  mkdirSync(temp, { recursive: true });
+  mkdirSync(sibling);
+  await fsPromises.symlink(temp, join(root, "alias"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const oldTmp = process.env.TMPDIR;
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  try {
+    for (const dir of [temp, join(root, "alias")]) {
+      process.env.TMPDIR = dir;
+      await assert.rejects(createCredentialPaths(cleanup, repo), /system temp directory must be outside the repository checkout/);
+      assert.deepEqual(await fsPromises.readdir(temp), []);
+    }
+    process.env.TMPDIR = sibling;
+    const paths = await createCredentialPaths(cleanup, repo);
+    assert.equal(await fsPromises.realpath(dirname(dirname(paths.netrc))), await fsPromises.realpath(sibling));
+  } finally {
+    if (oldTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = oldTmp;
+    await cleanup.runAll();
+  }
 });
 
 // --- cloneRepo ----------------------------------------------------------
@@ -556,13 +598,15 @@ test("cloneRepo skips LFS pull cleanly when install fails and diff has no LFS pa
 });
 
 test("written gitconfig reads credentials from paths with shell metacharacters", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "boop git's $path-"));
+  const root = mkdtempSync(join(tmpdir(), "boop git's $path-\"\\\r\n\t\b\u0001-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const paths = { netrc: join(root, "netrc"), gitconfig: join(root, "gitconfig") };
   const cleanup = createCleanupRegistry({ errlog: () => {} });
   await writeCredentialFile("test-token", fsPromises, cleanup, paths);
   await writeGitconfig(fsPromises, cleanup, paths);
   try {
+    const helper = execFileSync("git", ["config", "--file", paths.gitconfig, "--get", "credential.helper"], { encoding: "utf8" });
+    assert.equal(helper.slice(0, -1), `store --file='${paths.netrc.replace(/'/g, `'\\''`)}'`);
     const result = execFileSync("git", ["credential", "fill"], {
       env: { ...process.env, GIT_CONFIG_GLOBAL: paths.gitconfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", HOME: root },
       input: "url=https://github.com\n\n",
