@@ -14,15 +14,15 @@ workforce; the exit criterion in each ticket body gates done.
 1. `AGENTS.md` + `docs/agents/` — change-discipline, ticket-discipline,
    handoff-discipline, pr-discipline. Every rule below defers to them.
 2. **Kaneo board** via the `kaneo` CLI (project `BOOP`). Run `kaneo
-   context` first: workspace _Qubit Quilt_, project `BOOP`.
+context` first: workspace _Qubit Quilt_, project `BOOP`.
 3. **GitHub mirror** via `gh` — open PRs, BoopPr review comments, CI
    state. Mirror issues carry the ticket id in their first comment;
    for older tickets mirrors are missing or unreliable — the kaneo
    body is the contract.
 4. **The opencode server** — session and worktree APIs. Discover shapes
    at `GET /openapi.json`; call through `opencode api <method> <path>
-   [-d '<json>']`. Find the project id with `opencode api get
-   /api/project` (boop: `dbcc922a14b2bc41e2523ede94b81057aa7300e7`).
+[-d '<json>']`. Find the project id with `opencode api get
+/api/project` (boop: `dbcc922a14b2bc41e2523ede94b81057aa7300e7`).
 
 ## Environment facts
 
@@ -155,6 +155,7 @@ not patience.
   successor means the stream died mid-run. Idle + a final text report
   means done. History beyond the newest 50 pages back via the
   response's cursor.
+
 - **Stalled or restart-cut sessions**: frozen timestamps plus
   uncommitted work (or an open PR with no report) — resume the same
   session, never re-dispatch blind: "your run was cut off; your
@@ -173,6 +174,7 @@ not patience.
   (`gh pr view <n> --json statusCheckRollup`) and no "Changes
   requested" verdict. Findings that flag deliberate behavior become
   follow-up tickets or board comments — never silent diffs.
+
 - **Landing**: merge happens on the maintainer's word (often the
   maintainer merges directly). On merge: verify in code
   (`git fetch origin && git grep <feature> origin/main -- <paths>`),
