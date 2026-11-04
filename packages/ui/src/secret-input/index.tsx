@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
+import { LoaderCircleIcon } from "lucide-react";
 
 export type SecretInputProps = {
   /** Caller-supplied hint, e.g. last 4 of the key. The stored secret is never echoed. */
@@ -21,6 +22,22 @@ const box: CSSProperties = {
   minWidth: 280,
   background: "var(--boop-surface-2)",
 };
+
+// The field and the Replace button carry their states in classes: the
+// write is async, so the busy state is a real state, not a label swap
+// (BOOP-495). Inline colour would beat `hover:` and the states would
+// never paint.
+const field =
+  "flex-1 rounded-sm border border-input bg-muted px-2 py-1 text-[length:var(--boop-font-size-sm)] text-foreground " +
+  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none " +
+  "disabled:cursor-not-allowed disabled:opacity-50";
+
+const replaceButton =
+  "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-input bg-transparent px-3 py-1 " +
+  "text-[length:var(--boop-font-size-xs)] text-foreground transition-colors " +
+  "hover:bg-accent hover:text-accent-foreground active:bg-accent/70 " +
+  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none " +
+  "disabled:cursor-not-allowed disabled:opacity-50";
 
 /** Write-only secret field: blur clears the input, typing enables replace (278e). */
 export function SecretInput({
@@ -47,7 +64,7 @@ export function SecretInput({
   };
 
   return (
-    <div style={box} data-testid="secret-input">
+    <div style={box} data-testid="secret-input" aria-busy={busy || undefined}>
       <div
         style={{
           display: "flex",
@@ -64,15 +81,7 @@ export function SecretInput({
           disabled={disabled || busy}
           onChange={(e) => setValue(e.target.value)}
           onBlur={handleBlur}
-          style={{
-            flex: 1,
-            background: "var(--boop-surface-3)",
-            border: "1px solid var(--boop-border)",
-            borderRadius: "var(--boop-radius-sm)",
-            color: "var(--boop-fg)",
-            padding: "5px 9px",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
+          className={field}
         />
         <button
           type="button"
@@ -82,16 +91,14 @@ export function SecretInput({
           // sees an empty string — the Replace button can never fire.
           onMouseDown={(e) => e.preventDefault()}
           onClick={handleReplace}
-          style={{
-            background: "transparent",
-            border: "1px solid var(--boop-border-strong)",
-            color: canReplace ? "var(--boop-fg)" : "var(--boop-fg-faint)",
-            borderRadius: "var(--boop-radius-sm)",
-            padding: "5px 11px",
-            fontSize: "var(--boop-font-size-xs)",
-            cursor: canReplace ? "pointer" : "default",
-          }}
+          className={replaceButton}
         >
+          {busy ? (
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3.5 animate-spin motion-reduce:animate-none"
+            />
+          ) : null}
           Replace
         </button>
       </div>

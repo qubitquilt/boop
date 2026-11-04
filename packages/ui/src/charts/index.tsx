@@ -7,7 +7,6 @@ import type { CSSProperties, ReactNode } from "react";
  *
  *   - TimeSeriesChart: runs/cost per bucket, line or area.
  *   - BarSeriesChart:  dimension buckets (by-model, by-skill…).
- *   - DonutChart:      shares (BOOP-44's model mix).
  *
  * The charts are dumb: they take already-bucketed series
  * and lay them out on a fixed viewBox. Bucket density is
@@ -152,110 +151,6 @@ export function BarSeriesChart({
       </table>
       <figcaption style={captionStyle}>
         {label} — max {fmt(max)}
-      </figcaption>
-    </figure>
-  );
-}
-
-export type DonutEntry = { label: string; value: number };
-
-export type DonutChartProps = {
-  label: string;
-  entries: DonutEntry[];
-  formatValue?: (v: number) => string;
-};
-
-// Three tier colors + two greys. Falls back to greys when the dimension
-// doesn't map to blocking/followup/optional (e.g. by-model breakdown).
-const donutPalette = [
-  "var(--boop-blocking)",
-  "var(--boop-followup)",
-  "var(--boop-optional)",
-  "var(--boop-fg-faint)",
-  "var(--boop-border-strong)",
-];
-
-/** DonutChart renders shares of a whole (SVG arcs, no deps). */
-export function DonutChart({
-  label,
-  entries,
-  formatValue,
-}: DonutChartProps): ReactNode {
-  const total = entries.reduce((acc, e) => acc + e.value, 0);
-  if (entries.length === 0 || total <= 0) {
-    return <p style={captionStyle}>{label}: no data in range</p>;
-  }
-  const R = 40;
-  const C = 50;
-  const circumference = 2 * Math.PI * R;
-  const fmt = formatValue ?? ((v: number) => String(v));
-  let offset = 0;
-  const segments = entries.map((e, i) => {
-    const frac = e.value / total;
-    const seg = {
-      label: e.label,
-      value: e.value,
-      frac,
-      dash: `${(frac * circumference).toFixed(2)} ${circumference.toFixed(2)}`,
-      rotation: (offset * 360).toFixed(4),
-      color: donutPalette[i % donutPalette.length],
-    };
-    offset += frac;
-    return seg;
-  });
-  return (
-    <figure
-      style={{
-        margin: 0,
-        display: "flex",
-        gap: "var(--boop-spacing-lg)",
-        alignItems: "center",
-      }}
-    >
-      <svg
-        viewBox="0 0 100 100"
-        width={100}
-        height={100}
-        role="img"
-        aria-label={label}
-      >
-        {segments.map((s) => (
-          <circle
-            key={s.label}
-            cx={C}
-            cy={C}
-            r={R}
-            fill="none"
-            stroke={s.color}
-            strokeWidth={12}
-            strokeDasharray={s.dash}
-            transform={`rotate(${s.rotation} ${C} ${C})`}
-          />
-        ))}
-      </svg>
-      <figcaption style={captionStyle}>
-        <strong
-          style={{
-            display: "block",
-            color: "var(--boop-fg)",
-            fontSize: "var(--boop-font-size-md)",
-            fontWeight: 540,
-          }}
-        >
-          {label}
-        </strong>
-        {segments.map((s) => (
-          <span
-            key={s.label}
-            style={{
-              display: "block",
-              color: "var(--boop-fg-muted)",
-              fontSize: "var(--boop-font-size-2xs)",
-            }}
-          >
-            {s.label}: {fmt(s.value)} ({Math.round(s.frac * 100)}%)
-          </span>
-        ))}
       </figcaption>
     </figure>
   );

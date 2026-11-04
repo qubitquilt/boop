@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { CheckIcon, CircleIcon, LoaderCircleIcon } from "lucide-react";
 
 import {
   Select,
@@ -184,26 +185,21 @@ export function FeedbackForm({
             aria-label={`Rate ${n}`}
             aria-checked={n === rating}
             tabIndex={n === (rating || 1) ? 0 : -1}
-            style={{
-              background: "transparent",
-              border: 0,
-              // A 28px square keeps the dot legible while giving the
-              // pointer a real target — the 18px glyph alone sits under
-              // the app's 28px minimum for interactive elements.
-              width: 28,
-              height: 28,
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: 0,
-              cursor: "pointer",
-              color:
-                n <= rating ? "var(--boop-accent)" : "var(--boop-fg-disabled)",
-              fontSize: 18,
-              fontFamily: "inherit",
-            }}
+            disabled={disabled}
+            // A 28px square keeps the dot legible while giving the
+            // pointer a real target; the 18px glyph alone sits under
+            // the app's 28px minimum for interactive elements.
+            className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 transition-colors hover:opacity-80 active:opacity-60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
+              n <= rating ? "text-primary" : "text-text-disabled"
+            }`}
           >
-            ●
+            {/* The glyph is a lucide circle, not a bullet character: the UI font has no
+                geometric-shape glyphs and drew a tofu box (BOOP-473). */}
+            <CircleIcon
+              aria-hidden
+              className="size-4"
+              fill={n <= rating ? "currentColor" : "none"}
+            />
           </button>
         ))}
         <span
@@ -268,6 +264,8 @@ export function FeedbackForm({
           onChange={(e) => setComment(e.target.value)}
           placeholder="What could be better?"
           style={{ ...inputBase, minHeight: 80, resize: "vertical" }}
+          disabled={disabled}
+          className="focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
       </label>
 
@@ -309,8 +307,10 @@ export function FeedbackForm({
                 <input
                   type="checkbox"
                   checked={on}
+                  disabled={disabled}
                   onChange={() => togglePick(f.pk)}
                   style={{ accentColor: "var(--boop-accent)" }}
+                  className="size-3.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <span style={{ flex: 1 }}>{label}</span>
               </label>
@@ -329,12 +329,11 @@ export function FeedbackForm({
       >
         {submitted ? (
           <span
-            style={{
-              color: "var(--boop-accent-good)",
-              fontSize: "var(--boop-font-size-xs)",
-            }}
+            data-testid="feedback-submitted"
+            className="inline-flex items-center gap-1 text-[length:var(--boop-font-size-xs)] text-tier-optional"
           >
-            ✓ Submitted
+            <CheckIcon aria-hidden className="size-3.5" />
+            Submitted
           </span>
         ) : null}
         {failed ? (
@@ -369,7 +368,15 @@ export function FeedbackForm({
               "var(--boop-shadow-sm), inset 0 1px rgba(255,255,255,0.14)",
             fontFamily: "inherit",
           }}
+          aria-busy={busy || undefined}
+          className="inline-flex items-center gap-1.5 transition-[filter] hover:brightness-105 active:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:hover:brightness-100"
         >
+          {busy ? (
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3.5 animate-spin motion-reduce:animate-none"
+            />
+          ) : null}
           {busy ? "Submitting…" : "Submit feedback"}
         </button>
       </div>

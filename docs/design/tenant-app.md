@@ -20,8 +20,10 @@
 | `member` | read everything; submit feedback; trigger "Review now"                          |
 | `admin`  | everything member can + settings write, members, repos, secrets, billing portal |
 
-`<RoleGate>` hides admin-only nav items from members entirely (no
-disabled-menu teasing).
+The settings layout hides admin-only nav items from members entirely
+(no disabled-menu teasing). The gate is the server layout, which reads
+the caller's live role from `/api/me/tenants`; the session claims are
+not the authority.
 
 ## App shell
 
@@ -58,7 +60,7 @@ disabled-menu teasing).
   (the `boop-mark.png` on its fawn disc, tenant name, subtitle,
   chevron), then the primary nav — Home, PRs, Runs, Reports, Billing —
   then a `WORKSPACE` section — Persona, Models, Skills, Budget, Runner,
-  Setup, Secrets, Repos, Members, Audit. `<RoleGate>` hides the
+  Setup, Secrets, Repos, Members, Audit. The settings layout hides the
   admin-only items from members entirely (no disabled-menu teasing).
   Below 900px it collapses to a 60px icon rail with the labels,
   section header, and usage card hidden — see
@@ -246,7 +248,8 @@ heading, inside the content area): Persona, Models, Skills, Budget,
 Runner, Setup, Secrets, Repos, Members, then an `Audit log →` link
 out. The whole segment is admin-gated — a member sees
 "Admins only — your membership in `<slug>` is a member role." and no
-nav. Most pages are a `<ConfigForm>` with the sticky save bar.
+nav. Most pages are a form built on `FormField` with the sticky save
+bar; the fields and the save and error states are the page's own.
 
 ### Persona
 

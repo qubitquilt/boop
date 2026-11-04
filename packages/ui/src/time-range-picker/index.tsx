@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 
 export type TimeRangeValue = { from: string; to: string };
 
@@ -24,28 +24,25 @@ function isoDaysAgo(days: number): string {
   return from.toISOString();
 }
 
-const chip: CSSProperties = {
-  padding: "4px 10px",
-  borderRadius: "var(--boop-radius-sm)",
-  // Longhand border properties: chipActive overrides borderColor, and
-  // mixing the `border` shorthand with `borderColor` on rerender makes
-  // React warn (and can leave a stale color).
-  borderWidth: 1,
-  borderStyle: "solid",
-  borderColor: "var(--boop-border)",
-  cursor: "pointer",
-  background: "var(--boop-surface)",
-  color: "var(--boop-fg-muted)",
-  fontSize: "var(--boop-font-size-xs)",
-  fontWeight: 500,
-};
+// The chip is a toggle button: selected is the accent surface, and the
+// hover, pressed and focus states are the shared control treatment
+// (BOOP-495). The classes replaced an inline style object, because an
+// inline `background` beats `hover:` and the hover state never painted.
+const chip =
+  "cursor-pointer rounded-sm border border-input bg-card px-2.5 py-1 text-[length:var(--boop-font-size-xs)] font-medium " +
+  "text-muted-foreground transition-colors " +
+  "hover:bg-accent hover:text-accent-foreground active:bg-accent/70 " +
+  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
 
-const chipActive: CSSProperties = {
-  ...chip,
-  background: "var(--boop-accent-soft)",
-  color: "var(--boop-accent-on-soft)",
-  borderColor: "var(--boop-accent)",
-};
+const chipActive =
+  "cursor-pointer rounded-sm border border-primary bg-accent px-2.5 py-1 text-[length:var(--boop-font-size-xs)] font-medium " +
+  "text-accent-foreground transition-colors " +
+  "hover:bg-accent/80 active:bg-accent/70 " +
+  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
+
+const dateField =
+  "rounded-sm border border-input bg-muted px-2 py-0.5 text-[length:var(--boop-font-size-xs)] text-foreground " +
+  "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
 
 /** Preset range buttons + custom mode with two datetime-local inputs. Emits ISO strings (278f). */
 export function TimeRangePicker({
@@ -65,6 +62,10 @@ export function TimeRangePicker({
         display: "inline-flex",
         gap: "var(--boop-spacing-sm)",
         alignItems: "center",
+        // Four chips plus two datetime fields are wider than a phone.
+        // Without wrap the picker pushes the page sideways (BOOP-495,
+        // found by verify_responsive at 669px).
+        flexWrap: "wrap",
       }}
       data-testid="time-range-picker"
     >
@@ -73,7 +74,7 @@ export function TimeRangePicker({
           key={p.label}
           type="button"
           aria-pressed={activeLabel === p.label}
-          style={activeLabel === p.label ? chipActive : chip}
+          className={activeLabel === p.label ? chipActive : chip}
           onClick={() => {
             setActiveLabel(p.label);
             onChange({
@@ -88,13 +89,13 @@ export function TimeRangePicker({
       <button
         type="button"
         aria-pressed={custom}
-        style={custom ? chipActive : chip}
+        className={custom ? chipActive : chip}
         onClick={() => setActiveLabel("custom")}
       >
         Custom
       </button>
       {custom ? (
-        <span style={{ display: "inline-flex", gap: 6 }}>
+        <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
           <input
             type="datetime-local"
             aria-label="From date and time"
@@ -105,14 +106,7 @@ export function TimeRangePicker({
                 : value.from;
               onChange({ from, to: value.to });
             }}
-            style={{
-              background: "var(--boop-surface-3)",
-              border: "1px solid var(--boop-border)",
-              borderRadius: "var(--boop-radius-sm)",
-              color: "var(--boop-fg)",
-              padding: "3px 7px",
-              fontSize: "var(--boop-font-size-xs)",
-            }}
+            className={dateField}
           />
           <input
             type="datetime-local"
@@ -124,14 +118,7 @@ export function TimeRangePicker({
                 : value.to;
               onChange({ from: value.from, to });
             }}
-            style={{
-              background: "var(--boop-surface-3)",
-              border: "1px solid var(--boop-border)",
-              borderRadius: "var(--boop-radius-sm)",
-              color: "var(--boop-fg)",
-              padding: "3px 7px",
-              fontSize: "var(--boop-font-size-xs)",
-            }}
+            className={dateField}
           />
         </span>
       ) : null}

@@ -14,8 +14,7 @@
     "components": "@/components",
     "utils": "@boop/ui/lib/utils",
     "ui": "@boop/ui/components/ui",
-    "lib": "@boop/ui/lib",
-    "hooks": "@boop/ui/hooks"
+    "lib": "@boop/ui/lib"
   },
   "iconLibrary": "lucide"
 }

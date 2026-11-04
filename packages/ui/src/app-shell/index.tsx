@@ -111,8 +111,6 @@ const navItem: CSSProperties = {
   minWidth: 0,
   border: 0,
   borderRadius: "var(--boop-radius-sm)",
-  background: "transparent",
-  color: "var(--boop-fg-muted)",
   fontSize: "var(--boop-font-size-md)",
   cursor: "pointer",
   textAlign: "left",
@@ -121,13 +119,20 @@ const navItem: CSSProperties = {
 
 const navItemActive: CSSProperties = {
   ...navItem,
-  color: "var(--boop-fg-strong)",
-  background: "var(--boop-surface-2)",
   boxShadow: "inset 0 0 0 1px var(--boop-border-strong)",
 };
 
+// The nav item's colour lives in a class, not in `navItem`: an inline
+// `color` and `background` beat `hover:` and the hover, focus and
+// pressed states never painted (BOOP-495).
+const navItemState =
+  "transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
+const navItemIdle =
+  "text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70";
+const navItemCurrent = "bg-popover text-foreground";
+
 const navLabel: CSSProperties = {
-  color: "var(--boop-fg-disabled)",
+  color: "var(--boop-fg-faint)",
   fontSize: "var(--boop-font-size-2xs)",
   fontWeight: 600,
   letterSpacing: "0.07em",
@@ -155,13 +160,12 @@ function WorkspaceSwitcher({
         gap: 9,
         borderRadius: "var(--boop-radius)",
         border: 0,
-        background: "transparent",
         cursor: "pointer",
-        color: "inherit",
         textAlign: "left",
         fontFamily: "inherit",
         width: "100%",
       }}
+      className="bg-transparent text-inherit transition-colors hover:bg-accent active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
     >
       <span
         style={{
@@ -278,6 +282,7 @@ function NavList({
           // pointer:coarse; marking the row is what opts it in.
           "data-boop-touch": "",
           "aria-current": (active ? "page" : undefined) as "page" | undefined,
+          className: `${navItemState} ${active ? navItemCurrent : navItemIdle}`,
           style: {
             ...(active ? navItemActive : navItem),
             textDecoration: "none",
@@ -343,7 +348,7 @@ function UsageCard({
         </strong>
       </div>
       <div style={{ marginTop: 9 }}>
-        <SpendingBar value={used} color="var(--boop-accent)" height={3} />
+        <SpendingBar value={used} color="var(--boop-accent)" height={3} ariaLabel={label} />
       </div>
       <p
         style={{
@@ -354,33 +359,28 @@ function UsageCard({
       >
         {detail}
       </p>
-      <button
-        type="button"
-        onClick={onClick}
-        style={{
-          padding: 0,
-          border: 0,
-          background: "none",
-          color: "var(--boop-accent-on-soft)",
-          fontSize: "var(--boop-font-size-2xs)",
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          cursor: "pointer",
-          fontFamily: "inherit",
-        }}
-      >
-        View usage
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden>
-          <path
-            d="M5 12h14M14 7l5 5-5 5"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
+      {/* The link exists only when the caller wires it. It used to
+          render a live button with no handler on every tenant page,
+          which reads as a control and does nothing (BOOP-495). */}
+      {onClick ? (
+        <button
+          type="button"
+          onClick={onClick}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-[length:var(--boop-font-size-2xs)] text-accent-foreground transition-colors hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          style={{ fontFamily: "inherit" }}
+        >
+          View usage
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <path
+              d="M5 12h14M14 7l5 5-5 5"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -425,7 +425,7 @@ function UserRow({
         {subtitle ? (
           <span
             style={{
-              color: "var(--boop-fg-disabled)",
+              color: "var(--boop-fg-faint)",
               fontSize: "var(--boop-font-size-2xs)",
               whiteSpace: "nowrap",
               textOverflow: "ellipsis",

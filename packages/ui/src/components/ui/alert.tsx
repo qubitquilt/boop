@@ -10,7 +10,11 @@ const alertVariants = cva(
       variant: {
         default: "bg-card text-card-foreground",
         destructive:
-          "bg-card text-destructive [&>svg]:text-current *:data-[slot=alert-description]:text-destructive/90",
+          // BOOP-495: the description was `text-destructive/90`, which
+          // measured 4.3:1 on the card in the light theme (axe, 14px).
+          // The full token clears AA; the title and the icon already
+          // used it.
+          "bg-card text-destructive [&>svg]:text-current *:data-[slot=alert-description]:text-destructive",
       },
     },
     defaultVariants: {

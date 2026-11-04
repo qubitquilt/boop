@@ -13,6 +13,7 @@
 // does not have to remember to switch the Surface's padding off.
 
 import { useMemo, useState } from "react";
+import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { toCsvMatrix, downloadCsvFile } from "../csv";
 import { Tag, TagFilter } from "../tag";
 import { Bleed } from "../bleed";
@@ -228,7 +229,7 @@ export function DataTable<T>({
         <button
           type="button"
           onClick={exportCsv}
-          className="cursor-pointer rounded-sm border border-input px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+          className="cursor-pointer rounded-sm border border-input px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           Export CSV
         </button>
@@ -259,14 +260,24 @@ export function DataTable<T>({
                   className={cn(
                     head,
                     c.align === "right" ? "text-right" : "text-left",
-                    "cursor-pointer select-none",
+                    "cursor-pointer select-none rounded-sm transition-colors",
+                    "hover:text-foreground active:text-foreground",
+                    "focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
                   )}
                 >
                   {/* An icon-only column (the row actions) has no header
                       text; the column key names it for screen readers —
                       BOOP-478, the empty-table-header axe rule. */}
-                  {c.header ? c.header : <span className="sr-only">{c.key}</span>}{" "}
-                  {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}
+                  <span className="inline-flex items-center gap-1">
+                    {c.header ? c.header : <span className="sr-only">{c.key}</span>}
+                    {sortKey === c.key ? (
+                      sortDir === "asc" ? (
+                        <ChevronUpIcon aria-hidden className="size-3.5" />
+                      ) : (
+                        <ChevronDownIcon aria-hidden className="size-3.5" />
+                      )
+                    ) : null}
+                  </span>
                 </TableHead>
               ))}
             </TableRow>
@@ -283,7 +294,8 @@ export function DataTable<T>({
                 tabIndex={onRowClick ? 0 : undefined}
                 {...(onRowClick ? rowActivationProps(() => onRowClick(row)) : {})}
                 className={cn(
-                  onRowClick && "cursor-pointer hover:bg-accent",
+                  onRowClick &&
+                    "cursor-pointer hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
                   isRowSelected?.(row) && "bg-accent",
                 )}
               >
@@ -316,7 +328,7 @@ export function DataTable<T>({
             type="button"
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
-            className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40"
+            className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Prev
           </button>
@@ -327,7 +339,7 @@ export function DataTable<T>({
             type="button"
             disabled={current >= pages - 1}
             onClick={() => setPage(current + 1)}
-            className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40"
+            className="cursor-pointer rounded-sm border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Next
           </button>

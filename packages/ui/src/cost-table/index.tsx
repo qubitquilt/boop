@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import type { components } from "@boop/api-client";
 import { toCsvMatrix } from "../csv";
 
@@ -158,6 +159,19 @@ export function CostTable({
     color: "var(--boop-fg-soft)",
   };
   const labelCell: React.CSSProperties = { ...cell, textAlign: "left" };
+  // The sortable header carries its colour in a class, not here: an
+  // inline `color` beats `hover:text-foreground`, so the hover and
+  // focus states would never paint (BOOP-495).
+  const headCell: React.CSSProperties = {
+    padding: "10px 14px",
+    textAlign: "right",
+    background: "var(--boop-bg)",
+    fontWeight: 500,
+    fontSize: "var(--boop-font-size-2xs)",
+    textTransform: "uppercase",
+    letterSpacing: "0.07em",
+    borderBottom: "1px solid var(--boop-border)",
+  };
 
   return (
     <div>
@@ -171,15 +185,7 @@ export function CostTable({
         <button
           type="button"
           onClick={() => (onExportCsv ? onExportCsv(rows) : downloadCsv(rows))}
-          style={{
-            background: "transparent",
-            border: "1px solid var(--boop-border-strong)",
-            color: "var(--boop-fg-soft)",
-            borderRadius: "var(--boop-radius-sm)",
-            padding: "4px 10px",
-            fontSize: "var(--boop-font-size-xs)",
-            cursor: "pointer",
-          }}
+          className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-1 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           Export CSV
         </button>
@@ -206,21 +212,34 @@ export function CostTable({
                 <th
                   key={c.key}
                   onClick={() => toggleSort(c.key)}
-                  style={{
-                    ...cell,
-                    cursor: "pointer",
-                    background: "var(--boop-bg)",
-                    color: "var(--boop-fg-muted)",
-                    fontWeight: 500,
-                    fontSize: "var(--boop-font-size-2xs)",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.07em",
-                    borderBottom: "1px solid var(--boop-border)",
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      toggleSort(c.key);
+                    }
                   }}
+                  tabIndex={0}
+                  aria-sort={
+                    sortKey === c.key
+                      ? sortDir === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : undefined
+                  }
+                  style={headCell}
                   title={`Sort by ${c.header}`}
+                  className="cursor-pointer select-none text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
-                  {c.header}{" "}
-                  {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}
+                  <span className="inline-flex items-center gap-1">
+                    {c.header}
+                    {sortKey === c.key ? (
+                      sortDir === "asc" ? (
+                        <ChevronUpIcon aria-hidden className="size-3" />
+                      ) : (
+                        <ChevronDownIcon aria-hidden className="size-3" />
+                      )
+                    ) : null}
+                  </span>
                 </th>
               ))}
             </tr>
@@ -274,15 +293,7 @@ export function CostTable({
             type="button"
             disabled={current === 0}
             onClick={() => setPage(current - 1)}
-            style={{
-              background: "transparent",
-              border: "1px solid var(--boop-border-strong)",
-              color: "var(--boop-fg-soft)",
-              borderRadius: "var(--boop-radius-sm)",
-              padding: "3px 9px",
-              cursor: current === 0 ? "default" : "pointer",
-              opacity: current === 0 ? 0.4 : 1,
-            }}
+            className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-0.5 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Prev
           </button>
@@ -293,15 +304,7 @@ export function CostTable({
             type="button"
             disabled={current >= pages - 1}
             onClick={() => setPage(current + 1)}
-            style={{
-              background: "transparent",
-              border: "1px solid var(--boop-border-strong)",
-              color: "var(--boop-fg-soft)",
-              borderRadius: "var(--boop-radius-sm)",
-              padding: "3px 9px",
-              cursor: current >= pages - 1 ? "default" : "pointer",
-              opacity: current >= pages - 1 ? 0.4 : 1,
-            }}
+            className="cursor-pointer rounded-sm border border-input bg-transparent px-2.5 py-0.5 text-[length:var(--boop-font-size-xs)] text-text-soft hover:bg-accent hover:text-accent-foreground active:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
           >
             Next
           </button>
