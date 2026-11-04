@@ -73,7 +73,12 @@ type AutoControlProps = {
   disabled: boolean;
   controlRef(el: HTMLElement | null): void;
   id?: string;
-  "aria-invalid"?: AriaAttributes["aria-invalid"];
+  /**
+   * Boolean, not the full ARIA union: FormField is the only producer
+   * and it sets `true` for an invalid field. Narrowing keeps the border
+   * test and the type saying the same thing.
+   */
+  "aria-invalid"?: boolean;
   "aria-describedby"?: AriaAttributes["aria-describedby"];
 };
 
@@ -86,8 +91,6 @@ function AutoControl({
   "aria-invalid": ariaInvalid,
   "aria-describedby": describedBy,
 }: AutoControlProps) {
-  // The type admits the string "false", which is truthy — the border
-  // follows the ARIA boolean, not the attribute's JS truthiness.
   const invalid = ariaInvalid === true;
   const inputBase: CSSProperties = {
     background: "var(--boop-surface-3)",

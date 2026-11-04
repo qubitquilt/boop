@@ -47,15 +47,21 @@ describe("ConfigForm", () => {
     expect(input).toMatch(
       /aria-describedby="[^"]*-retries-error [^"]*-retries-description"/,
     );
+    // The border follows the invalid state: blocking when set, the
+    // normal border when not. A truthy check that ran the other way
+    // would flip one of these.
+    expect(input).toContain("border:1px solid var(--boop-blocking)");
   });
 
   test("the error wiring lands on the textarea", () => {
     const textarea = tag(render(), /<textarea[^>]*>/);
     // The third field carries neither error nor help, so it has no
-    // invalid state and no description to point at.
+    // invalid state and no description to point at — and keeps the
+    // normal border.
     expect(textarea).not.toContain("aria-invalid");
     expect(textarea).not.toContain("aria-describedby");
     expect(textarea).toMatch(/id="[^"]*-note"/);
+    expect(textarea).toContain("border:1px solid var(--boop-border)");
   });
 
   test("the messages render once per failing field", () => {
