@@ -556,8 +556,6 @@ export async function decideStageVerdict(
  * change.
  */
 export type EscalateChange = {
-  /** Repo-relative paths this change touches. */
-  files?: readonly string[];
   /** The walkthrough's one-paragraph account of the change. */
   summary?: string;
 };
@@ -613,7 +611,11 @@ export async function decideRuleEscalation(
         // is a tool artifact, and a review-size diff would dwarf
         // every question in the request.
         diff: {
-          files: (change.files ?? []).slice(0, ESCALATE_MAX_FILES),
+          // The file set comes from the run's ctx, not the caller: a
+          // second copy on `change` could disagree with it (PR #853
+          // O3). The walkthrough summary is the part ctx does not
+          // carry, so only it rides the change object.
+          files: (ctx.changedPaths ?? []).slice(0, ESCALATE_MAX_FILES),
           summary: (change.summary ?? "").slice(0, ESCALATE_MAX_SUMMARY_CHARS),
         },
         findings: targets.map(escalationStateFor),
@@ -693,7 +695,16 @@ export async function shouldPromoteMinedRules<T extends MinedRuleLike>(
   if (!isDecisionEnabled("mined_rule_promote", env)) {
     return { promoted: candidates, held: [] };
   }
-  const targets = candidates.filter((c) => c && typeof c.rule_body === "string" && c.rule_body.trim() !== "");
+  // A candidate the gate cannot judge (no rule text) never enters
+  // the request; it passes through promoted, which is what the
+  // miner did before the gate existed. Partitioning here states
+  // that rule once instead of re-deriving it in the return.
+  const targets: T[] = [];
+  const ungated: T[] = [];
+  for (const c of candidates) {
+    if (c && typeof c.rule_body === "string" && c.rule_body.trim() !== "") targets.push(c);
+    else ungated.push(c);
+  }
   if (targets.length === 0) return { promoted: candidates, held: [] };
 
   const questions: Record<string, DecisionQuestion> = {};
@@ -731,13 +742,12 @@ export async function shouldPromoteMinedRules<T extends MinedRuleLike>(
   // held rule costs one missed suggestion — and it is defense in
   // depth: a response missing a key throws in
   // `parseDecisionsResponse` and never reaches this loop (PR #853 F3).
-  const cleared = new Set<T>();
+  const promoted: T[] = [...ungated];
+  const held: T[] = [];
   targets.forEach((c, i) => {
     const answer = response.answers[`promote_${i}`];
-    if (clearsThreshold(answer, "mined_rule_promote", env)) cleared.add(c);
+    if (clearsThreshold(answer, "mined_rule_promote", env)) promoted.push(c);
+    else held.push(c);
   });
-  return {
-    promoted: candidates.filter((c) => cleared.has(c) || !targets.includes(c)),
-    held: targets.filter((c) => !cleared.has(c)),
-  };
+  return { promoted, held };
 }

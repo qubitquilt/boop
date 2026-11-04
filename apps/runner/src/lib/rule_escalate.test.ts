@@ -4,15 +4,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { escalateFindings } from "./rule_escalate.ts";
+import { escalateFindingsRegexOnly } from "./rule_escalate.ts";
 import type { Finding } from "../types.ts";
 
-test("escalateFindings: emoji in code payload gets escalated to Blocking", () => {
-  // The boop-210 incident: a finding that calls out the 🐾
-  // emoji in `rateLimitReply`. The narrator downgraded it to
-  // Optional ("keep if intentional"); the escalator must
-  // promote it because the body violates SKILL.md's
-  // payload-emoji rule.
+test("escalateFindingsRegexOnly: emoji in code payload gets escalated to Blocking", () => {
+  // Shaped after the boop-210 incident: a finding that calls out
+  // the 🐾 emoji in a payload built by `rateLimitReply`. The
+  // narrator downgraded it to Optional ("keep if intentional");
+  // the escalator must promote it because the body violates
+  // SKILL.md's payload-emoji rule. The body and anchor below are a
+  // stand-in, not a snapshot of the current handler.go.
   const findings: Finding[] = [
     {
       id: "O-1",
@@ -28,14 +29,14 @@ test("escalateFindings: emoji in code payload gets escalated to Blocking", () =>
       line: 789,
     },
   ];
-  const { findings: out, report } = escalateFindings(findings);
+  const { findings: out, report } = escalateFindingsRegexOnly(findings);
   assert.equal(out.length, 1);
   assert.equal(out[0]?.severity, "blocking");
   assert.match(out[0]?.body || "", /SKILL\.md/);
   assert.equal(report.escalated, 1);
 });
 
-test("escalateFindings: emoji in README is left alone (chrome is allowed)", () => {
+test("escalateFindingsRegexOnly: emoji in README is left alone (chrome is allowed)", () => {
   const findings: Finding[] = [
     {
       id: "F-1",
@@ -47,12 +48,12 @@ test("escalateFindings: emoji in README is left alone (chrome is allowed)", () =
       line: 1,
     },
   ];
-  const { findings: out, report } = escalateFindings(findings);
+  const { findings: out, report } = escalateFindingsRegexOnly(findings);
   assert.equal(out[0]?.severity, "follow-up");
   assert.equal(report.escalated, 0);
 });
 
-test("escalateFindings: no emoji in body — left alone", () => {
+test("escalateFindingsRegexOnly: no emoji in body — left alone", () => {
   const findings: Finding[] = [
     {
       id: "F-1",
@@ -64,12 +65,12 @@ test("escalateFindings: no emoji in body — left alone", () => {
       line: 42,
     },
   ];
-  const { findings: out, report } = escalateFindings(findings);
+  const { findings: out, report } = escalateFindingsRegexOnly(findings);
   assert.equal(out[0]?.severity, "follow-up");
   assert.equal(report.escalated, 0);
 });
 
-test("escalateFindings: emoji without code-path context is left alone", () => {
+test("escalateFindingsRegexOnly: emoji without code-path context is left alone", () => {
   // Emoji in a body that is not on a code path's payload —
   // e.g., a config / docs path.
   const findings: Finding[] = [
@@ -83,12 +84,12 @@ test("escalateFindings: emoji without code-path context is left alone", () => {
       line: 1,
     },
   ];
-  const { findings: out, report } = escalateFindings(findings);
+  const { findings: out, report } = escalateFindingsRegexOnly(findings);
   assert.equal(out[0]?.severity, "follow-up");
   assert.equal(report.escalated, 0);
 });
 
-test("escalateFindings: existing Blocking findings pass through unchanged", () => {
+test("escalateFindingsRegexOnly: existing Blocking findings pass through unchanged", () => {
   const findings: Finding[] = [
     {
       id: "B-1",
@@ -100,13 +101,13 @@ test("escalateFindings: existing Blocking findings pass through unchanged", () =
       line: 191,
     },
   ];
-  const { findings: out, report } = escalateFindings(findings);
+  const { findings: out, report } = escalateFindingsRegexOnly(findings);
   assert.equal(out[0]?.severity, "blocking");
   assert.equal(out[0]?.body, "No emoji here, just a real bug.");
   assert.equal(report.escalated, 0);
 });
 
-test("escalateFindings: missing fields are passed through", () => {
+test("escalateFindingsRegexOnly: missing fields are passed through", () => {
   const findings: Finding[] = [
     {
       id: "F-1",
@@ -116,11 +117,11 @@ test("escalateFindings: missing fields are passed through", () => {
       body: "some body",
     },
   ];
-  const { findings: out } = escalateFindings(findings);
+  const { findings: out } = escalateFindingsRegexOnly(findings);
   assert.equal(out[0]?.severity, "follow-up");
 });
 
-test("escalateFindings: a verified non-issue is never escalated (BOOP-360)", () => {
+test("escalateFindingsRegexOnly: a verified non-issue is never escalated (BOOP-360)", () => {
   // The body below hits every trigger the escalator reads — an emoji,
   // an apps/ path, a line, and the string-literal hint — but the
   // finding is a verification receipt, not a defect claim. The
@@ -140,7 +141,7 @@ test("escalateFindings: a verified non-issue is never escalated (BOOP-360)", () 
       kind: "non-issue",
     },
   ];
-  const { findings: out, report } = escalateFindings(findings);
+  const { findings: out, report } = escalateFindingsRegexOnly(findings);
   assert.equal(out.length, 1);
   assert.equal(out[0]?.severity, "info", "the receipt keeps its severity");
   assert.equal(out[0]?.body, findings[0].body, "the body is not annotated");

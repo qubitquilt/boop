@@ -211,15 +211,18 @@ function escalatePass(
   return { findings: out, report: { examined: findings?.length || 0, escalated, samples } };
 }
 
-// escalateFindings walks the kill-filter output and re-tags
+// escalateFindingsRegexOnly walks the kill-filter output and re-tags
 // findings whose bodies violate SKILL.md's payload-emoji
 // rule. Returns the (possibly mutated) findings list plus a
 // small report the caller can log.
 //
-// The regex-only pass: this is today's behaviour, untouched, and
-// what `escalateFindingsWithDecision` falls back to whenever the
-// decision says nothing.
-export function escalateFindings(
+// The regex-only pass, and the name says so: it never consults the
+// decision. `escalateFindingsWithDecision` is the production entry
+// point — with its switch off the result is exactly this pass, and
+// it is what that function falls back to whenever the decision says
+// nothing. Exported because the unit tests pin the regex behavior
+// on its own.
+export function escalateFindingsRegexOnly(
   findings: Finding[],
 ): { findings: Finding[]; report: EscalateReport } {
   return escalatePass(findings, new Map());
@@ -230,7 +233,7 @@ export function escalateFindings(
  *
  * Default off. With `BOOP_DECISION_RULE_ESCALATE` unset no request
  * is issued and the result is byte-for-byte what
- * `escalateFindings` returns today.
+ * `escalateFindingsRegexOnly` returns.
  *
  * Only findings the regex already flagged are asked about — the
  * decision judges a violation, it does not go looking for one — so

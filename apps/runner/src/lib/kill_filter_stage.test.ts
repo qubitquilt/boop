@@ -5,10 +5,12 @@
 // sub-stage in workflow_findings_stages.ts. CT-1 / PR #853 F5: the
 // escalator's unit tests call `escalateFindingsWithDecision` with a
 // hand-built change object, so a swapped argument or a dropped `ctx`
-// field at the call site could not fail any suite. The test below
+// field at the call site could not fail any suite. The first test
 // runs the sub-stage itself with the `rule_escalate` switch on and a
 // fake decider, and pins that the decision state carries the run's
-// real changed paths and walkthrough.
+// real changed paths and walkthrough. The rest pin the stage-level
+// behavior of the switch-off, equal-tier and lower-tier paths
+// (PR #853 O1), none of which the unit tests drive through the stage.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -50,6 +52,37 @@ function stageCtx(): Ctx {
   } as unknown as Ctx;
 }
 
+function stageState(): State {
+  return {
+    findings: [FLAGGED],
+    rejectedFindings: [],
+    walkthrough: WALKTHROUGH,
+  } as unknown as State;
+}
+
+// One `choice` answer for the single candidate the regex flags.
+function choiceAnswer(choice: string) {
+  return {
+    answers: {
+      sev_0: {
+        type: "choice",
+        choice,
+        confidence: 0.9,
+        probabilities: { [choice]: 0.9 },
+      },
+    },
+    model: "m",
+    usage: { input_tokens: 1, output_tokens: 1 },
+  };
+}
+
+function gateLog(deps: ReturnType<typeof recordingDeps>) {
+  return deps.calls.log.find(
+    (l: { stage: string; msg: string; extra?: unknown }) =>
+      l.stage === "kill-filter" && l.msg === "applied mechanical gate",
+  );
+}
+
 // The request shape `escalateFindingsWithDecision` builds: the diff
 // (files + walkthrough summary) plus one finding per question. Typed
 // here so the assertions read against the contract, not `any`.
@@ -67,25 +100,10 @@ test("the kill-filter stage passes the real paths and walkthrough to the escalat
     env: { BOOP_DECISION_RULE_ESCALATE: "1" },
     decide: async (req: EscalateRequest) => {
       captured = req;
-      return {
-        answers: {
-          sev_0: {
-            type: "choice",
-            choice: "blocking",
-            confidence: 0.9,
-            probabilities: { blocking: 0.9 },
-          },
-        },
-        model: "m",
-        usage: { input_tokens: 1, output_tokens: 1 },
-      };
+      return choiceAnswer("blocking");
     },
   });
-  const state = {
-    findings: [FLAGGED],
-    rejectedFindings: [],
-    walkthrough: WALKTHROUGH,
-  } as unknown as State;
+  const state = stageState();
 
   await killFilterSubStage(stageCtx(), deps, {}, state);
 
@@ -110,14 +128,62 @@ test("the kill-filter stage passes the real paths and walkthrough to the escalat
   const out = state.findings?.[0];
   assert.equal(out?.severity, "blocking");
   assert.match(out?.body ?? "", /Escalated to Blocking by runner/);
-  const gate = deps.calls.log.find(
-    (l: { stage: string; msg: string; extra?: unknown }) =>
-      l.stage === "kill-filter" && l.msg === "applied mechanical gate",
-  );
-  assert.ok(gate, "the stage logged its gate report");
   assert.equal(
-    (gate.extra as { rule_escalations?: { escalated?: number } }).rule_escalations
-      ?.escalated,
+    (gateLog(deps)?.extra as { rule_escalations?: { escalated?: number } })
+      .rule_escalations?.escalated,
     1,
+  );
+});
+
+test("with the switch off the stage issues no decision and the regex escalates", async () => {
+  let called = 0;
+  const deps = recordingDeps({
+    decide: async () => {
+      called += 1;
+      return choiceAnswer("info");
+    },
+  });
+  const state = stageState();
+
+  await killFilterSubStage(stageCtx(), deps, {}, state);
+
+  assert.equal(called, 0, "no switch, no request");
+  assert.equal(state.findings?.[0]?.severity, "blocking", "the regex decides");
+  assert.match(state.findings?.[0]?.body ?? "", /Escalated to Blocking by runner/);
+});
+
+test("a decided tier equal to the reported one leaves the finding unannotated", async () => {
+  const deps = recordingDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("optional"),
+  });
+  const state = stageState();
+
+  await killFilterSubStage(stageCtx(), deps, {}, state);
+
+  assert.equal(state.findings?.[0]?.severity, "optional");
+  assert.equal(state.findings?.[0]?.body, FLAGGED.body, "no escalation note");
+  assert.equal(
+    (gateLog(deps)?.extra as { rule_escalations?: { escalated?: number } })
+      .rule_escalations?.escalated,
+    0,
+  );
+});
+
+test("a decided tier below the reported one leaves the finding unannotated", async () => {
+  const deps = recordingDeps({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async () => choiceAnswer("info"),
+  });
+  const state = stageState();
+
+  await killFilterSubStage(stageCtx(), deps, {}, state);
+
+  assert.equal(state.findings?.[0]?.severity, "info");
+  assert.equal(state.findings?.[0]?.body, FLAGGED.body, "no escalation note");
+  assert.equal(
+    (gateLog(deps)?.extra as { rule_escalations?: { escalated?: number } })
+      .rule_escalations?.escalated,
+    0,
   );
 });

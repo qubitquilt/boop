@@ -1705,10 +1705,10 @@ ladder, with the change and the finding's body as `state`), and
 `mined_rule_promote` gates promoting a mined rule behind a `noul`.
 Both sit alongside the behaviour they judge, never instead of it:
 the escalator's regex stays as the fallback for every finding the
-decision does not clearly answer, and a held-back rule stays
-unpromoted rather than dropped — the gate logs each held rule's
-text into the run log, so a hold is reviewable evidence and not
-just a count.
+decision does not clearly answer. A held-back rule is not
+promoted and is not persisted: the gate logs each held rule's
+text into the run log, which is the only record of it, so a hold
+is reviewable evidence and not just a count.
 
 **The stage verdict (BOOP-371).** A stage's completion is a verdict.
 The local gate answer is the default: the stage ran and its gate

@@ -12,7 +12,7 @@ import {
   shouldPromoteMinedRules,
   COMPLEXITY_CEILINGS,
 } from "./decisions/new.ts";
-import { escalateFindings, escalateFindingsWithDecision } from "./rule_escalate.ts";
+import { escalateFindingsRegexOnly, escalateFindingsWithDecision } from "./rule_escalate.ts";
 import { runMinedRulesMiner } from "./mined_rules.ts";
 import {
   configureDispatchCeiling,
@@ -571,7 +571,7 @@ test("the stage verdict ships dark in the policy table", async () => {
 
 // --- BOOP-484: the project-rule escalation severity ----------------------
 
-const CHANGE = { files: ["apps/receiver/internal/webhook/handler.go"], summary: "adds a rate-limit reply" };
+const CHANGE = { summary: "adds a rate-limit reply" };
 
 // The boop-210 shape: an emoji in a payload built on a code path.
 const PAYLOAD_FINDING: Finding = {
@@ -684,7 +684,7 @@ test("a throwing escalation call escalates the way the regex always has", async 
   assert.equal(out.report.escalated, 1);
 });
 
-test("with the switch off the result is byte-for-byte escalateFindings", async () => {
+test("with the switch off the result is byte-for-byte escalateFindingsRegexOnly", async () => {
   const findings: Finding[] = [
     PAYLOAD_FINDING,
     { id: "F-2", expert: "design-pattern", severity: "follow-up", title: "magic number", body: "The literal 50 should be a constant. It calls fmt.Sprintf.", path: "apps/receiver/internal/webhook/handler.go", line: 42 },
@@ -692,7 +692,7 @@ test("with the switch off the result is byte-for-byte escalateFindings", async (
   ];
   const deps = escDeps({});
   const viaDecision = await escalateFindingsWithDecision(findings, CHANGE, ctx(), deps);
-  const viaRegex = escalateFindings(findings);
+  const viaRegex = escalateFindingsRegexOnly(findings);
   assert.deepEqual(viaDecision, viaRegex);
 });
 
