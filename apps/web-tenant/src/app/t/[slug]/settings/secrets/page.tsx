@@ -22,7 +22,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * BOOP-40 / D4-D5: the secrets screen. The OpenRouter
  * key replaces through <SecretInput> → PUT (fingerprint +
  * stamp only ever render; the value never comes back).
- * Rotation suggestions are generated client-side (D4 — no
+ * Rotation suggestions are generated client-side (D4 has no
  * endpoint). GitHub App credentials are render-only (they
  * were provisioned at install; the receiver holds the
  * encrypted blobs). The write trail lists

@@ -2,18 +2,18 @@
  * Free-signup PoC (docs/design/signup.md, step 4 entry): the
  * public funnel entry the marketing site's "Get Boop" lands on.
  *
- * Zero forms on this page — design principle: GitHub is the
+ * Zero forms on this page by design: GitHub is the
  * only identity. The CTA hands the user to the platform App's
  * install screen (https://github.com/apps/booppr/installations/new),
  * where they pick the org and repos. The webhook-driven
  * onboarding (BOOP-23 legacy branch) provisions the tenant row
- * while they are looking at the GitHub screen — deactivated,
+ * while they are looking at the GitHub screen: deactivated,
  * queued for operator review (BOOP-114); the setup_url redirect
  * lands them on /signup/done, which resolves the tenant slug
  * from the installation_id GitHub attaches and starts the
  * per-tenant OAuth leg automatically.
  *
- * "Free while in beta" is the plan story until Stripe lands —
+ * "Free while in beta" is the plan story until Stripe lands:
  * the receiver stamps every new tenant on the Solo rung of the
  * plan ladder, and there is no billing gate anywhere in the
  * flow (design §What the funnel never does).
@@ -84,7 +84,7 @@ const steps: React.CSSProperties = {
 
 export default function SignupPage() {
   // BOOP-114: installing IS the contact. The webhook provisions the
-  // tenant row immediately — deactivated — and an operator reviews
+  // tenant row immediately, deactivated, and an operator reviews
   // the queue; the email on activation is the beta's stated policy
   // (the sender itself is not wired yet). No env switch, no invite
   // list: the copy states the flow the receiver now runs.

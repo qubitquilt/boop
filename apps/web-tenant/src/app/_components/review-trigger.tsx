@@ -60,7 +60,7 @@ export function useReviewTrigger(slug: string) {
           if (e.status === 429) {
             setNotice({
               kind: "err",
-              text: "Rate limited — this workspace is at its on-demand review limit for now. Try again later.",
+              text: "Rate limited: this workspace is at its on-demand review limit for now. Try again later.",
             });
           } else if (e.status === 409 && isDuplicate(e)) {
             setNotice({

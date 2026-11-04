@@ -420,7 +420,7 @@ async function seeFailedSubmit(I, comment) {
       if (outcome !== "Not submitted. Nothing was saved.") {
         throw new Error(`the outcome line reads "${outcome}"`);
       }
-      for (const claim of ["✓ Submitted", "Feedback recorded — thank you."]) {
+      for (const claim of ["✓ Submitted", "Feedback recorded. Thank you."]) {
         if ((await page.getByText(claim, { exact: false }).count()) > 0) {
           throw new Error(`a failed submit rendered "${claim}"`);
         }
@@ -443,7 +443,7 @@ async function seeFailedSubmit(I, comment) {
  */
 async function submitRetryAndSeeSuccess(I) {
   I.click({ role: "button", name: "Submit feedback", exact: true });
-  await seeTextLoose(I, "Feedback recorded — thank you.");
+  await seeTextLoose(I, "Feedback recorded. Thank you.");
   await I.usePlaywrightTo("the retry reports success and clears the form", async ({ page }) => {
     if ((await page.getByTestId("feedback-not-submitted").count()) > 0) {
       throw new Error("the not-submitted line survived a successful retry");

@@ -24,7 +24,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * BOOP-40 / D2: the runner screen. Image source
  * (repository + tag, optional pinned digest) over
  * runner_image; CPU/memory request-limit pairs + active
- * deadline over runner_resources — both zod-mirrored, each
+ * deadline over runner_resources, both zod-mirrored, each
  * PATCHed separately. Digest display shows the pinned
  * value + mode: stable/latest resolve receiver-side at
  * submit time; the screen never does a live digest lookup.

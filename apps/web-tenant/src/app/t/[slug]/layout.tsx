@@ -14,13 +14,13 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * The shell is the dark + purple AppShell: 234px sidebar
  * (workspace switcher + primary nav + Workspace section
  * + user row) + main pane with the topbar (breadcrumbs
- * strip). The Settings section is gated server-side — the
+ * strip). The Settings section is gated server-side: the
  * settings layout re-checks the role.
  *
  * Review B2/F3: the role comes from the LIVE
  * /api/me/tenants (60s-cached, BOOP-78), not the
  * mint-time claim snapshot. Auth answers render an honest
- * notFound on the shell — the summary read's 401/403/404
+ * notFound on the shell: the summary read's 401/403/404
  * and the membership read's 401/403. Every other failure
  * rethrows into the app error boundary rather than
  * folding into not-a-member (BOOP-474). A 404 from the
@@ -81,11 +81,11 @@ export default async function TenantLayout(props: {
       fetchMembershipsForShell(),
     ]);
   } catch (err) {
-    // BOOP-474: 401/403/404 are answers, not faults — an auth answer
+    // BOOP-474: 401/403/404 are answers, not faults: an auth answer
     // (the middleware normally redirects an expired session, so this is
     // the rare mid-render case) or an unknown tenant. They keep the
-    // notFound() contract. Everything else — a receiver 5xx, a store
-    // fault, fetchMembershipsForShell's own rethrow — goes to the app
+    // notFound() contract. Everything else (a receiver 5xx, a store
+    // fault, fetchMembershipsForShell's own rethrow) goes to the app
     // error boundary with its retry action instead of masquerading as
     // not-a-member.
     if (
@@ -99,7 +99,7 @@ export default async function TenantLayout(props: {
   // A 200 list that omits the slug is a stale cache row (the endpoint is
   // cached for 60s, BOOP-78), not an auth answer: the summary read and
   // the receiver's RBAC already admitted this caller, so show the lowest
-  // display role. Authorization never rides on this value — the settings
+  // display role. Authorization never rides on this value: the settings
   // layout re-reads the live role and every endpoint checks membership.
   const role =
     memberships.find((tenant) => tenant.id === slug)?.role ?? "member";

@@ -28,7 +28,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * freeform blob editor is gone (the v21 data migration
  * folded it into persona_addendum.notes); the page is now
  * the persona picker (tier-filtered, description under each
- * option) plus the structured addendum editor — vocabulary
+ * option) plus the structured addendum editor: vocabulary
  * pairs, forbidden-terms chips, tone sliders, and the 2kB
  * notes textarea with a live count. Saving PATCHes
  * config/persona with the combined

@@ -5,7 +5,7 @@ import { fmtDuration } from "@boop/ui/lib/duration";
 /**
  * The browser-side API handle. Empty base URL = relative
  * fetch = the same-origin /api proxy, which forwards the
- * boop_session cookie. One client per call site is fine —
+ * boop_session cookie. One client per call site is fine:
  * the class is stateless over fetch.
  */
 export function tenantApi(): TenantApiClient {
@@ -48,11 +48,11 @@ export function fmtUSD(v: number): string {
  * runDurationMs is the one duration derivation both list pages
  * share (BOOP-130): prefer the stamped duration_ms, fall back to
  * ended_at - started_at. The fallback is the shape
- * runs_post.go's comment documents and expects — the receiver
+ * runs_post.go's comment documents and expects: the receiver
  * deliberately refuses to stamp duration_ms (QUB-113 / EH-003),
  * so a helper both pages call is what keeps them from drifting.
  * Null when the run has not ended (an in-flight review renders
- * "—", not a running clock).
+ * a dash placeholder, not a running clock).
  */
 export function runDurationMs(run: {
   duration_ms?: number | null;

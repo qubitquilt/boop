@@ -30,7 +30,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 /**
  * BOOP-39 / D4: the skills screen. The ticket's "lenses /
  * default_lens_set / custom_lenses" wording predates the
- * skills rename — the spec's names are default_skill_set +
+ * skills rename: the spec's names are default_skill_set +
  * custom_skills (D1). Catalog rows come from /api/skills
  * (the same source the runner's ConfigMap mounts render
  * from); toggling PATCHes default_skill_set. Custom skills
@@ -76,7 +76,7 @@ export default function SkillsSettingsPage(props: {
 }) {
   const params = use(props.params);
   const slug = decodeUrlSegment(params.slug);
-  // BOOP-49 D8: the resolved skill list — tier-filtered +
+  // BOOP-49 D8: the resolved skill list, tier-filtered +
   // capped, with the ceiling surfaced in the header.
   const [resolved, setResolved] = useState<Skill[]>([]);
   const [eligible, setEligible] = useState(0);
@@ -85,7 +85,7 @@ export default function SkillsSettingsPage(props: {
   const [allowList, setAllowList] = useState<string[] | null>(null);
   const [customs, setCustoms] = useState<CustomLensDoc>([]);
   // BOOP-341: every write on this screen PATCHes a bare array, and the
-  // receiver merge-patches — which, per RFC 7396, REPLACES an array
+  // receiver merge-patches, which, per RFC 7396, REPLACES an array
   // target wholesale rather than merging it. So a write issued from
   // unloaded state is not an edit, it is a delete: `customs` defaults
   // to [] and only the successful fetch replaces it, so one Add after
@@ -98,7 +98,7 @@ export default function SkillsSettingsPage(props: {
   );
   const canEdit = loadState === "ready";
   // BOOP-341: the add form and the per-row editors hold their pending
-  // input in the SAME shape (LensDraft — raw text, not parsed
+  // input in the SAME shape (LensDraft, raw text, not parsed
   // numbers) so a new override field lands in one place rather than
   // two. `newName` / `newPrompt` are the identity of the lens being
   // authored; the overrides live in `newDraft`.
@@ -122,7 +122,7 @@ export default function SkillsSettingsPage(props: {
   const [loadError, setLoadError] = useState<string | null>(null);
   // BOOP-475: one config write at a time. Both save paths PATCH a whole
   // field, so two clicks racing each other do not just duplicate a
-  // request — the later response decides what the status line says,
+  // request: the later response decides what the status line says,
   // even when the earlier one is the failure.
   const [saving, setSaving] = useState(false);
 
@@ -151,7 +151,7 @@ export default function SkillsSettingsPage(props: {
         // that makes writes safe, so it has to hold something the
         // schema accepts. A cast would let a document that fails
         // `customLensListSchema` reach `ready`, and the first write
-        // would then fail with a whole-document error naming no row —
+        // would then fail with a whole-document error naming no row,
         // whereas a refused load says exactly what could not be read.
         if (
           config.custom_skills === undefined ||
@@ -252,7 +252,7 @@ export default function SkillsSettingsPage(props: {
   // temperature. The model and temperature boxes hold raw strings;
   // blank means "inherit", so the key is omitted rather than sent
   // as "". A non-numeric temperature is an ERROR, not a silent
-  // omit — this is B1/F1 from the review, pinned in lib/lens-draft.
+  // omit: this is B1/F1 from the review, pinned in lib/lens-draft.
   //
   // One PATCH path for every write below: validate the whole array
   // (a PATCH replaces it wholesale, so a bad row anywhere fails the
@@ -366,9 +366,9 @@ export default function SkillsSettingsPage(props: {
   const isEnabled = (name: string) =>
     allowList === null ? true : allowList.includes(name);
   // BOOP-341: authored lenses share the tenant's dispatch quota with
-  // the catalog panel. The runner applies that in one place —
+  // the catalog panel. The runner applies that in one place,
   // `dispatchSubStage` in `apps/runner/src/lib/workflow.ts` caps the
-  // merged panel at `dispatchCeiling()` — so this boolean and the
+  // merged panel at `dispatchCeiling()`, so this boolean and the
   // warning below are a restatement of that policy, not its source.
   // If the dispatch order or the cap changes, change it there first
   // and re-check this copy. Named for what it measures (the authored
@@ -557,7 +557,7 @@ export default function SkillsSettingsPage(props: {
                           style={input}
                           aria-label={`temperature for ${c.name}`}
                           inputMode="decimal"
-                          placeholder="temp 0–2"
+                          placeholder="temp 0-2"
                           value={draft.temperature}
                           disabled={!canEdit || saving}
                           onChange={(e) =>
@@ -615,7 +615,7 @@ export default function SkillsSettingsPage(props: {
                     style={input}
                     aria-label="temperature for the new lens"
                     inputMode="decimal"
-                    placeholder="temp 0–2"
+                    placeholder="temp 0-2"
                     value={newDraft.temperature}
                     disabled={!canEdit || saving}
                     onChange={(e) =>

@@ -10,12 +10,12 @@ import { SettingsSectionNav } from "../../../_components/settings-section-nav";
  * BOOP-39: the settings segment shell. The middleware
  * gates the session; this layout enforces the admin role
  * for the whole segment (every settings endpoint is
- * RequireTenantRole(RoleAdmin) server-side too — the page
+ * RequireTenantRole(RoleAdmin) server-side too: the page
  * check is UX, the 403 is the gate).
  *
  * Review B2/F3: the role reads the LIVE /api/me/tenants
  * (60s-cached, BOOP-78) rather than the mint-time claim
- * snapshot — the snapshot carries exactly one tenant (the
+ * snapshot: the snapshot carries exactly one tenant (the
  * one the session was minted for), which locked invited
  * admins of a second tenant out of settings for the
  * session. 401/403 is an auth answer → honest notFound;
@@ -35,8 +35,8 @@ export default async function SettingsLayout(props: {
   // serverGetTyped never disagrees silently: 200 answers the
   // live role, 401/403 is an auth-level "not this caller"
   // (the middleware verified membership for /t/*, so that is
-  // an honest notFound), and any other status — or a thrown
-  // fetch/receiver failure — propagates to the error
+  // an honest notFound), and any other status (or a thrown
+  // fetch/receiver failure) propagates to the error
   // boundary rather than masquerading as "member role"
   // (review F3).
   const { status, body } =

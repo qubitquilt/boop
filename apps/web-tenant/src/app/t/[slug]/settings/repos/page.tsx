@@ -25,7 +25,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-41 / D4: the repos screen. Status badges
- * (provisioning pulses — the token's boop-pulse keyframe —,
+ * (provisioning pulses, using the token's boop-pulse keyframe,
  * ready, stale muted), the add form (owner/name → POST),
  * and per-row resync/remove with confirm.
  */
@@ -102,7 +102,7 @@ export default function ReposSettingsPage(props: {
       await tenantApi().addTenantRepo(slug, owner.trim(), name.trim());
       setStatus({
         kind: "ok",
-        text: `Provisioning ${owner}/${name} started — watching for the ready transition.`,
+        text: `Provisioning ${owner}/${name} started. Watching for the ready transition.`,
       });
       setOwner("");
       setName("");
@@ -234,7 +234,7 @@ export default function ReposSettingsPage(props: {
                       {r.last_synced_sha.slice(0, 7)}
                     </code>
                   ) : (
-                    <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+                    <span style={{ color: "var(--boop-fg-faint)" }}>-</span>
                   ),
               },
               {

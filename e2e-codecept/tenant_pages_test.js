@@ -270,7 +270,7 @@ Scenario("the feedback tab records a rating", async ({ I }) => {
 
   I.fillField('textarea[placeholder="What could be better?"]', "useful finding");
   I.click({ role: "button", name: "Submit feedback", exact: true });
-  await seeTextLoose(I, "Feedback recorded — thank you.");
+  await seeTextLoose(I, "Feedback recorded. Thank you.");
   await I.usePlaywrightTo("wait for the feedback POST", async () => {
     const deadline = Date.now() + 10000;
     while (!posted && Date.now() < deadline) {

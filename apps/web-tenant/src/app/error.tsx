@@ -38,7 +38,7 @@ export default function TenantAppError({
       <CornerThemeToggle />
       <strong style={{ fontSize: "1.1rem" }}>Something went sideways loading this page</strong>
       <p style={{ color: "var(--boop-fg-muted)", fontSize: "0.875rem", textAlign: "center", maxWidth: 420 }}>
-        The receiver answered with an error the page could not render. This is usually temporary — retry, and if it
+        The receiver answered with an error the page could not render. This is usually temporary. Retry, and if it
         keeps failing the audit log screen will show recent receiver activity.
         {error.digest ? <span style={{ display: "block", marginTop: "0.35rem" }}>ref: {error.digest}</span> : null}
       </p>

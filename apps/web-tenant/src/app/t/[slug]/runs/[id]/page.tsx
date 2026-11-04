@@ -36,7 +36,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 export const metadata = { title: "Run detail" };
 
 /**
- * BOOP-38: the run-detail shell — header bar + tab
+ * BOOP-38: the run-detail shell: header bar + tab
  * navigation. Reads are server components; the artifacts
  * (click-to-presign) and feedback (form) tabs are client
  * components. History derives from the runs list (D2) and

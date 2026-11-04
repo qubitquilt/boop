@@ -2,7 +2,7 @@
 //
 // The receiver's GET presign carries a 5-minute TTL
 // (RustFSGetTTLSeconds, artifacts.go). A URL minted away from the
-// moment of interaction is dead by the time a human uses it — the
+// moment of interaction is dead by the time a human uses it: the
 // 2026-10-12 dogfood hit exactly that with a summary link minted
 // minutes earlier. So the download paths mint at click and hand the
 // BYTES to the browser as a Blob object URL: the presigned URL never
@@ -69,7 +69,7 @@ export type DownloadRequest = {
 /**
  * downloadMany: run downloadViaBlob over each request in order,
  * awaiting each download before minting the next presign. The
- * sequencing is the point — "Download selected / all" issues one
+ * sequencing is the point: "Download selected / all" issues one
  * presign per artifact at the moment of its own download, so the
  * browser sees a single gesture and no popup-blocker race can eat
  * the later files.
@@ -99,5 +99,5 @@ export function summarizeOutcomes(
     .slice(0, 3)
     .join(", ");
   const more = failed.length > 3 ? ` +${failed.length - 3} more` : "";
-  return `${label}: ${failed.length} download${failed.length === 1 ? "" : "s"} failed — ${names}${more}`;
+  return `${label}: ${failed.length} download${failed.length === 1 ? "" : "s"} failed (${names}${more})`;
 }

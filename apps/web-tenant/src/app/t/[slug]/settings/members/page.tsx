@@ -92,7 +92,7 @@ export default function MembersSettingsPage(props: {
       const m = await tenantApi().inviteTenantMember(slug, name);
       setStatus({
         kind: "ok",
-        text: `@${m.login} invited as a member — their next GitHub sign-in lands on home.`,
+        text: `@${m.login} invited as a member. Their next GitHub sign-in lands on home.`,
       });
       setLogin("");
       await reload();
@@ -314,7 +314,7 @@ export default function MembersSettingsPage(props: {
         ) : null}
         <p className="mt-3 text-sm text-muted-foreground">
           Invites resolve through GitHub and upsert the membership as a member.
-          A user who has never signed in still gets the row — their first
+          A user who has never signed in still gets the row: their first
           sign-in through the tenant&apos;s GitHub App lands on home.
         </p>
       </Surface>

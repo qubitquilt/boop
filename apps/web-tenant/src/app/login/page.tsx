@@ -26,7 +26,7 @@ const page: React.CSSProperties = {
   display: "grid",
   // A definite column. An auto column takes its width from the card
   // inside it, so the card's max-width: 100% resolves against an
-  // indefinite box and does nothing — a 420px card stayed 420px wide
+  // indefinite box and does nothing: a 420px card stayed 420px wide
   // on a 390px phone and the page scrolled sideways.
   gridTemplateColumns: "minmax(0, 1fr)",
   placeItems: "center",
@@ -45,7 +45,7 @@ const page: React.CSSProperties = {
 function LoginFrame({ children }: { children: React.ReactNode }) {
   return (
     <div style={page}>
-      {/* Standalone page — no topbar renders here, so the page's h1
+      {/* Standalone page: no topbar renders here, so the page's h1
           lives on this frame and is visual-hidden: the card's "Sign
           in" title is the visible heading, and the outline needs the
           h1 root above it. */}
@@ -170,7 +170,7 @@ function LoginInner() {
               margin: 0,
             }}
           >
-            Could not check your session right now — the receiver is not
+            Could not check your session right now. The receiver is not
             answering. Try again shortly.
           </p>
         ) : null}

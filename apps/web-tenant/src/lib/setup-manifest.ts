@@ -5,11 +5,11 @@ import schema from "./setup-manifest.schema.json";
  * BOOP-40 D3: client-side setup-manifest validation. The
  * editor accepts YAML (what .boop/setup.yaml actually is)
  * or JSON; this module parses, shape-checks against the
- * extracted schema (setup-manifest.schema.json — hand
+ * extracted schema (setup-manifest.schema.json, hand
  * mirrored from apps/runner/src/lib/setup.ts; one fixture
  * is pinned against both sides' rules in
  * setup-manifest.test.ts), and returns field errors for
- * the editor's error list. No endpoint call — the browser
+ * the editor's error list. No endpoint call: the browser
  * owns the parse.
  *
  * js-yaml v5: named `load` import (no default export), merge

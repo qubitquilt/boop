@@ -5,7 +5,7 @@ import { Topbar } from "@boop/ui";
 import type { ReactNode } from "react";
 import { tenantMetaFor } from "@/lib/page-meta";
 
-// The tenant topbar — derives breadcrumbs from the current path. Lives
+// The tenant topbar: derives breadcrumbs from the current path. Lives
 // at the top of the AppShell's main pane. Pages that need right-side
 // actions (a search trigger, a primary button) pass them as children.
 //

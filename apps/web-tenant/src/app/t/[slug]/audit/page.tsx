@@ -231,7 +231,7 @@ export default function TenantAuditPage(props: {
                 header: "Target",
                 render: (ev) =>
                   ev.TargetID || (
-                    <span className="text-muted-foreground">—</span>
+                    <span className="text-muted-foreground">-</span>
                   ),
               },
             ]}
@@ -283,7 +283,7 @@ export default function TenantAuditPage(props: {
               </div>
               <div>
                 <span className="text-muted-foreground">Target: </span>
-                {selected.TargetID || "—"}
+                {selected.TargetID || "-"}
               </div>
               <pre className="max-h-[50vh] overflow-auto rounded-md border bg-muted p-3 font-mono text-[length:var(--boop-font-size-2xs)] text-foreground">
                 {selected.Details || "{}"}

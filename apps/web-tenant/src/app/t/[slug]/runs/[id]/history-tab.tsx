@@ -4,7 +4,7 @@ import type { TenantRun } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 
 /**
- * BOOP-38 / D2: the history tab. No lineage endpoint —
+ * BOOP-38 / D2: the history tab. No lineage endpoint:
  * the runs list for the same owner/repo, filtered to this
  * PR's number and ordered by started_at, IS the lineage.
  */
@@ -89,7 +89,7 @@ export function HistoryTab({
                   letterSpacing: "0.06em",
                 }}
               >
-                {relation || "—"}
+                {relation || "-"}
               </span>
               <Link
                 href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(r.id)}`}

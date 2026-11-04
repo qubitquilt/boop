@@ -13,7 +13,7 @@ import "./globals.css";
  *
  * `error.tsx` catches a failing page. It does not catch a failing
  * layout, and before this file existed a throw in the root layout gave
- * the reader Next's unbranded error screen — the one `error.tsx` was
+ * the reader Next's unbranded error screen, the one `error.tsx` was
  * written to avoid. Same copy, same retry, plus the document element
  * the router replaces.
  *
@@ -70,7 +70,7 @@ export default function TenantGlobalError({
                 maxWidth: 420,
               }}
             >
-              The console could not start. This is usually temporary — retry,
+              The console could not start. This is usually temporary. Retry,
               and if it keeps failing the audit log screen will show recent
               receiver activity.
               {error.digest ? (

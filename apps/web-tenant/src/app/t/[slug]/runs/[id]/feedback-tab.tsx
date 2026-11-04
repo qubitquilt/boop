@@ -65,7 +65,7 @@ export function FeedbackTab({
         );
       }
       // BOOP-475: rethrow so the form learns the write failed. It used
-      // to resolve here, so FeedbackForm painted "✓ Submitted" next to
+      // to resolve here, so FeedbackForm painted a "Submitted" label next to
       // this error.
       throw err;
     }
@@ -99,7 +99,7 @@ export function FeedbackTab({
             margin: 0,
           }}
         >
-          Feedback recorded — thank you.
+          Feedback recorded. Thank you.
         </p>
       ) : null}
       {error ? (
