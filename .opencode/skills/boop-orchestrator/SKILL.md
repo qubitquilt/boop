@@ -113,8 +113,10 @@ RECEIVER DATABASE TEST SCHEDULING:
 All sessions sharing this Postgres instance use one queue and lock.
 Shared wrapper (RECEIVER_TEST_WRAPPER): <absolute wrapper path>
 Shared registry: <absolute path to receiver-test-queue-registry.json>
-Set RECEIVER_TEST_WRAPPER to that path as a local shell variable, not
-an environment variable read by the wrapper.
+Set RECEIVER_TEST_WRAPPER to that exact path at the start of EVERY
+shell/tool invocation, before the Python command in the same shell.
+Do not rely on assignments or exports surviving a previous tool call.
+This is a local shell variable, not an environment setting read by the wrapper.
 Use this exact wrapper, never a worktree copy or replacement. It pins
 one absolute lock-file path internally, independent of working directory.
 Working directories: <repo root for make; apps/receiver for go test>
@@ -165,7 +167,8 @@ recreating it, not an assumption that the database is idle.
 Each entry has `holder`
 (null when idle) and `waiting` (an array). Each holder or waiter records
 `session_id`, `wrapper_pid`, `command` (argument array), and `cwd`
-(absolute path). Register a request before launching it, with
+(absolute path). Except for the synthetic conformance probes described
+below, register a request before launching it, with
 `wrapper_pid: null` until known. Move it from `waiting` to `holder`
 when the lock is acquired; remove launched requests only after their
 processes exit. A null PID means launch is unconfirmed, not a live
@@ -234,7 +237,17 @@ does not prove database tests ran; inspect output for skips and setup failures.
 
 Before dispatch, run this conformance check against the assigned wrapper.
 It executes only synthetic children, not database tests; it still joins
-the shared lock queue. The expected results include normal statuses 0,
+the shared lock queue. These synthetic probes are the sole exception
+to per-request registry registration: they never access Postgres and
+run serially under the orchestrator's session. The registry is not an
+exhaustive process list. If the check is interrupted, the orchestrator
+must scan for the assigned absolute wrapper path and its child probes,
+including checker ancestry where available, even without a registry
+entry. Treat any surviving probe as a live lock waiter or holder; do
+not retry the check or recover its session until those processes exit.
+If process inspection is unavailable, stop and reconcile with the
+owning orchestrator, not an assumption that the check finished.
+The expected results include normal statuses 0,
 7, and 130, a SIGINT with shell status 130, separate child/result lines,
 version 1, nonnegative measured timings, and no wrapper error. It also
 checks a missing executable: no child status, a wrapper error, and a
@@ -243,7 +256,8 @@ wrapper's owner fixes it. This checks output semantics, not lock isolation
 or crash recovery; inspect those separately before dispatch.
 
 ```sh
-# Use the local RECEIVER_TEST_WRAPPER value from the brief.
+# Repeat this assignment from the brief in this same shell/tool invocation.
+RECEIVER_TEST_WRAPPER='<shared wrapper path from the brief>'
 python3 - "$RECEIVER_TEST_WRAPPER" <<'PY'
 import json
 import subprocess
@@ -339,7 +353,9 @@ not patience.
   waiter or holder is not a stalled session: do not re-prompt it or
   launch a duplicate command. After a restart, reconcile the shared
   registry with live processes even if its records are absent or
-  stale. An unknown process state blocks recovery, not the lock
+  stale. Include unregistered conformance probes: scan the assigned
+  wrapper path and its child processes before retrying or resuming
+  the orchestrator's session. An unknown process state blocks recovery, not the lock
   holder. For a null `wrapper_pid`, apply the unconfirmed-launch
   recovery rule above. Remove launched records only after confirming
   the wrapper and child tests have exited. Then, for frozen timestamps plus

@@ -74,15 +74,21 @@ the same absolute wrapper path and the correct working directory.
 The wrapper must pin one absolute lock-file path internally,
 independent of the caller's working directory. Invoke that exact
 wrapper; do not copy it into a worktree or create a replacement.
-Use the wrapper for each test invocation, not just the final suite:
+Use the wrapper for each test invocation, not just the final suite.
+Agent tools may start a fresh shell for every call. Repeat the local
+assignment from the brief in each call, before the Python command in
+the same shell. A variable set or exported in an earlier call may not
+survive. The wrapper does not read this variable from its environment.
 
 ```sh
-# Local shell variable, not an environment variable read by the wrapper.
-# Set to the exact absolute wrapper path supplied in the brief.
+# From the repository root, in one shell/tool invocation:
 RECEIVER_TEST_WRAPPER='<shared wrapper path from the brief>'
-# From the repository root:
 python3 "$RECEIVER_TEST_WRAPPER" make -C apps/receiver test
-# From apps/receiver, using that same wrapper:
+```
+
+```sh
+# From apps/receiver, in a separate shell/tool invocation:
+RECEIVER_TEST_WRAPPER='<shared wrapper path from the brief>'
 python3 "$RECEIVER_TEST_WRAPPER" go test ./internal/store/ -run 'TestBOOP372' -count=1
 ```
 
