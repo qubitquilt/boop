@@ -587,6 +587,7 @@ async function attemptOnce(
     try {
       raw = await response.json();
     } catch (err) {
+      // The outer catch marks rethrown body-read transport failures retryable.
       if (!(err instanceof SyntaxError)) throw err;
       return {
         ok: false,

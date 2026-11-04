@@ -523,6 +523,66 @@ for (const error of [new TypeError("terminated"), new DOMException("aborted", "A
   });
 }
 
+test("real timeout signals abort body reads and clamp retries to the remaining budget", { timeout: 5_000 }, async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const timeouts: number[] = [];
+  const timeoutNames: string[] = [];
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    timeouts.push(ms);
+    return realTimeout(ms);
+  });
+  // Native timeout signals use unref timers. Keep the test process alive
+  // until they fire; this interval does not drive the signal or fake clock.
+  const keepAlive = setInterval(() => {}, 1_000);
+  t.after(() => clearInterval(keepAlive));
+  let calls = 0;
+  let lastTimeoutMessage = "";
+  const fetch: NonNullable<CallDecisionsDeps["fetch"]> = async (_url, init) => {
+    calls += 1;
+    const signal = init?.signal;
+    assert.ok(signal instanceof AbortSignal, "the client must pass its request signal");
+    const duration = timeouts.at(-1)!;
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"answers":'));
+        const abort = () => {
+          // Advance deterministic budget time only AFTER the real signal
+          // fires. No assertions depend on wall-clock scheduling latency.
+          t.mock.timers.tick(duration);
+          const reason: unknown = signal.reason;
+          timeoutNames.push(reason instanceof Error ? reason.name : String(reason));
+          lastTimeoutMessage = reason instanceof Error ? reason.message : String(reason);
+          controller.error(reason);
+        };
+        if (signal.aborted) abort();
+        else signal.addEventListener("abort", abort, { once: true });
+      },
+    }), { status: 200 });
+  };
+  // 10ms body timeout + 500ms backoff leaves only 5ms of a 515ms
+  // budget: the next request must get a 5ms signal, not another 10ms.
+  const call = (decisionName: DecisionName) => callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fetch, { decisionName, retryBudgetMs: 515, timeoutMs: 10, sleep }),
+  );
+  const transportError = (err: unknown) => err instanceof DecisionCallError &&
+    err.status === undefined && err.breaker === undefined &&
+    err.message === `decisions: request failed: ${lastTimeoutMessage}`;
+  await assert.rejects(call("pr_type"), transportError);
+  await assert.rejects(call("pr_type"), transportError);
+  await assert.rejects(call("pr_type"), transportError);
+  assert.equal(calls, 6, "each two-attempt call counts one decision failure");
+  await assert.rejects(call("pr_type"), (err: unknown) => err instanceof DecisionCallError &&
+    err.breaker?.kind === "decision" && err.breaker.name === "pr_type");
+  assert.equal(calls, 6, "the decision breaker blocks the fourth call");
+  await assert.rejects(call("verdict"), transportError);
+  assert.equal(calls, 8, "timeouts do not increment the run-wide auth counter");
+  assert.deepEqual(waits, [500, 500, 500, 500]);
+  assert.deepEqual(timeouts, [10, 5, 10, 5, 10, 5, 10, 5]);
+  assert.deepEqual(timeoutNames, Array(8).fill("TimeoutError"));
+});
+
 test("a transport failure still retries with backoff", async (t) => {
   const { sleep, waits } = retryClock(t);
   const { fetch, calls } = fakeFetch([
