@@ -233,6 +233,7 @@ export function FeedbackForm({
         </span>
         <Select
           value={category}
+          disabled={disabled}
           onValueChange={(v) => {
             if (v in CATEGORY_LABEL) setCategory(v as Category);
           }}

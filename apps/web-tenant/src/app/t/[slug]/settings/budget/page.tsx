@@ -152,6 +152,10 @@ export default function BudgetSettingsPage(props: {
         text: "Budget saved. The new cap applies to incoming review requests.",
       });
     } catch (e) {
+      // The receiver's 422 names the config document ("budget"), not a
+      // control, so there is no field to mark: the rejection stays at
+      // the form level, where the alert is announced. The zod mirror
+      // above is the field-precise path by design (config-schemas.ts).
       setStatus({
         kind: "err",
         text:

@@ -17,7 +17,14 @@ import { cn } from "../lib/utils";
  *
  * The single child control receives the id, `aria-invalid`, and
  * `aria-describedby` by clone, so it can be any control — an Input, a
- * textarea, a Select trigger.
+ * textarea, a Select trigger. The control must forward those props to
+ * its focusable element; `form-field/index.test.tsx` locks the shared
+ * `Input` path, which is the one every settings form uses.
+ *
+ * Ownership boundary: FormField owns `id` (it must be the id the Label
+ * points at) and appends the help and error ids to any
+ * `aria-describedby` the caller set — the caller's tokens stay, so an
+ * extra description on the control is not silently dropped.
  */
 type ControlElement = ReactElement<{
   id?: string;
@@ -49,11 +56,18 @@ export function FormField({
 }: FormFieldProps): ReactNode {
   const descriptionId = description ? `${id}-description` : undefined;
   const errorId = error ? `${id}-error` : undefined;
-  const describedBy = [errorId, descriptionId].filter(Boolean).join(" ");
+  const describedBy =
+    [
+      errorId,
+      descriptionId,
+      children.props["aria-describedby"],
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined;
   const control = cloneElement(children, {
     id,
     "aria-invalid": error ? true : undefined,
-    "aria-describedby": describedBy || undefined,
+    "aria-describedby": describedBy,
   });
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>

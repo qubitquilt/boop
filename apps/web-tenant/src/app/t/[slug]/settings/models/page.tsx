@@ -178,7 +178,10 @@ export default function ModelsSettingsPage(props: {
       // server rejection stay in the form-level line.
       const fieldIssues: ModelFieldIssue[] = [];
       const loose: string[] = [];
-      const stages = Object.keys(rows);
+      // The zod path indexes the document that was sent — the filtered
+      // `doc` — so the stage names come from the same list. Reading
+      // them from `rows` would shift every index past a cleared row.
+      const stages = doc.map((entry) => entry.stage);
       for (const issue of parsed.error.issues) {
         const text = `${issue.path.join(".")}: ${issue.message}`;
         const stageIndex = issue.path[0];
@@ -209,6 +212,10 @@ export default function ModelsSettingsPage(props: {
       setSaved(true);
       setDirty(false);
     } catch (e) {
+      // The receiver's 422 names the config document ("models"), not a
+      // control, so no field can be marked from it — the rejection stays
+      // at the form level. The zod mirror above is the field-precise
+      // path by design (config-schemas.ts).
       setFieldIssues([]);
       setSaveError(
         e instanceof BoopApiError && e.param
