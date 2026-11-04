@@ -483,15 +483,28 @@ It sets Compliance retention for a new bucket, then reads the policy
 back. An existing bucket is read-only: the Job fails if Object Lock,
 Compliance mode, or the configured number of days does not match.
 The configured default is 90 days. A retention change requires a
-maintainer-approved maintenance window with artifact uploads paused.
+maintainer-approved maintenance window. Stop admitting new reviews and
+let all active review Jobs finish, including their final artifact uploads,
+before blocking uploads. Artifact uploads are best-effort; three
+consecutive failures open a per-run circuit breaker. Blocking uploads
+while reviews continue can lose artifacts, not defer them.
+
+After draining reviews, stop issuing presigned PUT URLs to every client.
+Wait for all previously issued URLs to expire before changing retention.
+The receiver currently gives PUT URLs a 15-minute lifetime; measure the
+wait from the last URL issued and account for clock skew. Verify the
+effective lifetime if that setting changes. New URLs do not invalidate
+old URLs, which retain their original explicit retain-until date.
+Keep review admission and presign issuance paused during the change.
 Update the existing bucket policy separately and verify it. Set
 `BOOP_RUSTFS_BUCKET_RETENTION_DAYS` in both the `rustfs` namespace's
 `rustfs-config` and the receiver namespace's separate `rustfs-config`
 (`dev-tools` in pugquilt). The receiver maps the latter to
 `RUSTFS_BUCKET_RETENTION_DAYS` and reads it at startup, so an operator
 must restart the receiver through the approved deployment process.
-Verify that a newly presigned upload carries the intended retain-until
-date before resuming uploads. Also check callers supplying per-artifact
+Issue a controlled test presign and verify that its upload carries the
+intended retain-until date before resuming presigns and review admission.
+Also check callers supplying per-artifact
 retention overrides: those bypass the receiver default. Updating the
 bucket default alone does not override explicit upload retention.
 The Job does not update existing policies or existing object versions.
