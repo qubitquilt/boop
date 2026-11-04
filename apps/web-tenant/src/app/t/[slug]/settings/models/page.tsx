@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, use } from "react";
-import { modelsSchema, MODEL_STAGES, type ModelsDoc } from "@/lib/config-schemas";
+import {
+  modelsDocFromRows,
+  modelsSchema,
+  MODEL_STAGES,
+  type ModelRowState,
+  type ModelsDoc,
+} from "@/lib/config-schemas";
 import {
   modelsFieldIssues,
   type ModelFieldIssue,
@@ -31,7 +37,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * merge).
  */
 
-type RowState = { model: string; temperature?: number; maxTokens?: number };
+type RowState = ModelRowState;
 
 export default function ModelsSettingsPage(props: {
   params: Promise<{ slug: string }>;
@@ -151,31 +157,21 @@ export default function ModelsSettingsPage(props: {
     if (loadState !== "ready" || saving) return;
     setSaveError(null);
     setSaved(false);
-    const doc: ModelsDoc = Object.entries(rows)
-      .filter(
-        ([, r]) =>
-          r.model || r.temperature !== undefined || r.maxTokens !== undefined,
-      )
-      .map(([stage, r]) => ({
-        stage,
-        ...(r.model ? { model: r.model } : {}),
-        ...(r.temperature !== undefined && r.temperature !== 0
-          ? { temperature: r.temperature }
-          : {}),
-        ...(r.maxTokens ? { max_tokens: r.maxTokens } : {}),
-      }));
+    const doc: ModelsDoc = modelsDocFromRows(rows);
     const parsed = modelsSchema.safeParse(doc);
     if (!parsed.success) {
       // The zod path indexes the document that was sent — the filtered
       // `doc` — so the mapping reads the stage names from the same list
       // (lib/models-field-issues.ts). Issues without a control, like the
       // duplicate-stage refine, stay in the form-level line.
-      const { fieldIssues, loose } = modelsFieldIssues(
+      const { fieldIssues, unmapped } = modelsFieldIssues(
         parsed.error.issues,
         doc,
       );
       setFieldIssues(fieldIssues);
-      setSaveError(loose.join("; ") || null);
+      setSaveError(
+        unmapped.map((i) => `${i.path}: ${i.message}`).join("; ") || null,
+      );
       const first = fieldIssues[0];
       if (first) controls.current.get(`${first.stage}:${first.field}`)?.focus();
       return;
@@ -280,7 +276,7 @@ export default function ModelsSettingsPage(props: {
                           role="alert"
                           className="text-xs text-destructive"
                         >
-                          {modelIssue.text}
+                          {modelIssue.path}: {modelIssue.message}
                         </span>
                       ) : null}
                     </div>
@@ -324,7 +320,7 @@ export default function ModelsSettingsPage(props: {
                             role="alert"
                             className="text-xs text-destructive"
                           >
-                            {tempIssue.text}
+                            {tempIssue.path}: {tempIssue.message}
                           </span>
                         ) : null}
                       </div>
@@ -366,7 +362,7 @@ export default function ModelsSettingsPage(props: {
                             role="alert"
                             className="text-xs text-destructive"
                           >
-                            {tokensIssue.text}
+                            {tokensIssue.path}: {tokensIssue.message}
                           </span>
                         ) : null}
                       </div>
