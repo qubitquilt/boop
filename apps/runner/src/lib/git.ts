@@ -15,7 +15,7 @@
 
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
 import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike, ReviewDeltaStatus } from "../types.ts";
@@ -27,13 +27,12 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
     register(fn) {
       actions.push(fn);
     },
-    runAll() {
-      if (running) return running;
-      running = (async () => {
-        while (actions.length > 0) {
+    async runAll() {
+      while (running || actions.length > 0) {
+        if (!running) {
           const pending = actions.splice(0);
-          await Promise.allSettled(
-            pending.map(async (fn) => {
+          running = Promise.allSettled(
+            pending.map((fn) => Promise.resolve().then(async () => {
               try {
                 await fn();
               } catch (err) {
@@ -41,31 +40,51 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
                   err: String(err instanceof Error ? err.message : err),
                 });
               }
-            }),
-          );
+            })),
+          ).then(() => { running = undefined; });
         }
-      })().finally(() => { running = undefined; });
-      return running;
+        await running;
+      }
     },
   };
+}
+
+// Resolve existing ancestors even when the checkout has not been created yet.
+async function resolveCheckoutPath(checkoutDir: string): Promise<string> {
+  try {
+    return await realpath(checkoutDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  let current = resolve(checkoutDir);
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      return join(await realpath(current), ...missing);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      const parent = dirname(current);
+      if (parent === current) throw err;
+      missing.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isInsideCheckout(checkout: string, path: string): boolean {
+  const rel = relative(checkout, path);
+  // A parent traversal or an absolute relative result lies outside the checkout.
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 // Allocate before any credential writes so cleanup also covers partial writes.
 export async function createCredentialPaths(cleanup: CleanupRegistry, repoDir: string): Promise<{ netrc: string; gitconfig: string }> {
   const dir = await mkdtemp(join(tmpdir(), "boop-credentials-"));
   try {
-    // Resolve symlinks: TMPDIR can name a checkout through another path.
-    let repo: string | undefined;
-    try {
-      repo = await realpath(repoDir);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-    if (repo) {
-      const within = relative(repo, await realpath(dir));
-      if (within === "" || (!within.startsWith(`..${sep}`) && within !== ".." && !isAbsolute(within))) {
-        throw new Error("system temp directory must be outside the repository checkout; set TMPDIR to a directory outside it");
-      }
+    // Resolve symlinks on both sides, including existing checkout ancestors.
+    const checkout = await resolveCheckoutPath(repoDir);
+    if (isInsideCheckout(checkout, await realpath(dir))) {
+      throw new Error("system temp directory must be outside the repository checkout; set TMPDIR to a directory outside it");
     }
     cleanup.register(() => rm(dir, { recursive: true, force: true }));
     return { netrc: join(dir, "netrc"), gitconfig: join(dir, "gitconfig") };
@@ -112,6 +131,14 @@ export async function writeCredentialFile(
   });
 }
 
+// Gitconfig recognizes only these escapes; other control characters stay literal.
+function quoteGitconfigValue(value: string): string {
+  const escaped = value.replace(/[\\"\n\t\b]/g, (char) => ({
+    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\b": "\\b",
+  })[char]!);
+  return `"${escaped}"`;
+}
+
 // writeGitconfig is exported so the BOOP-14 init mode
 // (lib/init_mode.ts) can share the credential + gitconfig
 // dance with cloneRepo. The function lives here so a
@@ -127,9 +154,7 @@ export async function writeGitconfig(
   // that shell, then quote the complete helper value for gitconfig.
   const shellPath = `'${paths.netrc.replace(/'/g, `'\\''`)}'`;
   const helperValue = `store --file=${shellPath}`;
-  const helper = `"${helperValue.replace(/[\\"\n\t\b]/g, (char) => ({
-    "\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\b": "\\b",
-  })[char]!)}"`;
+  const helper = quoteGitconfigValue(helperValue);
   const body = [
     "[credential]",
     `    helper = ${helper}`,

@@ -115,6 +115,16 @@ test("concurrent cleanup callers wait for in-flight removals", async () => {
   assert.equal(finished, true);
 });
 
+test("cleanup runs actions registered immediately after an empty drain", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  const first = cleanup.runAll();
+  let ran = false;
+  cleanup.register(() => { ran = true; });
+  await cleanup.runAll();
+  await first;
+  assert.equal(ran, true);
+});
+
 test("credential paths reject TMPDIR inside a checkout, including symlink aliases", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "boop-contained-"));
   const repo = join(root, "repo");
@@ -123,6 +133,7 @@ test("credential paths reject TMPDIR inside a checkout, including symlink aliase
   mkdirSync(temp, { recursive: true });
   mkdirSync(sibling);
   await fsPromises.symlink(temp, join(root, "alias"));
+  await fsPromises.symlink(repo, join(root, "repo-alias"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const oldTmp = process.env.TMPDIR;
   const cleanup = createCleanupRegistry({ errlog: () => {} });
@@ -132,9 +143,37 @@ test("credential paths reject TMPDIR inside a checkout, including symlink aliase
       await assert.rejects(createCredentialPaths(cleanup, repo), /system temp directory must be outside the repository checkout/);
       assert.deepEqual(await fsPromises.readdir(temp), []);
     }
+    process.env.TMPDIR = temp;
+    await assert.rejects(createCredentialPaths(cleanup, join(root, "repo-alias")), /system temp directory must be outside the repository checkout/);
+    assert.deepEqual(await fsPromises.readdir(temp), []);
     process.env.TMPDIR = sibling;
     const paths = await createCredentialPaths(cleanup, repo);
     assert.equal(await fsPromises.realpath(dirname(dirname(paths.netrc))), await fsPromises.realpath(sibling));
+  } finally {
+    if (oldTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = oldTmp;
+    await cleanup.runAll();
+  }
+});
+
+test("credential paths support a missing checkout beneath a symlinked ancestor", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "boop-missing-repo-"));
+  const work = join(root, "work");
+  const temp = join(root, "temp");
+  mkdirSync(work);
+  mkdirSync(temp);
+  await fsPromises.symlink(work, join(root, "alias"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const oldTmp = process.env.TMPDIR;
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  try {
+    process.env.TMPDIR = temp;
+    const checkout = join(root, "alias", "new", "repo");
+    const paths = await createCredentialPaths(cleanup, checkout);
+    await fsPromises.mkdir(checkout, { recursive: true });
+    await fsPromises.rm(checkout, { recursive: true, force: true });
+    await writeCredentialFile("test-token", fsPromises, cleanup, paths);
+    assert.ok(await fsPromises.stat(paths.netrc));
   } finally {
     if (oldTmp === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = oldTmp;
