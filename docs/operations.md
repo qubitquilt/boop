@@ -487,7 +487,20 @@ maintainer-approved maintenance window. Stop admitting new reviews and
 let all active review Jobs finish, including their final artifact uploads,
 before blocking uploads. Artifact uploads are best-effort; three
 consecutive failures open a per-run circuit breaker. Blocking uploads
-while reviews continue can lose artifacts, not defer them.
+while reviews continue can lose artifacts, not defer them. Confirm
+RustFS is healthy and that the drained runs' final artifact indexes were
+recorded and their expected objects are readable before blocking uploads.
+Job completion alone does not prove upload success. If RustFS failed or
+a circuit breaker opened during the drain, preserve the logs and stop
+the change for maintainer review: draining cannot recover lost artifacts.
+
+Plan the drain from each active Job's actual `status.startTime` and
+`spec.activeDeadlineSeconds`, allowing for pod termination grace. Defaults
+are 30 minutes for first reviews and 45 minutes for re-reviews, but tenant
+overrides can change them. Use the latest remaining deadline as the
+planning bound, not a guarantee of successful uploads. If Jobs remain
+active beyond that bound and termination grace, stop and investigate;
+do not force-delete them to satisfy the maintenance window.
 
 After draining reviews, stop issuing presigned PUT URLs to every client.
 Wait for all previously issued URLs to expire before changing retention.
@@ -500,13 +513,23 @@ Update the existing bucket policy separately and verify it. Set
 `BOOP_RUSTFS_BUCKET_RETENTION_DAYS` in both the `rustfs` namespace's
 `rustfs-config` and the receiver namespace's separate `rustfs-config`
 (`dev-tools` in pugquilt). The receiver maps the latter to
-`RUSTFS_BUCKET_RETENTION_DAYS` and reads it at startup, so an operator
-must restart the receiver through the approved deployment process.
+`RUSTFS_BUCKET_RETENTION_DAYS` and reads it at startup. The receiver does
+not enforce the bootstrap Job's 1..3650 range. Before restarting it,
+validate both namespace values as integers within that range and confirm
+they match the verified bucket default. An operator must restart the
+receiver through the approved deployment process.
 Issue a controlled test presign and verify that its upload carries the
 intended retain-until date before resuming presigns and review admission.
-Also check callers supplying per-artifact
-retention overrides: those bypass the receiver default. Updating the
-bucket default alone does not override explicit upload retention.
+Before resuming, require evidence that callers supplying per-artifact
+`retention_days` overrides enforce the approved retention range and
+minimum. The receiver currently accepts any positive override without
+comparing it to the bucket default or enforcing an upper bound. A value
+of 1 can give a new version only one day of Compliance retention, even
+when the bucket default is longer. An excessive value can impose a lock
+that cannot be shortened before expiry. If caller bounds cannot be
+verified, keep issuance paused and obtain a separate receiver-validation
+decision. Updating the bucket default does not override explicit upload
+retention or extend already-written versions.
 The Job does not update existing policies or existing object versions.
 
 The Job pod template is immutable, and its TTL can retain a completed

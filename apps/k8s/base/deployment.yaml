@@ -482,8 +482,8 @@ spec:
             # the value to every presigned PUT URL unless an
             # explicit per-artifact override is supplied. Range
             # validation lives at the bootstrap-bucket Job
-            # (1..3650 days); the receiver treats out-of-range
-            # values as 90d.
+            # (1..3650 days), not the receiver. Validate this
+            # namespace's value before restarting the receiver.
             - name: RUSTFS_BUCKET_RETENTION_DAYS
               valueFrom:
                 configMapKeyRef:
