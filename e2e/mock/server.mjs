@@ -18,6 +18,7 @@ import { createServer } from "node:http";
 
 import { sendJSON } from "./http.mjs";
 import { ROUTES } from "./routes.mjs";
+import { createRequestLog } from "./request-log.mjs";
 import { adminWriteHandlers } from "./handlers/admin.mjs";
 import { miscHandlers } from "./handlers/misc.mjs";
 import { systemHandlers } from "./handlers/system.mjs";
@@ -43,40 +44,18 @@ const HANDLERS = [
  * and side-effect free; `handle` owns the response.
  */
 export function createMockServer() {
-  /**
-   * BOOP-479: the recent-request log. The tenant console's run detail
-   * fetches each tab's slice server-side, so Playwright's
-   * page.route() cannot see those reads — the log is what makes the
-   * "a tab switch issues only that tab's calls" assertion possible.
-   * Bounded: an idle suite must not grow it without limit. The log's
-   * own endpoints answer before the handlers and stay out of the log,
-   * so a reader resetting between reads does not count itself.
-   */
-  const REQUEST_LOG_LIMIT = 200;
-  const requests = [];
+  // BOOP-479: the recent-request log the tab-isolation spec reads lives
+  // in ./request-log.mjs, so this server stays a route table plus
+  // handlers.
+  const requestLog = createRequestLog();
 
   return createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
-
-    if (pathname === "/mock/requests") {
-      sendJSON(res, 200, { requests: [...requests] });
-      return;
-    }
-    if (pathname === "/mock/requests/reset") {
-      if (req.method === "POST") {
-        requests.length = 0;
-        sendJSON(res, 200, { reset: true });
-      } else {
-        sendJSON(res, 405, { error: "mock receiver: reset is a POST" });
-      }
-      return;
-    }
-
-    if (requests.length >= REQUEST_LOG_LIMIT) requests.shift();
-    requests.push({ method: req.method, path: pathname });
-
     /** @type {MockContext} */
     const ctx = { req, res, pathname, searchParams };
+
+    if (requestLog.handle(ctx)) return;
+    requestLog.record(ctx);
 
     for (const handler of HANDLERS) {
       if (handler.match(ctx)) {

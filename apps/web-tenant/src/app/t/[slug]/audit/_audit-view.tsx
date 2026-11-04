@@ -19,7 +19,7 @@ import {
   TimeRangePicker,
 } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
-import type { components } from "@boop/api-client/types.gen";
+import { downloadAuditCsv, type AuditEvent } from "@/lib/audit-csv";
 import { fmtDateTime, tenantActionError, tenantApi } from "@/lib/client-api";
 
 /**
@@ -30,38 +30,6 @@ import { fmtDateTime, tenantActionError, tenantApi } from "@/lib/client-api";
  * it fetches only when a filter changes (debounced) or the reader
  * pages forward.
  */
-
-type AuditEvent = components["schemas"]["LegacyAuditEvent"];
-
-function auditToCsv(events: AuditEvent[]): string {
-  const esc = (v: string) =>
-    /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-  const header = "id,occurred_at,action,actor,target_id,details";
-  const body = events
-    .map((ev) =>
-      [
-        String(ev.ID),
-        ev.OccurredAt,
-        ev.Action,
-        ev.Actor,
-        ev.TargetID,
-        ev.Details ?? "",
-      ]
-        .map(esc)
-        .join(","),
-    )
-    .join("\n");
-  return `${header}\n${body}`;
-}
-
-function downloadAuditCsv(events: AuditEvent[], filename: string): void {
-  const blob = new Blob([auditToCsv(events)], { type: "text/csv" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
 
 export function AuditView({
   slug,

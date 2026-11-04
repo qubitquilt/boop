@@ -14,27 +14,12 @@ export function tenantApi(): TenantApiClient {
 
 export { BoopApiError };
 
-/** Turn receiver statuses into a useful next step without exposing wire details. */
-export function tenantActionError(error: unknown, action: string): string {
-  if (error instanceof BoopApiError) {
-    if (error.status === 401 || error.status === 403) {
-      return `You no longer have access to ${action}. Ask a workspace admin to check your membership.`;
-    }
-    if (error.status === 404) {
-      return `We could not find ${action}. It may have been removed; refresh and try again.`;
-    }
-    if (error.status === 409) {
-      return `We could not ${action} because the workspace changed. Refresh and try again.`;
-    }
-    if (error.status === 422 && error.param) {
-      return `${error.param.field}: ${error.param.message}`;
-    }
-    if (error.status === 429) {
-      return `The workspace has reached its current limit for ${action}. Try again later.`;
-    }
-  }
-  return `We could not ${action}. Check your connection and try again.`;
-}
+// BOOP-479 review F1/F3: the failure copy lives in the neutral
+// action-error module so the server path can map a ServerApiError
+// through it without importing this browser handle. Re-exported here
+// because the console's client views already import this module for
+// tenantApi and the formatters.
+export { tenantActionError } from "@/lib/action-error";
 
 /** fmtDuration renders a millisecond span compactly. */
 export { fmtDuration };

@@ -1,0 +1,50 @@
+/**
+ * The mock receiver's recent-request log (BOOP-479).
+ *
+ * The tenant console's run detail fetches each tab's slice server-side,
+ * so Playwright's page.route() cannot see those reads. The log is what
+ * makes the e2e "a tab switch issues only that tab's calls" assertion
+ * possible: the specs read it over HTTP.
+ *
+ * Kept in its own module so the fixture server stays a route table plus
+ * handlers; the log's two endpoints answer here and never enter the log
+ * itself, so a reader resetting between reads does not count itself.
+ * Bounded, because an idle suite must not grow it without limit.
+ */
+
+import { sendJSON } from "./http.mjs";
+
+const DEFAULT_LIMIT = 200;
+
+export function createRequestLog({ limit = DEFAULT_LIMIT } = {}) {
+  const requests = [];
+
+  return {
+    /**
+     * Answer GET /mock/requests and POST /mock/requests/reset. Returns
+     * true when the request was the log's own; the caller then stops.
+     */
+    handle({ req, res, pathname }) {
+      if (pathname === "/mock/requests") {
+        sendJSON(res, 200, { requests: [...requests] });
+        return true;
+      }
+      if (pathname === "/mock/requests/reset") {
+        if (req.method === "POST") {
+          requests.length = 0;
+          sendJSON(res, 200, { reset: true });
+        } else {
+          sendJSON(res, 405, { error: "mock receiver: reset is a POST" });
+        }
+        return true;
+      }
+      return false;
+    },
+
+    /** Record one request for the specs to inspect. */
+    record({ req, pathname }) {
+      if (requests.length >= limit) requests.shift();
+      requests.push({ method: req.method, path: pathname });
+    },
+  };
+}

@@ -1,6 +1,6 @@
 import { cookies, headers } from "next/headers";
 import { BoopApiError } from "@boop/api-client";
-import { tenantActionError } from "@/lib/client-api";
+import { tenantActionError } from "@/lib/action-error";
 
 /**
  * BOOP-37 server-side data access. Next.js server
@@ -103,12 +103,11 @@ export function serverGetAll<T>(paths: string[]): Promise<T[]> {
 }
 
 /**
- * tenantServerError re-expresses a ServerApiError as the
- * BoopApiError tenantActionError maps, so a server-rendered first
- * page surfaces the same alert copy the client fetch path does
- * (BOOP-479) instead of a second, drifting wording table. Lives
- * here because ServerApiError is this module's type and the
- * mapping stays one import away from both.
+ * tenantServerError maps a ServerApiError through the same copy table
+ * the client fetch path uses (BOOP-479), so a server-rendered first
+ * page never grows a second wording list. The table lives in the
+ * neutral action-error module; this wrapper stays beside the error
+ * type it recognises.
  */
 export function tenantServerError(error: unknown, action: string): string {
   if (error instanceof ServerApiError) {
