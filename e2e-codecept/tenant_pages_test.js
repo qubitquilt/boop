@@ -21,9 +21,13 @@ async function runRequestPaths() {
 
 /**
  * Wait for the run-scoped request set to settle on `expect`, failing if
- * a `forbid` path appears at any point in the window (BOOP-479 review
- * F1/F2). Polling rather than sleeping a fixed time means a deferred
- * request that lands late still fails the test.
+ * a `forbid` path (or any path outside `expect`) appears before the
+ * settle window closes (BOOP-479 review F1/F2). The window is
+ * `settleMs` (600ms by default) measured from the moment the expected
+ * set is first complete; the log is polled throughout it, and every
+ * poll rejects an unexpected path, so a deferred request inside that
+ * bound still fails the test. A request issued after the window closes
+ * is outside what a bounded check can see.
  */
 async function expectRunRequests({
   expect,
@@ -39,18 +43,16 @@ async function expectRunRequests({
     last = await runRequestPaths();
     const bad = forbid.find((path) => last.includes(path));
     if (bad) throw new Error(`${label}: ${bad} was fetched (${JSON.stringify(last)})`);
+    const unexpected = last.find((path) => !expect.includes(path));
+    if (unexpected) {
+      throw new Error(`${label}: unexpected ${unexpected} (${JSON.stringify(last)})`);
+    }
     const missing = expect.filter((path) => !last.includes(path));
     if (missing.length > 0) {
       completeSince = null;
     } else {
       completeSince = completeSince ?? Date.now();
-      if (Date.now() - completeSince >= settleMs) {
-        const extra = last.filter((path) => !expect.includes(path));
-        if (extra.length > 0) {
-          throw new Error(`${label}: unexpected ${JSON.stringify(extra)}`);
-        }
-        return last;
-      }
+      if (Date.now() - completeSince >= settleMs) return last;
     }
     if (Date.now() > deadline) {
       throw new Error(
