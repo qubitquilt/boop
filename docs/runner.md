@@ -1814,10 +1814,16 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
   issuing requests. The failures that mean the account or the
   endpoint is dead (401/402/403) also count toward a run-wide
   breaker: three such failures with no success between them
-  short-circuit every decision for the rest of the Job, and any
-  success resets it. A counter clears on the success of the call it
-  counts — other decisions' successes and non-auth failures leave
-  it alone.
+  short-circuit every decision for the rest of the Job. A decision's
+  counter clears on that decision's own success; the run-wide
+  counter clears on any success — a call still in flight when the
+  breaker opened can succeed and clear it again. One call is one
+  outcome: a call that retries twice before failing counts one
+  failure, not one per attempt. The isolation has a price: a 5xx
+  outage spends each enabled decision's own three failed calls
+  (each within its retry budget) before that decision's breaker
+  opens — non-auth failures feed no run-wide counter, deliberately,
+  until an outage is seen to outlive the per-decision breakers.
   `/api/alpha` is an alpha endpoint; one bad ten minutes must not
   add forty failed calls to a single run.
 - **Model routing.** Each row in `lib/decisions/policy.ts` carries

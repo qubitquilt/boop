@@ -18,9 +18,15 @@
 //     three 401/402/403s with no success between them — the
 //     failures that mean the account or the endpoint is dead —
 //     open the run-wide breaker, which short-circuits every
-//     decision for the rest of the Job. A counter clears on the
-//     success of the call it counts, not on other decisions'
-//     successes.
+//     decision for the rest of the Job. A decision's counter
+//     clears on that decision's own success; the run-wide counter
+//     clears on any success, even one already in flight when the
+//     breaker opened. One call is one outcome: a call that retries
+//     twice before failing counts one failure, not one per
+//     attempt. The isolation has a price: a 5xx outage spends each
+//     enabled decision's own three failed calls (each within its
+//     retry budget) before that decision's breaker opens —
+//     non-auth failures feed no run-wide counter.
 //   - Retry on the same code list as sdk.ts:355-375 (402, 429,
 //     5xx, 524, 529), bounded by one wall-clock budget rather than
 //     per-attempt.
