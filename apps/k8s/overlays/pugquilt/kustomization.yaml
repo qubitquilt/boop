@@ -31,7 +31,7 @@ images:
   # seeded at newTag: latest until their first build publishes,
   # then sync-image-digests converts each to a digest pin.
   - name: ghcr.io/qubitquilt/boop-web-tenant
-    digest: sha256:1e3754a1a0b231e353edee6b6050d2f561f1ae50eeaacf34e7fda05c66da30fb
+    digest: sha256:700e52e875f998eef9c16b5545132664b3cbb008b047055f205f0b925dd38a75
   - name: ghcr.io/qubitquilt/boop-web-admin
     digest: sha256:57d04283a7c9cb0f594ba8f8c0cdc702490f5a1d567489b6b38f5492426c9f74
 labels:
