@@ -10,7 +10,6 @@ import {
   DecisionCallError,
   DEFAULT_DECISION_MODEL,
   DECISIONS_URL,
-  sharesFallbackBreaker,
   type CallDecisionsDeps,
 } from "./decisions/client.ts";
 import {
@@ -455,20 +454,33 @@ test("a call that names no decision logs that it shares the fallback breaker", a
   assert.equal(namedLog.length, 0);
 });
 
-test("no decision shares the fallback breaker key", () => {
-  // The fallback key lives in the same Map as the decision keys, so
-  // the DecisionName union is the namespace. The predicate keeps the
-  // spelling private and derives it from the constant, so renaming
-  // the key keeps this honest. A future decision named like the
-  // fallback would silently share the fallback breaker.
-  const names = Object.keys(DECISION_POLICY);
+test("no decision shares the fallback breaker key", async () => {
+  // The fallback key lives in the same Map as the decision keys. Open
+  // the fallback breaker with three unnamed failures, then prove every
+  // named decision still issues its request: a decision whose name
+  // collided with the fallback key would be short-circuited here. A
+  // future decision named like the fallback would fail this test.
+  const unnamed = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const callUnnamed = () =>
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(unnamed.fetch, { retryBudgetMs: 0 }));
+  await assert.rejects(callUnnamed(), DecisionCallError);
+  await assert.rejects(callUnnamed(), DecisionCallError);
+  await assert.rejects(callUnnamed(), DecisionCallError);
+  await assert.rejects(callUnnamed(), /breaker open \(unnamed\)/);
+  assert.equal(unnamed.calls.length, 3, "the fallback breaker is open");
+
+  const names = Object.keys(DECISION_POLICY) as DecisionName[];
   assert.ok(names.length > 0, "the policy table must not be empty");
   for (const name of names) {
-    assert.equal(sharesFallbackBreaker(name), false, name);
+    const healthy = fakeFetch([
+      { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    ]);
+    await callDecisions(
+      { state: "s", questions: CHOICE_Q },
+      deps(healthy.fetch, { retryBudgetMs: 0, decisionName: name }),
+    );
+    assert.equal(healthy.calls.length, 1, name);
   }
-  // The positive case pins the predicate to the real key. If the key
-  // is ever renamed, this line fails and the test moves with it.
-  assert.equal(sharesFallbackBreaker("unnamed"), true);
 });
 
 // --- per-decision breakers (BOOP-483) --------------------------------------

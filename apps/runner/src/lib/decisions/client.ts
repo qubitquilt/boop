@@ -118,17 +118,6 @@ const decisionBreakers = new Map<string, BreakerState>();
 const UNSPECIFIED_DECISION_KEY = "unnamed";
 
 /**
- * Test seam: answers whether a name would share the fallback
- * breaker's Map entry, so a test can prove that no decision name
- * collides with the fallback. The key itself stays private — no
- * production caller exists; production keys the Map only through
- * `breakerKey`.
- */
-export function sharesFallbackBreaker(name: string): boolean {
-  return name === UNSPECIFIED_DECISION_KEY;
-}
-
-/**
  * Which breaker short-circuited a call. A discriminated union rather
  * than a bare string, so the fallback key stays private: renaming
  * `UNSPECIFIED_DECISION_KEY` or naming a decision after it cannot
