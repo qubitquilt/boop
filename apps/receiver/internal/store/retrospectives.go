@@ -908,28 +908,23 @@ func (s *Store) ListRetrospectivesAwaitingSubmitRetry(
 	return out, nil
 }
 
-// ClaimRetrospectiveSubmitRetry spends one attempt on a due row and reports
-// whether this caller won.
-//
-// The claim is a lease, not just a counter bump. It moves retry_after to
-// nextDue in the same statement, so while this attempt is in flight a
-// concurrent pass cannot select the row or claim it: the compare-and-set alone
-// would only stop two readers of the SAME counter value, and the loser would
-// re-read the incremented row and spend the next attempt too (BOOP-442 review
-// TRAP-1). If this process dies mid-submit, the lease expires at nextDue and
-// the row becomes retryable again inside the remaining budget.
-//
-// now is the caller's clock: the claim requires the row to be due against it,
-// so a lease taken a moment ago is not immediately re-claimable. At the cap,
-// the claim leases reconciliation only; it does not spend a fourth attempt.
-func (s *Store) ClaimRetrospectiveSubmitRetry(
-	ctx context.Context,
-	id string,
-	expectedAttempts, maxAttempts int,
-	now, nextDue time.Time,
-) (bool, error) {
+// RetroSubmitClaim names the observed row version and lease boundaries.
+// ObservedAttempts is before this claim; bookkeeping uses the persisted
+// post-claim count, called claimedAttempts.
+type RetroSubmitClaim struct {
+	ObservedAttempts int
+	MaxAttempts      int
+	Now              time.Time
+	LeaseUntil       time.Time
+}
+
+// ClaimRetrospectiveSubmitRetry reserves a due row until LeaseUntil. Below
+// MaxAttempts it spends one attempt; at MaxAttempts it leases reconciliation
+// only. The due predicate blocks both stale and refreshed concurrent readers.
+func (s *Store) ClaimRetrospectiveSubmitRetry(ctx context.Context, id string, claim RetroSubmitClaim) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
+		-- Below the cap, spend an attempt. At the cap, reserve only an outcome check.
 		SET submit_attempts = CASE WHEN submit_attempts < $5 THEN submit_attempts + 1 ELSE submit_attempts END,
 		    retry_after = $3
 		WHERE id = $1
@@ -938,46 +933,74 @@ func (s *Store) ClaimRetrospectiveSubmitRetry(
 		  AND status = 'failed'
 		  AND retry_after IS NOT NULL
 		  AND retry_after <= $4
-	`, id, expectedAttempts, nextDue.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano), maxAttempts)
+	`, id, claim.ObservedAttempts, claim.LeaseUntil.UTC().Format(time.RFC3339Nano), claim.Now.UTC().Format(time.RFC3339Nano), claim.MaxAttempts)
 	if err != nil {
 		return false, fmt.Errorf("store: claim retrospective submit retry: %w", err)
 	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
+
+// ErrStaleRetroSubmitAttempt means a guarded bookkeeping write did not apply.
+// Callers must not log a scheduled retry or recorded dispatch for this result.
+var ErrStaleRetroSubmitAttempt = errors.New("store: stale retrospective submission attempt")
 
 // MarkRetrospectiveSubmitFailed records a receiver submission failure.
 // retryAfter schedules the next attempt; nil makes the failure terminal.
-// Runtime progress or a newer claim wins over this attempt's late failure.
-func (s *Store) MarkRetrospectiveSubmitFailed(ctx context.Context, id, errMsg string, expectedAttempts int, retryAfter *time.Time) (Retrospective, error) {
-	_, err := s.db.ExecContext(ctx, `
+// claimedAttempts is the persisted count after insert or claim. Runtime
+// progress or a newer claim rejects this write with ErrStaleRetroSubmitAttempt.
+func (s *Store) MarkRetrospectiveSubmitFailed(ctx context.Context, id, errMsg string, claimedAttempts int, retryAfter *time.Time) (Retrospective, error) {
+	res, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
 		SET status = 'failed', error = $2, retry_after = $3
 		WHERE id = $1 AND submit_attempts = $4
 		  AND (status = 'pending' OR (status = 'failed' AND retry_after IS NOT NULL))
-	`, id, nullString(errMsg), nullTimePtr(retryAfter), expectedAttempts)
+	`, id, nullString(errMsg), nullTimePtr(retryAfter), claimedAttempts)
 	if err != nil {
 		return Retrospective{}, fmt.Errorf("store: mark retrospective submit failed: %w", err)
 	}
-	return s.GetRetrospective(ctx, id)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Retrospective{}, err
+	}
+	row, err := s.GetRetrospective(ctx, id)
+	if err != nil {
+		return Retrospective{}, err
+	}
+	if n == 0 {
+		return row, ErrStaleRetroSubmitAttempt
+	}
+	return row, nil
 }
 
 // MarkRetrospectiveJobDispatched clears this attempt's submission failure.
 // Only a failed row with a submission marker returns to pending. Runtime
 // states, including failed after the stuck sweep, keep their status and error.
-// A newer claim also wins over this attempt's late bookkeeping.
-func (s *Store) MarkRetrospectiveJobDispatched(ctx context.Context, id string, expectedAttempts int) (Retrospective, error) {
-	_, err := s.db.ExecContext(ctx, `
+// claimedAttempts is the persisted count after insert or claim. A newer
+// claim rejects this write with ErrStaleRetroSubmitAttempt.
+func (s *Store) MarkRetrospectiveJobDispatched(ctx context.Context, id string, claimedAttempts int) (Retrospective, error) {
+	res, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
 		SET status = CASE WHEN status = 'failed' AND retry_after IS NOT NULL THEN 'pending' ELSE status END,
 		    error = CASE WHEN status = 'failed' AND retry_after IS NOT NULL THEN NULL ELSE error END,
 		    retry_after = NULL
 		WHERE id = $1 AND submit_attempts = $2
-	`, id, expectedAttempts)
+	`, id, claimedAttempts)
 	if err != nil {
 		return Retrospective{}, fmt.Errorf("store: mark retrospective job dispatched: %w", err)
 	}
-	return s.GetRetrospective(ctx, id)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Retrospective{}, err
+	}
+	row, err := s.GetRetrospective(ctx, id)
+	if err != nil {
+		return Retrospective{}, err
+	}
+	if n == 0 {
+		return row, ErrStaleRetroSubmitAttempt
+	}
+	return row, nil
 }
 
 // RetroSpendThisMonth sums the month's retrospective cost. BOOP-105's budget

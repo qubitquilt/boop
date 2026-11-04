@@ -10,9 +10,11 @@ package webhook
 // reuses the stored candidate instead of re-selecting the run.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +24,10 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -441,6 +446,7 @@ func TestBOOP442_RecoversLostDispatchedWrite(t *testing.T) {
 			seedBOOP442FailedSubmission(t, h, "run-1", previousAttempts, dueRetry())
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			claimStarted := time.Now().UTC()
 			_, _ = h.sampleRetrospectivesOnceDeps(ctx, nil, 20, RetroSamplerDeps{
 				SubmitRetryDelay: RetroSubmitRetryDelay,
 				BuildJob: func(c store.RetroCandidate, _ string) error {
@@ -457,13 +463,26 @@ func TestBOOP442_RecoversLostDispatchedWrite(t *testing.T) {
 			if err != nil || row.Status != store.RetroStatusFailed || row.SubmitAttempts != previousAttempts+1 || row.RetryAfter == nil {
 				t.Fatalf("lost-write row: %+v err=%v", row, err)
 			}
+			if row.RetryAfter.Before(claimStarted.Add(RetroSubmitRetryDelay)) || row.RetryAfter.After(time.Now().UTC().Add(RetroSubmitRetryDelay)) {
+				t.Fatalf("claim did not reserve the full delay: %v", row.RetryAfter)
+			}
+			n, err := h.sampleRetrospectivesOnce(ctx, nil, 20, 0)
+			if err != nil || n != 0 {
+				t.Fatalf("unexpired lease was retried: n=%d err=%v", n, err)
+			}
+			reserved, err := h.store.GetRetrospective(ctx, row.ID)
+			if err != nil || reserved.SubmitAttempts != row.SubmitAttempts || reserved.RetryAfter == nil || !reserved.RetryAfter.Equal(*row.RetryAfter) {
+				t.Fatalf("early pass changed the reservation: %+v err=%v", reserved, err)
+			}
+			// The production delay is asserted above. Age the fixture only to
+			// avoid making this integration test wait ten real minutes.
 			if _, err := h.store.DB().ExecContext(ctx,
 				`UPDATE retrospectives SET retry_after = $1 WHERE id = $2`, *dueRetry(), row.ID); err != nil {
 				t.Fatal(err)
 			}
 			// Real submission hits AlreadyExists below the cap. At the cap the
 			// pass uses GET instead; neither path creates another Job.
-			n, err := h.sampleRetrospectivesOnce(ctx, nil, 20, 0)
+			n, err = h.sampleRetrospectivesOnce(ctx, nil, 20, 0)
 			if err != nil || n != 1 {
 				t.Fatalf("recovery: dispatched=%d err=%v", n, err)
 			}
@@ -642,5 +661,50 @@ func TestBOOP442_RetryDoesNotConsumeTheNewSampleQuota(t *testing.T) {
 	}
 	if !seen["run-1"] || !seen["run-2"] {
 		t.Errorf("builder saw %v, want both the retry and the new candidate", built)
+	}
+}
+
+func TestBOOP442_FinalLookupErrorKeepsLease(t *testing.T) {
+	h := newBOOP344Handler(t)
+	ctx := context.Background()
+	seedBOOP344Run(t, h, "run-1", "succeeded")
+	seedBOOP442FailedSubmission(t, h, "run-1", RetroSubmitMaxAttempts, dueRetry())
+	h.kube.(*fake.Clientset).PrependReactor("get", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInternalError(errors.New("lookup unavailable"))
+	})
+	var logs bytes.Buffer
+	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	called := false
+	started := time.Now().UTC()
+	n, err := h.sampleRetrospectivesOnceDeps(ctx, nil, 20, RetroSamplerDeps{
+		SubmitRetryDelay: RetroSubmitRetryDelay,
+		BuildJob:         func(store.RetroCandidate, string) error { called = true; return nil },
+		RunID:            func(id string) string { return "retro-" + id },
+	})
+	if err != nil || called || n != 0 {
+		t.Fatalf("lookup failure: called=%v n=%d err=%v", called, n, err)
+	}
+	row, err := h.store.GetRetrospective(ctx, "retro-run-1")
+	if err != nil || row.Status != store.RetroStatusFailed || row.SubmitAttempts != 3 || row.RetryAfter == nil || row.RetryAfter.Before(started.Add(RetroSubmitRetryDelay)) {
+		t.Fatalf("lookup failure lost the lease: %+v err=%v", row, err)
+	}
+	if !strings.Contains(logs.String(), "check final submission") || strings.Contains(logs.String(), "dispatch recorded") {
+		t.Errorf("incorrect lookup logs: %s", logs.String())
+	}
+}
+
+func TestBOOP442_StaleWritesDoNotLogRecordedOutcomes(t *testing.T) {
+	h := newBOOP344Handler(t)
+	ctx := context.Background()
+	seedBOOP344Run(t, h, "run-1", "succeeded")
+	seedBOOP442FailedSubmission(t, h, "run-1", 2, dueRetry())
+	var logs bytes.Buffer
+	h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	h.recordSubmitFailure(ctx, "retro-run-1", "run-1", 1, errors.New("stale failure"), RetroSubmitRetryDelay)
+	if h.markRetrospectiveDispatched(ctx, "retro-run-1", "run-1", 1, "created") {
+		t.Fatal("stale dispatch was reported as applied")
+	}
+	if !strings.Contains(logs.String(), "failure superseded") || !strings.Contains(logs.String(), "bookkeeping superseded") || strings.Contains(logs.String(), "retry scheduled") || strings.Contains(logs.String(), "dispatch recorded") {
+		t.Errorf("stale outcomes logged as applied: %s", logs.String())
 	}
 }

@@ -330,13 +330,9 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 			// as a failure would spend a retry against a Job that is already
 			// there (BOOP-442 review, scenario-retry-first-tick-alreadyexists).
 			if retrospectiveJobAlreadyExists(err, c.RunID) {
-				if _, merr := h.store.MarkRetrospectiveJobDispatched(ctx, row.ID, row.SubmitAttempts); merr != nil {
-					h.logger.Warn("retrospective: mark dispatched after AlreadyExists",
-						"retro", row.ID, "run_id", c.RunID, "err", merr)
+				if h.markRetrospectiveDispatched(ctx, row.ID, c.RunID, row.SubmitAttempts, "already_exists") {
+					dispatched++
 				}
-				h.logger.Info("retrospective: a Job for this run already exists; treated as dispatched",
-					"retro", row.ID, "run_id", c.RunID)
-				dispatched++
 				continue
 			}
 			// One bad candidate must not abort the batch. The row was just
@@ -379,7 +375,12 @@ func (h *Handler) retryFailedRetrospectiveSubmissions(
 		// remaining budget.
 		now := time.Now().UTC()
 		won, err := h.store.ClaimRetrospectiveSubmitRetry(
-			ctx, r.ID, r.SubmitAttempts, RetroSubmitMaxAttempts, now, now.Add(deps.SubmitRetryDelay))
+			ctx, r.ID, store.RetroSubmitClaim{
+				ObservedAttempts: r.SubmitAttempts,
+				MaxAttempts:      RetroSubmitMaxAttempts,
+				Now:              now,
+				LeaseUntil:       now.Add(deps.SubmitRetryDelay),
+			})
 		if err != nil {
 			h.logger.Warn("retrospective retry: claim",
 				"retro", r.ID, "run_id", r.RunID, "err", err)
@@ -388,57 +389,73 @@ func (h *Handler) retryFailedRetrospectiveSubmissions(
 		if !won {
 			continue
 		}
-		attempt := r.SubmitAttempts + 1
 		if r.SubmitAttempts == RetroSubmitMaxAttempts {
-			// The final claim may have created its Job before the receiver died.
-			// Resolve the expired lease with a read, never a fourth submission.
-			if h.kube == nil {
-				continue
+			if h.reconcileFinalRetrospectiveSubmission(ctx, r) {
+				retried++
 			}
-			_, err = h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, retroJobName(r.RunID), metav1.GetOptions{})
-			if apierrors.IsNotFound(err) {
-				lastError := "final submission outcome unknown; no Job exists"
-				if r.Error != nil {
-					lastError = *r.Error
-				}
-				if _, merr := h.store.MarkRetrospectiveSubmitFailed(ctx, r.ID, lastError, r.SubmitAttempts, nil); merr != nil {
-					h.logger.Warn("retrospective retry: finalize expired claim", "retro", r.ID, "err", merr)
-				}
-				continue
-			}
-			if err != nil {
-				h.logger.Warn("retrospective retry: check final submission", "retro", r.ID, "err", err)
-				continue
-			}
-			attempt = r.SubmitAttempts
-		} else {
-			err = deps.BuildJob(storedRetroCandidate(r), r.WindowSeed)
-		}
-		if err == nil || retrospectiveJobAlreadyExists(err, r.RunID) {
-			// An existing Job means an earlier attempt's create succeeded and
-			// its bookkeeping was lost. The Job name is deterministic from the
-			// run id, so the Job is this run's and the dispatch is done; marking
-			// the row failed here would call a running Job a submission failure
-			// (BOOP-442 review, scenario-retry-crash-after-submit).
-			alreadyExists := err != nil
-			if _, merr := h.store.MarkRetrospectiveJobDispatched(ctx, r.ID, attempt); merr != nil {
-				h.logger.Warn("retrospective retry: mark dispatched",
-					"retro", r.ID, "run_id", r.RunID, "err", merr)
-			}
-			if alreadyExists {
-				h.logger.Info("retrospective retry: a Job for this run already exists; treated as dispatched",
-					"retro", r.ID, "run_id", r.RunID, "attempt", attempt)
-			} else {
-				h.logger.Info("retrospective retry dispatched",
-					"retro", r.ID, "run_id", r.RunID, "stratum", r.Stratum,
-					"attempt", attempt, "max_attempts", RetroSubmitMaxAttempts)
-			}
-			retried++
 			continue
 		}
-		h.recordSubmitFailure(ctx, r.ID, r.RunID, attempt, err, deps.SubmitRetryDelay)
+		claimedAttempts := r.SubmitAttempts + 1
+		submitErr := deps.BuildJob(storedRetroCandidate(r), r.WindowSeed)
+		switch {
+		case submitErr == nil:
+			if h.markRetrospectiveDispatched(ctx, r.ID, r.RunID, claimedAttempts, "created") {
+				retried++
+			}
+		case retrospectiveJobAlreadyExists(submitErr, r.RunID):
+			if h.markRetrospectiveDispatched(ctx, r.ID, r.RunID, claimedAttempts, "already_exists") {
+				retried++
+			}
+		default:
+			h.recordSubmitFailure(ctx, r.ID, r.RunID, claimedAttempts, submitErr, deps.SubmitRetryDelay)
+		}
 	}
 	return retried, nil
+}
+
+// reconcileFinalRetrospectiveSubmission reads the final attempt's outcome.
+// No new submission or attempt increment is permitted in this path.
+func (h *Handler) reconcileFinalRetrospectiveSubmission(ctx context.Context, r store.Retrospective) bool {
+	if h.kube == nil {
+		// Only injected builders can reach this: production dispatch needs kube.
+		h.logger.Warn("retrospective retry: cannot check final submission without kube client", "retro", r.ID)
+		return false
+	}
+	_, lookupErr := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Get(ctx, retroJobName(r.RunID), metav1.GetOptions{})
+	if apierrors.IsNotFound(lookupErr) {
+		lastError := "final submission outcome unknown; no Job exists"
+		if r.Error != nil {
+			lastError = *r.Error
+		}
+		_, err := h.store.MarkRetrospectiveSubmitFailed(ctx, r.ID, lastError, r.SubmitAttempts, nil)
+		if errors.Is(err, store.ErrStaleRetroSubmitAttempt) {
+			h.logger.Info("retrospective retry: final claim superseded", "retro", r.ID)
+		} else if err != nil {
+			h.logger.Warn("retrospective retry: finalize expired claim", "retro", r.ID, "err", err)
+		}
+		return false
+	}
+	if lookupErr != nil {
+		h.logger.Warn("retrospective retry: check final submission", "retro", r.ID, "err", lookupErr)
+		return false
+	}
+	return h.markRetrospectiveDispatched(ctx, r.ID, r.RunID, r.SubmitAttempts, "found")
+}
+
+// Report a recorded dispatch only after the guarded bookkeeping write applies.
+func (h *Handler) markRetrospectiveDispatched(ctx context.Context, id, runID string, claimedAttempts int, outcome string) bool {
+	_, err := h.store.MarkRetrospectiveJobDispatched(ctx, id, claimedAttempts)
+	if errors.Is(err, store.ErrStaleRetroSubmitAttempt) {
+		h.logger.Info("retrospective dispatch bookkeeping superseded", "retro", id, "attempt", claimedAttempts)
+		return false
+	}
+	if err != nil {
+		h.logger.Warn("retrospective: mark dispatched", "retro", id, "run_id", runID, "err", err)
+		return false
+	}
+	h.logger.Info("retrospective dispatch recorded", "retro", id, "run_id", runID,
+		"attempt", claimedAttempts, "outcome", outcome)
+	return true
 }
 
 // A Secret collision after rollback is not evidence that a Job exists.
@@ -488,6 +505,10 @@ func (h *Handler) recordSubmitFailure(
 		retryAfter = &at
 	}
 	if _, err := h.store.MarkRetrospectiveSubmitFailed(ctx, id, submitErr.Error(), attempt, retryAfter); err != nil {
+		if errors.Is(err, store.ErrStaleRetroSubmitAttempt) {
+			h.logger.Info("retrospective submission failure superseded", "retro", id, "attempt", attempt)
+			return
+		}
 		h.logger.Warn("retrospective: mark submission failed",
 			"retro", id, "run_id", runID, "err", err)
 		return

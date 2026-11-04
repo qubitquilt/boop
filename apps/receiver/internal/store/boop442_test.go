@@ -9,6 +9,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -184,17 +185,17 @@ func TestBOOP442_ClaimIsAtomicAcrossTwoSchedulers(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	first, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", 1, 3, now, now.Add(10*time.Minute))
+	first, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", RetroSubmitClaim{ObservedAttempts: 1, MaxAttempts: 3, Now: now, LeaseUntil: now.Add(10 * time.Minute)})
 	if err != nil {
 		t.Fatalf("first claim: %v", err)
 	}
-	sameAttempt, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", 1, 3, now, now.Add(10*time.Minute))
+	sameAttempt, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", RetroSubmitClaim{ObservedAttempts: 1, MaxAttempts: 3, Now: now, LeaseUntil: now.Add(10 * time.Minute)})
 	if err != nil {
 		t.Fatalf("second claim: %v", err)
 	}
 	// A replica that re-reads the row after the first claim sees attempts=2.
 	// The lease, not the counter, is what stops it.
-	refreshed, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", 2, 3, now, now.Add(10*time.Minute))
+	refreshed, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", RetroSubmitClaim{ObservedAttempts: 2, MaxAttempts: 3, Now: now, LeaseUntil: now.Add(10 * time.Minute)})
 	if err != nil {
 		t.Fatalf("refreshed claim: %v", err)
 	}
@@ -215,7 +216,7 @@ func TestBOOP442_ClaimIsAtomicAcrossTwoSchedulers(t *testing.T) {
 
 	// The lease expires, so a crash mid-submit is recoverable inside the budget.
 	later := now.Add(11 * time.Minute)
-	afterLease, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", 2, 3, later, later.Add(10*time.Minute))
+	afterLease, err := s.ClaimRetrospectiveSubmitRetry(ctx, "retro-run-1", RetroSubmitClaim{ObservedAttempts: 2, MaxAttempts: 3, Now: later, LeaseUntil: later.Add(10 * time.Minute)})
 	if err != nil {
 		t.Fatalf("post-lease claim: %v", err)
 	}
@@ -319,7 +320,7 @@ func TestBOOP442_LateSubmissionWritesPreserveRuntimeProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := s.MarkRetrospectiveSubmitFailed(ctx, r.ID, "late submission error", 2, &due)
-		if err != nil || got.Status != status || got.RetryAfter != nil || got.Error == nil || *got.Error != "runtime detail" {
+		if !errors.Is(err, ErrStaleRetroSubmitAttempt) || got.Status != status || got.RetryAfter != nil || got.Error == nil || *got.Error != "runtime detail" {
 			t.Errorf("late writes after %s: %+v err=%v", status, got, err)
 		}
 	}
@@ -338,15 +339,16 @@ func TestBOOP442_LateSubmissionWritesDoNotClearNewerClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	won, err := s.ClaimRetrospectiveSubmitRetry(ctx, r.ID, 2, 3, now, now.Add(10*time.Minute))
+	won, err := s.ClaimRetrospectiveSubmitRetry(ctx, r.ID, RetroSubmitClaim{ObservedAttempts: 2, MaxAttempts: 3, Now: now, LeaseUntil: now.Add(10 * time.Minute)})
 	if err != nil || !won {
 		t.Fatalf("claim: won=%v err=%v", won, err)
 	}
-	if _, err := s.MarkRetrospectiveJobDispatched(ctx, r.ID, 2); err != nil {
-		t.Fatal(err)
+	got, err := s.MarkRetrospectiveJobDispatched(ctx, r.ID, 2)
+	if !errors.Is(err, ErrStaleRetroSubmitAttempt) || got.SubmitAttempts != 3 || got.RetryAfter == nil || !got.RetryAfter.After(now) || got.Status != RetroStatusFailed {
+		t.Fatalf("stale dispatched write changed newer claim: %+v err=%v", got, err)
 	}
-	got, err := s.MarkRetrospectiveSubmitFailed(ctx, r.ID, "stale failure", 2, nil)
-	if err != nil || got.SubmitAttempts != 3 || got.Status != RetroStatusFailed || got.RetryAfter == nil || !got.RetryAfter.After(now) || got.Error == nil || *got.Error != "submit failed" {
+	got, err = s.MarkRetrospectiveSubmitFailed(ctx, r.ID, "stale failure", 2, nil)
+	if !errors.Is(err, ErrStaleRetroSubmitAttempt) || got.SubmitAttempts != 3 || got.Status != RetroStatusFailed || got.RetryAfter == nil || !got.RetryAfter.After(now) || got.Error == nil || *got.Error != "submit failed" {
 		t.Errorf("new claim overwritten by old attempt: %+v err=%v", got, err)
 	}
 }
