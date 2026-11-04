@@ -61,6 +61,11 @@ async function expectRunRequests({
  * The PR and audit filters are exercised because the mock narrows on
  * the same query the page sends — a filter that never reaches the
  * receiver would otherwise pass against a static list.
+ *
+ * BOOP-364 console policy: every successful fixture scenario deliberately
+ * uses the strict no-argument check. Missing resources are fixture drift,
+ * not expected noise. Only the duplicate-trigger scenario below provokes
+ * a failed resource and names its tolerance beside the assertion.
  */
 
 Feature("Tenant dashboard");
@@ -132,6 +137,8 @@ Scenario("each dimension fetches its own series", async ({ I }) => {
       .first()
       .waitFor({ timeout: 15000 });
   });
+  // Strict: all four report dimensions have routes in e2e/mock/routes.mjs.
+  // The historical reports 404 is not an expected mock-resource failure now.
   I.seeNoConsoleErrors();
 });
 
@@ -186,6 +193,7 @@ Scenario("the status filter narrows the feed", async ({ I }) => {
   });
   await seeTextLoose(I, "1 total");
   I.see("qubitquilt/boop#357");
+  I.seeNoConsoleErrors();
 });
 
 Scenario("Review now queues a run and links to it", async ({ I }) => {
@@ -212,9 +220,12 @@ Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
   I.click({ role: "button", name: "Review now", exact: true });
   await seeTextLoose(I, "This commit is already queued or reviewed.");
   I.seeElement('a[href="/t/acme/runs/run-99"]');
-  // The mocked 409 is the expected response; the browser logs it as a
-  // failed resource, the same way the 404 admin test filters its miss.
-  I.seeNoConsoleErrors("Failed to load resource.*409");
+  // Only the POST /api/tenants/acme/prs/qubitquilt/boop/357/review above
+  // deliberately returns 409. Tolerate Chromium's resource message for
+  // that conflict, not other statuses, application logs, or exceptions.
+  I.seeNoConsoleErrors(
+    "^Failed to load resource: the server responded with a status of 409 \\(Conflict\\)$",
+  );
 });
 
 Feature("Tenant runs feed");
@@ -491,6 +502,9 @@ Scenario("each tenant page carries a document title", async ({ I }) => {
       if (title !== want) throw new Error(`${path} title is "${title}", want "${want}"`);
     });
   }
+  // Strict deliberately: runs, run-99's summary slices, and audit all have
+  // successful fixtures. Do not carry a reports 404 or trigger 409
+  // tolerance across these navigations; unexpected resource failures fail.
   I.seeNoConsoleErrors();
 });
 
