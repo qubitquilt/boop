@@ -577,15 +577,21 @@ async function attemptOnce(
       signal: AbortSignal.timeout(Math.min(timeoutMs, remaining)),
     });
     if (!response.ok) return readError(response);
-    // Invalid JSON and answers are terminal. Body-read transport errors
-    // must reach the outer retryable catch, just like fetch failures.
+    // Only body-read transport errors reach the retryable catch.
+    // Invalid JSON and every answer-validation error stay terminal.
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      throw new DecisionCallError(`decisions: malformed response: ${err.message}`);
+    }
     try {
       return {
         ok: true,
-        response: parseDecisionsResponse(await response.json(), body.questions),
+        response: parseDecisionsResponse(raw, body.questions),
       };
     } catch (err) {
-      if (!(err instanceof SyntaxError) && !(err instanceof DecisionCallError)) throw err;
       return {
         ok: false,
         error: err instanceof DecisionCallError

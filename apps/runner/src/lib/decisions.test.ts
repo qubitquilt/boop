@@ -463,6 +463,64 @@ test("body-read socket resets and timeouts retry within the same budget", async 
   assert.deepEqual(waits, [500, 500, 500]);
 });
 
+test("unexpected answer-validation errors stay terminal, not transport failures", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  let calls = 0;
+  const fetch: NonNullable<CallDecisionsDeps["fetch"]> = async () => {
+    calls += 1;
+    return {
+      ok: true,
+      status: 200,
+      text: async () => "",
+      // Fault injection: the error occurs inside answer validation,
+      // after json() has resolved, not while reading the response.
+      json: async () => ({ get answers() { throw new TypeError("validator failed"); } }),
+    };
+  };
+  await assert.rejects(
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000, sleep })),
+    (err: unknown) => err instanceof DecisionCallError && err.message === "decisions: malformed response: validator failed",
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual(waits, []);
+});
+
+test("failed Response body streams exhaust the budget once per call without run-wide failures", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  let calls = 0;
+  const fetch: NonNullable<CallDecisionsDeps["fetch"]> = async () => {
+    calls += 1;
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"answers":'));
+      },
+      pull(controller) {
+        controller.error(new TypeError("terminated"));
+      },
+    }), { status: 200 });
+  };
+  // Each call gets two failed body reads: the 500ms backoff fits,
+  // then the 1000ms backoff does not fit its 1200ms budget.
+  const call = (decisionName: DecisionName) => callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fetch, { decisionName, retryBudgetMs: 1_200, sleep }),
+  );
+  const transportError = (err: unknown) => err instanceof DecisionCallError &&
+    err.status === undefined && err.breaker === undefined && /request failed: terminated/.test(err.message);
+  await assert.rejects(call("pr_type"), transportError);
+  await assert.rejects(call("pr_type"), transportError);
+  await assert.rejects(call("pr_type"), transportError);
+  assert.equal(calls, 6, "two attempts count as one failure, not two");
+  await assert.rejects(call("pr_type"), (err: unknown) => err instanceof DecisionCallError &&
+    err.breaker?.kind === "decision" && err.breaker.name === "pr_type");
+  assert.equal(calls, 6, "the decision breaker blocks the fourth call");
+  // An HTTP status must not leak from the 200 headers onto a transport
+  // failure, and three exhausted calls must not open run-wide.
+  await assert.rejects(call("verdict"), transportError);
+  assert.equal(calls, 8, "a different decision still sends its requests");
+  assert.deepEqual(waits, [500, 500, 500, 500]);
+});
+
 test("a transport failure still retries with backoff", async (t) => {
   const { sleep, waits } = retryClock(t);
   const { fetch, calls } = fakeFetch([

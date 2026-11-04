@@ -1836,8 +1836,12 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
   The first retry's delay is therefore at least zero and below 1500ms,
   not a guaranteed 500ms minimum. This preserves the existing jitter
   range while removing the unconditional immediate first retry.
-  Transport failures retry within the same budget. A malformed `200`
-  body, whether invalid JSON or invalid answers, never retries:
+  Transport failures retry within the same budget, including a body
+  read interrupted after `200` headers arrive. The provider may have
+  already billed that attempt; retrying can incur another charge.
+  This is not an exactly-once billing guarantee: the existing bounded
+  transport retry policy favors recovering an unreadable answer.
+  A malformed `200` body, whether invalid JSON or invalid answers, never retries:
   the provider answered, so a second identical call would answer
   identically. A zero retry budget still permits one initial attempt.
 - **Breaker.** Per decision (BOOP-483): three failures on one
