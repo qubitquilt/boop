@@ -86,25 +86,36 @@ export function Surface({
  * The two-line header used inside a <Surface header={…}>. The
  * strong is the title; the trailing span is the secondary line.
  * `tone="danger"` tints the title for destructive surfaces.
+ *
+ * BOOP-478: the title renders as a real heading — `headingLevel`
+ * selects the tag, defaulting to h2 — so "Review queue", "Runs",
+ * "Plan", "Invoices" and the rest join the heading outline under the
+ * topbar's single h1. The shadcn `CardTitle` is a div, so the tag is
+ * rendered through its `asChild`.
  */
 export function SurfaceHeaderTitle({
   title,
   subtitle,
   tone = "default",
+  headingLevel = "h2",
 }: {
   title: string;
   subtitle?: string;
   tone?: "default" | "danger";
+  headingLevel?: "h2" | "h3" | "h4";
 }) {
+  const Heading = headingLevel;
   return (
     <>
-      <CardTitle
-        className={cn(
-          "text-[length:var(--boop-font-size-md)]",
-          tone === "danger" ? "text-destructive" : "text-foreground",
-        )}
-      >
-        {title}
+      <CardTitle asChild>
+        <Heading
+          className={cn(
+            "text-[length:var(--boop-font-size-md)]",
+            tone === "danger" ? "text-destructive" : "text-foreground",
+          )}
+        >
+          {title}
+        </Heading>
       </CardTitle>
       {subtitle ? <CardDescription>{subtitle}</CardDescription> : null}
     </>

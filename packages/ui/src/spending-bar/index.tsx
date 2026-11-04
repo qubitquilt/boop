@@ -17,6 +17,12 @@ export type SpendingBarProps = {
   height?: number;
   /** Track background; defaults to the border colour. */
   trackColor?: string;
+  /**
+   * Accessible name for the bar. The progressbar role needs one
+   * (BOOP-478) — a caller that renders the bar without adjacent text
+   * that names it passes a label.
+   */
+  ariaLabel?: string;
   style?: CSSProperties;
 };
 
@@ -25,12 +31,14 @@ export function SpendingBar({
   color,
   height = 10,
   trackColor,
+  ariaLabel,
   style,
 }: SpendingBarProps): ReactNode {
   const pct = Math.min(1, Math.max(0, value));
   return (
     <div
       role="progressbar"
+      aria-label={ariaLabel}
       aria-valuenow={Math.round(pct * 100)}
       aria-valuemin={0}
       aria-valuemax={100}

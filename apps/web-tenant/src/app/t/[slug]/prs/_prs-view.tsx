@@ -247,7 +247,7 @@ export function PrsView({
                 squeezed into 330px drops the title track to zero, which
                 is exactly the bug this layout replaces. */}
             <div className="flex flex-col gap-2 min-[900px]:hidden">
-              {prs.map((pr) => {
+              {prs.map((pr, i) => {
                 const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
                 return (
                   <Card key={key}>
@@ -285,18 +285,28 @@ export function PrsView({
                       ) : null}
                     </CardContent>
                     <CardFooter>
-                      <Button
-                        size="sm"
-                        disabled={pendingKey !== null || pr.state !== "open"}
-                        title={
-                          pr.state === "open"
-                            ? undefined
-                            : "Only open pull requests can be reviewed."
-                        }
-                        onClick={() => void reviewNow(pr)}
-                      >
-                        {pendingKey === key ? "Queuing…" : "Review now"}
-                      </Button>
+                      <div className="flex flex-col items-start gap-1">
+                        <Button
+                          size="sm"
+                          disabled={pendingKey !== null || pr.state !== "open"}
+                          aria-describedby={
+                            pr.state !== "open"
+                              ? `review-now-reason-card-${i}`
+                              : undefined
+                          }
+                          onClick={() => void reviewNow(pr)}
+                        >
+                          {pendingKey === key ? "Queuing…" : "Review now"}
+                        </Button>
+                        {pr.state !== "open" ? (
+                          <span
+                            id={`review-now-reason-card-${i}`}
+                            className="text-xs text-muted-foreground"
+                          >
+                            Only open pull requests can be reviewed.
+                          </span>
+                        ) : null}
+                      </div>
                     </CardFooter>
                   </Card>
                 );
@@ -317,7 +327,7 @@ export function PrsView({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {prs.map((pr) => {
+                    {prs.map((pr, i) => {
                       const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
                       return (
                         <TableRow key={key}>
@@ -350,20 +360,30 @@ export function PrsView({
                               : "-"}
                           </TableCell>
                           <TableCell className="text-right">
-                            <Button
-                              size="sm"
-                              disabled={
-                                pendingKey !== null || pr.state !== "open"
-                              }
-                              title={
-                                pr.state === "open"
-                                  ? undefined
-                                  : "Only open pull requests can be reviewed."
-                              }
-                              onClick={() => void reviewNow(pr)}
-                            >
-                              {pendingKey === key ? "Queuing…" : "Review now"}
-                            </Button>
+                            <div className="flex flex-col items-end gap-1">
+                              <Button
+                                size="sm"
+                                disabled={
+                                  pendingKey !== null || pr.state !== "open"
+                                }
+                                aria-describedby={
+                                  pr.state !== "open"
+                                    ? `review-now-reason-row-${i}`
+                                    : undefined
+                                }
+                                onClick={() => void reviewNow(pr)}
+                              >
+                                {pendingKey === key ? "Queuing…" : "Review now"}
+                              </Button>
+                              {pr.state !== "open" ? (
+                                <span
+                                  id={`review-now-reason-row-${i}`}
+                                  className="text-right text-xs text-muted-foreground"
+                                >
+                                  Only open pull requests can be reviewed.
+                                </span>
+                              ) : null}
+                            </div>
                           </TableCell>
                         </TableRow>
                       );

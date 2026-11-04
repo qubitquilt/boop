@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
+import { useEffect, useRef, useState, use } from "react";
 import {
   modelsSchema,
   MODEL_STAGES,
@@ -33,6 +33,13 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 type RowState = { model: string; temperature?: number; maxTokens?: number };
 
+/** A zod issue that names a stage's control, rendered under it (BOOP-478). */
+type ModelFieldIssue = {
+  stage: string;
+  field: "model" | "temperature" | "max_tokens";
+  text: string;
+};
+
 export default function ModelsSettingsPage(props: {
   params: Promise<{ slug: string }>;
 }) {
@@ -50,6 +57,10 @@ export default function ModelsSettingsPage(props: {
     "loading",
   );
   const [saving, setSaving] = useState(false);
+  // BOOP-478: the zod issues that name a stage's control render under
+  // that control and mark it aria-invalid; the first one takes focus.
+  const [fieldIssues, setFieldIssues] = useState<ModelFieldIssue[]>([]);
+  const controls = useRef(new Map<string, HTMLInputElement | null>());
 
   useEffect(() => {
     let alive = true;
@@ -100,11 +111,13 @@ export default function ModelsSettingsPage(props: {
     setDirty(true);
     setSaved(false);
     setSaveError(null);
+    setFieldIssues([]);
     setRows((prev) => ({ ...prev, [stage]: { ...prev[stage], ...patch } }));
   }
 
   function resetRow(stage: string) {
     setDirty(true);
+    setFieldIssues([]);
     setRows((prev) => {
       const next = { ...prev };
       delete next[stage];
@@ -160,19 +173,43 @@ export default function ModelsSettingsPage(props: {
       }));
     const parsed = modelsSchema.safeParse(doc);
     if (!parsed.success) {
-      setSaveError(
-        parsed.error.issues
-          .map((i) => `${i.path.join(".")}: ${i.message}`)
-          .join("; "),
-      );
+      // Object-level issues name one stage's control and render under
+      // it; issues without a control (the duplicate-stage refine) or a
+      // server rejection stay in the form-level line.
+      const fieldIssues: ModelFieldIssue[] = [];
+      const loose: string[] = [];
+      const stages = Object.keys(rows);
+      for (const issue of parsed.error.issues) {
+        const text = `${issue.path.join(".")}: ${issue.message}`;
+        const stageIndex = issue.path[0];
+        const field = issue.path[1];
+        const stage =
+          typeof stageIndex === "number" ? stages[stageIndex] : undefined;
+        if (
+          stage &&
+          (field === "model" ||
+            field === "temperature" ||
+            field === "max_tokens")
+        ) {
+          fieldIssues.push({ stage, field, text });
+        } else {
+          loose.push(text);
+        }
+      }
+      setFieldIssues(fieldIssues);
+      setSaveError(loose.join("; ") || null);
+      const first = fieldIssues[0];
+      if (first) controls.current.get(`${first.stage}:${first.field}`)?.focus();
       return;
     }
+    setFieldIssues([]);
     setSaving(true);
     try {
       await tenantApi().patchTenantConfigField(slug, "models", parsed.data);
       setSaved(true);
       setDirty(false);
     } catch (e) {
+      setFieldIssues([]);
       setSaveError(
         e instanceof BoopApiError && e.param
           ? `${e.param.field}: ${e.param.message}`
@@ -214,6 +251,15 @@ export default function ModelsSettingsPage(props: {
               {MODEL_STAGES.map((stage) => {
                 const row = rows[stage];
                 const test = testState[stage];
+                const modelIssue = fieldIssues.find(
+                  (f) => f.stage === stage && f.field === "model",
+                );
+                const tempIssue = fieldIssues.find(
+                  (f) => f.stage === stage && f.field === "temperature",
+                );
+                const tokensIssue = fieldIssues.find(
+                  (f) => f.stage === stage && f.field === "max_tokens",
+                );
                 return (
                   <fieldset
                     key={stage}
@@ -222,58 +268,126 @@ export default function ModelsSettingsPage(props: {
                     <legend className="px-1 font-mono text-sm font-medium text-foreground">
                       {stage}
                     </legend>
-                    <label className="flex flex-col gap-1.5 text-sm text-foreground">
-                      Model ID
-                      <input
-                        aria-label={`Model for ${stage}`}
-                        value={row?.model ?? ""}
-                        placeholder="Use default"
-                        onChange={(e) =>
-                          setRow(stage, { model: e.target.value })
-                        }
-                        className="min-h-9 w-full min-w-0 rounded-sm border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      />
-                    </label>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="flex flex-col gap-1.5 text-sm text-foreground">
+                        Model ID
+                        <input
+                          aria-label={`Model for ${stage}`}
+                          value={row?.model ?? ""}
+                          placeholder="Use default"
+                          ref={(el) => {
+                            controls.current.set(`${stage}:model`, el);
+                          }}
+                          aria-invalid={modelIssue ? true : undefined}
+                          aria-describedby={
+                            modelIssue
+                              ? `models-error-${stage}-model`
+                              : undefined
+                          }
+                          onChange={(e) =>
+                            setRow(stage, { model: e.target.value })
+                          }
+                          className="min-h-9 w-full min-w-0 rounded-sm border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                      </label>
+                      {/* The issue renders outside the label: a span
+                          inside it would join the accessible name. */}
+                      {modelIssue ? (
+                        <span
+                          id={`models-error-${stage}-model`}
+                          role="alert"
+                          className="text-xs text-destructive"
+                        >
+                          {modelIssue.text}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
-                        Temperature
-                        <Input
-                          aria-label={`Temperature for ${stage}`}
-                          type="number"
-                          min={0}
-                          max={2}
-                          step={0.1}
-                          value={row?.temperature ?? ""}
-                          placeholder="Default"
-                          onChange={(e) =>
-                            setRow(stage, {
-                              temperature:
-                                e.target.value === ""
-                                  ? undefined
-                                  : Number(e.target.value),
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
-                        Max tokens
-                        <Input
-                          aria-label={`Max tokens for ${stage}`}
-                          type="number"
-                          min={1}
-                          step={256}
-                          value={row?.maxTokens ?? ""}
-                          placeholder="Default"
-                          onChange={(e) =>
-                            setRow(stage, {
-                              maxTokens:
-                                e.target.value === ""
-                                  ? undefined
-                                  : Number(e.target.value),
-                            })
-                          }
-                        />
-                      </label>
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
+                          Temperature
+                          <Input
+                            ref={(el) => {
+                              controls.current.set(
+                                `${stage}:temperature`,
+                                el,
+                              );
+                            }}
+                            aria-label={`Temperature for ${stage}`}
+                            type="number"
+                            min={0}
+                            max={2}
+                            step={0.1}
+                            value={row?.temperature ?? ""}
+                            placeholder="Default"
+                            aria-invalid={tempIssue ? true : undefined}
+                            aria-describedby={
+                              tempIssue
+                                ? `models-error-${stage}-temperature`
+                                : undefined
+                            }
+                            onChange={(e) =>
+                              setRow(stage, {
+                                temperature:
+                                  e.target.value === ""
+                                    ? undefined
+                                    : Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        {tempIssue ? (
+                          <span
+                            id={`models-error-${stage}-temperature`}
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {tempIssue.text}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <label className="flex min-w-0 flex-col gap-1.5 text-sm text-foreground">
+                          Max tokens
+                          <Input
+                            ref={(el) => {
+                              controls.current.set(
+                                `${stage}:max_tokens`,
+                                el,
+                              );
+                            }}
+                            aria-label={`Max tokens for ${stage}`}
+                            type="number"
+                            min={1}
+                            step={256}
+                            value={row?.maxTokens ?? ""}
+                            placeholder="Default"
+                            aria-invalid={tokensIssue ? true : undefined}
+                            aria-describedby={
+                              tokensIssue
+                                ? `models-error-${stage}-max_tokens`
+                                : undefined
+                            }
+                            onChange={(e) =>
+                              setRow(stage, {
+                                maxTokens:
+                                  e.target.value === ""
+                                    ? undefined
+                                    : Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        {tokensIssue ? (
+                          <span
+                            id={`models-error-${stage}-max_tokens`}
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {tokensIssue.text}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button

@@ -72,6 +72,7 @@ export function TimeRangePicker({
         <button
           key={p.label}
           type="button"
+          aria-pressed={activeLabel === p.label}
           style={activeLabel === p.label ? chipActive : chip}
           onClick={() => {
             setActiveLabel(p.label);
@@ -86,6 +87,7 @@ export function TimeRangePicker({
       ))}
       <button
         type="button"
+        aria-pressed={custom}
         style={custom ? chipActive : chip}
         onClick={() => setActiveLabel("custom")}
       >

@@ -119,7 +119,15 @@ export default async function RunDetailPage(props: {
 
       <RunTabsNav />
 
-      <div className="pt-2">
+      {/* BOOP-478: the panel the Tabs bar's aria-controls points at.
+          One panel is rendered at a time (BOOP-479), so the id follows
+          the active key. */}
+      <div
+        id={`boop-tabpanel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`boop-tab-${tab}`}
+        className="pt-2"
+      >
         {tab === "summary" ? (
           <SummaryTab slug={slug} runID={runID} run={run} />
         ) : null}

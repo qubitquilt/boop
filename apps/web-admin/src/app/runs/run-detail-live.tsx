@@ -59,7 +59,8 @@ export function RunDetailLive({ initial }: { initial: AdminRunWithDiagnostics })
       ) : null}
       <RunHeader run={run} actions={<RunControls run={run} onChanged={() => {}} />} />
       <Tabs tabs={TABS} activeKey={tab} onChange={(k) => setTab(k as TabKey)} />
-      <div>
+      {/* BOOP-478: the panel id the Tabs bar's aria-controls points at. */}
+      <div id={`boop-tabpanel-${tab}`} role="tabpanel" aria-labelledby={`boop-tab-${tab}`}>
         {tab === "overview" ? (
           <OverviewPanel run={run} duration={duration} onOpenStages={() => setTab("stages")} />
         ) : null}

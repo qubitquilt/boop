@@ -1,6 +1,13 @@
 "use client";
 
-import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import {
+  useRef,
+  useState,
+  useId,
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 /**
  * Generic server-validated form: per-key field stack of <label>s with
@@ -17,6 +24,11 @@ import { useState, type CSSProperties, type FormEvent, type ReactNode } from "re
  * errors. Throw anything else — Error, string, a rejected response
  * object — and the form renders it as a form-level message; a
  * rejection is never swallowed silently.
+ *
+ * BOOP-478: a field error wires the control to its message —
+ * `aria-invalid` plus `aria-describedby` — and focus moves to the
+ * first invalid field, so the failure is announced at the field, not
+ * only tinted.
  *
  * The fields render inside a real <form>, so Enter in a text input
  * submits (type="submit" button).
@@ -50,11 +62,17 @@ function AutoControl({
   onChange,
   hasError,
   disabled,
+  id,
+  describedBy,
+  controlRef,
 }: {
   value: unknown;
   onChange(v: unknown): void;
   hasError: boolean;
   disabled: boolean;
+  id: string;
+  describedBy: string | undefined;
+  controlRef(el: HTMLElement | null): void;
 }) {
   const inputBase: CSSProperties = {
     background: "var(--boop-surface-3)",
@@ -74,8 +92,12 @@ function AutoControl({
     return (
       <input
         type="checkbox"
+        id={id}
+        ref={controlRef}
         checked={value}
         disabled={disabled}
+        aria-invalid={hasError || undefined}
+        aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.checked)}
         style={{ width: 16, height: 16, accentColor: "var(--boop-accent)" }}
       />
@@ -85,8 +107,12 @@ function AutoControl({
     return (
       <input
         type="number"
+        id={id}
+        ref={controlRef}
         value={value}
         disabled={disabled}
+        aria-invalid={hasError || undefined}
+        aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
         style={inputBase}
       />
@@ -95,8 +121,12 @@ function AutoControl({
   // string
   return (
     <textarea
+      id={id}
+      ref={controlRef}
       value={value == null ? "" : String(value)}
       disabled={disabled}
+      aria-invalid={hasError || undefined}
+      aria-describedby={describedBy}
       onChange={(e) => onChange(e.target.value)}
       style={{
         ...inputBase,
@@ -141,6 +171,11 @@ export function ConfigForm<T extends Record<string, unknown>>({
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<ServerFieldError[]>(serverErrors);
   const [formError, setFormError] = useState<string | null>(null);
+  // BOOP-478: stable per-field ids for the help + error text, so the
+  // control's aria-describedby names the message a failed save put
+  // under it.
+  const idPrefix = useId();
+  const controlRefs = useRef(new Map<string, HTMLElement | null>());
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -154,6 +189,13 @@ export function ConfigForm<T extends Record<string, unknown>>({
       const { fieldErrors, formError: msg } = toErrors(err);
       setErrors(fieldErrors);
       setFormError(msg);
+      // A field error moves focus to the first invalid control —
+      // screen readers announce the field with its message instead of
+      // leaving the reader on the button that just failed.
+      const firstInvalid = fields.find((f) =>
+        fieldErrors.some((e) => e.field === f.key),
+      );
+      if (firstInvalid) controlRefs.current.get(firstInvalid.key)?.focus();
     } finally {
       setBusy(false);
     }
@@ -183,8 +225,19 @@ export function ConfigForm<T extends Record<string, unknown>>({
       >
         {fields.map((f) => {
           const err = errors.find((e) => e.field === f.key);
+          const helpId = `${idPrefix}-${f.key}-help`;
+          const errorId = `${idPrefix}-${f.key}-error`;
+          const describedBy =
+            [err ? errorId : null, f.help ? helpId : null]
+              .filter(Boolean)
+              .join(" ") || undefined;
+          // The label wraps the control (implicit association) and only
+          // carries the label text — the help and error lines live
+          // outside it, so their text never joins the control's
+          // accessible name. They reach the reader through the
+          // control's aria-describedby instead.
           return (
-            <label
+            <div
               key={f.key}
               style={{
                 display: "flex",
@@ -192,25 +245,39 @@ export function ConfigForm<T extends Record<string, unknown>>({
                 gap: "var(--boop-spacing-xs)",
               }}
             >
-              <span
+              <label
                 style={{
-                  color: "var(--boop-fg-soft)",
-                  fontSize: "var(--boop-font-size-sm)",
-                  fontWeight: 540,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "var(--boop-spacing-xs)",
                 }}
               >
-                {f.label}
-              </span>
-              <AutoControl
-                value={values[f.key]}
-                onChange={(v) =>
-                  setValues((prev) => ({ ...prev, [f.key]: v }))
-                }
-                hasError={Boolean(err)}
-                disabled={disabled}
-              />
+                <span
+                  style={{
+                    color: "var(--boop-fg-soft)",
+                    fontSize: "var(--boop-font-size-sm)",
+                    fontWeight: 540,
+                  }}
+                >
+                  {f.label}
+                </span>
+                <AutoControl
+                  value={values[f.key]}
+                  onChange={(v) =>
+                    setValues((prev) => ({ ...prev, [f.key]: v }))
+                  }
+                  hasError={Boolean(err)}
+                  disabled={disabled}
+                  id={`${idPrefix}-${f.key}-control`}
+                  describedBy={describedBy}
+                  controlRef={(el) => {
+                    controlRefs.current.set(f.key, el);
+                  }}
+                />
+              </label>
               {f.help ? (
                 <span
+                  id={helpId}
                   style={{
                     color: "var(--boop-fg-faint)",
                     fontSize: "var(--boop-font-size-2xs)",
@@ -221,6 +288,7 @@ export function ConfigForm<T extends Record<string, unknown>>({
               ) : null}
               {err ? (
                 <span
+                  id={errorId}
                   style={{
                     color: "var(--boop-blocking)",
                     fontSize: "var(--boop-font-size-2xs)",
@@ -229,7 +297,7 @@ export function ConfigForm<T extends Record<string, unknown>>({
                   ⚠ {err.message}
                 </span>
               ) : null}
-            </label>
+            </div>
           );
         })}
         {reasonUsed ? (

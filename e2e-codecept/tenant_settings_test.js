@@ -400,8 +400,10 @@ Scenario("members render and the last admin is guarded", async ({ I }) => {
     const rows = page.locator("table tbody tr");
     const count = await rows.count();
     if (count !== 2) throw new Error(`expected 2 member rows, got ${count}`);
-    const adminRole = rows.nth(0).locator("select");
-    const memberRole = rows.nth(1).locator("select");
+    // BOOP-478: the role select is the Radix Select (role=combobox),
+    // the same primitive the budget page's on-cap behavior uses.
+    const adminRole = rows.nth(0).getByRole("combobox", { name: /^Role for @/ });
+    const memberRole = rows.nth(1).getByRole("combobox", { name: /^Role for @/ });
     if (!(await adminRole.isDisabled())) {
       throw new Error("the last admin's role can change");
     }
