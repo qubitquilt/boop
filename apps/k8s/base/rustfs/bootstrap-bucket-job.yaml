@@ -49,7 +49,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       volumes:
-        - name: aws-config
+        - name: scratch
           emptyDir: {}
       containers:
         - name: bootstrap
@@ -102,9 +102,9 @@ spec:
               # HeadBucket has no response body and can return 404 for an
               # inaccessible bucket. Confirm with the admin's bucket list;
               # never turn an auth or network error into a create.
-              if head_error=$(aws --no-cli-pager --cli-error-format legacy --endpoint-url "$RUSTFS_ENDPOINT" s3api head-bucket --bucket "$BUCKET_NAME" 2>&1); then
+              if head_output=$(aws --no-cli-pager --cli-error-format legacy --endpoint-url "$RUSTFS_ENDPOINT" s3api head-bucket --bucket "$BUCKET_NAME" 2>&1); then
                 echo "bucket $BUCKET_NAME exists; verifying lock state"
-              elif printf '%s\n' "$head_error" | grep -Eq '^(aws: \[ERROR\]: )?An error occurred \((404|NoSuchBucket)\) when calling the HeadBucket operation:'; then
+              elif printf '%s\n' "$head_output" | grep -Eq '^(aws: \[ERROR\]: )?An error occurred \((404|NoSuchBucket)\) when calling the HeadBucket operation:'; then
                 if ! bucket_names=$(aws --no-cli-pager --endpoint-url "$RUSTFS_ENDPOINT" s3api list-buckets --query 'Buckets[].Name' --output text); then
                   echo "could not list buckets to verify absence of $BUCKET_NAME" >&2
                   exit 1
@@ -117,18 +117,18 @@ spec:
                 aws --no-cli-pager --endpoint-url "$RUSTFS_ENDPOINT" s3api put-object-lock-configuration --bucket "$BUCKET_NAME" \
                   --object-lock-configuration "{\"ObjectLockEnabled\":\"Enabled\",\"Rule\":{\"DefaultRetention\":{\"Mode\":\"COMPLIANCE\",\"Days\":$RETENTION_DAYS}}}"
               else
-                printf 'bucket lookup failed: %s\n' "$head_error" >&2
+                printf 'bucket lookup failed: %s\n' "$head_output" >&2
                 exit 1
               fi
 
               # Never repair an existing bucket automatically: changing the
               # default could weaken retention or hide a partial creation.
-              if ! lock_ok=$(aws --no-cli-pager --endpoint-url "$RUSTFS_ENDPOINT" s3api get-object-lock-configuration --bucket "$BUCKET_NAME" \
+              if ! lock_check_output=$(aws --no-cli-pager --endpoint-url "$RUSTFS_ENDPOINT" s3api get-object-lock-configuration --bucket "$BUCKET_NAME" \
                 --output text --query "ObjectLockConfiguration.ObjectLockEnabled == 'Enabled' && ObjectLockConfiguration.Rule.DefaultRetention.Mode == 'COMPLIANCE' && ObjectLockConfiguration.Rule.DefaultRetention.Days == \`$RETENTION_DAYS\` && ObjectLockConfiguration.Rule.DefaultRetention.Years == \`null\`"); then
                 echo "could not read object lock configuration for $BUCKET_NAME" >&2
                 exit 1
               fi
-              if [ "$lock_ok" != "True" ]; then
+              if [ "$lock_check_output" != "True" ]; then
                 echo "bucket $BUCKET_NAME does not have the required Compliance retention of $RETENTION_DAYS days" >&2
                 exit 1
               fi
@@ -150,7 +150,7 @@ spec:
               memory: 256Mi
           volumeMounts:
             # fsGroup makes scratch space writable by the non-root uid.
-            - name: aws-config
+            - name: scratch
               mountPath: /tmp
 ---
 # ServiceAccount the bootstrap Job uses. The Job only

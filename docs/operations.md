@@ -482,7 +482,17 @@ Other lookup failures stop the Job.
 It sets Compliance retention for a new bucket, then reads the policy
 back. An existing bucket is read-only: the Job fails if Object Lock,
 Compliance mode, or the configured number of days does not match.
-The configured default is 90 days.
+The configured default is 90 days. To change it, an operator must
+update the existing bucket policy separately, verify it, and then set
+the matching ConfigMap value. The Job does not update existing policies.
+
+The Job pod template is immutable, and its TTL can retain a completed
+Job for 24 hours. For this rollout, a maintainer should pause the sync,
+inspect the old Job and save its logs. Confirm no bootstrap Job is
+running, then approve removal of `job/bootstrap-bucket` in the `rustfs`
+namespace. After removal, sync the ArgoCD application to recreate the
+Job from the new manifest. Check the new Job result and lock policy.
+Do not delete the bucket or run concurrent creators.
 
 A failed policy write after bucket creation leaves a bucket without
 verified default retention. A retry will not change that bucket. Check
@@ -496,7 +506,9 @@ check and create are not atomic; do not run concurrent bucket creators.
 
 Run the offline contract tests with
 `python3 -m unittest discover -s apps/k8s/base/rustfs/tests -v`.
-The AWS CLI wire tests skip if the CLI is not installed.
+The AWS CLI is required for the wire tests. When changing the pinned CLI
+image, run those tests with the new image: the create test checks that
+its HeadBucket 404 wording reaches the creation branch.
 After an approved deployment, check the Job result and use
 `aws s3api get-object-lock-configuration` against RustFS to verify the
 live policy. These local tests do not prove live storage health.

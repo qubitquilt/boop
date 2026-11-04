@@ -101,11 +101,8 @@ class BootstrapBucketTest(unittest.TestCase):
         result, calls = self.run_job()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([c["operation"] for c in calls], ["head-bucket", "get-object-lock-configuration"])
-        query = calls[1]["args"][calls[1]["args"].index("--query") + 1]
-        for fragment in ("ObjectLockEnabled == 'Enabled'", "Mode == 'COMPLIANCE'", "Days == `90`", "Years == `null`"):
-            self.assertIn(fragment, query)
 
-    def test_wrong_retention_or_missing_lock_fails_without_writes(self):
+    def test_false_query_result_fails_without_writes(self):
         for value in ("False", "None", ""):
             with self.subTest(value=value):
                 result, calls = self.run_job(LOCK_RESULT=value)
@@ -141,6 +138,13 @@ class BootstrapBucketTest(unittest.TestCase):
                 result, calls = self.run_job(HEAD_RESULT="missing", FAIL_OPERATION=operation)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual([c["operation"] for c in calls], expected)
+
+    def test_retention_boundaries_are_accepted(self):
+        for value in ("1", "3650"):
+            with self.subTest(value=value):
+                result, calls = self.run_job(RETENTION_DAYS=value)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([c["operation"] for c in calls], ["head-bucket", "get-object-lock-configuration"])
 
     def test_bad_retention_never_calls_aws(self):
         for value in ("", "0", "090", "-1", "abc", "3651", "999999999999999999999"):

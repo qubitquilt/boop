@@ -55,8 +55,12 @@ class S3Stub(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-@unittest.skipUnless(shutil.which("aws"), "AWS CLI is not installed")
 class AWSCLIWireTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("aws"):
+            raise RuntimeError("AWS CLI is required for the wire tests")
+
     def run_job(self, head_status=200, mode="COMPLIANCE", days=90, bucket_names=(), list_status=200):
         server = HTTPServer(("127.0.0.1", 0), S3Stub)
         server.calls = []
