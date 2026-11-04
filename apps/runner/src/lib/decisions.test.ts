@@ -440,6 +440,29 @@ test("a non-JSON 200 body is terminal, with exactly one attempt", async (t) => {
   assert.deepEqual(waits, []);
 });
 
+test("body-read socket resets and timeouts retry within the same budget", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  for (const error of [new TypeError("terminated"), new DOMException("aborted", "AbortError"), new DOMException("timed out", "TimeoutError")]) {
+    let calls = 0;
+    const fetch: NonNullable<CallDecisionsDeps["fetch"]> = async () => {
+      calls += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => "",
+        json: async () => {
+          if (calls === 1) throw error;
+          return { answers: { team: { type: "choice", choice: "a" } } };
+        },
+      };
+    };
+    const response = await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000, sleep }));
+    assert.equal(response.answers.team?.type, "choice");
+    assert.equal(calls, 2, error.name);
+  }
+  assert.deepEqual(waits, [500, 500, 500]);
+});
+
 test("a transport failure still retries with backoff", async (t) => {
   const { sleep, waits } = retryClock(t);
   const { fetch, calls } = fakeFetch([
@@ -462,15 +485,17 @@ test("a 401 is not retried: a caller error cannot be fixed by trying again", asy
   assert.equal(calls.length, 1);
 });
 
-test("a malformed body is not retried even when the budget allows it", async () => {
+test("invalid answers are terminal even when the budget allows retries", async (t) => {
+  const { sleep, waits } = retryClock(t);
   const { fetch, calls } = fakeFetch([
     { status: 200, body: { answers: {}, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
   ]);
   await assert.rejects(
-    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000 })),
-    DecisionCallError,
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000, sleep })),
+    (err: unknown) => err instanceof DecisionCallError && err.message === 'decisions: response is missing answer "team"',
   );
   assert.equal(calls.length, 1, "the provider answered; a retry would answer identically");
+  assert.deepEqual(waits, []);
 });
 
 test("retries are bounded by one wall-clock budget, not per attempt", async () => {
@@ -864,6 +889,29 @@ test("a 5xx never opens the run-wide breaker — only the failing decision's own
   // so the rejection names the HTTP status, not the breaker.
   await assert.rejects(call("evidence"), /HTTP 500/);
   assert.equal(calls.length, 4, "a 5xx burst must not take the whole run's decisions down");
+});
+
+test("a transient 402 recovered to 200 resets decision and run-wide counters", async (t) => {
+  const { sleep, waits } = retryClock(t);
+  const failures = fakeFetch([{ status: 401, body: {} }]);
+  const fail = (decisionName: DecisionName) => callDecisions({ state: "s", questions: CHOICE_Q }, deps(failures.fetch, { decisionName }));
+  await assert.rejects(fail("pr_type"), DecisionCallError);
+  await assert.rejects(fail("verdict"), DecisionCallError);
+  const recovered = fakeFetch([
+    { status: 402, body: IN_FLIGHT_402, retryAfter: "1" },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } } } },
+  ]);
+  await callDecisions({ state: "s", questions: CHOICE_Q }, deps(recovered.fetch, { decisionName: "pr_type", retryBudgetMs: 10_000, sleep }));
+  assert.equal(recovered.calls.length, 2);
+  assert.deepEqual(waits, [1_000]);
+  // Two more auth failures go out. If success left either counter
+  // stale, one of these or the final healthy call would short-circuit.
+  await assert.rejects(fail("pr_type"), (err: unknown) => err instanceof DecisionCallError && err.status === 401);
+  await assert.rejects(fail("pr_type"), (err: unknown) => err instanceof DecisionCallError && err.status === 401);
+  assert.equal(failures.calls.length, 4);
+  const healthy = fakeFetch([{ status: 200, body: { answers: { team: { type: "choice", choice: "a" } } } }]);
+  await callDecisions({ state: "s", questions: CHOICE_Q }, deps(healthy.fetch, { decisionName: "pr_type" }));
+  assert.equal(healthy.calls.length, 1, "both counters were reset by the recovered call");
 });
 
 test("a success resets the run-wide auth counter, whichever decision served it", async () => {

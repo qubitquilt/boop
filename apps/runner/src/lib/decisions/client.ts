@@ -26,9 +26,11 @@
 //       failing counts one failure, not one per attempt, and the
 //       run-wide counter reads the terminal attempt's status only.
 //       This is final (BOOP-485): a transient 402 that ends in a 5xx
-//       feeds only that decision's breaker. A transient budget hold
-//       is not evidence of a dead account; intermediate statuses
-//       must not disable healthy decisions.
+//       feeds only that decision's breaker. Intermediate statuses
+//       must not disable healthy decisions when the final failure
+//       is non-auth. A terminal 402 still feeds both breakers, even
+//       for an in-flight hold: repeated unresolved budget contention
+//       must also bound the run's failed decision calls.
 //     - The isolation has a price: a 5xx outage spends each enabled
 //       decision's own three failed calls (each within its retry
 //       budget) before that decision's breaker opens — non-auth
@@ -575,14 +577,15 @@ async function attemptOnce(
       signal: AbortSignal.timeout(Math.min(timeoutMs, remaining)),
     });
     if (!response.ok) return readError(response);
-    // Both invalid JSON and invalid answers are terminal, not transport
-    // failures. Keep decoding inside its own catch (BOOP-485).
+    // Invalid JSON and answers are terminal. Body-read transport errors
+    // must reach the outer retryable catch, just like fetch failures.
     try {
       return {
         ok: true,
         response: parseDecisionsResponse(await response.json(), body.questions),
       };
     } catch (err) {
+      if (!(err instanceof SyntaxError) && !(err instanceof DecisionCallError)) throw err;
       return {
         ok: false,
         error: err instanceof DecisionCallError

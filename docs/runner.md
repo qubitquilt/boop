@@ -1825,8 +1825,12 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
   exhaustion (`openrouter_credits`, `openrouter_key_limit`), unknown
   classifications, unreadable bodies, and missing or invalid retry
   hints never make a `402` retryable. Classification follows the
-  [OpenRouter limits documentation](https://openrouter.ai/docs/api/reference/limits),
-  not message text or the chat wrapper's broader legacy predicate.
+  [OpenRouter limits documentation](https://openrouter.ai/docs/api/reference/limits#in-flight-spending-budget),
+  whose JSON example was verified on 2026-11-04: `metadata.reason` is
+  `in_flight_budget_exhausted`, while `metadata.limit_source` is
+  `openrouter_in_flight_budget`. These are different fields, not
+  competing source values. No live 402 was induced. The client does
+  not classify by message text or the chat wrapper's broader legacy predicate.
   Every retry, including the first, uses exponential backoff: a
   500ms base doubles to a 4s cap, with +/-1s jitter clamped at zero.
   The first retry's delay is therefore at least zero and below 1500ms,
@@ -1851,10 +1855,13 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
   failure, not one per attempt, and the run-wide counter reads the
   terminal attempt's status only. This is the final policy (BOOP-485),
   not a deferred cross-attempt option: a transient `402` followed by
-  a `5xx` feeds only that decision's breaker. A transient budget
-  hold is not evidence of a dead account. Counting intermediate
-  statuses would let temporary contention disable healthy decisions.
-  A terminal `402` still feeds both breakers once. The
+  a `5xx` feeds only that decision's breaker. Intermediate auth
+  statuses do not disable healthy decisions when the final failure
+  is non-auth. A terminal `402` still feeds both breakers once,
+  including a classified in-flight hold whose retry budget runs out.
+  The run-wide breaker bounds repeated unresolved account-level
+  failures, including persistent budget contention; it does not prove
+  the account is permanently dead. This trade-off is intentional. The
   isolation has a price: a 5xx
   outage spends each enabled decision's own three failed calls
   (each within its retry budget) before that decision's breaker
