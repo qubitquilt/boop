@@ -111,13 +111,16 @@ serialization as an optional final-suite reminder:
 ```text
 RECEIVER DATABASE TEST SCHEDULING:
 All sessions sharing this Postgres instance use one queue and lock.
-Shared wrapper: <absolute path to the orchestrator's lock wrapper>
+Shared wrapper (RECEIVER_TEST_WRAPPER): <absolute wrapper path>
+Shared registry: <absolute path to receiver-test-queue-registry.json>
+Set RECEIVER_TEST_WRAPPER to that path as a local shell variable, not
+an environment variable read by the wrapper.
 Use this exact wrapper, never a worktree copy or replacement. It pins
 one absolute lock-file path internally, independent of working directory.
 Working directories: <repo root for make; apps/receiver for go test>
 Wrap EVERY database-backed receiver test command, including focused
 `go test -run`, package tests, and full `make -C apps/receiver test`:
-python3 <shared wrapper> <command> <args...>
+python3 "$RECEIVER_TEST_WRAPPER" <command> <args...>
 Do not run an unlocked retry or start another Postgres instance.
 While queued, continue edits, review, or non-database checks such as
 Go vet. Waiting for the lock is not a stall. Report queue wait and
@@ -142,13 +145,38 @@ capacity. Verify the wrapper meets the output contract below before
 dispatch; an older wave wrapper may need its owner to update it.
 Do not commit the wrapper or lock.
 
-Persist `receiver_test_queues` outside the repository, keyed by the
-exact absolute wrapper path used in briefs. Each entry has `holder`
+The queue records scheduled commands; the OS lock grants exclusive
+execution. Queue wait measures time waiting to acquire that lock.
+Persist a JSON document with top-level map `receiver_test_queues` in
+`~/.local/share/opencode/receiver-test-queue-registry.json`. Resolve
+this path to an absolute path for the shared host/service account and
+include it in every brief. All waves on that host use this one file,
+not dated or worktree-local copies. Each map key is the exact absolute
+wrapper path from the brief, with one entry per Postgres instance.
+
+Only orchestrators write the registry; implementation sessions report
+changes to them. Serialize registry read-modify-write operations with
+a process-held OS lock at `<absolute registry path>.lock`. Write a
+temporary JSON file beside the registry, then atomically replace the
+registry while holding that lock. Readers see either complete version.
+A missing or invalid registry requires process reconciliation before
+recreating it, not an assumption that the database is idle.
+
+Each entry has `holder`
 (null when idle) and `waiting` (an array). Each holder or waiter records
 `session_id`, `wrapper_pid`, `command` (argument array), and `cwd`
 (absolute path). Register a request before launching it, with
 `wrapper_pid: null` until known. Move it from `waiting` to `holder`
-when the lock is acquired; remove it only after its processes exit.
+when the lock is acquired; remove launched requests only after their
+processes exit. A null PID means launch is unconfirmed, not a live
+waiter. After a crash, the orchestrator checks the owning session's
+live dispatch plus processes matching the shared wrapper path,
+`command`, and `cwd` (including child processes and session ancestry).
+If a match exists, restore its PID and reconcile its state. If no
+match or live dispatch exists, remove the unlaunched reservation
+under the registry write lock. Null alone proves neither case; if
+process inspection is unavailable, ask the owning orchestrator to
+reconcile it rather than silently keeping a permanent busy record.
 Keep command arguments free of secrets. Across waves, share this
 queue state rather than starting another registry for the instance.
 Reconcile these records with live processes after a restart; stale or
@@ -175,26 +203,81 @@ passing. See [receiver test scheduling](../../../apps/receiver/README.md#shared-
 
 This is a requirement for the external orchestration wrapper, not an
 implementation supplied by this repository. Preserve child output.
-Emit exactly one additional stdout line on normal completion or a
-handled wrapper error, prefixed `RECEIVER_TEST_RESULT ` followed by
-one JSON object. Its fields are:
+After the child and lock cleanup finish, emit one result line prefixed
+`RECEIVER_TEST_RESULT ` followed by one JSON object. Start it on a new
+line even if the child wrote a partial line (an extra separator newline
+is allowed). Terminate the result line with a newline. Its fields are:
 
-- `queue_wait_seconds`: monotonic elapsed time from lock request to
-  acquisition (or failure while waiting), or null if no request began.
-- `execution_seconds`: monotonic elapsed time from child start to
-  exit, or null if no child started.
-- `child_exit_code`: child status, or null if no child completed.
-  Map a child signal to `128 + signal_number`.
-- `wrapper_error`: null for a completed child, otherwise a sanitized
-  wrapper error string. Do not include a DSN or secret.
+- `schema_version`: integer `1`. Reject other versions or missing fields.
+- `queue_wait_seconds`: nonnegative monotonic elapsed seconds from lock
+  request to acquisition (or failure while waiting), or null if no request began.
+- `execution_seconds`: nonnegative monotonic elapsed seconds from child
+  start to termination, or null if no child started.
+- `child_exit_code`: integer status for a normally exited child, otherwise null.
+- `child_signal`: positive integer signal number for a signalled child,
+  otherwise null. Never set both child status fields. Both are null
+  when no child termination was observed.
+- `wrapper_error`: null only if the wrapper itself succeeded, otherwise
+  a sanitized error string without DSNs or secrets. Preserve observed
+  child status and timings even when cleanup fails after child termination.
 
-For a completed child, exit with `child_exit_code`, including nonzero
-statuses. For a wrapper failure, exit nonzero and set `wrapper_error`;
-this field distinguishes wrapper errors even if exit codes overlap.
-Do not manufacture child success on lock acquisition. An interrupted
-wrapper may leave no result line: reconcile its processes and report
-validation incomplete. A zero child status alone does not prove that
-database tests ran; inspect test output for skips and setup failures.
+Without a wrapper error, exit with `child_exit_code`, or `128 + child_signal`
+for a signalled child. Thus an exit of 130 and SIGINT remain distinct
+in JSON, even though the shell statuses match. On a wrapper failure,
+exit nonzero and set `wrapper_error`, regardless of child status.
+A non-null `wrapper_error` always means incomplete validation, including
+when `child_exit_code` is zero. Failed result emission can leave no
+complete line: do not emit a second result or infer success.
+An interrupted wrapper may also leave no result: reconcile its
+processes and report validation incomplete. A zero child status alone
+does not prove database tests ran; inspect output for skips and setup failures.
+
+Before dispatch, run this conformance check against the assigned wrapper.
+It executes only synthetic children, not database tests; it still joins
+the shared lock queue. The expected results include normal statuses 0,
+7, and 130, a SIGINT with shell status 130, separate child/result lines,
+version 1, nonnegative measured timings, and no wrapper error. It also
+checks a missing executable: no child status, a wrapper error, and a
+nonzero wrapper exit. Any assertion failure blocks dispatch until the
+wrapper's owner fixes it. This checks output semantics, not lock isolation
+or crash recovery; inspect those separately before dispatch.
+
+```sh
+# Use the local RECEIVER_TEST_WRAPPER value from the brief.
+python3 - "$RECEIVER_TEST_WRAPPER" <<'PY'
+import json
+import subprocess
+import sys
+
+wrapper = sys.argv[1]
+cases = [(f'import sys; sys.stdout.write("probe"); sys.exit({code})', code, None)
+         for code in (0, 7, 130)]
+cases.append(('import os, signal; signal.signal(signal.SIGINT, signal.SIG_DFL); '
+              'os.kill(os.getpid(), signal.SIGINT)', None, 2))
+for source, code, sig in cases + [(None, None, None)]:
+    child = [sys.executable, '-c', source] if source else ['/dev/null/not-executable']
+    result = subprocess.run([sys.executable, wrapper, *child], capture_output=True, text=True)
+    lines = result.stdout.splitlines()
+    reports = [line.removeprefix('RECEIVER_TEST_RESULT ') for line in lines
+               if line.startswith('RECEIVER_TEST_RESULT ')]
+    assert len(reports) == 1 and result.stdout.endswith('\n'), result.stdout
+    report = json.loads(reports[0])
+    assert type(report['schema_version']) is int and report['schema_version'] == 1
+    assert report['child_exit_code'] == code and report['child_signal'] == sig
+    wait, run = report['queue_wait_seconds'], report['execution_seconds']
+    assert type(wait) in (int, float) and wait >= 0
+    if source:
+        assert type(run) in (int, float) and run >= 0
+        assert report['wrapper_error'] is None
+        assert result.returncode == (code if sig is None else 128 + sig)
+        if sig is None:
+            assert 'probe' in lines, result.stdout
+    else:
+        assert run is None and result.returncode != 0
+        assert isinstance(report['wrapper_error'], str) and report['wrapper_error']
+print('PASS: wrapper output conformance')
+PY
+```
 
 ## The loop
 
@@ -257,8 +340,9 @@ not patience.
   launch a duplicate command. After a restart, reconcile the shared
   registry with live processes even if its records are absent or
   stale. An unknown process state blocks recovery, not the lock
-  holder. Remove dead records only after confirming the wrapper and
-  child tests have exited. Then, for frozen timestamps plus
+  holder. For a null `wrapper_pid`, apply the unconfirmed-launch
+  recovery rule above. Remove launched records only after confirming
+  the wrapper and child tests have exited. Then, for frozen timestamps plus
   uncommitted work (or an open PR with no report), resume the same
   session, never re-dispatch blind: "your run was cut off; your
   worktree has uncommitted changes in <files>; review, finish,

@@ -66,6 +66,8 @@ this rule. It does not change Go's package or test parallelism inside
 one command. `go vet` and checks that do not use Postgres can run
 alongside it.
 
+The queue records scheduled commands; the OS lock grants exclusive
+execution. Queue wait measures time waiting to acquire that lock.
 Before dispatch, the orchestrator assigns one shared queue and lock
 wrapper for that Postgres instance. Every session's brief must name
 the same absolute wrapper path and the correct working directory.
@@ -75,7 +77,8 @@ wrapper; do not copy it into a worktree or create a replacement.
 Use the wrapper for each test invocation, not just the final suite:
 
 ```sh
-# Set once to the exact absolute wrapper path supplied in the brief.
+# Local shell variable, not an environment variable read by the wrapper.
+# Set to the exact absolute wrapper path supplied in the brief.
 RECEIVER_TEST_WRAPPER='<shared wrapper path from the brief>'
 # From the repository root:
 python3 "$RECEIVER_TEST_WRAPPER" make -C apps/receiver test
@@ -96,12 +99,14 @@ checks. Do not start an unlocked retry or another Postgres instance.
 A queued command is waiting, not stalled. If its owner disappears,
 the orchestrator checks the holder and child processes before
 recovering the queue. Use the wrapper's `RECEIVER_TEST_RESULT` line
-for queue wait, execution time, child exit code, and wrapper errors,
+for queue wait, execution time, child exit code or signal, and wrapper errors,
 not the total duration of the Python process. The orchestrator must
 verify that the wrapper meets the
 [output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output)
-before dispatch. Report missing output as incomplete validation, not
-an inferred result. Include the exact command and remaining checks.
+and run its conformance check before dispatch. A non-null
+`wrapper_error` means incomplete validation even if the child exited
+zero. Report missing output as incomplete validation, not an inferred
+result. Include the exact command and remaining checks.
 Queued, cancelled, skipped, or missing-database tests are not passes,
 even if a test command exits zero.
 
