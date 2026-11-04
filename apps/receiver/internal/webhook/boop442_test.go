@@ -444,6 +444,8 @@ func TestBOOP442_RecoversLostDispatchedWrite(t *testing.T) {
 			h := newBOOP344Handler(t)
 			seedBOOP344Run(t, h, "run-1", "succeeded")
 			seedBOOP442FailedSubmission(t, h, "run-1", previousAttempts, dueRetry())
+			var logs bytes.Buffer
+			h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			claimStarted := time.Now().UTC()
@@ -458,6 +460,9 @@ func TestBOOP442_RecoversLostDispatchedWrite(t *testing.T) {
 				},
 				RunID: func(runID string) string { return "retro-" + runID },
 			})
+			if !strings.Contains(logs.String(), `"level":"ERROR"`) || !strings.Contains(logs.String(), "Job exists but dispatch bookkeeping failed") || !strings.Contains(logs.String(), "after lease expiry") {
+				t.Fatalf("lost bookkeeping lacks an actionable error log: %s", logs.String())
+			}
 			ctx = context.Background()
 			row, err := h.store.GetRetrospective(ctx, "retro-run-1")
 			if err != nil || row.Status != store.RetroStatusFailed || row.SubmitAttempts != previousAttempts+1 || row.RetryAfter == nil {
@@ -706,5 +711,67 @@ func TestBOOP442_StaleWritesDoNotLogRecordedOutcomes(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "failure superseded") || !strings.Contains(logs.String(), "bookkeeping superseded") || strings.Contains(logs.String(), "retry scheduled") || strings.Contains(logs.String(), "dispatch recorded") {
 		t.Errorf("stale outcomes logged as applied: %s", logs.String())
+	}
+}
+
+// Advance the persisted claim inside the builder, after this sampler claims
+// but before its switch records the outcome. Each branch must pass its own
+// claimed count, reject the stale write, and leave the newer reservation alone.
+func TestBOOP442_LoopLogsSupersededDispatchOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		retry         bool
+		alreadyExists bool
+	}{
+		{name: "retry-created", retry: true},
+		{name: "retry-already-exists", retry: true, alreadyExists: true},
+		{name: "initial-already-exists", alreadyExists: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newBOOP344Handler(t)
+			ctx := context.Background()
+			seedBOOP344Run(t, h, "run-1", "succeeded")
+			claimedAttempts := 1
+			if tc.retry {
+				seedBOOP442FailedSubmission(t, h, "run-1", 1, dueRetry())
+				claimedAttempts = 2
+			}
+			var logs bytes.Buffer
+			h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			newLease := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+			calls := 0
+			n, err := h.sampleRetrospectivesOnceDeps(ctx, nil, 20, RetroSamplerDeps{
+				SubmitRetryDelay: RetroSubmitRetryDelay,
+				RunID:            func(id string) string { return "retro-" + id },
+				BuildJob: func(c store.RetroCandidate, _ string) error {
+					calls++
+					res, err := h.store.DB().ExecContext(ctx, `
+						UPDATE retrospectives SET submit_attempts = submit_attempts + 1,
+						status = 'failed', error = 'newer claim', retry_after = $1
+						WHERE run_id = $2 AND submit_attempts = $3
+					`, newLease, c.RunID, claimedAttempts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if affected, err := res.RowsAffected(); err != nil || affected != 1 {
+						t.Fatalf("builder did not see its expected claim: rows=%d err=%v", affected, err)
+					}
+					if tc.alreadyExists {
+						return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "jobs"}, retroJobName(c.RunID))
+					}
+					return nil
+				},
+			})
+			if err != nil || n != 0 || calls != 1 {
+				t.Fatalf("sampler: dispatches=%d calls=%d err=%v", n, calls, err)
+			}
+			row, err := h.store.GetRetrospective(ctx, "retro-run-1")
+			if err != nil || row.SubmitAttempts != claimedAttempts+1 || row.Status != store.RetroStatusFailed || row.Error == nil || *row.Error != "newer claim" || row.RetryAfter == nil || !row.RetryAfter.Equal(newLease) {
+				t.Fatalf("stale loop bookkeeping changed newer claim: %+v err=%v", row, err)
+			}
+			if !strings.Contains(logs.String(), "dispatch bookkeeping superseded") || strings.Contains(logs.String(), "dispatch recorded") || strings.Contains(logs.String(), "bookkeeping failed") {
+				t.Errorf("stale loop outcome logs: %s", logs.String())
+			}
+		})
 	}
 }

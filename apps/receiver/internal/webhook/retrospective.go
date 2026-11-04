@@ -450,7 +450,9 @@ func (h *Handler) markRetrospectiveDispatched(ctx context.Context, id, runID str
 		return false
 	}
 	if err != nil {
-		h.logger.Warn("retrospective: mark dispatched", "retro", id, "run_id", runID, "err", err)
+		h.logger.Error("retrospective Job exists but dispatch bookkeeping failed",
+			"retro", id, "run_id", runID, "attempt", claimedAttempts,
+			"outcome", outcome, "recovery", "sampler outcome check after lease expiry", "err", err)
 		return false
 	}
 	h.logger.Info("retrospective dispatch recorded", "retro", id, "run_id", runID,

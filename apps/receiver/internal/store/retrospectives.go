@@ -949,6 +949,8 @@ var ErrStaleRetroSubmitAttempt = errors.New("store: stale retrospective submissi
 // retryAfter schedules the next attempt; nil makes the failure terminal.
 // claimedAttempts is the persisted count after insert or claim. Runtime
 // progress or a newer claim rejects this write with ErrStaleRetroSubmitAttempt.
+// On that sentinel only, the returned row is a refreshed snapshot, not a
+// successfully written result. Other errors return a zero-value row.
 func (s *Store) MarkRetrospectiveSubmitFailed(ctx context.Context, id, errMsg string, claimedAttempts int, retryAfter *time.Time) (Retrospective, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
@@ -978,6 +980,8 @@ func (s *Store) MarkRetrospectiveSubmitFailed(ctx context.Context, id, errMsg st
 // states, including failed after the stuck sweep, keep their status and error.
 // claimedAttempts is the persisted count after insert or claim. A newer
 // claim rejects this write with ErrStaleRetroSubmitAttempt.
+// On that sentinel only, the returned row is a refreshed snapshot, not a
+// successfully written result. Other errors return a zero-value row.
 func (s *Store) MarkRetrospectiveJobDispatched(ctx context.Context, id string, claimedAttempts int) (Retrospective, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
