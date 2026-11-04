@@ -86,9 +86,12 @@ function AutoControl({
   "aria-invalid": ariaInvalid,
   "aria-describedby": describedBy,
 }: AutoControlProps) {
+  // The type admits the string "false", which is truthy — the border
+  // follows the ARIA boolean, not the attribute's JS truthiness.
+  const invalid = ariaInvalid === true;
   const inputBase: CSSProperties = {
     background: "var(--boop-surface-3)",
-    border: `1px solid ${ariaInvalid ? "var(--boop-blocking)" : "var(--boop-border)"}`,
+    border: `1px solid ${invalid ? "var(--boop-blocking)" : "var(--boop-border)"}`,
     borderRadius: "var(--boop-radius-sm)",
     color: "var(--boop-fg)",
     padding: "6px 10px",

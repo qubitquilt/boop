@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, use } from "react";
+import { modelsSchema, MODEL_STAGES, type ModelsDoc } from "@/lib/config-schemas";
 import {
-  modelsSchema,
-  MODEL_STAGES,
-  type ModelsDoc,
-} from "@/lib/config-schemas";
+  modelsFieldIssues,
+  type ModelFieldIssue,
+} from "@/lib/models-field-issues";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 import {
   Alert,
@@ -32,13 +32,6 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  */
 
 type RowState = { model: string; temperature?: number; maxTokens?: number };
-
-/** A zod issue that names a stage's control, rendered under it (BOOP-478). */
-type ModelFieldIssue = {
-  stage: string;
-  field: "model" | "temperature" | "max_tokens";
-  text: string;
-};
 
 export default function ModelsSettingsPage(props: {
   params: Promise<{ slug: string }>;
@@ -173,32 +166,14 @@ export default function ModelsSettingsPage(props: {
       }));
     const parsed = modelsSchema.safeParse(doc);
     if (!parsed.success) {
-      // Object-level issues name one stage's control and render under
-      // it; issues without a control (the duplicate-stage refine) or a
-      // server rejection stay in the form-level line.
-      const fieldIssues: ModelFieldIssue[] = [];
-      const loose: string[] = [];
       // The zod path indexes the document that was sent — the filtered
-      // `doc` — so the stage names come from the same list. Reading
-      // them from `rows` would shift every index past a cleared row.
-      const stages = doc.map((entry) => entry.stage);
-      for (const issue of parsed.error.issues) {
-        const text = `${issue.path.join(".")}: ${issue.message}`;
-        const stageIndex = issue.path[0];
-        const field = issue.path[1];
-        const stage =
-          typeof stageIndex === "number" ? stages[stageIndex] : undefined;
-        if (
-          stage &&
-          (field === "model" ||
-            field === "temperature" ||
-            field === "max_tokens")
-        ) {
-          fieldIssues.push({ stage, field, text });
-        } else {
-          loose.push(text);
-        }
-      }
+      // `doc` — so the mapping reads the stage names from the same list
+      // (lib/models-field-issues.ts). Issues without a control, like the
+      // duplicate-stage refine, stay in the form-level line.
+      const { fieldIssues, loose } = modelsFieldIssues(
+        parsed.error.issues,
+        doc,
+      );
       setFieldIssues(fieldIssues);
       setSaveError(loose.join("; ") || null);
       const first = fieldIssues[0];

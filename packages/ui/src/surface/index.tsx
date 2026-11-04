@@ -96,10 +96,13 @@ export function Surface({
  * This changes the accessibility tree of every Surface at once, on
  * purpose: a card title that only looks like a title is invisible to
  * heading navigation. The default is h2 because a Surface is a page
- * section; a Surface nested inside another Surface's body is one level
- * deeper and passes `headingLevel="h3"`. No current call site nests
- * (checked across both consoles); axe's heading-order pass on the
- * tenant and admin routes guards the outline.
+ * section. A Surface nested inside another Surface's body is one level
+ * deeper — the tag lives on the header, not on Surface:
+ *
+ *   header={<SurfaceHeaderTitle headingLevel="h3" title="…" />}
+ *
+ * No current call site nests (checked across both consoles); axe's
+ * heading-order pass on the tenant and admin routes guards the outline.
  */
 export function SurfaceHeaderTitle({
   title,
