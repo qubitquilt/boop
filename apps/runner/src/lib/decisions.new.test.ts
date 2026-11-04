@@ -991,7 +991,7 @@ test("the escalation file list truncates at 40 and logs the cut", async () => {
   assert.equal(out.get("O-1"), "blocking");
   const truncated = logs.find((l) => String(l[1]).includes("truncated"));
   assert.ok(truncated, "the cut is logged");
-  assert.deepEqual(truncated[2], { total: 45, sent: 40, cap: 40 });
+  assert.deepEqual(truncated[2], { total: 46, sent: 40, cap: 40 });
 });
 
 test("the scope branch truncates and logs the cut", async () => {
@@ -1017,7 +1017,31 @@ test("the scope branch truncates and logs the cut", async () => {
   );
   const truncated = logs.find((l) => String(l[1]).includes("truncated"));
   assert.ok(truncated, "the cut is logged on the scope branch");
-  assert.deepEqual(truncated[2], { total: 45, sent: 40, cap: 40 });
+  assert.deepEqual(truncated[2], { total: 46, sent: 40, cap: 40 });
+});
+
+test("a candidate's own file survives the cap", async () => {
+  // The 40-file cut must not drop the file a finding sits on: the
+  // model would judge that finding from a change list missing its
+  // own path. Candidate paths lead the list so the slice keeps them.
+  let files: string[] | undefined;
+  const deps = depsWith({
+    env: { BOOP_DECISION_RULE_ESCALATE: "1" },
+    decide: async (req: { state: { diff: { files: string[] } } }) => {
+      files = req.state.diff.files;
+      return choiceAnswer("sev_0", "blocking");
+    },
+  });
+  const many = Array.from({ length: 45 }, (_, i) => `src/f${i}.ts`);
+  await decideRuleEscalation(
+    [PAYLOAD_FINDING],
+    undefined,
+    { ...ctx(), scope: { changedFiles: many } } as unknown as Ctx,
+    deps,
+  );
+  assert.equal(files?.[0], PAYLOAD_FINDING.path, "the finding's file leads the list");
+  assert.equal(files?.length, 40);
+  assert.ok(!files?.includes(many[44] ?? ""), "the tail is what gets cut");
 });
 
 test("an empty scope falls back to the recorded changed paths", async () => {
@@ -1042,7 +1066,7 @@ test("an empty scope falls back to the recorded changed paths", async () => {
     } as unknown as Ctx,
     deps,
   );
-  assert.deepEqual(files, ["selection.ts"]);
+  assert.deepEqual(files, ["apps/receiver/internal/webhook/handler.go", "selection.ts"]);
 });
 
 test("a candidate with no rule text is not gated and keeps its place", async () => {

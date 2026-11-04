@@ -233,7 +233,8 @@ export function escalateFindingsRegexOnly(
  * `escalateFindingsRegexOnly` returns.
  *
  * `summary` is the walkthrough's account of the change; the file set
- * is read from `ctx.changedPaths`. Only findings the regex already
+ * is read from `ctx.scope.changedFiles` when it resolved, otherwise
+ * `ctx.changedPaths`. Only findings the regex already
  * flagged are asked about — the decision judges a violation, it does
  * not go looking for one — so a run whose findings are all clean
  * still costs zero calls.

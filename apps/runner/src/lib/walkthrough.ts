@@ -388,13 +388,14 @@ const PLACEHOLDER_WALKTHROUGH =
   `${PLACEHOLDER_PREFIX} — experts are reading the diff directly)`;
 
 /**
- * Is this the walkthrough placeholder (or text shaped like it)?
+ * Does this text start with the walkthrough placeholder sentinel?
  *
  * Every stage that special-cases the placeholder reads the same
- * prefix; this predicate is the one place the literal lives. A
- * placeholder or a string starting with its sentinel says nothing
- * about the change, so consumers must not present it as if it did.
+ * prefix; this predicate is the one place the literal lives. Its
+ * match is a prefix match: the full placeholder and anything shaped
+ * like it are placeholders, and a real walkthrough that merely
+ * mentions the sentinel later in its text is not.
  */
-export function isPlaceholderWalkthrough(text: string | undefined): boolean {
+export function startsWithPlaceholderSentinel(text: string | undefined): boolean {
   return typeof text === "string" && text.startsWith(PLACEHOLDER_PREFIX);
 }

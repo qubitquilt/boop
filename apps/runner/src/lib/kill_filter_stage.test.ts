@@ -209,7 +209,12 @@ test("the escalator judges from the full changed set when the scope has it", asy
 
   await killFilterSubStage(ctx, deps, {}, state);
 
-  assert.deepEqual(captured?.state.diff.files, ["a.ts", "b.ts", "c.ts"]);
+  assert.deepEqual(captured?.state.diff.files, [
+    "apps/receiver/internal/webhook/handler.go",
+    "a.ts",
+    "b.ts",
+    "c.ts",
+  ]);
 });
 
 test("a placeholder walkthrough is not sent as the change summary", async () => {

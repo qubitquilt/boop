@@ -6,6 +6,7 @@ import {
   buildWalkthroughPrompt,
   generateWalkthrough,
   looksLikeDiffRefusal,
+  startsWithPlaceholderSentinel,
 } from "./walkthrough.ts";
 
 // QUB-95 + multi-expert: the walkthrough is the first
@@ -718,4 +719,28 @@ test("generateWalkthrough keeps a bare-name line the changed-file set answers fo
   } as never);
   assert.doesNotMatch(dropped.walkthrough, /util\.ts/);
   assert.match(dropped.walkthrough, /adds a config default/);
+});
+
+test("startsWithPlaceholderSentinel matches the sentinel prefix only", () => {
+  // Four stages special-case the placeholder through this predicate;
+  // pin the contract they all rely on: the full placeholder and any
+  // string beginning with its sentinel are placeholders, and nothing
+  // else is — including a real walkthrough that merely mentions the
+  // sentinel mid-string.
+  const cases: Array<[string | undefined, boolean]> = [
+    ["(walkthrough unavailable — experts are reading the diff directly)", true],
+    ["(walkthrough unavailable", true],
+    ["(walkthrough unavailable) trailing text", true],
+    [undefined, false],
+    ["", false],
+    ["The change adds a retry loop to the webhook handler.", false],
+    ["A mention of (walkthrough unavailable mid-string is not a placeholder.", false],
+  ];
+  for (const [text, expected] of cases) {
+    assert.equal(
+      startsWithPlaceholderSentinel(text),
+      expected,
+      `text=${JSON.stringify(text)}`,
+    );
+  }
 });

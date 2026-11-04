@@ -40,7 +40,7 @@ import {
 } from "./openrouter.ts";
 import { safeJsonParse } from "./json_shape.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
-import { isPlaceholderWalkthrough } from "./walkthrough.ts";
+import { startsWithPlaceholderSentinel } from "./walkthrough.ts";
 import { renderRuleBlock, selectRuleBindings } from "./rules/rules.ts";
 import { verifyFindings } from "./verification.ts";
 import { FLAG_AUTO_FIX, FLAG_VERIFICATION, isEnabled } from "./flags.ts";
@@ -350,7 +350,7 @@ export function buildExpertBrief(
     );
   }
   const wt = (walkthrough || "").trim();
-  if (!wt || isPlaceholderWalkthrough(wt)) {
+  if (!wt || startsWithPlaceholderSentinel(wt)) {
     lines.push(
       "Walkthrough: unavailable — read the diff directly for orientation.",
     );

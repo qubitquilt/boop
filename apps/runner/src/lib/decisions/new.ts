@@ -583,9 +583,9 @@ const ESCALATE_MAX_BODY_CHARS = 800;
  *
  * `diff.files` is the scope's changed set when it resolved with
  * files, otherwise the selection subset recorded on
- * `ctx.changedPaths`; the request carries at most
- * `ESCALATE_MAX_FILES` of them, and a cut is logged where the
- * request is built.
+ * `ctx.changedPaths`, with every candidate's own path kept in the
+ * list ahead of it. The request carries at most `ESCALATE_MAX_FILES`
+ * entries, and a cut is logged where the request is built.
  *
  * Returns the findings the gate cleared, keyed by id. An absent id
  * carries no signal — the switch is off, the call failed, the answer
@@ -632,10 +632,18 @@ export async function decideRuleEscalation(
       scopeFiles && scopeFiles.length > 0
         ? scopeFiles
         : (ctx.changedPaths ?? []);
-    const files = changed.slice(0, ESCALATE_MAX_FILES);
-    if (changed.length > files.length) {
+    // A candidate's own file rides the list even when the cap would
+    // cut it: the model should not judge a finding whose file is
+    // absent from the change it was told about. Candidate paths go
+    // first so they survive the slice.
+    const candidatePaths = targets
+      .map((f) => f.path)
+      .filter((p): p is string => typeof p === "string" && p.length > 0);
+    const ordered = [...new Set([...candidatePaths, ...changed])];
+    const files = ordered.slice(0, ESCALATE_MAX_FILES);
+    if (ordered.length > files.length) {
       deps.log?.("decisions", "escalation file list truncated", {
-        total: changed.length,
+        total: ordered.length,
         sent: files.length,
         cap: ESCALATE_MAX_FILES,
       });
@@ -643,8 +651,8 @@ export async function decideRuleEscalation(
     response = await ask(
       {
         state: {
-          // The diff as the pipeline carries it: the files above plus
-          // the walkthrough. The full text is never inlined — it is a
+          // The diff as the pipeline carries it: `files` plus the
+          // walkthrough. The full text is never inlined — it is a
           // tool artifact, and a review-size diff would dwarf every
           // question in the request.
           diff: {
