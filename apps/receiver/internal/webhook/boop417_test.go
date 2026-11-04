@@ -37,8 +37,10 @@ import (
 
 const boop417Key = "sk-or-byok-417"
 
-// The runner config test reads this same fixture. Test rendered Jobs rather
-// than constants so a one-sided change to either builder fails here.
+// The runner config test reads this same fixture from the runner tree, so
+// this test requires a full checkout containing both receiver and runner.
+// Test rendered Jobs rather than constants so a one-sided change to either
+// builder fails here.
 func TestBOOP443OpenRouterEnvContract(t *testing.T) {
 	data, err := os.ReadFile("../../../runner/src/lib/testdata/boop443-openrouter-env-contract.json")
 	if err != nil {

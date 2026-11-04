@@ -101,10 +101,12 @@ test("loadConfig falls back to default secret paths", () => {
   assert.equal(ctx.openrouterKeyPath, openrouterContract.platformPath);
 });
 
-test("loadConfig reads the shared OpenRouter Job contract in review and retro modes", () => {
+test("loadConfig reads shared OpenRouter paths with review and retro inputs", () => {
   const { envName, platformPath, tenantPath } = openrouterContract;
   assert.ok(envName && platformPath && tenantPath);
   assert.notEqual(platformPath, tenantPath);
+  // Retro inputs have no PR coordinates; without retro mode they are invalid.
+  assert.throws(() => loadConfig({ [envName]: tenantPath }), /PR_OWNER/);
   for (const env of [validEnv, { BOOP_RETRO_MODE: "1" }]) {
     for (const path of [platformPath, tenantPath, "/custom/contract-check"]) {
       assert.equal(loadConfig({ ...env, [envName]: path }).openrouterKeyPath, path);
