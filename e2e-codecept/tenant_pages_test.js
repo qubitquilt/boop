@@ -220,9 +220,11 @@ Scenario("a duplicate 409 keeps the View run link", async ({ I }) => {
   I.click({ role: "button", name: "Review now", exact: true });
   await seeTextLoose(I, "This commit is already queued or reviewed.");
   I.seeElement('a[href="/t/acme/runs/run-99"]');
-  // Only the POST /api/tenants/acme/prs/qubitquilt/boop/357/review above
-  // deliberately returns 409. Tolerate Chromium's resource message for
-  // that conflict, not other statuses, application logs, or exceptions.
+  // The POST /api/tenants/acme/prs/qubitquilt/boop/357/review above
+  // deliberately returns 409. This scenario-local allowance matches only
+  // the resource message text, which has no URL: another resource's 409
+  // with identical wording would also be tolerated. It is not request-bound.
+  // Other statuses, application logs, and exceptions still fail.
   I.seeNoConsoleErrors(
     "^Failed to load resource: the server responded with a status of 409 \\(Conflict\\)$",
   );

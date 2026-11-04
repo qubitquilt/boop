@@ -4,8 +4,11 @@ import { test } from "node:test";
 
 import ConsoleErrors from "./console_errors.js";
 
-// Capture the real scenario callbacks. Like bootstrap.test.mjs, this tests
-// the call site without starting a browser or the workspace servers.
+// Console-gate tests for tenant_pages_test.js, not browser assertions.
+// Capture the real scenario callbacks without starting workspace servers.
+// The synthetic resource messages below test the regex shape only, not
+// Chromium's wording. The duplicate-trigger CodeceptJS scenario exercises
+// the real browser output; run it through pnpm test:e2e tenant_pages_test.js.
 const scenarios = new Map();
 const originalFeature = globalThis.Feature;
 const originalScenario = globalThis.Scenario;
@@ -46,7 +49,7 @@ const titleScenario = scenarios.get("each tenant page carries a document title")
 const duplicateScenario = scenarios.get("a duplicate 409 keeps the View run link");
 
 for (const [name, scenario] of [["title loop", titleScenario], ["duplicate trigger", duplicateScenario]]) {
-  test(`${name} accepts a clean console`, async () => {
+  test(`${name} console gate accepts a clean console`, async () => {
     await scenario({ I: harness() });
   });
 
@@ -57,13 +60,13 @@ for (const [name, scenario] of [["title loop", titleScenario], ["duplicate trigg
     { text: "application failed with status 409" },
     { exception: "TypeError: fixture render crashed" },
   ]) {
-    test(`${name} rejects ${input.text ?? input.exception}`, async () => {
+    test(`${name} console gate rejects ${input.text ?? input.exception}`, async () => {
       await assert.rejects(scenario({ I: harness(input) }), /Unexpected console errors/);
     });
   }
 }
 
-test("only the duplicate trigger tolerates the mocked 409 resource message", async () => {
+test("only the duplicate console gate accepts the synthetic 409 message shape", async () => {
   const input = { text: resource(409, "Conflict") };
   await duplicateScenario({ I: harness(input) });
   await assert.rejects(titleScenario({ I: harness(input) }), /Unexpected console errors/);
