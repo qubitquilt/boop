@@ -68,27 +68,30 @@ alongside it.
 
 The queue records scheduled commands; the OS lock grants exclusive
 execution. Queue wait measures time waiting to acquire that lock.
-Before dispatch, the orchestrator assigns one shared queue and lock
-wrapper for that Postgres instance. Every session's brief must name
-the same absolute wrapper path and the correct working directory.
+Obtain the assigned absolute wrapper path from the person or
+orchestrator session coordinating tests on that shared Postgres
+instance. Automated sessions receive it in their dispatch instructions
+(the "brief"). If no coordinator has assigned a wrapper, ask them to
+assign one before running shared database tests; do not invent a path.
+Every caller must use that same wrapper and the correct working directory.
 The wrapper must pin one absolute lock-file path internally,
 independent of the caller's working directory. Invoke that exact
 wrapper; do not copy it into a worktree or create a replacement.
 Use the wrapper for each test invocation, not just the final suite.
 Agent tools may start a fresh shell for every call. Repeat the local
-assignment from the brief in each call, before the Python command in
+assignment supplied by the coordinator in each call, before the Python command in
 the same shell. A variable set or exported in an earlier call may not
 survive. The wrapper does not read this variable from its environment.
 
 ```sh
 # From the repository root, in one shell/tool invocation:
-RECEIVER_TEST_WRAPPER='<shared wrapper path from the brief>'
+RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by coordinator>'
 python3 "$RECEIVER_TEST_WRAPPER" make -C apps/receiver test
 ```
 
 ```sh
 # From apps/receiver, in a separate shell/tool invocation:
-RECEIVER_TEST_WRAPPER='<shared wrapper path from the brief>'
+RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by coordinator>'
 python3 "$RECEIVER_TEST_WRAPPER" go test ./internal/store/ -run 'TestBOOP372' -count=1
 ```
 
