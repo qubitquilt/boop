@@ -3,7 +3,7 @@
 > Status: `Proposed`
 > Thread: A (`BOOP-296` competitive adoption; `BOOP-331` pricing; `BOOP-435` OSS readiness)
 > Source: maintainer direction 2026-10-27; backlog audit 2026-11-04
-> References: `BOOP-435` (readiness audit findings, recorded in its exit criterion); `docs/competitive-landscape.md`; `docs/adrs/NAMING.md`
+> References: `docs/plans/2026-10-27-oss-readiness.md` (the readiness audit); `BOOP-435`; `docs/competitive-landscape.md`; `docs/adrs/NAMING.md`
 
 ---
 
@@ -43,10 +43,11 @@ This covers distribution and positioning only. It does not change the pricing la
 
 ## Open questions
 
-Both block settlement. Each carries a recommendation for the maintainer to accept or overrule in the `BOOP-435` PR review.
+All three block settlement. Each carries a recommendation for the maintainer to accept or overrule in the `BOOP-435` PR review.
 
 1. **License.** Recommend Apache-2.0. It carries an explicit patent grant, which matters for a tool that reads and rewrites other people's source, and it matches the two nearest open-source competitors in the comparison table. MIT is the simpler alternative if maximal permissiveness matters more than the patent clause.
 2. **Default install contents.** Recommend the Helm chart plus the receiver, the database, and the runner configuration, with the reference overlay excluded and the runner image pulled from the published registry. The chart and kustomize base already express this shape; the question is whether the overlay ships as an example or not at all.
+3. **Billing exposure.** The receiver carries an `mrr` field and a plan ladder with list prices, and the billing page renders a Stripe stub. Recommend keeping the ladder and documenting the stub as sample code, while removing `mrr` from the public tree: a self-hosted install has no merchant-of-record relationship, so the field only reads as a commercial backend that is not there. The alternatives are extracting the whole billing path behind a build flag, or leaving it with a README note.
 
 ## References
 
