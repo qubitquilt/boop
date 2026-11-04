@@ -18,7 +18,7 @@ import {
 /**
  * BOOP-38 / D4, reshaped by BOOP-131, download mechanics by
  * BOOP-164: every download mints its presign at click time and hands
- * the bytes to the browser as a Blob — the presigned URL (5-minute
+ * the bytes to the browser as a Blob: the presigned URL (5-minute
  * TTL) never reaches the address bar, and nothing expires between
  * mint and click. "Download selected / all" runs the same helper per
  * artifact, awaited in order: browser multiple-download consent
@@ -72,7 +72,7 @@ export function ArtifactsTab({
     setBusy(label);
     setError(null);
     try {
-      // BOOP-164: sequential awaited blob downloads — one presign
+      // BOOP-164: sequential awaited blob downloads: one presign
       // per artifact, minted at the moment of its own download.
       const outcomes = await downloadMany(
         ids.map((id) => ({

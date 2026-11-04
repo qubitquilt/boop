@@ -10,12 +10,12 @@ import {
 } from "./lens-draft";
 
 /**
- * BOOP-341, B1 — the blocking review finding.
+ * BOOP-341, B1: the blocking review finding.
  *
  * These tests cover the PURE half of the editor: given raw text, what
  * number does it mean, and does the row count as edited. The other
- * half — that the input renders that raw text back rather than a
- * re-parsed number — lives in the React binding and is covered by
+ * half, namely that the input renders that raw text back rather than a
+ * re-parsed number, lives in the React binding and is covered by
  * `e2e/40-tenant-lenses.spec.ts`, which types a decimal one character
  * at a time.
  *
@@ -55,7 +55,7 @@ test("on error the ORIGINAL lens is returned, so a skipped error check is a no-o
   // Both callers check `error`, but this pins what a future caller
   // that ignores it gets. The earlier behavior returned the partial
   // merge, which would have saved a lens with its temperature silently
-  // dropped — `built.lens.temperature` would be undefined here.
+  // dropped: `built.lens.temperature` would be undefined here.
   const stored = { name: "perf", prompt: "body", temperature: 0.4 };
   const built = mergeLensDraft(stored, draft("hot"));
   assert.ok(built.error);
@@ -64,7 +64,7 @@ test("on error the ORIGINAL lens is returned, so a skipped error check is a no-o
 });
 
 test("an out-of-band temperature is an error here, not only at the schema", () => {
-  // The error message promises a 0–2 band, so this function has to
+  // The error message promises a 0-2 band, so this function has to
   // enforce it: a message that only the later zod gate makes true is
   // a comment pretending to be a check. `5` used to pass silently.
   for (const bad of ["5", "-0.1", "2.1", "100"]) {
@@ -112,8 +112,8 @@ test("zero and the band edges are numbers, not inherit", () => {
   // `if (t) next.temperature = t` drops a stored 0, because 0 is
   // falsy, silently turning "always deterministic" into "inherit".
   //
-  // (Truthiness on the trimmed string would NOT be caught — "0" is
-  // truthy — so that is not the regression this pins.)
+  // (Truthiness on the trimmed string would NOT be caught: "0" is
+  // truthy, so that is not the regression this pins.)
   for (const [text, want] of [["0", 0], ["2", 2], ["0.0", 0]] as const) {
     const built = mergeLensDraft(LENS, draft(text));
     assert.equal(built.error, null);

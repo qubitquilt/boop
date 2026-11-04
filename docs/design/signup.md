@@ -43,7 +43,7 @@ Two decisions drive this shape:
 
 ```
 ┌────────────────────────────────────┐
-│              🐾                    │
+│          [vector pug]              │
 │      Get Boop on your repos.       │
 │                                    │
 │   [ Continue with GitHub ]         │
@@ -162,7 +162,8 @@ redirects to GitHub's install flow:
   broke ("Storage for repo `api` did not come up") with one
   `Retry` button. Retry resumes from the failed step, not from zero.
   Two failures surfaces `Contact support` with the run ID prefilled.
-- Completion auto-advances to the tenant home after a 1s 🦴 state.
+- Completion auto-advances to the tenant home after a 1s success state
+  (a lucide check icon).
 
 ## Step 6 — landing on `/t/<slug>/home`
 
@@ -171,7 +172,7 @@ onboarding checklist card pinned at the top:
 
 ```
 ┌──────────────────────────────────────────────┐
-│ 🐾 Boop is in. Two things left:              │
+│ [vector pug] Boop is in. Two things left:    │
 │                                              │
 │  ✓ Install the GitHub App                    │
 │  ☐ Add a repo            → settings → repos  │
@@ -186,7 +187,7 @@ onboarding checklist card pinned at the top:
 - Dismiss hides the card for that member only; it re-appears if the
   first run has not happened in 7 days.
 - When the first review lands, the checklist collapses into a toast:
-  "🦴 First review delivered. See it on the runs page."
+  "First review delivered. See it on the runs page." with a lucide check icon.
 
 ## Edge cases and rules, collected
 

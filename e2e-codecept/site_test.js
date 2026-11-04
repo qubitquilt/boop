@@ -128,7 +128,7 @@ Scenario("a signed-out visitor without an install gets the sign-in branch", asyn
     }),
   );
   I.amOnPage(`${SURFACES.tenant}/signup/done`);
-  await seeTextLoose(I, "Install recorded — sign in to see your workspace.");
+  await seeTextLoose(I, "Install recorded. Sign in to see your workspace.");
   I.seeElement('a[href="/login"]');
 });
 

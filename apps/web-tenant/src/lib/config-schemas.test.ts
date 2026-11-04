@@ -11,8 +11,8 @@ import {
  * BOOP-341: the client-side mirror of the receiver's
  * validateCustomSkills. The point of these cases is drift: a doc
  * that passes here and 422s in the receiver is a form bug, not a
- * surprise. The Go validator is the source of truth — see
- * apps/receiver/internal/tenantconfig/fields.go — and these
+ * surprise. The Go validator is the source of truth: see
+ * apps/receiver/internal/tenantconfig/fields.go, and these
  * assertions exist so the two cannot fork silently.
  */
 
@@ -122,7 +122,7 @@ test("customLensListSchema: rejects null temperature and model", () => {
 
 test("customLensListSchema: trims the name, keeps the prompt verbatim", () => {
   // The name is the dispatch key, so the console trims it before
-  // sending — the receiver rejects a stored name that differs from
+  // sending: the receiver rejects a stored name that differs from
   // its trimmed form. The prompt is prose and rides through as-is.
   const parsed = customLensListSchema.safeParse([{ name: "  perf  ", prompt: "  body  " }]);
   assert.equal(parsed.success, true);

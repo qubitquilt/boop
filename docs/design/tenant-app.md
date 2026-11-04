@@ -107,9 +107,9 @@ The 30-second answer to "is Boop working, and what happened lately."
   the PRs feed, best-effort. Row click → run detail.
 - **Onboarding checklist** card pinned on top until dismissed or
   complete (see [signup §step 6](./signup.md#step-6--landing-on-tslughome)).
-- **Empty state (no runs yet):** 🐾 "No reviews yet. Open a PR in an
-  installed repo — Boop posts in one to three minutes." + `Open
-GitHub` button.
+- **Empty state (no runs yet):** the vector pug beside "No reviews yet.
+  Open a PR in an installed repo — Boop posts in one to three minutes."
+  plus an `Open GitHub` button.
 
 ## `/t/<slug>/runs`
 
@@ -149,7 +149,7 @@ the entity; the run is not a destination of its own.
 - **Failed run:** the summary tab leads with the error tail in a
   sunken well (`--boop-bg` inside a bordered `--boop-surface`) +
   `Rerun` primary action.
-- **In-flight run:** the timeline animates (👃 pulsing); tabs that
+- **In-flight run:** the timeline animates (the pug's nose pulsing); tabs that
   need finished data show skeletons. Poll every 5s; stop on terminal
   state.
 
@@ -250,7 +250,7 @@ runner Job picks it up.
 Table per pipeline stage (walkthrough, classify, each expert slot,
 narrate, ste-polisher): model dropdown (OpenRouter catalog),
 temperature slider (0–1, 0.05 steps), max-tokens input. `Test
-connection` per row (spinner → ✓ / error line). `Use defaults` ghost
+connection` per row (spinner → check icon / error line). `Use defaults` ghost
 resets the whole table (confirm modal).
 
 ### Skills

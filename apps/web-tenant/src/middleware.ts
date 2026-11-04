@@ -6,7 +6,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 // request must carry a verifiable boop_session (HS256, the
 // shared BOOP_SESSION_JWT_SECRET the receiver mints with),
 // and the caller must be a member of the requested tenant
-// slug. The /api + /auth prefixes pass through untouched —
+// slug. The /api + /auth prefixes pass through untouched:
 // they are the same-origin proxy to the receiver, and the
 // receiver's own RBAC middlewares gate them again.
 
@@ -27,7 +27,7 @@ type SessionPayload = {
   tenants?: { id?: string; role?: string }[];
 };
 
-// claimHasTenant reads the mint-time tenants[] snapshot —
+// claimHasTenant reads the mint-time tenants[] snapshot:
 // the fast path. A slug absent from the snapshot is not
 // proof of non-membership (the claim is mint-time), so the
 // caller falls back to the live lookup before bouncing.
@@ -46,7 +46,7 @@ async function claimHasTenant(token: string, slug: string): Promise<boolean> {
 // liveHasTenant is the BOOP-78 fallback: a 60s-cached live
 // membership lookup through the app's own /api proxy, so a
 // freshly granted membership works without re-login.
-// Review F3: the answer branches on status — 401/403 is a
+// Review F3: the answer branches on status: 401/403 is a
 // definitive not-a-member (redirect to login), while any
 // other failure (receiver outage, store down) responds
 // 503 rather than silently folding an authenticated member
@@ -55,7 +55,7 @@ async function liveHasTenant(request: NextRequest, slug: string): Promise<{ memb
   try {
     // Free-signup cutover fix: `${origin}` re-enters the PUBLIC
     // edge (app.booppr.com → Cloudflare → tunnel) from inside a
-    // pod whose egress policy the edge is not on — the fetch died
+    // pod whose egress policy the edge is not on, so the fetch died
     // ECONNREFUSED and every /t/* page rendered "the receiver is
     // not answering". The receiver itself is the direct path
     // (same cookie jar; the in-cluster allow-web-tenant egress
@@ -76,7 +76,7 @@ async function liveHasTenant(request: NextRequest, slug: string): Promise<{ memb
       // gateway verified the caller before this point).
       return { member: false, ok: true };
     }
-    // Receiver/store fault — not an authorization answer.
+    // Receiver/store fault, not an authorization answer.
     return { member: false, ok: false };
   } catch {
     return { member: false, ok: false };
@@ -106,7 +106,7 @@ export async function middleware(request: NextRequest) {
   if (await claimHasTenant(token, slug)) {
     return NextResponse.next();
   }
-  // Claim snapshot missed the slug — verify against the
+  // Claim snapshot missed the slug: verify against the
   // live membership list before bouncing (D2's fallback).
   // A receiver/store failure is NOT an authorization
   // answer (review F3): fail closed with an honest 503
@@ -116,7 +116,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
   if (!verdict.ok) {
-    return new NextResponse("session check unavailable — the receiver is not answering; try again shortly", {
+    return new NextResponse("session check unavailable: the receiver is not answering; try again shortly", {
       status: 503,
       headers: { "Content-Type": "text/plain" },
     });

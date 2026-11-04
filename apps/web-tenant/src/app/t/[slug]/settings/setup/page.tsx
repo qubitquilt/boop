@@ -23,7 +23,7 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
  * BOOP-40 / D3: the .boop/setup.yaml editor. The parse +
  * validation run in the browser against the extracted
  * schema (setup-manifest.schema.json, mirrored from the
- * runner's validator) — no endpoint. The "Test on a sample
+ * runner's validator), with no endpoint. The "Test on a sample
  * PR" button ships disabled: no setup-only Job endpoint
  * exists and it is not in the exit criterion (follow-up
  * ticket).
@@ -244,7 +244,7 @@ export default function SetupSettingsPage(props: {
             >
               {issues.map((i: SetupIssue, n) => (
                 <li key={n}>
-                  <code className="font-mono text-destructive">{i.path}</code> —{" "}
+                  <code className="font-mono text-destructive">{i.path}</code>:{" "}
                   {i.message}
                 </li>
               ))}

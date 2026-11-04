@@ -22,7 +22,7 @@ import { WorkspaceSwitcher } from "./workspace-switcher";
  * without per-page wiring.
  *
  * The shell is reusable for both the /t/[slug] home segment
- * and the /t/[slug]/settings/* sub-segment — the
+ * and the /t/[slug]/settings/* sub-segment: the
  * workspace name + user come from the parent layout, and
  * the activeKeyFor() helper handles both shapes.
  */
@@ -46,7 +46,7 @@ function activeKeyFor(path: string): string {
   if (path.endsWith("/home") || path.endsWith("/home/")) return "home";
   if (path.includes("/runs/")) return "runs";
   if (path.endsWith("/runs") || path.endsWith("/runs/")) return "runs";
-  // The PR detail path carries owner/repo/#N after /prs — the
+  // The PR detail path carries owner/repo/#N after /prs: the
   // endsWith("/prs") check missed it and the sidebar highlighted
   // "Home" while the reader was on a PR.
   if (path.includes("/prs/")) return "prs";
@@ -81,7 +81,7 @@ function NavIcon({ name }: { name: string }): ReactNode {
 // AppShell renders href as a real anchor; onClick preventDefaults and
 // hands the hop to the Next router so nav stays client-side. Without
 // the href the item is a <button> and every click is a full document
-// load — and cmd-click / middle-click open nothing. The admin shell
+// load, and cmd-click / middle-click open nothing. The admin shell
 // does this; the tenant shell did not, until now.
 function spaNav(router: ReturnType<typeof useRouter>, href: string) {
   return (e: MouseEvent) => {

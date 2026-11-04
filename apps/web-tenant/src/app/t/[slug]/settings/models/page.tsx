@@ -21,13 +21,13 @@ import { decodeUrlSegment } from "@boop/ui/lib/url";
 
 /**
  * BOOP-39 / D6: the per-stage models screen. One row per
- * stage key (mirroring the receiver's stage vocabulary —
+ * stage key (mirroring the receiver's stage vocabulary:
  * the validator accepts any non-empty stage; this list is
  * the wired set), each with a model id, temperature slider
  * and max-tokens input, a per-row test-connection button
  * (the receiver holds the OpenRouter key, never the
- * browser — D3), and a "use defaults" reset. Save patches
- * the `models` field wholesale (an array — replace, not
+ * browser (D3), and a "use defaults" reset. Save patches
+ * the `models` field wholesale (an array: replace, not
  * merge).
  */
 

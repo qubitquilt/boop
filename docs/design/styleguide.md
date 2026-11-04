@@ -67,13 +67,13 @@ kit, and the tenant console, in both themes.
 
 ## 1. Brand
 
-|                |                                                                                           |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| Product name   | **BoopPr** (the GitHub App, the website, the wordmark)                                    |
-| Internal name  | `boop` (repo, packages, images)                                                           |
-| Tagline        | A loyal little pug who reviews your pull requests.                                        |
-| Mark           | The Boop pug — a flat line-art face (see §1.1). 🐾 paw prints only as a fallback favicon. |
-| One-line pitch | Boop reads your PR and leaves the findings on the table.                                  |
+|                |                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------- |
+| Product name   | **BoopPr** (the GitHub App, the website, the wordmark)                                                          |
+| Internal name  | `boop` (repo, packages, images)                                                                                 |
+| Tagline        | A loyal little pug who reviews your pull requests.                                                              |
+| Mark           | The Boop pug, a flat line-art face (see §1.1). No emoji, paw prints included; the favicon uses the vector mark. |
+| One-line pitch | Boop reads your PR and leaves the findings on the table.                                                        |
 
 ### 1.1 The mascot (Boop, the pug)
 
@@ -498,24 +498,20 @@ Rules that hold at every width:
 - `prefers-reduced-motion` is honored globally, including
   `scroll-behavior: auto`.
 
-## 6. Iconography and emoji
+## 6. Iconography
 
 - UI icons: 14–18px stroke style, `1.7` stroke width, `linecap/linejoin: round`
   (inline SVG components in the apps; the marketing site keeps a
   minimal set in its `globals.css`).
-- Emoji is brand chrome, not an icon system. Licensed uses:
-
-| Emoji    | Where                                                                  |
-| -------- | ---------------------------------------------------------------------- |
-| 🐾       | wordmark, loading states, empty-state mascot, status-thread references |
-| 🦴       | success celebrations (run succeeded, setup done)                       |
-| 👀       | "watching / in progress" where it echoes the GitHub reaction mode      |
-| 🔴 🟡 🟢 | finding tiers — always with the tier word next to it                   |
-| ❌       | failure states                                                         |
-
-- Emoji never appears inside: finding bodies, table cells of data,
-  form labels, error messages, buttons. This mirrors the product's own
-  contract (no emoji in inline comment bodies).
+- Brand chrome is the vector pug and lucide icons, never emoji:
+  [`packages/ui/src/brand/mascot.tsx`](../../packages/ui/src/brand/mascot.tsx)
+  carries the wordmark, loading states, the empty-state mascot, and
+  status-thread references; success and failure states pair a lucide
+  icon with the state word next to it.
+- Emoji never appears in the product UI: not in tables, form labels,
+  error messages, buttons, copy, comments, or as a status or rating
+  glyph. This mirrors the product's own contract (no emoji in inline
+  comment bodies).
 
 ## 7. Components
 

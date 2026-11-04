@@ -4,8 +4,8 @@ import { CornerThemeToggle, EmptyState, Surface } from "@boop/ui";
 /**
  * BOOP-475: the branded 404.
  *
- * Every `notFound()` in the console — an unknown run id, a workspace
- * the session cannot see, a PR the receiver no longer holds — used to
+ * Every `notFound()` in the console (an unknown run id, a workspace
+ * the session cannot see, a PR the receiver no longer holds) used to
  * fall through to Next's unbranded "This page could not be found".
  * This is the surface `error.tsx` already pairs with: the same
  * standalone frame as the sign-in card, with the theme toggle, because
@@ -14,7 +14,7 @@ import { CornerThemeToggle, EmptyState, Surface } from "@boop/ui";
  * It sits at the app root on purpose. `notFound()` called from the
  * /t/[slug] layout cannot be answered by a not-found inside that
  * segment (the shell is what failed to render), so the page a reader
- * lands on has no sidebar — and must not pretend to have one.
+ * lands on has no sidebar, and must not pretend to have one.
  */
 export default function TenantNotFound() {
   return (

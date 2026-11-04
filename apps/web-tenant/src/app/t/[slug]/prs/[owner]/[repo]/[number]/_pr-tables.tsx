@@ -79,7 +79,7 @@ export function PRDetailTables({
         <Stat label="Total tokens" value={rollup.total_tokens.toLocaleString()} />
         <Stat
           label="Review time"
-          value={rollup.wall_clock_ms > 0 ? fmtDuration(rollup.wall_clock_ms) : "—"}
+          value={rollup.wall_clock_ms > 0 ? fmtDuration(rollup.wall_clock_ms) : "-"}
         />
       </dl>
 
@@ -239,7 +239,7 @@ export function PRDetailTables({
                 value: (r) => runDurationMs(r) ?? -1,
                 render: (r) => {
                   const ms = runDurationMs(r);
-                  return <span className="font-mono">{ms != null ? fmtDuration(ms) : "—"}</span>;
+                  return <span className="font-mono">{ms != null ? fmtDuration(ms) : "-"}</span>;
                 },
               },
               {
@@ -298,7 +298,7 @@ function FindingsTable({
     <DataTable
       columns={[
         // Lens and severity are filter dimensions, not columns
-        // (BOOP-128) — the same two values stopped repeating down
+        // (BOOP-128): the same two values stopped repeating down
         // every row the moment they became tags.
         { key: "lens", header: "Lens", asFilter: true },
         { key: "severity", header: "Severity", asFilter: true },
@@ -312,7 +312,7 @@ function FindingsTable({
                 {f.line ? `:${f.line}` : ""}
               </span>
             ) : (
-              <span className="text-muted-foreground">—</span>
+              <span className="text-muted-foreground">-</span>
             ),
         },
         {
@@ -358,7 +358,7 @@ function FindingsTable({
                 GitHub thread
               </a>
             ) : (
-              <span className="text-muted-foreground">—</span>
+              <span className="text-muted-foreground">-</span>
             ),
         },
       ]}
@@ -396,7 +396,7 @@ function FindingStateBadge({ state }: { state: TenantPRFinding["state"] }) {
 // enum; a new reason falls through to its wire value until someone
 // gives it a friendlier name here.
 function reasonLabel(reason?: string): string {
-  if (!reason) return "—";
+  if (!reason) return "-";
   if (reason.startsWith("pull_request.synchronize")) return "Push";
   if (reason.startsWith("pull_request.opened")) return "Opened";
   if (reason.startsWith("issue_comment")) return "Comment";

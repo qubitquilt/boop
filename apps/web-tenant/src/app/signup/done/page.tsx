@@ -7,7 +7,7 @@
  * GitHub appends ?installation_id=<n>&setup_action=install to
  * the setup URL when the install completes. The page polls
  * GET /api/signup/status?installation_id=<n> (the same-origin
- * /api proxy to the receiver, unauthenticated by design — it
+ * /api proxy to the receiver, unauthenticated by design: it
  * answers only the tenant id string tied to that id) until the
  * webhook-driven onboarding (BOOP-23 legacy branch) has
  * landed the tenant row, then hands the browser to the
@@ -23,7 +23,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
-import { CornerThemeToggle } from "@boop/ui";
+import { BoopMascot, CornerThemeToggle } from "@boop/ui";
 
 const page: React.CSSProperties = {
   minHeight: "100vh",
@@ -155,8 +155,16 @@ function DoneInner() {
         ) : null}
         {status.kind === "ready" ? (
           <>
-            <p>
-              <strong>Boop is in. 🐾</strong>
+            <p
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "0.5rem",
+              }}
+            >
+              <BoopMascot variant="head" size={28} />
+              <strong>Boop is in.</strong>
             </p>
             <p style={muted}>Workspace: {status.displayName}</p>
             <a href={`/auth/tenant/${encodeURIComponent(status.slug)}/login`} style={button}>
@@ -167,7 +175,7 @@ function DoneInner() {
         ) : null}
         {status.kind === "signed-out" ? (
           <>
-            <p>Install recorded — sign in to see your workspace.</p>
+            <p>Install recorded. Sign in to see your workspace.</p>
             <a href="/login" style={button}>
               Sign in with GitHub
             </a>

@@ -402,6 +402,20 @@ async function rateFeedback(I, rating) {
   });
 }
 
+/** The feedback form root, the scope both badge checks run inside. */
+function feedbackForm(page) {
+  return page.getByTestId("feedback-form");
+}
+
+/**
+ * Case-sensitive and end-anchored so it matches the badge's "Submitted"
+ * and never the failure line's "Not submitted. Nothing was saved."
+ * (lowercase there, and the sentence ends in "saved.").
+ */
+function submittedBadge(page) {
+  return feedbackForm(page).getByText(/Submitted\s*$/);
+}
+
 /**
  * BOOP-475: the outcome assertions both submit-failure scenarios share.
  * The form must state the failure, claim neither success line, and keep
@@ -420,10 +434,17 @@ async function seeFailedSubmit(I, comment) {
       if (outcome !== "Not submitted. Nothing was saved.") {
         throw new Error(`the outcome line reads "${outcome}"`);
       }
-      for (const claim of ["✓ Submitted", "Feedback recorded — thank you."]) {
-        if ((await page.getByText(claim, { exact: false }).count()) > 0) {
-          throw new Error(`a failed submit rendered "${claim}"`);
-        }
+      // The negative check is only meaningful with its scope present: a
+      // renamed testid would match nothing and pass vacuously.
+      if ((await feedbackForm(page).count()) === 0) {
+        throw new Error("the feedback form root is missing");
+      }
+      if ((await submittedBadge(page).count()) > 0) {
+        throw new Error("a failed submit rendered the submitted badge");
+      }
+      const success = "Feedback recorded. Thank you.";
+      if ((await page.getByText(success, { exact: false }).count()) > 0) {
+        throw new Error(`a failed submit rendered "${success}"`);
       }
       const kept = await page
         .locator('textarea[placeholder="What could be better?"]')
@@ -443,12 +464,12 @@ async function seeFailedSubmit(I, comment) {
  */
 async function submitRetryAndSeeSuccess(I) {
   I.click({ role: "button", name: "Submit feedback", exact: true });
-  await seeTextLoose(I, "Feedback recorded — thank you.");
+  await seeTextLoose(I, "Feedback recorded. Thank you.");
   await I.usePlaywrightTo("the retry reports success and clears the form", async ({ page }) => {
     if ((await page.getByTestId("feedback-not-submitted").count()) > 0) {
       throw new Error("the not-submitted line survived a successful retry");
     }
-    if ((await page.getByText("✓ Submitted", { exact: false }).count()) === 0) {
+    if ((await submittedBadge(page).count()) === 0) {
       throw new Error("the retry did not render the success line");
     }
     const cleared = await page
@@ -469,7 +490,7 @@ Scenario("a failed feedback submit reports the error and never the confirmation"
 
   // The receiver refuses the write until `failing` flips. Before
   // BOOP-475 the tab swallowed this error, FeedbackForm's await
-  // resolved, and the form painted "✓ Submitted" beside it.
+  // resolved, and the form painted a "Submitted" badge beside it.
   let failing = true;
   // `failing` is the retry toggle: while true the POST answers 500,
   // once false it passes through to the fixture's 201 handler.

@@ -8,8 +8,8 @@ import { PageContainer, Skeleton, Surface } from "@boop/ui";
  * previous page on screen until the next one was ready. This file is
  * the Suspense fallback the segment gets for free once it exists.
  *
- * The shape follows the console's own pages — title, a KPI row, a
- * table card — so the pane does not jump when the real content lands.
+ * The shape follows the console's own pages (title, a KPI row, a
+ * table card) so the pane does not jump when the real content lands.
  * The `aria-busy` region names what is happening, per the honest-states
  * principle in docs/design/README.md.
  *

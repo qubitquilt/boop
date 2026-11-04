@@ -13,7 +13,7 @@
  * build error.
  *
  * The paths are relative to this file. `packages/ui` is four levels up
- * — one per directory between the repository root and this one.
+ * because each directory between the repository root and this one is a level.
  *
  * `bun scripts/check-theme.ts` in packages/ui compiles this stylesheet
  * for real and asserts a probe class from inside the shared package

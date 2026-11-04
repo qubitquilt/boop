@@ -10,7 +10,7 @@ import {
 import type { TenantRunTelemetry } from "@boop/api-client/tenant";
 
 /**
- * BOOP-38: the telemetry tab — aggregate token counts,
+ * BOOP-38: the telemetry tab: aggregate token counts,
  * the prompt vs completion cost split, the cache-hit ratio,
  * and the per-skill rows.
  */

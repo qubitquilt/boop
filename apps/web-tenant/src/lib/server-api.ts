@@ -4,7 +4,7 @@ import { cookies, headers } from "next/headers";
  * BOOP-37 server-side data access. Next.js server
  * components cannot fetch relative URLs, so the helper
  * rebuilds the absolute origin from the request headers
- * and forwards the incoming cookie jar — the request rides
+ * and forwards the incoming cookie jar: the request rides
  * the same-origin /api proxy like any browser fetch, so
  * the receiver sees the boop_session cookie and its RBAC
  * middlewares gate the read exactly as they would for the
@@ -46,7 +46,7 @@ async function serverFetch(path: string, init?: RequestInit): Promise<Response> 
   // origin from the request headers and the page fetch
   // re-enters the public edge (app.booppr.com → Cloudflare →
   // tunnel) from inside a pod whose egress path to the edge
-  // is flaky — the render fetches died ECONNREFUSED/ETIMEDOUT
+  // is flaky: the render fetches died ECONNREFUSED/ETIMEDOUT
   // and the /t/[slug] layout folded every throw into
   // notFound(), so all tenant pages 404'd for logged-in,
   // legitimate members (2026-10-06). Prefer the direct

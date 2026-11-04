@@ -48,8 +48,9 @@ public site carries a fourth door into the tenant app.
    stock illustrations, no abstract gradient mesh, no fake dashboard
    mockups with lorem ipsum.
 3. **Dog, lightly.** The pug persona is seasoning, not the meal — the
-   same rule the narrator follows. 🐾 in the chrome. A bone on the
-   success states. Never inside a data table, never inside a finding.
+   same rule the narrator follows. The vector pug and lucide icons
+   carry the brand chrome, never emoji. Never inside a data table,
+   never inside a finding, never as a status glyph.
 4. **Data is the interface.** The apps are tables, badges, and forms.
    Boop's users are developers; density beats decoration. Every screen
    answers its question above the fold.

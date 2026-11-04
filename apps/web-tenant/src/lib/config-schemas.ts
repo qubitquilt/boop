@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * BOOP-39 D2: client-side mirrors of the receiver's
- * internal/tenantconfig validators — one-for-one, so a
+ * internal/tenantconfig validators: one-for-one, so a
  * doc that passes zod here passes the Go validator and a
  * server 422 is a genuine surprise (a drift, not a form
  * bug). The Go validators are the source of truth; the
@@ -30,7 +30,7 @@ export const personaSchema = z.strictObject({
 export type PersonaDoc = z.infer<typeof personaSchema>;
 
 /**
- * BOOP-48: the tenant persona_addendum — the
+ * BOOP-48: the tenant persona_addendum, the
  * organization-specific layer. Mirrors the receiver's
  * persona.ValidateAddendum (caps + slider ranges).
  */
@@ -100,7 +100,7 @@ export type RunnerResourcesDoc = z.infer<typeof runnerResourcesSchema>;
 /**
  * BOOP-341: the tenant-authored "custom lens" surface.
  *
- * Naming note — the two nouns are deliberate, not drift, and the type
+ * Naming note: the two nouns are deliberate, not drift, and the type
  * names are now consistent with each other: `CustomLens` is one entry
  * and `CustomLensDoc` is the document (the array) the settings page
  * PATCHes, the same `<Thing>` / `<Thing>Doc` pairing `PersonaDoc` and
@@ -122,7 +122,7 @@ export const MAX_CUSTOM_LENS_NAME_CHARS = 64;
 /**
  * Counts Unicode code points. `.max()` on a zod string counts
  * UTF-16 code units, and the receiver's cap uses
- * utf8.RuneCountInString — for a name with any non-BMP or CJK
+ * utf8.RuneCountInString: for a name with any non-BMP or CJK
  * character those disagree, so a name the console accepted would
  * 422 at the receiver. Counting code points matches the Go side
  * exactly.
@@ -134,7 +134,7 @@ function codePoints(s: string): number {
 /**
  * BOOP-341: one tenant-authored review lens. Mirrors the
  * receiver's validateCustomSkills entry-for-entry. `prompt` is
- * required because the runner skips a prompt-less entry — a lens
+ * required because the runner skips a prompt-less entry: a lens
  * without one saved with a 200 and never dispatched. `strict()`
  * is the posture every other object field takes in the receiver,
  * and `skill_set` (accepted since BOOP-30, read by nothing) is
@@ -161,7 +161,7 @@ export const customLensSchema = z
     prompt: z
       .string()
       .refine((s) => s.trim() !== "", {
-        message: "prompt is required — without one the lens never runs",
+        message: "prompt is required: without one the lens never runs",
       }),
     model: z.string().trim().min(1, "model cannot be blank").optional(),
     temperature: z

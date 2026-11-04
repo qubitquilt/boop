@@ -66,7 +66,7 @@ test("a non-mapping document is rejected", () => {
 });
 
 // js-yaml v5 pins: the runner's parseSetupYaml (apps/runner/src/
-// lib/setup.ts) is a hand-rolled YAML *subset* — no anchors, no
+// lib/setup.ts) is a hand-rolled YAML *subset*: no anchors, no
 // merge keys, no flow style, no block scalars. The editor parses
 // with full-spec js-yaml, so these tests pin the v5 behaviors
 // that keep the editor from passing text the runner will choke on.
@@ -75,7 +75,7 @@ test("v5 keeps merge keys literal so the unknown-key check rejects them", () => 
   // v4 expanded `<<` silently, so a merge-key step sailed through
   // editor validation and died in the runner's subset parser.
   // v5 leaves `<<` as a plain key, which the schema's unknown-key
-  // check now catches — an editor-side rejection for text the
+  // check now catches: an editor-side rejection for text the
   // runner never supported.
   const { issues } = validateSetupManifestYAML(
     "version: 1\nbase: &b {timeout: 5}\nsetup:\n  - <<: *b\n    name: x\n    run: y\n",

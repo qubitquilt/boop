@@ -26,7 +26,7 @@ export async function generateMetadata(props: {
 }
 
 /**
- * BOOP-129: the PR detail view — the product's answer to "what
+ * BOOP-129: the PR detail view: the product's answer to "what
  * has Boop found on this PR?" without opening GitHub. The PR is the
  * entity: the latest review, the findings ledger, and the review
  * history live here. The run detail stays the operator drill-down.

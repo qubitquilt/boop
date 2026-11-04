@@ -12,9 +12,9 @@ import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 /**
  * BOOP-38 D3, reshaped by BOOP-131: the summary tab renders the
- * BOOP-124 structured summary artifact — verdict, lenses
+ * BOOP-124 structured summary artifact: verdict, lenses
  * run/failed/skipped, findings by severity, files touched,
- * coverage gaps, failed experts — and falls back to derived data
+ * coverage gaps, failed experts, and falls back to derived data
  * (the existing findings + telemetry responses) when the run has
  * no summary artifact, which is the case for every run predating
  * BOOP-124. The GitHub thread stays the canonical copy: a plain
@@ -105,7 +105,7 @@ export async function SummaryTab({
             subtitle={
               summary
                 ? "From this run's structured summary artifact"
-                : "Derived from this run's findings — no structured summary was recorded"
+                : "Derived from this run's findings: no structured summary was recorded"
             }
           />
         }
@@ -142,13 +142,13 @@ export async function SummaryTab({
             marginBottom: 0,
           }}
         >
-          <SummaryStat label="Verdict" value={summary?.verdict || "—"} />
+          <SummaryStat label="Verdict" value={summary?.verdict || "-"} />
           <SummaryStat
             label="Classification"
             value={
               summary?.classification
                 ? `${summary.classification.type} (${summary.classification.confidence})`
-                : "—"
+                : "-"
             }
           />
           <SummaryStat
@@ -210,7 +210,7 @@ export async function SummaryTab({
                 {filesLine.count} file{filesLine.count === 1 ? "" : "s"}
               </>
             ) : (
-              "unknown — the run could not resolve its review scope"
+              "unknown: the run could not resolve its review scope"
             )}
           </li>
           {(summary?.coverage_gaps || []).length > 0 ? (

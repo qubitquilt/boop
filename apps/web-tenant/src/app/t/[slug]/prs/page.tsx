@@ -337,7 +337,7 @@ export default function TenantPRsPage(props: {
                             </span>
                           </TableCell>
                           <TableCell>
-                            {pr.author_login ? `@${pr.author_login}` : "—"}
+                            {pr.author_login ? `@${pr.author_login}` : "-"}
                           </TableCell>
                           <TableCell>
                             <PrStatusBadge status={pr.review_status} />
@@ -348,7 +348,7 @@ export default function TenantPRsPage(props: {
                           <TableCell>
                             {pr.triggered_by_login
                               ? `@${pr.triggered_by_login}`
-                              : "—"}
+                              : "-"}
                           </TableCell>
                           <TableCell className="text-right">
                             <Button

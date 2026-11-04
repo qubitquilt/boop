@@ -300,7 +300,7 @@ export default async function TenantHome(props: {
                         </CardHeader>
                         <CardContent className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
                           <span>{fmtUSD(run.cost_usd)}</span>
-                          <span>{ms != null ? fmtDuration(ms) : "—"}</span>
+                          <span>{ms != null ? fmtDuration(ms) : "-"}</span>
                           <span>{fmtDateTime(run.started_at)}</span>
                         </CardContent>
                       </Card>
@@ -344,7 +344,7 @@ export default async function TenantHome(props: {
                                 {fmtUSD(run.cost_usd)}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {ms != null ? fmtDuration(ms) : "—"}
+                                {ms != null ? fmtDuration(ms) : "-"}
                               </TableCell>
                               <TableCell className="whitespace-nowrap">
                                 {fmtDateTime(run.started_at)}

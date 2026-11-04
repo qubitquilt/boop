@@ -4,7 +4,7 @@ import { Atkinson_Hyperlegible_Next, Source_Code_Pro } from "next/font/google";
 import { AppProviders, HydrationSignal } from "@boop/ui";
 import "./globals.css";
 
-// No page in this app exports a title today — every browser tab read
+// No page in this app exports a title today, so every browser tab read
 // "Untitled" and every screen-reader page announcement was blank. The
 // template lets each route's `metadata`/layout supply the part before
 // the dot.
@@ -34,10 +34,10 @@ const atkinson = Atkinson_Hyperlegible_Next({
   // table of precalculated fallback metrics, and the family is newer
   // than that table, so the fallback is the plain system stack with no
   // metric adjustment. `adjustFontFallback: false` does not silence it
-  // — the flag does not survive the Turbopack font transform.
+  // because the flag does not survive the Turbopack font transform.
   //
   // The alternative is Atkinson Hyperlegible without "Next", which is
-  // in the table — and which ships only 400 and 700. The apps declare
+  // in the table, and which ships only 400 and 700. The apps declare
   // 75 weights outside that range, and every one of them would be
   // browser-synthesized. A real weight axis is worth more here than
   // an exact fallback metric.

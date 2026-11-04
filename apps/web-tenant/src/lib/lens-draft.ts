@@ -5,8 +5,8 @@ import type { CustomLens } from "./config-schemas";
  *
  * These are strings, never numbers. The first cut round-tripped a
  * number on every keystroke, which made a decimal separator
- * untypeable — "0.7" rendered "0" after the separator and the next
- * digit read as "07" — and silently turned a non-numeric entry into
+ * untypeable: "0.7" rendered "0" after the separator and the next
+ * digit read as "07", and silently turned a non-numeric entry into
  * "inherit" while the row still reported itself dirty. The string is
  * what the user sees; the number is derived once, at save.
  */
@@ -47,7 +47,7 @@ export function renderedDraft(lens: CustomLens): LensDraft {
 /**
  * Builds the lens a draft describes: the base lens plus whatever the
  * draft overrides. Named for the merge rather than for a construction
- * from the draft alone — the identity (`name`, `prompt`) and any unset
+ * from the draft alone: the identity (`name`, `prompt`) and any unset
  * override come from `lens`, and only the boxes the user touched come
  * from `draft`. `mergeLensDraft(lens, draft)` reads the way that
  * actually works; the earlier `lensFromDraft` suggested the draft was
@@ -67,7 +67,7 @@ export function renderedDraft(lens: CustomLens): LensDraft {
  * On error the returned lens is the ORIGINAL, untouched, not the
  * partial merge. Both callers check `error`, but a future caller that
  * skips it would otherwise save a lens with the temperature silently
- * dropped — a misuse that should be a no-op, not a partial write.
+ * dropped: a misuse that should be a no-op, not a partial write.
  */
 export function mergeLensDraft(
   lens: CustomLens,
@@ -91,7 +91,7 @@ export function mergeLensDraft(
 /**
  * Whether the draft holds anything the stored lens does not. Compared
  * as text so a half-typed value (or an unparseable one) still counts
- * as a pending edit — otherwise the Save button would vanish on
+ * as a pending edit: otherwise the Save button would vanish on
  * exactly the input that needs correcting.
  */
 export function isDraftDirty(lens: CustomLens, draft: LensDraft): boolean {

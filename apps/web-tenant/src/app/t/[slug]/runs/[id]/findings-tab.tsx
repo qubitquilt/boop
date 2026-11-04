@@ -16,13 +16,13 @@ import { githubPullURL } from "@/lib/github";
 import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 
 /**
- * BOOP-38: the findings tab. One row per finding — lens,
+ * BOOP-38: the findings tab. One row per finding: lens,
  * severity, path:line, rationale, posted/rejected state.
  * Posted rows link to the inline GitHub comment when the
  * comment anchor is derivable.
  */
 
-// A finding's posting state is its own meaning — not a run status.
+// A finding's posting state is its own meaning, not a run status.
 // The run-status badges here read "Completed" / "Canceled" for what is
 // actually "posted to the thread" / "rejected by the kill filter".
 type FindingState = "posted" | "rejected" | "not-posted";
@@ -106,7 +106,7 @@ export function FindingsTab({
       <DataTable<FindingRow>
         columns={[
           // BOOP-131: lens and severity are filter dimensions, not
-          // columns — the same two values stopped repeating down
+          // columns: the same two values stopped repeating down
           // every row the moment they became BOOP-128 tags.
           { key: "lens", header: "Lens", asFilter: true },
           { key: "severity", header: "Severity", asFilter: true },
@@ -127,7 +127,7 @@ export function FindingsTab({
                   {f.line != null ? `:${f.line}` : ""}
                 </code>
               ) : (
-                <span className="text-muted-foreground">—</span>
+                <span className="text-muted-foreground">-</span>
               ),
           },
           {

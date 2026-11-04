@@ -18,7 +18,7 @@ import {
 // and clicks it. In the bun test runtime there is no DOM, so the
 // test installs a minimal document stub + a real object-URL
 // implementation over a recorded revoke list. The click records the
-// element's href and download as they are AT click time — a
+// element's href and download as they are AT click time: a
 // regression that drops either keeps the suite honest.
 function installDomStub() {
   const clicked: { href: string; download: string }[] = [];
@@ -72,7 +72,7 @@ test("downloadViaBlob mints the presign inside the download and saves the bytes"
   assert.equal(presignCalls, 1);
   assert.deepEqual(fetchCalls, ["https://rustfs/presigned"]);
   // The anchor carries the object URL as href and the artifact's
-  // filename as download — a regression that drops either would save
+  // filename as download: a regression that drops either would save
   // the file under a generated object-URL name.
   assert.deepEqual(dom.clicked, [
     { href: dom.created[0], download: "summary.json" },
@@ -117,7 +117,7 @@ test("a batch summarizes the failures; successes stay unlisted", () => {
     { ok: false, filename: "e.json", reason: "x" },
   ];
   const line = summarizeOutcomes("all", outcomes)!;
-  assert.match(line, /^all: 4 downloads failed — b\.json, c\.json, d\.json \+1 more$/);
+  assert.match(line, /^all: 4 downloads failed \(b\.json, c\.json, d\.json \+1 more\)$/);
   // All-success → no error line at all.
   assert.equal(summarizeOutcomes("all", [{ ok: true, filename: "a.json" }]), null);
 });
@@ -160,7 +160,7 @@ test("downloadMany mints each presign only after the prior download resolves", a
   ]);
 
   // While the first presign is still pending, the second must not be
-  // minted and no fetch must have started — the sequencing is the
+  // minted and no fetch must have started: the sequencing is the
   // invariant the "Download all" flow depends on.
   await Promise.resolve();
   assert.deepEqual(presignOrder, ["first"]);
