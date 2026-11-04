@@ -55,6 +55,72 @@ go test ./internal/store/ ./internal/webhook/ -count=1  # the packages touched: 
   migration touches every store-backed test, and webhook handler
   changes exercise the store through their fixtures.
 
+### Shared database test scheduling (BOOP-487)
+
+Serialize **all database-backed receiver test commands** that use the
+same Postgres instance, across sessions and worktrees. This includes
+focused `go test -run` commands, package tests, and full `make test`
+runs. Per-test schemas isolate data, not Postgres capacity. Separate
+worktrees, schemas, or database names on that instance do not remove
+this rule. It does not change Go's package or test parallelism inside
+one command. `go vet` and checks that do not use Postgres can run
+alongside it.
+
+The queue records scheduled commands; the OS lock grants exclusive
+execution. Queue wait measures time waiting to acquire that lock.
+The orchestrator is the person or session scheduling tests on that
+shared Postgres instance. Obtain the assigned absolute wrapper path
+from the orchestrator. Automated sessions receive it in their dispatch
+instructions (the "brief"). If the orchestrator has not assigned a
+wrapper, ask them to assign one before running shared database tests;
+do not invent a path.
+Every caller must use that same wrapper and the correct working directory.
+The wrapper must pin one absolute lock-file path internally,
+independent of the caller's working directory. Invoke that exact
+wrapper; do not copy it into a worktree or create a replacement.
+Use the wrapper for each test invocation, not just the final suite.
+Agent tools may start a fresh shell for every call. In each call,
+write the `RECEIVER_TEST_WRAPPER=` assignment using the path supplied
+by the orchestrator, before the Python command in the same shell.
+A variable set or exported in an earlier call may not survive.
+The wrapper does not read this variable from its environment.
+
+```sh
+# From the repository root, in one shell/tool invocation:
+RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by orchestrator>'
+python3 "$RECEIVER_TEST_WRAPPER" make -C apps/receiver test
+```
+
+```sh
+# From apps/receiver, in a separate shell/tool invocation:
+RECEIVER_TEST_WRAPPER='<absolute shared wrapper path supplied by orchestrator>'
+python3 "$RECEIVER_TEST_WRAPPER" go test ./internal/store/ -run 'TestBOOP372' -count=1
+```
+
+The wrapper and lock are orchestration state outside the repository,
+not files to commit. The lock must cover the entire command and its
+child test processes. Use a process-held OS lock that releases when
+the holder exits, not a persistent "busy" flag. On cancellation or a
+crash, confirm the test processes have stopped before granting the
+next turn. Never delete a lock file to bypass a holder: that can let
+two commands run under different locks.
+
+While queued, continue editing, reviewing, or running non-database
+checks. Do not start an unlocked retry or another Postgres instance.
+A queued command is waiting, not stalled. If its owner disappears,
+the orchestrator checks the holder and child processes before
+recovering the queue. Use the wrapper's `RECEIVER_TEST_RESULT` line
+for queue wait, execution time, child exit code or signal, and wrapper errors,
+not the total duration of the Python process. The orchestrator must
+verify that the wrapper meets the
+[output contract](../../.opencode/skills/boop-orchestrator/SKILL.md#receiver-lock-wrapper-output)
+and run its conformance check before dispatch. A non-null
+`wrapper_error` means incomplete validation even if the child exited
+zero. Report missing output as incomplete validation, not an inferred
+result. Include the exact command and remaining checks.
+Queued, cancelled, skipped, or missing-database tests are not passes,
+even if a test command exits zero.
+
 ## Container
 
 ```
