@@ -22,6 +22,41 @@ async function waitFor(I, predicate, label, timeoutMs = 10000) {
   });
 }
 
+/**
+ * BOOP-475: the noise rules for the failed-request record, shared by the
+ * scenarios that use it so a filter change lands in one place.
+ *
+ * A favicon failure and a prefetch abort are the dev server's churn.
+ * Everything else is a regression the record has to see. A prefetch here
+ * means exactly one thing: a request carrying the `Next-Router-Prefetch`
+ * header Next sets on its router prefetches. The bare ERR_ABORTED code is
+ * deliberately not enough — it also covers a genuinely aborted API or
+ * asset request, which is what the record exists to catch. Chrome's
+ * document-prefetch hint (`Sec-Purpose`) has no branch because nothing in
+ * this app emits a document prefetch and page `fetch` cannot set the
+ * header: an untestable branch is worse than a loud failure.
+ */
+function isFailureNoise(request) {
+  if (/favicon/i.test(request.url())) return true;
+  const text = request.failure()?.errorText ?? "";
+  if (!text.includes("ERR_ABORTED")) return false;
+  return request.headers()["next-router-prefetch"] === "1";
+}
+
+/**
+ * Attach the failed-request listener and fill `record` with the failures
+ * the filter kept, as `{ url, text }`. `seen`, when given, receives every
+ * failed URL before the filter, so a scenario can prove an exempted event
+ * actually happened instead of mistaking a miss for an exemption.
+ */
+function recordFailures(page, record, seen = null) {
+  page.on("requestfailed", (request) => {
+    seen?.push(request.url());
+    if (isFailureNoise(request)) return;
+    record.push({ url: request.url(), text: request.failure()?.errorText ?? "" });
+  });
+}
+
 Feature("Tenant audit detail");
 
 Scenario("a row opens the event dialog and Close dismisses it", async ({ I }) => {
@@ -543,18 +578,11 @@ Scenario("a network failure reports the connection copy and never a save", async
     return route.abort("connectionfailed");
   });
 
-  // The record mirrors the noise filter the console helper applies
-  // (favicon URLs, aborted prefetches): a prefetch abort inside this
-  // window is the dev server's normal churn, not a failure the scenario
-  // introduced. Anything else that fails lands in the record.
+  // The record's noise rules live in isFailureNoise, used here and
+  // exercised on every branch by the scenario below.
   const failedRequests = [];
   await I.usePlaywrightTo("watch for failed requests", async ({ page }) => {
-    page.on("requestfailed", (request) => {
-      const url = request.url();
-      const text = request.failure()?.errorText ?? "";
-      if (text.includes("ERR_ABORTED") || /favicon/i.test(url)) return;
-      failedRequests.push({ url, text });
-    });
+    recordFailures(page, failedRequests);
   });
 
   const comment = "the branch must not name the implementation";
@@ -605,29 +633,42 @@ Scenario("a network failure reports the connection copy and never a save", async
         return [...hits].sort();
       };
 
-      // Negative control: the scan has to fire on a planted text leak
-      // and a planted attribute leak, and stay quiet on a string that
-      // exists only inside a script body. Without this, a walker that
-      // stopped matching would keep the scenario green. The probe is
+      // Negative control: the scan has to fire on a planted text leak and a
+      // planted attribute leak in <body>, on a planted attribute leak in
+      // <head> — a root regressed to document.body would miss that one —
+      // and stay quiet on a string that exists only inside a script
+      // body. Without this, a walker that stopped matching or a root
+      // that narrowed would keep the scenario green. The probes are
       // removed before anything else reads the page, and the probe
       // script carries type="text/plain" so the browser never runs it.
       const probe = document.createElement("p");
       probe.textContent = "TypeError";
       probe.setAttribute("title", "Failed to fetch");
+      const probeMeta = document.createElement("meta");
+      probeMeta.setAttribute("name", "boop-scan-probe");
+      probeMeta.setAttribute("content", "net::ERR_BLOCKED_BY_CLIENT");
       const probeScript = document.createElement("script");
       probeScript.type = "text/plain";
       probeScript.textContent = "Unexpected token";
       document.body.append(probe, probeScript);
-      const control = scan(["TypeError", "Failed to fetch", "Unexpected token"]);
+      document.head.append(probeMeta);
+      const control = scan([
+        "TypeError",
+        "Failed to fetch",
+        "Unexpected token",
+        "net::ERR_BLOCKED_BY_CLIENT",
+      ]);
       probe.remove();
       probeScript.remove();
+      probeMeta.remove();
 
-      // The two planted strings must be found; the script-only one must
+      // The three planted leaks must be found; the script-only one must
       // not be. No length check: a real page leak would also appear
       // here, and the real scan below reports it with its own message.
       const controlOk =
         control.includes("TypeError") &&
         control.includes("Failed to fetch") &&
+        control.includes("net::ERR_BLOCKED_BY_CLIENT") &&
         !control.includes("Unexpected token");
       if (!controlOk) {
         return { controlFailed: true, control };
@@ -688,6 +729,115 @@ Scenario("a network failure reports the connection copy and never a save", async
   // the no-errors check; a wrong string here fails loudly, never
   // vacuously.
   I.seeNoConsoleErrors("net::ERR_CONNECTION_FAILED");
+});
+
+Feature("Tenant failed-request record");
+
+Scenario("the record exempts favicon and prefetch aborts and counts the rest", async ({ I }) => {
+  await openTenant(I, { path: "/runs/run-99?tab=feedback" });
+  I.waitForElement('[data-testid="feedback-form"]', 20);
+
+  // `seenFailures` proves every abort reached the listener;
+  // `recordedFailures` is what the shared filter kept. Without the first
+  // list, a filter that dropped every abort would look the same as a
+  // working exemption.
+  const seenFailures = [];
+  const recordedFailures = [];
+  await I.usePlaywrightTo("record failures through the shared filter", async ({ page }) => {
+    recordFailures(page, recordedFailures, seenFailures);
+  });
+
+  // Three aborted requests from the page, one per rule the filter has:
+  // the plain one must be counted; the favicon URL and the request
+  // carrying Next's prefetch header must be exempt. Each probe is parked
+  // in Playwright's routing and only aborted after its dispatch event, so
+  // neither a missing request nor a fast local response can end it before
+  // the abort — a finished request never fires requestfailed.
+  await I.usePlaywrightTo("abort one plain request and two exempt ones", async ({ page }) => {
+    const dispatched = (marker) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          page.off("request", onRequest);
+          reject(new Error(`${marker} was never dispatched`));
+        }, 5000);
+        const onRequest = (request) => {
+          if (!request.url().includes(marker)) return;
+          clearTimeout(timer);
+          page.off("request", onRequest);
+          resolve();
+        };
+        page.on("request", onRequest);
+      });
+
+    const abortAfterDispatch = async (path, headers) => {
+      const marker = path.slice(path.indexOf("probe="));
+      // No continue, no fulfill: the abort is what ends this request.
+      await page.route(`**/*${marker}`, () => new Promise(() => {}));
+      const seenRequest = dispatched(path);
+      await page.evaluate(
+        ({ path, headers }) => {
+          const controller = new AbortController();
+          window.__boopProbes = window.__boopProbes ?? {};
+          window.__boopProbes[path] = {
+            controller,
+            settled: fetch(path, {
+              signal: controller.signal,
+              headers,
+            }).catch(() => {}),
+          };
+        },
+        { path, headers },
+      );
+      await seenRequest;
+      await page.evaluate(async ({ path }) => {
+        const probe = window.__boopProbes[path];
+        probe.controller.abort();
+        await probe.settled;
+        delete window.__boopProbes[path];
+      }, { path });
+    };
+
+    await abortAfterDispatch("/api/tenants/acme/config?probe=plain", {});
+    await abortAfterDispatch("/api/tenants/acme/kpis?probe=router", {
+      "Next-Router-Prefetch": "1",
+    });
+    await abortAfterDispatch("/favicon.ico?probe=favicon", {});
+  });
+
+  const markers = ["probe=plain", "probe=router", "probe=favicon"];
+  await I.usePlaywrightTo("only the plain abort reached the record", async () => {
+    const sawEveryAbort = () =>
+      markers.every((marker) => seenFailures.some((url) => url.includes(marker)));
+    const deadline = Date.now() + 5000;
+    while (!sawEveryAbort() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (!sawEveryAbort()) {
+      throw new Error(`the listener missed an abort: ${JSON.stringify(seenFailures)}`);
+    }
+
+    // Scoped to the probes: an unrelated failure elsewhere on the page
+    // has its own guard in the feedback scenario, and listing it here
+    // would point the message away from the filter.
+    const recorded = recordedFailures.filter((failure) =>
+      failure.url.includes("probe="),
+    );
+    if (recorded.length !== 1) {
+      throw new Error(
+        `expected only the plain abort in the record, got ${JSON.stringify(recorded)}`,
+      );
+    }
+    if (!recorded[0].url.includes("probe=plain")) {
+      throw new Error(`the recorded abort was ${recorded[0].url}`);
+    }
+    if (!recorded[0].text.includes("ERR_ABORTED")) {
+      throw new Error(`the recorded failure was ${recorded[0].text}`);
+    }
+  });
+
+  // Aborted fetches log ERR_ABORTED, which the console helper already
+  // treats as noise.
+  I.seeNoConsoleErrors();
 });
 
 Feature("Tenant settings loading states");
