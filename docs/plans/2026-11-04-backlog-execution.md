@@ -35,7 +35,7 @@ and interleaves anywhere. Track 5 cannot start until its gate lands.
 | --- | ---------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------- |
 | 1   | Evidence chain (runner + receiver) | 168, 169, 167, 80, 83, 77, 466, 469, 470, 472, 408                            | Serial inside the track; see the critical path    |
 | 2   | Infra (k8s + homelab)              | 399, 397, 398, 401, then 441, 379 under the 490 umbrella                      | Parallel-safe with tracks 1, 3, 4; serial inside  |
-| 3   | Tenant console                     | 478, 482 (in flight), then BOOP-495, 444, 427, 477                            | Parallel-safe with tracks 1, 2, 4; 480 before 444 |
+| 3   | Tenant console                     | 478, 482 (in flight), then BOOP-495, 444, 427, 477                            | Parallel-safe with tracks 1, 2, 4; BOOP-495 before 444 |
 | 4   | CI and docs (small)                | 487, 486, 443, 485, 442, 364, 434, 493, 494, 332                              | Interleaves with any track; 487 first             |
 | 5   | Gated chains                       | pricing 331-340; harbor 458-466; sonar 445-452; live acceptance 430, 488, 174 | Dispatch only after each chain's gate lands       |
 
