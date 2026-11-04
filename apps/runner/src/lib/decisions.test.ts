@@ -10,6 +10,7 @@ import {
   DecisionCallError,
   DEFAULT_DECISION_MODEL,
   DECISIONS_URL,
+  UNSPECIFIED_DECISION_KEY,
   type CallDecisionsDeps,
 } from "./decisions/client.ts";
 import {
@@ -456,10 +457,11 @@ test("a call that names no decision logs that it shares the fallback breaker", a
 
 test("no decision shares the fallback breaker key", () => {
   // The fallback key lives in the same Map as the decision keys, so
-  // the DecisionName union is the namespace. A future decision named
-  // "unnamed" would silently share the fallback breaker; the policy
-  // table pins that the spelling stays free.
-  assert.ok(!("unnamed" in DECISION_POLICY));
+  // the DecisionName union is the namespace. The check reads the
+  // real constant, not a copy of its spelling, so renaming the key
+  // keeps this honest. A future decision named like the fallback
+  // would silently share the fallback breaker.
+  assert.ok(!(UNSPECIFIED_DECISION_KEY in DECISION_POLICY));
 });
 
 // --- per-decision breakers (BOOP-483) --------------------------------------

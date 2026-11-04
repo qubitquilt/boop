@@ -1803,7 +1803,7 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
 - **No new secret, no manifest change.** Same account and key as the
   chat path; `openrouter.ai` is already in the runner's egress
   allowlist (`apps/k8s/base/network-policy.yaml`).
-- **Retry** on `413`, `429`, `5xx`, `524`, `529` — the same code list
+- **Retry** on `402`, `429`, `5xx`, `524`, `529` — the same code list
   as the chat path — bounded by one wall-clock budget. A malformed
   body is never retried: the provider answered, so a second identical
   call would answer identically.
@@ -1819,7 +1819,10 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
   counter clears on any success — a call still in flight when the
   breaker opened can succeed and clear it again. One call is one
   outcome: a call that retries twice before failing counts one
-  failure, not one per attempt. The isolation has a price: a 5xx
+  failure, not one per attempt, and the run-wide counter reads the
+  terminal attempt's status only — a 402 burst that ends in a 5xx
+  feeds that decision's own breaker, not the run-wide one. The
+  isolation has a price: a 5xx
   outage spends each enabled decision's own three failed calls
   (each within its retry budget) before that decision's breaker
   opens — non-auth failures feed no run-wide counter, deliberately,

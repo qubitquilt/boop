@@ -23,7 +23,10 @@
 //     clears on any success, even one already in flight when the
 //     breaker opened. One call is one outcome: a call that retries
 //     twice before failing counts one failure, not one per
-//     attempt. The isolation has a price: a 5xx outage spends each
+//     attempt, and the run-wide counter reads the terminal
+//     attempt's status only — a 402 burst that ends in a 5xx feeds
+//     that decision's own breaker, not the run-wide one. The
+//     isolation has a price: a 5xx outage spends each
 //     enabled decision's own three failed calls (each within its
 //     retry budget) before that decision's breaker opens —
 //     non-auth failures feed no run-wide counter.
@@ -111,7 +114,7 @@ type BreakerState = {
 const decisionBreakers = new Map<string, BreakerState>();
 
 /** The fallback key for a call that does not name its decision. */
-const UNSPECIFIED_DECISION_KEY = "unnamed";
+export const UNSPECIFIED_DECISION_KEY = "unnamed";
 
 /**
  * Which breaker short-circuited a call. A discriminated union rather
