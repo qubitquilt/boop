@@ -44,7 +44,8 @@ import {
   ReviewTriggerNotice,
   useReviewTrigger,
 } from "@/app/_components/review-trigger";
-import { fmtDateTime, tenantActionError, tenantApi } from "@/lib/client-api";
+import { fmtDateTime, tenantApi } from "@/lib/client-api";
+import { tenantActionError } from "@/lib/action-error";
 import { PR_STATE_LABELS } from "@/lib/pr-state";
 
 /**

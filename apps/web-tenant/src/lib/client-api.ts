@@ -14,13 +14,6 @@ export function tenantApi(): TenantApiClient {
 
 export { BoopApiError };
 
-// BOOP-479 review F1/F3: the failure copy lives in the neutral
-// action-error module so the server path can map a ServerApiError
-// through it without importing this browser handle. Re-exported here
-// because the console's client views already import this module for
-// tenantApi and the formatters.
-export { tenantActionError } from "@/lib/action-error";
-
 /** fmtDuration renders a millisecond span compactly. */
 export { fmtDuration };
 

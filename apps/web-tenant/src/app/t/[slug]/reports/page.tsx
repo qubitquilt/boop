@@ -17,7 +17,8 @@ import {
   ToggleGroupItem,
 } from "@boop/ui";
 
-import { fmtUSD, tenantActionError, tenantApi } from "@/lib/client-api";
+import { fmtUSD, tenantApi } from "@/lib/client-api";
+import { tenantActionError } from "@/lib/action-error";
 import { bucketLabel } from "@/lib/reports";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 

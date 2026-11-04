@@ -29,6 +29,11 @@ export function tenantActionError(error: unknown, action: string): string {
     if (error.status === 429) {
       return `The workspace has reached its current limit for ${action}. Try again later.`;
     }
+    // A 5xx is the receiver's fault, not the reader's connection: the
+    // old catch-all told them to check a connection that is fine.
+    if (error.status >= 500) {
+      return `We could not ${action} because the service had a problem. Try again in a moment.`;
+    }
   }
   return `We could not ${action}. Check your connection and try again.`;
 }

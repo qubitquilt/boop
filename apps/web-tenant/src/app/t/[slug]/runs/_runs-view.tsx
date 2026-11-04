@@ -44,9 +44,9 @@ import {
   fmtDuration,
   fmtUSD,
   runDurationMs,
-  tenantActionError,
   tenantApi,
 } from "@/lib/client-api";
+import { tenantActionError } from "@/lib/action-error";
 import { prTitleMap } from "@/lib/pr-titles";
 
 /**

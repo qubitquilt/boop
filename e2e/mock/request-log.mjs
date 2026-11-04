@@ -7,9 +7,11 @@
  * possible: the specs read it over HTTP.
  *
  * Kept in its own module so the fixture server stays a route table plus
- * handlers; the log's two endpoints answer here and never enter the log
- * itself, so a reader resetting between reads does not count itself.
- * Bounded, because an idle suite must not grow it without limit.
+ * handlers. `handle` is one call on purpose: it answers the log's own
+ * two endpoints and records everything else, so the "log endpoints never
+ * record themselves" rule cannot be broken by calling record and answer
+ * in the wrong order. Bounded, because an idle suite must not grow it
+ * without limit.
  */
 
 import { sendJSON } from "./http.mjs";
@@ -21,8 +23,9 @@ export function createRequestLog({ limit = DEFAULT_LIMIT } = {}) {
 
   return {
     /**
-     * Answer GET /mock/requests and POST /mock/requests/reset. Returns
-     * true when the request was the log's own; the caller then stops.
+     * Answer GET /mock/requests and POST /mock/requests/reset, or record
+     * the request. Returns true when the request was the log's own; the
+     * caller then stops.
      */
     handle({ req, res, pathname }) {
       if (pathname === "/mock/requests") {
@@ -38,13 +41,9 @@ export function createRequestLog({ limit = DEFAULT_LIMIT } = {}) {
         }
         return true;
       }
-      return false;
-    },
-
-    /** Record one request for the specs to inspect. */
-    record({ req, pathname }) {
       if (requests.length >= limit) requests.shift();
       requests.push({ method: req.method, path: pathname });
+      return false;
     },
   };
 }

@@ -55,7 +55,6 @@ export function createMockServer() {
     const ctx = { req, res, pathname, searchParams };
 
     if (requestLog.handle(ctx)) return;
-    requestLog.record(ctx);
 
     for (const handler of HANDLERS) {
       if (handler.match(ctx)) {

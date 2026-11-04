@@ -20,7 +20,8 @@ import {
 } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import { downloadAuditCsv, type AuditEvent } from "@/lib/audit-csv";
-import { fmtDateTime, tenantActionError, tenantApi } from "@/lib/client-api";
+import { fmtDateTime, tenantApi } from "@/lib/client-api";
+import { tenantActionError } from "@/lib/action-error";
 
 /**
  * The audit log's client view: the filter toolbar, the event table,
