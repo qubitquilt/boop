@@ -6,9 +6,10 @@ import ConsoleErrors from "./console_errors.js";
 
 // Console-gate tests for tenant_pages_test.js, not browser assertions.
 // Capture the real scenario callbacks without starting workspace servers.
-// The synthetic resource messages below test the regex shape only, not
-// Chromium's wording. The duplicate-trigger CodeceptJS scenario exercises
-// the real browser output; run it through pnpm test:e2e tenant_pages_test.js.
+// Synthetic negative messages below test regex shape. The positive 409
+// literal is independently captured from Chromium, not built by resource().
+// The duplicate-trigger CodeceptJS scenario exercises the real browser;
+// run it through pnpm test:e2e tenant_pages_test.js.
 const scenarios = new Map();
 const originalFeature = globalThis.Feature;
 const originalScenario = globalThis.Scenario;
@@ -66,8 +67,14 @@ for (const [name, scenario] of [["title loop", titleScenario], ["duplicate trigg
   }
 }
 
-test("only the duplicate console gate accepts the synthetic 409 message shape", async () => {
-  const input = { text: resource(409, "Conflict") };
+// Observed 2026-11-04 with Playwright 1.64.1 / Chromium 156.0.8078.4:
+// a local HTTP server answered POST /api/tenants/acme/prs/qubitquilt/boop/357/review
+// with 409 JSON; page.on('console') supplied this exact error text.
+const observedChromium409 =
+  "Failed to load resource: the server responded with a status of 409 (Conflict)";
+
+test("only the duplicate console gate accepts the observed Chromium 409 message", async () => {
+  const input = { text: observedChromium409 };
   await duplicateScenario({ I: harness(input) });
   await assert.rejects(titleScenario({ I: harness(input) }), /Unexpected console errors/);
 });
