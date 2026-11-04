@@ -2525,11 +2525,11 @@ export interface components {
             /** @description One of: pending, running, succeeded, failed, skipped. */
             status: string;
             error?: string;
-            /** @description How many times the receiver has tried to create this retrospective's Job, including the first try. Written before the Kubernetes call, so a receiver crash mid-submit cannot reset the budget. A row at the cap is done retrying. */
-            submit_attempts?: number;
+            /** @description How many times the receiver has tried to create this retrospective's Job, including the first try. At most 3 attempts are made. After the third attempt, an unresolved submission can still be checked for an existing Job, but is never submitted again. */
+            submit_attempts: number;
             /**
              * Format: date-time
-             * @description When the next submission attempt is due. Present only on a failure the receiver can retry. Absent on a run failure and on a submission that spent its last attempt: those rows stay failed as the operator's signal.
+             * @description Earliest time for the next submission or outcome check. While an attempt is in flight, this reserves the row against other samplers. Absent after dispatch, a run failure, or a final submission failure. A remaining value at 3 attempts schedules only an outcome check.
              */
             retry_after?: string;
             reviewed_owner: string;

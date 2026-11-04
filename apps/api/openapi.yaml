@@ -3558,7 +3558,7 @@ components:
          reviewed_owner, reviewed_repo, reviewed_pr, reviewed_sha,
          findings_total, true_positives, false_positives, severity_mismatch,
          observations_count, retro_cost_usd, retro_input_tokens,
-         retro_output_tokens, started_at]
+         retro_output_tokens, submit_attempts, started_at]
       properties:
         id: { type: string }
         run_id: { type: string }
@@ -3583,17 +3583,17 @@ components:
           type: integer
           description: >-
             How many times the receiver has tried to create this
-            retrospective's Job, including the first try. Written before the
-            Kubernetes call, so a receiver crash mid-submit cannot reset the
-            budget. A row at the cap is done retrying.
+            retrospective's Job, including the first try. At most 3 attempts
+            are made. After the third attempt, an unresolved submission can
+            still be checked for an existing Job, but is never submitted again.
         retry_after:
           type: string
           format: date-time
           description: >-
-            When the next submission attempt is due. Present only on a failure
-            the receiver can retry. Absent on a run failure and on a submission
-            that spent its last attempt: those rows stay failed as the
-            operator's signal.
+            Earliest time for the next submission or outcome check. While an
+            attempt is in flight, this reserves the row against other samplers.
+            Absent after dispatch, a run failure, or a final submission failure.
+            A remaining value at 3 attempts schedules only an outcome check.
         reviewed_owner: { type: string }
         reviewed_repo: { type: string }
         reviewed_pr: { type: integer, format: int64 }

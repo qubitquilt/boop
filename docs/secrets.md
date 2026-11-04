@@ -405,11 +405,13 @@ is active. A webhook can be redelivered, and the on-demand POST answers
 500; a retrospective records the submission failure on its row, and the
 sampler re-attempts that row (BOOP-442). `UNIQUE (run_id)` still skips
 the run for NEW sampling on every later tick, but the retry pass
-re-submits the existing row up to three times, at least ten minutes
+allows at most three submission attempts in total, at least ten minutes
 apart, and only inside the 24h sampling window and the current
 `RETRO_REPO_ALLOWLIST`. The row carries `submit_attempts`, and while an
-attempt remains, `retry_after`. When the budget is spent the row stays
-`failed` with `retry_after` NULL and the last error kept: that is the
+attempt remains, `retry_after`. If a crash leaves the final attempt's outcome
+unknown, a later pass checks for its Job without submitting again.
+A recorded final failure stays `failed` with `retry_after` NULL and the last
+error kept: that is the
 operator's signal, readable at
 `GET /api/admin/retrospectives?status=failed`.
 

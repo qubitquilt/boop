@@ -312,7 +312,9 @@ func (s *Store) GetRetrospective(ctx context.Context, id string) (Retrospective,
 
 // UpdateRetrospectiveStatus COALESCE-merges, matching UpdateRunStatus, so an
 // absent field keeps its existing value rather than blanking it. A sampler
-// that only knows "it is running" must not erase a recorded error.
+// that only knows "it is running" must not erase a recorded error. A runtime
+// transition clears the submission retry marker so the stuck sweep cannot
+// make a Job that already ran eligible for submission again.
 func (s *Store) UpdateRetrospectiveStatus(ctx context.Context, id string, status RetroStatus, errMsg string) (Retrospective, error) {
 	if !ValidRetroStatus(status) {
 		return Retrospective{}, fmt.Errorf("store: UpdateRetrospectiveStatus: invalid status %q", status)
@@ -320,7 +322,8 @@ func (s *Store) UpdateRetrospectiveStatus(ctx context.Context, id string, status
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives SET
 			status = $1,
-			error  = COALESCE(NULLIF($2, ''), error)
+			error  = COALESCE(NULLIF($2, ''), error),
+			retry_after = NULL
 		WHERE id = $3
 	`, string(status), errMsg, id)
 	if err != nil {
@@ -838,9 +841,10 @@ func (s *Store) ListStuckRetrospectives(ctx context.Context, olderThan time.Dura
 }
 
 // ListRetrospectivesAwaitingSubmitRetry returns the rows the retry pass may
-// attempt again: the last failure was the receiver's own submission attempt
-// (retry_after is set), the scheduled time has arrived, the attempt budget
-// remains, the row is inside the retry window, and its repo is still allowed.
+// retry or reconcile: the row has a submission retry marker, its scheduled
+// time has arrived, it is inside the retry window, and its repo is allowed.
+// At the attempt cap, a remaining marker means the final outcome was not
+// recorded. The caller checks for an existing Job without submitting again.
 //
 // retry_after is the ONLY retryability marker. The stuck sweep and every
 // successful analysis leave it NULL, so a Job that already ran can never enter
@@ -872,7 +876,7 @@ func (s *Store) ListRetrospectivesAwaitingSubmitRetry(
 		WHERE status = 'failed'
 		  AND retry_after IS NOT NULL
 		  AND retry_after <= $1
-		  AND submit_attempts < $2
+		  AND submit_attempts <= $2
 		  AND started_at >= $3
 		  AND (jsonb_array_length($4::jsonb) = 0
 		       OR (reviewed_owner || '/' || reviewed_repo) IN (
@@ -905,21 +909,36 @@ func (s *Store) ListRetrospectivesAwaitingSubmitRetry(
 }
 
 // ClaimRetrospectiveSubmitRetry spends one attempt on a due row and reports
-// whether this caller won. The compare-and-set on submit_attempts is the
-// arbiter between replicas, the same role UNIQUE (run_id) plays for creation:
-// two samplers that both read the row cannot both claim the same attempt.
+// whether this caller won.
 //
-// The attempt is spent BEFORE the K8s call, so a crash between claim and submit
-// loses one attempt rather than resetting the budget (BOOP-442).
-func (s *Store) ClaimRetrospectiveSubmitRetry(ctx context.Context, id string, expectedAttempts int) (bool, error) {
+// The claim is a lease, not just a counter bump. It moves retry_after to
+// nextDue in the same statement, so while this attempt is in flight a
+// concurrent pass cannot select the row or claim it: the compare-and-set alone
+// would only stop two readers of the SAME counter value, and the loser would
+// re-read the incremented row and spend the next attempt too (BOOP-442 review
+// TRAP-1). If this process dies mid-submit, the lease expires at nextDue and
+// the row becomes retryable again inside the remaining budget.
+//
+// now is the caller's clock: the claim requires the row to be due against it,
+// so a lease taken a moment ago is not immediately re-claimable. At the cap,
+// the claim leases reconciliation only; it does not spend a fourth attempt.
+func (s *Store) ClaimRetrospectiveSubmitRetry(
+	ctx context.Context,
+	id string,
+	expectedAttempts, maxAttempts int,
+	now, nextDue time.Time,
+) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
-		SET submit_attempts = submit_attempts + 1
+		SET submit_attempts = CASE WHEN submit_attempts < $5 THEN submit_attempts + 1 ELSE submit_attempts END,
+		    retry_after = $3
 		WHERE id = $1
 		  AND submit_attempts = $2
+		  AND submit_attempts <= $5
 		  AND status = 'failed'
 		  AND retry_after IS NOT NULL
-	`, id, expectedAttempts)
+		  AND retry_after <= $4
+	`, id, expectedAttempts, nextDue.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano), maxAttempts)
 	if err != nil {
 		return false, fmt.Errorf("store: claim retrospective submit retry: %w", err)
 	}
@@ -928,42 +947,35 @@ func (s *Store) ClaimRetrospectiveSubmitRetry(ctx context.Context, id string, ex
 }
 
 // MarkRetrospectiveSubmitFailed records a receiver submission failure.
-//
-// retryAfter non-nil schedules the next attempt; nil makes the failure
-// terminal (the attempt budget is spent). The error text is kept verbatim: an
-// operator needs the last real cause, and the attempts count carries "gave up".
-// Unlike UpdateRetrospectiveStatus this clears nothing and never COALESCEs,
-// because retry_after must be able to go back to NULL.
-func (s *Store) MarkRetrospectiveSubmitFailed(ctx context.Context, id, errMsg string, retryAfter *time.Time) (Retrospective, error) {
-	res, err := s.db.ExecContext(ctx, `
+// retryAfter schedules the next attempt; nil makes the failure terminal.
+// Runtime progress or a newer claim wins over this attempt's late failure.
+func (s *Store) MarkRetrospectiveSubmitFailed(ctx context.Context, id, errMsg string, expectedAttempts int, retryAfter *time.Time) (Retrospective, error) {
+	_, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
 		SET status = 'failed', error = $2, retry_after = $3
-		WHERE id = $1
-	`, id, nullString(errMsg), nullTimePtr(retryAfter))
+		WHERE id = $1 AND submit_attempts = $4
+		  AND (status = 'pending' OR (status = 'failed' AND retry_after IS NOT NULL))
+	`, id, nullString(errMsg), nullTimePtr(retryAfter), expectedAttempts)
 	if err != nil {
 		return Retrospective{}, fmt.Errorf("store: mark retrospective submit failed: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Retrospective{}, ErrUnknownRun
 	}
 	return s.GetRetrospective(ctx, id)
 }
 
-// MarkRetrospectiveRetryDispatched returns a retried row to pending once its
-// Job exists again. The stale failure and its retry marker are cleared: the
-// row is no longer a failed submission, and leaving the old error on it would
-// tell the operator it is still missing.
-func (s *Store) MarkRetrospectiveRetryDispatched(ctx context.Context, id string) (Retrospective, error) {
-	res, err := s.db.ExecContext(ctx, `
+// MarkRetrospectiveJobDispatched clears this attempt's submission failure.
+// Only a failed row with a submission marker returns to pending. Runtime
+// states, including failed after the stuck sweep, keep their status and error.
+// A newer claim also wins over this attempt's late bookkeeping.
+func (s *Store) MarkRetrospectiveJobDispatched(ctx context.Context, id string, expectedAttempts int) (Retrospective, error) {
+	_, err := s.db.ExecContext(ctx, `
 		UPDATE retrospectives
-		SET status = 'pending', error = NULL, retry_after = NULL
-		WHERE id = $1
-	`, id)
+		SET status = CASE WHEN status = 'failed' AND retry_after IS NOT NULL THEN 'pending' ELSE status END,
+		    error = CASE WHEN status = 'failed' AND retry_after IS NOT NULL THEN NULL ELSE error END,
+		    retry_after = NULL
+		WHERE id = $1 AND submit_attempts = $2
+	`, id, expectedAttempts)
 	if err != nil {
-		return Retrospective{}, fmt.Errorf("store: mark retrospective retry dispatched: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Retrospective{}, ErrUnknownRun
+		return Retrospective{}, fmt.Errorf("store: mark retrospective job dispatched: %w", err)
 	}
 	return s.GetRetrospective(ctx, id)
 }
@@ -1168,7 +1180,7 @@ func (s *Store) WriteRetroResult(ctx context.Context, runID string, obs []RetroO
 	ended := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := tx.ExecContext(ctx, `
 		UPDATE retrospectives SET
-			status = 'succeeded',
+			status = 'succeeded', retry_after = NULL,
 			findings_total = $1, true_positives = $2, false_positives = $3,
 			severity_mismatch = $4, observations_count = $5,
 			retro_cost_usd = $6, retro_input_tokens = $7, retro_output_tokens = $8,

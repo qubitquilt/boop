@@ -719,8 +719,17 @@ The row is written before the Job is submitted, so a transient KMS or store
 failure lands on the row rather than costing the sample. The sampler tick
 re-attempts those rows (BOOP-442): three attempts in total, at least ten
 minutes apart, and only inside the 24h sampling window and the current
-`RETRO_REPO_ALLOWLIST`. A retry that succeeds puts the row back to `pending`
-and clears the stale error.
+`RETRO_REPO_ALLOWLIST`. A successful retry clears the submission failure and
+returns it to `pending`, unless the Job has already advanced its status.
+A Job `AlreadyExists` response counts as dispatched on both submission paths.
+The update preserves runtime progress, including terminal runtime failures.
+
+The retry claim reserves the row until `retry_after`, so overlapping samplers
+cannot spend consecutive attempts at once. A crash leaves that reservation to
+expire. If the final attempt's outcome was not recorded, the next pass checks
+for its Job without making a fourth submission. A failed lookup leaves the
+reservation in place for another check. No Job means a terminal failure.
+A Secret collision does not count as an existing Job.
 
 ```sql
 SELECT id, run_id, tenant_id, submit_attempts, retry_after, error

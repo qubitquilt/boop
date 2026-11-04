@@ -12,11 +12,16 @@ package webhook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
@@ -44,7 +49,7 @@ func seedBOOP442FailedSubmission(t *testing.T, h *Handler, runID string, attempt
 	if err != nil || !created {
 		t.Fatalf("seed retrospective: created=%v err=%v", created, err)
 	}
-	if _, err := h.store.MarkRetrospectiveSubmitFailed(ctx, got.ID, "tenant BYOK key for retro: decrypt failed", retryAfter); err != nil {
+	if _, err := h.store.MarkRetrospectiveSubmitFailed(ctx, got.ID, "tenant BYOK key for retro: decrypt failed", attempts, retryAfter); err != nil {
 		t.Fatalf("mark submission failed: %v", err)
 	}
 	got, err = h.store.GetRetrospective(ctx, got.ID)
@@ -260,39 +265,46 @@ func TestBOOP442_RetriesStopAtTheCap(t *testing.T) {
 	}
 }
 
-// The Job name is deterministic, so an existing Job means this run already has
-// one. A second create cannot improve it, and treating AlreadyExists as
-// retryable would burn the budget against a wall and could turn a failed
-// submission into a silently pending row.
-func TestBOOP442_RetryStopsWhenAJobAlreadyExists(t *testing.T) {
+// An existing Job means an earlier attempt's create succeeded and its
+// bookkeeping was lost. The Job name is deterministic, so the Job is this run's
+// and the dispatch is done: the row must not be called a submission failure
+// while a Job for it is running (BOOP-442 review, scenario-retry-crash-after-submit).
+func TestBOOP442_AlreadyExistsCountsAsDispatched(t *testing.T) {
 	h := newBOOP344Handler(t)
 	ctx := context.Background()
 	seedBOOP344Run(t, h, "run-1", "succeeded")
 	seedBOOP442FailedSubmission(t, h, "run-1", 1, dueRetry())
 
-	if _, err := h.sampleRetrospectivesOnceDeps(ctx, []string{"qubitquilt/boop"}, 20, RetroSamplerDeps{
-		BuildJob: func(store.RetroCandidate, string) error {
+	n, err := h.sampleRetrospectivesOnceDeps(ctx, []string{"qubitquilt/boop"}, 20, RetroSamplerDeps{
+		BuildJob: func(_ store.RetroCandidate, _ string) error {
 			return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "jobs"}, "boop-retro-run-1")
 		},
 		RunID: func(runID string) string { return "retro-" + runID },
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("tick: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("dispatched %d, want 1 (the row recovered)", n)
 	}
 
 	row, err := h.store.GetRetrospective(ctx, "retro-run-1")
 	if err != nil {
 		t.Fatalf("GetRetrospective: %v", err)
 	}
-	if row.RetryAfter != nil {
-		t.Errorf("retry_after = %v, want terminal", row.RetryAfter)
+	if row.Status != store.RetroStatusPending {
+		t.Errorf("status = %q, want pending (a Job exists)", row.Status)
 	}
-	if row.Error == nil || !strings.Contains(*row.Error, "already exists") {
-		t.Errorf("error = %v, want the AlreadyExists cause", row.Error)
+	if row.RetryAfter != nil {
+		t.Errorf("retry_after = %v, want the lease cleared", row.RetryAfter)
+	}
+	if row.Error != nil {
+		t.Errorf("error = %v, want the stale failure cleared", row.Error)
 	}
 
 	called := false
 	if _, err := h.sampleRetrospectivesOnceDeps(ctx, []string{"qubitquilt/boop"}, 20, RetroSamplerDeps{
-		BuildJob: func(store.RetroCandidate, string) error {
+		BuildJob: func(_ store.RetroCandidate, _ string) error {
 			called = true
 			return nil
 		},
@@ -301,7 +313,223 @@ func TestBOOP442_RetryStopsWhenAJobAlreadyExists(t *testing.T) {
 		t.Fatalf("second tick: %v", err)
 	}
 	if called {
-		t.Error("an AlreadyExists stop must not retry again")
+		t.Error("a dispatched row must not be retried again")
+	}
+}
+
+// The first tick classifies AlreadyExists the same way as the retry pass. A
+// differing classification would spend one retry against a Job that is already
+// there (BOOP-442 review, scenario-retry-first-tick-alreadyexists).
+func TestBOOP442_FirstTickAlreadyExistsIsNotAFailure(t *testing.T) {
+	h := newBOOP344Handler(t)
+	ctx := context.Background()
+	seedBOOP344Run(t, h, "run-1", "succeeded")
+
+	n, err := h.sampleRetrospectivesOnceDeps(ctx, []string{"qubitquilt/boop"}, 20, RetroSamplerDeps{
+		BuildJob: func(_ store.RetroCandidate, _ string) error {
+			return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "jobs"}, "boop-retro-run-1")
+		},
+		RunID:            func(runID string) string { return "retro-" + runID },
+		SubmitRetryDelay: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("dispatched %d, want 1", n)
+	}
+	row, err := h.store.GetRetrospective(ctx, "retro-run-1")
+	if err != nil {
+		t.Fatalf("GetRetrospective: %v", err)
+	}
+	if row.Status != store.RetroStatusPending {
+		t.Errorf("status = %q, want pending", row.Status)
+	}
+	if row.RetryAfter != nil {
+		t.Errorf("retry_after = %v, want no retry scheduled", row.RetryAfter)
+	}
+	if row.SubmitAttempts != 1 {
+		t.Errorf("submit_attempts = %d, want the first attempt only", row.SubmitAttempts)
+	}
+}
+
+// B refreshes the row while A is blocked after claiming its retry. This is
+// the replica overlap that a pair of identical-counter claims does not cover.
+func TestBOOP442_OverlappingPassesSubmitOnce(t *testing.T) {
+	h := newBOOP344Handler(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	seedBOOP344Run(t, h, "run-1", "succeeded")
+	seedBOOP442FailedSubmission(t, h, "run-1", 1, dueRetry())
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	var calls atomic.Int32
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := h.sampleRetrospectivesOnceDeps(ctx, []string{"qubitquilt/boop"}, 20, RetroSamplerDeps{
+			SubmitRetryDelay: RetroSubmitRetryDelay,
+			BuildJob: func(_ store.RetroCandidate, _ string) error {
+				calls.Add(1)
+				close(started)
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
+			RunID: func(runID string) string { return "retro-" + runID },
+		})
+		done <- result{n, err}
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first sampler did not reach Job submission")
+	}
+
+	row, err := h.store.GetRetrospective(ctx, "retro-run-1")
+	if err != nil || row.SubmitAttempts != 2 {
+		t.Fatalf("refreshed row: attempts=%d err=%v, want 2", row.SubmitAttempts, err)
+	}
+	// B reads fresh state, including the incremented counter, while A is live.
+	n, err := h.sampleRetrospectivesOnceDeps(ctx, []string{"qubitquilt/boop"}, 20, RetroSamplerDeps{
+		SubmitRetryDelay: RetroSubmitRetryDelay,
+		BuildJob: func(_ store.RetroCandidate, _ string) error {
+			calls.Add(1)
+			return nil
+		},
+		RunID: func(runID string) string { return "retro-" + runID },
+	})
+	if err != nil || n != 0 {
+		t.Errorf("second sampler: dispatched=%d err=%v, want zero", n, err)
+	}
+	unblock()
+	select {
+	case first := <-done:
+		if first.err != nil || first.n != 1 {
+			t.Errorf("first sampler: dispatched=%d err=%v, want one", first.n, first.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("first sampler did not finish")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("submissions=%d, want exactly one", calls.Load())
+	}
+	row, err = h.store.GetRetrospective(ctx, "retro-run-1")
+	if err != nil || row.Status != store.RetroStatusPending || row.SubmitAttempts != 2 {
+		t.Errorf("row: status=%q attempts=%d err=%v", row.Status, row.SubmitAttempts, err)
+	}
+}
+
+// Cancel after the Job exists but before the dispatched write. The next pass
+// must recover both an ordinary retry and the final claimed attempt without
+// spending a fourth submission.
+func TestBOOP442_RecoversLostDispatchedWrite(t *testing.T) {
+	for _, previousAttempts := range []int{1, 2} {
+		t.Run(fmt.Sprintf("attempt-%d", previousAttempts+1), func(t *testing.T) {
+			h := newBOOP344Handler(t)
+			seedBOOP344Run(t, h, "run-1", "succeeded")
+			seedBOOP442FailedSubmission(t, h, "run-1", previousAttempts, dueRetry())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			_, _ = h.sampleRetrospectivesOnceDeps(ctx, nil, 20, RetroSamplerDeps{
+				SubmitRetryDelay: RetroSubmitRetryDelay,
+				BuildJob: func(c store.RetroCandidate, _ string) error {
+					_, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Create(ctx, &batchv1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: retroJobName(c.RunID)},
+					}, metav1.CreateOptions{})
+					cancel()
+					return err
+				},
+				RunID: func(runID string) string { return "retro-" + runID },
+			})
+			ctx = context.Background()
+			row, err := h.store.GetRetrospective(ctx, "retro-run-1")
+			if err != nil || row.Status != store.RetroStatusFailed || row.SubmitAttempts != previousAttempts+1 || row.RetryAfter == nil {
+				t.Fatalf("lost-write row: %+v err=%v", row, err)
+			}
+			if _, err := h.store.DB().ExecContext(ctx,
+				`UPDATE retrospectives SET retry_after = $1 WHERE id = $2`, *dueRetry(), row.ID); err != nil {
+				t.Fatal(err)
+			}
+			// Real submission hits AlreadyExists below the cap. At the cap the
+			// pass uses GET instead; neither path creates another Job.
+			n, err := h.sampleRetrospectivesOnce(ctx, nil, 20, 0)
+			if err != nil || n != 1 {
+				t.Fatalf("recovery: dispatched=%d err=%v", n, err)
+			}
+			row, err = h.store.GetRetrospective(ctx, row.ID)
+			if err != nil || row.Status != store.RetroStatusPending || row.RetryAfter != nil || row.Error != nil {
+				t.Errorf("recovered row: %+v err=%v", row, err)
+			}
+			if row.SubmitAttempts > RetroSubmitMaxAttempts {
+				t.Errorf("attempts=%d, exceeds cap", row.SubmitAttempts)
+			}
+			jobs, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{})
+			if err != nil || len(jobs.Items) != 1 {
+				t.Errorf("Jobs after recovery: %v err=%v", jobs, err)
+			}
+		})
+	}
+}
+
+func TestBOOP442_FinalExpiredClaimWithoutJobStops(t *testing.T) {
+	h := newBOOP344Handler(t)
+	ctx := context.Background()
+	seedBOOP344Run(t, h, "run-1", "succeeded")
+	seedBOOP442FailedSubmission(t, h, "run-1", RetroSubmitMaxAttempts, dueRetry())
+	called := false
+	n, err := h.sampleRetrospectivesOnceDeps(ctx, nil, 20, RetroSamplerDeps{
+		SubmitRetryDelay: RetroSubmitRetryDelay,
+		BuildJob: func(_ store.RetroCandidate, _ string) error {
+			called = true
+			return nil
+		},
+		RunID: func(runID string) string { return "retro-" + runID },
+	})
+	if err != nil || n != 0 || called {
+		t.Fatalf("final reconciliation: n=%d called=%v err=%v", n, called, err)
+	}
+	row, err := h.store.GetRetrospective(ctx, "retro-run-1")
+	if err != nil || row.Status != store.RetroStatusFailed || row.RetryAfter != nil || row.SubmitAttempts != RetroSubmitMaxAttempts {
+		t.Errorf("final row: %+v err=%v", row, err)
+	}
+}
+
+func TestBOOP442_SecretCollisionIsStillSubmissionFailure(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry-%t", retry), func(t *testing.T) {
+			h := newBOOP344Handler(t)
+			ctx := context.Background()
+			seedBOOP344Run(t, h, "run-1", "succeeded")
+			if retry {
+				seedBOOP442FailedSubmission(t, h, "run-1", 1, dueRetry())
+			}
+			n, err := h.sampleRetrospectivesOnceDeps(ctx, nil, 20, RetroSamplerDeps{
+				SubmitRetryDelay: RetroSubmitRetryDelay,
+				BuildJob: func(_ store.RetroCandidate, _ string) error {
+					return fmt.Errorf("create tenant key secret: %w", apierrors.NewAlreadyExists(
+						schema.GroupResource{Resource: "secrets"}, "boop-retro-run-1-byok"))
+				},
+				RunID: func(runID string) string { return "retro-" + runID },
+			})
+			if err != nil || n != 0 {
+				t.Fatalf("secret collision: n=%d err=%v", n, err)
+			}
+			row, err := h.store.GetRetrospective(ctx, "retro-run-1")
+			if err != nil || row.Status != store.RetroStatusFailed || row.RetryAfter == nil || row.Error == nil {
+				t.Errorf("secret failure row: %+v err=%v", row, err)
+			}
+		})
 	}
 }
 
