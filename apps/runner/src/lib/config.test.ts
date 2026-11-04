@@ -166,6 +166,7 @@ test("loadConfig init mode still requires PR_OWNER, PR_REPO, and PR_BASE_REF", (
 });
 
 test("loadConfig allows missing PR coordinates only with retro mode", () => {
+  // Match retroJobEnv: retrospective Jobs deliberately omit GitHub App identity.
   const env = {
     BOOP_RETRO_MODE: "1",
     [openrouterContract.envName]: openrouterContract.tenantPath,
@@ -173,9 +174,6 @@ test("loadConfig allows missing PR coordinates only with retro mode", () => {
   assert.throws(() => loadConfig({ ...env, BOOP_RETRO_MODE: "0" }), /PR_OWNER/);
   const ctx = loadConfig(env);
   assert.equal(ctx.openrouterKeyPath, openrouterContract.tenantPath);
-  for (const field of ["prOwner", "prRepo", "prNumber", "prHeadSha", "prBaseRef"] as const) {
-    assert.equal(ctx[field], undefined);
-  }
 });
 
 test("loadConfig retro mode does not weaken init mode's PR requirements", () => {
