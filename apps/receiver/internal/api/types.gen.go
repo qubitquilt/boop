@@ -510,25 +510,31 @@ type AdminRetrospective struct {
 	ObservationsCount int64      `json:"observations_count"`
 
 	// RetroCostUsd The RETROSPECTIVE's own cost, never the reviewed run's.
-	RetroCostUsd      float64   `json:"retro_cost_usd"`
-	RetroDurationMs   *int64    `json:"retro_duration_ms,omitempty"`
-	RetroInputTokens  int64     `json:"retro_input_tokens"`
-	RetroOutputTokens int64     `json:"retro_output_tokens"`
-	ReviewedOwner     string    `json:"reviewed_owner"`
-	ReviewedPr        int64     `json:"reviewed_pr"`
-	ReviewedRepo      string    `json:"reviewed_repo"`
-	ReviewedSha       string    `json:"reviewed_sha"`
-	RunId             string    `json:"run_id"`
-	SeverityMismatch  int64     `json:"severity_mismatch"`
-	StartedAt         time.Time `json:"started_at"`
+	RetroCostUsd      float64 `json:"retro_cost_usd"`
+	RetroDurationMs   *int64  `json:"retro_duration_ms,omitempty"`
+	RetroInputTokens  int64   `json:"retro_input_tokens"`
+	RetroOutputTokens int64   `json:"retro_output_tokens"`
+
+	// RetryAfter Earliest time for the next submission or outcome check. While an attempt is in flight, this reserves the row against other samplers. Absent after dispatch, a run failure, or a final submission failure. A remaining value at 3 attempts schedules only an outcome check.
+	RetryAfter       *time.Time `json:"retry_after,omitempty"`
+	ReviewedOwner    string     `json:"reviewed_owner"`
+	ReviewedPr       int64      `json:"reviewed_pr"`
+	ReviewedRepo     string     `json:"reviewed_repo"`
+	ReviewedSha      string     `json:"reviewed_sha"`
+	RunId            string     `json:"run_id"`
+	SeverityMismatch int64      `json:"severity_mismatch"`
+	StartedAt        time.Time  `json:"started_at"`
 
 	// Status One of: pending, running, succeeded, failed, skipped.
 	Status string `json:"status"`
 
 	// Stratum The sampling stratum that picked this run. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed. ONLY `baseline` supports a population claim.
-	Stratum       string `json:"stratum"`
-	TenantId      string `json:"tenant_id"`
-	TruePositives int64  `json:"true_positives"`
+	Stratum string `json:"stratum"`
+
+	// SubmitAttempts How many times the receiver has tried to create this retrospective's Job, including the first try. At most 3 attempts are made. After the third attempt, an unresolved submission can still be checked for an existing Job, but is never submitted again.
+	SubmitAttempts int    `json:"submit_attempts"`
+	TenantId       string `json:"tenant_id"`
+	TruePositives  int64  `json:"true_positives"`
 
 	// WindowSeed The deterministic sampler seed. Not a random UUID — the sampler derives it from the window, so a sampled set is reproducible forever.
 	WindowSeed string `json:"window_seed"`

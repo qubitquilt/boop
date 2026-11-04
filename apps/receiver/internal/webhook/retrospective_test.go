@@ -195,6 +195,14 @@ func TestBOOP344_OneFailingCandidateDoesNotAbortTheBatch(t *testing.T) {
 	if failed.Error == nil {
 		t.Error("the failure reason must be recorded on the row")
 	}
+	// BOOP-442: the attempt is spent at insert time and the failure schedules
+	// the next one, so the row is retryable rather than final.
+	if failed.SubmitAttempts != 1 {
+		t.Errorf("submit_attempts = %d, want 1", failed.SubmitAttempts)
+	}
+	if failed.RetryAfter == nil {
+		t.Error("a submission failure must schedule a retry while the budget remains")
+	}
 }
 
 // BOOP-105's backstop: the budget check runs BEFORE selection, so an

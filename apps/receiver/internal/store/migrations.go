@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 51
+const currentSchemaVersion = 52
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -1181,6 +1181,20 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 51: %w", err)
 		}
 		v = 51
+	}
+	// BOOP-442: a retrospective whose Job submission failed is retryable.
+	// The sampler wrote the row before it called K8s, so a transient KMS or
+	// store failure left a `failed` row that UNIQUE (run_id) then skipped on
+	// every later tick. submit_attempts carries the retry budget and
+	// retry_after marks a failure the receiver can retry; both are written
+	// before the side effect, so a crash cannot hand the row a fresh budget.
+	// Existing rows keep attempts = 0 and retry_after NULL, which means
+	// nothing that failed before this migration is retried.
+	if v < 52 {
+		if err := applyBlock(ctx, db, 52, "migrateV52", migrateV52); err != nil {
+			return fmt.Errorf("migration 52: %w", err)
+		}
+		v = 52
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -3216,5 +3230,28 @@ func migrateV51(ctx context.Context, tx *sql.Tx) error {
 	`, docsPoolOldSeedV51, docsPoolNewSeedV51); err != nil {
 		return fmt.Errorf("migration v51: re-bind the docs pool: %w", err)
 	}
+	return m.migrationError()
+}
+
+// migrateV52 (BOOP-442) makes a failed retrospective submission retryable.
+//
+// Two additive columns, no backfill:
+//
+//   - submit_attempts is the retry budget. The row insert counts the first
+//     attempt and every retry claim increments it BEFORE the K8s call, so a
+//     receiver crash mid-submit cannot reset the budget (the same rule
+//     run_stage_state.attempts follows, BOOP-373).
+//   - retry_after is written only by the receiver's submission-failure path.
+//     A NULL value means the failure is terminal: a run failure the stuck
+//     sweep recorded, or a submission that spent its last attempt. That is
+//     what keeps the retry pass from ever touching a Job that already ran.
+//
+// Existing rows keep attempts = 0 and retry_after NULL, so nothing that
+// failed before this migration is retried; those failures stay the operator's
+// signal, exactly as they were.
+func migrateV52(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v52")
+	m.addColumn("retrospectives", "submit_attempts", "INTEGER NOT NULL DEFAULT 0")
+	m.addColumn("retrospectives", "retry_after", "TIMESTAMPTZ")
 	return m.migrationError()
 }
