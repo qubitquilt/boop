@@ -839,6 +839,25 @@ echo "${out}" | grep -q '"BOOP_RUSTFS_PUBLIC"' \
   || fail "the BOOP_RUSTFS_PUBLIC claim was not named: ${out}"
 echo "ok: a prefix of a reinjected var is not exempted"
 
+# BOOP-399: retention is a ConfigMap key injected under another env name.
+mkdir -p "${work}/env-retention-inject/docs" "${work}/env-retention-inject/apps/receiver"
+cat > "${work}/env-retention-inject/docs/rustfs.md" <<'MD'
+Set BOOP_RUSTFS_BUCKET_RETENTION_DAYS in rustfs-config.
+MD
+rc=0; out="$(run_guard "${work}/env-retention-inject")" || rc=$?
+[ "${rc}" -eq 0 ] || fail "env-retention-inject should pass, got ${rc}: ${out}"
+echo "ok: the reinjected retention ConfigMap key passes"
+
+# The exception is exact, not a blanket exemption for RustFS config names.
+for claim in BOOP_RUSTFS_BUCKET_RETENTION BOOP_RUSTFS_BUCKET_RETENTION_DAYS_TYPO; do
+  printf 'Set %s in rustfs-config.\n' "${claim}" > "${work}/env-retention-inject/docs/rustfs.md"
+  rc=0; out="$(run_guard "${work}/env-retention-inject")" || rc=$?
+  [ "${rc}" -eq 1 ] || fail "${claim} should exit 1, got ${rc}: ${out}"
+  echo "${out}" | grep -qF "\"${claim}\"" \
+    || fail "the ${claim} claim was not named: ${out}"
+done
+echo "ok: retention key prefixes and misspellings remain claims"
+
 # Prefix-shaped mentions are not names.
 mkdir -p "${work}/env-glob/docs" "${work}/env-glob/apps/receiver"
 cat > "${work}/env-glob/docs/config.md" <<'MD'

@@ -24,9 +24,9 @@
 #      runner TypeScript, or the web apps, plus the runner's flag-key
 #      registry (flags.ts holds the bare keys).  Prefix-shaped mentions
 #      (BOOP_AGENT_*) are not names.  Vars documented as gone (the retired
-#      OIDC keys, the removed no-status-comment flag) and the ExternalSecret
-#      key that k8s injects under a different name (BOOP_RUSTFS_PUBLIC_
-#      ENDPOINT → RUSTFS_PUBLIC_ENDPOINT) are excluded — see the lists.
+#      OIDC keys, the removed no-status-comment flag) and manifest keys
+#      injected under different env names (RustFS public endpoint and
+#      bucket retention) are excluded — see the lists.
 #   3. Artifact field names — `docs/artifacts.md` is the designated registry
 #      for claims about openapi schema fields: a quoted `"field"` there
 #      claims the field exists in components/schemas.  The file is absent
@@ -403,11 +403,14 @@ BOOP_ADMIN_OIDC_REDIRECT_URL
 BOOP_NO_STATUS_COMMENT
 '
 
-# k8s injects this ExternalSecret key into the container under the unprefixed
-# name RUSTFS_PUBLIC_ENDPOINT (apps/k8s/base/deployment.yaml), so the BOOP_
-# form is a secret-store key, not a code-read env var.
+# k8s injects these keys under unprefixed env names in
+# apps/k8s/base/deployment.yaml. The public endpoint is an ExternalSecret
+# key; retention is a rustfs-config ConfigMap key, consumed as
+# RUSTFS_BUCKET_RETENTION_DAYS by the receiver (and RETENTION_DAYS by
+# the bootstrap Job). These BOOP_ names are not code-read env vars.
 REINJECT_VARS='
 BOOP_RUSTFS_PUBLIC_ENDPOINT
+BOOP_RUSTFS_BUCKET_RETENTION_DAYS
 '
 
 scan_env_vars() {
