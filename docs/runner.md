@@ -1807,20 +1807,23 @@ did not finish. The recorded verdicts live on `state.stageVerdicts`. The contrac
   as the chat path — bounded by one wall-clock budget. A malformed
   body is never retried: the provider answered, so a second identical
   call would answer identically.
-- **Breaker.** Per decision (BOOP-483): three consecutive failures
-  on one decision open that decision's circuit, and every later call
-  for that decision short-circuits without issuing a request — a
-  flaky question disables only itself, and the healthy decisions
-  keep issuing requests. The failures that mean the account or the
+- **Breaker.** Per decision (BOOP-483): three failures on one
+  decision open that decision's circuit, and every later call for
+  that decision short-circuits without issuing a request — a flaky
+  question disables only itself, and the healthy decisions keep
+  issuing requests. The failures that mean the account or the
   endpoint is dead (401/402/403) also count toward a run-wide
-  breaker: three consecutive such failures short-circuit every
-  decision for the rest of the Job, and any success resets it.
+  breaker: three such failures with no success between them
+  short-circuit every decision for the rest of the Job, and any
+  success resets it. A counter clears on the success of the call it
+  counts — other decisions' successes and non-auth failures leave
+  it alone.
   `/api/alpha` is an alpha endpoint; one bad ten minutes must not
   add forty failed calls to a single run.
 - **Model routing.** Each row in `lib/decisions/policy.ts` carries
   an optional `model` (BOOP-483), so a cheap binary question can
-  route to a cheaper decision model. `resolveDecider` resolves the
-  model per call: the call's own `model` wins, then the run-wide
+  route to a cheaper decision model. The client resolves the model
+  per call: the call's own `model` wins, then the run-wide
   `BOOP_DECISION_MODEL` pin (`ctx.decisionModel`), then the
   decision's policy row, then the default `typesafe/jev-1.13`. No
   row names a model yet — a model move is tuning done against the

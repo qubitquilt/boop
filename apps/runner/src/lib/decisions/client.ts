@@ -13,11 +13,14 @@
 //     the 30-120s the chat call sites carry.
 //   - Circuit breakers. The endpoint is `/api/alpha`; one bad
 //     ten minutes must not add forty failed calls to a single run.
-//     Three consecutive failures open a decision's own breaker,
-//     which short-circuits only that decision (BOOP-483); three
-//     consecutive 401/402/403s — the failures that mean the account
-//     or the endpoint is dead — open the run-wide breaker, which
-//     short-circuits every decision for the rest of the Job.
+//     Three failures on one decision open that decision's own
+//     breaker, which short-circuits only that decision (BOOP-483);
+//     three 401/402/403s with no success between them — the
+//     failures that mean the account or the endpoint is dead —
+//     open the run-wide breaker, which short-circuits every
+//     decision for the rest of the Job. A counter clears on the
+//     success of the call it counts, not on other decisions'
+//     successes.
 //   - Retry on the same code list as sdk.ts:355-375 (402, 429,
 //     5xx, 524, 529), bounded by one wall-clock budget rather than
 //     per-attempt.
@@ -340,9 +343,9 @@ export type CallDecisionsDeps = {
    * Which decision this request serves — the same name the call
    * site records on its `decisions:<name>` lens row. Keys the
    * per-decision circuit breaker, so three failures on one question
-   * disable only that question. A call that names none shares the
-   * fallback breaker. `resolveDecider` also reads it to look up the
-   * decision's policy model when nothing above it names one.
+   * disable only that question, and selects the decision's policy
+   * model when nothing above it names one. A call that names none
+   * shares the fallback breaker and gets the module default model.
    */
   decisionName?: DecisionName;
   /** Groups this run's decisions in OpenRouter Broadcast. */
@@ -368,6 +371,13 @@ export async function callDecisions(
   if (!apiKey) {
     throw new DecisionCallError("callDecisions: OPENROUTER_API_KEY is not set");
   }
+  // The fallback breaker exists for direct callers and tests that
+  // name no decision; every pipeline call site names one. A call
+  // without a name silently shares the "unnamed" breaker, so make
+  // that visible when the caller can hear it.
+  if (deps.decisionName === undefined) {
+    deps.log?.("decisions", "decisionName unset; sharing the fallback breaker");
+  }
   const openBreakerName = openBreaker(deps.decisionName);
   if (openBreakerName !== null) {
     throw new DecisionCallError(
@@ -378,7 +388,15 @@ export async function callDecisions(
   if (!fetchImpl) {
     throw new DecisionCallError("callDecisions: `fetch` is required");
   }
-  const model = deps.model || DEFAULT_DECISION_MODEL;
+  // Model precedence: the call's own `model`, then the decision's
+  // policy row (BOOP-483), then the module default. The policy step
+  // lives here and not in `resolveDecider` so a direct caller that
+  // names a decision gets the same routing the wrapper provides.
+  const policyModel =
+    deps.decisionName !== undefined
+      ? DECISION_POLICY[deps.decisionName].model
+      : undefined;
+  const model = deps.model || policyModel || DEFAULT_DECISION_MODEL;
   // session_id is capped at 256 chars by the API and is only ever a
   // grouping label, so a truncation is harmless. broadcastSessionId
   // is the shared guard: the chat path applies the identical
@@ -607,8 +625,9 @@ export function decisionLensRow(
  * So a `callDeps.model` overrides the routed pin for that single
  * call, a routed pin still applies to every call that does not
  * name one, and a policy model routes the cheap binary questions
- * that neither channel named. Neither channel is discarded
- * silently.
+ * that neither channel named. The policy and default steps live
+ * in `callDecisions`, so a direct caller that names a decision
+ * gets the same routing. Neither channel is discarded silently.
  */
 export type DeciderConfig = {
   model?: string | null;
@@ -632,32 +651,23 @@ export async function resolveDecider(
   if (deps.decide) return deps.decide;
   const fetchForCall = fetchImpl ?? ((globalThis.fetch as FetchLike | undefined) ?? undefined);
   const envForCall = process.env as Record<string, string | undefined>;
-  // Precedence is `callDeps`, then `config`, then the decision's
-  // policy row, then the module default — documented on
-  // DeciderConfig. `config` is what the call site resolved from Ctx;
-  // `callDeps` is what this one call asks for, so a call that names
-  // a model overrides the routed pin for that call only. The
-  // decision's `model` in `DECISION_POLICY` sits below the routed
-  // pin (BOOP-483): a per-decision routing choice loses to
-  // anything a call or the run named. The reverse order would
-  // discard a type-legal argument with no error and no log, which
-  // is the bug the precedence replaced.
-  return (req, callDeps = {}) => {
-    const policyModel =
-      callDeps.decisionName !== undefined
-        ? DECISION_POLICY[callDeps.decisionName].model
-        : undefined;
-    return callDecisions(req, {
+  // Precedence is `callDeps`, then `config`, then — inside
+  // `callDecisions` — the decision's policy row, then the module
+  // default, documented on DeciderConfig. `config` is what the call
+  // site resolved from Ctx; `callDeps` is what this one call asks
+  // for, so a call that names a model overrides the routed pin for
+  // that call only. The decision's `model` in `DECISION_POLICY`
+  // sits below the routed pin (BOOP-483): a per-decision routing
+  // choice loses to anything a call or the run named. The reverse
+  // order would discard a type-legal argument with no error and no
+  // log, which is the bug the precedence replaced.
+  return (req, callDeps = {}) =>
+    callDecisions(req, {
       ...callDeps,
       fetch: callDeps.fetch ?? fetchForCall,
       env: callDeps.env ?? envForCall,
-      model:
-        callDeps.model ??
-        config.model ??
-        policyModel ??
-        DEFAULT_DECISION_MODEL,
+      model: callDeps.model ?? config.model ?? undefined,
       sessionId: callDeps.sessionId ?? config.sessionId ?? null,
     });
-  };
 }
 
