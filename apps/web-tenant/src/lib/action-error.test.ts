@@ -1,7 +1,8 @@
 // BOOP-479 review: the receiver-failure copy table's classification.
-// A 5xx is the receiver's fault, so it must not tell the reader to
-// check a connection that is fine; a non-receiver throw still gets the
-// connection hint, and the statuses with their own sentence keep it.
+// A service-side fault (5xx) and a refusal the receiver already gave
+// (any other 4xx) must not tell the reader to check a connection that
+// works; the connection hint belongs to throws that never reached the
+// service.
 
 import { test } from "bun:test";
 import assert from "node:assert/strict";
@@ -14,6 +15,26 @@ test("a 5xx names the service, not the connection", () => {
     assert.match(copy, /service had a problem/);
     assert.doesNotMatch(copy, /connection/);
   }
+});
+
+test("an unmapped 4xx is a refusal, not a connection fault", () => {
+  for (const status of [400, 410, 413]) {
+    const copy = tenantActionError(new BoopApiError(status, `status ${status}`), "load runs");
+    assert.match(copy, /Refresh and try again/);
+    assert.doesNotMatch(copy, /connection/);
+  }
+});
+
+test("422 keeps the field when the receiver names one", () => {
+  const named = new BoopApiError(422, "invalid", {
+    field: "repo",
+    message: "required",
+  });
+  assert.equal(tenantActionError(named, "load runs"), "repo: required");
+
+  const unnamed = tenantActionError(new BoopApiError(422, "invalid"), "load runs");
+  assert.match(unnamed, /Refresh and try again/);
+  assert.doesNotMatch(unnamed, /connection/);
 });
 
 test("the statuses with their own sentence keep it", () => {

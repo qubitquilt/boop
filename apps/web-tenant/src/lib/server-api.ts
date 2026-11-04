@@ -1,6 +1,9 @@
 import { cookies, headers } from "next/headers";
 import { BoopApiError } from "@boop/api-client";
-import { tenantActionError } from "@/lib/action-error";
+import {
+  tenantActionError,
+  tenantServiceFailure,
+} from "@/lib/action-error";
 
 /**
  * BOOP-37 server-side data access. Next.js server
@@ -103,11 +106,12 @@ export function serverGetAll<T>(paths: string[]): Promise<T[]> {
 }
 
 /**
- * tenantServerError maps a ServerApiError through the same copy table
- * the client fetch path uses (BOOP-479), so a server-rendered first
- * page never grows a second wording list. The table lives in the
- * neutral action-error module; this wrapper stays beside the error
- * type it recognises.
+ * tenantServerError maps a failed server-side read to the copy table
+ * the client fetch path uses (BOOP-479). A ServerApiError keeps its
+ * status branch; anything else that escaped serverFetch (a transport
+ * failure, a malformed body) never reached the reader's browser, so it
+ * takes the service sentence instead of telling them to check a
+ * connection that is fine.
  */
 export function tenantServerError(error: unknown, action: string): string {
   if (error instanceof ServerApiError) {
@@ -116,5 +120,5 @@ export function tenantServerError(error: unknown, action: string): string {
       action,
     );
   }
-  return tenantActionError(error, action);
+  return tenantServiceFailure(action);
 }

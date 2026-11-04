@@ -11,6 +11,15 @@ import { BoopApiError } from "@boop/api-client";
  * instead, so a wording change is one edit.
  */
 
+/**
+ * A service-side failure: a 5xx, or a server-side fetch that threw
+ * before the reader's browser saw an answer. The connection hint would
+ * be wrong here — the reader's request reached the app.
+ */
+export function tenantServiceFailure(action: string): string {
+  return `We could not ${action} because the service had a problem. Try again in a moment.`;
+}
+
 /** Turn receiver statuses into a useful next step without exposing wire details. */
 export function tenantActionError(error: unknown, action: string): string {
   if (error instanceof BoopApiError) {
@@ -29,10 +38,14 @@ export function tenantActionError(error: unknown, action: string): string {
     if (error.status === 429) {
       return `The workspace has reached its current limit for ${action}. Try again later.`;
     }
-    // A 5xx is the receiver's fault, not the reader's connection: the
-    // old catch-all told them to check a connection that is fine.
     if (error.status >= 500) {
-      return `We could not ${action} because the service had a problem. Try again in a moment.`;
+      return tenantServiceFailure(action);
+    }
+    // Every other 4xx is still a refusal the receiver already gave —
+    // a 400, 410, 413, or a 422 without a field. The connection hint
+    // belongs to throws that never reached the service.
+    if (error.status >= 400) {
+      return `We could not ${action}. Refresh and try again, or ask a workspace admin if it keeps happening.`;
     }
   }
   return `We could not ${action}. Check your connection and try again.`;
