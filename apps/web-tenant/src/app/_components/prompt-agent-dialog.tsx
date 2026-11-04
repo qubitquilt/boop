@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Dialog,
@@ -14,6 +14,7 @@ import {
 import type { FixPromptCounts, PRFixPromptState } from "@boop/api-client/tenant";
 import { tenantActionError } from "@/lib/action-error";
 import { tenantApi } from "@/lib/client-api";
+import { promptCoverageText } from "@/lib/fix-prompt";
 
 /**
  * BOOP-482: the fix prompt BOOP-481 renders, handed to the reader as
@@ -64,6 +65,18 @@ export function PromptAgentDialog({
   const [loading, setLoading] = useState(false);
   const [copyNotice, setCopyNotice] = useState<CopyNotice | null>(null);
 
+  // Both callers build `source` inline, so its identity changes on any
+  // parent render while the coordinates do not. The effect keys on
+  // `scopeKey` and reads the object through a ref (the usePagedList
+  // pattern): an identity dependency would clear and refetch the prompt
+  // under the reader for a re-render that moved no input.
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  const scopeKey =
+    source.kind === "run"
+      ? `run:${source.runID}`
+      : `pr:${source.owner}/${source.repo}#${source.number}`;
+
   // One fetch per open, and one per filter change. The receiver applies
   // the filter, so the prompt text and the counts cannot disagree about
   // what was left out. `cancelled` keeps a slow answer to the previous
@@ -75,11 +88,12 @@ export function PromptAgentDialog({
     setError(null);
     setPrompt(null);
     setCopyNotice(null);
+    const current = sourceRef.current;
 
     void (async () => {
       try {
-        if (source.kind === "run") {
-          const res = await tenantApi().getTenantRunFixPrompt(slug, source.runID);
+        if (current.kind === "run") {
+          const res = await tenantApi().getTenantRunFixPrompt(slug, current.runID);
           if (!cancelled) {
             setPrompt({
               text: res.prompt,
@@ -90,9 +104,9 @@ export function PromptAgentDialog({
         } else {
           const res = await tenantApi().getTenantPRFixPrompt(
             slug,
-            source.owner,
-            source.repo,
-            source.number,
+            current.owner,
+            current.repo,
+            current.number,
             state,
           );
           if (!cancelled) {
@@ -113,7 +127,7 @@ export function PromptAgentDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, state, slug, source]);
+  }, [open, state, slug, scopeKey]);
 
   async function copyPrompt() {
     if (!prompt) return;
@@ -182,7 +196,7 @@ export function PromptAgentDialog({
           {prompt ? (
             <>
               <p role="status" className="m-0 text-sm text-muted-foreground">
-                {coverageText(prompt)}
+                {promptCoverageText(prompt.counts, prompt.truncated)}
               </p>
               {/* Focusable so a keyboard reader can scroll the prompt, not
                   only reach the copy action. */}
@@ -230,15 +244,4 @@ export function PromptAgentDialog({
       </Dialog>
     </>
   );
-}
-
-/** The coverage line the prompt's own header renders, worded for the dialog. */
-function coverageText({ counts, truncated }: LoadedPrompt): string {
-  const { included, total, excluded } = counts;
-  const base = `Coverage: ${included} of ${total} ${total === 1 ? "finding" : "findings"} shown`;
-  if (truncated) {
-    return `${base} (${excluded} excluded by the filter or the 200-row cap). More findings match than the prompt names.`;
-  }
-  if (excluded === 0) return `${base}.`;
-  return `${base} (${excluded} excluded by the filter).`;
 }

@@ -206,7 +206,9 @@ Scenario("the prompt dialog follows the findings state filter", async ({ I }) =>
   await I.usePlaywrightTo("grant clipboard access", async ({ page }) => {
     await page
       .context()
-      .grantPermissions(["clipboard-write"], { origin: SURFACES.tenant });
+      .grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: SURFACES.tenant,
+      });
   });
 
   I.click({ role: "button", name: "Prompt agent", exact: true });
@@ -248,6 +250,12 @@ Scenario("the prompt dialog follows the findings state filter", async ({ I }) =>
 
     await dialog.getByRole("button", { name: "Copy prompt", exact: true }).click();
     await dialog.getByText("Copied to the clipboard.").waitFor({ timeout: 5000 });
+    // The notice alone only proves the button fired. The clipboard must
+    // hold the prompt on screen, for the filter that is on screen.
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    if (copied !== all) {
+      throw new Error("the clipboard does not hold the prompt that is shown");
+    }
   });
 
   I.seeNoConsoleErrors();
@@ -281,8 +289,13 @@ Scenario("the run prompt dialog shows the actionable prompt", async ({ I }) => {
     await dialog.getByText("Coverage: 1 of 1 finding shown.").waitFor();
     // The hint is the CLI command for this run, default include.
     await dialog.getByText("boop runs prompt run-99").waitFor();
-    // The run scope keeps the actionables: no lifecycle filter.
-    if ((await dialog.getByRole("radio", { name: "Open", exact: true }).count()) !== 0) {
+    // The run scope keeps the actionables: no lifecycle filter at all,
+    // not merely no radio with that label.
+    if (
+      (await dialog
+        .getByRole("radiogroup", { name: "Findings to include" })
+        .count()) !== 0
+    ) {
       throw new Error("the run dialog offered a state filter");
     }
   });

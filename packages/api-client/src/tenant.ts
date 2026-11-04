@@ -53,10 +53,16 @@ export type TenantAuditResponse = components["schemas"]["TenantAuditResponse"];
 export type RunStatus = components["schemas"]["RunStatus"];
 export type TrackedPRReviewStatus = components["schemas"]["TrackedPRReviewStatus"];
 export type FixPromptCounts = components["schemas"]["FixPromptCounts"];
-export type TenantRunFixPrompt = components["schemas"]["TenantRunFixPromptResponse"];
-export type TenantPRFixPrompt = components["schemas"]["TenantPRFixPromptResponse"];
-export type RunFixPromptInclude = TenantRunFixPrompt["include"];
-export type PRFixPromptState = TenantPRFixPrompt["state"];
+export type TenantRunFixPromptResponse = components["schemas"]["TenantRunFixPromptResponse"];
+export type TenantPRFixPromptResponse = components["schemas"]["TenantPRFixPromptResponse"];
+// The filters, read off the operations' query parameters (the request
+// contract) rather than the response's echo of them.
+export type RunFixPromptInclude = NonNullable<
+  NonNullable<operations["getTenantRunFixPrompt"]["parameters"]["query"]>["include"]
+>;
+export type PRFixPromptState = NonNullable<
+  NonNullable<operations["getTenantPRFixPrompt"]["parameters"]["query"]>["state"]
+>;
 
 /**
  * tenantLoginURL builds the receiver OAuth entry point for
@@ -87,12 +93,12 @@ export class TenantApiClient extends BoopApiClient {
     id: string,
     runId: string,
     include?: RunFixPromptInclude,
-  ): Promise<TenantRunFixPrompt> {
+  ): Promise<TenantRunFixPromptResponse> {
     const query = include ? `?include=${encodeURIComponent(include)}` : "";
     return (await this.dispatchJSON(
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/fix-prompt${query}`,
-    )) as TenantRunFixPrompt;
+    )) as TenantRunFixPromptResponse;
   }
 
   /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number} — the one-fetch PR detail (BOOP-122). */
@@ -110,12 +116,12 @@ export class TenantApiClient extends BoopApiClient {
     repo: string,
     number: number,
     state?: PRFixPromptState,
-  ): Promise<TenantPRFixPrompt> {
+  ): Promise<TenantPRFixPromptResponse> {
     const query = state ? `?state=${encodeURIComponent(state)}` : "";
     return (await this.dispatchJSON(
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/fix-prompt${query}`,
-    )) as TenantPRFixPrompt;
+    )) as TenantPRFixPromptResponse;
   }
 
   /** GET .../runs/{runID}/findings — the findings tab. */
