@@ -36,6 +36,7 @@ import { buttonVariants } from "../components/ui/button";
 export type ButtonProps = {
   variant?: "primary" | "secondary" | "danger" | "ghost";
   size?: "sm" | "md";
+  /** Replaced by the spinner while `loading` is true. */
   icon?: ReactNode;
   children: ReactNode;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;

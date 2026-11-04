@@ -208,7 +208,7 @@ export function CostTable({
         >
           <thead>
             <tr>
-              {columns.map((c) => (
+              {columns.map((c, index) => (
                 <th
                   key={c.key}
                   onClick={() => toggleSort(c.key)}
@@ -226,7 +226,7 @@ export function CostTable({
                         : "descending"
                       : undefined
                   }
-                  style={headCell}
+                  style={index === 0 ? { ...headCell, textAlign: "left" } : headCell}
                   title={`Sort by ${c.header}`}
                   className="cursor-pointer select-none text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >

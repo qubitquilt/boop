@@ -4,7 +4,7 @@ import { cn } from "../lib/utils";
 import { Input as ShadcnInput } from "../components/ui/input";
 
 // A plain text input that matches the surface. The form primitives
-// (ConfigForm, TimeRangePicker, SecretInput) use their own inputs;
+// (TimeRangePicker, SecretInput, FeedbackForm) use their own inputs;
 // this one is for free-form page inputs like the audit-page filter
 // form and the settings persona text fields.
 //

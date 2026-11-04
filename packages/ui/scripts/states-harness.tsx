@@ -364,12 +364,14 @@ function StatesPage() {
 
       <Section title="DataTable empty" note="the empty row is the state a filter can reach.">
         <div className="w-full min-w-0">
+          <Surface>
           <DataTable<Row>
             columns={[{ key: "name", header: "Run" }]}
             rows={[]}
             rowKey={(r) => r.name}
             emptyLabel="No runs match these filters."
           />
+          </Surface>
         </div>
       </Section>
 
@@ -384,12 +386,14 @@ function StatesPage() {
       </Section>
 
       <Section title="SecretInput" note="idle, busy (aria-busy), disabled.">
-        <SecretInput
-          fingerprint="sk-...4f2a"
-          rotatedAt="2026-10-30"
-          onReplace={() => new Promise<void>((r) => setTimeout(r, 400))}
-        />
-        <SecretInput disabled />
+        <div className="w-full min-w-0 overflow-x-auto">
+          <SecretInput
+            fingerprint="sk-...4f2a"
+            rotatedAt="2026-10-30"
+            onReplace={() => new Promise<void>((r) => setTimeout(r, 400))}
+          />
+          <SecretInput disabled />
+        </div>
       </Section>
 
       <Section title="FeedbackForm" note="rating radiogroup, select, comment, findings, submit; busy, failed, submitted.">
@@ -509,7 +513,7 @@ function StatesPage() {
 
       <Section title="StageTimeline" note="passed, running, unknown; the running state pulses, and must stop under reduced motion.">
         <div className="w-full min-w-0">
-          <StageTimeline stages={STAGES} startedAt="2026-11-04T10:00:00Z" />
+          <StageTimeline stages={STAGES} startedAt="2026-11-04T10:00:00Z" endedAt="2026-11-04T10:01:00Z" />
         </div>
       </Section>
 
@@ -578,7 +582,7 @@ function ShellPage() {
       usage={{
         label: "Monthly reviews",
         value: "62%",
-        used: 62,
+        used: 0.62,
         detail: "62 of 100 reviews",
         onClick: () => {},
       }}

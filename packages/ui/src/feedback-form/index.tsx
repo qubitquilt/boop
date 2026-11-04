@@ -189,8 +189,11 @@ export function FeedbackForm({
             // A 28px square keeps the dot legible while giving the
             // pointer a real target; the 18px glyph alone sits under
             // the app's 28px minimum for interactive elements.
-            className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 transition-colors hover:opacity-80 active:opacity-60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
-              n <= rating ? "text-primary" : "text-text-disabled"
+            // Interaction raises contrast instead of dimming the dot.
+            className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
+              n <= rating
+                ? "text-primary hover:text-primary/90"
+                : "text-text-disabled hover:text-muted-foreground active:text-foreground"
             }`}
           >
             {/* The glyph is a lucide circle, not a bullet character: the UI font has no

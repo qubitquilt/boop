@@ -180,6 +180,95 @@ Scenario("the header renders the PR facts and the runs table links out", async (
   });
 });
 
+Scenario("the findings status filter is keyboard operable", async ({ I }) => {
+  await openTenant(I, { path: "/prs/qubitquilt/boop/357" });
+  await I.usePlaywrightTo("drive the toggle group by keyboard", async ({ page }) => {
+    // BOOP-495: the group is a radiogroup whose root takes the tab stop
+    // and forwards focus to its active item. That forwarding is why a
+    // scanner that only reads document.activeElement calls the root
+    // unreachable; this test drives the real keys instead.
+    const group = page.locator('[data-slot="toggle-group"]').first();
+    await group.waitFor({ timeout: 10000 });
+    if ((await group.getAttribute("role")) !== "radiogroup") {
+      throw new Error(`status filter is not a radiogroup: ${await group.getAttribute("role")}`);
+    }
+    const items = group.locator('[data-slot="toggle-group-item"]');
+    if ((await items.count()) < 2) throw new Error("expected at least two status options");
+
+    // Enter the group the way a keyboard reader does: the root takes the
+    // tab stop and forwards focus to the active option on the same press.
+    await group.focus();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("data-slot") === "toggle-group-item",
+      undefined,
+      { timeout: 5000 },
+    );
+    const entered = await page.evaluate(
+      () => document.activeElement?.getAttribute("data-slot") ?? "",
+    );
+    if (entered !== "toggle-group-item") {
+      throw new Error(`focus did not reach an option, it landed on: ${entered}`);
+    }
+
+    const before = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-slot="toggle-group-item"]')].map((b) =>
+        b.getAttribute("aria-checked"),
+      ),
+    );
+    const stopBefore = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-slot="toggle-group-item"]')].findIndex(
+        (b) => b.getAttribute("tabindex") === "0",
+      ),
+    );
+    await page.keyboard.press("ArrowRight");
+    // Wait for the roving stop to move, not for a fixed sleep.
+    await page.waitForFunction(
+      (from) =>
+        [...document.querySelectorAll('[data-slot="toggle-group-item"]')].findIndex(
+          (b) => b.getAttribute("tabindex") === "0",
+        ) !== from,
+      stopBefore,
+      { timeout: 5000 },
+    );
+    const movedTo = await page.evaluate(
+      () => document.activeElement?.textContent?.trim() ?? "",
+    );
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      (prev) =>
+        [...document.querySelectorAll('[data-slot="toggle-group-item"]')]
+          .map((b) => b.getAttribute("aria-checked"))
+          .join() !== prev,
+      before.join(),
+      { timeout: 5000 },
+    );
+    const after = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-slot="toggle-group-item"]')].map((b) =>
+        b.getAttribute("aria-checked"),
+      ),
+    );
+    if (JSON.stringify(before) === JSON.stringify(after)) {
+      throw new Error(`Space did not change the selection (${movedTo}): ${JSON.stringify(after)}`);
+    }
+    if (after.filter((v) => v === "true").length !== 1) {
+      throw new Error(`expected exactly one checked option, got ${JSON.stringify(after)}`);
+    }
+
+    // The checked option has to look different, not only announce it.
+    const look = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-slot="toggle-group-item"]')].map((b) => {
+        const cs = getComputedStyle(b);
+        return `${cs.backgroundColor}|${cs.borderColor}|${cs.color}`;
+      }),
+    );
+    const on = look.filter((_, i) => after[i] === "true");
+    const off = look.filter((_, i) => after[i] !== "true");
+    for (const a of on) {
+      if (off.includes(a)) throw new Error("the selected option looks identical to an unselected one");
+    }
+  });
+});
+
 Scenario("a severity tag filters the findings table", async ({ I }) => {
   await openTenant(I, { path: "/prs/qubitquilt/boop/357" });
   await I.usePlaywrightTo("settle the PR page", async ({ page }) => {

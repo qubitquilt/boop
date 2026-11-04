@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>contrast gate negative control</title>
+    <!--
+      Negative control for scripts/check-state-contrast.ts (BOOP-495).
+
+      Every case below has a ratio that can be computed by hand, so the
+      gate can be checked against arithmetic instead of against itself.
+      Cases 1, 3, 6 and 8 must fail; case 4 must report incomplete.
+      Case 2 must pass. Case 5 is an icon and needs a separate non-text
+      contrast audit. Case 7 is disabled and exempt under WCAG 1.4.3.
+
+        1. #777777 on #ffffff        = 4.48:1  (needs 4.5)  FAIL
+        2. #767676 on #ffffff        = 4.54:1  (needs 4.5)  PASS
+        3. rgba(0,0,0,0.4) on #fff   = #999999 = 2.85:1     FAIL
+        4. #777777 over a white gradient = 4.48:1           FAIL
+        5. icon-only #777777 on #fff = 4.48:1  (needs 3)    PASS
+           (currentColor, the way every icon in this package paints)
+        6. opacity:0.5, #000 on #fff = #808080 = 3.95:1     FAIL
+        7. disabled, #999 on #fff    exempt                 not measured
+    -->
+    <style>
+      body {
+        background: #ffffff;
+        color: #111111;
+        font-family: system-ui, sans-serif;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        align-items: flex-start;
+      }
+      button {
+        border: 0;
+        padding: 8px 12px;
+        font-size: 14px;
+        font-weight: 400;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="case-1" style="background: #ffffff; color: #777777">Case 1 gray 777</button>
+    <button id="case-2" style="background: #ffffff; color: #767676">Case 2 gray 767676</button>
+    <button id="case-3" style="background: #ffffff; color: rgba(0, 0, 0, 0.4)">
+      Case 3 alpha 40%
+    </button>
+    <button
+      id="case-4"
+      style="background: linear-gradient(#ffffff, #ffffff); color: #777777"
+    >
+      Case 4 gradient white
+    </button>
+    <button
+      id="case-5"
+      aria-label="Case 5 icon only"
+      style="background: #ffffff; color: #777777"
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 8h12" stroke="currentColor" stroke-width="2" />
+      </svg>
+    </button>
+    <button id="case-6" style="background: #ffffff; color: #000000; opacity: 0.5">
+      Case 6 opacity half
+    </button>
+    <button id="case-7" disabled style="background: #ffffff; color: #999999">
+      Case 7 disabled exempt
+    </button>
+    <button id="case-8" style="background: #ffffff; color: #000000">
+      <span style="color: #777777">Case 8 descendant text</span>
+    </button>
+  </body>
+</html>
