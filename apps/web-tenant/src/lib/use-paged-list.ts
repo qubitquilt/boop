@@ -44,8 +44,8 @@ export type ListPage<T> = {
 };
 
 type LoadOptions = {
-  /** The cursor to fetch with: null for a first page. */
-  nextCursor: string | null;
+  /** The cursor to fetch from: null for a first page. */
+  fromCursor: string | null;
   /** Replace the rows (a first page) or append to them (Load more). */
   mode: "replace" | "append";
   /** The filter key this request belongs to; defaults to the live one. */
@@ -86,12 +86,12 @@ export function usePagedList<T>({
   const mountedRef = useRef(false);
 
   const load = useCallback(
-    async ({ nextCursor, mode, requestKey = queryKeyRef.current }: LoadOptions) => {
+    async ({ fromCursor, mode, requestKey = queryKeyRef.current }: LoadOptions) => {
       const requestId = ++requestIdRef.current;
       setLoading(true);
       setError(null);
       try {
-        const page = await fetchRef.current(nextCursor);
+        const page = await fetchRef.current(fromCursor);
         // A superseded request, or one issued under a filter set that
         // has since changed, must not touch the list (review #6 F1).
         if (requestId !== requestIdRef.current) return;
@@ -122,14 +122,14 @@ export function usePagedList<T>({
       return;
     }
     const t = setTimeout(
-      () => void load({ nextCursor: null, mode: "replace" }),
+      () => void load({ fromCursor: null, mode: "replace" }),
       150,
     );
     return () => clearTimeout(t);
   }, [queryKey, load]);
 
   const reload = useCallback(
-    () => void load({ nextCursor: null, mode: "replace" }),
+    () => void load({ fromCursor: null, mode: "replace" }),
     [load],
   );
   // While the debounced refetch for a new filter set is in flight, the
@@ -141,7 +141,7 @@ export function usePagedList<T>({
     // set with it, and the response is tagged with that key anyway.
     if (!validCursor || cursorKey !== queryKeyRef.current) return;
     void load({
-      nextCursor: validCursor,
+      fromCursor: validCursor,
       mode: "append",
       requestKey: cursorKey,
     });

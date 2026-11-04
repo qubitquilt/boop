@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   dontSeeTextLoose,
   gotoTolerant,
+  runRequestPaths,
   seeElementVisible,
   seeKpi,
   seeTextLoose,
@@ -309,4 +310,66 @@ test("seeTextLoose names the missing text on a timeout", async () => {
   const page = fakeTextPage({ fail: "timeout" });
   const I = { usePlaywrightTo: async (_description, fn) => fn({ page }) };
   await assert.rejects(() => seeTextLoose(I, "x"), /x/);
+});
+
+/** Stub the mock log endpoint so the guard branches run without a server. */
+function stubFetch(response) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => response;
+  return () => {
+    globalThis.fetch = real;
+  };
+}
+
+test("a failed log read names the label and status", async () => {
+  const restore = stubFetch({
+    ok: false,
+    status: 503,
+    json: async () => ({ error: "unavailable" }),
+  });
+  try {
+    await assert.rejects(
+      runRequestPaths("the run open"),
+      /the run open: the mock request log answered 503/,
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("a log body without a requests array is rejected", async () => {
+  const restore = stubFetch({ ok: true, status: 200, json: async () => ({}) });
+  try {
+    await assert.rejects(
+      runRequestPaths("the findings switch"),
+      /the findings switch: the mock request log returned no requests array/,
+    );
+  } finally {
+    restore();
+  }
+});
+
+test("a good log is deduped and narrowed to the run", async () => {
+  const restore = stubFetch({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      requests: [
+        { path: "/api/tenants/acme/runs/run-99" },
+        { path: "/api/tenants/acme/runs/run-99" },
+        { path: "/api/tenants/acme/runs/run-99/findings" },
+        { path: "/api/tenants/acme/runs" },
+        { path: "/api/tenants/acme" },
+      ],
+    }),
+  });
+  try {
+    assert.deepEqual(await runRequestPaths(), [
+      "/api/tenants/acme/runs/run-99",
+      "/api/tenants/acme/runs/run-99/findings",
+      "/api/tenants/acme/runs",
+    ]);
+  } finally {
+    restore();
+  }
 });

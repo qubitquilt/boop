@@ -2,34 +2,13 @@ import {
   MOCK_RECEIVER,
   clickUntilSelected,
   openTenant,
+  runRequestPaths,
   seeKpi,
   seeTextLoose,
   SURFACES,
 } from "./support.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * The run-scoped paths the mock receiver recorded since the last reset.
- * A failed log read names the scenario and the status instead of
- * surfacing a destructuring error (BOOP-479 review #6).
- */
-async function runRequestPaths(label = "request log") {
-  const res = await fetch(`${MOCK_RECEIVER}/mock/requests`);
-  if (!res.ok) {
-    throw new Error(`${label}: the mock request log answered ${res.status}`);
-  }
-  const body = await res.json();
-  const requests = body?.requests;
-  if (!Array.isArray(requests)) {
-    throw new Error(`${label}: the mock request log returned no requests array`);
-  }
-  return [...new Set(requests.map((r) => r.path))].filter(
-    (path) =>
-      path === "/api/tenants/acme/runs" ||
-      path.startsWith("/api/tenants/acme/runs/run-99"),
-  );
-}
 
 /**
  * Wait for the run-scoped request set to settle on `expect`, failing if
