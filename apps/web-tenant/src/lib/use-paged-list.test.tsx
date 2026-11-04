@@ -72,12 +72,16 @@ test("a filter change invalidates the cursor before the refetch lands", async ()
 
   // Typing filter B re-renders immediately; the debounced refetch has
   // not fired, so there is no valid next page for B yet.
+  // `staleLoadMore` is the handler captured before the change: it must
+  // not page B from A's position (review #868 B1).
+  const staleLoadMore = harness.latest.state?.loadMore;
   harness.update("filter-b");
   assert.equal(harness.latest.state?.cursor, null);
 
-  // Load more is a no-op in that window: the old position is never
-  // sent with the new filter set.
+  // Neither the current handler (no cursor for B) nor the stale one
+  // (A's cursor, B's filter set) may send a request.
   harness.latest.state?.loadMore();
+  staleLoadMore?.();
   assert.deepEqual(harness.calls, []);
 
   // When the debounced refetch lands it fetches the first page (null

@@ -20,9 +20,11 @@ export const SURFACES = {
 export const MOCK_RECEIVER = `http://127.0.0.1:${PORT_RECEIVER}`;
 
 /**
- * The run-scoped paths the mock receiver recorded since the last reset.
- * A failed read names the caller's label and the status instead of
- * surfacing a destructuring error (BOOP-479 review #868).
+ * The run-scoped paths the mock receiver recorded since the last reset,
+ * narrowed to this suite's fixtures: the acme tenant, its runs list,
+ * and run-99's slices. A failed read names the caller's label and the
+ * status instead of surfacing a destructuring error (BOOP-479 review
+ * #868). A caller watching another tenant or run needs its own filter.
  */
 export async function runRequestPaths(label = "request log") {
   const res = await fetch(`${MOCK_RECEIVER}/mock/requests`);

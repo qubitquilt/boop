@@ -83,7 +83,10 @@ export function usePagedList<T>({
   const queryKeyRef = useRef(queryKey);
   queryKeyRef.current = queryKey;
   const requestIdRef = useRef(0);
-  const mountedRef = useRef(false);
+  // The filter key the last refetch was scheduled for. Comparing keys
+  // instead of a one-shot mounted flag keeps the mount skip correct
+  // under React's dev-mode effect replay (review #868 TRAP-1).
+  const lastQueryKeyRef = useRef(queryKey);
 
   const load = useCallback(
     async ({ fromCursor, mode, requestKey = queryKeyRef.current }: LoadOptions) => {
@@ -114,13 +117,12 @@ export function usePagedList<T>({
 
   useEffect(() => {
     // The server page already rendered the default-filter first page,
-    // so the mount run is skipped; every later filter change still
-    // refetches through the same 150ms debounce the all-client pages
-    // used, minus the redundant first fetch.
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return;
-    }
+    // so the first effect run is skipped. Comparing the key (rather
+    // than a one-shot mounted flag) also skips React's dev-mode effect
+    // replay; every later filter change still refetches through the
+    // same 150ms debounce the all-client pages used.
+    if (lastQueryKeyRef.current === queryKey) return;
+    lastQueryKeyRef.current = queryKey;
     const t = setTimeout(
       () => void load({ fromCursor: null, mode: "replace" }),
       150,
