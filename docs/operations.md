@@ -680,7 +680,9 @@ kubectl -n dev-tools set env deploy/boop-receiver RETRO_SAMPLER_INTERVAL=0
 
 Nothing else is needed. There is no queue to drain and no partial state:
 retrospective rows are already written, and the loop resumes exactly where
-it left off when you set the interval back.
+it left off when you set the interval back. Submission retries pause with the
+loop: rows keep their `retry_after` and resume on the next tick once the
+interval is restored.
 
 #### Budget exhausted
 
@@ -710,6 +712,29 @@ WHERE status = 'running' AND started_at < now() - interval '15 minutes';
 
 If that query returns rows long after a tick, the loop is off — see the
 kill switch above.
+
+#### A retrospective failed at submission
+
+The row is written before the Job is submitted, so a transient KMS or store
+failure lands on the row rather than costing the sample. The sampler tick
+re-attempts those rows (BOOP-442): three attempts in total, at least ten
+minutes apart, and only inside the 24h sampling window and the current
+`RETRO_REPO_ALLOWLIST`. A retry that succeeds puts the row back to `pending`
+and clears the stale error.
+
+```sql
+SELECT id, run_id, tenant_id, submit_attempts, retry_after, error
+FROM retrospectives
+WHERE status = 'failed' AND retry_after IS NOT NULL
+ORDER BY retry_after ASC;
+```
+
+After the third failure `retry_after` is NULL and the row stays `failed`:
+that is the terminal signal, and `error` holds the last real cause. A row at
+`submit_attempts = 3` will not recover on its own; fix the tenant key or the
+KMS, and only re-sample by hand if the reviewed run is still inside the
+window. A run failure (a Job that started and died) never enters this set:
+the submission path is the only writer of `retry_after`.
 
 #### Empty themes
 

@@ -21,11 +21,45 @@ import (
 	"encoding/json"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
 // DefaultRetroMaxPerWindow is the per-window candidate cap.
 const DefaultRetroMaxPerWindow = 20
+
+// RetroSubmitMaxAttempts bounds how many times the receiver tries to create a
+// retrospective's Job, including the first try (BOOP-442).
+//
+// Three matches the runner's DEFAULT_MAX_ATTEMPTS for stage retries, and the
+// job is the same shape of problem: one transient KMS or store blip still
+// heals, while a tenant whose key is permanently broken stops after two extra
+// attempts instead of looping every tick. The cap is a constant rather than
+// another env var because there is no operator decision here: the sampler
+// interval already paces the retries.
+const RetroSubmitMaxAttempts = 3
+
+// RetroSubmitRetryDelay is the minimum spacing between submission attempts.
+//
+// The effective spacing is the sampler interval or this, whichever is later,
+// because the pass runs once per tick. The floor exists for the multi-replica
+// case: two samplers can both see a due row, and without a delay they could
+// spend the whole budget inside one tick. Ten minutes is long enough for that,
+// and short enough that a real blip heals inside the hour. At three attempts,
+// exponential backoff would add state for no benefit.
+const RetroSubmitRetryDelay = 10 * time.Minute
+
+// RetroSubmitMaxAge is how old a sampled retrospective may be and still be
+// retried. It matches the sampler's own 24h window and the evidence packet's
+// horizon: a retry exists to recover a blip, not to resurrect a sample from a
+// previous day after the loop was off.
+const RetroSubmitMaxAge = 24 * time.Hour
+
+// retroRetryBatchLimit bounds one tick's retry pass. It is independent of the
+// new-candidate quota: a retry is not a new sample and does not consume a
+// stratum slot.
+const retroRetryBatchLimit = 10
 
 // DefaultRetroMonthlyBudgetUSD is BOOP-105's monthly ceiling — the BACKSTOP.
 //
@@ -121,6 +155,10 @@ type RetroSamplerDeps struct {
 	// RunID seeds the retrospective's own id, so a re-run of the same
 	// candidate collides on UNIQUE(run_id) exactly as two replicas would.
 	RunID func(runID string) string
+	// SubmitRetryDelay is the minimum spacing between submission attempts on
+	// the retry pass. Zero schedules the next attempt immediately, which is
+	// what a test wants; the production wrapper passes RetroSubmitRetryDelay.
+	SubmitRetryDelay time.Duration
 }
 
 // sampleRetrospectivesOnce is one tick, extracted for testability — the same
@@ -134,6 +172,7 @@ func (h *Handler) sampleRetrospectivesOnce(
 	return h.sampleRetrospectivesOnceDeps(ctx, repoAllowlist, maxPerWindow, RetroSamplerDeps{
 		MonthlyBudgetUSD: monthlyBudgetUSD,
 		RunID:            func(runID string) string { return "retro-" + runID },
+		SubmitRetryDelay: RetroSubmitRetryDelay,
 	})
 }
 
@@ -192,6 +231,24 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 		h.logger.Warn("retro sweep failed", "err", err)
 	}
 
+	// The submission-retry pass (BOOP-442). A retrospective row is written
+	// BEFORE its Job is submitted, so a transient KMS, store, or K8s failure
+	// leaves a row that UNIQUE (run_id) then skips on every later tick. This
+	// pass re-attempts those rows, bounded by RetroSubmitMaxAttempts.
+	//
+	// It runs after the sweep so a row this tick marked failed at run time is
+	// already terminal, and after the budget gate so an exhausted ceiling
+	// dispatches nothing at all, retries included. Best-effort like the sweep:
+	// a broken retry query must not stop this tick's new sampling.
+	retried := 0
+	if deps.BuildJob != nil {
+		n, rerr := h.retryFailedRetrospectiveSubmissions(ctx, repoAllowlist, deps)
+		if rerr != nil {
+			h.logger.Warn("retro submit retry pass failed", "err", rerr)
+		}
+		retried = n
+	}
+
 	// The scope-violation alarm (BOOP-105). The most important guard in the
 	// feature is a prompt line, and prompt lines do not fail loudly when
 	// they stop working — they quietly produce the output the feature
@@ -212,7 +269,7 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 	if len(candidates) == 0 {
 		h.logger.Info("retrospective sampler: no candidates",
 			"window_seed", windowSeed, "eligible_by_stratum", eligibility)
-		return 0, nil
+		return retried, nil
 	}
 
 	// One audit row per BATCH, not per candidate: a tick is the unit an
@@ -228,16 +285,20 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 	dispatched := 0
 	for _, c := range candidates {
 		row := store.Retrospective{
-			ID:            deps.RunID(c.RunID),
-			RunID:         c.RunID,
-			TenantID:      c.TenantID,
-			Stratum:       c.Stratum,
-			WindowSeed:    c.WindowSeed,
-			Status:        store.RetroStatusPending,
-			ReviewedOwner: c.Owner,
-			ReviewedRepo:  c.Repo,
-			ReviewedPR:    c.PRNumber,
-			ReviewedSHA:   c.HeadSHA,
+			ID:         deps.RunID(c.RunID),
+			RunID:      c.RunID,
+			TenantID:   c.TenantID,
+			Stratum:    c.Stratum,
+			WindowSeed: c.WindowSeed,
+			Status:     store.RetroStatusPending,
+			// The insert IS the first submission attempt: it is immediately
+			// followed by the K8s call, and the attempt is spent before that
+			// side effect so a crash cannot hand the row a fresh budget.
+			SubmitAttempts: 1,
+			ReviewedOwner:  c.Owner,
+			ReviewedRepo:   c.Repo,
+			ReviewedPR:     c.PRNumber,
+			ReviewedSHA:    c.HeadSHA,
 		}
 		// UNIQUE (run_id) is the arbiter: on a conflict another sampler
 		// won, so skip rather than dispatching a duplicate Job.
@@ -262,18 +323,135 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 			continue
 		}
 		if err := deps.BuildJob(c, c.WindowSeed); err != nil {
-			// One bad candidate must not abort the batch.
-			h.logger.Warn("retrospective: job build failed",
-				"run_id", c.RunID, "err", err)
-			if _, uerr := h.store.UpdateRetrospectiveStatus(
-				ctx, row.ID, store.RetroStatusFailed, err.Error()); uerr != nil {
-				h.logger.Warn("retrospective: mark failed", "run_id", c.RunID, "err", uerr)
-			}
+			// One bad candidate must not abort the batch. The row was just
+			// created with attempt 1 spent, so this records the failure and
+			// schedules the next attempt while the budget allows one.
+			h.recordSubmitFailure(ctx, row.ID, c.RunID, row.SubmitAttempts, err, deps.SubmitRetryDelay)
 			continue
 		}
 		dispatched++
 	}
-	return dispatched, nil
+	return dispatched + retried, nil
+}
+
+// retryFailedRetrospectiveSubmissions re-attempts the Jobs whose submission
+// failed on an earlier tick (BOOP-442).
+//
+// Selection is submission failures only: retry_after is written solely by
+// recordSubmitFailure, so a row the stuck sweep marked failed (a Job that ran
+// and died) can never enter this set. The candidate is rebuilt from the row
+// rather than re-selected, so the retry keeps the original run, stratum, and
+// window seed and does not depend on the run row still existing.
+func (h *Handler) retryFailedRetrospectiveSubmissions(
+	ctx context.Context,
+	repoAllowlist []string,
+	deps RetroSamplerDeps,
+) (int, error) {
+	now := time.Now().UTC()
+	rows, err := h.store.ListRetrospectivesAwaitingSubmitRetry(
+		ctx, now, now.Add(-RetroSubmitMaxAge),
+		RetroSubmitMaxAttempts, retroRetryBatchLimit, repoAllowlist)
+	if err != nil {
+		return 0, err
+	}
+	retried := 0
+	for _, r := range rows {
+		// The compare-and-set is the arbiter between replicas: only one of
+		// two samplers that both read this row spends the attempt.
+		won, err := h.store.ClaimRetrospectiveSubmitRetry(ctx, r.ID, r.SubmitAttempts)
+		if err != nil {
+			h.logger.Warn("retrospective retry: claim",
+				"retro", r.ID, "run_id", r.RunID, "err", err)
+			continue
+		}
+		if !won {
+			continue
+		}
+		attempt := r.SubmitAttempts + 1
+		err = deps.BuildJob(storedRetroCandidate(r), r.WindowSeed)
+		if err == nil {
+			if _, merr := h.store.MarkRetrospectiveRetryDispatched(ctx, r.ID); merr != nil {
+				h.logger.Warn("retrospective retry: mark dispatched",
+					"retro", r.ID, "run_id", r.RunID, "err", merr)
+			}
+			h.logger.Info("retrospective retry dispatched",
+				"retro", r.ID, "run_id", r.RunID, "stratum", r.Stratum,
+				"attempt", attempt, "max_attempts", RetroSubmitMaxAttempts)
+			retried++
+			continue
+		}
+		// The Job name is deterministic from the run id, so an existing Job is
+		// this run's. A second create cannot improve it, and treating it as a
+		// retryable failure would just burn the remaining budget against an
+		// AlreadyExists wall. Terminal, with the API error kept on the row: a
+		// Job exists, and the operator can look at it.
+		if apierrors.IsAlreadyExists(err) {
+			if _, merr := h.store.MarkRetrospectiveSubmitFailed(ctx, r.ID, err.Error(), nil); merr != nil {
+				h.logger.Warn("retrospective retry: mark terminal",
+					"retro", r.ID, "run_id", r.RunID, "err", merr)
+			}
+			h.logger.Warn("retrospective retry stopped: a Job already exists for this run",
+				"retro", r.ID, "run_id", r.RunID,
+				"attempt", attempt, "max_attempts", RetroSubmitMaxAttempts)
+			continue
+		}
+		h.recordSubmitFailure(ctx, r.ID, r.RunID, attempt, err, deps.SubmitRetryDelay)
+	}
+	return retried, nil
+}
+
+// storedRetroCandidate rebuilds the candidate a retry needs from the row.
+// Every field was snapshotted at dispatch time, so a retry does not re-read the
+// run (which may since have been pruned) and keeps the original attribution.
+func storedRetroCandidate(r store.Retrospective) store.RetroCandidate {
+	return store.RetroCandidate{
+		RunID:      r.RunID,
+		TenantID:   r.TenantID,
+		Owner:      r.ReviewedOwner,
+		Repo:       r.ReviewedRepo,
+		PRNumber:   r.ReviewedPR,
+		HeadSHA:    r.ReviewedSHA,
+		Stratum:    r.Stratum,
+		WindowSeed: r.WindowSeed,
+	}
+}
+
+// recordSubmitFailure marks a retrospective failed at submission and schedules
+// its next attempt while the budget allows one (BOOP-442). The attempt is
+// already spent when this runs: the row insert counts the first, each retry
+// claim counts the next.
+//
+// The last error is kept verbatim in every case. The attempts count and a NULL
+// retry_after are what say "gave up"; rewriting the error would lose the only
+// record of the real cause.
+func (h *Handler) recordSubmitFailure(
+	ctx context.Context,
+	id, runID string,
+	attempt int,
+	submitErr error,
+	delay time.Duration,
+) {
+	var retryAfter *time.Time
+	if attempt < RetroSubmitMaxAttempts {
+		at := time.Now().UTC().Add(delay)
+		retryAfter = &at
+	}
+	if _, err := h.store.MarkRetrospectiveSubmitFailed(ctx, id, submitErr.Error(), retryAfter); err != nil {
+		h.logger.Warn("retrospective: mark submission failed",
+			"retro", id, "run_id", runID, "err", err)
+		return
+	}
+	if retryAfter == nil {
+		h.logger.Warn("retrospective submission retries exhausted",
+			"retro", id, "run_id", runID,
+			"attempts", attempt, "max_attempts", RetroSubmitMaxAttempts,
+			"err", submitErr)
+		return
+	}
+	h.logger.Warn("retrospective submission failed; retry scheduled",
+		"retro", id, "run_id", runID,
+		"attempt", attempt, "max_attempts", RetroSubmitMaxAttempts,
+		"next_attempt_at", *retryAfter, "err", submitErr)
 }
 
 // recordDispatchAudit writes ONE audit row per tick, carrying the strata and

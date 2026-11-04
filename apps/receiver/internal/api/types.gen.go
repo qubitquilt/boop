@@ -510,25 +510,31 @@ type AdminRetrospective struct {
 	ObservationsCount int64      `json:"observations_count"`
 
 	// RetroCostUsd The RETROSPECTIVE's own cost, never the reviewed run's.
-	RetroCostUsd      float64   `json:"retro_cost_usd"`
-	RetroDurationMs   *int64    `json:"retro_duration_ms,omitempty"`
-	RetroInputTokens  int64     `json:"retro_input_tokens"`
-	RetroOutputTokens int64     `json:"retro_output_tokens"`
-	ReviewedOwner     string    `json:"reviewed_owner"`
-	ReviewedPr        int64     `json:"reviewed_pr"`
-	ReviewedRepo      string    `json:"reviewed_repo"`
-	ReviewedSha       string    `json:"reviewed_sha"`
-	RunId             string    `json:"run_id"`
-	SeverityMismatch  int64     `json:"severity_mismatch"`
-	StartedAt         time.Time `json:"started_at"`
+	RetroCostUsd      float64 `json:"retro_cost_usd"`
+	RetroDurationMs   *int64  `json:"retro_duration_ms,omitempty"`
+	RetroInputTokens  int64   `json:"retro_input_tokens"`
+	RetroOutputTokens int64   `json:"retro_output_tokens"`
+
+	// RetryAfter When the next submission attempt is due. Present only on a failure the receiver can retry. Absent on a run failure and on a submission that spent its last attempt: those rows stay failed as the operator's signal.
+	RetryAfter       *time.Time `json:"retry_after,omitempty"`
+	ReviewedOwner    string     `json:"reviewed_owner"`
+	ReviewedPr       int64      `json:"reviewed_pr"`
+	ReviewedRepo     string     `json:"reviewed_repo"`
+	ReviewedSha      string     `json:"reviewed_sha"`
+	RunId            string     `json:"run_id"`
+	SeverityMismatch int64      `json:"severity_mismatch"`
+	StartedAt        time.Time  `json:"started_at"`
 
 	// Status One of: pending, running, succeeded, failed, skipped.
 	Status string `json:"status"`
 
 	// Stratum The sampling stratum that picked this run. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed. ONLY `baseline` supports a population claim.
-	Stratum       string `json:"stratum"`
-	TenantId      string `json:"tenant_id"`
-	TruePositives int64  `json:"true_positives"`
+	Stratum string `json:"stratum"`
+
+	// SubmitAttempts How many times the receiver has tried to create this retrospective's Job, including the first try. Written before the Kubernetes call, so a receiver crash mid-submit cannot reset the budget. A row at the cap is done retrying.
+	SubmitAttempts *int   `json:"submit_attempts,omitempty"`
+	TenantId       string `json:"tenant_id"`
+	TruePositives  int64  `json:"true_positives"`
 
 	// WindowSeed The deterministic sampler seed. Not a random UUID — the sampler derives it from the window, so a sampled set is reproducible forever.
 	WindowSeed string `json:"window_seed"`
