@@ -27,19 +27,20 @@ async function waitFor(I, predicate, label, timeoutMs = 10000) {
  * scenarios that use it so a filter change lands in one place.
  *
  * A favicon failure and a prefetch abort are the dev server's churn.
- * Everything else is a regression the record has to see. A prefetch is
- * identified by the header Next sets or Chrome's purpose hint — never by
- * the bare ERR_ABORTED code, which also covers a genuinely aborted API
- * or asset request. That last part is deliberate: the older filter
- * dropped every ERR_ABORTED and could not tell a prefetch from a real
- * abort, which is what the record exists to catch.
+ * Everything else is a regression the record has to see. A prefetch here
+ * means exactly one thing: a request carrying the `Next-Router-Prefetch`
+ * header Next sets on its router prefetches. The bare ERR_ABORTED code is
+ * deliberately not enough — it also covers a genuinely aborted API or
+ * asset request, which is what the record exists to catch. Chrome's
+ * document-prefetch hint (`Sec-Purpose`) has no branch because nothing in
+ * this app emits a document prefetch and page `fetch` cannot set the
+ * header: an untestable branch is worse than a loud failure.
  */
 function isFailureNoise(request) {
   if (/favicon/i.test(request.url())) return true;
   const text = request.failure()?.errorText ?? "";
   if (!text.includes("ERR_ABORTED")) return false;
-  const headers = request.headers();
-  return headers["next-router-prefetch"] === "1" || headers["purpose"] === "prefetch";
+  return request.headers()["next-router-prefetch"] === "1";
 }
 
 /**
@@ -725,13 +726,13 @@ Scenario("the record exempts favicon and prefetch aborts and counts the rest", a
     recordFailures(page, recordedFailures, seenFailures);
   });
 
-  // Four aborted requests from the page, one per rule the filter has: the
-  // plain one must be counted; the favicon URL, the header Next sets, and
-  // Chrome's purpose hint must be exempt. Each abort waits until
-  // Playwright has seen the request dispatched — aborting in the same
-  // task as the fetch can reject it before a request exists, and then no
-  // requestfailed event ever arrives.
-  await I.usePlaywrightTo("abort one plain request and three exempt ones", async ({ page }) => {
+  // Three aborted requests from the page, one per rule the filter has:
+  // the plain one must be counted; the favicon URL and the request
+  // carrying Next's prefetch header must be exempt. Each probe is parked
+  // in Playwright's routing and only aborted after its dispatch event, so
+  // neither a missing request nor a fast local response can end it before
+  // the abort — a finished request never fires requestfailed.
+  await I.usePlaywrightTo("abort one plain request and two exempt ones", async ({ page }) => {
     const dispatched = (marker) =>
       new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -748,6 +749,9 @@ Scenario("the record exempts favicon and prefetch aborts and counts the rest", a
       });
 
     const abortAfterDispatch = async (path, headers) => {
+      const marker = path.slice(path.indexOf("probe="));
+      // No continue, no fulfill: the abort is what ends this request.
+      await page.route(`**/*${marker}`, () => new Promise(() => {}));
       const seenRequest = dispatched(path);
       await page.evaluate(
         ({ path, headers }) => {
@@ -777,12 +781,9 @@ Scenario("the record exempts favicon and prefetch aborts and counts the rest", a
       "Next-Router-Prefetch": "1",
     });
     await abortAfterDispatch("/favicon.ico?probe=favicon", {});
-    await abortAfterDispatch("/api/tenants/acme/kpis?probe=purpose", {
-      Purpose: "prefetch",
-    });
   });
 
-  const markers = ["probe=plain", "probe=router", "probe=favicon", "probe=purpose"];
+  const markers = ["probe=plain", "probe=router", "probe=favicon"];
   await I.usePlaywrightTo("only the plain abort reached the record", async () => {
     const sawEveryAbort = () =>
       markers.every((marker) => seenFailures.some((url) => url.includes(marker)));
