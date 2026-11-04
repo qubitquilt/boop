@@ -1,4 +1,5 @@
-import { serverGet, tenantServerError } from "@/lib/server-api";
+import { serverGet } from "@/lib/server-api";
+import { tenantServerError } from "@/lib/action-error";
 import type { TenantRunsResponse } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 import { RunsView } from "./_runs-view";

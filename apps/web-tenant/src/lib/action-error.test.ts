@@ -2,12 +2,18 @@
 // A service-side fault (5xx) and a refusal the receiver already gave
 // (any other 4xx) must not tell the reader to check a connection that
 // works; the connection hint belongs to throws that never reached the
-// service.
+// service. The table reads both error classes' status shape, and the
+// server wrapper picks the sentence for a throw that never reached the
+// browser.
 
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { BoopApiError } from "@boop/api-client";
-import { tenantActionError } from "@/lib/action-error";
+import { ServerApiError } from "@/lib/server-api";
+import {
+  tenantActionError,
+  tenantServerError,
+} from "@/lib/action-error";
 
 test("a 5xx names the service, not the connection", () => {
   for (const status of [500, 502, 503, 504]) {
@@ -52,5 +58,46 @@ test("a non-receiver throw keeps the connection hint", () => {
   assert.match(
     tenantActionError(new TypeError("Failed to fetch"), "load runs"),
     /Check your connection/,
+  );
+});
+
+test("the table maps a ServerApiError too, not just BoopApiError", () => {
+  // The server error class is a different class with the same status
+  // shape; passing it here must not read as a connection failure.
+  assert.match(
+    tenantActionError(new ServerApiError(500, "store error"), "load runs"),
+    /service had a problem/,
+  );
+  const refusal = tenantActionError(
+    new ServerApiError(400, "invalid filter"),
+    "load runs",
+  );
+  assert.match(refusal, /Refresh and try again/);
+  assert.doesNotMatch(refusal, /connection/);
+});
+
+test("the server wrapper gives a throw that never reached the browser the service sentence", () => {
+  for (const thrown of [
+    new TypeError("fetch failed"),
+    new SyntaxError("Unexpected token <"),
+  ]) {
+    const copy = tenantServerError(thrown, "load runs");
+    assert.match(copy, /service had a problem/);
+    assert.doesNotMatch(copy, /connection/);
+  }
+});
+
+test("the server wrapper maps a receiver answer through the same table", () => {
+  assert.match(
+    tenantServerError(new ServerApiError(403, "forbidden"), "load runs"),
+    /no longer have access/,
+  );
+  assert.match(
+    tenantServerError(new ServerApiError(400, "invalid filter"), "load runs"),
+    /Refresh and try again/,
+  );
+  assert.match(
+    tenantServerError(new ServerApiError(503, "unavailable"), "load runs"),
+    /service had a problem/,
   );
 });

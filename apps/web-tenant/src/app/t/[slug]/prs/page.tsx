@@ -1,4 +1,5 @@
-import { serverGet, tenantServerError } from "@/lib/server-api";
+import { serverGet } from "@/lib/server-api";
+import { tenantServerError } from "@/lib/action-error";
 import type { PRsResponse } from "@boop/api-client/tenant";
 import { decodeUrlSegment } from "@boop/ui/lib/url";
 import { PrsView } from "./_prs-view";
