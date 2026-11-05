@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fsPromises from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 
 import { run, buildOrchestratorLensRow } from "./index.ts";
-import { createCleanupRegistry } from "./lib/git.ts";
+import { createCleanupRegistry, writeCredentialFile, writeGitconfig } from "./lib/git.ts";
 import type { FetchLike } from "./types.ts";
 
 // Integration tests for the runner pipeline.
@@ -336,6 +340,104 @@ test("run: init mode keeps installation-token env overrides for local runs", asy
     );
     assert.equal(initToken, "local-installation-token");
   }
+});
+
+test("run: init removes its credential directory on success and failure", async () => {
+  for (const fail of [false, true]) {
+    let dir = "";
+    const task = run({
+      BOOP_INIT_MODE: "1", PR_OWNER: "owner", PR_REPO: "repo", PR_BASE_REF: "main",
+      BOOP_LOCAL_INSTALLATION_TOKEN: "test-token", BOOP_TENANT_ID: "acme",
+      BOOP_WORKDIR: "/fixture/checkout",
+    }, {
+      runInitMode: async ({ paths }) => {
+        dir = dirname(paths.netrc);
+        assert.equal(paths.repoDir, "/fixture/checkout");
+        assert.equal(dirname(paths.gitconfig), dir);
+        await fsPromises.writeFile(paths.netrc, "partial", { mode: 0o600 });
+        if (fail) throw new Error("init failed");
+      },
+    });
+    if (fail) await assert.rejects(task, /init failed/);
+    else await task;
+    assert.ok(dir);
+    await assert.rejects(fsPromises.stat(dir), { code: "ENOENT" });
+  }
+});
+
+test("run: TMPDIR inside the checkout fails before init or review deletes it", async () => {
+  const root = await fsPromises.mkdtemp(join(tmpdir(), "boop-overlap-test-"));
+  const repo = join(root, "repo");
+  const temp = join(repo, "temp");
+  await fsPromises.mkdir(temp, { recursive: true });
+  await fsPromises.writeFile(join(repo, "marker"), "keep");
+  const oldTmp = process.env.TMPDIR;
+  try {
+    process.env.TMPDIR = temp;
+    const initEnv = {
+      BOOP_INIT_MODE: "1", PR_OWNER: "owner", PR_REPO: "repo", PR_BASE_REF: "main",
+      BOOP_LOCAL_INSTALLATION_TOKEN: "test-token", BOOP_TENANT_ID: "acme", BOOP_WORKDIR: repo,
+    };
+    await assert.rejects(run(initEnv), /system temp directory must be outside/);
+    await assert.rejects(run({ ...env, BOOP_REPO_DIR: repo }, standardOverrides()), /system temp directory must be outside/);
+    assert.equal(await fsPromises.readFile(join(repo, "marker"), "utf8"), "keep");
+    assert.deepEqual(await fsPromises.readdir(temp), []);
+  } finally {
+    if (oldTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = oldTmp;
+    await fsPromises.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("run: real init writes credentials before clone and removes them on failure", async () => {
+  const root = await fsPromises.mkdtemp(join(tmpdir(), "boop-init-test-"));
+  let dir = "";
+  try {
+    await assert.rejects(run({
+      BOOP_INIT_MODE: "1", PR_OWNER: "owner", PR_REPO: "repo", PR_BASE_REF: "main",
+      BOOP_LOCAL_INSTALLATION_TOKEN: "test-token", BOOP_TENANT_ID: "acme",
+      BOOP_WORKDIR: join(root, "checkout"),
+    }, {
+      execFile: async (_bin, args, opts) => {
+        assert.ok(args.includes("clone"));
+        const gitconfig = opts.env.GIT_CONFIG_GLOBAL;
+        dir = dirname(gitconfig);
+        assert.equal((await fsPromises.stat(gitconfig)).mode & 0o777, 0o600);
+        assert.equal((await fsPromises.stat(join(dir, "netrc"))).mode & 0o777, 0o600);
+        throw new Error("stop after credential writes");
+      },
+    }), /stop after credential writes/);
+    assert.ok(dir);
+    await assert.rejects(fsPromises.stat(dir), { code: "ENOENT" });
+  } finally {
+    await fsPromises.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("run: review threads private credential paths and cleans them on success and failure", async () => {
+  const dirs: string[] = [];
+  for (const fail of [false, true]) {
+    let dir = "";
+    const overrides = standardOverrides({
+      cloneRepo: async (_token, ctx, deps) => {
+        dir = dirname(deps.paths.netrc);
+        dirs.push(dir);
+        assert.equal(ctx.repoDir, "/fixture/repo");
+        assert.equal(deps.paths.configSrc, "/fixture/config");
+        assert.equal(dirname(deps.paths.gitconfig), dir);
+        await writeCredentialFile("test-token", fsPromises, deps.cleanup, deps.paths);
+        await writeGitconfig(fsPromises, deps.cleanup, deps.paths);
+        assert.equal((await fsPromises.stat(dir)).mode & 0o777, 0o700);
+        if (fail) throw new Error("clone failed");
+      },
+    });
+    const task = run({ ...env, BOOP_REPO_DIR: "/fixture/repo", BOOP_CONFIG_SRC: "/fixture/config" }, overrides);
+    if (fail) await assert.rejects(task, /clone failed/);
+    else await task;
+    assert.ok(dir);
+    await assert.rejects(fsPromises.stat(dir), { code: "ENOENT" });
+  }
+  assert.notEqual(dirs[0], dirs[1]);
 });
 
 // --- happy path ---------------------------------------------------------
@@ -1123,6 +1225,7 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
   const octokit = fakeOctokit();
   const baselineSigterm = process.listenerCount("SIGTERM");
   let narrateEntered = false;
+  let credentialDir = "";
   let releaseNarrate: (() => void) | null = null;
   let releaseBundleIndex: (() => void) | null = null;
   const narrateGate = new Promise<void>((resolve) => { releaseNarrate = resolve; });
@@ -1133,6 +1236,12 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
     fetchImpl: artifactAwareFetch(record, events, { bundleIndex: bundleIndexGate }),
+    cloneRepo: async (_token, _ctx, deps) => {
+      credentialDir = dirname(deps.paths.netrc);
+      await writeCredentialFile("test-token", fsPromises, deps.cleanup, deps.paths);
+      await writeGitconfig(fsPromises, deps.cleanup, deps.paths);
+      deps.cleanup.register(() => { throw new Error("test cleanup failure"); });
+    },
     // The dispatch pool picks experts from the PR-type catalog; the
     // ones it picks here are not among the stubbed names, so they
     // fail naturally (no model wired for the real callOpenRouter) —
@@ -1147,7 +1256,9 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
   });
   const realExit = process.exit;
   const exitCalls: Array<number | undefined> = [];
+  let credentialsPresentAtExit: boolean | undefined;
   const fakeExit = ((code?: number) => {
+    credentialsPresentAtExit = existsSync(credentialDir);
     events.push("exit");
     exitCalls.push(code);
     return undefined as never;
@@ -1173,6 +1284,8 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
       process.listenerCount("SIGTERM") > baselineSigterm,
       "run() must register the SIGTERM handler",
     );
+    assert.ok(credentialDir);
+    assert.ok(await fsPromises.stat(join(credentialDir, "netrc")));
     process.emit("SIGTERM");
     // While the bundle's index request is parked behind the deferred,
     // flush() cannot settle the upload, so the handler must NOT have
@@ -1196,7 +1309,9 @@ test("run: SIGTERM uploads the expert-failure bundle and flushes before exiting 
     while (exitCalls.length === 0 && Date.now() < exitDeadline) {
       await new Promise((r) => setTimeout(r, 10));
     }
-    assert.deepEqual(exitCalls, [143], "the handler must exit 143");
+    assert.deepEqual(exitCalls, [143], "the handler must exit 143 even when a cleanup hook fails");
+    assert.equal(credentialsPresentAtExit, false, "credentials must be removed before exit");
+    await assert.rejects(fsPromises.stat(credentialDir), { code: "ENOENT" });
     const presigns = await expertFailurePresigns(record);
     assert.equal(presigns.length, 1, "the bundle must upload on SIGTERM");
     const bundleIndexedAt = events.indexOf("index:expert_failure");

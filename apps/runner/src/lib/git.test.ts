@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 
 import {
   createCleanupRegistry,
+  createCredentialPaths,
+  resolveExistingCheckoutAncestors,
+  writeCredentialFile,
+  writeGitconfig,
   cloneRepo,
   countDiffHunks,
   postProcessRangeDiff,
@@ -61,6 +65,143 @@ test("CleanupRegistry surfaces failures via errlog", async () => {
   assert.equal(logs[0].stage, "cleanup");
   assert.equal(logs[0].msg, "cleanup step failed");
   assert.match(logs[0].extra.err, /kaboom/);
+});
+
+test("credential directories are private, unique, and independently cleaned", async () => {
+  const first = createCleanupRegistry({ errlog: () => {} });
+  const second = createCleanupRegistry({ errlog: () => {} });
+  const [a, b] = await Promise.all([createCredentialPaths(first, "/work/repo"), createCredentialPaths(second, "/work/repo")]);
+  const aDir = join(a.netrc, "..");
+  const bDir = join(b.netrc, "..");
+  try {
+    assert.notEqual(aDir, bDir);
+    assert.equal((await fsPromises.stat(aDir)).mode & 0o777, 0o700);
+    await writeCredentialFile("test-token", fsPromises, first, a);
+    await writeGitconfig(fsPromises, first, a);
+    await writeCredentialFile("other-test-token", fsPromises, second, b);
+    await writeGitconfig(fsPromises, second, b);
+    for (const path of [a.netrc, a.gitconfig, b.netrc, b.gitconfig]) {
+      assert.equal((await fsPromises.stat(path)).mode & 0o777, 0o600);
+    }
+    await first.runAll();
+    await assert.rejects(fsPromises.stat(aDir), { code: "ENOENT" });
+    assert.ok(await fsPromises.stat(b.netrc));
+  } finally {
+    await first.runAll();
+    await second.runAll();
+  }
+  await assert.rejects(fsPromises.stat(bDir), { code: "ENOENT" });
+});
+
+test("credential directory cleanup removes a partial write", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  const paths = await createCredentialPaths(cleanup, "/work/repo");
+  await fsPromises.writeFile(paths.netrc, "partial", { mode: 0o600 });
+  await cleanup.runAll();
+  await assert.rejects(fsPromises.stat(join(paths.netrc, "..")), { code: "ENOENT" });
+});
+
+test("concurrent cleanup callers wait for in-flight removals", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  cleanup.register(async () => { await gate; });
+  const first = cleanup.runAll();
+  let finished = false;
+  const second = cleanup.runAll().then(() => { finished = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(finished, false);
+  release();
+  await Promise.all([first, second]);
+  assert.equal(finished, true);
+});
+
+test("cleanup drains hooks registered while a batch is in flight", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  let release: () => void = () => {};
+  let entered: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const events: string[] = [];
+  cleanup.register(async () => {
+    entered();
+    await gate;
+    cleanup.register(() => { events.push("late"); });
+    events.push("first");
+  });
+  const first = cleanup.runAll();
+  await started;
+  const second = cleanup.runAll();
+  release();
+  await first;
+  assert.deepEqual(events, ["first", "late"]);
+  await second;
+  assert.deepEqual(events, ["first", "late"]);
+});
+
+test("cleanup runs actions registered immediately after an empty drain", async () => {
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  const first = cleanup.runAll();
+  let ran = false;
+  cleanup.register(() => { ran = true; });
+  await cleanup.runAll();
+  await first;
+  assert.equal(ran, true);
+});
+
+test("credential paths reject TMPDIR inside a checkout, including symlink aliases", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "boop-contained-"));
+  const repo = join(root, "repo");
+  const temp = join(repo, "temp");
+  const sibling = join(root, "repo-other");
+  mkdirSync(temp, { recursive: true });
+  mkdirSync(sibling);
+  await fsPromises.symlink(temp, join(root, "alias"));
+  await fsPromises.symlink(repo, join(root, "repo-alias"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const oldTmp = process.env.TMPDIR;
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  try {
+    for (const dir of [temp, join(root, "alias")]) {
+      process.env.TMPDIR = dir;
+      await assert.rejects(createCredentialPaths(cleanup, repo), /system temp directory must be outside the repository checkout/);
+      assert.deepEqual(await fsPromises.readdir(temp), []);
+    }
+    process.env.TMPDIR = temp;
+    await assert.rejects(createCredentialPaths(cleanup, join(root, "repo-alias")), /system temp directory must be outside the repository checkout/);
+    assert.deepEqual(await fsPromises.readdir(temp), []);
+    process.env.TMPDIR = sibling;
+    const paths = await createCredentialPaths(cleanup, repo);
+    assert.equal(await fsPromises.realpath(dirname(dirname(paths.netrc))), await fsPromises.realpath(sibling));
+  } finally {
+    if (oldTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = oldTmp;
+    await cleanup.runAll();
+  }
+});
+
+test("credential paths support a missing checkout beneath a symlinked ancestor", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "boop-missing-repo-"));
+  const work = join(root, "work");
+  const temp = join(root, "temp");
+  mkdirSync(work);
+  mkdirSync(temp);
+  await fsPromises.symlink(work, join(root, "alias"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const oldTmp = process.env.TMPDIR;
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  try {
+    process.env.TMPDIR = temp;
+    const checkout = join(root, "alias", "new", "repo");
+    assert.equal(await resolveExistingCheckoutAncestors(checkout), join(await fsPromises.realpath(work), "new", "repo"));
+    const paths = await createCredentialPaths(cleanup, checkout);
+    await writeCredentialFile("test-token", fsPromises, cleanup, paths);
+    assert.ok(await fsPromises.stat(paths.netrc));
+  } finally {
+    if (oldTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = oldTmp;
+    await cleanup.runAll();
+  }
 });
 
 // --- cloneRepo ----------------------------------------------------------
@@ -516,6 +657,27 @@ test("cloneRepo skips LFS pull cleanly when install fails and diff has no LFS pa
   const lfsCalls = deps.execFile.calls.filter((c) => c[1][0] === "lfs");
   assert.equal(lfsCalls.length, 1, "expected exactly the install attempt");
   assert.deepEqual(lfsCalls[0][1], ["lfs", "install", "--local"]);
+});
+
+test("written gitconfig reads credentials from paths with shell metacharacters", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "boop git's $path-\"\\\r\n\t\b\u0001-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = { netrc: join(root, "netrc"), gitconfig: join(root, "gitconfig") };
+  const cleanup = createCleanupRegistry({ errlog: () => {} });
+  await writeCredentialFile("test-token", fsPromises, cleanup, paths);
+  await writeGitconfig(fsPromises, cleanup, paths);
+  try {
+    const helper = execFileSync("git", ["config", "--file", paths.gitconfig, "--get", "credential.helper"], { encoding: "utf8" });
+    assert.equal(helper.slice(0, -1), `store --file='${paths.netrc.replace(/'/g, `'\\''`)}'`);
+    const result = execFileSync("git", ["credential", "fill"], {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: paths.gitconfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", HOME: root },
+      input: "url=https://github.com\n\n",
+      encoding: "utf8",
+    });
+    assert.ok(result.includes("password=test-token"));
+  } finally {
+    await cleanup.runAll();
+  }
 });
 
 // --- E2E credential helper regression (QUB-116) ------------------------

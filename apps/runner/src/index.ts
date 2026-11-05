@@ -27,15 +27,11 @@ import { fileURLToPath } from "node:url";
 import { configureResolvedSkills } from "./lib/experts/registry.ts";
 import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
-import {
-  loadConfig,
-  NETRC_PATH,
-  GITCONFIG_PATH,
-} from "./lib/config.ts";
+import { loadConfig } from "./lib/config.ts";
 import { makeLogger } from "./lib/log.ts";
 import { OctokitSlot, StatusCommentSlot } from "./lib/slots.ts";
 import { assertSafeRef, assertSafeSha, readSecretFile } from "./lib/security.ts";
-import { createCleanupRegistry, cloneRepo } from "./lib/git.ts";
+import { createCleanupRegistry, createCredentialPaths, cloneRepo } from "./lib/git.ts";
 import { runStages } from "./lib/workflow.ts";
 import { runSteLint as defaultRunSteLint } from "./lib/ste-lint-runner.ts";
 import {
@@ -104,6 +100,7 @@ function makeDeps(
   ctx: Ctx,
   log: { log: (stage: string, msg: string, extra?: Record<string, unknown>) => void; errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void },
   cleanup: ReturnType<typeof createCleanupRegistry>,
+  credentialPaths: { netrc: string; gitconfig: string },
 ): Deps {
   const octokitSlot = new OctokitSlot();
   const statusCommentSlot = new StatusCommentSlot(ctx.statusCommentId);
@@ -169,8 +166,7 @@ function makeDeps(
     paths: {
       repoDir: ctx.repoDir,
       configSrc: ctx.configSrc,
-      netrc: NETRC_PATH,
-      gitconfig: GITCONFIG_PATH,
+      ...credentialPaths,
     },
     cleanup: cleanup as unknown as Deps["cleanup"],
     log: logInfo,
@@ -225,30 +221,30 @@ export async function run(
         },
       );
     }
-    const runInit = overrides.runInitMode ?? runInitMode;
-    await runInit({
-      ctx: initCtx,
-      fs: initFs,
-      execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
-      paths: {
-        repoDir: env.BOOP_WORKDIR || "/work/repo",
-        netrc: NETRC_PATH,
-        gitconfig: GITCONFIG_PATH,
-      },
-      installationToken: installToken,
-      dashboardUrl: initCtx.dashboardUrl || "",
-      dashboardToken: initCtx.dashboardToken || "",
-      tenantId: env.BOOP_TENANT_ID || "",
-      jobName: initCtx.jobName || "",
-      log: log.log,
-      errlog: log.errlog,
-    });
-    // The init path has no State to return — the
-    // orchestrator's typed return shape is for review
-    // Jobs. A throw on failure is the load-bearing
-    // contract (K8s surfaces the failed init Job in
-    // `kubectl get jobs`).
-    return {} as State;
+    const credentialPaths = await createCredentialPaths(cleanup, env.BOOP_WORKDIR || "/work/repo");
+    try {
+      const runInit = overrides.runInitMode ?? runInitMode;
+      await runInit({
+        ctx: initCtx,
+        fs: initFs,
+        execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
+        paths: {
+          repoDir: env.BOOP_WORKDIR || "/work/repo",
+          ...credentialPaths,
+        },
+        installationToken: installToken,
+        dashboardUrl: initCtx.dashboardUrl || "",
+        dashboardToken: initCtx.dashboardToken || "",
+        tenantId: env.BOOP_TENANT_ID || "",
+        jobName: initCtx.jobName || "",
+        log: log.log,
+        errlog: log.errlog,
+      });
+      // Init failures must propagate to the Job.
+      return {} as State;
+    } finally {
+      await cleanup.runAll();
+    }
   }
 
   // BOOP-101: the retrospective mode. The receiver's sampler
@@ -295,6 +291,22 @@ export async function run(
   ctx.reviewId = env.BOOP_REVIEW_ID || env.BOOP_JOB_NAME || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
+  const credentialPaths = await createCredentialPaths(cleanup, ctx.repoDir);
+  try {
+    return await runReview(env, overrides, ctx, log, cleanup, credentialPaths);
+  } finally {
+    await cleanup.runAll();
+  }
+}
+
+async function runReview(
+  env: NodeJS.ProcessEnv,
+  overrides: RunOverrides,
+  ctx: Ctx,
+  log: ReturnType<typeof makeLogger>,
+  cleanup: ReturnType<typeof createCleanupRegistry>,
+  credentialPaths: { netrc: string; gitconfig: string },
+): Promise<State> {
   // BOOP-49: bind the receiver's resolved skill set. The
   // dispatch ceiling and the dispatchable menu become
   // DB-driven for this run; absent env keeps the static
@@ -352,7 +364,7 @@ export async function run(
   // flush in postRunnerTelemetryIfAny posts them.
   const decisionRows: import("./types.ts").LensTelemetry[] = [];
   const deps: Deps = {
-    ...makeDeps(ctx, log, cleanup),
+    ...makeDeps(ctx, log, cleanup, credentialPaths),
     // BOOP-30: tenant custom skills join the dispatch pool via
     // the expertOverrides seam — runExperts checks it before
     // EXPERT_POOL, so a custom skill wins over a same-named
@@ -586,6 +598,7 @@ export async function run(
       } catch {
         // Nothing left to fail into — the process is dying.
       }
+      await cleanup.runAll();
       process.exit(143);
     })();
   };

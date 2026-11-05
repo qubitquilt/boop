@@ -92,11 +92,19 @@ export interface InitModeOpts {
 // orchestrator's catch) logs the error and K8s surfaces
 // the failed init Job in `kubectl get jobs`.
 export async function runInitMode(opts: InitModeOpts): Promise<void> {
-  const { ctx, fs, execFile, paths, installationToken, dashboardUrl, dashboardToken, tenantId, jobName, log, errlog } = opts;
+  const cleanup = createCleanupRegistry({ errlog: opts.errlog });
+  try {
+    await runInitModeWithCleanup(opts, cleanup);
+  } finally {
+    await cleanup.runAll();
+  }
+}
+
+async function runInitModeWithCleanup(opts: InitModeOpts, cleanup: CleanupRegistry): Promise<void> {
+  const { ctx, fs, execFile, paths, installationToken, dashboardUrl, dashboardToken, tenantId, jobName, log } = opts;
   if (!tenantId) {
     throw new Error("init mode: BOOP_TENANT_ID is required");
   }
-  const cleanup: CleanupRegistry = createCleanupRegistry({ errlog });
 
   await fs.rm(paths.repoDir, { recursive: true, force: true });
   await fs.mkdir(paths.repoDir, { recursive: true });

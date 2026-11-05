@@ -28,9 +28,6 @@ import { isReviewDepth } from "./review_depth.ts";
 // config field (they no longer read process.env at module load,
 // so tests vary them via the env fixture the same way they vary
 // PR_OWNER).
-export const NETRC_PATH = "/tmp/boop-netrc";
-export const GITCONFIG_PATH = "/tmp/boop-gitconfig";
-
 // Default secret mount paths. Overridable via env for tests and for
 // future relocations; the receiver's Job template currently mounts at
 // these locations.
