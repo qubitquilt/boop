@@ -138,7 +138,12 @@ func tenantRunSummaryProjection(su store.PRSummary) (openapi.TenantRunSummary, e
 			return openapi.TenantRunSummary{}, errInvalidTenantSummary
 		}
 		for _, file := range *files {
-			if file == "" || !validSummaryText(file, 512) || withholdSummaryText(file) != file {
+			// BOOP-496: paths use the path-shaped detection so a
+			// 40+ character alphanum run in `packages/.../file` does
+			// not false-positive as a credential. Named-vendor
+			// patterns (sk-, ghp_, AKIA, JWT, BEGIN PRIVATE KEY,
+			// credential-bearing URLs) still withhold.
+			if file == "" || !validSummaryText(file, 512) || withholdPathText(file) != file {
 				return openapi.TenantRunSummary{}, errInvalidTenantSummary
 			}
 		}
