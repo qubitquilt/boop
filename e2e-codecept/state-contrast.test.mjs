@@ -20,9 +20,13 @@ test("contrast negative control reports each failure and off-selector coverage",
   for (const id of [1, 3, 6, 8]) {
     assert.match(result.stdout, new RegExp(`^default FAIL #case-${id}\\b`, "m"));
   }
+  // The gradient fixture has two hand-computed ratios: the worst pixel
+  // behind the text is 1.57:1 and the best is 4.48:1. Asserting both
+  // proves the checker took the minimum over every rendered pixel and
+  // not the first one it read.
   assert.match(
     result.stdout,
-    /^default MEASURED FAIL #case-4: 4\.48:1 \(need 4\.5\) across \d+ rendered pixels/m,
+    /^default MEASURED FAIL #case-4: 1\.57:1 \(need 4\.5\) across \d{3,} rendered pixels \(worst\), 4\.48:1 \(best\)/m,
   );
   assert.match(result.stdout, /^focus\[\d+\] indicator visible button#case-2:/m);
   assert.match(

@@ -8,9 +8,9 @@
 
       Text contrast cases have hand-computable ratios. Cases 1, 3, 6
       and 8 must fail. Case 4 is a gradient: it is measured from the
-      rendered pixels behind the text and must fail at 4.48:1. Case 9
-      must fail the visible-focus check. Case 10 must log an
-      off-selector skip.
+      rendered pixels behind the text and must fail at its worst
+      pixel, 1.57:1. Case 9 must fail the visible-focus check. Case 10
+      must log an off-selector skip.
       Case 2 must pass. Case 5 needs a separate non-text contrast audit.
       Case 7 is disabled and exempt under WCAG 1.4.3.
       e2e-codecept/state-contrast.test.mjs asserts these results, not only
@@ -19,8 +19,11 @@
         1. #777777 on #ffffff        = 4.48:1  (needs 4.5)  FAIL
         2. #767676 on #ffffff        = 4.54:1  (needs 4.5)  PASS
         3. rgba(0,0,0,0.4) on #fff   = #999999 = 2.85:1     FAIL
-        4. #777777 over a white gradient = 4.48:1           FAIL
-           (measured from the rendered pixels, not left unresolved)
+        4. #777777 over a two-band gradient = 1.57:1 (worst)   FAIL
+           (measured from the rendered pixels, not left unresolved.
+           The white band gives 4.48:1 and the grey band 1.57:1, so
+           the worst pixel is the grey band: a measurement that took
+           the first pixel, or the average, would read 4.48:1)
         5. icon-only #777777 on #fff = 4.48:1  (needs 3)    PASS
            (currentColor, the way every icon in this package paints)
         6. opacity:0.5, #000 on #fff = #808080 = 3.95:1     FAIL
@@ -60,9 +63,9 @@
     </button>
     <button
       id="case-4"
-      style="background: linear-gradient(#ffffff, #ffffff); color: #777777"
+      style="background: linear-gradient(to right, #ffffff 0px 60px, #999999 60px 100%); color: #777777"
     >
-      Case 4 gradient white
+      Case 4 gradient bands
     </button>
     <button
       id="case-5"

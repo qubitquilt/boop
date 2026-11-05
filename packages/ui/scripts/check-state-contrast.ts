@@ -30,6 +30,19 @@ if (!targets.length || targets.some((target) => !existsSync(target))) {
   process.exit(2);
 }
 const selector = 'button, a[href], input:not([type="hidden"]), textarea, th[tabindex], [role="button"], [role="tab"], [role="radio"], [role="checkbox"]';
+
+/** What the pixel measurement of one text node produced. */
+type GradientMeasurement = {
+  /** The lowest contrast ratio found behind the text. */
+  min: number;
+  /** The highest contrast ratio found behind the text. */
+  max: number;
+  /** How many rendered pixels the two ratios were computed from. */
+  samples: number;
+  fontSize: number;
+  weight: number;
+};
+
 const browser = await chromium.launch();
 let failures = 0;
 
@@ -61,13 +74,21 @@ async function audit(page: Page, state: string): Promise<void> {
       .first()
       .elementHandle()
       .catch(() => null);
-    const measured = handle ? await measureGradientText(page, handle) : null;
-    if (!measured) {
+    const outcome = handle
+      ? await measureGradientText(page, handle)
+      : { measured: null, reason: "the element could not be located" };
+    if (!outcome.measured) {
       failures++;
-      console.log(`${state} INCOMPLETE ${node.target}: ${node.detail?.replaceAll("\n", " ")} (not measured)`);
+      console.log(
+        `${state} INCOMPLETE ${node.target}: ${node.detail?.replaceAll("\n", " ")} (not measured: ${outcome.reason})`,
+      );
       continue;
     }
-    const need = measured.fontSize >= 24 || (measured.fontSize >= 18.66 && measured.weight >= 700) ? 3 : 4.5;
+    const measured = outcome.measured;
+    // WCAG 1.4.3: large text is 24px, or 18.66px when it is bold.
+    const isLargeText =
+      measured.fontSize >= 24 || (measured.fontSize >= 18.66 && measured.weight >= 700);
+    const need = isLargeText ? 3 : 4.5;
     const ok = measured.min >= need;
     if (!ok) failures++;
     console.log(
@@ -88,13 +109,27 @@ async function audit(page: Page, state: string): Promise<void> {
  * resolved text colour, and the lowest ratio in the rectangle is the
  * number that counts.
  *
- * Returns null when the text cannot be located, so the caller keeps
- * the case incomplete rather than passing it.
+ * Returns no measurement when the text cannot be located, when the
+ * element could not be scrolled into the screenshot, or when part of
+ * the text rectangle falls outside it. Each of those keeps the case
+ * incomplete rather than passing it: a pixel read outside the
+ * screenshot comes back black, which for light text reads as a
+ * contrast ratio of about 21:1 against a background that was never
+ * there.
  */
-async function measureGradientText(page: Page, element: ElementHandle) {
+async function measureGradientText(
+  page: Page,
+  element: ElementHandle,
+): Promise<{ measured: GradientMeasurement | null; reason: string | null }> {
   // The screenshot covers the viewport, so the element has to be in it
-  // before the pixels are read, and the rects are read after that.
-  await element.scrollIntoViewIfNeeded().catch(() => {});
+  // before the pixels are read, and the rects are read after that. A
+  // scroll that fails is a failure, not something to swallow: the
+  // pixels behind the text would be read from outside the screenshot.
+  try {
+    await element.scrollIntoViewIfNeeded();
+  } catch {
+    return { measured: null, reason: "the element could not be scrolled into the screenshot" };
+  }
   await page.waitForTimeout(60);
   const info = await element.evaluate((el) => {
       if (!(el instanceof HTMLElement)) return null;
@@ -109,7 +144,9 @@ async function measureGradientText(page: Page, element: ElementHandle) {
         weight: Number.parseInt(getComputedStyle(el).fontWeight, 10) || 400,
       };
   });
-  if (!info || info.rects.length === 0) return null;
+  if (!info || info.rects.length === 0) {
+    return { measured: null, reason: "the text node could not be located" };
+  }
 
   const withText = await page.screenshot();
   await element.evaluate((el) => {
@@ -126,7 +163,7 @@ async function measureGradientText(page: Page, element: ElementHandle) {
     }
   });
 
-  return page.evaluate(
+  const result = await page.evaluate(
     async ({ withText, withoutText, rects, color, fontSize, weight }) => {
       const load = async (data: string) => {
         const img = new Image();
@@ -138,16 +175,19 @@ async function measureGradientText(page: Page, element: ElementHandle) {
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
         if (!ctx) return null;
         ctx.drawImage(img, 0, 0);
-        return { data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width };
+        return { data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
       };
       const painted = await load(withText);
       const bare = await load(withoutText);
-      if (!painted || !bare) return null;
+      if (!painted || !bare) return { ok: false as const, reason: "the screenshot could not be decoded" };
       const at = (
-        buffer: { data: Uint8ClampedArray; width: number },
+        buffer: { data: Uint8ClampedArray; width: number; height: number },
         x: number,
         y: number,
-      ): [number, number, number] => {
+      ): [number, number, number] | null => {
+        // A pixel outside the screenshot was never painted. It is not a
+        // black pixel, and it is not a measurement either.
+        if (x < 0 || y < 0 || x >= buffer.width || y >= buffer.height) return null;
         const i = (y * buffer.width + x) * 4;
         return [buffer.data[i] ?? 0, buffer.data[i + 1] ?? 0, buffer.data[i + 2] ?? 0];
       };
@@ -166,7 +206,7 @@ async function measureGradientText(page: Page, element: ElementHandle) {
       canvas.width = 1;
       canvas.height = 1;
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return null;
+      if (!ctx) return { ok: false as const, reason: "the browser could not resolve the text colour" };
       ctx.clearRect(0, 0, 1, 1);
       ctx.fillStyle = "#000000";
       ctx.fillStyle = color;
@@ -177,21 +217,35 @@ async function measureGradientText(page: Page, element: ElementHandle) {
       let min = Infinity;
       let max = 0;
       let samples = 0;
+      let outside = 0;
       for (const rect of rects) {
         for (let x = Math.ceil(rect.x); x < rect.x + rect.width; x += 1) {
           for (let y = Math.ceil(rect.y); y < rect.y + rect.height; y += 1) {
-            const r = ratio(fg, at(bare, x, y));
+            const background = at(bare, x, y);
+            if (!background) {
+              outside += 1;
+              continue;
+            }
+            const r = ratio(fg, background);
             if (r < min) min = r;
             if (r > max) max = r;
             samples += 1;
           }
         }
       }
-      if (!samples) return null;
-      return { min, max, samples, fontSize, weight };
+      // A text rectangle that runs off the screenshot was not measured
+      // in full, so the number would be a guess. Fail closed.
+      if (outside > 0) {
+        return { ok: false as const, reason: `${outside} pixels of the text rectangle fell outside the screenshot` };
+      }
+      if (!samples) return { ok: false as const, reason: "no rendered pixels behind the text" };
+      return { ok: true as const, min, max, samples, fontSize, weight };
     },
     { withText: withText.toString("base64"), withoutText: withoutText.toString("base64"), ...info },
   );
+  if (!result.ok) return { measured: null, reason: result.reason };
+  const { min, max, samples, fontSize, weight } = result;
+  return { measured: { min, max, samples, fontSize, weight }, reason: null };
 }
 
 try {
